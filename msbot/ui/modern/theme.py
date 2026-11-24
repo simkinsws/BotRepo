@@ -15,8 +15,8 @@ CARD_BORDER = "#272B33"
 FIELD = "#22262E"
 DIVIDER = "#262A31"
 TEXT = "#E8EBEF"
-TEXT_MUTED = "#9AA3AF"
-TEXT_FAINT = "#6B7280"
+TEXT_MUTED = "#B4BCC7"        # secondary text (raised contrast, 24 Nov review)
+TEXT_FAINT = "#8C95A2"
 ACCENT = "#5B8FD0"           # subtle blue (selection, focus, links, info)
 ACCENT_SOFT = "#1E2A3A"      # selected nav item background
 SUCCESS = "#3FB27F"          # running / OK / Start
@@ -35,8 +35,8 @@ CONTROL_H = 34
 ACTION_H = 46                # Start / Stop
 FONT = "Segoe UI Variable Text"
 FONT_FALLBACK = "Segoe UI"
-SIZE_CAPTION, SIZE_BODY, SIZE_TITLE, SIZE_HEADLINE, SIZE_PAGE = 9, 10, 11, 15, 17     # points
-ICON_S, ICON_M, ICON_L = 16, 18, 22
+SIZE_CAPTION, SIZE_BODY, SIZE_TITLE, SIZE_VALUE, SIZE_HEADLINE, SIZE_PAGE = 9, 10, 11, 15, 15, 17   # points
+ICON_S, ICON_M, ICON_L, ICON_TILE = 16, 18, 22, 20
 
 # ---------------------------------------------------------------- layout
 COMPACT_MAX_W = 760          # below: compact layout (2 tiles per row, icon-only sidebar)
@@ -72,7 +72,8 @@ def apply(app):
         QLabel[role="overline"] {{ color: {TEXT_FAINT}; font-size: {SIZE_CAPTION}pt; font-weight: 600;
                                    letter-spacing: 1px; }}
         QLabel[role="title"] {{ font-size: {SIZE_TITLE}pt; font-weight: 600; }}
-        QLabel[role="value"] {{ font-size: {SIZE_TITLE}pt; font-weight: 600; }}
+        QLabel[role="value"] {{ font-size: {SIZE_VALUE}pt; font-weight: 700; }}
+        QLabel[role="chipValue"] {{ font-size: {SIZE_TITLE}pt; font-weight: 700; }}
         QLabel[role="headline"] {{ font-size: {SIZE_HEADLINE}pt; font-weight: 600; }}
         QLabel[role="page"] {{ font-size: {SIZE_PAGE}pt; font-weight: 600; }}
         QLabel[role="brand"] {{ font-size: {SIZE_TITLE}pt; font-weight: 700; }}

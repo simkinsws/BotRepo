@@ -112,7 +112,7 @@ class StatusTile(QFrame):
         lay = QVBoxLayout(self); lay.setContentsMargins(T.SPACE_M + 2, T.SPACE_M, T.SPACE_M + 2, T.SPACE_M)
         lay.setSpacing(T.SPACE_XS + 2)
         top = QHBoxLayout(); top.setSpacing(T.SPACE_S)
-        self.ic = icon_label(icon_name, T.TEXT_MUTED, T.ICON_S); top.addWidget(self.ic)
+        self.ic = icon_label(icon_name, T.TEXT_MUTED, T.ICON_TILE); top.addWidget(self.ic)
         top.addWidget(label(title.upper(), "overline")); top.addStretch(1)
         self.dot = Dot(); top.addWidget(self.dot)
         lay.addLayout(top)
@@ -153,6 +153,42 @@ class TileGrid(QWidget):
             self.grid.addWidget(t, i // n, i % n)
         for c in range(4):
             self.grid.setColumnStretch(c, 1 if c < n else 0)
+
+
+def tint(hex_color, alpha):
+    c = QColor(hex_color); return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
+
+
+class StatChip(QFrame):
+    """Session counter: icon, bold number, small label in a rounded pill."""
+
+    def __init__(self, icon_name, name, tip, parent=None):
+        super().__init__(parent)
+        self.setObjectName("chip"); self.setToolTip(tip)
+        self.setStyleSheet(f"QFrame#chip {{ background: {T.FIELD}; border-radius: {T.RADIUS_CONTROL}px; }}")
+        lay = QHBoxLayout(self); lay.setContentsMargins(10, 5, 12, 5); lay.setSpacing(6)
+        lay.addWidget(icon_label(icon_name, T.ACCENT, T.ICON_S))
+        self.value = label("0", "chipValue"); lay.addWidget(self.value)
+        lay.addWidget(label(name, "caption"))
+
+    def set(self, v):
+        if self.value.text() != v:
+            self.value.setText(v)
+
+
+class Notice(QFrame):
+    """Tinted one-line notice with an icon (tone: warn / bad / info / ok)."""
+
+    def __init__(self, icon_name, text, tone="warn", parent=None):
+        super().__init__(parent)
+        c = TONE[tone]
+        self.setObjectName("notice")
+        self.setStyleSheet(f"QFrame#notice {{ background: {tint(c, 0.12)}; border: 1px solid {tint(c, 0.45)}; "
+                           f"border-radius: {T.RADIUS_CONTROL}px; }}")
+        lay = QHBoxLayout(self); lay.setContentsMargins(T.SPACE_M, T.SPACE_S, T.SPACE_M, T.SPACE_S); lay.setSpacing(T.SPACE_S)
+        lay.addWidget(icon_label(icon_name, c, T.ICON_M))
+        self.text = label(text, wrap=True); self.text.setStyleSheet(f"color: {c}; font-weight: 600;")
+        lay.addWidget(self.text, 1)
 
 
 class Collapsible(QFrame):

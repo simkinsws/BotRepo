@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from . import status as S
 from . import theme as T
-from .components import (TONE, ActionButton, Card, Collapsible, Dot, KeyValue, StatusTile, TileGrid, button,
-                         icon_label, label, q)
+from .components import (TONE, ActionButton, Card, Collapsible, Dot, KeyValue, Notice, StatChip, StatusTile,
+                         TileGrid, button, icon_label, label, q)
 
 MODES = (("Practice", "Practice (dry run): the bot shows what it WOULD do. No keys are pressed."),
          ("Walk only", "Walks between your farming edges towards monsters. No attacks."),
@@ -38,7 +38,7 @@ class DashboardPage(q.ScrollArea):
         col.addWidget(label("Dashboard", "page"))
         self.map_label = label("", "muted"); col.addWidget(self.map_label)
         head.addLayout(col, 1)
-        self.change_map_btn = button("Change map", "refresh-cw", "Stop the bot and choose another map"); self.change_map_btn.hide()
+        self.change_map_btn = button("Change map", "map", "Stop the bot and choose another map"); self.change_map_btn.hide()
         head.addWidget(self.change_map_btn, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(head)
 
@@ -50,8 +50,15 @@ class DashboardPage(q.ScrollArea):
         self.headline = label("Ready", "headline"); tcol.addWidget(self.headline)
         self.detail = label("", "muted", wrap=True); tcol.addWidget(self.detail)
         top.addLayout(tcol, 1)
-        self.stats = label("", "faint"); top.addWidget(self.stats, 0, Qt.AlignmentFlag.AlignTop)
         hero.body.addLayout(top)
+        self.chips = {k: StatChip(ic, k, tip) for k, ic, tip in (
+            ("Attacks", "zap", "Attack bursts sent this session"),
+            ("Walks", "footprints", "Walk pulses started this session"),
+            ("Turns", "repeat", "Turn taps this session"))}
+        self.chip_row = QWidget(); cr = QHBoxLayout(self.chip_row); cr.setContentsMargins(0, 0, 0, 0); cr.setSpacing(T.SPACE_S)
+        for ch in self.chips.values():
+            cr.addWidget(ch)
+        cr.addStretch(1); hero.body.addWidget(self.chip_row); self.chip_row.hide()
         opts = QHBoxLayout(); opts.setSpacing(T.SPACE_M)
         self.mode = q.ComboBox()
         for name, tip in MODES:
@@ -73,8 +80,9 @@ class DashboardPage(q.ScrollArea):
         acts.addWidget(self.start_btn, 1); acts.addWidget(self.stop_btn, 1)
         hero.body.addLayout(acts)
         foot = QHBoxLayout(); foot.setSpacing(T.SPACE_S)
-        foot.addWidget(icon_label("octagon-x", T.TEXT_FAINT, 14))
-        foot.addWidget(label("F12 stops everything at once (emergency stop)", "faint"), 1)
+        self.f12 = Notice("octagon-x", "Press F12 at any time to stop everything (emergency stop)", "warn")
+        self.f12.setToolTip("F12 works even while the game is in front: all keys are released at once")
+        foot.addWidget(self.f12, 1)
         self.reset_estop_btn = button("Reset emergency stop", "rotate-ccw", "Allow the bot to start again")
         self.reset_estop_btn.hide(); foot.addWidget(self.reset_estop_btn)
         hero.body.addLayout(foot)
@@ -91,8 +99,9 @@ class DashboardPage(q.ScrollArea):
         row = QHBoxLayout(); row.setSpacing(T.SPACE_M)
         row.addWidget(icon_label("eye", T.TEXT_MUTED, T.ICON_M))
         dcol = QVBoxLayout(); dcol.setSpacing(0)
-        dcol.addWidget(label("Markers on the game", "title"))
-        dcol.addWidget(label("Boxes on monsters, your target and the farming edges, drawn over MapleStory", "caption", wrap=True))
+        dcol.addWidget(label("Show detection overlay", "title"))
+        dcol.addWidget(label("Boxes on monsters, your target and the farming edges, drawn on top of MapleStory",
+                             "caption", wrap=True))
         row.addLayout(dcol, 1)
         self.markers = q.SwitchButton(); self.markers.setOnText(""); self.markers.setOffText("")
         self.markers.setToolTip(classic.overlay_chk.toolTip())
@@ -194,7 +203,9 @@ class DashboardPage(q.ScrollArea):
         self.stop_btn.setEnabled(v.farming)
         self.mode.setEnabled(not v.farming)
         self.reset_estop_btn.setVisible(bool(v.estop))
-        self.stats.setText("  ·  ".join(f"{k} {val}" for k, val in v.stats))
+        self.chip_row.setVisible(bool(v.stats))
+        for k, val in v.stats:
+            self.chips[k].set(val)
         for tile in v.tiles:
             self.tiles[tile.key].set(tile)
         if self.markers.isChecked() != self.c.overlay_chk.isChecked():
