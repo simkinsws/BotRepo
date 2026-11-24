@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         self.overlay_chk.setChecked(bool(self.settings.get("overlay", True)))
         self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
         self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
+        self.calibration_factory = CalibrationDialog; self.wizard_factory = None   # the modern UI supplies its own
         r1.addStretch(1)
         # row 2: profile, calibration, diagnostics
         r2 = QHBoxLayout()
@@ -268,7 +269,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Calibrate", "Press START first (or choose a screenshot file) so there is a "
                                                        "frame to calibrate on.")
             return
-        dlg = CalibrationDialog(self.profile, frame, grab_frame=self._current_frame, parent=self)
+        dlg = self.calibration_factory(self.profile, frame, grab_frame=self._current_frame, parent=self)
         if dlg.exec():
             try:
                 self.profile = dlg.result_profile()
@@ -286,7 +287,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "farm", None) is not None:
             self.farm.stop_farm("Monster Wizard opened")          # the user fights by hand: the bot must be idle
         from .monster_wizard import MonsterWizard
-        dlg = MonsterWizard(self.profile, self.worker.latest, parent=self)
+        dlg = (self.wizard_factory or MonsterWizard)(self.profile, self.worker.latest, parent=self)
         if dlg.exec() and dlg.result_profile is not None:
             self.profile = dlg.result_profile
             if self.engine:

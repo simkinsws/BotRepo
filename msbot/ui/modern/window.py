@@ -34,6 +34,8 @@ class ModernWindow(QWidget):
         self.setWindowTitle("MS Farm Bot")
         self.classic = classic or MainWindow(store, source_factory=source_factory)    # the controller (hidden)
         c = self.classic
+        from .dialogs import ModernCalibrationDialog, ModernMonsterWizard
+        c.calibration_factory, c.wizard_factory = ModernCalibrationDialog, ModernMonsterWizard   # same logic, new look
         lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(0)
         self.sidebar = Sidebar(NAV, BOTTOM)
         self.sidebar.navigate.connect(self._nav)

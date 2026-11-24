@@ -1,4 +1,4 @@
-"""Screenshots of every screen at a normal desktop size (1200 x 820, sidebar open) with live demo data, for sharing.
+r"""Screenshots of every screen at a normal desktop size (1200 x 820, sidebar open) with live demo data, for sharing.
 Usage: .venv-ui\Scripts\python.exe tools\share_screenshots.py [out_dir]"""
 import os
 import shutil
@@ -56,9 +56,9 @@ w.close(); app.processEvents(); game.terminate()
 
 from types import SimpleNamespace                                       # noqa: E402
 
-from msbot.ui.calibration import CalibrationDialog                      # noqa: E402
-from msbot.ui.map_chooser import MapChooser                             # noqa: E402
-from msbot.ui.monster_wizard import MonsterWizard                       # noqa: E402
+from msbot.ui.modern.dialogs import ModernCalibrationDialog as CalibrationDialog  # noqa: E402
+from msbot.ui.modern.dialogs import ModernMapChooser as MapChooser      # noqa: E402
+from msbot.ui.modern.dialogs import ModernMonsterWizard as MonsterWizard  # noqa: E402
 
 
 def shot(d, name, size):
@@ -66,12 +66,15 @@ def shot(d, name, size):
 
 
 shot(MapChooser(ConfigStore(tempfile.mkdtemp()), maplib.load_packs(), grab=lambda: None, old_store=old),
-     "7_map_chooser.png", (900, 600))
+     "7_map_chooser.png", (1120, 720))
 prof, _ = old.load_profile("forest_of_wisdom")
 frame = cv2.imread(os.path.join(ROOT, "live_runs", "setup_forest_of_wisdom", "023.png"))
-shot(CalibrationDialog(prof, frame, grab_frame=lambda: frame), "8_calibration.png", (1200, 800))
+shot(CalibrationDialog(prof, frame, grab_frame=lambda: frame), "8_calibration.png", (1360, 880))
 wz = MonsterWizard(prof, lambda: SimpleNamespace(image=frame, obs=SimpleNamespace(player=None, frame_id=1, t=0.0)))
 wz.timer.stop()
-shot(wz, "9_monster_wizard.png", (1000, 720))
+shot(wz, "9_monster_wizard.png", (920, 780))
+wz2 = MonsterWizard(prof, lambda: SimpleNamespace(image=frame, obs=SimpleNamespace(player=SimpleNamespace(x=686, feet_y=488, box=(680, 430, 692, 445), facing="right"), frame_id=1, t=0.0)))
+wz2.timer.stop(); wz2.take_picture(); wz2._on_box(400, 430, 470, 492); wz2.name.setText("slime")
+shot(wz2, "9b_monster_wizard_box.png", (920, 780))
 shutil.rmtree(tmp, True)
 print("saved to", OUT)

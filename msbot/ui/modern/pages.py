@@ -1,6 +1,6 @@
 """Smaller pages of the modern UI: related actions grouped by task. Every button calls the classic controller."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import theme as T
 from .components import Card, button, icon_label, label, q
@@ -92,22 +92,65 @@ def field_row(text, widget, tip=None, help=None):
     return FieldRow(text, widget, tip, help=help)
 
 
+class MonsterTile(QFrame):
+    """One configured monster: picture, name, hunting state, pose, template size / threshold / feet."""
+
+    def __init__(self, m, pic, size, parent=None):
+        super().__init__(parent)
+        from .components import Dot
+        self.setObjectName("tile"); self.setFixedWidth(230)
+        self.setToolTip(f"{m.name}: threshold {m.threshold}, feet {m.feet_offset} px"
+                        + (f", pose of {m.group}" if m.group and m.group != m.name else ""))
+        v = QVBoxLayout(self); v.setContentsMargins(10, 10, 10, 10); v.setSpacing(4)
+        img = QLabel(); img.setFixedHeight(96); img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        img.setStyleSheet(f"background: {T.BG}; border-radius: 8px;")
+        if pic is not None:
+            import cv2
+            import numpy as np
+            from PySide6.QtGui import QPixmap
+            from ..widgets import to_qimage
+            bgr = np.ascontiguousarray(pic[..., :3]); k = min(200 / bgr.shape[1], 90 / bgr.shape[0])
+            im = cv2.resize(bgr, (max(1, int(bgr.shape[1] * k)), max(1, int(bgr.shape[0] * k))),
+                            interpolation=cv2.INTER_NEAREST if k > 1 else cv2.INTER_AREA)
+            img.setPixmap(QPixmap.fromImage(to_qimage(im)))
+        v.addWidget(img)
+        v.addWidget(label(m.name.replace("_", " ").capitalize(), "title"))
+        st = QHBoxLayout(); st.setSpacing(6)
+        st.addWidget(Dot(T.SUCCESS if m.enabled else T.NEUTRAL, 8))
+        st.addWidget(label("Hunting" if m.enabled else "Off", "caption"))
+        if m.group and m.group != m.name:
+            st.addWidget(label(f"  ·  pose of {m.group.replace('_', ' ')}", "caption"))
+        st.addStretch(1); v.addLayout(st)
+        v.addWidget(label(f"{size}   ·   threshold {m.threshold:.2f}   ·   feet {m.feet_offset} px", "caption"))
+
+
 class MonstersPage(Page):
     def __init__(self, classic, parent=None):
-        super().__init__("Monsters", "Teach the bot the monsters of this map. Both need the bot connected to the "
-                         "game (Start, or Connect on the Diagnostics page).", parent)
+        super().__init__("Monsters", "Manage the monsters of this map. The Wizard and calibration need the bot "
+                         "connected to the game (Start, or Connect on Diagnostics).", parent)
+        from .components import FlowButtons
         c = classic
         self.wizard_btn = button("Open Monster Wizard", "wand-sparkles", c.wizard_btn.toolTip(), primary=True)
         self.wizard_btn.clicked.connect(c.monster_wizard)
-        self.action_card("wand-sparkles", "Monster Wizard (recommended)",
-                         "Draw a box around one monster, fight it for about 45 seconds, then confirm what the bot "
-                         "learned. Easiest way to add a monster.", self.wizard_btn)
         self.calib_btn = button("Open calibration", "scan-search", "Manual calibration: character, monsters, "
                                 "HP / MP bars and minimap, step by step")
         self.calib_btn.clicked.connect(c.calibrate)
-        self.action_card("scan-search", "Manual calibration",
-                         "Set up the character, monsters, HP / MP bars and minimap by hand (Quick Setup included).",
-                         self.calib_btn)
+        self.save_btn = button("Save setup", "save", "Save the monster and calibration changes of this map")
+        self.save_btn.clicked.connect(c.save_profile)
+        tiles = []
+        for ic, title, text, b in (("wand-sparkles", "Monster Wizard", "Add a monster with a guided flow (recommended)",
+                                    self.wizard_btn),
+                                   ("scan-search", "Manual calibration", "Character, monsters, HP / MP and minimap",
+                                    self.calib_btn),
+                                   ("save", "Save setup", "Keep your changes for next time", self.save_btn)):
+            t = QFrame(); t.setObjectName("card"); t.setFixedWidth(300)
+            tv = QVBoxLayout(t); tv.setContentsMargins(T.SPACE_L, T.SPACE_M, T.SPACE_L, T.SPACE_M); tv.setSpacing(4)
+            hr = QHBoxLayout(); hr.setSpacing(T.SPACE_S); hr.addWidget(icon_label(ic, T.ACCENT, T.ICON_L))
+            hr.addWidget(label(title, "title"), 1); tv.addLayout(hr)
+            tv.addWidget(label(text, "caption", wrap=True))
+            br = QHBoxLayout(); br.addStretch(1); br.addWidget(b); tv.addLayout(br)
+            tiles.append(t)
+        self.lay.addWidget(FlowButtons(tiles))
         self.setup = Card("Setup", "settings")                   # classic profiles only (map mode: Change map)
         r = QHBoxLayout(); r.setSpacing(T.SPACE_S)
         self.profile = q.ComboBox(); self.profile.setMinimumHeight(T.CONTROL_H)
@@ -118,10 +161,33 @@ class MonstersPage(Page):
         self.setup.body.addLayout(r); self.lay.addWidget(self.setup)
         self.profile.currentTextChanged.connect(lambda n: n and self._ready and n != c.profile.name and c.switch_profile(n))
         self._ready, self._names, self.c = False, None, c
-        self.save_btn = button("Save setup", "save", "Save the monster and calibration changes of this map")
-        self.save_btn.clicked.connect(c.save_profile)
-        self.action_card("save", "Save setup", "Keeps your calibration changes for next time.", self.save_btn)
+        self.gallery_card = Card("Configured monsters", "ghost")
+        self.gallery_count = label("", "caption"); self.gallery_card.header.addWidget(self.gallery_count)
+        self.gallery = FlowButtons([]); self.gallery_card.body.addWidget(self.gallery)
+        self.gallery_card.body.addWidget(label("To change or remove a monster, use Manual calibration. Which monsters "
+                                               "are hunted is chosen when you pick the map.", "caption", wrap=True))
+        self.lay.addWidget(self.gallery_card)
+        self._sig = None
         self.finish(); self.refresh()
+
+    def _signature(self):
+        p = self.c.profile
+        return (p.name, tuple((m.name, m.enabled, m.threshold, m.feet_offset, m.group) for m in p.monsters),
+                tuple(sorted(p.templates)))
+
+    def _rebuild_gallery(self):
+        from ...config import monster_key
+        fl = self.gallery.flow
+        fl.takeAllWidgets()                                      # removes and deletes the old tiles
+        p = self.c.profile
+        pack = self.c.farm.expected_map()
+        for m in p.monsters:
+            t = p.template(monster_key(m.name, "left")) if p.template(monster_key(m.name, "left")) is not None                 else p.template(monster_key(m.name, "right"))
+            pic = pack.photos.get(m.name) if pack is not None else None
+            size = f"{t.shape[1]}x{t.shape[0]}" if t is not None else "no template"
+            fl.addWidget(MonsterTile(m, pic if pic is not None else t, size))
+        hunted = sum(m.enabled for m in p.monsters)
+        self.gallery_count.setText(f"{len(p.monsters)} configured  ·  {hunted} hunted")
 
     def refresh(self):
         c = self.c
@@ -133,6 +199,9 @@ class MonstersPage(Page):
             self.profile.setCurrentText(c.profile.name)
         self.profile.setEnabled(c.profile_box.isEnabled())
         self._ready = True
+        sig = self._signature()
+        if sig != self._sig:
+            self._sig = sig; self._rebuild_gallery()
 
 
 class DiagnosticsPage(Page):

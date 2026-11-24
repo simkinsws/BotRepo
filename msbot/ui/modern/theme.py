@@ -48,7 +48,8 @@ SIDEBAR_AUTO_EXPAND_W = 980  # the sidebar opens by itself only from this window
 # windows built from plain Qt widgets by the classic code (map chooser, calibration, Monster Wizard, message boxes,
 # the classic window itself): themed with the same tokens by type-scoped rules, so QFluentWidgets controls (which
 # carry their own style) are never touched.
-PLAIN_SCOPES = ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox", "QInputDialog", "MainWindow")
+PLAIN_SCOPES = ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox", "QInputDialog", "MainWindow",
+                "ModernMapChooser", "ModernCalibrationDialog", "ModernMonsterWizard")
 
 
 def plain_qss(primary=ACCENT, primary_hover=ACCENT):
@@ -64,6 +65,20 @@ def plain_qss(primary=ACCENT, primary_hover=ACCENT):
         {S} QPushButton:disabled {{ color: {TEXT_FAINT}; border-color: {CARD_BORDER}; background: {CARD}; }}
         {S} QPushButton:default {{ background: {primary}; color: #0E1013; border: 1px solid {primary}; font-weight: 600; }}
         {S} QPushButton:default:hover {{ background: {primary_hover}; }}
+        {S} QPushButton[primary="true"] {{ background: {primary}; color: #0E1013; border: 1px solid {primary};
+            font-weight: 600; }}
+        {S} QPushButton[primary="true"]:hover {{ background: {primary_hover}; }}
+        {S} QPushButton[primary="true"]:disabled {{ background: {FIELD}; color: {TEXT_FAINT}; border-color: {CARD_BORDER}; }}
+        {S} QScrollArea {{ background: transparent; border: none; }}
+        {S} QScrollArea > QWidget > QWidget {{ background: transparent; }}
+        {S} QFrame#card {{ background: {CARD}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS}px; }}
+        {S} QFrame#tile {{ background: {CARD}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL}px; }}
+        {S} QFrame#tile[selected="true"] {{ border: 2px solid {ACCENT}; background: {ACCENT_SOFT}; }}
+        {S} QLabel[role="muted"] {{ color: {TEXT_MUTED}; }}
+        {S} QLabel[role="caption"] {{ color: {TEXT_MUTED}; font-size: {SIZE_CAPTION}pt; }}
+        {S} QLabel[role="title"] {{ font-size: {SIZE_TITLE}pt; font-weight: 600; }}
+        {S} QLabel[role="page"] {{ font-size: {SIZE_PAGE}pt; font-weight: 600; }}
+        {S} QLabel[role="overline"] {{ color: {TEXT_FAINT}; font-size: {SIZE_CAPTION}pt; font-weight: 600; }}
         {S} QLineEdit, {S} QSpinBox, {S} QDoubleSpinBox, {S} QComboBox, {S} QPlainTextEdit, {S} QTextEdit {{
             background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL - 2}px;
             padding: 4px 8px; selection-background-color: {ACCENT}; selection-color: #0E1013; }}
@@ -92,6 +107,7 @@ def plain_qss(primary=ACCENT, primary_hover=ACCENT):
         {S} QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
         {S} QScrollBar::handle:horizontal {{ background: {FIELD}; border-radius: 4px; min-width: 30px; }}
         {S} QScrollBar::add-line, {S} QScrollBar::sub-line {{ width: 0; height: 0; }}
+        {S} QScrollBar::add-page, {S} QScrollBar::sub-page {{ background: none; }}
         {S} QProgressBar {{ background: {FIELD}; border: none; border-radius: 4px; color: {TEXT}; text-align: center; }}
         {S} QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
         {S} QSplitter::handle {{ background: {DIVIDER}; }}""")

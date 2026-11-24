@@ -395,6 +395,9 @@ the classic window (hidden controller) - same methods, threads, settings and saf
 sidebar opens it as the fallback. Design tokens: `msbot/ui/modern/theme.py`; components: `components.py`; plain
 language status: `status.py`. Screenshots: `tools/modern_screenshots.py`, `tools/modern_dialog_shots.py`;
 CPU/memory: `tools/ui_benchmark.py classic|modern`.
+Dialogs (map chooser, calibration, Monster Wizard) are subclasses in `msbot/ui/modern/dialogs.py`: same canvas,
+selection logic, callbacks and saving as the classic ones (the classic dialog tests are rerun against them in
+`tests/test_modern_dialogs.py`); the classic launchers keep the classic dialogs.
 Known library issue: QFluentWidgets' SpinBox shows no value on PySide6 6.12 (text field laid out 1 px wide) - a
 themed Qt spin box is used instead.
 

@@ -37,6 +37,10 @@ def main(argv=None):
     from .ui.modern.window import ModernWindow
 
     class ModernSession(MapSession):
+        def make_chooser(self):
+            from .ui.modern.dialogs import ModernMapChooser
+            return ModernMapChooser(self.store, self.packs, grab=self.grab, old_store=self.old_store)
+
         def open_window(self, pack):
             self.pack = pack
             w = ModernWindow(self.store)

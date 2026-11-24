@@ -118,6 +118,36 @@ def danger_button(text, icon_name, tip=None):
     return b
 
 
+class StepIndicator(QWidget):
+    """Numbered steps joined by a line: done = filled blue with a check, current = filled blue, next = outlined."""
+
+    def __init__(self, n, parent=None):
+        super().__init__(parent)
+        self.n, self.current = n, 0; self.setFixedHeight(40); self.setMinimumWidth(48 * n)
+
+    def set_current(self, i):
+        if i != self.current:
+            self.current = i; self.update()
+
+    def paintEvent(self, _):
+        from PySide6.QtCore import QPointF, QRectF
+        from PySide6.QtGui import QFont, QPen
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r, w = 15, self.width(); cy = self.height() / 2
+        xs = [r + 2 + i * (w - 2 * r - 4) / max(1, self.n - 1) for i in range(self.n)]
+        for i in range(self.n - 1):
+            p.setPen(QPen(QColor(T.ACCENT if i < self.current else T.CARD_BORDER), 2))
+            p.drawLine(QPointF(xs[i] + r, cy), QPointF(xs[i + 1] - r, cy))
+        f = QFont(self.font()); f.setBold(True); p.setFont(f)
+        for i, x in enumerate(xs):
+            done, cur = i < self.current, i == self.current
+            p.setPen(QPen(QColor(T.ACCENT if (done or cur) else T.TEXT_FAINT), 2))
+            p.setBrush(QColor(T.ACCENT if (done or cur) else T.CARD))
+            p.drawEllipse(QPointF(x, cy), r, r)
+            p.setPen(QColor(T.ON_COLOR if (done or cur) else T.TEXT_MUTED))
+            p.drawText(QRectF(x - r, cy - r, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter, "✓" if done else str(i + 1))
+
+
 class ActionButton(QPushButton):
     """Large semantic action (Start = green, Stop = red): solid colour, white label + icon, hover/pressed/disabled."""
 
