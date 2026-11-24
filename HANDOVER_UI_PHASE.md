@@ -134,8 +134,29 @@ py -3.14 -m venv .venv-ui
 .venv-ui\Scripts\python.exe -m pip install -r requirements-ui-lock.txt
 ```
 
-Limits: versions are pinned but there are no package hashes, so a reinstall trusts PyPI to serve the same files. A
-clean rebuild from the lock files has not been run yet.
+Limits: versions are pinned but there are no package hashes, so a reinstall trusts PyPI to serve the same files.
+
+## 6. Final checks (24 Nov 2026, before closing the phase)
+
+- **Reproducibility:** two fresh virtual environments were built from the lock files with pip's cache off (fresh
+  downloads from PyPI). The installed packages equal the lock files exactly and `pip check` is clean. Full suite
+  in them: 295 tests OK (modern) and 278 OK (classic, 46 skipped because they need QFluentWidgets). The existing
+  `.venv` / `.venv-ui` were not touched; the temporary environments were deleted afterwards.
+- **Backup:** `C:\GIT\MapleStoryFarmingBot_data_backup_20261124-225538` holds `data\`, `data_maps\` and `maps\`
+  (2,557 files, 214 MB, every file verified by SHA-256). It is outside the repository, so it can never be committed.
+  `data_maps\` was still empty (the map launchers have not been used on the real game yet).
+  Restore: close the bot and copy the folders back.
+- **Private configuration:** `data\`, `data_maps\`, `live_runs\` and both environments are ignored by Git; no
+  settings file was ever committed and the repository has no remote. The real alert channel name was hard-coded in
+  two screenshot tools; they now use a placeholder (commit `236a950`). Older commits still contain that name -
+  harmless while the repository stays local, but pick a private channel (Alerts -> Generate) before sharing it.
+- **Rollback:** the documented commands were run in the project folder: `ui-modern-stable-2` (tests OK),
+  `ui-modern-stable-1` (272 tests OK) and `main` (233 tests OK, no `run_modern.cmd` as documented), then back to
+  `ui-redesign-prototype`. Data folders were byte-identical before and after.
+- **Compatibility with saved configuration:** on every version a copy of the backup loaded with no loss (app
+  settings incl. alert channel, both profiles with 3 monsters and 8 templates each, farm settings not reset to
+  defaults, no file quarantined), map profiles were built from both map packs reusing the saved character, and the
+  classic and modern windows opened with it. The settings, map and farm code is identical on all versions.
 
 ## 5. Remaining limitations
 
