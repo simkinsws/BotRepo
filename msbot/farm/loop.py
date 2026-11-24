@@ -1,0 +1,318 @@
+"""Farm loop thread: newest Observation -> Planner -> (mode-dependent) input. See planner.py and input.py. Modes:
+  off            nothing runs
+  dry_run        decisions only; "attempted input" shows what WOULD be sent; nothing is sent
+  movement_only  APPROACH / SEARCH walk by HOLDING the direction key with a short lease that every new decision renews
+                 (smooth, human-like walking; live feedback: separate pulses looked stop-and-go). Any other decision
+                 releases at once; the input watchdog releases when the lease expires, focus is lost or the E-stop
+                 latches. ATTACK sends nothing.
+  attack         (Gate C) movement as above + basic attacks. On ATTACK: walking keys are released; if the character
+                 faces away from the target, one short direction tap turns it; otherwise one attack burst (key held
+                 attack_burst_s) at most every attack_interval_s. After EVERY tap/burst nothing more is sent until an
+                 observation captured AFTER it arrives (reassessment: the target may be gone, moved or out of range).
+                 A target that never disappears after max_bursts_per_target bursts, or a character that does not turn
+                 after max_turn_attempts taps, latches a stop (the game may not accept the key: never assumed).
+Movement is verified while walking (never assumed): the minimap marker or the character's screen x must move in the
+walking direction; knockback (moving the other way) is not counted; `unconfirmed_limit` periods of no_move_s without
+movement latch a stop. A character missing for `lost_stop_s` also latches a stop (death, map change or a
+verification window: the bot never interacts with those); HP below min_hp_pct latches a stop (no potions yet)."""
+import logging
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+from .ground import GroundTracker
+from .planner import Planner, State
+
+log = logging.getLogger("msbot.farm")
+MIN_SCREEN_PX = 4.0             # character screen-x change that also proves movement (camera not following)
+TARGET_TRACK_PX = 40.0          # attacked monster within this screen distance of the last one = same target
+KNOCKBACK_SCREEN_PX = 12.0      # screen move the other way that counts as knockback (live: camera drift ~5-7 px)
+
+
+@dataclass
+class FarmStatus:
+    mode: str = "off"
+    running: bool = False
+    state: str = "-"
+    reason: str = ""
+    target: str = "-"
+    attempted: str = "-"
+    stopped_reason: str = ""
+    pulses: int = 0
+    confirmed: int = 0
+    unconfirmed_streak: int = 0
+    latency_ms: deque = field(default_factory=lambda: deque(maxlen=200))     # observation capture -> key-down
+    attacks: int = 0                # attack bursts sent (Gate C)
+    turns: int = 0                  # turn taps sent
+    target_bursts: int = 0          # bursts on the current target
+
+
+class FarmLoop:
+    def __init__(self, get_obs, cfg, engine=None, estop=None, notify=None, clock=time.monotonic):
+        """get_obs() -> newest Observation (or None); engine: InputEngine (required for movement_only)."""
+        self.get_obs, self.cfg, self.engine, self.estop = get_obs, cfg, engine, estop
+        self.notify = notify or (lambda msg: None)
+        self.clock = clock
+        self.planner = Planner(cfg)
+        self.status = FarmStatus()
+        self._lock = threading.Lock(); self._stop = threading.Event(); self._thread = None
+        self._move_run = None           # (direction, marker_x, screen_x, t) since the walk / last confirmation
+        self._last_seen = None          # last time the character was seen while running
+        self.ground = GroundTracker(cfg.slope_max, cfg.fall_tol_px, cfg.slope_step_px)
+        self._reset_attack()
+
+    def _reset_attack(self):
+        self._atk_x = None              # screen x of the target being attacked (same target = within TARGET_TRACK_PX)
+        self._atk_bursts = 0; self._atk_turns = 0
+        self._last_burst_t = None       # clock time of the last attack burst (cooldown)
+        self._burst_dir = None          # direction the last burst was aimed (= facing while the swing pose lasts)
+        self._turn_t = None             # clock time of the last turn tap (facing judged only after turn_settle_s)
+        self._turn_dir = None           # direction of that tap (no turning straight back within turn_commit_s)
+        self._tap_from = None           # observed facing when it was sent (a changed facing = the tap worked)
+        self._last_key_t = None         # clock time of the last tap/burst: act again only on a LATER observation
+
+    # ---- control (UI thread)
+    def start(self, mode):
+        if mode not in ("dry_run", "movement_only", "attack"):
+            raise ValueError(f"mode {mode!r} is not available in this build")
+        if mode in ("movement_only", "attack") and self.engine is None:
+            raise ValueError(f"{mode} needs an input engine")
+        self.stop("restart")
+        self.planner.reset(); self._move_run = None; self._last_seen = self.clock(); self._reset_attack()
+        self.ground.reset()
+        with self._lock:
+            self.status = FarmStatus(mode=mode, running=True)
+        self._stop.clear()
+        if mode in ("movement_only", "attack"):
+            self.engine.start_watchdog()                         # releases held keys when their lease runs out
+        self._thread = threading.Thread(target=self._run, name="farm-loop", daemon=True); self._thread.start()
+        c = self.cfg
+        log.info("farm loop started in %s mode | edges LEFT %s (y %s) .. RIGHT %s (y %s), turn %.1f px early", mode,
+                 c.left_bound, c.left_bound_y, c.right_bound, c.right_bound_y, c.edge_lookahead_px)
+
+    def stop(self, reason="stopped by user"):
+        self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(2.0)
+        self._thread = None
+        if self.engine is not None:
+            self.engine.stop_watchdog()                          # also releases every held key
+        with self._lock:
+            if self.status.running:
+                self.status.running = False; self.status.stopped_reason = reason
+                log.info("farm loop stopped: %s", reason)
+
+    def snapshot(self):
+        with self._lock:
+            s = self.status
+            return FarmStatus(s.mode, s.running, s.state, s.reason, s.target, s.attempted, s.stopped_reason, s.pulses,
+                              s.confirmed, s.unconfirmed_streak, deque(s.latency_ms), s.attacks, s.turns,
+                              s.target_bursts)
+
+    # ---- loop (farm thread)
+    def _latch(self, why):
+        log.warning("farm loop latched stop: %s", why)
+        if self.engine is not None:
+            self.engine.release_all()
+        with self._lock:
+            self.status.running = False; self.status.stopped_reason = why
+        self._stop.set()
+        self.notify(why)
+
+    def _run(self):
+        last_id = None
+        try:
+            while not self._stop.is_set():
+                o = self.get_obs()
+                if o is None or o.frame_id == last_id:
+                    self._stop.wait(0.01); continue
+                last_id = o.frame_id
+                self.tick(o)
+        except Exception as e:                                   # never leave a key held on an error
+            log.exception("farm loop error")
+            self._latch(f"error: {type(e).__name__}: {e}")
+
+    def tick(self, o):
+        """One decision on observation `o` (also called directly by tests)."""
+        now = self.clock()
+        estop = self.estop is not None and self.estop.latched
+        d = self.planner.decide(o, now, estop, facing=self._facing(o))
+        mode = self.status.mode
+        # character-lost watchdog (death, map change, verification challenge, ...): stop, never improvise
+        if o.player is not None:
+            self._last_seen = now
+        elif self._last_seen is not None and now - self._last_seen > self.cfg.lost_stop_s:
+            self._latch(f"character not seen for {now - self._last_seen:.1f}s - stopped (check the game: death, "
+                        f"map change or a verification window?)")
+            return d
+        if estop:
+            self._latch(f"emergency stop: {self.estop.reason}")
+            return d
+        if o.hp is not None and o.hp.percent < self.cfg.min_hp_pct:
+            self._latch(f"HP {o.hp.percent:.0f}% is below {self.cfg.min_hp_pct:.0f}% - stopped (potions come later)")
+            return d
+        if mode != "dry_run" and o.marker is not None:
+            # live 08:58 / 09:xx: a FIXED platform height stopped on normal downhill slopes; the ground reference now
+            # follows slopes and only a drop steeper than any measured slope stops (no climbing yet: never continue
+            # on another level, never guess)
+            walking = self.engine is not None and bool(self.engine.held & {self.cfg.key_left, self.cfg.key_right})
+            fall = self.ground.update(o.marker[0], o.marker[1], walking=walking, t=o.t)
+            if fall:
+                self._latch(f"character dropped off the ground it was walking on: {fall} - fell? stopped; bring "
+                            f"it back and start again")
+                return d
+        self._verify_hold(o, now)
+        if not self.status.running:                              # the verification may have latched a stop:
+            return d                                             # nothing may be sent after that (regression)
+        attempted = "-"
+        held = self.engine.held if self.engine is not None else set()
+        if d.action in ("left", "right"):
+            key = self.cfg.key_left if d.action == "left" else self.cfg.key_right
+            if mode == "dry_run":
+                attempted = f"(dry run) would walk {d.action} (hold {key})"
+            elif o.marker is None:
+                self.engine.release_all(); self._move_run = None
+                attempted = "no minimap position: cannot verify movement - key released, nothing sent"
+            else:
+                r = self.engine.hold(key, self.cfg.hold_lease_s)
+                if r.sent and r.t_down is not None:              # a new walk started (key-down sent now)
+                    with self._lock:
+                        self.status.pulses += 1
+                        self.status.latency_ms.append((r.t_down - o.t) * 1000)
+                    self._move_run = (d.action, o.marker[0], o.player.x, now)
+                    self._atk_x = None; self._atk_bursts = self._atk_turns = 0      # walking: next target is new
+                    self._burst_dir = None                                         # walking turns the character
+                    log.info("walk %s started (%s, dx %+.0f px) | marker x %.1f y %.1f, screen x %.0f | obs->key-down "
+                             "%.0f ms", d.action, d.target.name if d.target else d.state.value.lower(), d.dx or 0,
+                             o.marker[0], o.marker[1], o.player.x, (r.t_down - o.t) * 1000)
+                attempted = f"walking {d.action}: {r.reason}" if r.sent else f"not sent: {r.reason}"
+        elif d.keep_walking and held and not self._near_edge(o, held):
+            attempted = "still walking (no new information: the lease runs on, not renewed)"
+        else:
+            if held and self.engine is not None:
+                self.engine.release_all()
+                log.info("walk stopped: %s - %s", d.state.value, d.reason)
+            self._move_run = None
+            if d.action == "attack":
+                attempted = self._attack(o, d, mode)
+        with self._lock:
+            s = self.status
+            s.state, s.reason, s.attempted = d.state.value, d.reason, attempted
+            s.target = (f"{d.target.name} dx {d.dx:+.0f} px ({d.direction})" if d.target is not None else "-")
+        return d
+
+    def _facing(self, o):
+        """Facing used for targeting: the last burst's direction while the swing pose lasts (it misreads), else
+        the observed one."""
+        if o is None or o.player is None:
+            return None
+        if (self._last_burst_t is not None and self._burst_dir is not None
+                and self.clock() - self._last_burst_t <= self.cfg.attack_pose_s):
+            return self._burst_dir
+        return o.player.facing
+
+    def _near_edge(self, o, held):
+        """No walking on old/cached data close to an edge: the 3 px early turn assumes fresh decisions there."""
+        c = self.cfg
+        if o.marker is None:
+            return True
+        mx, la = o.marker[0], 2 * c.edge_lookahead_px
+        return (("right" in held and c.right_bound is not None and mx >= c.right_bound - la) or
+                ("left" in held and c.left_bound is not None and mx <= c.left_bound + la))
+
+    def _attack(self, o, d, mode):
+        """Gate C: one ATTACK decision -> at most ONE key action (turn tap or attack burst), then reassess."""
+        c, p = self.cfg, o.player
+        facing = self._facing(o)            # mid-swing the hair template reads the wrong way (recorded frames 289/294)
+        turn_first = facing != d.direction
+        if mode == "dry_run":
+            return (f"(dry run) would tap {d.direction} to turn, then attack ({c.key_attack})" if turn_first
+                    else f"(dry run) would attack {d.direction} ({c.key_attack})")
+        if mode != "attack":
+            return "(movement only: attacks need the 'Movement + attacks (Gate C)' mode)"
+        if self._atk_x is None or abs(d.target.x - self._atk_x) > TARGET_TRACK_PX:
+            self._atk_bursts = self._atk_turns = 0               # a different target
+        if self._tap_from is not None and p.facing != self._tap_from:
+            self._atk_turns = 0; self._tap_from = None          # the last tap DID turn (live 13:12:49: false stop)
+        self._atk_x = d.target.x
+        with self._lock:
+            self.status.target_bursts = self._atk_bursts
+        if self._last_key_t is not None and o.t <= self._last_key_t:
+            return "waiting for an observation captured after the last key (reassessing)"
+        if self._turn_t is not None and o.t < self._turn_t + c.turn_settle_s:
+            return "waiting for the turn to show on screen"
+        if turn_first and self._last_burst_t is not None and self.clock() - self._last_burst_t < c.turn_after_burst_s:
+            return "attack swing still playing - turning after it (the game ignores direction keys meanwhile)"
+        if (turn_first and self._turn_dir is not None and d.direction != self._turn_dir and self._turn_t is not None
+                and self.clock() - self._turn_t < c.turn_commit_s):
+            return f"just turned {self._turn_dir} - not turning straight back (monster in front may be mid-hop)"
+        if turn_first:
+            if self._atk_turns >= c.max_turn_attempts:
+                self._latch(f"{self._atk_turns} turn taps did not turn the character {d.direction} (still facing "
+                            f"{facing}) - the game may not accept the input; stopped")
+                return "stopped: character does not turn"
+            key = c.key_left if d.direction == "left" else c.key_right
+            r = self.engine.pulse(key, c.turn_tap_s)
+            if r.sent:
+                self._last_key_t = self._turn_t = self.clock(); self._atk_turns += 1
+                self._turn_dir, self._tap_from = d.direction, p.facing
+                self._burst_dir = None      # live 10:08:00: the old burst direction kept 'facing right' after a left tap
+                with self._lock:
+                    self.status.turns += 1
+                log.info("turn %s: tap sent (facing %s, %s dx %+.0f px)", d.direction, facing, d.target.name, d.dx)
+            return f"turning {d.direction} (facing {facing}): {r.reason}"
+        self._atk_turns = 0
+        if self._last_burst_t is not None and self.clock() - self._last_burst_t < c.attack_interval_s:
+            return f"attack interval ({c.attack_interval_s:.2f}s) - next burst soon"
+        if self._atk_bursts >= c.max_bursts_per_target:
+            self._latch(f"{self._atk_bursts} attack bursts and {d.target.name} is still there (dx {d.dx:+.0f} px) - "
+                        f"attacks seem to have no effect (wrong attack key? not accepted by the game?); stopped")
+            return "stopped: attacks have no visible effect"
+        r = self.engine.pulse(c.key_attack, c.attack_burst_s)
+        if r.sent and r.t_down is not None:
+            # rhythm counted from key-DOWN (live: from key-up + waiting gave ~1 s instead of attack_interval_s)
+            self._last_burst_t = r.t_down; self._last_key_t = self.clock(); self._atk_bursts += 1
+            self._burst_dir = d.direction
+            with self._lock:
+                self.status.attacks += 1; self.status.target_bursts = self._atk_bursts
+                self.status.latency_ms.append((r.t_down - o.t) * 1000)
+            log.info("attack burst %d on %s (dx %+.0f px, facing %s, key %s) | obs->key-down %.0f ms", self._atk_bursts,
+                     d.target.name, d.dx, facing, c.key_attack, (r.t_down - o.t) * 1000)
+        return f"attack burst {self._atk_bursts} on {d.target.name}: {r.reason}"
+
+    def _verify_hold(self, o, now):
+        """While a movement key is held, the character must visibly move in that direction: minimap marker >=
+        min_move_px or screen x >= MIN_SCREEN_PX since the walk (or last confirmation) started. Moving the OTHER way
+        is knockback (live 22:47): restart, not counted. No movement for no_move_s counts once; unconfirmed_limit in a
+        row latch a stop (blocked, or the game does not accept the input). Never assumes a key worked."""
+        run = self._move_run
+        if run is None or self.engine is None:
+            return
+        if not self.engine.held:                                 # released by the watchdog / a pause
+            self._move_run = None; return
+        if o.marker is None or o.player is None:
+            return
+        direction, mx0, px0, t0 = run
+        sign = 1 if direction == "right" else -1
+        moved_map, moved_screen = (o.marker[0] - mx0) * sign, (o.player.x - px0) * sign
+        if moved_map >= self.cfg.min_move_px or moved_screen >= MIN_SCREEN_PX:
+            with self._lock:
+                self.status.confirmed += 1; self.status.unconfirmed_streak = 0
+            self._move_run = (direction, o.marker[0], o.player.x, now)
+            return
+        if moved_map <= -self.cfg.min_move_px or moved_screen <= -KNOCKBACK_SCREEN_PX:
+            self._move_run = (direction, o.marker[0], o.player.x, now)
+            log.info("walk %s: pushed back %+.1f minimap px / %+.0f screen px (knockback?) - not counted as blocked",
+                     direction, moved_map, moved_screen)
+            return
+        if now - t0 < self.cfg.no_move_s:
+            return
+        with self._lock:
+            self.status.unconfirmed_streak += 1
+            streak = self.status.unconfirmed_streak
+        self._move_run = (direction, o.marker[0], o.player.x, now)
+        log.info("walk %s: no visible movement for %.1fs (%d in a row)", direction, now - t0, streak)
+        if streak >= self.cfg.unconfirmed_limit:
+            self._latch(f"{streak} x {self.cfg.no_move_s}s of walking had no visible effect (minimap {moved_map:+.1f} px, "
+                        f"screen {moved_screen:+.0f} px) - the character is blocked or the game does not accept the input")

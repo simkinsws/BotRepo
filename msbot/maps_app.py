@@ -1,0 +1,134 @@
+"""Entry point of the map-library version: python -m msbot.maps_app  (run_maps.cmd)
+
+Same bot as `python -m msbot`, but it starts with 'choose your map', has a 'Change map...' button, and keeps its own
+data in data_maps/. The old launcher (run.cmd) and its data/ folder are not touched; on first use the character is
+copied from the old data folder's active profile."""
+import logging
+import os
+import sys
+
+import numpy as np
+
+from .config import PROJECT_DIR
+
+log = logging.getLogger("msbot.ui")
+
+
+def unsaved_changes(store, p):
+    """True when the bot window's profile differs from what is saved (calibration not saved yet)."""
+    saved, err = store.load_profile(p.name)
+    if err or saved != p or set(saved.templates) != set(p.templates):
+        return True
+    return any(saved.templates[k].shape != v.shape or not np.array_equal(saved.templates[k], v)
+               for k, v in p.templates.items())
+
+
+class MapSession:
+    """Chooser -> bot window -> 'Change map...' (stop everything, back to the chooser) -> bot window ..."""
+
+    def __init__(self, store, packs, grab=None, old_store=None, window_factory=None, ask_save=None):
+        from .ui.main_window import MainWindow
+        self.store, self.packs, self.grab, self.old_store = store, packs, grab, old_store
+        self.window_factory = window_factory or MainWindow
+        self.ask_save = ask_save                    # tests: callable(text) -> "save" | "discard" | "cancel"
+        self.window = None; self.pack = None
+
+    def make_chooser(self):                         # replaceable in tests
+        from .ui.map_chooser import MapChooser
+        return MapChooser(self.store, self.packs, grab=self.grab, old_store=self.old_store)
+
+    def choose(self):
+        """Show the chooser; on 'Open the bot' open the bot window for that map. False = the user quit."""
+        from PySide6.QtWidgets import QDialog
+        ch = self.make_chooser()
+        ok = ch.exec() == QDialog.DialogCode.Accepted
+        pack = ch.pack; ch.deleteLater()
+        if not ok:
+            return False
+        self.open_window(pack)
+        return True
+
+    def open_window(self, pack):
+        from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton
+        self.pack = pack
+        w = self.window_factory(self.store)
+        w.setWindowTitle(f"MS Farm Bot - {pack.name} (F12 = stop)")
+        btn = QPushButton("Change map..."); btn.setToolTip("Stop the bot and choose another map")
+        btn.clicked.connect(self.change_map)
+        row = QHBoxLayout()
+        lbl = QLabel(f"Map: <b>{pack.name}</b> ({pack.region})"); lbl.setStyleSheet("font-size: 13px")
+        row.addWidget(lbl); row.addStretch(1); row.addWidget(btn)
+        w.centralWidget().layout().insertLayout(0, row)                     # new top row; the rest is unchanged
+        w.change_map_btn, w.map_label = btn, lbl
+        self.window = w
+        w.show()
+        log.info("bot window opened for map %r", pack.name)
+
+    def _ask(self, text):
+        if self.ask_save:
+            return self.ask_save(text)
+        from PySide6.QtWidgets import QMessageBox
+        B = QMessageBox.StandardButton
+        r = QMessageBox.question(self.window, "Change map", text, B.Save | B.Discard | B.Cancel, B.Save)
+        return {B.Save: "save", B.Discard: "discard"}.get(r, "cancel")
+
+    def change_map(self):
+        """Stop farming and capture, offer to save unsaved calibration, close the window, show the chooser again."""
+        from PySide6.QtWidgets import QApplication
+        w = self.window
+        if w is None:
+            return False
+        if unsaved_changes(self.store, w.profile):
+            a = self._ask(f"The settings of {self.pack.name} have changes that are not saved yet "
+                          "(e.g. a new calibration).\n\nSave them before changing the map?")
+            if a == "cancel" or (a == "save" and not w.save_profile()):
+                return False
+        w.stop()                                     # stops the farm loop (keys released) and the capture first
+        log.info("change map: bot stopped, leaving %r", self.pack.name)
+        app = QApplication.instance()
+        app.setQuitOnLastWindowClosed(False)         # the chooser comes next; closing this window must not quit
+        try:
+            w.close(); w.deleteLater(); self.window = None
+            if not self.choose():
+                app.quit()
+                return False
+        finally:
+            app.setQuitOnLastWindowClosed(True)
+        return True
+
+
+def main(argv=None):
+    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / "data_maps")   # before anything reads the data folder
+    from .capture import WindowSource, enable_dpi_awareness
+    from .diagnostics import setup_logging
+    from . import maplib
+    enable_dpi_awareness()
+    store = maplib.user_store()
+    setup_logging(store.root / "logs")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    app = QApplication(sys.argv if argv is None else argv)
+    from . import single_instance
+    if not single_instance.acquire():                              # same lock as the old launcher: never two bots
+        QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        return 1
+    settings, old = store.load_app(), maplib.old_store()
+    if not settings.get("ntfy_topic") and old is not None and old.load_app().get("ntfy_topic"):
+        settings["ntfy_topic"] = old.load_app()["ntfy_topic"]       # phone alerts: same channel as the old bot
+        store.save_app(settings)
+    src = WindowSource(settings.get("window_title", "MapleStory"))
+
+    def grab():
+        f = src.grab()
+        return f.image if f.ok else None
+
+    session = MapSession(store, maplib.load_packs(), grab=grab, old_store=maplib.old_store())
+    if not session.choose():
+        return 0
+    rc = app.exec()
+    if session.window is not None:
+        session.window.deleteLater(); app.processEvents()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

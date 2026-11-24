@@ -1,0 +1,45 @@
+{
+  "name": "Perion Street Corner",
+  "region": "Victoria Road",
+  "version": 2,
+  "notes": "Snails (blue and red - same face), stumps and dark stumps (dark stumps hit harder). Tested live in Gates B and C. v2: positions corrected.",
+  "monsters": [
+    {
+      "name": "snail",
+      "enabled": true,
+      "threshold": 0.88,
+      "feet_offset": 32,
+      "min_distance": 15,
+      "max_matches": 25,
+      "bar_offset": 62,
+      "x_offset": 6
+    },
+    {
+      "name": "dark_stump",
+      "enabled": true,
+      "threshold": 0.88,
+      "feet_offset": 44,
+      "min_distance": 15,
+      "max_matches": 25,
+      "bar_offset": 80,
+      "x_offset": -10
+    },
+    {
+      "name": "stump",
+      "enabled": true,
+      "threshold": 0.88,
+      "feet_offset": 43,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 10
+    }
+  ],
+  "farm": {
+    "left_bound": 47.5,
+    "right_bound": 116.5,
+    "left_bound_y": 32.5,
+    "right_bound_y": 31.5,
+    "screen_px_per_minimap_px": 16.21,
+    "scale_samples": 22
+  }
+}

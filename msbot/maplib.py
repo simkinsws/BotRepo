@@ -1,0 +1,216 @@
+"""Built-in map library.
+
+Each map is a read-only *map pack* in maps/<id>/:
+  map.json      name, region, version, the monsters (threshold, feet, HP-bar height, group), the map's own farm
+                values (default edges, map scale)
+  title.png     the map-name line of the in-game minimap window (used to recognise which map the game shows)
+  preview.png   the minimap window, for the map list
+  photos/       <monster>.png, a picture of each monster for the list (optional)
+  templates/    monster_<name>_left/right.png
+
+The user's own things - character templates, keys, HP limit, attack settings, edges they set themselves, monsters
+they add with the Monster Wizard / Quick Setup, values learned while farming - live in the user's data folder as an
+ordinary profile named after the map. A pack never overwrites them; the bot itself (engine, farming) only ever sees
+that ordinary profile, exactly as before.
+"""
+import json
+import logging
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import cv2
+
+from .config import (PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
+                     _build, monster_key)
+
+log = logging.getLogger("msbot.maps")
+
+MAPS_DIR = PROJECT_DIR / "maps"
+TITLE_MIN = 0.90                      # title match score needed to say "the game shows this map"
+TITLE_ROI = (0, 0, 430, 420)          # where the minimap window can be (same as the minimap search area)
+MAP_FARM_KEYS = ("left_bound", "right_bound", "left_bound_y", "right_bound_y",
+                 "screen_px_per_minimap_px", "scale_samples")
+USER_FARM_KEYS = ("attack_range_px", "platform_tol_px", "attack_dy_px", "min_hp_pct", "key_left", "key_right",
+                  "key_attack", "attack_burst_s", "attack_interval_s", "turn_tap_s", "estop_vk")
+
+
+@dataclass(frozen=True)
+class MapPack:
+    id: str
+    name: str
+    region: str = ""
+    version: int = 1
+    notes: str = ""
+    monsters: tuple = ()                                   # tuple[MonsterConfig]
+    farm: dict = field(default_factory=dict, compare=False, hash=False)
+    templates: dict = field(default_factory=dict, compare=False, hash=False)
+    title: object = field(default=None, compare=False, hash=False)
+    preview: object = field(default=None, compare=False, hash=False)
+    photos: dict = field(default_factory=dict, compare=False, hash=False)     # monster name -> photo for the list
+
+    @property
+    def label(self):
+        return f"{self.region} - {self.name}" if self.region else self.name
+
+
+def _img(path, keep_alpha=False):
+    if not Path(path).exists():
+        return None
+    im = cv2.imread(str(path), cv2.IMREAD_UNCHANGED if keep_alpha else cv2.IMREAD_COLOR)
+    return im if im is not None and im.ndim == 3 else None
+
+
+def load_pack(d):
+    d = Path(d)
+    j = json.loads((d / "map.json").read_text(encoding="utf-8"))
+    mons = tuple(_build(MonsterConfig, m) for m in j.get("monsters", []))
+    tpl = {}
+    for m in mons:
+        for facing in ("left", "right"):
+            im = _img(d / "templates" / f"{monster_key(m.name, facing)}.png", keep_alpha=True)
+            if im is None:
+                raise ValueError(f"map {d.name}: template {monster_key(m.name, facing)}.png missing")
+            tpl[monster_key(m.name, facing)] = im
+    farm = {k: v for k, v in j.get("farm", {}).items() if k in MAP_FARM_KEYS}
+    return MapPack(id=d.name, name=j["name"], region=j.get("region", ""), version=int(j.get("version", 1)),
+                   notes=j.get("notes", ""), monsters=mons, farm=farm, templates=tpl,
+                   title=_img(d / "title.png"), preview=_img(d / "preview.png"),
+                   photos={m.name: im for m in mons if (im := _img(d / "photos" / f"{m.name}.png")) is not None})
+
+
+def load_packs(root=None):
+    root = Path(root) if root else MAPS_DIR
+    out = []
+    for d in sorted(p for p in root.iterdir() if (p / "map.json").exists()) if root.exists() else []:
+        try:
+            out.append(load_pack(d))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log.error("map pack %s ignored: %s", d.name, e)
+    return out
+
+
+def identify(frame, packs, roi=TITLE_ROI):
+    """[(score, pack)] best first: how well each map's minimap title appears in the frame (needs the minimap open)."""
+    x1, y1, x2, y2 = roi
+    area = frame[y1:min(y2, frame.shape[0]), x1:min(x2, frame.shape[1]), :3]
+    out = []
+    for p in packs:
+        t = p.title
+        if t is None or area.shape[0] < t.shape[0] or area.shape[1] < t.shape[1]:
+            out.append((0.0, p)); continue
+        out.append((float(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED).max()), p))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def recognised(frame, packs):
+    """The pack whose title is in the frame, or None."""
+    best = identify(frame, packs)
+    return best[0][1] if best and best[0][0] >= TITLE_MIN else None
+
+
+# ------------------------------------------------------------------ user side
+def _has_character(p):
+    return p is not None and "character_left" in p.templates and "character_right" in p.templates
+
+
+def find_character_source(store, old_store=None, exclude=None):
+    """The profile to take the user's character from: the newest profile in the user's folder that has character
+    templates; otherwise the active profile of the old (pre-library) data folder; otherwise None."""
+    best, best_t = None, -1.0
+    for name in store.list_profiles():
+        if name == exclude:
+            continue
+        t = (store.profiles_dir / name / "profile.json").stat().st_mtime
+        if t > best_t:
+            p, _ = store.load_profile(name)
+            if _has_character(p):
+                best, best_t = (store, p), t
+    if best is None and old_store is not None:
+        name = old_store.load_app().get("active_profile")
+        if name in old_store.list_profiles():
+            p, _ = old_store.load_profile(name)
+            if _has_character(p):
+                best = (old_store, p)
+    return best
+
+
+def pack_monster_names(pack):
+    return {m.name for m in pack.monsters}
+
+
+def build_profile(store, pack, enabled=None, old_store=None):
+    """Create or refresh the user's profile for this map and return it.
+
+    - monsters and their templates come from the pack (a newer pack version is picked up automatically); an HP-bar
+      height the user's bot already learned is kept;
+    - monsters the user added themselves (not in the pack) are kept untouched;
+    - enabled: set of monster names to hunt (None = keep the previous choice / the pack default);
+    - character, HP/MP bars and minimap settings: kept if the profile already has a character, otherwise taken
+      from the user's newest profile (or the old data folder on first use);
+    - farm.json: the user's edges / keys / learned scale are kept; map values from the pack fill what is missing.
+    """
+    from .farm.config import FarmConfig, load_farm, save_farm
+    existing = None
+    if pack.id in store.list_profiles():
+        existing, _ = store.load_profile(pack.id)
+    src_store, src = (store, existing) if _has_character(existing) else \
+        (find_character_source(store, old_store, exclude=pack.id) or (None, None))
+
+    old = {m.name: m for m in (existing.monsters if existing else ())}
+    mons, tpl = [], {}
+    for m in pack.monsters:
+        prev = old.get(m.name)
+        on = (m.name in enabled) if enabled is not None else (prev.enabled if prev else m.enabled)
+        bar = prev.bar_offset if prev is not None and prev.bar_offset is not None else m.bar_offset
+        mons.append(replace(m, enabled=on, bar_offset=bar))
+        for f in ("left", "right"):
+            tpl[monster_key(m.name, f)] = pack.templates[monster_key(m.name, f)]
+    names = pack_monster_names(pack)
+    for m in (existing.monsters if existing else ()):
+        if m.name in names:
+            continue
+        on = (m.name in enabled) if enabled is not None else m.enabled
+        mons.append(replace(m, enabled=on))                                 # added by the user
+        for f in ("left", "right"):
+            k = monster_key(m.name, f)
+            if k in existing.templates:
+                tpl[k] = existing.templates[k]
+
+    if src is not None:
+        tpl.update({k: v for k, v in src.templates.items() if k.startswith("character_")})
+        base = dict(character=src.character, minimap=src.minimap, vitals=src.vitals,
+                    monster_interval_s=src.monster_interval_s)
+    else:
+        base = dict(character=CharacterConfig(), minimap=MinimapConfig(), vitals=VitalsConfig())
+    p = Profile(name=pack.id, monsters=tuple(mons), templates=tpl, **base)
+    store.save_profile(p)
+
+    d = store.profiles_dir / pack.id
+    if (d / "farm.json").exists():
+        f = load_farm(d)
+        fill = {k: v for k, v in pack.farm.items()
+                if getattr(f, k) is None and k not in ("screen_px_per_minimap_px", "scale_samples")}
+        if pack.farm.get("scale_samples", 0) > (f.scale_samples or 0):          # the pack measured the map better
+            fill.update({k: pack.farm[k] for k in ("screen_px_per_minimap_px", "scale_samples") if k in pack.farm})
+        f = replace(f, **fill)
+    else:
+        f = FarmConfig()
+        if src_store is not None:
+            uf = load_farm(src_store.profiles_dir / src.name)
+            f = replace(f, **{k: getattr(uf, k) for k in USER_FARM_KEYS})
+        f = replace(f, **pack.farm)
+    save_farm(d, f)
+    (d / "map_pack.json").write_text(json.dumps({"pack": pack.id, "version": pack.version}), encoding="utf-8")
+    log.info("map %r ready (pack v%d): %d monsters (%d hunted), character %s", pack.name, pack.version, len(mons),
+             sum(m.enabled for m in mons), "from " + src.name if src is not None else "NOT SET - use Calibrate")
+    return p
+
+
+def user_store(root=None):
+    """The data folder of the map-library launcher (separate from the old data/ folder, which stays untouched)."""
+    return ConfigStore(root or PROJECT_DIR / "data_maps")
+
+
+def old_store():
+    d = PROJECT_DIR / "data"
+    return ConfigStore(d) if (d / "profiles").exists() else None

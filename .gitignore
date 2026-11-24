@@ -1,0 +1,9 @@
+.venv/
+data/
+__pycache__/
+*.pyc
+live_runs/
+data_maps/
+.venv-ui/
+inspect_out/
+tools/standin_frame.txt

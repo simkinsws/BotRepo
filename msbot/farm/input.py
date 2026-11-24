@@ -1,0 +1,272 @@
+"""Windows keyboard input for Phase 2 (the ONLY module that sends input).
+
+Safety properties (all unit-tested with a fake keyboard):
+  * every key-down is preceded by a foreground check of the game window; nothing is sent otherwise
+  * only short pulses: a key is never held across decisions; key-up is sent in `finally`, even on errors
+  * release_all() on stop / error / emergency stop / program exit (atexit)
+  * emergency stop is LATCHED (stays on until reset by the user), triggered by the UI or a global hotkey (F12,
+    polled with GetAsyncKeyState so it works while the game has focus); it interrupts a running pulse at once
+  * sending a key never means the game accepted it - the farm loop verifies movement from later observations"""
+import atexit
+import ctypes
+import logging
+import sys
+import threading
+import time
+from ctypes import wintypes
+from dataclasses import dataclass
+
+log = logging.getLogger("msbot.input")
+MAX_PULSE_S = 0.5
+
+# hardware scan codes (set 1); extended keys need KEYEVENTF_EXTENDEDKEY
+SCAN = {"left": (0x4B, True), "right": (0x4D, True), "up": (0x48, True), "down": (0x50, True),
+        "ctrl": (0x1D, False), "alt": (0x38, False), "shift": (0x2A, False), "space": (0x39, False),
+        "z": (0x2C, False), "x": (0x2D, False), "c": (0x2E, False), "a": (0x1E, False), "s": (0x1F, False),
+        "d": (0x20, False)}
+
+
+class Win32Keyboard:
+    """SendInput with scan codes (games reading DirectInput/raw scan codes receive these)."""
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x1, 0x2, 0x8
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        # the union must be as large AND as aligned as MOUSEINPUT (32 bytes, 8-byte aligned on x64) -> sizeof(INPUT)
+        # is 40 on 64-bit Windows; a wrong size makes SendInput fail with ERROR_INVALID_PARAMETER (found live)
+        class _U(ctypes.Union):
+            _fields_ = [("pad", ctypes.c_uint64 * 4)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    def __init__(self):
+        if sys.platform != "win32":
+            raise RuntimeError("keyboard input needs Windows")
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
+        self.user32.SendInput.restype = wintypes.UINT
+
+    def _send(self, key, up):
+        code, ext = SCAN[key]
+        ki = self.KEYBDINPUT(0, code, self.KEYEVENTF_SCANCODE | (self.KEYEVENTF_EXTENDEDKEY if ext else 0)
+                             | (self.KEYEVENTF_KEYUP if up else 0), 0, 0)
+        inp = self.INPUT(); inp.type = 1                         # INPUT_KEYBOARD
+        ctypes.memmove(ctypes.addressof(inp.u), ctypes.addressof(ki), ctypes.sizeof(ki))
+        n = self.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+        if n != 1:
+            raise OSError(f"SendInput failed (error {ctypes.get_last_error()}): blocked by UIPI? Run elevated if the "
+                          f"game runs as administrator")
+
+    def down(self, key):
+        self._send(key, False)
+
+    def up(self, key):
+        self._send(key, True)
+
+
+class EmergencyStop:
+    """Latched stop. trigger() from anywhere (UI, hotkey poller, safety checks); reset() only by the user."""
+
+    def __init__(self):
+        self._ev = threading.Event(); self.reason = ""; self._callbacks = []; self._poller = None
+        self._stop_poll = threading.Event()
+
+    @property
+    def latched(self):
+        return self._ev.is_set()
+
+    def on_trigger(self, fn):
+        self._callbacks.append(fn)
+
+    def trigger(self, reason):
+        if not self._ev.is_set():
+            self.reason = reason; self._ev.set()
+            log.warning("EMERGENCY STOP: %s", reason)
+        for fn in self._callbacks:
+            try:
+                fn()
+            except Exception:                                    # pragma: no cover
+                log.exception("emergency-stop callback failed")
+
+    def reset(self):
+        self._ev.clear(); self.reason = ""
+        log.info("emergency stop reset by the user")
+
+    def wait(self, seconds):
+        """Sleep up to `seconds`; returns True at once if the stop is (or becomes) latched."""
+        return self._ev.wait(seconds)
+
+    def start_hotkey(self, vk=0x7B, is_pressed=None, period=0.02):
+        """Poll a global key (default F12). is_pressed is injectable for tests."""
+        if is_pressed is None:
+            gaks = ctypes.WinDLL("user32").GetAsyncKeyState
+            is_pressed = lambda: bool(gaks(vk) & 0x8000)
+        self._stop_poll.clear()
+
+        def run():
+            while not self._stop_poll.wait(period):
+                if is_pressed():
+                    self.trigger(f"hotkey (vk 0x{vk:02X}) pressed")
+        self._poller = threading.Thread(target=run, name="estop-hotkey", daemon=True); self._poller.start()
+
+    def stop_hotkey(self):
+        self._stop_poll.set()
+
+
+@dataclass
+class PulseResult:
+    sent: bool
+    reason: str
+    key: str = ""
+    t_down: float = None
+    t_up: float = None
+
+
+class InputEngine:
+    def __init__(self, keyboard, is_foreground, estop, clock=time.monotonic):
+        self.kb, self.is_foreground, self.estop, self.clock = keyboard, is_foreground, estop, clock
+        self._held = set(); self._lock = threading.Lock()
+        self._lease = {}; self._wd = None; self._wd_stop = threading.Event()
+        estop.on_trigger(self.release_all)
+        atexit.register(self.release_all)
+
+    @property
+    def held(self):
+        with self._lock:
+            return set(self._held)
+
+    def pulse(self, key, seconds):
+        """Press `key` for `seconds` (clamped to MAX_PULSE_S), then release it. Never leaves a key held."""
+        if self.estop.latched:
+            return PulseResult(False, f"emergency stop latched ({self.estop.reason})", key)
+        if key not in SCAN:
+            return PulseResult(False, f"unknown key {key!r}", key)
+        if not self.is_foreground():
+            return PulseResult(False, "game window is not in front - nothing sent", key)
+        seconds = max(0.0, min(float(seconds), MAX_PULSE_S))
+        t_down = None
+        try:
+            with self._lock:
+                self.kb.down(key); self._held.add(key)
+            t_down = self.clock()
+            self.estop.wait(seconds)                             # interrupted at once by the emergency stop
+        finally:
+            self._release(key)
+        t_up = self.clock()
+        if self.estop.latched:
+            return PulseResult(True, "interrupted by emergency stop", key, t_down, t_up)
+        return PulseResult(True, "sent (not yet confirmed by the game)", key, t_down, t_up)
+
+    # ---- held movement with a lease (smooth walking) -------------------------------------------------------
+    def hold(self, key, lease_s):
+        """Keep `key` pressed for at most `lease_s` more seconds; every call renews the lease. Pressing a key releases
+        any OTHER held key first. The watchdog (start_watchdog) releases a key as soon as its lease expires, the game
+        leaves the foreground or the emergency stop latches - so a key is only ever held while fresh decisions keep
+        asking for it."""
+        if self.estop.latched:
+            self.release_all()
+            return PulseResult(False, f"emergency stop latched ({self.estop.reason})", key)
+        if key not in SCAN:
+            return PulseResult(False, f"unknown key {key!r}", key)
+        if not self.is_foreground():
+            self.release_all()
+            return PulseResult(False, "game window is not in front - nothing sent", key)
+        lease_s = max(0.05, min(float(lease_s), MAX_PULSE_S * 2))
+        for other in self.held - {key}:
+            self.release(other)
+        with self._lock:
+            new = key not in self._held
+            if new:
+                self.kb.down(key); self._held.add(key)
+            self._lease[key] = self.clock() + lease_s
+        t = self.clock()
+        return PulseResult(True, "holding (key-down sent)" if new else "holding (lease renewed)", key,
+                           t if new else None, None)
+
+    def release(self, key):
+        if key in self.held:
+            self._release(key)
+        self._lease.pop(key, None)
+
+    def check_leases(self):
+        """One watchdog pass (also called directly by tests)."""
+        if self.estop.latched or (self.held and not self.is_foreground()):
+            self.release_all(); return
+        now = self.clock()
+        for key in list(self.held):
+            if now >= self._lease.get(key, 0.0):
+                self.release(key)
+
+    def start_watchdog(self, period=0.02):
+        if self._wd is not None and self._wd.is_alive():
+            return
+        self._wd_stop.clear()
+
+        def run():
+            while not self._wd_stop.wait(period):
+                try:
+                    self.check_leases()
+                except Exception:                                # pragma: no cover
+                    log.exception("lease watchdog failed")
+        self._wd = threading.Thread(target=run, name="input-watchdog", daemon=True); self._wd.start()
+
+    def stop_watchdog(self):
+        self._wd_stop.set(); self.release_all()
+
+    def _release(self, key):
+        with self._lock:
+            try:
+                self.kb.up(key)
+            finally:
+                self._held.discard(key)
+
+    def release_all(self):
+        """Key-up for every key this program is holding (it never sends key-ups for keys it did not press)."""
+        for key in self.held:
+            self._lease.pop(key, None)
+            try:
+                self._release(key)
+            except Exception:
+                log.exception("key-up failed for %s", key)
+
+
+def _elevated_pid(pid):
+    """True / False, or None if it cannot be determined. An elevated process can't be inspected from a normal one,
+    which is reported as True (that is exactly the case where input would be blocked)."""
+    k, a = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, pid)                       # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        tok = wintypes.HANDLE()
+        if not a.OpenProcessToken(h, 0x0008, ctypes.byref(tok)):
+            return True
+        val, n = wintypes.DWORD(), wintypes.DWORD()
+        if not a.GetTokenInformation(tok, 20, ctypes.byref(val), 4, ctypes.byref(n)):   # TokenElevation
+            return None
+        k.CloseHandle(tok)
+        return bool(val.value)
+    finally:
+        k.CloseHandle(h)
+
+
+def input_blocked_reason(hwnd):
+    """Text why Windows would silently drop our key presses to `hwnd` (UIPI), or None. SendInput does NOT report this
+    failure itself (found live: MapleStory runs elevated, so a normal-user bot's pulses had no effect)."""
+    if sys.platform != "win32" or hwnd is None:
+        return None
+    from ..capture import GAME_EXE, window_process_name
+    name = window_process_name(hwnd)
+    if name != GAME_EXE:                                         # keys only ever go to the real game process
+        return (f"the captured window belongs to {name or 'an unknown process'!s}, not {GAME_EXE}: no input is sent. "
+                f"Start MapleStory, then press STOP and START (capture) so the game window is selected.")
+    pid = wintypes.DWORD(); ctypes.WinDLL("user32").GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    game, me = _elevated_pid(pid.value), _elevated_pid(ctypes.WinDLL("kernel32").GetCurrentProcessId())
+    if game and not me:
+        return ("MapleStory runs as administrator but this bot does not: Windows silently blocks its key presses. "
+                "Close the bot and start it with run_admin.cmd.")
+    return None

@@ -1,0 +1,144 @@
+test_any_pause_releases_immediately (tests.test_farm_input.TestFarmLoop.test_any_pause_releases_immediately) ... ok
+test_attack_mode_is_not_available_yet (tests.test_farm_input.TestFarmLoop.test_attack_mode_is_not_available_yet) ... ok
+test_cached_scan_keeps_walking_but_only_until_the_lease_ends (tests.test_farm_input.TestFarmLoop.test_cached_scan_keeps_walking_but_only_until_the_lease_ends) ... ok
+test_direction_change_releases_the_other_key_first (tests.test_farm_input.TestFarmLoop.test_direction_change_releases_the_other_key_first) ... ok
+test_dry_run_never_sends_anything (tests.test_farm_input.TestFarmLoop.test_dry_run_never_sends_anything) ... ok
+test_emergency_stop_releases_a_held_key_and_latches (tests.test_farm_input.TestFarmLoop.test_emergency_stop_releases_a_held_key_and_latches) ... EMERGENCY STOP: F12
+farm loop latched stop: emergency stop: F12
+ok
+test_knockback_while_walking_is_not_counted (tests.test_farm_input.TestFarmLoop.test_knockback_while_walking_is_not_counted) ... ok
+test_lost_character_latches_a_stop_and_notifies (tests.test_farm_input.TestFarmLoop.test_lost_character_latches_a_stop_and_notifies) ... farm loop latched stop: character not seen for 3.1s - stopped (check the game: death, map change or a verification window?)
+ok
+test_low_hp_latches_a_stop_and_releases (tests.test_farm_input.TestFarmLoop.test_low_hp_latches_a_stop_and_releases) ... farm loop latched stop: HP 22% is below 30% - stopped (potions come later)
+ok
+test_no_movement_while_holding_latches_after_three_periods (tests.test_farm_input.TestFarmLoop.test_no_movement_while_holding_latches_after_three_periods) ... farm loop latched stop: 3 x 0.8s of walking had no visible effect (minimap +0.0 px, screen +0 px) - the character is blocked or the game does not accept the input
+ok
+test_not_in_front_or_attack_sends_nothing (tests.test_farm_input.TestFarmLoop.test_not_in_front_or_attack_sends_nothing) ... ok
+test_screen_movement_counts_when_the_minimap_does_not_change (tests.test_farm_input.TestFarmLoop.test_screen_movement_counts_when_the_minimap_does_not_change) ... ok
+test_search_walks_between_boundaries_only_when_both_are_set (tests.test_farm_input.TestFarmLoop.test_search_walks_between_boundaries_only_when_both_are_set) ... ok
+test_thread_error_releases_keys_and_stops (tests.test_farm_input.TestFarmLoop.test_thread_error_releases_keys_and_stops) ... farm loop error
+Traceback (most recent call last):
+  File "C:\GIT\MapleStoryFarmingBot\msbot\farm\loop.py", line 100, in _run
+    o = self.get_obs()
+  File "C:\GIT\MapleStoryFarmingBot\tests\test_farm_input.py", line 225, in get_obs
+    raise RuntimeError("boom")
+RuntimeError: boom
+farm loop latched stop: error: RuntimeError: boom
+ok
+test_walking_holds_the_key_across_decisions_and_is_confirmed (tests.test_farm_input.TestFarmLoop.test_walking_holds_the_key_across_decisions_and_is_confirmed) ... ok
+test_emergency_stop_interrupts_a_pulse_and_releases_the_key (tests.test_farm_input.TestInputEngine.test_emergency_stop_interrupts_a_pulse_and_releases_the_key) ... EMERGENCY STOP: UI button
+ok
+test_failed_key_down_leaves_nothing_held (tests.test_farm_input.TestInputEngine.test_failed_key_down_leaves_nothing_held) ... ok
+test_global_hotkey_latches_within_100_ms (tests.test_farm_input.TestInputEngine.test_global_hotkey_latches_within_100_ms) ... EMERGENCY STOP: hotkey (vk 0x7B) pressed
+ok
+test_nothing_is_sent_when_the_game_is_not_in_front_or_stop_is_latched (tests.test_farm_input.TestInputEngine.test_nothing_is_sent_when_the_game_is_not_in_front_or_stop_is_latched) ... EMERGENCY STOP: test
+ok
+test_pulse_is_down_then_up_for_the_requested_time (tests.test_farm_input.TestInputEngine.test_pulse_is_down_then_up_for_the_requested_time) ... ok
+test_input_struct_has_the_windows_size (tests.test_farm_input.TestInputStructure.test_input_struct_has_the_windows_size) ... ok
+test_focus_loss_releases_at_once (tests.test_farm_input.TestLeaseWatchdog.test_focus_loss_releases_at_once) ... ok
+test_real_watchdog_thread_releases_an_unrenewed_key (tests.test_farm_input.TestLeaseWatchdog.test_real_watchdog_thread_releases_an_unrenewed_key) ... ok
+test_no_bouncing_at_the_right_boundary (tests.test_farm_input.TestLiveLog2324.test_no_bouncing_at_the_right_boundary) ... ok
+test_one_empty_frame_does_not_flip_the_walk (tests.test_farm_input.TestLiveLog2324.test_one_empty_frame_does_not_flip_the_walk) ... ok
+test_outside_the_area_walks_back_in (tests.test_farm_input.TestLiveLog2324.test_outside_the_area_walks_back_in) ... ok
+test_slightly_old_frames_do_not_stop_the_walk (tests.test_farm_input.TestLiveLog2324.test_slightly_old_frames_do_not_stop_the_walk) ... ok
+test_small_camera_drift_is_not_knockback (tests.test_farm_input.TestLiveLog2324.test_small_camera_drift_is_not_knockback) ... ok
+test_monster_beyond_the_edge_is_ignored_even_away_from_the_edge (tests.test_farm_input.TestMonstersBeyondTheEdge.test_monster_beyond_the_edge_is_ignored_even_away_from_the_edge) ... ok
+test_monster_inside_the_edge_is_still_approached (tests.test_farm_input.TestMonstersBeyondTheEdge.test_monster_inside_the_edge_is_still_approached) ... ok
+test_search_goes_all_the_way_to_the_other_edge (tests.test_farm_input.TestMonstersBeyondTheEdge.test_search_goes_all_the_way_to_the_other_edge) ... ok
+test_cached_monsters_never_cause_an_action (tests.test_farm_planner.TestPauses.test_cached_monsters_never_cause_an_action) ... ok
+test_every_unsafe_condition_pauses_without_action (tests.test_farm_planner.TestPauses.test_every_unsafe_condition_pauses_without_action) ... ok
+test_896_real_frames_violate_no_safety_rule (tests.test_farm_planner.TestReplayRealSession.test_896_real_frames_violate_no_safety_rule) ... ok
+test_attack_needs_the_monster_close_in_height_too (tests.test_farm_planner.TestSlopes.test_attack_needs_the_monster_close_in_height_too) ... ok
+test_height_allowance_grows_with_distance_and_is_capped (tests.test_farm_planner.TestSlopes.test_height_allowance_grows_with_distance_and_is_capped) ... ok
+test_boundaries_stop_movement (tests.test_farm_planner.TestTargeting.test_boundaries_stop_movement) ... ok
+test_engaged_target_in_hit_animation_is_held_not_abandoned (tests.test_farm_planner.TestTargeting.test_engaged_target_in_hit_animation_is_held_not_abandoned) ... ok
+test_other_platform_ignored_nearest_chosen_range_respected (tests.test_farm_planner.TestTargeting.test_other_platform_ignored_nearest_chosen_range_respected) ... ok
+test_dry_run_shows_decisions_and_never_creates_input (tests.test_farm_ui.TestFarmPanel.test_dry_run_shows_decisions_and_never_creates_input) ... MINIMAP_RECOGNITION NOT_FOUND 
+ok
+test_movement_only_needs_game_window_watching_box_and_confirmation (tests.test_farm_ui.TestFarmPanel.test_movement_only_needs_game_window_watching_box_and_confirmation) ... MINIMAP_RECOGNITION NOT_FOUND 
+MINIMAP_RECOGNITION NOT_FOUND 
+ok
+test_movement_refused_when_windows_would_block_the_keys (tests.test_farm_ui.TestFarmPanelRegressions.test_movement_refused_when_windows_would_block_the_keys) ... MINIMAP_RECOGNITION NOT_FOUND 
+ok
+test_second_start_stops_the_first_loop (tests.test_farm_ui.TestFarmPanelRegressions.test_second_start_stops_the_first_loop) ... MINIMAP_RECOGNITION NOT_FOUND 
+ok
+test_file_source_and_scaling (tests.test_foundation.TestCapture.test_file_source_and_scaling) ... ok
+test_window_closed_then_reopened (tests.test_foundation.TestCapture.test_window_closed_then_reopened) ... ok
+test_window_states (tests.test_foundation.TestCapture.test_window_states) ... ok
+test_corrupt_profile_is_kept_and_defaults_used (tests.test_foundation.TestConfig.test_corrupt_profile_is_kept_and_defaults_used) ... could not read C:\Users\Nir\AppData\Local\Temp\tmp1_65y6ya\profiles\bad\profile.json (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); kept a copy as profile.json.corrupt-20261121-233021 and used defaults
+could not read C:\Users\Nir\AppData\Local\Temp\tmp1_65y6ya\config.json (Expecting value: line 1 column 4 (char 3)); kept a copy as config.json.corrupt-20261121-233021 and used defaults
+ok
+test_round_trip_with_templates (tests.test_foundation.TestConfig.test_round_trip_with_templates) ... ok
+test_validation_and_unknown_fields (tests.test_foundation.TestConfig.test_validation_and_unknown_fields) ... ok
+test_full_observation_on_a_synthetic_frame (tests.test_foundation.TestEngineIntegration.test_full_observation_on_a_synthetic_frame) ... ok
+test_invalid_capture_skips_perception_and_clears_cache (tests.test_foundation.TestEngineIntegration.test_invalid_capture_skips_perception_and_clears_cache) ... ok
+test_manual_minimap_mode (tests.test_foundation.TestEngineIntegration.test_manual_minimap_mode) ... ok
+test_minimap_lock_acquire_verify_cover_and_release (tests.test_foundation.TestEngineIntegration.test_minimap_lock_acquire_verify_cover_and_release) ... ok
+test_minimap_never_switches_silently_between_nested_rectangles (tests.test_foundation.TestEngineIntegration.test_minimap_never_switches_silently_between_nested_rectangles) ... ok
+test_monster_cache_is_labelled_and_expires (tests.test_foundation.TestEngineIntegration.test_monster_cache_is_labelled_and_expires) ... ok
+test_one_failing_detector_does_not_stop_the_others (tests.test_foundation.TestEngineIntegration.test_one_failing_detector_does_not_stop_the_others) ... ok
+test_profile_swap_discards_old_detections (tests.test_foundation.TestEngineIntegration.test_profile_swap_discards_old_detections) ... ok
+test_snapshot (tests.test_foundation.TestEngineIntegration.test_snapshot) ... ok
+test_worker_thread_publishes_logs_changes_and_stops (tests.test_foundation.TestEngineIntegration.test_worker_thread_publishes_logs_changes_and_stops) ... ok
+test_engine_switches_the_fast_search_off_when_it_misses (tests.test_foundation.TestFastSearchSafety.test_engine_switches_the_fast_search_off_when_it_misses) ... ok
+test_exact_game_title_beats_a_browser_tab (tests.test_foundation.TestWindowChoice.test_exact_game_title_beats_a_browser_tab) ... ok
+test_scan_code_pulses_reach_the_focused_window (tests.test_os_input.TestRealSendInput.test_scan_code_pulses_reach_the_focused_window) ... skipped 'set MSBOT_OS_INPUT_TEST=1 to send real keystrokes into a test window'
+test_absent_character_is_not_invented (tests.test_perception.TestCharacter.test_absent_character_is_not_invented) ... ok
+test_finds_both_facings_at_the_right_place (tests.test_perception.TestCharacter.test_finds_both_facings_at_the_right_place) ... ok
+test_search_rect_and_missing_templates (tests.test_perception.TestCharacter.test_search_rect_and_missing_templates) ... ok
+test_two_identical_characters_are_ambiguous (tests.test_perception.TestCharacter.test_two_identical_characters_are_ambiguous) ... ok
+test_alpha_becomes_mask (tests.test_perception.TestMatching.test_alpha_becomes_mask) ... ok
+test_peaks_merge_and_nan_safety (tests.test_perception.TestMatching.test_peaks_merge_and_nan_safety) ... ok
+test_template_larger_than_image_and_flat_area (tests.test_perception.TestMatching.test_template_larger_than_image_and_flat_area) ... ok
+test_auto_rect_and_marker_position (tests.test_perception.TestMinimap.test_auto_rect_and_marker_position) ... ok
+test_marker_outside_frame_rect_and_colour_mismatch (tests.test_perception.TestMinimap.test_marker_outside_frame_rect_and_colour_mismatch) ... ok
+test_no_marker_and_two_markers (tests.test_perception.TestMinimap.test_no_marker_and_two_markers) ... ok
+test_disabled_and_unconfigured (tests.test_perception.TestMonsters.test_disabled_and_unconfigured) ... ok
+test_generic_template_is_dropped_as_too_many (tests.test_perception.TestMonsters.test_generic_template_is_dropped_as_too_many) ... ok
+test_many_monsters_both_facings_no_duplicates (tests.test_perception.TestMonsters.test_many_monsters_both_facings_no_duplicates) ... ok
+test_no_monsters_is_ok_and_empty (tests.test_perception.TestMonsters.test_no_monsters_is_ok_and_empty) ... ok
+test_fill_percentages (tests.test_perception.TestVitals.test_fill_percentages) ... ok
+test_refuses_empty_misaligned_or_unset (tests.test_perception.TestVitals.test_refuses_empty_misaligned_or_unset) ... ok
+test_fast_search_matches_the_exact_search_on_real_frames (tests.test_real_fixtures.TestFastMonsterSearch.test_fast_search_matches_the_exact_search_on_real_frames) ... ok
+test_character_found_in_other_frames_at_the_right_place (tests.test_real_fixtures.TestRealCharacter.test_character_found_in_other_frames_at_the_right_place) ... ok
+test_facing_left_is_found_with_the_mirrored_template (tests.test_real_fixtures.TestRealCharacter.test_facing_left_is_found_with_the_mirrored_template) ... ok
+test_other_player_and_odd_pose_are_not_taken_for_the_character (tests.test_real_fixtures.TestRealCharacter.test_other_player_and_odd_pose_are_not_taken_for_the_character) ... ok
+test_researched_grayscale_threshold_is_too_strict_on_these_frames (tests.test_real_fixtures.TestRealCharacter.test_researched_grayscale_threshold_is_too_strict_on_these_frames) ... ok
+test_engine_end_to_end_on_a_real_frame (tests.test_real_fixtures.TestRealMinimapAndVitals.test_engine_end_to_end_on_a_real_frame) ... ok
+test_hp_mp_against_the_numbers_shown_in_game (tests.test_real_fixtures.TestRealMinimapAndVitals.test_hp_mp_against_the_numbers_shown_in_game) ... ok
+test_minimap_rect_is_stable_and_marker_moves_with_the_player (tests.test_real_fixtures.TestRealMinimapAndVitals.test_minimap_rect_is_stable_and_marker_moves_with_the_player) ... ok
+test_partial_bar_made_from_real_pixels (tests.test_real_fixtures.TestRealMinimapAndVitals.test_partial_bar_made_from_real_pixels) ... ok
+test_orange_mushrooms_both_facings_no_false_hits (tests.test_real_fixtures.TestRealMonsters.test_orange_mushrooms_both_facings_no_false_hits) ... ok
+test_cached_age_is_bounded_on_every_frame (tests.test_stabilization.TestCacheSafety.test_cached_age_is_bounded_on_every_frame) ... ok
+test_cached_monsters_never_outlive_the_hard_limit (tests.test_stabilization.TestCacheSafety.test_cached_monsters_never_outlive_the_hard_limit) ... ok
+test_character_region_as_monster_template_needs_confirmation (tests.test_stabilization.TestCalibrationSafety.test_character_region_as_monster_template_needs_confirmation) ... ok
+test_fixed_minimap_button_stores_a_manual_rectangle (tests.test_stabilization.TestCalibrationSafety.test_fixed_minimap_button_stores_a_manual_rectangle) ... ok
+test_monster_region_as_character_template_needs_confirmation (tests.test_stabilization.TestCalibrationSafety.test_monster_region_as_character_template_needs_confirmation) ... ok
+test_overwrite_asks_selection_is_cleared_and_undo_restores (tests.test_stabilization.TestCalibrationSafety.test_overwrite_asks_selection_is_cleared_and_undo_restores) ... ok
+test_preview_labels_are_short_and_full_key_is_a_tooltip (tests.test_stabilization.TestCalibrationSafety.test_preview_labels_are_short_and_full_key_is_a_tooltip) ... ok
+test_hit_flash_is_tracked_only_near_the_last_position (tests.test_stabilization.TestCharacterContinuity.test_hit_flash_is_tracked_only_near_the_last_position) ... ok
+test_identical_player_far_away_is_resolved_by_continuity (tests.test_stabilization.TestCharacterContinuity.test_identical_player_far_away_is_resolved_by_continuity) ... ok
+test_identical_player_overlapping_stays_ambiguous (tests.test_stabilization.TestCharacterContinuity.test_identical_player_overlapping_stays_ambiguous) ... ok
+test_blinking_character_is_found_with_a_hair_template (tests.test_stabilization.TestFinalLiveSession.test_blinking_character_is_found_with_a_hair_template) ... ok
+test_fast_monster_search_equals_exact_on_live_pixels (tests.test_stabilization.TestFinalLiveSession.test_fast_monster_search_equals_exact_on_live_pixels) ... ok
+test_hp_low_warning_dark_flash_is_read_and_drain_animation_is_refused (tests.test_stabilization.TestFinalLiveSession.test_hp_low_warning_dark_flash_is_read_and_drain_animation_is_refused) ... ok
+test_gdi_grab_matches_pillow_on_the_desktop (tests.test_stabilization.TestGdiCapture.test_gdi_grab_matches_pillow_on_the_desktop) ... ok
+test_empty_hp_bar_reads_zero_not_misaligned (tests.test_stabilization.TestLiveFrame.test_empty_hp_bar_reads_zero_not_misaligned) ... ok
+test_live_minimap_locks_and_marker_is_the_yellow_dot (tests.test_stabilization.TestLiveFrame.test_live_minimap_locks_and_marker_is_the_yellow_dot) ... ok
+test_full_frame_search_runs_at_most_once_per_interval_while_lost (tests.test_stabilization.TestLostCharacterThrottle.test_full_frame_search_runs_at_most_once_per_interval_while_lost) ... ok
+test_alternating_detections_never_lock_and_say_so (tests.test_stabilization.TestMinimapLock.test_alternating_detections_never_lock_and_say_so) ... ok
+test_verification_rejects_a_rectangle_without_frame_lines (tests.test_stabilization.TestMinimapLock.test_verification_rejects_a_rectangle_without_frame_lines) ... ok
+test_slow_frames_do_not_throttle_a_character_that_was_found (tests.test_stabilization.TestThrottleOnlyWhenLost.test_slow_frames_do_not_throttle_a_character_that_was_found) ... ok
+test_calibration_builds_a_working_profile_from_scratch_and_persists_it (tests.test_ui.TestMainWindow.test_calibration_builds_a_working_profile_from_scratch_and_persists_it) ... ok
+test_calibration_refuses_bad_input (tests.test_ui.TestMainWindow.test_calibration_refuses_bad_input) ... ok
+test_diagnostics_snapshot (tests.test_ui.TestMainWindow.test_diagnostics_snapshot) ... MINIMAP_RECOGNITION NOT_FOUND 
+ok
+test_live_preview_status_table_and_clean_stop (tests.test_ui.TestMainWindow.test_live_preview_status_table_and_clean_stop) ... MINIMAP_RECOGNITION NOT_FOUND 
+ok
+test_missing_window_is_reported_not_crashing (tests.test_ui.TestMainWindow.test_missing_window_is_reported_not_crashing) ... CAPTURE_RECOGNITION WINDOW_NOT_FOUND no visible window with 'MapleStory' in its title
+ok
+
+----------------------------------------------------------------------
+Ran 113 tests in 28.149s
+
+OK (skipped=1)

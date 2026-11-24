@@ -1,0 +1,47 @@
+{
+  "name": "The Forest of Wisdom",
+  "region": "Victoria Road",
+  "version": 2,
+  "notes": "Slimes (two poses, counted as one monster) and green mushrooms. v2: slime position corrected (was 14 px off-centre).",
+  "monsters": [
+    {
+      "name": "slime",
+      "enabled": true,
+      "threshold": 0.8,
+      "feet_offset": 26,
+      "min_distance": 15,
+      "max_matches": 25,
+      "bar_offset": 72,
+      "x_offset": 14,
+      "group": "slime"
+    },
+    {
+      "name": "slime_open",
+      "enabled": true,
+      "threshold": 0.8,
+      "feet_offset": 28,
+      "min_distance": 15,
+      "max_matches": 25,
+      "bar_offset": 74,
+      "x_offset": 12,
+      "group": "slime"
+    },
+    {
+      "name": "mushroom",
+      "enabled": true,
+      "threshold": 0.88,
+      "feet_offset": 28,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 0
+    }
+  ],
+  "farm": {
+    "left_bound": 26.5,
+    "right_bound": 75.5,
+    "left_bound_y": 50.5,
+    "right_bound_y": 50.5,
+    "screen_px_per_minimap_px": 15.46,
+    "scale_samples": 15
+  }
+}

@@ -1,0 +1,297 @@
+"""Capture of the MapleStory client area (Windows) or of screenshot files. Read-only: no input is ever sent.
+
+Every grab returns a Frame with a CaptureStatus. Only status OK frames (1366x768, not minimized, not blank) are
+passed to perception; anything else is shown in the UI with the reason and perception is SKIPPED."""
+import ctypes
+import itertools
+import logging
+import os
+import sys
+import time
+from ctypes import wintypes
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .config import GAME_H, GAME_W
+from .observation import CaptureStatus
+
+log = logging.getLogger("msbot.capture")
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+_ids = itertools.count(1)
+
+
+@dataclass
+class Frame:
+    image: object                 # BGR uint8 ndarray, or None when nothing could be captured
+    status: CaptureStatus
+    detail: str
+    t: float                      # time.monotonic() of the grab
+    frame_id: int
+    foreground: bool = None       # None = not applicable (file)
+    source: str = ""
+
+    @property
+    def ok(self):
+        return self.status == CaptureStatus.OK
+
+
+def _frame(image, status, detail, foreground=None, source=""):
+    return Frame(image, status, detail, time.monotonic(), next(_ids), foreground, source)
+
+
+def check_image(image, expect=(GAME_W, GAME_H)):
+    """(status, detail) for a captured image."""
+    if image is None or image.ndim != 3 or image.shape[0] < 2 or image.shape[1] < 2:
+        return CaptureStatus.CAPTURE_FAILED, "empty image"
+    h, w = image.shape[:2]
+    if (w, h) != expect:
+        return CaptureStatus.WRONG_RESOLUTION, f"client area is {w}x{h}, expected {expect[0]}x{expect[1]}"
+    small = image[::8, ::8]
+    if float(small.std()) < 2.0:
+        return CaptureStatus.EMPTY_FRAME, "frame is a single colour (loading screen, covered or minimised window?)"
+    return CaptureStatus.OK, ""
+
+
+# ------------------------------------------------------------------ Win32 (ctypes, no extra dependency)
+GAME_EXE = "maplestory.exe"
+
+
+def window_process_name(hwnd):
+    """Lower-case executable name of the process owning `hwnd` (e.g. 'maplestory.exe'), or None if unknown."""
+    if sys.platform != "win32" or not hwnd:
+        return None
+    u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    pid = wintypes.DWORD(); u.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, pid.value)                 # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024); n = wintypes.DWORD(1024)
+        if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return None
+        return os.path.basename(buf.value).lower()
+    finally:
+        k.CloseHandle(h)
+
+
+class Win32Api:
+    def __init__(self):
+        if sys.platform != "win32":
+            raise RuntimeError("window capture needs Windows")
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._pid = os.getpid()
+
+    def find(self, title_part):
+        """[(hwnd, title)] of visible top-level windows whose title contains title_part (case-insensitive),
+        excluding this program's own windows."""
+        out = []
+        u = self.user32
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def cb(hwnd, _):
+            if not u.IsWindowVisible(hwnd):
+                return True
+            n = u.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(hwnd, buf, n + 1)
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != self._pid and title_part.lower() in buf.value.lower():
+                out.append((int(hwnd), buf.value))
+            return True
+        u.EnumWindows(proto(cb), 0)
+        return out
+
+    def process_name(self, hwnd):
+        return window_process_name(hwnd)
+
+    def exists(self, hwnd):
+        return bool(self.user32.IsWindow(hwnd))
+
+    def is_minimized(self, hwnd):
+        return bool(self.user32.IsIconic(hwnd))
+
+    def is_foreground(self, hwnd):
+        return int(self.user32.GetForegroundWindow() or 0) == int(hwnd)
+
+    def client_rect(self, hwnd):
+        """(left, top, width, height) of the client area in screen pixels, or None."""
+        r = wintypes.RECT()
+        if not self.user32.GetClientRect(hwnd, ctypes.byref(r)):
+            return None
+        pt = wintypes.POINT(0, 0)
+        if not self.user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+            return None
+        return pt.x, pt.y, r.right - r.left, r.bottom - r.top
+
+    def grab(self, bbox):
+        """BGR screen pixels of bbox. GDI BitBlt (measured live: ~16 ms vs ~62 ms for Pillow ImageGrab, pixel-identical
+        on static regions); Pillow ImageGrab is the fallback if GDI fails."""
+        try:
+            return _gdi_grab(*bbox)
+        except Exception as e:                                       # pragma: no cover - depends on the desktop
+            if not getattr(self, "_gdi_warned", False):
+                log.warning("GDI capture failed (%s); using Pillow ImageGrab", e); self._gdi_warned = True
+            from PIL import ImageGrab
+            img = ImageGrab.grab(bbox=bbox, all_screens=True).convert("RGB")
+            return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
+
+
+class _BIH(ctypes.Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
+                ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+_GDI = None
+
+
+def _gdi():
+    global _GDI
+    if _GDI is None:
+        u, g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+        sig = [(g.CreateCompatibleDC, [wintypes.HDC], wintypes.HDC),
+               (g.CreateCompatibleBitmap, [wintypes.HDC, ctypes.c_int, ctypes.c_int], wintypes.HBITMAP),
+               (g.SelectObject, [wintypes.HDC, wintypes.HGDIOBJ], wintypes.HGDIOBJ),
+               (g.DeleteObject, [wintypes.HGDIOBJ], wintypes.BOOL), (g.DeleteDC, [wintypes.HDC], wintypes.BOOL),
+               (g.BitBlt, [wintypes.HDC] + [ctypes.c_int] * 4 + [wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD],
+                wintypes.BOOL),
+               (g.GetDIBits, [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                              ctypes.c_void_p, wintypes.UINT], ctypes.c_int),
+               (u.GetDC, [wintypes.HWND], wintypes.HDC), (u.ReleaseDC, [wintypes.HWND, wintypes.HDC], ctypes.c_int)]
+        for f, args, res in sig:
+            f.argtypes, f.restype = args, res
+        _GDI = (u, g)
+    return _GDI
+
+
+def _gdi_grab(x1, y1, x2, y2):
+    u, g = _gdi()
+    w, h = x2 - x1, y2 - y1
+    sdc = u.GetDC(None)
+    if not sdc:
+        raise OSError("GetDC failed")
+    mdc = g.CreateCompatibleDC(sdc); bmp = g.CreateCompatibleBitmap(sdc, w, h)
+    try:
+        old = g.SelectObject(mdc, bmp)
+        if not g.BitBlt(mdc, 0, 0, w, h, sdc, x1, y1, 0x00CC0020):          # SRCCOPY
+            raise OSError("BitBlt failed")
+        bi = _BIH(); bi.biSize = ctypes.sizeof(_BIH); bi.biWidth = w; bi.biHeight = -h; bi.biPlanes = 1; bi.biBitCount = 32
+        buf = np.empty((h, w, 4), np.uint8)
+        if g.GetDIBits(mdc, bmp, 0, h, buf.ctypes.data, ctypes.byref(bi), 0) != h:
+            raise OSError("GetDIBits failed")
+        g.SelectObject(mdc, old)
+        return np.ascontiguousarray(buf[:, :, :3])
+    finally:
+        g.DeleteObject(bmp); g.DeleteDC(mdc); u.ReleaseDC(None, sdc)
+
+
+def enable_dpi_awareness():
+    """Per-monitor DPI awareness so client rectangles are real pixels (otherwise 125% scaling breaks 1366x768)."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
+
+
+class WindowSource:
+    """Captures the client area of the game window. The window is re-found when it disappears."""
+
+    def __init__(self, title="MapleStory", hwnd=None, api=None):
+        self.title, self.hwnd = title, hwnd
+        self.api = api or Win32Api()
+
+    @property
+    def description(self):
+        return f"window '{self.title}'" + (f" (0x{self.hwnd:X})" if self.hwnd else "")
+
+    def grab(self):
+        api = self.api
+        if self.hwnd is None or not api.exists(self.hwnd):
+            found = api.find(self.title)
+            if not found:
+                self.hwnd = None
+                return _frame(None, CaptureStatus.WINDOW_NOT_FOUND, f"no visible window with '{self.title}' in its title",
+                              source=self.description)
+            self.hwnd = self._choose(found)
+        if api.is_minimized(self.hwnd):
+            return _frame(None, CaptureStatus.WINDOW_MINIMIZED, "game window is minimized", False, self.description)
+        rect = api.client_rect(self.hwnd)
+        fg = api.is_foreground(self.hwnd)
+        if rect is None or rect[2] <= 1 or rect[3] <= 1:
+            return _frame(None, CaptureStatus.CAPTURE_FAILED, f"client area unavailable ({rect})", fg, self.description)
+        left, top, w, h = rect
+        try:
+            img = api.grab((left, top, left + w, top + h))
+        except Exception as e:                                   # screen locked, display change, ...
+            return _frame(None, CaptureStatus.CAPTURE_FAILED, f"{type(e).__name__}: {e}", fg, self.description)
+        status, detail = check_image(img)
+        if status == CaptureStatus.OK and not fg:
+            detail = "game window is not in front: overlapping windows will appear in the capture"
+        return _frame(img, status, detail, fg, self.description)
+
+    def _choose(self, found):
+        """Several windows can contain the title (e.g. a browser tab 'MapleStory guide - Edge'). Prefer an exact title,
+        then a 1366x768 client area, then a title that starts with the text; log the choice."""
+        pname = getattr(self.api, "process_name", lambda h: None)
+
+        def rank(w):
+            hwnd, t = w
+            rect = self.api.client_rect(hwnd) if not self.api.is_minimized(hwnd) else None
+            return (pname(hwnd) == GAME_EXE,                    # the real game process first (live: bot consoles,
+                    t.strip().lower() == self.title.strip().lower(),   # browser tabs also contain 'MapleStory')
+                    rect is not None and tuple(rect[2:]) == (GAME_W, GAME_H),
+                    t.lower().startswith(self.title.lower()))
+        best = max(found, key=rank)
+        if len(found) > 1:
+            log.warning("%d windows contain %r; using %r (others: %s)", len(found), self.title, best[1],
+                        ", ".join(repr(t[:40]) for h, t in found if h != best[0]))
+        return best[0]
+
+    def close(self):
+        pass
+
+
+class FileSource:
+    """Screenshot file, or a folder of them (looped). Optional scaling to 1366x768 for e.g. Game Bar recordings,
+    clearly reported in the frame detail."""
+
+    def __init__(self, path, scale_to_game=False):
+        p = Path(path)
+        self.files = sorted(f for f in p.iterdir() if f.suffix.lower() in IMAGE_EXT) if p.is_dir() else [p]
+        self.scale_to_game = scale_to_game
+        self._i = 0
+        self.path = p
+
+    @property
+    def description(self):
+        return f"file {self.path}"
+
+    def grab(self):
+        if not self.files:
+            return _frame(None, CaptureStatus.SOURCE_ENDED, "no image files", source=self.description)
+        f = self.files[self._i % len(self.files)]; self._i += 1
+        img = cv2.imread(str(f), cv2.IMREAD_COLOR)
+        if img is None:
+            return _frame(None, CaptureStatus.CAPTURE_FAILED, f"cannot read {f.name}", source=self.description)
+        note = ""
+        if self.scale_to_game and (img.shape[1], img.shape[0]) != (GAME_W, GAME_H):
+            note = f" (scaled from {img.shape[1]}x{img.shape[0]})"
+            img = cv2.resize(img, (GAME_W, GAME_H), interpolation=cv2.INTER_AREA)
+        status, detail = check_image(img)
+        return _frame(img, status, (detail + note).strip() or f.name, None, f"file {f.name}{note}")
+
+    def close(self):
+        pass

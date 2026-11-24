@@ -1,0 +1,330 @@
+"""PerceptionEngine (pure: Frame -> Observation) and VisionWorker (background thread: capture -> perception ->
+overlay; the UI reads the newest result and never waits).
+
+Cache rule: monster matching runs at most every `monster_interval_s`. Between runs the Observation carries the last
+list with monsters_fresh=False, the frame id it came from and its age. Anything that invalidates it (invalid
+capture, profile change, error) clears it instead of keeping an old target alive."""
+import logging
+import threading
+import time
+from dataclasses import dataclass, replace
+
+from .observation import CaptureStatus, MinimapObs, MonsterObs, Observation, Status
+from .perception.character import TRACK_R, detect_character
+from .perception.minimap import MinimapLock, find_marker
+from .perception.map_learn import BarHeightLearner, MapScaleMeter
+from .perception.monster_bar import find_bars
+from .perception.monsters import detect_monsters
+from .perception.vitals import bar_percent
+
+log = logging.getLogger("msbot.engine")
+LOCAL_HINT_S = 0.5             # (kept for reference) original hint age
+MARKER_HINT_S = 1.0            # last accepted minimap marker is a continuity hint this long
+TRACK_HINT_S = 1.5             # last fresh character position is a tracking hint this long (blink after a hit)
+TRACK_GROW_PX_S = 60.0         # tracking radius grows by this per second of hint age (knockback measured <= ~50 px)
+TRACK_R_MAX = 100.0
+CHAR_FULL_EVERY_S = 0.5        # lost character: full-frame search at most this often (live cost ~96 ms) ...
+CHAR_FULL_MAX_S = 1.0          # ... skipped on monster-search frames, but never postponed longer than this
+MAX_CACHE_S = 0.5              # hard upper bound on the age of a cached monster list
+COARSE_CHECK_EVERY = 10        # the fast monster search is compared with the full search on run 0, 10, 20, ...
+
+
+MON_BAND_UP = 170           # monster search rows: character feet - 170 ... (templates sit <= 44+10 px above
+MON_BAND_DOWN = 100         # ... feet + 100       the feet; slopes allow 70 px)
+BAR_SEARCH_X = 300          # px left/right of the character searched for monster HP bars
+BAR_SEARCH_UP = 140         # from feet-140 ...
+BAR_SEARCH_DOWN = 10        # ... to feet-10 (bars of same-platform monsters: top ~80 px above their feet)
+BAR_FEET_OFFSET = 80        # bar top -> monster feet: live run 2026-11-22 10:59, 93 bar/stump pairs, median 80 (74-83).
+                            # (37 came from an old recording with outdated monster feet offsets - wrong)
+
+
+class PerceptionEngine:
+    def __init__(self, profile, clock=time.monotonic):
+        self.clock = clock
+        self._profile = profile
+        self._mon = None                # (frame_id, t, monsters, status, detail) of the last matching run
+        self._mm_lock = MinimapLock(log)  # stable auto minimap rectangle (locked, verified every frame)
+        self._pending = None            # profile handed over by the UI thread, applied at the start of a frame
+        self._last_player = None        # (x, y, t) of the last FRESH character detection (search hint only)
+        self._fresh = None              # same, but NOT cleared by a miss: tracking hint while the character blinks
+        self._last_marker = None        # (pos, t) of the last accepted minimap marker (continuity between blobs)
+        self._char_full_t = -1e9        # time of the last full-frame character search (throttled while lost)
+        self.coarse_ok = True           # fast monster search allowed until a check shows it missed something
+        self._mon_runs = 0
+        self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
+        self.bar_learner = BarHeightLearner()
+
+    @property
+    def profile(self):
+        return self._profile
+
+    def set_profile(self, profile):
+        """Thread-safe hand-over: applied at the start of the next frame (never in the middle of one); detections
+        made with the old profile are discarded."""
+        self._pending = profile
+
+    def process(self, frame):
+        if self._pending is not None:
+            self._profile, self._pending = self._pending, None
+            self._mon = None; self._mm_lock.reset(); self._last_player = None; self._char_full_t = -1e9
+            self._fresh = None
+            self.coarse_ok, self._mon_runs = True, 0
+            self.scale_meter.reset(); self.bar_learner = BarHeightLearner()     # another profile = another map
+            self._last_marker = None
+        p = self._profile
+        base = dict(frame_id=frame.frame_id, t=frame.t, capture=frame.status, capture_detail=frame.detail,
+                    foreground=frame.foreground)
+        if not frame.ok:
+            self._mon = None; self._last_player = None; self._char_full_t = -1e9; self._fresh = None
+            return Observation(**base, frame_size=(0, 0) if frame.image is None else frame.image.shape[1::-1],
+                               player_detail="capture not usable", monsters_detail="capture not usable")
+        img = frame.image
+        out, tm = dict(base, frame_size=(img.shape[1], img.shape[0])), {}
+
+        def run(name, fn):
+            t0 = time.perf_counter()
+            try:
+                return fn()
+            except Exception as e:                              # one broken detector never stops the others
+                log.exception("%s failed", name)
+                return e
+            finally:
+                tm[name] = round((time.perf_counter() - t0) * 1000, 2)
+
+        # live 10:07 (Gate C): after a hit the character blinks; ONE frame below the tracking threshold used to drop
+        # the hint, and the strict full-frame search then failed for the whole blink (0.3-2 s, recorded) -> PAUSED.
+        # The last fresh position stays a hint for TRACK_HINT_S; the tracking radius grows with its age (knockback).
+        fr = self._fresh
+        age = frame.t - fr[2] if fr else None
+        near = fr[:2] if fr and age <= TRACK_HINT_S else None
+        track_r = min(TRACK_R + TRACK_GROW_PX_S * age, TRACK_R_MAX) if near is not None else TRACK_R
+        since_full = frame.t - self._char_full_t
+        mon_due = self._mon is None or frame.t - self._mon[1] >= p.monster_interval_s
+        lost = self._last_player is None                 # throttle only when the LAST search failed, not merely
+        throttled = lost and (since_full < CHAR_FULL_EVERY_S or (mon_due and since_full < CHAR_FULL_MAX_S))
+        if throttled and near is not None:
+            # full search throttled, but a recent position exists: cheap local search + tracking only
+            r = run("character", lambda: detect_character(img, p, near, allow_full=False, track_r=track_r))
+            out.update(_split(r, "player"))
+        elif throttled:                                                                               # old hint
+            # character lost: the expensive full-frame search runs at most once per interval (live: ~96 ms each);
+            # frames in between report NOT_FOUND explicitly and never a position
+            out.update(player=None, player_status=Status.NOT_FOUND,
+                       player_detail="not found recently; full-frame search throttled (runs every "
+                                     f"{CHAR_FULL_EVERY_S}s, never together with the monster search)")
+            tm["character"] = 0.0
+        else:
+            if near is None:
+                self._char_full_t = frame.t
+            r = run("character", lambda: detect_character(img, p, near, track_r=track_r))
+            out.update(_split(r, "player"))
+            if out["player"] is None and near is not None:
+                self._char_full_t = frame.t              # the local miss already fell back to a full search
+        pl = out.get("player")
+        self._last_player = (pl.x, (pl.box[1] + pl.box[3]) / 2, frame.t) if pl is not None else None
+        if pl is not None:
+            self._fresh = self._last_player
+        raw_bars = []
+        if pl is not None and p.monsters:
+            # every frame, only around the character (Gate C: the monster being hit is often not template-matched)
+            offs = self.bar_offsets()
+            up = max(BAR_SEARCH_UP, max(offs) + 60)
+            r = run("monster_bars", lambda: find_bars(img, (pl.x - BAR_SEARCH_X, pl.feet_y - up,
+                                                            pl.x + BAR_SEARCH_X, pl.feet_y - BAR_SEARCH_DOWN)))
+            if not isinstance(r, Exception):
+                raw_bars = [(cx, ty) for cx, ty, w in r]
+                # which monster type a lone bar belongs to is unknown: the bar height that puts it on the
+                # character's ground is used (only same-ground monsters can be targets; others fail the dy checks)
+                out["monster_bars"] = tuple(
+                    MonsterObs(name="HP bar", x=float(cx), feet_y=float(ty + min(offs, key=lambda k: abs(ty + k - pl.feet_y))),
+                               box=(int(cx - w / 2), ty, int(cx + w / 2), ty + 10), confidence=1.0, facing="left")
+                    for cx, ty, w in r)
+
+        now = frame.t
+        due = self._mon is None or now - self._mon[1] >= p.monster_interval_s
+        if due:
+            band = None
+            if pl is not None:
+                # live 10:59: the full-screen monster search took 148 ms median (460 max) -> ~5 decisions/s and frames
+                # 450 ms old. Only monsters on the character's ground can be targets: search a band around its feet
+                band = (max(0, int(pl.feet_y - self._band_up(p))), min(img.shape[0], int(pl.feet_y + MON_BAND_DOWN)))
+            r = run("monsters", lambda: self._monsters(img, p, band))
+            if isinstance(r, Exception):
+                self._mon = None
+                out.update(monsters=(), monsters_status=Status.ERROR, monsters_detail=f"{type(r).__name__}: {r}")
+            else:
+                self._mon = (frame.frame_id, now) + r
+        if self._mon is not None and now - self._mon[1] > max(MAX_CACHE_S, 2 * p.monster_interval_s):
+            self._mon = None                                  # defensive: never serve an old monster list
+        if self._mon is not None:
+            fid, t, mons, st, det = self._mon
+            out.update(monsters=mons, monsters_status=st, monsters_detail=det, monsters_fresh=(fid == frame.frame_id),
+                       monsters_frame_id=fid, monsters_age_s=round(now - t, 3))
+            if fid == frame.frame_id and raw_bars:
+                self.bar_learner.feed(raw_bars, mons)
+
+        r = run("minimap", lambda: self._minimap(img, now))
+        if isinstance(r, Exception):
+            out.update(minimap_status=Status.ERROR, minimap_detail=f"{type(r).__name__}: {r}",
+                       marker_status=Status.SKIPPED, marker_detail="minimap failed")
+        else:
+            out.update(r)
+        mk = out.get("marker")
+        run("map_scale", lambda: self.scale_meter.feed(
+            frame.t, img if pl is not None and mk is not None else None,
+            pl.x if pl is not None else None, pl.feet_y if pl is not None else None, mk[0] if mk is not None else None))
+        for kind, rect in (("hp", p.vitals.hp_rect), ("mp", p.vitals.mp_rect)):
+            r = run(kind, lambda: bar_percent(img, rect, kind, p.vitals.min_column_fraction))
+            v, st, det = (None, Status.ERROR, f"{type(r).__name__}: {r}") if isinstance(r, Exception) else r
+            out.update({kind: v, f"{kind}_status": st, f"{kind}_detail": det})
+        out["timings_ms"] = tm
+        return Observation(**out)
+
+    def bar_offsets(self):
+        """HP-bar heights in use: calibrated/saved per monster, else learned on this map, else the Perion stump value."""
+        learned = self.bar_learner.learned()
+        offs = [m.bar_offset if m.bar_offset is not None else learned.get(m.group or m.name, (None,))[0]
+                for m in self._profile.monsters if m.enabled]
+        offs = sorted({o for o in offs if o is not None})
+        return offs or [BAR_FEET_OFFSET]
+
+    def _band_up(self, p):
+        """Monster search rows above the feet: the tallest calibrated monster template + slope room (generic maps)."""
+        tall = 0
+        for m in p.monsters:
+            t = p.template(f"monster_{m.name}_left")
+            if t is None:
+                t = p.template(f"monster_{m.name}_right")
+            tall = max(tall, m.feet_offset + (t.shape[0] if t is not None else 0))
+        return max(MON_BAND_UP, tall + 100)
+
+    def _monsters(self, img, p, band=None):
+        """band=(y0, y1): search only these rows (results in full-frame coordinates, detail says so)."""
+        if band is None:
+            return self._monsters_full(img, p)
+        y0, y1 = band
+        mons, st, det = self._monsters_full(img[y0:y1], p)
+        mons = tuple(replace(m, feet_y=m.feet_y + y0, box=(m.box[0], m.box[1] + y0, m.box[2], m.box[3] + y0))
+                     for m in mons)
+        return mons, st, f"{det} (rows {y0}-{y1} around the character)"
+
+    def _monsters_full(self, img, p):
+        """Fast (coarse-to-fine) search, verified against the exact full search on a schedule. A mismatch switches
+        the fast search off for this profile and the exact result is used."""
+        n, self._mon_runs = self._mon_runs, self._mon_runs + 1
+        if not self.coarse_ok:
+            return detect_monsters(img, p)
+        fast = detect_monsters(img, p, coarse=True)
+        if n % COARSE_CHECK_EVERY:
+            return fast
+        exact = detect_monsters(img, p)
+        if {(m.name, m.box) for m in fast[0]} != {(m.name, m.box) for m in exact[0]} or fast[1] != exact[1]:
+            self.coarse_ok = False
+            log.warning("fast monster search differed from the full search (%d vs %d found); using the full search "
+                        "from now on for this profile", len(fast[0]), len(exact[0]))
+        return exact
+
+    def _minimap(self, img, now):
+        cfg = self._profile.minimap
+        if cfg.mode == "manual":
+            if cfg.manual_rect is None:
+                return dict(minimap_status=Status.NOT_CONFIGURED, minimap_detail="manual minimap rectangle not set",
+                            marker_status=Status.SKIPPED, marker_detail="no minimap")
+            mm, detail = MinimapObs(tuple(cfg.manual_rect), "manual"), "calibrated rectangle"
+        else:
+            rect, source, age, detail = self._mm_lock.update(img, cfg, now)
+            if rect is None:
+                return dict(minimap_status=Status.NOT_FOUND, minimap_detail=detail,
+                            marker_status=Status.SKIPPED, marker_detail="no minimap")
+            mm = MinimapObs(rect, source, age)
+        lm = self._last_marker
+        near = lm[0] if lm is not None and now - lm[1] <= MARKER_HINT_S else None
+        pos, st, det = find_marker(img, mm.rect, cfg, near)
+        if pos is not None:
+            self._last_marker = (pos, now)
+        return dict(minimap=mm, minimap_status=Status.OK, minimap_detail=detail, marker=pos, marker_status=st,
+                    marker_detail=det)
+
+def _split(r, key):
+    if isinstance(r, Exception):
+        return {key: None, f"{key}_status": Status.ERROR, f"{key}_detail": f"{type(r).__name__}: {r}"}
+    v, st, det = r
+    return {key: v, f"{key}_status": st, f"{key}_detail": det}
+
+
+# ------------------------------------------------------------------ background worker
+@dataclass
+class WorkerResult:
+    obs: Observation
+    image: object            # raw BGR frame (None if capture failed)
+    annotated: object        # frame with overlay (None if capture failed)
+    fps: float
+
+
+class VisionWorker:
+    """Thread: grab -> process -> draw. publish() keeps only the newest result. Never touches Qt."""
+
+    def __init__(self, source, engine, max_fps=30.0, draw=None, on_status_change=None, retry_s=0.5):
+        self.source, self.engine, self.max_fps, self.retry_s = source, engine, max_fps, retry_s
+        self.draw, self.on_status_change = draw, on_status_change
+        self._lock = threading.Lock(); self._stop = threading.Event(); self._latest = None
+        self._thread = None; self.error = None; self._prev = {}
+
+    @property
+    def running(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self):
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="vision-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout=3.0):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+        self.source.close()
+
+    def latest(self):
+        with self._lock:
+            return self._latest
+
+    def _run(self):
+        times = []
+        period = 1.0 / self.max_fps if self.max_fps else 0.0
+        while not self._stop.is_set():
+            t0 = time.monotonic()
+            try:
+                frame = self.source.grab()
+                obs = self.engine.process(frame)
+                ann = self.draw(frame.image, obs) if (self.draw and frame.image is not None) else None
+            except Exception as e:                          # report and stop; the UI stays alive
+                log.exception("vision worker stopped")
+                self.error = f"{type(e).__name__}: {e}"
+                return
+            times = [t for t in times if t0 - t < 2.0] + [t0]
+            fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
+            with self._lock:
+                self._latest = WorkerResult(obs, frame.image, ann, fps)
+            self._log_changes(obs)
+            if frame.status == CaptureStatus.SOURCE_ENDED:
+                return
+            wait = (self.retry_s if not frame.ok else period) - (time.monotonic() - t0)
+            if wait > 0:
+                self._stop.wait(wait)
+
+    def _log_changes(self, o):
+        """Log each component's status only when it changes (a readable log, not 30 lines per second)."""
+        cur = {"capture": (o.capture.value, o.capture_detail if o.capture != CaptureStatus.OK else ""),
+               "character": (o.player_status.value, ""), "monsters": (o.monsters_status.value, ""),
+               "minimap": (o.minimap_status.value, ""), "marker": (o.marker_status.value, ""),
+               "hp": (o.hp_status.value, ""), "mp": (o.mp_status.value, "")}
+        for k, v in cur.items():
+            if self._prev.get(k) != v:
+                ok = v[0] in ("OK", "SKIPPED")
+                detail = {"character": o.player_detail, "monsters": o.monsters_detail,
+                          "marker": o.marker_detail}.get(k, v[1])
+                log.log(logging.INFO if ok else logging.WARNING, "%s_RECOGNITION %s %s", k.upper(), v[0], detail or "")
+                if self.on_status_change:
+                    self.on_status_change(k, v[0])
+        self._prev = cur

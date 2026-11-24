@@ -1,0 +1,412 @@
+"""Phase 2 farming panel (Gate A/B): dry run and movement-only. Attacks are not available in this build.
+
+Movement-only needs an explicit user action every time: capture running on the real game window, the "I am watching"
+box ticked, and a confirmation dialog. F12 (global) or the button latches the emergency stop."""
+import logging
+import statistics
+import time
+from dataclasses import replace
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QPushButton, QSpinBox)
+
+from .. import notify
+from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
+
+from ..capture import WindowSource
+from ..farm.config import KEY_NAMES, load_farm, save_farm
+from ..farm.input import EmergencyStop, InputEngine, Win32Keyboard, input_blocked_reason
+from ..farm.loop import FarmLoop
+from ..farm.recorder import FarmRecorder
+
+log = logging.getLogger("msbot.ui")
+STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED": "#b35900", "-": "#555"}
+
+
+class FarmPanel(QGroupBox):
+    def __init__(self, main):
+        super().__init__("Farming (Phase 2: dry run / movement only - no attacks yet)")
+        self.main = main
+        self.estop = EmergencyStop(); self.estop.on_trigger(self._on_estop)
+        self.loop = None; self._note = None
+        self.cfg = load_farm(self._profile_dir())
+        self._saved_bounds = self._bounds_key(self.cfg)
+        self.confirm = lambda title, text: QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+        self.warn = lambda text: QMessageBox.warning(self, "Farming", text)
+        self.input_blocked = input_blocked_reason                   # replaceable in tests
+        self.recorder = FarmRecorder(self.main.store.root / "farm_runs")   # evidence for live tests
+        self.clock = time.monotonic                                  # replaceable in tests
+        self._ld_checked = 0.0; self._ld_alerted = None
+        self.alarm, self.push = notify.alarm, notify.push            # replaceable in tests
+
+        g = QGridLayout(self); g.setColumnStretch(1, 1)
+        self.mode = QComboBox(); self.mode.addItem("Dry run (no input)", "dry_run")
+        self.mode.addItem("Movement only (walks left/right)", "movement_only")
+        self.mode.addItem("Movement + attacks (Gate C)", "attack")    # approved by the user 2026-11-22; never default
+        g.addWidget(QLabel("Mode:"), 0, 0); g.addWidget(self.mode, 0, 1)
+        self.watching = QCheckBox("I am watching the game (F12 = emergency stop)"); g.addWidget(self.watching, 1, 0, 1, 2)
+        row = QHBoxLayout()
+        self.start_btn = QPushButton("START FARM"); self.start_btn.clicked.connect(self.start_farm); row.addWidget(self.start_btn)
+        self.stop_btn = QPushButton("STOP FARM"); self.stop_btn.clicked.connect(lambda: self.stop_farm("stopped by user (STOP FARM)")); row.addWidget(self.stop_btn)
+        g.addLayout(row, 2, 0, 1, 2)
+        row = QHBoxLayout()
+        self.estop_btn = QPushButton("EMERGENCY STOP (F12)"); self.estop_btn.setStyleSheet("color: white; background: #b00000;")
+        self.estop_btn.clicked.connect(lambda: self.estop.trigger("UI button")); row.addWidget(self.estop_btn)
+        b = QPushButton("Reset E-stop"); b.clicked.connect(self.reset_estop); row.addWidget(b)
+        g.addLayout(row, 3, 0, 1, 2)
+        self.range = QSpinBox(); self.range.setRange(5, 600); self.range.setValue(self.cfg.attack_range_px)
+        self.tol = QSpinBox(); self.tol.setRange(0, 100); self.tol.setValue(self.cfg.platform_tol_px)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Attack range px:")); row.addWidget(self.range)
+        row.addWidget(QLabel("Platform tolerance px:")); row.addWidget(self.tol); row.addStretch(1)
+        self.attack_key = QComboBox()
+        for k in KEY_NAMES:
+            if k not in ("left", "right"):
+                self.attack_key.addItem(k, k)
+        self.attack_key.setCurrentIndex(max(0, self.attack_key.findData(self.cfg.key_attack)))
+        row.insertWidget(row.count() - 1, QLabel("Attack key:")); row.insertWidget(row.count() - 1, self.attack_key)
+        g.addLayout(row, 4, 0, 1, 2)
+        row = QHBoxLayout()
+        for text, side in (("Set LEFT edge here", "left"), ("Set RIGHT edge here", "right")):
+            b = QPushButton(text); b.clicked.connect(lambda _=False, s=side: self.set_bound(s)); row.addWidget(b)
+        g.addLayout(row, 5, 0, 1, 2)
+        row = QHBoxLayout()
+        b = QPushButton("Clear edges"); b.clicked.connect(self.clear_bounds); row.addWidget(b)
+        b = QPushButton("Save farm settings"); b.clicked.connect(self.save); row.addWidget(b)
+        g.addLayout(row, 6, 0, 1, 2)
+        row = QHBoxLayout()                    # Lie Detector: the bot stops; this tells YOU (phone, via ntfy)
+        row.addWidget(QLabel("Phone alert (ntfy):"))
+        self.alert_topic = QLineEdit(str(self.main.settings.get("ntfy_topic", "")))
+        self.alert_topic.setPlaceholderText("channel name - empty = no phone alerts")
+        self.alert_topic.setToolTip("Free 'ntfy' app on your phone -> subscribe to this channel name. When a Lie "
+                                    "Detector appears the bot stops, beeps and sends a push here.")
+        self.alert_topic.editingFinished.connect(self.save_topic); row.addWidget(self.alert_topic, 1)
+        b = QPushButton("New"); b.setToolTip("Make a private random channel name"); b.clicked.connect(self.new_topic)
+        row.addWidget(b)
+        b = QPushButton("Test"); b.setToolTip("Send a test push to your phone"); b.clicked.connect(self.test_push)
+        row.addWidget(b)
+        g.addLayout(row, 7, 0, 1, 2)
+        self.labels = {}
+        for i, k in enumerate(("State", "Reason / pause", "Target", "Attempted input", "Pulses", "Attacks",
+                               "Input latency", "Boundaries", "Map setup", "Stopped")):
+            g.addWidget(QLabel(k + ":"), 8 + i, 0, Qt.AlignmentFlag.AlignTop)
+            lab = QLabel("-"); lab.setWordWrap(True); g.addWidget(lab, 8 + i, 1, Qt.AlignmentFlag.AlignTop)
+            self.labels[k] = lab
+        g.setRowStretch(18, 1)                 # keep the status rows compact at the top
+        self._show_bounds()
+
+    # ---- Lie Detector: stop, alarm, phone push (the bot never touches the window - you pass it by hand)
+    def save_topic(self):
+        t = self.alert_topic.text().strip()
+        if t and not notify.valid_topic(t):
+            self.warn("Channel name: 12-64 letters, digits, - or _ (press New for a private one).")
+            return False
+        self.main.settings["ntfy_topic"] = t
+        try:
+            self.main.store.save_app(self.main._app_settings())
+        except OSError as e:
+            log.warning("alert channel not saved: %s", e)
+        return True
+
+    def new_topic(self):
+        self.alert_topic.setText(notify.suggest_topic())
+        if self.save_topic():
+            nl = chr(10)
+            QMessageBox.information(self, "Phone alerts", "1. Install the free app 'ntfy' on your phone." + nl +
+                                    "2. Tap + (subscribe to topic) and type exactly:" + nl + nl +
+                                    self.alert_topic.text() + nl + nl +
+                                    "3. Press Test here. Keep the name private: anyone who knows it can read the "
+                                    "alerts.")
+
+    def test_push(self):
+        if not self.save_topic():
+            return
+        t = self.alert_topic.text().strip()
+        if not t:
+            self.warn("Set a channel name first (press New)."); return
+        ok, detail = self.push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+        (QMessageBox.information if ok else QMessageBox.warning)(
+            self, "Phone alerts", "Test sent - did your phone show it?" if ok else f"Sending failed: {detail}")
+
+    def check_lie_detector(self):
+        """Twice a second while the farm loop runs: is the Lie Detector window on screen?"""
+        if self.loop is None or not self.loop.snapshot().running:
+            return False
+        now = self.clock()
+        if now - self._ld_checked < 0.5:
+            return False
+        self._ld_checked = now
+        w = self.main.worker; r = w.latest() if w is not None else None
+        if r is None or r.image is None:
+            return False
+        score, loc = find_lie_detector(r.image)
+        if score < LD_THRESHOLD:
+            return False
+        self.on_lie_detector(r.image, score, loc)
+        return True
+
+    def on_lie_detector(self, image, score, loc):
+        msg = "LIE DETECTOR on screen - bot STOPPED. Pass it yourself in the game, then start again."
+        self.stop_farm(msg)                                        # releases every key at once
+        self._note = msg
+        log.warning("Lie Detector window detected (score %.3f at %s) - farm stopped, alerting", score, loc)
+        self.alarm()
+        t = self.alert_topic.text().strip()
+        if t:
+            self.push(t, "MapleStory: Lie Detector!", "Lie Detector on screen - bot stopped. Pass it by hand now.")
+        else:
+            log.warning("no phone alert channel set - only the PC alarm sounded")
+        try:
+            import cv2
+            d = self.main.store.root / "alerts"; d.mkdir(parents=True, exist_ok=True)
+            f = d / f"lie_detector_{time.strftime('%Y%m%d-%H%M%S')}.png"
+            cv2.imwrite(str(f), image); log.info("screenshot kept: %s", f)
+        except Exception as e:                                       # evidence only: never block the stop
+            log.warning("screenshot not saved: %s", e)
+        self._ld_alerted = self.clock()
+
+    # ---- helpers
+    def _profile_dir(self):
+        return self.main.store.profiles_dir / self.main.profile.name
+
+    def _current_cfg(self):
+        return replace(self.cfg, attack_range_px=self.range.value(), platform_tol_px=self.tol.value(),
+                       key_attack=self.attack_key.currentData()).validate()
+
+    def _obs(self):
+        w = self.main.worker
+        r = w.latest() if w is not None else None
+        return r.obs if r is not None else None
+
+    @staticmethod
+    def _bounds_key(c):
+        return (c.left_bound, c.right_bound, c.left_bound_y, c.right_bound_y)
+
+    def bounds_text(self, marker_x=None):
+        c = self.cfg
+        if c.left_bound is None and c.right_bound is None:
+            return "none set (searching needs LEFT and RIGHT)"
+        f = lambda v: "-" if v is None else f"{v:.1f}"
+        saved = "saved" if self._bounds_key(c) == self._saved_bounds else "NOT saved - press Save"
+        t = f"LEFT {f(c.left_bound)} .. RIGHT {f(c.right_bound)} (minimap x, {saved})"
+        if c.left_bound_y is not None or c.right_bound_y is not None:
+            t += f"\nplatform height: minimap y {f(c.left_bound_y)} / {f(c.right_bound_y)} (where the edges were set; slopes are followed, drops stop the bot)"
+        if marker_x is not None:
+            parts = [f"you are at {marker_x:.1f}"]
+            if c.left_bound is not None:
+                parts.append(f"{marker_x - c.left_bound:+.1f} from LEFT")
+            if c.right_bound is not None:
+                parts.append(f"{c.right_bound - marker_x:+.1f} to RIGHT")
+            inside = ((c.left_bound is None or marker_x >= c.left_bound - 1) and
+                      (c.right_bound is None or marker_x <= c.right_bound + 1))
+            t += "\n" + ", ".join(parts) + (" - inside the area" if inside else " - OUTSIDE the area")
+        return t
+
+    def _show_bounds(self):
+        o = self._obs() if getattr(self.main, "worker", None) is not None else None
+        mx = float(o.marker[0]) if o is not None and o.marker is not None else None
+        self.labels["Boundaries"].setText(self.bounds_text(mx))
+        self.labels["Boundaries"].setStyleSheet("color: #a000a0; font-weight: bold;"
+                                                if self.cfg.left_bound is not None or self.cfg.right_bound is not None
+                                                else "")
+
+    # ---- actions
+    def set_bound(self, side):
+        o = self._obs()
+        if o is None or o.marker is None:
+            self.warn("No minimap position right now: start the capture and make sure the marker is found."); return
+        x, y = round(float(o.marker[0]), 1), round(float(o.marker[1]), 1)
+        try:
+            self.cfg = replace(self.cfg, **{f"{side}_bound": x, f"{side}_bound_y": y}).validate()
+        except ValueError as e:
+            self.warn(str(e)); return
+        self.save()                       # live 09:10: edges were set but never saved (the top 'Save' is the profile)
+        self._show_bounds()
+
+    def clear_bounds(self):
+        self.cfg = replace(self.cfg, left_bound=None, right_bound=None, left_bound_y=None, right_bound_y=None)
+        self._show_bounds()
+
+    def save(self):
+        try:
+            self.cfg = self._current_cfg(); save_farm(self._profile_dir(), self.cfg)
+        except (ValueError, OSError) as e:
+            self.warn(str(e)); return False
+        self._saved_bounds = self._bounds_key(self.cfg); self._show_bounds()
+        return True
+
+    def start_farm(self):
+        if self.loop is not None:                        # never two loops (bug seen live: both sent pulses)
+            self.loop.stop("restarted")
+            self.loop = None
+        mode = self.mode.currentData()
+        w = self.main.worker
+        if w is None or not w.running:
+            self.warn("Press START (capture) first."); return
+        try:
+            self.cfg = self._current_cfg()
+        except ValueError as e:
+            self.warn(str(e)); return
+        engine = None
+        if mode in ("movement_only", "attack"):
+            if not isinstance(w.source, WindowSource):
+                self.warn("Movement only / attacks need the live game window as the source (not a screenshot)."); return
+            blocked = self.input_blocked(w.source.hwnd)
+            if blocked:
+                self.warn(blocked); return
+            if not self.watching.isChecked():
+                self.warn("Tick 'I am watching the game' first."); return
+            if self.estop.latched:
+                self.warn(f"Emergency stop is latched ({self.estop.reason}). Reset it first."); return
+            text = ("This holds LEFT/RIGHT keys in MapleStory (walking) while it is in front, released after every "
+                    "decision that stops walking. No attacks.")
+            if mode == "attack":
+                text = (f"Gate C: walking as in Movement only PLUS basic attacks with the '{self.cfg.key_attack}' key: "
+                        f"one {self.cfg.attack_burst_s:.2f}s burst at most every {self.cfg.attack_interval_s:.1f}s, only "
+                        f"when a monster on this platform is within {self.cfg.attack_range_px} px and the character "
+                        f"faces it. Check that '{self.cfg.key_attack}' IS your attack key in the game.")
+            if not self.confirm("Movement + attacks" if mode == "attack" else "Movement only",
+                                text + " F12 or the red button stops it at once." + chr(10) + chr(10) + "Start?"):
+                return
+            src = w.source
+            fg = lambda: src.hwnd is not None and src.api.is_foreground(src.hwnd)
+            try:
+                engine = InputEngine(Win32Keyboard(), fg, self.estop)
+            except RuntimeError as e:
+                self.warn(str(e)); return
+            self.estop.start_hotkey(self.cfg.estop_vk)
+        self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify)
+        self.loop.start(mode)
+        if mode in ("movement_only", "attack"):
+            try:
+                self.recorder.start()
+            except OSError as e:
+                log.warning("farm recorder not started: %s", e)
+        self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
+
+    def stop_farm(self, reason="stopped by user"):
+        if self.loop is not None:
+            self.loop.stop(reason)
+        self.recorder.stop()
+        self.estop.stop_hotkey()
+        self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
+
+    def reset_estop(self):
+        self.estop.reset()
+
+    def _on_estop(self):                       # any thread: the loop latches itself; keys are released by the engine
+        self._note = f"EMERGENCY STOP: {self.estop.reason}"
+
+    def _notify(self, msg):                    # farm thread: no Qt calls here
+        self._note = msg
+
+    # ---- UI refresh (main thread, called from MainWindow.poll)
+    def learn_map_values(self):
+        """Store what the engine measured on this map (map scale, HP-bar height per monster) in the profile, so the
+        next session starts with it. Saved only when a value is new or moved noticeably."""
+        eng = getattr(self.main, "engine", None)
+        if eng is None or not hasattr(eng, "scale_meter"):
+            return
+        est, n = eng.scale_meter.estimate
+        c = self.cfg
+        if est is not None and n >= 5 and getattr(self, "_scale_checked", None) is not eng:
+            self._scale_checked = eng                # once per capture session: evidence that it is measured
+            log.info("map scale check: measured %.2f screen px per minimap px this session (%d walks); saved %.2f "
+                     "(%d walks)", est, n, c.screen_px_per_minimap_px, c.scale_samples)
+        base = getattr(self, "_scale_base", None)
+        if base is None or base[0] is not eng:                  # value saved before this capture session
+            base = self._scale_base = (eng, c.screen_px_per_minimap_px, c.scale_samples)
+        if est is not None and n >= 5 and n != getattr(self, "_scale_saved_n", None) and (n % 5 == 0 or base[2] == 0):
+            # live 12:14: 5 new walks REPLACED a value from 17 walks. Combine them, weighted by walks.
+            _, v0, n0 = base
+            merged = round((v0 * n0 + est * n) / (n0 + n), 2) if n0 else est
+            self._scale_saved_n = n
+            if merged != c.screen_px_per_minimap_px or n0 + n != c.scale_samples:
+                self.cfg = replace(c, screen_px_per_minimap_px=merged, scale_samples=n0 + n)
+                try:
+                    save_farm(self._profile_dir(), self.cfg)
+                    log.info("map scale measured: %.2f screen px per minimap px (%d walks: %d before + %d this "
+                             "session at %.2f) - saved", merged, n0 + n, n0, n, est)
+                except (OSError, ValueError) as e:
+                    log.warning("map scale not saved: %s", e)
+        learned = eng.bar_learner.learned()
+        seen = getattr(self, "_bars_logged", None)
+        if seen is None or seen[0] is not eng:
+            seen = self._bars_logged = (eng, set())
+        for name, (off, cnt) in learned.items():
+            if name not in seen[1]:
+                seen[1].add(name)
+                log.info("HP-bar height check: %s %d px measured this session (%d pairs)", name, off, cnt)
+        prof = self.main.profile
+        mons, changed = [], []
+        for m in prof.monsters:
+            v = learned.get(m.group or m.name)                # grouped poses are detected under the group name
+            if v is not None and (m.bar_offset is None or abs(m.bar_offset - v[0]) > 3):
+                m = replace(m, bar_offset=v[0]); changed.append(f"{m.name} {v[0]} px ({v[1]} pairs)")
+            mons.append(m)
+        if changed and prof.name == eng.profile.name:
+            self.main.profile = replace(prof, monsters=tuple(mons))
+            try:
+                self.main.store.save_profile(self.main.profile)
+                log.info("HP-bar height learned: %s - saved", ", ".join(changed))
+            except (OSError, ValueError) as e:
+                log.warning("HP-bar heights not saved: %s", e)
+
+    def setup_text(self):
+        """Per-map checklist: monsters calibrated, HP-bar heights, map scale, edges."""
+        prof, c = self.main.profile, self.cfg
+        eng = getattr(self.main, "engine", None)
+        learned = eng.bar_learner.learned() if eng is not None and hasattr(eng, "bar_learner") else {}
+        mons = []
+        for m in prof.monsters:
+            has = prof.template(f"monster_{m.name}_left") is not None or prof.template(f"monster_{m.name}_right") is not None
+            key = m.group or m.name
+            bar = (f"bar {m.bar_offset}" if m.bar_offset is not None else
+                   f"bar {learned[key][0]} (learning)" if key in learned else "bar ? (learns while fighting)")
+            mons.append(f"{m.name} {'OK' if has else 'NO TEMPLATE'}, {bar}")
+        est, n = eng.scale_meter.estimate if eng is not None and hasattr(eng, "scale_meter") else (None, 0)
+        scale = (f"map scale {c.screen_px_per_minimap_px:.1f} (measured, {c.scale_samples} walks)" if c.scale_samples >= 5
+                 else f"map scale NOT measured yet ({n} walks so far; walk ~20 minimap px) - using {c.screen_px_per_minimap_px:.1f}")
+        edges = "edges OK" if c.left_bound is not None and c.right_bound is not None else "edges NOT set"
+        return ("monsters: " + ("; ".join(mons) if mons else "NONE - calibrate this map's monsters") +
+                f"\n{scale}\n{edges}")
+
+    def refresh(self):
+        self.check_lie_detector()              # first: a Lie Detector stops everything else
+        self.learn_map_values()
+        self.labels["Map setup"].setText(self.setup_text())
+        self._show_bounds()                    # live: where you are relative to the edges
+        if self._note:
+            note, self._note = self._note, None
+            QApplication.beep(); self.labels["Stopped"].setText(note)
+            log.warning("farm: %s", note)
+        if self.loop is None:
+            return
+        s = self.loop.snapshot()
+        if self.recorder.active:
+            if s.running:
+                w = self.main.worker; r = w.latest() if w is not None else None
+                if r is not None:
+                    try:
+                        self.recorder.feed(r.image, r.obs, s)
+                    except OSError as e:
+                        log.warning("farm recorder stopped: %s", e); self.recorder.stop()
+            else:
+                self.recorder.stop()
+        if not s.running and self.estop._poller is not None:
+            self.estop.stop_hotkey(); self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
+        self.labels["State"].setText(f"{s.state}  ({s.mode}, {'running' if s.running else 'stopped'})")
+        self.labels["State"].setStyleSheet(f"font-weight: bold; color: {STATE_COL.get(s.state, '#555')};")
+        self.labels["Reason / pause"].setText(s.reason)
+        self.labels["Target"].setText(s.target)
+        self.labels["Attempted input"].setText(s.attempted)
+        self.labels["Attacks"].setText(f"bursts sent {s.attacks} | on current target {s.target_bursts} | turn taps "
+                                       f"{s.turns}" if s.mode == "attack" else "- (attacks only in Gate C mode)")
+        self.labels["Pulses"].setText(f"walks started {s.pulses} | movement confirmed {s.confirmed} | "
+                                      f"no-movement periods in a row {s.unconfirmed_streak}")
+        lat = list(s.latency_ms)
+        self.labels["Input latency"].setText(f"observation -> key-down: median {statistics.median(lat):.0f} ms, max "
+                                             f"{max(lat):.0f} ms ({len(lat)} pulses)" if lat else "-")
+        if s.stopped_reason and not s.running:
+            self.labels["Stopped"].setText(s.stopped_reason)

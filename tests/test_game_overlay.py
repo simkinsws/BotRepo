@@ -1,0 +1,117 @@
+"""Markers on the game window: switched off when Windows cannot hide them from the bot's capture, follows the game's
+client area, draws without errors, finds the farm target. The real capture exclusion is measured on the desktop
+(README); here the Windows calls are faked (offscreen tests)."""
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication                                  # noqa: E402
+
+from msbot.config import ConfigStore, MonsterConfig, Profile               # noqa: E402
+from msbot.observation import MonsterObs, PlayerObs                       # noqa: E402
+from msbot.ui.game_overlay import GameOverlay, heights_for                 # noqa: E402
+from tests import synthetic as S                                            # noqa: E402
+
+app = QApplication.instance() or QApplication([])
+
+
+class FakeU32:
+    def __init__(self, affinity_ok=True):
+        self.affinity_ok, self.calls = affinity_ok, []
+
+    def GetWindowLongW(self, h, i): return 0
+    def SetWindowLongW(self, h, i, v): self.calls.append(("style", v)); return 1
+    def SetLayeredWindowAttributes(self, h, key, a, f): self.calls.append(("key", key, f)); return 1
+    def SetWindowDisplayAffinity(self, h, v): self.calls.append(("affinity", v)); return 1 if self.affinity_ok else 0
+    def SetWindowLongPtrW(self, h, i, v): self.calls.append(("owner", v.value)); return 1
+    def SetWindowPos(self, h, after, x, y, w, hh, f): self.calls.append(("pos", x, y, w, hh)); return 1
+
+
+def obs(fresh=True, age=0.0):
+    p = PlayerObs(x=640.0, feet_y=464.0, box=(633, 404, 648, 419), confidence=1.0, facing="left")
+    mons = (MonsterObs("slime", 560.0, 464.0, (550, 430, 560, 440), 0.9, "left"),
+            MonsterObs("slime", 900.0, 464.0, (890, 430, 900, 440), 0.9, "right"))
+    bars = (MonsterObs("HP bar", 700.0, 464.0, (676, 392, 724, 402), 1.0, "left"),)
+    return SimpleNamespace(player=p, monsters=mons, monster_bars=bars, monsters_fresh=fresh, monsters_age_s=age,
+                           minimap=SimpleNamespace(rect=(5, 70, 160, 185)), marker=(50.0, 50.0))
+
+
+class TestOverlay(unittest.TestCase):
+    def overlay(self, ok=True):
+        ov = GameOverlay(win32=FakeU32(ok)); self.addCleanup(ov.deleteLater)
+        return ov
+
+    def test_capture_exclusion_is_required(self):
+        ov = self.overlay(True)
+        self.assertTrue(ov.prepare()); self.assertTrue(ov.capture_hidden)
+        kinds = [c[0] for c in ov.win32.calls]
+        self.assertIn("key", kinds); self.assertIn(("affinity", 0x11), ov.win32.calls)
+        style = [c[1] for c in ov.win32.calls if c[0] == "style"][0]
+        self.assertTrue(style & 0x20 and style & 0x80000 and style & 0x08000000)    # click-through, layered, no focus
+        bad = self.overlay(False)
+        self.assertFalse(bad.prepare()); self.assertFalse(bad.capture_hidden)
+        self.assertFalse(bad.follow(0x1234, (10, 20, 1366, 768)))                  # never shown unprotected
+        self.assertFalse(bad.isVisible())
+
+    def test_follows_the_game_client_area_and_is_owned_by_it(self):
+        ov = self.overlay(); ov.prepare()
+        self.assertTrue(ov.follow(0x1234, (40, 71, 1366, 768)))
+        self.assertIn(("owner", 0x1234), ov.win32.calls); self.assertIn(("pos", 40, 71, 1366, 768), ov.win32.calls)
+        n = len(ov.win32.calls); ov.follow(0x1234, (40, 71, 1366, 768))
+        self.assertEqual(len(ov.win32.calls), n)                                  # nothing redone when unchanged
+
+    def test_draws_and_marks_the_target(self):
+        ov = self.overlay(); ov.prepare(); ov.resize(1366, 768)
+        st = SimpleNamespace(mode="dry_run", running=True, state="ATTACK", reason="slime in range",
+                             target="slime dx -80 px (left)", stopped_reason="")
+        farm = SimpleNamespace(attack_range_px=70, left_bound=20.0, right_bound=90.0, left_bound_y=50.0,
+                               right_bound_y=50.0, screen_px_per_minimap_px=15.5)
+        ov.set_data(obs(), farm, st, {"slime": 60})
+        self.assertEqual(ov.target_x(), 560.0)
+        img = ov.grab().toImage()                                                  # paints everything without errors
+        self.assertFalse(img.isNull())
+        ov.set_data(obs(), farm, SimpleNamespace(**{**st.__dict__, "target": "HP bar dx +60 px (right)"}))
+        self.assertEqual(ov.target_x(), 700.0); ov.grab()                         # target = an HP bar
+        ov.set_data(obs(fresh=False, age=0.9), None, None); ov.grab()              # old scan, no farm: still fine
+
+    def test_heights_from_learned_bars(self):
+        prof = Profile(monsters=(MonsterConfig("slime", bar_offset=72, group="slime"), MonsterConfig("stump")))
+        self.assertEqual(heights_for(prof), {"slime": 64, "stump": 50})
+
+
+class TestMainWindowToggle(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        self.store = ConfigStore(d); self.store.save_profile(S.profile())
+        self.store.save_app({"window_title": "MapleStory", "active_profile": "test", "overlay": False})
+
+    def window(self):
+        from msbot.ui.main_window import MainWindow
+        w = MainWindow(self.store); self.addCleanup(lambda: (w.close(), w.deleteLater(), app.processEvents()))
+        return w
+
+    def test_on_hides_the_preview_off_shows_it(self):
+        w = self.window()
+        w.overlay_factory = lambda: GameOverlay(win32=FakeU32(True))
+        self.assertTrue(w.set_overlay(True)); self.assertTrue(w.view.isHidden())
+        self.assertTrue(w.settings["overlay"])
+        w.set_overlay(False); self.assertIsNone(w.game_overlay); self.assertFalse(w.view.isHidden())
+
+    def test_refused_protection_keeps_the_preview(self):
+        w = self.window()
+        w.overlay_factory = lambda: GameOverlay(win32=FakeU32(False))
+        with mock.patch("msbot.ui.main_window.QMessageBox") as box:
+            self.assertFalse(w.set_overlay(True))
+            box.information.assert_called_once()
+        self.assertIsNone(w.game_overlay); self.assertFalse(w.overlay_chk.isChecked())
+        self.assertFalse(w.view.isHidden()); self.assertFalse(w.settings["overlay"])
+
+
+if __name__ == "__main__":
+    unittest.main()

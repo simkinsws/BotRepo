@@ -1,0 +1,370 @@
+"""Main window: source, START/STOP, profiles, live preview with overlay, status table, log. Read-only: nothing here
+sends keyboard or mouse input to the game."""
+import logging
+import queue
+import time
+from dataclasses import replace
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+                               QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+
+from ..capture import FileSource, WindowSource
+from ..config import NAME_RE, ConfigStore, Profile, copy_base_profile
+from ..diagnostics import save_snapshot, startup_checks, ui_queue
+from ..engine import PerceptionEngine, VisionWorker
+from ..observation import CaptureStatus, Status
+from ..overlay import draw_observation
+from .calibration import CalibrationDialog
+from .farm_panel import FarmPanel
+from .game_overlay import GameOverlay, heights_for
+from .widgets import ImageView
+
+log = logging.getLogger("msbot.ui")
+ROWS = ["Capture", "Foreground", "Character", "Monsters", "Minimap", "Marker", "HP", "MP", "Performance"]
+GOOD, BAD, NEUTRAL = QColor(205, 240, 205), QColor(250, 215, 205), QColor(235, 235, 235)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, store=None, source_factory=None):
+        super().__init__()
+        self.store = store or ConfigStore()
+        self.settings = self.store.load_app()
+        self.source_factory = source_factory          # tests inject a source; None = real window/file
+        self.worker = None; self.engine = None; self._shown_id = None; self._last = None
+        self.setWindowTitle("MS Farm Bot - recognition + farming (input only in Movement mode, F12 = stop)")
+        self.resize(540, 1000)            # narrow: 1366 (game) + 540 fits a 1920 px screen
+
+        # row 1: capture source and START/STOP
+        r1 = QHBoxLayout()
+        self.source_box = QComboBox(); self.source_box.addItems(["Game window", "Screenshot file/folder"])
+        r1.addWidget(self.source_box)
+        r1.addWidget(QLabel("Title:"))
+        self.title_edit = QLineEdit(self.settings.get("window_title", "MapleStory")); self.title_edit.setMaximumWidth(110)
+        r1.addWidget(self.title_edit)
+        self.start_btn = QPushButton("START"); self.start_btn.clicked.connect(self.start); r1.addWidget(self.start_btn)
+        self.stop_btn = QPushButton("STOP"); self.stop_btn.clicked.connect(self.stop); self.stop_btn.setEnabled(False)
+        r1.addWidget(self.stop_btn)
+        self.overlay_chk = QCheckBox("Markers on game")
+        self.overlay_chk.setToolTip("Draw the bot's markers (monsters, you, target, edges) on top of the MapleStory "
+                                    "window instead of the preview here. Hidden from the bot's own screen capture.")
+        self.overlay_chk.setChecked(bool(self.settings.get("overlay", True)))
+        self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
+        self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
+        r1.addStretch(1)
+        # row 2: profile, calibration, diagnostics
+        r2 = QHBoxLayout()
+        r2.addWidget(QLabel("Profile:"))
+        self.profile_box = QComboBox(); self.profile_box.setMinimumWidth(110); r2.addWidget(self.profile_box)
+        self.profile_box.activated.connect(lambda *_: self.switch_profile(self.profile_box.currentText()))
+        b = QPushButton("New..."); b.clicked.connect(self.new_profile); r2.addWidget(b)
+        b = QPushButton("Save profile"); b.clicked.connect(self.save_profile); r2.addWidget(b)
+        self.calib_btn = QPushButton("Calibrate..."); self.calib_btn.clicked.connect(self.calibrate); r2.addWidget(self.calib_btn)
+        self.wizard_btn = QPushButton("Monster Wizard..."); self.wizard_btn.clicked.connect(self.monster_wizard)
+        self.wizard_btn.setToolTip("Teach the bot a monster: box it, fight it 45 s, confirm the suggestion")
+        r2.addWidget(self.wizard_btn)
+        self.diag_btn = QPushButton("Diagnostics"); self.diag_btn.clicked.connect(self.diagnostics); r2.addWidget(self.diag_btn)
+        r2.addStretch(1)
+
+        self.view = ImageView()
+        self.state_label = QLabel("Stopped."); self.state_label.setWordWrap(True)
+        self.table = QTableWidget(len(ROWS), 3)
+        self.table.setHorizontalHeaderLabels(["Value", "Status", "Detail"])
+        self.table.setVerticalHeaderLabels(ROWS)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setWordWrap(True)
+        self.log_view = QPlainTextEdit(); self.log_view.setReadOnly(True); self.log_view.setMaximumBlockCount(2000)
+        # screenshot-file options live on the Recognition tab (rarely used)
+        rec = QWidget(); rl = QVBoxLayout(rec); rl.setContentsMargins(2, 2, 2, 2)
+        fr = QHBoxLayout()
+        self.file_btn = QPushButton("Choose file..."); self.file_btn.clicked.connect(self.choose_file); fr.addWidget(self.file_btn)
+        self.scale_chk = QCheckBox("scale files to 1366x768"); fr.addWidget(self.scale_chk); fr.addStretch(1)
+        rl.addLayout(fr); rl.addWidget(self.table)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(rec, "Recognition"); self.tabs.addTab(self.log_view, "Log")
+
+        vs = QSplitter(Qt.Orientation.Vertical); vs.addWidget(self.view); vs.addWidget(self.tabs)
+        vs.setSizes([330, 620])
+        central = QWidget(); lay = QVBoxLayout(central); lay.setContentsMargins(4, 4, 4, 4)
+        lay.addLayout(r1); lay.addLayout(r2); lay.addWidget(self.state_label); lay.addWidget(vs, 1)
+        self.setCentralWidget(central)
+        self.file_path = None
+        self._load_profile_list(self.settings.get("active_profile", "default"))
+        self.farm = FarmPanel(self)                                       # Phase 2 (dry run / movement only)
+        fs = QScrollArea(); fs.setWidget(self.farm); fs.setWidgetResizable(True)
+        fs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tabs.insertTab(0, fs, "Farming"); self.tabs.setCurrentIndex(0)
+        self.timer = QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(33)
+        if self.overlay_chk.isChecked():
+            self.set_overlay(True, quiet=True)
+
+    # ------------------------------------------------------------------ profiles
+    def _load_profile_list(self, select):
+        names = self.store.list_profiles()
+        if select not in names:
+            names.append(select)
+        self.profile_box.clear(); self.profile_box.addItems(sorted(names))
+        self.profile_box.setCurrentText(select)
+        self.switch_profile(select)
+
+    def switch_profile(self, name):
+        p, err = self.store.load_profile(name)
+        if err:
+            QMessageBox.warning(self, "Profile", err)
+        self.profile = p
+        if self.engine:
+            self.engine.set_profile(p)
+        self.settings["active_profile"] = p.name
+        if getattr(self, "farm", None) is not None:
+            from ..farm.config import load_farm
+            self.farm.cfg = load_farm(self.store.profiles_dir / p.name)
+            self.farm._saved_bounds = self.farm._bounds_key(self.farm.cfg); self.farm._show_bounds()
+        log.info("profile %r active (%d templates, %d monsters)", p.name, len(p.templates), len(p.monsters))
+
+    def new_profile(self):
+        name, ok = QInputDialog.getText(self, "New profile", "Name (letters, digits, space, - or _):")
+        if ok and NAME_RE.match(name.strip()):
+            name = name.strip()
+            if name in self.store.list_profiles():
+                QMessageBox.warning(self, "New profile", f"Profile '{name}' already exists."); return
+            src = self.profile
+            if src.template("character_left") is not None or src.template("character_right") is not None:
+                copy = self.ask_copy(src.name)
+            else:
+                copy = False
+            p = copy_base_profile(self.store, src, name) if copy else Profile(name=name)
+            if not copy:
+                self.store.save_profile(p)
+            self._load_profile_list(p.name)
+        elif ok:
+            QMessageBox.warning(self, "New profile", "Invalid name.")
+
+    def ask_copy(self, src_name):              # replaceable in tests
+        return QMessageBox.question(
+            self, "New profile (new map)",
+            f"Copy your character, HP/MP bars, minimap and attack settings from '{src_name}'?\n\nMonsters, edges, "
+            "map scale and HP-bar heights belong to the map and are NOT copied: calibrate this map's monsters, set the "
+            "edges, and walk a little so the map scale is measured.") == QMessageBox.StandardButton.Yes
+
+    def save_profile(self):
+        try:
+            self.store.save_profile(self.profile)
+            self.store.save_app(self._app_settings())
+        except (ValueError, OSError) as e:
+            QMessageBox.warning(self, "Save", str(e)); return False
+        self.statusBar().showMessage(f"Profile '{self.profile.name}' saved.", 4000)
+        return True
+
+    def _app_settings(self):
+        return dict(self.settings, window_title=self.title_edit.text().strip() or "MapleStory",
+                    active_profile=self.profile.name)
+
+    # ------------------------------------------------------------------ run control
+    def choose_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Screenshot", "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
+        if path:
+            self.file_path = path; self.source_box.setCurrentIndex(1)
+
+    def _make_source(self):
+        if self.source_factory:
+            return self.source_factory()
+        if self.source_box.currentIndex() == 1:
+            if not self.file_path:
+                raise ValueError("Choose a screenshot file first.")
+            return FileSource(self.file_path, scale_to_game=self.scale_chk.isChecked())
+        return WindowSource(self.title_edit.text().strip() or "MapleStory")
+
+    def start(self):
+        if self.worker and self.worker.running:
+            return
+        try:
+            src = self._make_source()
+        except (ValueError, RuntimeError, OSError) as e:
+            QMessageBox.warning(self, "Start", str(e)); return
+        self.engine = PerceptionEngine(self.profile)
+        fps = 30.0 if isinstance(src, WindowSource) else 10.0
+        farm = getattr(self, "farm", None)               # boundaries are drawn on the preview (display only)
+        self.worker = VisionWorker(src, self.engine, max_fps=fps,
+                                   draw=lambda img, o: draw_observation(img, o, farm.cfg if farm else None))
+        self.worker.start()
+        self.start_btn.setEnabled(False); self.stop_btn.setEnabled(True)
+        log.info("started: %s", getattr(src, "description", src))
+
+    # ------------------------------------------------------------------ markers on the game window
+    def set_overlay(self, on, quiet=False):
+        """Turn the on-game markers on/off. Off when Windows cannot hide them from the bot's capture."""
+        self.settings["overlay"] = bool(on)
+        if on and self.game_overlay is None:
+            ov = self.overlay_factory()
+            if not ov.prepare():
+                ov.deleteLater()
+                self.overlay_chk.blockSignals(True); self.overlay_chk.setChecked(False); self.overlay_chk.blockSignals(False)
+                self.settings["overlay"] = False
+                if not quiet:
+                    QMessageBox.information(self, "Markers on game", "Windows could not hide the markers from the bot's "
+                                            "screen capture (needs Windows 10 version 2004 or newer), so they stay in "
+                                            "the preview here.")
+                self.view.setVisible(True)
+                return False
+            self.game_overlay = ov
+            log.info("markers on the game window: on (hidden from the bot's capture)")
+        elif not on and self.game_overlay is not None:
+            self.game_overlay.close(); self.game_overlay.deleteLater(); self.game_overlay = None
+            log.info("markers on the game window: off")
+        self.view.setVisible(self.game_overlay is None)           # compact window when the markers are on the game
+        return self.game_overlay is not None
+
+    def _update_overlay(self, r):
+        ov = self.game_overlay
+        if ov is None:
+            return
+        w = self.worker
+        src = w.source if w is not None and w.running else None
+        hwnd = getattr(src, "hwnd", None) if isinstance(src, WindowSource) else None
+        if hwnd is None or r is None or src.api.is_minimized(hwnd):
+            if ov.isVisible():
+                ov.hide()
+            return
+        rect = src.api.client_rect(hwnd)
+        if rect is None or rect[2] <= 1:
+            return
+        ov.follow(hwnd, tuple(rect))
+        loop = self.farm.loop
+        ov.set_data(r.obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights_for(self.profile))
+
+    def stop(self):
+        if self.game_overlay is not None:
+            self.game_overlay.hide()
+        if getattr(self, "farm", None) is not None:
+            self.farm.stop_farm("capture stopped")                         # never move without observations
+        if self.worker:
+            self.worker.stop(); log.info("stopped")
+        self.start_btn.setEnabled(True); self.stop_btn.setEnabled(False)
+
+    def closeEvent(self, e):
+        self.stop()
+        if self.game_overlay is not None:
+            self.game_overlay.close(); self.game_overlay.deleteLater(); self.game_overlay = None
+        try:
+            self.store.save_app(self._app_settings())
+        except OSError:
+            pass
+        super().closeEvent(e)
+
+    # ------------------------------------------------------------------ calibration / diagnostics
+    def _current_frame(self):
+        r = self.worker.latest() if self.worker else None
+        return None if r is None or r.image is None else r.image.copy()
+
+    def calibrate(self):
+        frame = self._current_frame()
+        if frame is None and self.file_path:
+            frame = FileSource(self.file_path, scale_to_game=self.scale_chk.isChecked()).grab().image
+        if frame is None:
+            QMessageBox.information(self, "Calibrate", "Press START first (or choose a screenshot file) so there is a "
+                                                       "frame to calibrate on.")
+            return
+        dlg = CalibrationDialog(self.profile, frame, grab_frame=self._current_frame, parent=self)
+        if dlg.exec():
+            try:
+                self.profile = dlg.result_profile()
+            except ValueError as e:
+                QMessageBox.warning(self, "Calibrate", str(e)); return
+            if self.engine:
+                self.engine.set_profile(self.profile)
+            self.save_profile()
+        return dlg
+
+    def monster_wizard(self):
+        """Semi-automatic monster calibration (box, fight 45 s, confirm). Needs the live capture; never sends input."""
+        if self.worker is None or not self.worker.running:
+            QMessageBox.information(self, "Monster Wizard", "Press START first so the wizard can see the game."); return None
+        if getattr(self, "farm", None) is not None:
+            self.farm.stop_farm("Monster Wizard opened")          # the user fights by hand: the bot must be idle
+        from .monster_wizard import MonsterWizard
+        dlg = MonsterWizard(self.profile, self.worker.latest, parent=self)
+        if dlg.exec() and dlg.result_profile is not None:
+            self.profile = dlg.result_profile
+            if self.engine:
+                self.engine.set_profile(self.profile)
+            self.save_profile()
+        return dlg
+
+    def diagnostics(self):
+        r = self.worker.latest() if self.worker else None
+        if r is None:
+            QMessageBox.information(self, "Diagnostics", "Press START first."); return None
+        checks = startup_checks(r.obs)
+        folder = save_snapshot(self.store.root / "diagnostics", r.image, r.obs, checks)
+        mark = {True: "PASS", False: "FAIL", None: "n/a "}
+        text = "\n".join(f"[{mark[p]}] {n}: {d}" for n, p, d in checks)
+        log.info("diagnostics snapshot saved to %s", folder)
+        QMessageBox.information(self, "Startup checks", f"{text}\n\nSnapshot saved to:\n{folder}")
+        return checks
+
+    # ------------------------------------------------------------------ live update (UI thread, ~30 Hz)
+    def poll(self):
+        self._drain_log()
+        self.farm.refresh()
+        w = self.worker
+        if w is None:
+            return
+        if not w.running and self.stop_btn.isEnabled():
+            self.start_btn.setEnabled(True); self.stop_btn.setEnabled(False)
+            self.state_label.setText(f"Capture stopped{': ' + w.error if w.error else '.'}")
+        r = w.latest()
+        if r is None or r.obs.frame_id == self._shown_id:
+            return
+        self._shown_id = r.obs.frame_id; self._last = r
+        self._update_overlay(r)
+        self.view.set_image(r.annotated if r.annotated is not None else None)
+        self._fill_table(r)
+
+    def _fill_table(self, r):
+        o, now = r.obs, time.monotonic()
+        cap_ok = o.capture == CaptureStatus.OK
+        self.state_label.setText(f"Frame {o.frame_id} | age {o.age(now) * 1000:.0f} ms | "
+                                 + ("capture OK" if cap_ok else f"CAPTURE {o.capture.value}: {o.capture_detail}"))
+        pl = o.player
+        mon_val = f"{len(o.monsters)} " + ("(fresh)" if o.monsters_fresh else f"(cached from frame {o.monsters_frame_id}, "
+                                                                            f"{o.monsters_age_s * 1000:.0f} ms old)")
+        rows = [
+            (f"{o.frame_size[0]}x{o.frame_size[1]}", o.capture.value, cap_ok, o.capture_detail),
+            ({True: "yes", False: "NO", None: "n/a"}[o.foreground], "", o.foreground is not False, ""),
+            (f"x={pl.x:.0f} feet_y={pl.feet_y:.0f} {pl.facing} conf {pl.confidence:.3f}" if pl else "-",
+             o.player_status.value, o.player_status == Status.OK, o.player_detail),
+            (mon_val if o.monsters_status != Status.SKIPPED else "-", o.monsters_status.value,
+             o.monsters_status == Status.OK, self._monster_text(o)),
+            (f"{o.minimap.source} {o.minimap.rect}" if o.minimap else "-", o.minimap_status.value,
+             o.minimap_status == Status.OK and o.minimap.source != "previous", o.minimap_detail),
+            (f"({o.marker[0]:.1f}, {o.marker[1]:.1f}) in minimap" if o.marker else "-", o.marker_status.value,
+             o.marker_status == Status.OK, o.marker_detail),
+            (f"{o.hp.percent:.1f}%" if o.hp else "-", o.hp_status.value, o.hp_status == Status.OK, o.hp_detail),
+            (f"{o.mp.percent:.1f}%" if o.mp else "-", o.mp_status.value, o.mp_status == Status.OK, o.mp_detail),
+            (f"{r.fps:.1f} FPS", "", True, " | ".join(f"{k} {v:.1f} ms" for k, v in o.timings_ms.items()) +
+             f" | monster search: {'fast (verified)' if self.engine and self.engine.coarse_ok else 'full'}"),
+        ]
+        for i, (val, st, ok, det) in enumerate(rows):
+            for j, txt in enumerate((val, st, det)):
+                item = self.table.item(i, j)
+                if item is None:
+                    item = QTableWidgetItem(); self.table.setItem(i, j, item)
+                if item.text() != str(txt):
+                    item.setText(str(txt))
+                item.setBackground(NEUTRAL if st in ("", "SKIPPED") else GOOD if ok else BAD)
+
+    @staticmethod
+    def _monster_text(o):
+        items = ", ".join(f"{m.name} {m.facing[0].upper()} {m.confidence:.2f} @x{m.x:.0f}" for m in o.monsters[:8])
+        return (o.monsters_detail + (" | " + items if items else "")).strip(" |")
+
+    def _drain_log(self):
+        for _ in range(200):
+            try:
+                self.log_view.appendPlainText(ui_queue.get_nowait())
+            except queue.Empty:
+                break

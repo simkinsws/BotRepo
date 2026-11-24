@@ -1,0 +1,282 @@
+"""Local configuration: app settings + named profiles (JSON + PNG templates). No database, no cloud.
+
+data/config.json                    {"window_title": ..., "active_profile": ...}
+data/profiles/<name>/profile.json   Profile (below)
+data/profiles/<name>/templates/     character_left.png, character_right.png, monster_<name>_<facing>.png
+
+Profiles are immutable snapshots for the vision thread: edit a copy (dataclasses.replace) and hand the new one over.
+Saving is atomic (write temp file, then replace). A corrupt profile is backed up and reported, never silently lost."""
+import json
+import logging
+import os
+import re
+import shutil
+import time
+from dataclasses import asdict, dataclass, field, fields, replace
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+log = logging.getLogger("msbot.config")
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+GAME_W, GAME_H = 1366, 768
+NAME_RE = re.compile(r"^[A-Za-z0-9_\- ]{1,40}$")
+
+
+def data_dir():
+    return Path(os.environ.get("MSBOT_DATA_DIR") or PROJECT_DIR / "data")
+
+
+@dataclass(frozen=True)
+class CharacterConfig:
+    # Default measured on 12 real Southperry frames (one 15x15 head template): colour TM_CCOEFF_NORMED scored
+    # 0.98-1.00 on the character, <= 0.87 elsewhere (another player 0.83, quest UI 0.87). The researched method
+    # ("ccorr_gray", threshold 0.995) is available but its true/false gap was ~3x smaller on those frames.
+    method: str = "ccoeff_color"      # "ccoeff_color" | "ccorr_gray"
+    threshold: float = 0.90
+    feet_offset: int = 0              # head-template top -> feet (px); set by clicking the feet in calibration
+    ambiguity_margin: float = 0.005   # two different places scoring within this -> AMBIGUOUS
+    search_rect: tuple = None         # optional (x1, y1, x2, y2); None = whole frame
+
+
+@dataclass(frozen=True)
+class MonsterConfig:
+    name: str
+    enabled: bool = True
+    threshold: float = 0.88           # TM_CCOEFF_NORMED colour; real Orange Mushroom: matches 0.86-1.00 (occluded
+                                      # ones 0.86), best non-mushroom 0.83 on 6 frames. Tune per monster.
+    feet_offset: int = 0
+    min_distance: int = 15            # duplicate merge distance (px, x OR y), as researched
+    max_matches: int = 25             # more than this on one frame -> TOO_MANY (template too generic)
+    bar_offset: int = None            # HP-bar top -> feet (px); None = learned automatically while farming
+    group: str = None                 # several entries (animation poses) of ONE monster share a group name: their
+                                      # detections are merged into one target named after the group
+    x_offset: int = 0                 # monster centre - template centre (px) for the LEFT template, mirrored for the
+                                      # right one. A face patch sits off-centre (Forest slime: 14 px towards the side
+                                      # it faces, measured against the HP-bar centre) -> the reported x was off
+
+
+@dataclass(frozen=True)
+class MinimapConfig:
+    mode: str = "auto"                # "auto" (contours in search ROI) | "manual" (rect below)
+    search_roi: tuple = (0, 0, 430, 420)
+    manual_rect: tuple = None
+    marker_hsv_lower: tuple = (18, 120, 170)   # OpenCV HSV (H 0-179); yellow player marker
+    marker_hsv_upper: tuple = (40, 255, 255)
+    marker_min_size: int = 3          # component width/height limits (px); the real marker measured ~5x6, area ~22
+    marker_max_size: int = 10         # (Southperry / Mushroom Garden frames); 2x2 yellow specks in minimap art are
+    marker_min_area: int = 12         # rejected by the area limit
+    previous_max_age_s: float = 2.0   # a locked rect not verified this long is released (meanwhile "previous")
+
+
+@dataclass(frozen=True)
+class VitalsConfig:
+    hp_rect: tuple = None             # (x1, y1, x2, y2) of the HP bar fill area; set in calibration
+    mp_rect: tuple = None
+    min_column_fraction: float = 0.2  # a column counts if >= this fraction of rows are bar-coloured (min 2)
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str = "default"
+    character: CharacterConfig = field(default_factory=CharacterConfig)
+    monsters: tuple = ()              # tuple[MonsterConfig]
+    minimap: MinimapConfig = field(default_factory=MinimapConfig)
+    vitals: VitalsConfig = field(default_factory=VitalsConfig)
+    monster_interval_s: float = 0.2   # monsters are matched at most this often; cached results are labelled
+    templates: dict = field(default_factory=dict, compare=False, hash=False)   # key -> BGR(A) ndarray (not in JSON)
+
+    def template(self, key):
+        return self.templates.get(key)
+
+    def with_template(self, key, image):
+        t = dict(self.templates); t[key] = image
+        return replace(self, templates=t)
+
+    def without_template(self, key):
+        t = dict(self.templates); t.pop(key, None)
+        return replace(self, templates=t)
+
+
+def copy_base_profile(store, src, name):
+    """New profile for another map: the character (templates + settings), HP/MP bars, minimap settings and the
+    farm settings that belong to the character (attack key, range, HP limit) are copied; monsters, edges, map scale
+    and HP-bar heights are per map and start empty / unmeasured."""
+    p = Profile(name=name, character=src.character, minimap=src.minimap, vitals=src.vitals,
+                monster_interval_s=src.monster_interval_s,
+                templates={k: v for k, v in src.templates.items() if k.startswith("character_")})
+    store.save_profile(p)
+    from .farm.config import FarmConfig, load_farm, save_farm      # farm settings live next to the profile
+    f = load_farm(store.profiles_dir / src.name)
+    keep = ("attack_range_px", "platform_tol_px", "attack_dy_px", "min_hp_pct", "key_left", "key_right",
+            "key_attack", "attack_burst_s", "attack_interval_s", "estop_vk")
+    save_farm(store.profiles_dir / name, replace(FarmConfig(), **{k: getattr(f, k) for k in keep}))
+    log.info("profile %r created from %r (character, HP/MP, minimap, attack settings copied)", name, src.name)
+    return p
+
+
+def character_key(facing):
+    return f"character_{facing}"
+
+
+def monster_key(name, facing):
+    return f"monster_{name}_{facing}"
+
+
+# ------------------------------------------------------------------ JSON <-> dataclasses
+def _tup(v):
+    return tuple(_tup(x) for x in v) if isinstance(v, list) else v
+
+
+def _build(cls, d):
+    names = {f.name for f in fields(cls)}
+    unknown = set(d) - names
+    if unknown:
+        log.warning("ignoring unknown %s fields: %s", cls.__name__, sorted(unknown))
+    return cls(**{k: _tup(v) for k, v in d.items() if k in names})
+
+
+def profile_to_dict(p):
+    d = asdict(p)
+    d.pop("templates")
+    return d
+
+
+def profile_from_dict(d):
+    d = dict(d)
+    mons = tuple(_build(MonsterConfig, m) for m in d.pop("monsters", []))
+    p = Profile(name=d.pop("name", "default"),
+                character=_build(CharacterConfig, d.pop("character", {})),
+                minimap=_build(MinimapConfig, d.pop("minimap", {})),
+                vitals=_build(VitalsConfig, d.pop("vitals", {})),
+                monsters=mons, **{k: v for k, v in d.items() if k in ("monster_interval_s",)})
+    validate(p)
+    return p
+
+
+def validate(p):
+    """Raise ValueError with a readable message for impossible settings."""
+    if not NAME_RE.match(p.name):
+        raise ValueError(f"profile name {p.name!r}: use letters, digits, space, - or _ (max 40)")
+    if not 0.0 < p.character.threshold <= 1.0:
+        raise ValueError("character threshold must be in (0, 1]")
+    if p.character.method not in ("ccoeff_color", "ccorr_gray"):
+        raise ValueError("character method must be 'ccoeff_color' or 'ccorr_gray'")
+    if p.monster_interval_s < 0:
+        raise ValueError("monster_interval_s must be >= 0")
+    names = [m.name for m in p.monsters]
+    if len(set(names)) != len(names):
+        raise ValueError("monster names must be unique")
+    for m in p.monsters:
+        if not NAME_RE.match(m.name):
+            raise ValueError(f"monster name {m.name!r}: use letters, digits, space, - or _")
+        if not 0.0 < m.threshold <= 1.0:
+            raise ValueError(f"monster {m.name}: threshold must be in (0, 1]")
+        if not -60 <= m.x_offset <= 60:
+            raise ValueError(f"monster {m.name}: x_offset must be within -60..60 px")
+        if m.group is not None and not NAME_RE.match(m.group):
+            raise ValueError(f"monster {m.name}: group {m.group!r}: use letters, digits, space, - or _")
+    if p.minimap.mode not in ("auto", "manual"):
+        raise ValueError("minimap mode must be 'auto' or 'manual'")
+    for r in (p.minimap.manual_rect, p.vitals.hp_rect, p.vitals.mp_rect, p.character.search_rect, p.minimap.search_roi):
+        if r is not None and (len(r) != 4 or r[2] <= r[0] or r[3] <= r[1]):
+            raise ValueError(f"invalid rectangle {r}: expected (x1, y1, x2, y2) with x2 > x1 and y2 > y1")
+
+
+# ------------------------------------------------------------------ store
+class ConfigStore:
+    def __init__(self, root=None):
+        self.root = Path(root) if root else data_dir()
+        self.profiles_dir = self.root / "profiles"
+        self.profiles_dir.mkdir(parents=True, exist_ok=True)
+
+    # app settings
+    def load_app(self):
+        f = self.root / "config.json"
+        default = {"window_title": "MapleStory", "active_profile": "default"}
+        if not f.exists():
+            return default
+        try:
+            return {**default, **json.loads(f.read_text(encoding="utf-8"))}
+        except (OSError, ValueError) as e:
+            self._quarantine(f, e)
+            return default
+
+    def save_app(self, settings):
+        _atomic_write(self.root / "config.json", json.dumps(settings, indent=2))
+
+    # profiles
+    def list_profiles(self):
+        return sorted(p.name for p in self.profiles_dir.iterdir() if (p / "profile.json").exists())
+
+    def load_profile(self, name):
+        """Returns (profile, error). On a missing/corrupt file: a fresh default profile and the error text."""
+        d = self.profiles_dir / name
+        f = d / "profile.json"
+        if not f.exists():
+            return Profile(name=name if NAME_RE.match(name) else "default"), None
+        try:
+            p = profile_from_dict(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError) as e:
+            self._quarantine(f, e)
+            return Profile(name=name if NAME_RE.match(name) else "default"), f"profile {name!r} was unreadable ({e}); a backup was kept"
+        tpl = {}
+        for png in sorted((d / "templates").glob("*.png")):
+            img = cv2.imread(str(png), cv2.IMREAD_UNCHANGED)
+            if img is None or img.ndim != 3:
+                log.error("template %s unreadable - ignored", png)
+                continue
+            tpl[png.stem] = img
+        return replace(p, templates=tpl), None
+
+    def save_profile(self, p):
+        validate(p)
+        d = self.profiles_dir / p.name
+        tdir = d / "templates"; tdir.mkdir(parents=True, exist_ok=True)
+        keep = set()
+        for key, img in p.templates.items():
+            out = tdir / f"{key}.png"; keep.add(out.name)
+            ok, buf = cv2.imencode(".png", img)
+            if not ok:
+                raise ValueError(f"could not encode template {key}")
+            _atomic_write(out, buf.tobytes())
+        for old in tdir.glob("*.png"):                # templates removed in the UI
+            if old.name not in keep:
+                old.unlink()
+        _atomic_write(d / "profile.json", json.dumps(profile_to_dict(p), indent=2))
+        log.info("profile %r saved (%d templates)", p.name, len(p.templates))
+
+    def delete_profile(self, name):
+        shutil.rmtree(self.profiles_dir / name, ignore_errors=True)
+
+    def _quarantine(self, f, err):
+        bak = f.with_name(f"{f.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+        try:
+            shutil.copy2(f, bak)
+        except OSError:
+            pass
+        log.error("could not read %s (%s); kept a copy as %s and used defaults", f, err, bak.name)
+
+
+def _atomic_write(path, data):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    if isinstance(data, str):
+        tmp.write_text(data, encoding="utf-8")
+    else:
+        tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def crop(frame, rect):
+    """Copy of frame[y1:y2, x1:x2] for a template; None when the rect is empty or outside the frame."""
+    if rect is None:
+        return None
+    x1, y1, x2, y2 = (int(round(v)) for v in rect)
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        return None
+    return np.ascontiguousarray(frame[y1:y2, x1:x2]).copy()
