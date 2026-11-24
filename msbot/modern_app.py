@@ -1,0 +1,58 @@
+"""Entry point of the MODERN UI prototype: python -m msbot.modern_app   (run_modern.cmd, test environment .venv-ui)
+
+Same flow and data as the map-library version (run_maps.cmd): choose your map, then the bot - but the bot window is
+the redesigned one. The classic window keeps running hidden as the controller and stays available as a fallback."""
+import os
+import sys
+
+from .config import PROJECT_DIR
+
+
+def main(argv=None):
+    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / "data_maps")
+    from .capture import WindowSource, enable_dpi_awareness
+    from .diagnostics import setup_logging
+    from . import maplib
+    enable_dpi_awareness()
+    store = maplib.user_store()
+    setup_logging(store.root / "logs")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    app = QApplication(sys.argv if argv is None else argv)
+    from .ui.modern import theme
+    theme.apply(app)
+    from . import single_instance
+    if not single_instance.acquire():
+        QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        return 1
+    settings, old = store.load_app(), maplib.old_store()
+    if not settings.get("ntfy_topic") and old is not None and old.load_app().get("ntfy_topic"):
+        settings["ntfy_topic"] = old.load_app()["ntfy_topic"]; store.save_app(settings)
+    src = WindowSource(settings.get("window_title", "MapleStory"))
+
+    def grab():
+        f = src.grab()
+        return f.image if f.ok else None
+
+    from .maps_app import MapSession
+    from .ui.modern.window import ModernWindow
+
+    class ModernSession(MapSession):
+        def open_window(self, pack):
+            self.pack = pack
+            w = ModernWindow(self.store)
+            w.setWindowTitle(f"MS Farm Bot - {pack.name}")
+            w.set_map(f"Map: {pack.name} ({pack.region})", self.change_map)
+            self.window = w
+            w.show()
+
+    session = ModernSession(store, maplib.load_packs(), grab=grab, old_store=old)
+    if not session.choose():
+        return 0
+    rc = app.exec()
+    if session.window is not None:
+        session.window.deleteLater(); app.processEvents()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -386,3 +386,9 @@ window then shows only buttons, status and log.
 - Click-through, never takes keyboard focus, stays just above the game window only, hides when the game is minimized.
 - Test without the game: `tools/overlay_standin_test.py` (a stand-in "game" window in a separate program plays real
   screenshots; the real bot captures it in dry run).
+
+## Modern UI prototype (branch ui-redesign-prototype) - awaiting approval
+`run_modern.cmd` (test environment `.venv-ui` = the bot's requirements + PySide6-Fluent-Widgets 1.11.3, GPLv3).
+Only the Dashboard is redesigned: it drives the classic window (hidden controller) - same methods, threads and
+settings; other sidebar entries open the classic window. Theme tokens: `msbot/ui/modern/theme.py`; building blocks:
+`components.py`. Screenshots: `tools/modern_screenshots.py`; CPU/memory: `tools/ui_benchmark.py classic|modern`.
