@@ -319,6 +319,7 @@ class TestAlertsPage(unittest.TestCase):
     def test_masked_and_copy(self):
         self.type_channel("msbot-abcdef123456")
         self.assertFalse(self.p.channel.isPasswordVisible())                    # hidden by default
+        self.p.refresh(); self.assertTrue(self.p.copy_btn.isEnabled())
         with mock.patch("msbot.ui.modern.alerts_page.QGuiApplication") as g:   # offscreen tests: no real clipboard
             click(self.p.copy_btn)
         g.clipboard.return_value.setText.assert_called_once_with("msbot-abcdef123456")
