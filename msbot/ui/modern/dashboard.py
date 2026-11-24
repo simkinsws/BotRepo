@@ -42,7 +42,8 @@ class DashboardPage(q.ScrollArea):
         self.calib_btn = button("Calibrate...", q.FluentIcon.ZOOM)
         self.wizard_btn = button("Monster Wizard...", q.FluentIcon.ROBOT, tip=classic.wizard_btn.toolTip())
         self.diag_btn = button("Diagnostics", q.FluentIcon.DEVELOPER_TOOLS)
-        s.body.addWidget(FlowRow([Field("Profile", self.profile, 170), self.new_btn, self.save_btn, self.calib_btn,
+        self.profile_field = Field("Profile", self.profile, 170)
+        s.body.addWidget(FlowRow([self.profile_field, self.new_btn, self.save_btn, self.calib_btn,
                                   self.wizard_btn, self.diag_btn]))
         st = QHBoxLayout(); st.setSpacing(T.SPACE_S)
         self.status_dot = Dot(); st.addWidget(self.status_dot)
@@ -104,6 +105,7 @@ class DashboardPage(q.ScrollArea):
         if on_change is not None:
             self.change_map_btn.show()
             self.change_map_btn.clicked.connect(on_change)
+            self.profile_field.hide(); self.new_btn.hide()      # the map IS the profile: only Change map switches
 
     # ---------------------------------------------------------------- refresh from the controller (UI thread)
     def refresh(self):

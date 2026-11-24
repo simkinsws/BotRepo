@@ -392,3 +392,10 @@ window then shows only buttons, status and log.
 Only the Dashboard is redesigned: it drives the classic window (hidden controller) - same methods, threads and
 settings; other sidebar entries open the classic window. Theme tokens: `msbot/ui/modern/theme.py`; building blocks:
 `components.py`. Screenshots: `tools/modern_screenshots.py`; CPU/memory: `tools/ui_benchmark.py classic|modern`.
+
+### Map guard (24 Nov 2026)
+A map-library profile belongs to ONE map. While farming, the bot reads the minimap title every 2 s: if the game
+shows another map (wrong choice, a portal, sent to town) it STOPS, beeps and sends the phone alert; if the chosen
+map's title is not visible for 6 s (minimap closed/covered, unknown map) it stops too. START FARM is refused on the
+wrong map or without a visible minimap title. In the map launcher the Profile dropdown and "New..." are hidden: only
+**Change map** (which checks the map) switches. Classic run.cmd profiles are not checked (unchanged).
