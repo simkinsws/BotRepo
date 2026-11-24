@@ -45,6 +45,61 @@ SIDEBAR_W, SIDEBAR_RAIL_W = 200, 60
 SIDEBAR_AUTO_EXPAND_W = 980  # the sidebar opens by itself only from this window width
 
 
+# windows built from plain Qt widgets by the classic code (map chooser, calibration, Monster Wizard, message boxes,
+# the classic window itself): themed with the same tokens by type-scoped rules, so QFluentWidgets controls (which
+# carry their own style) are never touched.
+PLAIN_SCOPES = ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox", "QInputDialog", "MainWindow")
+
+
+def plain_qss():
+    rules = []
+    for S in PLAIN_SCOPES:
+        rules.append(f"""
+        {S} {{ background: {BG}; color: {TEXT}; }}
+        {S} QWidget {{ color: {TEXT}; }}
+        {S} QPushButton {{ background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER};
+            border-radius: {RADIUS_CONTROL}px; padding: 6px 14px; min-height: 22px; }}
+        {S} QPushButton:hover {{ background: {CARD_HOVER}; border-color: {TEXT_FAINT}; }}
+        {S} QPushButton:pressed {{ background: {CARD}; }}
+        {S} QPushButton:disabled {{ color: {TEXT_FAINT}; border-color: {CARD_BORDER}; background: {CARD}; }}
+        {S} QPushButton:default {{ background: {ACCENT}; color: #0E1013; border: 1px solid {ACCENT}; font-weight: 600; }}
+        {S} QPushButton:default:hover {{ background: #6C9CD8; }}
+        {S} QLineEdit, {S} QSpinBox, {S} QDoubleSpinBox, {S} QComboBox, {S} QPlainTextEdit, {S} QTextEdit {{
+            background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL - 2}px;
+            padding: 4px 8px; selection-background-color: {ACCENT}; selection-color: #0E1013; }}
+        {S} QLineEdit:focus, {S} QSpinBox:focus, {S} QDoubleSpinBox:focus, {S} QComboBox:focus {{ border-color: {ACCENT}; }}
+        {S} QComboBox QAbstractItemView {{ background: {CARD}; color: {TEXT}; border: 1px solid {CARD_BORDER};
+            selection-background-color: {ACCENT_SOFT}; }}
+        {S} QListWidget, {S} QTableWidget, {S} QTreeWidget, {S} QListView, {S} QTableView {{ background: {CARD};
+            color: {TEXT}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL}px; gridline-color: {DIVIDER}; }}
+        {S} QListWidget::item:selected, {S} QTableWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
+        {S} QHeaderView::section {{ background: {FIELD}; color: {TEXT_MUTED}; border: none; padding: 4px 6px; }}
+        {S} QTableCornerButton::section {{ background: {FIELD}; border: none; }}
+        {S} QGroupBox {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS}px; margin-top: 14px;
+            padding: 12px 10px 10px 10px; background: {CARD}; }}
+        {S} QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {TEXT_MUTED}; }}
+        {S} QCheckBox, {S} QRadioButton {{ color: {TEXT}; spacing: 8px; }}
+        {S} QCheckBox::indicator, {S} QRadioButton::indicator {{ width: 15px; height: 15px; border: 1px solid {TEXT_FAINT};
+            background: {FIELD}; border-radius: 4px; }}
+        {S} QRadioButton::indicator {{ border-radius: 8px; }}
+        {S} QCheckBox::indicator:checked, {S} QRadioButton::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+        {S} QTabWidget::pane {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL}px; top: -1px; }}
+        {S} QTabBar::tab {{ background: {FIELD}; color: {TEXT_MUTED}; padding: 6px 14px; border: none;
+            border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }}
+        {S} QTabBar::tab:selected {{ background: {CARD}; color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
+        {S} QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
+        {S} QScrollBar::handle:vertical {{ background: {FIELD}; border-radius: 4px; min-height: 30px; }}
+        {S} QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
+        {S} QScrollBar::handle:horizontal {{ background: {FIELD}; border-radius: 4px; min-width: 30px; }}
+        {S} QScrollBar::add-line, {S} QScrollBar::sub-line {{ width: 0; height: 0; }}
+        {S} QProgressBar {{ background: {FIELD}; border: none; border-radius: 4px; color: {TEXT}; text-align: center; }}
+        {S} QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
+        {S} QSplitter::handle {{ background: {DIVIDER}; }}""")
+    # classic status table: rows keep their light green / red backgrounds -> dark text on them
+    rules.append(f"MainWindow QTableWidget::item {{ color: #15181D; }}")
+    return chr(10).join(rules)
+
+
 def quiet_import():
     with contextlib.redirect_stdout(io.StringIO()):          # the library prints an advert on import
         import qfluentwidgets
@@ -80,5 +135,5 @@ def apply(app):
         QLabel[role="brand"] {{ font-size: {SIZE_TITLE}pt; font-weight: 700; }}
         QFrame#divider {{ background: {DIVIDER}; border: none; max-height: 1px; min-height: 1px; }}
         QToolTip {{ background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER}; padding: 6px; }}
-    """)
+    """ + plain_qss())
     return q

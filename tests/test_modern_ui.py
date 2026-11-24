@@ -399,5 +399,22 @@ class TestDiagnosticsPage(unittest.TestCase):
         self.assertEqual(self.p.rec_rows["Character"][0].color, theme.SUCCESS)
 
 
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
+class TestDialogsTheme(unittest.TestCase):
+    def test_plain_dialogs_get_the_dark_tokens(self):
+        qss = app.styleSheet()
+        for scope in ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox", "MainWindow"):
+            self.assertIn(f"{scope} QPushButton", qss)
+        self.assertIn(theme.BG, qss); self.assertIn(theme.FIELD, qss)
+
+    def test_map_chooser_main_action_is_the_default(self):
+        from msbot import maplib
+        from msbot.ui.map_chooser import MapChooser
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        ch = MapChooser(ConfigStore(d), maplib.load_packs(), grab=None); self.addCleanup(ch.deleteLater)
+        self.assertTrue(ch.start_btn.isDefault())
+
+
 if __name__ == "__main__":
     unittest.main()

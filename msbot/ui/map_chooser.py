@@ -60,7 +60,7 @@ class MapChooser(QDialog):
         self.mons = QListWidget(); self.mons.setIconSize(QSize(56, 56))
         self.hint = QLabel("A monster missing from the list? Start the bot and use <b>Monster Wizard...</b> or "
                            "<b>Calibrate</b> - it is added for you only and kept here next time.")
-        self.hint.setWordWrap(True); self.hint.setStyleSheet("color: #555")
+        self.hint.setWordWrap(True); self.hint.setStyleSheet("color: #8C95A2")   # readable on dark and light
         right = QVBoxLayout()
         for w in (self.title, self.preview, self.notes):
             right.addWidget(w)
@@ -68,7 +68,7 @@ class MapChooser(QDialog):
         right.addWidget(self.hint)
 
         self.start_btn = QPushButton("3. Open the bot with this map"); self.start_btn.clicked.connect(self.start)
-        self.start_btn.setStyleSheet("font-weight: bold; padding: 6px")
+        self.start_btn.setStyleSheet("font-weight: bold; padding: 6px"); self.start_btn.setDefault(True)   # main action
         quit_btn = QPushButton("Quit"); quit_btn.clicked.connect(self.reject)
         bottom = QHBoxLayout(); bottom.addStretch(1); bottom.addWidget(quit_btn); bottom.addWidget(self.start_btn)
 
