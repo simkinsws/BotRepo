@@ -41,32 +41,55 @@ class Page(q.ScrollArea):
 
 
 class FieldRow(QWidget):
-    """'Label  control' - side by side at full width (control capped at FIELD_MAX_W), label above in compact."""
+    """'Label  control' with optional help text under the control. Full width: a 2-column grid (label | control
+    capped at FIELD_MAX_W, help below it). Compact: one column (label, control, help). A grid keeps wrapped help
+    text at its real height (nested rows do not)."""
 
-    def __init__(self, text, widget, tip=None, parent=None):
+    def __init__(self, text, widget, tip=None, parent=None, help=None):
         super().__init__(parent)
-        from PySide6.QtWidgets import QBoxLayout
-        self.box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self); self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.setSpacing(T.SPACE_M)
-        self.label = label(text, "muted"); self.label.setFixedWidth(T.FIELD_LABEL_W)
+        from PySide6.QtWidgets import QGridLayout
+        self.grid = QGridLayout(self); self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(T.SPACE_M); self.grid.setVerticalSpacing(3)
+        self.label = label(text, "muted")
         widget.setMinimumHeight(T.CONTROL_H); widget.setMaximumWidth(T.FIELD_MAX_W)
-        self.box.addWidget(self.label); self.box.addWidget(widget, 1); self.box.addStretch(0)
         self.widget = widget
+        self.help = label(help, "caption", wrap=True) if help else None
+        if self.help is not None:
+            self.help.setMaximumWidth(T.FIELD_MAX_W)
         if tip:
             widget.setToolTip(tip); self.label.setToolTip(tip)
+        self.compact = None; self.set_compact(False)
 
     def set_compact(self, compact):
-        from PySide6.QtWidgets import QBoxLayout
-        self.box.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
-        self.box.setSpacing(T.SPACE_XS if compact else T.SPACE_M)
+        if compact == self.compact:
+            return
+        self.compact = compact
+        g = self.grid
+        for w in (self.label, self.widget, self.help):
+            if w is not None:
+                g.removeWidget(w)
         if compact:
+            g.addWidget(self.label, 0, 0); g.addWidget(self.widget, 1, 0)
+            self.widget.setMinimumWidth(0); self.widget.setMaximumWidth(16777215)        # compact: full card width
+            if self.help is not None:
+                self.help.setMaximumWidth(16777215)
+            if self.help is not None:
+                g.addWidget(self.help, 2, 0)
             self.label.setMinimumWidth(0); self.label.setMaximumWidth(16777215)
+            g.setColumnStretch(0, 1); g.setColumnStretch(1, 0); g.setColumnStretch(2, 0)
         else:
             self.label.setFixedWidth(T.FIELD_LABEL_W)
+            g.addWidget(self.label, 0, 0, Qt.AlignmentFlag.AlignVCenter); g.addWidget(self.widget, 0, 1)
+            self.widget.setMinimumWidth(T.FIELD_MAX_W); self.widget.setMaximumWidth(T.FIELD_MAX_W)
+            if self.help is not None:
+                self.help.setMaximumWidth(T.FIELD_MAX_W)
+            if self.help is not None:
+                g.addWidget(self.help, 1, 1)
+            g.setColumnStretch(0, 0); g.setColumnStretch(1, 0); g.setColumnStretch(2, 1)   # spare width: right
 
 
-def field_row(text, widget, tip=None):
-    return FieldRow(text, widget, tip)
+def field_row(text, widget, tip=None, help=None):
+    return FieldRow(text, widget, tip, help=help)
 
 
 class MonstersPage(Page):

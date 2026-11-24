@@ -251,6 +251,15 @@ class TestFarmingPage(unittest.TestCase):
         self.assertEqual(self.p.range.text(), str(self.f.range.value()))
         self.assertGreater(self.p.range.lineEdit().width(), 20)               # the library bug: 1 px wide
 
+    def test_area_bar_and_distinct_clear(self):
+        self.f.cfg = replace(self.f.cfg, left_bound=20.0, right_bound=80.0)
+        self.p.refresh(); self.assertEqual((self.p.bar.left, self.p.bar.right), (20.0, 80.0))
+        self.p.bar.set(20.0, 80.0, 50.0); self.assertTrue(self.p.bar.inside())
+        self.p.bar.set(20.0, 80.0, 95.0); self.assertFalse(self.p.bar.inside())
+        self.assertIn("Clear boundaries", self.p.clear_btn.text())
+        self.assertIn(theme.DANGER.lower(), self.p.clear_btn.styleSheet().lower())   # red outline, not a normal button
+        self.assertIs(self.w.dashboard.tiles["area"].extra, self.w.dashboard.area_bar)
+
     def test_emergency_stop_and_reset(self):
         self.p.refresh(); self.assertFalse(self.p.reset_btn.isEnabled())
         click(self.p.estop_btn); self.p.refresh()
@@ -263,7 +272,9 @@ class TestFarmingPage(unittest.TestCase):
         self.w.resize(550, 980); app.processEvents()
         from msbot.ui.modern.pages import FieldRow
         rows = self.p.findChildren(FieldRow)
-        self.assertTrue(rows and all(r.box.direction() == QBoxLayout.Direction.TopToBottom for r in rows))
+        self.assertTrue(rows and all(r.compact for r in rows))
+        r = rows[0]; g = r.grid                                                  # label above the control
+        self.assertLess(g.getItemPosition(g.indexOf(r.label))[0], g.getItemPosition(g.indexOf(r.widget))[0])
         self.assertLessEqual(self.p.widget().minimumSizeHint().width(), 550 - theme.SIDEBAR_RAIL_W)
 
 

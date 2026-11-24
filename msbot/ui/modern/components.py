@@ -60,6 +60,64 @@ class FlowButtons(QWidget):
             self.flow.addWidget(b)
 
 
+class AreaBar(QWidget):
+    """Visual farming area: the LEFT..RIGHT edges as a band on a track, your position as a dot (green inside,
+    amber outside). Replaces raw minimap distances; used on the Dashboard and the Farming page."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.left = self.right = self.x = None
+        self.setMinimumHeight(30); self.setMinimumWidth(120)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set(self, left, right, x):
+        if (left, right, x) != (self.left, self.right, self.x):
+            self.left, self.right, self.x = left, right, x; self.update()
+
+    def inside(self):
+        return None if None in (self.left, self.right, self.x) else self.left - 1 <= self.x <= self.right + 1
+
+    def paintEvent(self, _):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QFont, QPen
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height(); ty = 11
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(T.FIELD)); p.drawRoundedRect(QRectF(0, ty - 3, w, 6), 3, 3)
+        if self.left is None or self.right is None:
+            p.setPen(QColor(T.TEXT_FAINT)); f = QFont(p.font()); f.setPointSize(T.SIZE_CAPTION); p.setFont(f)
+            p.drawText(QRectF(0, ty + 6, w, h - ty - 6), Qt.AlignmentFlag.AlignLeft, "Edges not set")
+            return
+        xs = [self.left, self.right] + ([self.x] if self.x is not None else [])
+        lo, hi = min(xs), max(xs); pad = max(4.0, (hi - lo) * 0.12); lo, hi = lo - pad, hi + pad
+        px = lambda v: 6 + (v - lo) / (hi - lo) * (w - 12)
+        a, b = px(self.left), px(self.right)
+        band = QColor(T.ACCENT); band.setAlphaF(0.55)
+        p.setBrush(band); p.drawRoundedRect(QRectF(a, ty - 3, b - a, 6), 3, 3)
+        p.setPen(QPen(QColor(T.ACCENT), 2))
+        for e in (a, b):
+            p.drawLine(int(e), ty - 7, int(e), ty + 7)
+        f = QFont(p.font()); f.setPointSize(T.SIZE_CAPTION); p.setFont(f); p.setPen(QColor(T.TEXT_MUTED))
+        p.drawText(QRectF(a - 30, ty + 8, 60, 14), Qt.AlignmentFlag.AlignHCenter, "L")
+        p.drawText(QRectF(b - 30, ty + 8, 60, 14), Qt.AlignmentFlag.AlignHCenter, "R")
+        if self.x is not None:
+            c = QColor(T.SUCCESS if self.inside() else T.WARNING)
+            p.setPen(QPen(QColor(T.CARD), 2)); p.setBrush(c); p.drawEllipse(QRectF(px(self.x) - 6, ty - 6, 12, 12))
+
+
+def danger_button(text, icon_name, tip=None):
+    """Destructive action (Clear ...): red outline, visually apart from normal configuration buttons."""
+    b = QPushButton("  " + text); b.setCursor(Qt.CursorShape.PointingHandCursor); b.setMinimumHeight(T.CONTROL_H)
+    b.setIcon(icon(icon_name, T.DANGER, T.ICON_S, disabled=T.TEXT_FAINT))
+    b.setStyleSheet(f"""QPushButton {{ background: transparent; color: {T.DANGER}; border: 1px solid {tint(T.DANGER, 0.6)};
+        border-radius: {T.RADIUS_CONTROL}px; padding: 0 12px; }}
+        QPushButton:hover {{ background: {tint(T.DANGER, 0.12)}; }}
+        QPushButton:pressed {{ background: {tint(T.DANGER, 0.2)}; }}
+        QPushButton:disabled {{ color: {T.TEXT_FAINT}; border-color: {T.CARD_BORDER}; }}""")
+    if tip:
+        b.setToolTip(tip)
+    return b
+
+
 class ActionButton(QPushButton):
     """Large semantic action (Start = green, Stop = red): solid colour, white label + icon, hover/pressed/disabled."""
 
@@ -144,6 +202,7 @@ class StatusTile(QFrame):
         self.value = label("-", "value"); lay.addWidget(self.value)
         self.sub = label("", "caption", wrap=True); lay.addWidget(self.sub)
         self.bar = Bar(); self.bar.hide(); lay.addWidget(self.bar)
+        self.extra = None
         lay.addStretch(1)
         self.setMinimumHeight(104)
 
@@ -154,6 +213,8 @@ class StatusTile(QFrame):
         if self.sub.text() != t.sub:
             self.sub.setText(t.sub)
         self.dot.set_color(c)
+        if self.extra is not None:
+            self.sub.setVisible(False)
         if t.progress is None:
             self.bar.hide()
         else:

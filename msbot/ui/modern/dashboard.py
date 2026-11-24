@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from . import status as S
 from . import theme as T
-from .components import (TONE, ActionButton, Card, Collapsible, Dot, KeyValue, Notice, StatChip, StatusTile,
-                         TileGrid, button, icon_label, label, q)
+from .components import (TONE, ActionButton, AreaBar, Card, Collapsible, Dot, KeyValue, Notice, StatChip,
+                         StatusTile, TileGrid, button, icon_label, label, q)
 
 MODES = (("Practice", "Practice (dry run): the bot shows what it WOULD do. No keys are pressed."),
          ("Walk only", "Walks between your farming edges towards monsters. No attacks."),
@@ -93,6 +93,8 @@ class DashboardPage(q.ScrollArea):
         lay.addWidget(label("STATUS", "overline"))
         self.tiles = {k: StatusTile(ic, title, tip) for k, ic, title, tip in TILES}
         self.grid = TileGrid([self.tiles[k] for k, *_ in TILES]); lay.addWidget(self.grid)
+        at = self.tiles["area"]; self.area_bar = AreaBar(); at.extra = self.area_bar   # same visual as Farming page
+        at.layout().insertWidget(3, self.area_bar)
 
         # ---------------- display + advanced
         disp = Card()
@@ -208,6 +210,9 @@ class DashboardPage(q.ScrollArea):
             self.chips[k].set(val)
         for tile in v.tiles:
             self.tiles[tile.key].set(tile)
+        cfg = self.c.farm.cfg; r = self.c.worker.latest() if self.c.worker is not None else None
+        mk = r.obs.marker if r is not None and self.c.worker.running else None
+        self.area_bar.set(cfg.left_bound, cfg.right_bound, mk[0] if mk else None)
         if self.markers.isChecked() != self.c.overlay_chk.isChecked():
             self.markers.blockSignals(True); self.markers.setChecked(self.c.overlay_chk.isChecked()); self.markers.blockSignals(False)
         if self.mode.currentIndex() != self.c.farm.mode.currentIndex() and not v.farming:

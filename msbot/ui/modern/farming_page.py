@@ -5,7 +5,7 @@ combat values needs 'Save farm settings' (exactly as before)."""
 from PySide6.QtWidgets import QHBoxLayout
 
 from . import theme as T
-from .components import ActionButton, Card, FlowButtons, button, label, q, spin_box
+from .components import ActionButton, AreaBar, Card, FlowButtons, button, danger_button, label, q, spin_box
 from .pages import Page, field_row
 
 
@@ -17,13 +17,16 @@ class FarmingPage(Page):
         # ---------------- farming area
         area = Card("Farming area", "move-horizontal")
         self.edges = label("", "title", wrap=True); area.body.addWidget(self.edges)
+        self.bar = AreaBar(); self.bar.setToolTip("Your farming platform between the LEFT and RIGHT edges; the dot is you")
+        area.body.addWidget(self.bar)
         self.where = label("", "caption", wrap=True); area.body.addWidget(self.where)
         self.saved = label("", "caption"); area.body.addWidget(self.saved)
         self.left_btn = button("Set left edge here", "arrow-left-to-line",
                                "Stand at the LEFT end of your farming platform in the game, then press (saved at once)")
         self.right_btn = button("Set right edge here", "arrow-right-to-line",
                                 "Stand at the RIGHT end of your farming platform in the game, then press (saved at once)")
-        self.clear_btn = button("Clear edges", "eraser", "Remove both edges (press Save farm settings to keep the change)")
+        self.clear_btn = danger_button("Clear boundaries", "eraser",
+                                       "Remove both edges. Not saved until you press Save farm settings.")
         area.body.addWidget(FlowButtons([self.left_btn, self.right_btn, self.clear_btn]))
         self.lay.addWidget(area)
         # ---------------- combat
@@ -33,11 +36,16 @@ class FarmingPage(Page):
             self.key.addItem(f.attack_key.itemText(i))
         self.range = spin_box(f.range.minimum(), f.range.maximum())
         self.tol = spin_box(f.tol.minimum(), f.tol.maximum())
-        combat.body.addWidget(field_row("Attack key", self.key, "Your attack key in MapleStory - the bot presses it"))
+        combat.body.addWidget(field_row("Attack key", self.key, "Your attack key in MapleStory - the bot presses it",
+                                        help="Must be the key you attack with in the game."))
         combat.body.addWidget(field_row("Attack range (px)", self.range,
-                                        "How close (screen pixels) a monster must be before the bot attacks"))
+                                        "How close (screen pixels) a monster must be before the bot attacks",
+                                        help="How close a monster must be before the bot swings. Larger = attacks from "
+                                             "farther away (and may miss)."))
         combat.body.addWidget(field_row("Platform tolerance (px)", self.tol,
-                                        "How much higher or lower a monster may stand and still count as on your platform"))
+                                        "How much higher or lower a monster may stand and still count as on your platform",
+                                        help="How much higher or lower a monster may stand and still count as on your "
+                                             "platform. Larger = also targets monsters on slopes."))
         r = QHBoxLayout(); r.addStretch(1)
         self.save_note = label("", "caption"); r.addWidget(self.save_note)
         self.save_btn = button("Save farm settings", "save", "Save edges, attack key, range and tolerance for this map",
@@ -89,14 +97,15 @@ class FarmingPage(Page):
         self.edges.setText(f"Left edge {fmt(cfg.left_bound)}   ·   Right edge {fmt(cfg.right_bound)}")
         o = f._obs() if self.c.worker is not None else None
         x = o.marker[0] if o is not None and o.marker is not None else None
+        self.bar.set(cfg.left_bound, cfg.right_bound, x)
         if cfg.left_bound is None or cfg.right_bound is None:
-            self.where.setText("Set both edges so the bot knows where to farm and search.")
+            self.where.setText("Stand at each end of your platform in the game and set the LEFT and RIGHT edges.")
         elif x is None:
-            self.where.setText("Your position shows here while the bot is connected to the game.")
+            self.where.setText("Your position (the dot) shows while the bot is connected to the game.")
         else:
-            inside = cfg.left_bound - 1 <= x <= cfg.right_bound + 1
-            self.where.setText(f"You are {'inside' if inside else 'OUTSIDE'} the area: {x - cfg.left_bound:.0f} from "
-                               f"the left edge, {cfg.right_bound - x:.0f} to the right edge (minimap units).")
+            self.where.setText("You are inside the farming area." if self.bar.inside() else
+                               "You are OUTSIDE the farming area - the bot walks back in first.")
+            self.where.setStyleSheet(f"color: {T.SUCCESS if self.bar.inside() else T.WARNING};")
         saved = f._bounds_key(cfg) == f._saved_bounds
         self.saved.setText("Edges saved" if saved else "Edges changed - press Save farm settings to keep them")
         self.saved.setStyleSheet(f"color: {T.SUCCESS if saved else T.WARNING};")
