@@ -51,7 +51,7 @@ SIDEBAR_AUTO_EXPAND_W = 980  # the sidebar opens by itself only from this window
 PLAIN_SCOPES = ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox", "QInputDialog", "MainWindow")
 
 
-def plain_qss():
+def plain_qss(primary=ACCENT, primary_hover=ACCENT):
     rules = []
     for S in PLAIN_SCOPES:
         rules.append(f"""
@@ -62,8 +62,8 @@ def plain_qss():
         {S} QPushButton:hover {{ background: {CARD_HOVER}; border-color: {TEXT_FAINT}; }}
         {S} QPushButton:pressed {{ background: {CARD}; }}
         {S} QPushButton:disabled {{ color: {TEXT_FAINT}; border-color: {CARD_BORDER}; background: {CARD}; }}
-        {S} QPushButton:default {{ background: {ACCENT}; color: #0E1013; border: 1px solid {ACCENT}; font-weight: 600; }}
-        {S} QPushButton:default:hover {{ background: #6C9CD8; }}
+        {S} QPushButton:default {{ background: {primary}; color: #0E1013; border: 1px solid {primary}; font-weight: 600; }}
+        {S} QPushButton:default:hover {{ background: {primary_hover}; }}
         {S} QLineEdit, {S} QSpinBox, {S} QDoubleSpinBox, {S} QComboBox, {S} QPlainTextEdit, {S} QTextEdit {{
             background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL - 2}px;
             padding: 4px 8px; selection-background-color: {ACCENT}; selection-color: #0E1013; }}
@@ -135,5 +135,5 @@ def apply(app):
         QLabel[role="brand"] {{ font-size: {SIZE_TITLE}pt; font-weight: 700; }}
         QFrame#divider {{ background: {DIVIDER}; border: none; max-height: 1px; min-height: 1px; }}
         QToolTip {{ background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER}; padding: 6px; }}
-    """ + plain_qss())
+    """ + plain_qss(q.ThemeColor.PRIMARY.color().name(), q.ThemeColor.LIGHT_1.color().name()))   # = QFluent primary
     return q

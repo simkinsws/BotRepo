@@ -65,9 +65,12 @@ for k in ("farming", "monsters", "alerts", "diagnostics", "logs"):
         continue
     w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_compact.png"))
 w.resize(1360, 860); run(0.6)
-for k in ("farming", "alerts", "logs", "diagnostics", "monsters"):
+for k in ("dashboard", "farming", "alerts", "logs", "diagnostics", "monsters"):
     if k in w.pages:
         w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_full.png"))
+w.open_classic(None); run(0.8)                                          # the fallback, under the same theme
+w.classic.resize(626, 1000); run(0.4); w.classic.grab().save(os.path.join(OUT, "classic_window_themed.png"))
+w.classic.hide()
 w.close(); app.processEvents(); game.terminate()
 shutil.rmtree(tmp, True)
 print("saved to", OUT)

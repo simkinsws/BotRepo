@@ -387,11 +387,16 @@ window then shows only buttons, status and log.
 - Test without the game: `tools/overlay_standin_test.py` (a stand-in "game" window in a separate program plays real
   screenshots; the real bot captures it in dry run).
 
-## Modern UI prototype (branch ui-redesign-prototype) - awaiting approval
-`run_modern.cmd` (test environment `.venv-ui` = the bot's requirements + PySide6-Fluent-Widgets 1.11.3, GPLv3).
-Only the Dashboard is redesigned: it drives the classic window (hidden controller) - same methods, threads and
-settings; other sidebar entries open the classic window. Theme tokens: `msbot/ui/modern/theme.py`; building blocks:
-`components.py`. Screenshots: `tools/modern_screenshots.py`; CPU/memory: `tools/ui_benchmark.py classic|modern`.
+## Modern UI (branch ui-redesign-prototype) - NOT production-ready until the real-game check
+`run_modern.cmd` (test environment `.venv-ui` = the bot's requirements + PySide6-Fluent-Widgets 1.11.3, GPLv3;
+icons: Lucide 0.469.0, ISC, bundled in `msbot/assets/icons/lucide`). Pages: Dashboard, Farming, Monsters, Alerts,
+Logs, Diagnostics; the map chooser, calibration and Monster Wizard dialogs use the same theme. Every action goes to
+the classic window (hidden controller) - same methods, threads, settings and safety checks; "Classic window" in the
+sidebar opens it as the fallback. Design tokens: `msbot/ui/modern/theme.py`; components: `components.py`; plain
+language status: `status.py`. Screenshots: `tools/modern_screenshots.py`, `tools/modern_dialog_shots.py`;
+CPU/memory: `tools/ui_benchmark.py classic|modern`.
+Known library issue: QFluentWidgets' SpinBox shows no value on PySide6 6.12 (text field laid out 1 px wide) - a
+themed Qt spin box is used instead.
 
 ### Map guard (24 Nov 2026)
 A map-library profile belongs to ONE map. While farming, the bot reads the minimap title every 2 s: if the game
