@@ -1,40 +1,26 @@
-"""Modern main window (prototype): collapsible sidebar + pages. The classic MainWindow is the controller - it runs
-hidden (capture, recognition, farming, markers on the game, alerts...) and stays reachable as the fallback.
+"""Modern main window (prototype): slim sidebar + task pages. The classic MainWindow is the controller - it runs
+hidden (capture, recognition, farming, markers on the game, alerts, map guard...) and stays reachable as fallback.
 
-Only the Dashboard is redesigned so far; the other sidebar entries open the classic window on the matching tab."""
+Redesigned: Dashboard, Monsters, Diagnostics. Farming and Alerts open the classic window until they are migrated."""
 import ctypes
 import logging
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QWidget
 
 from ..main_window import MainWindow
 from . import theme as T
-from .components import Card, button, label, q
+from .components import Sidebar
 from .dashboard import DashboardPage
+from .pages import DiagnosticsPage, MonstersPage, PendingPage
 
 log = logging.getLogger("msbot.ui")
-# sidebar: (key, icon, text, classic tab to open or None for a redesigned page)
-PAGES = (("dashboard", "HOME", "Dashboard", None), ("farming", "GAME", "Farming", "Farming"),
-         ("monsters", "ROBOT", "Monsters", "Recognition"), ("alerts", "RINGER", "Alerts", "Farming"),
-         ("logs", "DOCUMENT", "Logs", "Log"))
-
-
-class PendingPage(QWidget):
-    """A screen that is not redesigned yet: it opens the classic window on the same screen."""
-
-    def __init__(self, title, open_classic, parent=None):
-        super().__init__(parent)
-        self.setObjectName("modernPage")
-        lay = QVBoxLayout(self); lay.setContentsMargins(T.SPACE_XL, T.SPACE_L, T.SPACE_XL, T.SPACE_XL)
-        lay.setSpacing(T.SPACE_L)
-        lay.addWidget(label(title, "pageTitle"))
-        c = Card()
-        c.body.addWidget(label("This screen is not redesigned yet (prototype: Dashboard only). It works as before in "
-                               "the classic window.", "muted", wrap=True))
-        self.open_btn = button("Open in classic window", q.FluentIcon.LINK); self.open_btn.clicked.connect(open_classic)
-        row = QHBoxLayout(); row.addWidget(self.open_btn); row.addStretch(1); c.body.addLayout(row)
-        lay.addWidget(c); lay.addStretch(1)
+NAV = (("dashboard", "layout-dashboard", "Dashboard", "Status, Start and Stop"),
+       ("farming", "swords", "Farming", "Farming edges, attack key and range, emergency stop reset"),
+       ("monsters", "ghost", "Monsters", "Teach the bot this map's monsters"),
+       ("alerts", "bell", "Alerts", "Phone alerts for the Lie Detector and wrong map"),
+       ("diagnostics", "activity", "Diagnostics", "Game connection, checks and log"))
+BOTTOM = (("classic", "external-link", "Classic window", "Open the classic window (every feature, original layout)"),)
 
 
 class ModernWindow(QWidget):
@@ -43,34 +29,43 @@ class ModernWindow(QWidget):
         self.setObjectName("modernRoot")
         self.setWindowTitle("MS Farm Bot")
         self.classic = classic or MainWindow(store, source_factory=source_factory)    # the controller (hidden)
-        self.compact = None
+        c = self.classic
         lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(0)
-        self.nav = q.NavigationInterface(self, showMenuButton=True, showReturnButton=False, collapsible=True)
-        self.nav.setAcrylicEnabled(False)                              # no glass effects
-        self.nav.setIndicatorAnimationEnabled(False)                   # no decorative animation
-        self.nav.panel.expandAni.setDuration(0)                        # sidebar opens/closes instantly
-        self.nav.setMinimumExpandWidth(T.SIDEBAR_EXPANDED_MIN_W)
-        menu_qss = (f"NavigationPanel[menu=true] {{ background-color: {T.SIDEBAR}; border: 1px solid {T.CARD_BORDER}; "
-                    f"border-top-right-radius: {T.RADIUS}px; border-bottom-right-radius: {T.RADIUS}px; }}")
-        q.setCustomStyleSheet(self.nav.panel, menu_qss, menu_qss)       # slide-over menu in compact mode
-        self.nav.setStyleSheet(f"NavigationInterface {{ background: {T.SIDEBAR}; }}")
+        self.sidebar = Sidebar(NAV, BOTTOM)
+        self.sidebar.navigate.connect(self._nav)
         self.stack = QStackedWidget(); self.stack.setObjectName("modernPage")
-        lay.addWidget(self.nav); lay.addWidget(self.stack, 1)
-        self.pages = {}
-        for key, icon, text, tab in PAGES:
-            page = DashboardPage(self.classic) if tab is None else PendingPage(text, lambda _=False, t=tab: self.open_classic(t))
-            self.stack.addWidget(page); self.pages[key] = page
-            self.nav.addItem(key, getattr(q.FluentIcon, icon), text, onClick=lambda _=False, k=key: self.show_page(k))
-        self.nav.addItem("classic", q.FluentIcon.LAYOUT, "Classic window", onClick=lambda: self.open_classic(None),
-                         position=q.NavigationItemPosition.BOTTOM)
-        self.dashboard = self.pages["dashboard"]
+        self.rail = QWidget(); self.rail.setFixedWidth(T.SIDEBAR_RAIL_W); self.rail.hide()   # compact: keeps the space
+        self.lay = lay
+        lay.addWidget(self.sidebar); lay.addWidget(self.rail); lay.addWidget(self.stack, 1)
+        self.sidebar.expandedChanged.connect(lambda _: self._place_sidebar())
+        self.dashboard = DashboardPage(c)
+        self.pages = {
+            "dashboard": self.dashboard,
+            "farming": PendingPage("Farming", "Farming edges, attack key and range, platform tolerance and the "
+                                   "emergency-stop reset are still in the classic window.", lambda: self.open_classic("Farming")),
+            "monsters": MonstersPage(c),
+            "alerts": PendingPage("Alerts", "The phone alert channel (ntfy) and its Test button are still in the "
+                                  "classic window (Farming tab).", lambda: self.open_classic("Farming")),
+            "diagnostics": DiagnosticsPage(c, self.open_classic),
+        }
+        for p in self.pages.values():
+            self.stack.addWidget(p)
+        self.compact = None; self._auto_expand = None
         self.show_page("dashboard")
-        self.timer = QTimer(self); self.timer.timeout.connect(self.dashboard.refresh); self.timer.start(150)
-        self.resize(1280, 760)
+        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(250)
+        self.resize(1280, 800)
 
     # ---------------------------------------------------------------- navigation
+    def _nav(self, key):
+        if key == "classic":
+            self.open_classic(None)
+        else:
+            self.show_page(key)
+
     def show_page(self, key):
-        self.stack.setCurrentWidget(self.pages[key]); self.nav.setCurrentItem(key)
+        self.stack.setCurrentWidget(self.pages[key]); self.sidebar.select(key)
+        if self.compact and self.sidebar.expanded:
+            self.sidebar.set_expanded(False)             # compact: the floating menu closes after a choice
 
     def open_classic(self, tab=None):
         c = self.classic
@@ -81,7 +76,14 @@ class ModernWindow(QWidget):
         c.view.setVisible(c.game_overlay is None)
         c.show(); c.raise_(); c.activateWindow()
 
-    # ---------------------------------------------------------------- the controller's API (used by the launchers)
+    def refresh(self):
+        page = self.stack.currentWidget()
+        if page is self.dashboard:
+            self.dashboard.refresh()                     # only the visible page is refreshed
+        elif hasattr(page, "refresh"):
+            page.refresh()
+
+    # ---------------------------------------------------------------- the controller's API (launchers)
     @property
     def profile(self):
         return self.classic.profile
@@ -94,24 +96,47 @@ class ModernWindow(QWidget):
 
     def set_map(self, text, on_change=None):
         self.dashboard.set_map(text, on_change)
+        if on_change is not None:
+            self.pages["monsters"].setup.hide()          # the map IS the setup: only Change map switches
 
-    # ---------------------------------------------------------------- window
+    # ---------------------------------------------------------------- responsive
     def resizeEvent(self, e):
-        compact = self.width() < T.COMPACT_MAX_W
+        w = self.width()
+        compact = w < T.COMPACT_MAX_W
         if compact != self.compact:
             self.compact = compact
-            self.dashboard.set_compact(compact)
+            self._float_sidebar(compact)
+            for p in self.pages.values():
+                if hasattr(p, "set_compact"):
+                    p.set_compact(compact)
+        auto = w >= T.SIDEBAR_AUTO_EXPAND_W              # the sidebar follows the width when crossing the limit;
+        if auto != self._auto_expand:                    # in between, the user's toggle wins
+            self._auto_expand = auto
+            self.sidebar.set_expanded(auto)
+        self._place_sidebar()
         super().resizeEvent(e)
+
+    def _float_sidebar(self, on):
+        """Compact: the sidebar floats over the page (a 60 px rail keeps its place) so opening it never pushes the
+        page out of a 550 px window. Full width: it is part of the layout again."""
+        if on:
+            self.lay.removeWidget(self.sidebar); self.rail.show()
+            self.sidebar.setParent(self); self.sidebar.show()
+        else:
+            self.rail.hide(); self.lay.insertWidget(0, self.sidebar)
+        self._place_sidebar()
+
+    def _place_sidebar(self):
+        if self.compact:
+            self.sidebar.setGeometry(0, 0, self.sidebar.width(), self.height()); self.sidebar.raise_()
 
     def showEvent(self, e):
         super().showEvent(e)
         dark_title_bar(self)
-        if self.width() >= T.SIDEBAR_EXPANDED_MIN_W:
-            self.nav.expand(useAni=False)
 
     def closeEvent(self, e):
         self.timer.stop()
-        self.classic.close()                                           # stops capture/farming, saves settings
+        self.classic.close()                             # stops capture/farming, saves settings
         super().closeEvent(e)
 
 

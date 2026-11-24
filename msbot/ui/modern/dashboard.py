@@ -1,156 +1,220 @@
-"""Dashboard page: the classic window's session controls and status, in the modern look.
+"""Dashboard: what the bot is doing, whether everything is OK, and Start / Stop.
 
-Every control here drives the SAME widget or method of the classic MainWindow (the controller): no logic is
-duplicated, so signals, slots, threads and settings behave exactly as before. Nothing new is offered."""
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QVBoxLayout, QWidget
+All actions go to the classic MainWindow (the controller) - the same methods with the same safety checks:
+Start = connect to the game if needed (classic START), then START FARM in the chosen mode; Stop = STOP FARM.
+Technical details live in the collapsed 'Advanced diagnostics' card."""
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
+from . import status as S
 from . import theme as T
-from .components import Card, Dot, Field, FlowRow, InfoRow, button, label, q
+from .components import (TONE, ActionButton, Card, Collapsible, Dot, KeyValue, StatusTile, TileGrid, button,
+                         icon_label, label, q)
 
-GOOD_BG, BAD_BG = (205, 240, 205), (250, 215, 205)              # classic status-table colours -> dot colours
+MODES = (("Practice", "Practice (dry run): the bot shows what it WOULD do. No keys are pressed."),
+         ("Walk only", "Walks between your farming edges towards monsters. No attacks."),
+         ("Walk + attack", "Full farming: walks and attacks with your attack key."))
+TILES = (("game", "monitor", "Game", "Is the MapleStory window found and in front?"),
+         ("character", "user-round", "Character", "Is your character recognised on screen?"),
+         ("monsters", "crosshair", "Monsters", "Monsters recognised around your character right now"),
+         ("hp", "heart-pulse", "HP", "Your HP; the bot stops below the HP limit (no potions yet)"),
+         ("map", "map-pin", "Map", "Is the game on the map this setup belongs to? (read from the minimap title)"),
+         ("area", "move-horizontal", "Farming area", "Your position between the LEFT and RIGHT farming edges"))
 
 
 class DashboardPage(q.ScrollArea):
     def __init__(self, classic, parent=None):
         super().__init__(parent)
-        self.enableTransparentBackground()                            # dark, thin scrollbar of the library
         self.c = classic
-        self.setObjectName("modernPage"); self.setWidgetResizable(True)
+        self.setWidgetResizable(True); self.enableTransparentBackground()
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         root = QWidget(); root.setObjectName("modernPage"); self.setWidget(root)
-        lay = QVBoxLayout(root); lay.setContentsMargins(T.SPACE_XL, T.SPACE_L, T.SPACE_XL, T.SPACE_XL)
+        self.lay = lay = QVBoxLayout(root); lay.setContentsMargins(T.SPACE_XL, T.SPACE_XL, T.SPACE_XL, T.SPACE_XL)
         lay.setSpacing(T.SPACE_L)
-        lay.addWidget(label("Dashboard", "pageTitle"))
 
-        # ---------------- session card (mirrors the classic top rows)
-        s = Card("Session", q.FluentIcon.GAME)
-        self.change_map_btn = button("Change map...", q.FluentIcon.GLOBE); self.change_map_btn.hide()
-        s.header.addWidget(self.change_map_btn)
-        self.map_label = label("", "muted"); s.body.addWidget(self.map_label)
-        self.source = q.ComboBox(); self.source.addItems(["Game window", "Screenshot file/folder"])
-        self.title_edit = q.LineEdit(); self.title_edit.setPlaceholderText("window title")
-        self.start_btn = button("Start", q.FluentIcon.PLAY, primary=True, tip="Start capturing the game window")
-        self.stop_btn = button("Stop", q.FluentIcon.PAUSE, tip="Stop capture (also stops farming)")
-        self.markers = q.SwitchButton(); self.markers.setOnText("Markers on game"); self.markers.setOffText("Markers on game")
+        # ---------------- header: page title, map, change map
+        head = QHBoxLayout(); head.setSpacing(T.SPACE_M)
+        col = QVBoxLayout(); col.setSpacing(2)
+        col.addWidget(label("Dashboard", "page"))
+        self.map_label = label("", "muted"); col.addWidget(self.map_label)
+        head.addLayout(col, 1)
+        self.change_map_btn = button("Change map", "refresh-cw", "Stop the bot and choose another map"); self.change_map_btn.hide()
+        head.addWidget(self.change_map_btn, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(head)
+
+        # ---------------- hero: status headline + primary controls
+        hero = Card(pad=T.SPACE_L + 2)
+        top = QHBoxLayout(); top.setSpacing(T.SPACE_M)
+        self.hero_dot = Dot(T.NEUTRAL, 12); top.addWidget(self.hero_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        tcol = QVBoxLayout(); tcol.setSpacing(2)
+        self.headline = label("Ready", "headline"); tcol.addWidget(self.headline)
+        self.detail = label("", "muted", wrap=True); tcol.addWidget(self.detail)
+        top.addLayout(tcol, 1)
+        self.stats = label("", "faint"); top.addWidget(self.stats, 0, Qt.AlignmentFlag.AlignTop)
+        hero.body.addLayout(top)
+        opts = QHBoxLayout(); opts.setSpacing(T.SPACE_M)
+        self.mode = q.ComboBox()
+        for name, tip in MODES:
+            self.mode.addItem(name)
+        self.mode.setToolTip("How the bot plays:\n" + "\n".join(f"- {n}: {t}" for n, t in MODES))
+        self.mode.setMinimumHeight(T.CONTROL_H); self.mode.setFixedWidth(220)
+        mcol = QHBoxLayout(); mcol.setSpacing(T.SPACE_S)
+        mcol.addWidget(label("Mode", "caption")); mcol.addWidget(self.mode, 1); mcol.addStretch(0)
+        opts.addLayout(mcol); opts.addStretch(1)
+        self.watching = q.CheckBox("I'm watching the game")
+        self.watching.setToolTip("Required for Walk only / Walk + attack: confirms you can stop the bot (F12) if "
+                                 "something goes wrong.")
+        opts.addWidget(self.watching)
+        hero.body.addLayout(opts)
+        acts = QHBoxLayout(); acts.setSpacing(T.SPACE_M)
+        self.start_btn = ActionButton("Start", "play", T.SUCCESS, T.SUCCESS_HOVER,
+                                      "Connect to the game (if needed) and start farming in the chosen mode")
+        self.stop_btn = ActionButton("Stop", "square", T.DANGER, T.DANGER_HOVER, "Stop farming and release all keys")
+        acts.addWidget(self.start_btn, 1); acts.addWidget(self.stop_btn, 1)
+        hero.body.addLayout(acts)
+        foot = QHBoxLayout(); foot.setSpacing(T.SPACE_S)
+        foot.addWidget(icon_label("octagon-x", T.TEXT_FAINT, 14))
+        foot.addWidget(label("F12 stops everything at once (emergency stop)", "faint"), 1)
+        self.reset_estop_btn = button("Reset emergency stop", "rotate-ccw", "Allow the bot to start again")
+        self.reset_estop_btn.hide(); foot.addWidget(self.reset_estop_btn)
+        hero.body.addLayout(foot)
+        lay.addWidget(hero)
+        self.hero = hero
+
+        # ---------------- status tiles
+        lay.addWidget(label("STATUS", "overline"))
+        self.tiles = {k: StatusTile(ic, title, tip) for k, ic, title, tip in TILES}
+        self.grid = TileGrid([self.tiles[k] for k, *_ in TILES]); lay.addWidget(self.grid)
+
+        # ---------------- display + advanced
+        disp = Card()
+        row = QHBoxLayout(); row.setSpacing(T.SPACE_M)
+        row.addWidget(icon_label("eye", T.TEXT_MUTED, T.ICON_M))
+        dcol = QVBoxLayout(); dcol.setSpacing(0)
+        dcol.addWidget(label("Markers on the game", "title"))
+        dcol.addWidget(label("Boxes on monsters, your target and the farming edges, drawn over MapleStory", "caption", wrap=True))
+        row.addLayout(dcol, 1)
+        self.markers = q.SwitchButton(); self.markers.setOnText(""); self.markers.setOffText("")
         self.markers.setToolTip(classic.overlay_chk.toolTip())
-        s.body.addWidget(FlowRow([Field("Game window", self.source, 170), Field("Title", self.title_edit, 150),
-                                  self.start_btn, self.stop_btn, self.markers]))
-        self.profile = q.ComboBox()
-        self.new_btn = button("New...", q.FluentIcon.ADD)
-        self.save_btn = button("Save profile", q.FluentIcon.SAVE)
-        self.calib_btn = button("Calibrate...", q.FluentIcon.ZOOM)
-        self.wizard_btn = button("Monster Wizard...", q.FluentIcon.ROBOT, tip=classic.wizard_btn.toolTip())
-        self.diag_btn = button("Diagnostics", q.FluentIcon.DEVELOPER_TOOLS)
-        self.profile_field = Field("Profile", self.profile, 170)
-        self.profile_row = FlowRow([self.profile_field, self.new_btn, self.save_btn, self.calib_btn,
-                                    self.wizard_btn, self.diag_btn])
-        s.body.addWidget(self.profile_row)
-        st = QHBoxLayout(); st.setSpacing(T.SPACE_S)
-        self.status_dot = Dot(); st.addWidget(self.status_dot)
-        self.status = label("Stopped.", "muted", wrap=True); st.addWidget(self.status, 1)
-        s.body.addLayout(st)
-        lay.addWidget(s)
-
-        # ---------------- status cards (read-only mirrors of the classic farming panel and status table)
-        self.farm_card = Card("Farming", q.FluentIcon.SPEED_HIGH)
-        self.farm_rows = {k: InfoRow(n) for k, n in (("State", "State"), ("Reason / pause", "Reason"),
-                                                     ("Target", "Target"), ("Boundaries", "Edges"),
-                                                     ("Stopped", "Last stop"))}
-        for r in self.farm_rows.values():
-            self.farm_card.body.addWidget(r)
-        self.rec_card = Card("Recognition", q.FluentIcon.VIEW)
-        self.rec_rows = {k: InfoRow(k) for k in ("Capture", "Foreground", "Character", "Monsters", "Minimap", "HP")}
-        for r in self.rec_rows.values():
-            self.rec_card.body.addWidget(r)
-        self.cards = QBoxLayout(QBoxLayout.Direction.LeftToRight); self.cards.setSpacing(T.SPACE_L)
-        self.cards.addWidget(self.farm_card, 1); self.cards.addWidget(self.rec_card, 1)
-        lay.addLayout(self.cards)
+        self.markers.indicator.setToolTip(classic.overlay_chk.toolTip())     # the knob itself explains too
+        row.addWidget(self.markers)
+        disp.body.addLayout(row)
+        lay.addWidget(disp)
+        self.advanced = Collapsible("Advanced diagnostics", "activity",
+                                    "Technical details of the decision, input and recognition (for troubleshooting)")
+        self.adv_rows = {}
+        lay.addWidget(self.advanced)
         lay.addStretch(1)
 
-        # ---------------- wiring: every action goes to the classic controller
-        c = classic
-        self.start_btn.clicked.connect(c.start); self.stop_btn.clicked.connect(c.stop)
-        self.new_btn.clicked.connect(c.new_profile); self.save_btn.clicked.connect(c.save_profile)
-        self.calib_btn.clicked.connect(c.calibrate); self.wizard_btn.clicked.connect(c.monster_wizard)
-        self.diag_btn.clicked.connect(c.diagnostics)
-        self.title_edit.setText(c.title_edit.text())
-        self.title_edit.textEdited.connect(c.title_edit.setText)
-        self.source.setCurrentIndex(c.source_box.currentIndex())
-        self.source.currentIndexChanged.connect(self._source_changed)
-        self.markers.setChecked(c.overlay_chk.isChecked())
+        # ---------------- wiring (all to the classic controller)
+        self.start_btn.clicked.connect(self.start)
+        self.stop_btn.clicked.connect(lambda: classic.farm.stop_farm("stopped by user (STOP FARM)"))
+        self.reset_estop_btn.clicked.connect(classic.farm.reset_estop)
+        self.mode.setCurrentIndex(classic.farm.mode.currentIndex())
+        self.mode.currentIndexChanged.connect(classic.farm.mode.setCurrentIndex)
+        self.watching.setChecked(classic.farm.watching.isChecked())
+        self.watching.stateChanged.connect(lambda _: classic.farm.watching.setChecked(self.watching.isChecked()))
+        self.markers.setChecked(classic.overlay_chk.isChecked())
         self.markers.checkedChanged.connect(self._markers_changed)
-        self.profile.currentTextChanged.connect(self._profile_changed)
-        self._profiles = None
+        self._map_state, self._map_t = None, -1e9
+        self._waiting_start = 0
         self.refresh()
 
     # ---------------------------------------------------------------- actions
-    def _source_changed(self, i):
-        self.c.source_box.setCurrentIndex(i)
-        if i == 1 and not self.c.file_path:
-            self.c.choose_file()                                       # same dialog as the classic window
-            if not self.c.file_path:
-                self.source.setCurrentIndex(0)
+    def start(self):
+        """Classic START (capture) if not connected yet, then classic START FARM - same checks and dialogs."""
+        c = self.c
+        c.farm.mode.setCurrentIndex(self.mode.currentIndex()); c.farm.watching.setChecked(self.watching.isChecked())
+        if c.worker is None or not c.worker.running:
+            c.start()
+            if c.worker is None or not c.worker.running:
+                return False
+            self._waiting_start = 50                               # up to 5 s for the first picture
+            QTimer.singleShot(100, self._start_farm_when_ready)
+            return True
+        c.farm.start_farm()
+        return True
+
+    def _start_farm_when_ready(self):
+        c = self.c
+        if c.worker is not None and c.worker.running and c.worker.latest() is not None:
+            self._waiting_start = 0; c.farm.start_farm(); self.refresh(); return
+        self._waiting_start -= 1
+        if self._waiting_start > 0:
+            QTimer.singleShot(100, self._start_farm_when_ready)
 
     def _markers_changed(self, on):
-        self.c.overlay_chk.setChecked(on)                              # classic toggles the overlay (or refuses)
+        self.c.overlay_chk.setChecked(on)
         if self.c.overlay_chk.isChecked() != on:
             self.markers.setChecked(self.c.overlay_chk.isChecked())
-
-    def _profile_changed(self, name):
-        if name and self._profiles is not None and name != self.c.profile.name:
-            self.c.switch_profile(name)
 
     def set_map(self, text, on_change=None):
         self.map_label.setText(text)
         if on_change is not None:
-            self.change_map_btn.show()
-            self.change_map_btn.clicked.connect(on_change)
-            for x in (self.profile_field, self.new_btn):          # the map IS the profile: only Change map switches
-                self.profile_row.flow.removeWidget(x); x.hide()      # removed, not just hidden: no gap in the row
+            self.change_map_btn.show(); self.change_map_btn.clicked.connect(on_change)
 
-    # ---------------------------------------------------------------- refresh from the controller (UI thread)
-    def refresh(self):
-        c = self.c
-        self.start_btn.setEnabled(c.start_btn.isEnabled()); self.stop_btn.setEnabled(c.stop_btn.isEnabled())
-        self.calib_btn.setEnabled(c.calib_btn.isEnabled())
-        names = [c.profile_box.itemText(i) for i in range(c.profile_box.count())]
-        if names != self._profiles:
-            self._profiles = None
-            self.profile.clear(); self.profile.addItems(names); self._profiles = names
-        if self.profile.currentText() != c.profile.name:
-            self._profiles, keep = None, self._profiles
-            self.profile.setCurrentText(c.profile.name); self._profiles = keep
-        self.profile.setEnabled(c.profile_box.isEnabled())
-        if self.markers.isChecked() != c.overlay_chk.isChecked():
-            self.markers.blockSignals(True); self.markers.setChecked(c.overlay_chk.isChecked()); self.markers.blockSignals(False)
-        running = c.worker is not None and c.worker.running
-        self.status.setText(c.state_label.text())
-        self.status_dot.set_color(T.SUCCESS if running else T.TEXT_FAINT)
-        if not self.map_label.text():
-            self.map_label.setText(f"Profile: {c.profile.name}")
-        f = c.farm.labels
-        for k, row in self.farm_rows.items():
-            text = f[k].text()
-            col = None
-            if k == "State":
-                col = T.STATE.get(text.split(" ")[0], T.TEXT_FAINT) if text != "-" else None
-            elif k == "Stopped" and text not in ("-", ""):
-                col = T.WARNING
-            row.set(text.replace("\n", "  "), col)
+    # ---------------------------------------------------------------- refresh (UI thread)
+    def _map(self, image):
+        f = self.c.farm
+        exp = f.expected_map()
+        if image is None:
+            return ("off", exp.name if exp else None, None)
+        if f.clock() - self._map_t >= 2.0 or self._map_state is None:
+            st, shown = f.map_status(image)
+            self._map_state = (st, exp.name if exp else None, shown.name if shown else None)
+            self._map_t = f.clock()
+        return self._map_state
+
+    def view(self):
+        c = self.c; f = c.farm
+        w = c.worker; r = w.latest() if w is not None else None
+        capturing = w is not None and w.running
+        snap = f.loop.snapshot() if f.loop is not None else None
+        table = []
         t = c.table
-        rows = {t.verticalHeaderItem(i).text(): i for i in range(t.rowCount())}
-        for k, row in self.rec_rows.items():
-            i = rows.get(k)
-            if i is None:
-                continue
-            val, stat, det = (t.item(i, j).text() if t.item(i, j) else "" for j in range(3))
-            bg = t.item(i, 1).background().color().getRgb()[:3] if t.item(i, 1) else None
-            col = T.SUCCESS if bg == GOOD_BG else T.DANGER if bg == BAD_BG else None
-            row.set(" - ".join(x for x in (val, stat, det) if x) or "-", col)
+        for i in range(t.rowCount()):
+            cells = [t.item(i, j).text() if t.item(i, j) else "" for j in range(3)]
+            if any(cells):
+                table.append((t.verticalHeaderItem(i).text(), *cells))
+        labels = {k: v.text() for k, v in f.labels.items()}
+        return S.build(capturing, r.obs if r is not None else None, snap, f.cfg,
+                       self._map(r.image if capturing and r is not None else None),
+                       f.estop.reason if f.estop.latched else "", labels, table)
 
-    # ---------------------------------------------------------------- responsive layout
+    def refresh(self):
+        v = self.view()
+        col = TONE.get(v.tone, T.NEUTRAL)
+        self.hero_dot.set_color(col)
+        if self.headline.text() != v.headline:
+            self.headline.setText(v.headline)
+        self.headline.setStyleSheet(f"color: {col if v.tone in ('ok', 'warn', 'bad') else T.TEXT};")
+        if self.detail.text() != v.detail:
+            self.detail.setText(v.detail)
+        self.start_btn.setEnabled(not v.farming and not v.estop)
+        self.stop_btn.setEnabled(v.farming)
+        self.mode.setEnabled(not v.farming)
+        self.reset_estop_btn.setVisible(bool(v.estop))
+        self.stats.setText("  ·  ".join(f"{k} {val}" for k, val in v.stats))
+        for tile in v.tiles:
+            self.tiles[tile.key].set(tile)
+        if self.markers.isChecked() != self.c.overlay_chk.isChecked():
+            self.markers.blockSignals(True); self.markers.setChecked(self.c.overlay_chk.isChecked()); self.markers.blockSignals(False)
+        if self.mode.currentIndex() != self.c.farm.mode.currentIndex() and not v.farming:
+            self.mode.blockSignals(True); self.mode.setCurrentIndex(self.c.farm.mode.currentIndex()); self.mode.blockSignals(False)
+        if self.advanced.content.isVisible():
+            for name, text in v.advanced:
+                row = self.adv_rows.get(name)
+                if row is None:
+                    row = self.adv_rows[name] = KeyValue(name); self.advanced.body.addWidget(row)
+                if row.value.text() != text:
+                    row.value.setText(text)
+        if not self.map_label.text():
+            self.map_label.setText(f"Setup: {self.c.profile.name}")
+        return v
+
+    # ---------------------------------------------------------------- responsive
     def set_compact(self, compact):
-        self.cards.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self.grid.set_columns(2 if compact else 3)
+        self.mode.setFixedWidth(160 if compact else 220)          # 550 px: mode + "I'm watching" fit on one line
         m = T.SPACE_L if compact else T.SPACE_XL
-        self.widget().layout().setContentsMargins(m, T.SPACE_L, m, m)
+        self.lay.setContentsMargins(m, m, m, m)

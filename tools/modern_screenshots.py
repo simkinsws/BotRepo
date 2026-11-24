@@ -43,18 +43,23 @@ def run(s):
 
 w = ModernWindow(store)
 w.set_map(f"Map: {pack.name} ({pack.region})", lambda: None)
-w.move(1430, 30); w.resize(1360, 820); w.show(); run(0.5)
-w.dashboard.start_btn.click()                       # the real START (classic controller)
-run(2.0)
-w.classic.farm.mode.setCurrentIndex(0); w.classic.farm.start_farm()   # dry run: never any input
-run(3.0)
+w.move(1430, 30); w.resize(1360, 860); w.show(); run(0.8)
+w.grab().save(os.path.join(OUT, "dashboard_full_ready.png"))           # before Start
+w.dashboard.mode.setCurrentIndex(0)                                   # Practice (dry run): never any input
+w.dashboard.start_btn.click()                                         # the real Start (classic controller)
+run(5.0)
 w.grab().save(os.path.join(OUT, "dashboard_full.png"))
-w.resize(1000, 900); run(0.6)                       # drag narrower: the sidebar closes to icons first
-w.resize(550, 900); run(1.0)
+w.dashboard.advanced.set_open(True); run(0.6)
+w.grab().save(os.path.join(OUT, "dashboard_full_advanced.png"))
+w.dashboard.advanced.set_open(False)
+w.resize(550, 980); run(1.0)
 print("compact width:", w.width())
 w.grab().save(os.path.join(OUT, "dashboard_compact.png"))
-w.nav.expand(useAni=False); run(0.6)
+w.sidebar.set_expanded(True); run(0.4)
 w.grab().save(os.path.join(OUT, "dashboard_compact_menu_open.png"))
+w.sidebar.set_expanded(False)
+for k in ("monsters", "diagnostics"):
+    w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_compact.png"))
 w.close(); app.processEvents(); game.terminate()
 shutil.rmtree(tmp, True)
 print("saved to", OUT)

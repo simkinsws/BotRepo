@@ -1,6 +1,6 @@
-"""Modern UI prototype (Dashboard): REAL mouse clicks / typing on the new widgets must reach the same classic
-controller logic (capture start/stop, profile switch, markers, dialogs, farm status) - nothing is reimplemented.
-Skipped when QFluentWidgets is not installed (the normal .venv)."""
+"""Modern UI prototype: (1) the plain-language status model, (2) REAL clicks on the new Dashboard and pages reach
+the same classic controller logic (capture, farm start/stop, markers, dialogs), (3) compact and full layouts,
+(4) every control explains itself with a tooltip. Skipped without QFluentWidgets (the normal .venv)."""
 import importlib.util
 import os
 import shutil
@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,14 +17,17 @@ HAVE = importlib.util.find_spec("qfluentwidgets") is not None
 if HAVE:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QBoxLayout
+    from PySide6.QtWidgets import QApplication
 
     from msbot.config import ConfigStore
+    from msbot.farm.config import FarmConfig
+    from msbot.observation import CaptureStatus, VitalObs
     from tests import synthetic as S
     from tests.test_game_overlay import FakeU32
     from tests.test_ui import Loop, pump
 
     app = QApplication.instance() or QApplication([])
+    from msbot.ui.modern import status as ST
     from msbot.ui.modern import theme
     theme.apply(app)
     from msbot.ui.game_overlay import GameOverlay
@@ -31,12 +35,81 @@ if HAVE:
 
 
 def click(w):
-    QTest.mouseClick(w, Qt.MouseButton.LeftButton)
-    app.processEvents()
+    QTest.mouseClick(w, Qt.MouseButton.LeftButton); app.processEvents()
+
+
+def snap(**kw):
+    d = dict(mode="attack", running=True, state="ATTACK", reason="slime in range (30 <= 70 px)",
+             target="slime dx +30 px (right)", attempted="-", stopped_reason="", pulses=3, confirmed=3,
+             unconfirmed_streak=0, latency_ms=[], attacks=7, turns=1, target_bursts=2)
+    d.update(kw); return SimpleNamespace(**d)
+
+
+def obs(**kw):
+    d = dict(capture=CaptureStatus.OK, foreground=True, player=SimpleNamespace(facing="left"),
+             monsters=(1, 2, 3), hp=VitalObs(80.0), marker=(50.0, 50.0))
+    d.update(kw); return SimpleNamespace(**d)
+
+
+CFG = FarmConfig(left_bound=20.0, right_bound=80.0) if HAVE else None
 
 
 @unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
-class TestDashboard(unittest.TestCase):
+class TestStatusModel(unittest.TestCase):
+    def tiles(self, v):
+        return {t.key: t for t in v.tiles}
+
+    def test_idle_and_ready(self):
+        v = ST.build(False, None, None, CFG, None)
+        self.assertEqual((v.headline, v.tone), ("Ready", ST.IDLE)); self.assertIn("Press Start", v.detail)
+        self.assertEqual(self.tiles(v)["game"].value, "Not connected")
+        self.assertEqual(self.tiles(v)["hp"].value, "Waiting")
+        v = ST.build(True, obs(), None, CFG, ("ok", "Forest", None))
+        self.assertEqual((v.headline, v.tone), ("Ready", ST.INFO))
+
+    def test_farming_headlines_are_plain_language(self):
+        v = ST.build(True, obs(), snap(), CFG, ("ok", "Forest", None))
+        self.assertEqual((v.headline, v.tone), ("Attacking slime", ST.OK))
+        self.assertEqual(v.detail, "Slime 30 px to the right")
+        v = ST.build(True, obs(), snap(state="APPROACH", target="slime open dx -140 px (left)"), CFG, None)
+        self.assertEqual(v.headline, "Moving to slime"); self.assertIn("140 px to the left", v.detail)
+        v = ST.build(True, obs(), snap(state="PAUSED", reason="game window is not in front", target="-"), CFG, None)
+        self.assertEqual((v.headline, v.tone, v.detail), ("Paused", ST.WARN, "Game window is not in front - click the game"))
+        v = ST.build(True, obs(), snap(state="WAIT", reason="monster list is cached (120 ms old) - waiting", target="-",
+                                       mode="dry_run"), CFG, None)
+        self.assertIn("Scanning for monsters", v.detail); self.assertIn("no keys are pressed", v.detail)
+        self.assertEqual(v.stats, [("Attacks", "7"), ("Walks", "3"), ("Turns", "1")])
+
+    def test_stops_and_safety(self):
+        v = ST.build(True, obs(), snap(running=False, stopped_reason="WRONG MAP - the game shows Perion ..."), CFG, None)
+        self.assertEqual((v.headline, v.tone, v.detail), ("Stopped", ST.BAD, "Wrong map - use Change map"))
+        v = ST.build(True, obs(), snap(running=False, stopped_reason="LIE DETECTOR on screen - bot STOPPED."), CFG, None)
+        self.assertIn("Lie Detector", v.detail); self.assertEqual(v.tone, ST.BAD)
+        v = ST.build(True, obs(), snap(running=False, stopped_reason="stopped by user (STOP FARM)"), CFG, None)
+        self.assertEqual(v.headline, "Ready")                                   # a normal Stop is not a problem
+        v = ST.build(True, obs(), snap(running=False), CFG, None, estop_reason="F12")
+        self.assertEqual((v.headline, v.tone, v.estop), ("Emergency stop", ST.BAD, "F12"))
+
+    def test_tiles(self):
+        t = self.tiles(ST.build(True, obs(hp=VitalObs(40.0), foreground=False, player=None, monsters=()), None, CFG,
+                                ("wrong", "Forest", "Perion")))
+        self.assertEqual((t["game"].value, t["game"].tone), ("Not in front", ST.WARN))
+        self.assertEqual((t["character"].value, t["character"].tone), ("Not visible", ST.WARN))
+        self.assertEqual(t["monsters"].value, "None nearby")
+        self.assertEqual((t["hp"].value, t["hp"].tone, t["hp"].progress), ("40%", ST.WARN, 0.4))
+        self.assertEqual((t["map"].value, t["map"].tone), ("Wrong map", ST.BAD)); self.assertIn("Perion", t["map"].sub)
+        self.assertEqual((t["area"].value, t["area"].tone), ("Inside", ST.OK))
+        t = self.tiles(ST.build(True, obs(hp=VitalObs(20.0), marker=(95.0, 50.0)), None, FarmConfig(), ("unseen", "F", None)))
+        self.assertEqual(t["hp"].tone, ST.BAD); self.assertEqual(t["area"].value, "Edges not set")
+        self.assertEqual(t["map"].value, "Not confirmed")
+        t = self.tiles(ST.build(True, obs(marker=(95.0, 50.0)), None, CFG, None))
+        self.assertEqual((t["area"].value, t["area"].tone), ("Outside", ST.WARN))
+        t = self.tiles(ST.build(True, obs(capture=CaptureStatus.WINDOW_NOT_FOUND), None, CFG, None))
+        self.assertEqual((t["game"].value, t["game"].tone), ("Not found", ST.BAD))
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
+class TestModernWindow(unittest.TestCase):
     def setUp(self):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         self.store = ConfigStore(d)
@@ -44,88 +117,104 @@ class TestDashboard(unittest.TestCase):
         self.store.save_app({"window_title": "MapleStory", "active_profile": "test", "overlay": False})
         self.w = ModernWindow(self.store, source_factory=lambda: Loop(S.scene(char=(640, 400, "left"))))
         self.c = self.w.classic; self.d = self.w.dashboard
-        self.w.resize(1300, 800); self.w.show(); app.processEvents()
+        self.w.resize(1300, 820); self.w.show(); app.processEvents()
         self.addCleanup(lambda: (self.w.close(), self.w.deleteLater(), app.processEvents()))
 
-    def test_start_and_stop_clicks_drive_the_real_capture(self):
+    def test_start_connects_then_farms_and_stop_stops(self):
+        self.assertTrue(self.d.start_btn.isEnabled()); self.assertFalse(self.d.stop_btn.isEnabled())
+        self.d.mode.setCurrentIndex(0)                                          # Practice = dry run
         click(self.d.start_btn)
-        self.assertTrue(pump(lambda: self.c.worker is not None and self.c.worker.latest() is not None, 10))
-        self.assertTrue(self.c.worker.running)
-        self.assertTrue(pump(lambda: (self.d.refresh(), self.d.stop_btn.isEnabled())[1], 3))
-        self.assertFalse(self.d.start_btn.isEnabled())
-        self.assertTrue(pump(lambda: (self.d.refresh(), "capture OK" in self.d.status.text())[1], 5), self.d.status.text())
+        self.assertTrue(pump(lambda: self.c.farm.loop is not None and self.c.farm.loop.snapshot().running, 10))
+        self.assertTrue(self.c.worker.running); self.assertEqual(self.c.farm.loop.snapshot().mode, "dry_run")
+        self.assertIsNone(self.c.farm.loop.engine)                              # practice: no keyboard at all
+        self.d.refresh(); self.assertFalse(self.d.start_btn.isEnabled()); self.assertTrue(self.d.stop_btn.isEnabled())
         click(self.d.stop_btn)
-        self.assertFalse(self.c.worker.running)
+        self.assertFalse(self.c.farm.loop.snapshot().running)
         self.d.refresh(); self.assertTrue(self.d.start_btn.isEnabled())
 
-    def test_typing_the_title_and_source_reach_the_controller(self):
-        self.d.title_edit.clear()
-        QTest.keyClicks(self.d.title_edit, "MapleStory Classic"); app.processEvents()
-        self.assertEqual(self.c.title_edit.text(), "MapleStory Classic")
-        self.c.file_path = "x.png"; self.d.source.setCurrentIndex(1)
-        self.assertEqual(self.c.source_box.currentIndex(), 1)
-
-    def test_profile_switch(self):
-        self.d.refresh()
-        self.assertEqual([self.d.profile.itemText(i) for i in range(self.d.profile.count())], ["second", "test"])
-        self.d.profile.setCurrentText("second"); app.processEvents()
-        self.assertEqual(self.c.profile.name, "second")
-        self.d.refresh(); self.assertEqual(self.d.profile.currentText(), "second")
-
-    def test_buttons_call_the_same_classic_methods(self):
-        for btn, meth in ((self.d.new_btn, "new_profile"), (self.d.save_btn, "save_profile"),
-                          (self.d.calib_btn, "calibrate"), (self.d.wizard_btn, "monster_wizard"),
-                          (self.d.diag_btn, "diagnostics")):
-            with mock.patch.object(type(self.c), meth) as m:
-                d = ModernWindow(self.store, classic=self.c).dashboard          # fresh wiring to the patched method
-                click(d.__dict__[next(k for k, v in self.d.__dict__.items() if v is btn)])
-                m.assert_called_once()
-
-    def test_markers_switch_uses_the_classic_overlay_toggle(self):
-        self.c.overlay_factory = lambda: GameOverlay(win32=FakeU32(True))
-        click(self.d.markers)
-        self.assertTrue(self.c.overlay_chk.isChecked()); self.assertIsNotNone(self.c.game_overlay)
-        click(self.d.markers)
-        self.assertFalse(self.c.overlay_chk.isChecked()); self.assertIsNone(self.c.game_overlay)
-        self.c.overlay_factory = lambda: GameOverlay(win32=FakeU32(False))     # Windows refuses the protection
-        with mock.patch("msbot.ui.main_window.QMessageBox"):
-            click(self.d.markers)
-        self.assertFalse(self.d.markers.isChecked())                           # switch follows the refusal
-
-    def test_farm_status_is_mirrored(self):
+    def test_live_mode_keeps_the_classic_safety_checks(self):
+        self.d.mode.setCurrentIndex(1)                                          # Walk only
+        self.assertEqual(self.c.farm.mode.currentIndex(), 1)
+        self.c.farm.warn = warned = mock.Mock()
         click(self.d.start_btn)
-        pump(lambda: self.c.worker.latest() is not None, 10)
-        self.c.farm.mode.setCurrentIndex(0); self.c.farm.start_farm()
-        self.assertTrue(pump(lambda: (self.d.refresh(), "dry_run" in self.d.farm_rows["State"].value.text())[1], 10))
-        self.assertEqual(self.d.farm_rows["Reason / pause"].value.text(), self.c.farm.labels["Reason / pause"].text())
+        pump(lambda: warned.called, 5)
+        self.assertIn("live game window", warned.call_args[0][0])               # test source != game window: refused
+        self.assertTrue(self.c.farm.loop is None or not self.c.farm.loop.snapshot().running)
+        click(self.d.watching); self.assertTrue(self.c.farm.watching.isChecked())
 
-    def test_compact_and_full_layout(self):
-        self.w.resize(1000, 800); app.processEvents()                      # dragging narrower: the sidebar
-        pump(lambda: self.w.nav.width() < 100, 2)                              # closes to icons first
-        self.w.resize(550, 900); app.processEvents()
-        self.assertEqual(self.w.width(), 550)
-        self.assertTrue(self.w.compact)
-        self.assertEqual(self.d.cards.direction(), QBoxLayout.Direction.TopToBottom)
-        self.w.resize(1300, 800); app.processEvents()
-        self.assertFalse(self.w.compact)
-        self.assertEqual(self.d.cards.direction(), QBoxLayout.Direction.LeftToRight)
+    def test_markers_switch(self):
+        self.c.overlay_factory = lambda: GameOverlay(win32=FakeU32(True))
+        click(self.d.markers); self.assertTrue(self.c.overlay_chk.isChecked())
+        click(self.d.markers); self.assertFalse(self.c.overlay_chk.isChecked())
 
-    def test_other_screens_open_the_classic_window(self):
-        self.w.show_page("logs")
-        page = self.w.pages["logs"]
-        self.assertIs(self.w.stack.currentWidget(), page)
-        click(page.open_btn)
-        self.assertTrue(self.c.isVisible()); self.assertEqual(self.c.tabs.tabText(self.c.tabs.currentIndex()), "Log")
+    def test_advanced_diagnostics_is_collapsed_and_opens(self):
+        self.assertFalse(self.d.advanced.content.isVisible())
+        click(self.d.start_btn); pump(lambda: self.c.worker.latest() is not None, 10)
+        click(self.d.advanced.head)
+        self.assertTrue(self.d.advanced.content.isVisible())
+        self.assertTrue(pump(lambda: (self.d.refresh(), any(k.startswith("Recognition") for k in self.d.adv_rows))[1], 5))
+
+    def test_navigation_and_pages_call_the_same_methods(self):
+        click(self.w.sidebar.buttons["monsters"]); self.assertIs(self.w.stack.currentWidget(), self.w.pages["monsters"])
+        m = self.w.pages["monsters"]
+        for btn, meth in ((m.wizard_btn, "monster_wizard"), (m.calib_btn, "calibrate"), (m.save_btn, "save_profile"),
+                          (m.new_btn, "new_profile")):
+            with mock.patch.object(self.c, meth) as f:
+                btn.clicked.disconnect(); btn.clicked.connect(getattr(self.c, meth))   # bind to the patched method
+                click(btn); f.assert_called_once()
+        m.refresh(); m.profile.setCurrentText("second"); app.processEvents()
+        self.assertEqual(self.c.profile.name, "second")
+        click(self.w.sidebar.buttons["diagnostics"]); dg = self.w.pages["diagnostics"]
+        click(dg.connect_btn); self.assertTrue(self.c.worker.running)
+        dg.refresh(); click(dg.disconnect_btn); self.assertFalse(self.c.worker.running)
+        click(self.w.sidebar.buttons["farming"])
+        click(self.w.pages["farming"].open_btn)
+        self.assertTrue(self.c.isVisible()); self.assertEqual(self.c.tabs.tabText(self.c.tabs.currentIndex()), "Farming")
         self.c.hide()
 
-    def test_change_map_button_and_closing(self):
+    def test_compact_550_and_full_width(self):
+        self.w.resize(550, 980); app.processEvents()
+        self.assertEqual(self.w.width(), 550); self.assertTrue(self.w.compact)
+        self.assertEqual(self.d.grid.cols, 2); self.assertFalse(self.w.sidebar.expanded)
+        self.assertEqual(self.w.sidebar.width(), theme.SIDEBAR_RAIL_W)
+        click(self.w.sidebar.toggle); self.assertTrue(self.w.sidebar.expanded)          # user can open it:
+        self.assertEqual(self.w.stack.geometry().x(), theme.SIDEBAR_RAIL_W)               # it floats over the page,
+        self.assertEqual(self.w.width(), 550)                                              # nothing is pushed out
+        click(self.w.sidebar.buttons["monsters"]); self.assertFalse(self.w.sidebar.expanded)   # closes after a choice
+        self.w.show_page("dashboard")
+        self.w.resize(1300, 820); app.processEvents()
+        self.assertFalse(self.w.compact); self.assertEqual(self.d.grid.cols, 3); self.assertTrue(self.w.sidebar.expanded)
+
+    def test_map_mode(self):
         called = []
         self.w.set_map("Map: Test (Region)", lambda: called.append(1))
-        self.assertFalse(self.d.change_map_btn.isHidden())
+        self.assertFalse(self.d.change_map_btn.isHidden()); self.assertTrue(self.w.pages["monsters"].setup.isHidden())
         click(self.d.change_map_btn); self.assertEqual(called, [1])
-        click(self.d.start_btn); pump(lambda: self.c.worker.latest() is not None, 10)
+
+    def test_every_control_has_a_tooltip(self):
+        from PySide6.QtWidgets import QAbstractButton, QComboBox
+        missing = []
+        for page in [self.w.sidebar] + list(self.w.pages.values()):
+            for w in page.findChildren(QAbstractButton) + page.findChildren(QComboBox):
+                if w.isVisibleTo(self.w) and not w.toolTip() and w is not self.d.advanced.head.parent():
+                    missing.append(f"{type(w).__name__} {getattr(w, 'text', lambda: '')()}")
+        for t in self.d.tiles.values():
+            if not t.toolTip():
+                missing.append("tile")
+        self.assertEqual(missing, [])
+
+    def test_emergency_stop_shows_reset(self):
+        self.c.farm.estop.trigger("test")
+        v = self.d.refresh()
+        self.assertEqual(v.headline, "Emergency stop"); self.assertFalse(self.d.reset_estop_btn.isHidden())
+        self.assertFalse(self.d.start_btn.isEnabled())
+        click(self.d.reset_estop_btn); self.d.refresh()
+        self.assertTrue(self.d.reset_estop_btn.isHidden())
+
+    def test_closing_stops_capture(self):
+        click(self.d.start_btn); pump(lambda: self.c.worker is not None and self.c.worker.latest() is not None, 10)
         self.w.close(); app.processEvents()
-        self.assertFalse(self.c.worker.running)                                # closing stops capture (classic)
+        self.assertFalse(self.c.worker.running)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,14 @@
-"""Reusable building blocks of the modern UI. All look values come from theme.py."""
-from PySide6.QtCore import QSize, Qt
+"""Reusable building blocks of the modern UI. All look values come from theme.py, all icons from icons.py (Lucide)."""
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from . import theme as T
+from .icons import icon, pixmap
 
 q = T.quiet_import()
+TONE = {"ok": T.SUCCESS, "info": T.ACCENT, "warn": T.WARNING, "bad": T.DANGER, "idle": T.NEUTRAL}
 
 
 def label(text="", role=None, wrap=False):
@@ -16,13 +19,38 @@ def label(text="", role=None, wrap=False):
     return lab
 
 
-def button(text, icon=None, primary=False, tip=None):
-    cls = q.PrimaryPushButton if primary else q.PushButton
-    b = cls(icon, text) if icon is not None else cls(text)
+def icon_label(name, color=T.TEXT_MUTED, size=T.ICON_M):
+    lab = QLabel(); lab.setPixmap(pixmap(name, color, size)); lab.setFixedSize(size, size)
+    return lab
+
+
+def button(text, icon_name=None, tip=None, primary=False):
+    """Secondary (default) or accent button, Lucide icon, tooltip."""
+    b = (q.PrimaryPushButton if primary else q.PushButton)(text)
+    if icon_name:
+        b.setIcon(icon(icon_name, T.BG if primary else T.TEXT, T.ICON_S, disabled=T.TEXT_FAINT))   # primary: dark text
     b.setMinimumHeight(T.CONTROL_H)
     if tip:
         b.setToolTip(tip)
     return b
+
+
+class ActionButton(QPushButton):
+    """Large semantic action (Start = green, Stop = red): solid colour, white label + icon, hover/pressed/disabled."""
+
+    def __init__(self, text, icon_name, color, hover, tip=None, parent=None):
+        super().__init__("  " + text, parent)                     # breathing room between icon and label
+        self.setIcon(icon(icon_name, T.ON_COLOR, T.ICON_M, disabled=T.TEXT_FAINT)); self.setIconSize(QSize(T.ICON_M, T.ICON_M))
+        self.setMinimumHeight(T.ACTION_H); self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if tip:
+            self.setToolTip(tip)
+        self.setStyleSheet(f"""
+            QPushButton {{ background: {color}; color: {T.ON_COLOR}; border: none; border-radius: {T.RADIUS_CONTROL}px;
+                           font-size: {T.SIZE_TITLE}pt; font-weight: 600; padding: 0 18px; }}
+            QPushButton:hover {{ background: {hover}; }}
+            QPushButton:pressed {{ background: {color}; padding-top: 2px; }}
+            QPushButton:disabled {{ background: {T.FIELD}; color: {T.TEXT_FAINT}; }}""")
 
 
 def divider():
@@ -30,58 +58,25 @@ def divider():
 
 
 class Card(QFrame):
-    """Rounded charcoal card with an optional icon + title header; add content to .body (a QVBoxLayout)."""
+    """Rounded charcoal card; optional overline title. Content goes into .body (QVBoxLayout)."""
 
-    def __init__(self, title=None, icon=None, parent=None):
+    def __init__(self, title=None, icon_name=None, parent=None, pad=T.SPACE_L):
         super().__init__(parent)
         self.setObjectName("card")
-        lay = QVBoxLayout(self); lay.setContentsMargins(T.SPACE_L, T.SPACE_L, T.SPACE_L, T.SPACE_L)
-        lay.setSpacing(T.SPACE_M)
+        lay = QVBoxLayout(self); lay.setContentsMargins(pad, pad, pad, pad); lay.setSpacing(T.SPACE_M)
+        self.header = None
         if title:
             head = QHBoxLayout(); head.setSpacing(T.SPACE_S)
-            if icon is not None:
-                iw = q.IconWidget(icon); iw.setFixedSize(18, 18); head.addWidget(iw)
-            self.title = label(title, "cardTitle"); head.addWidget(self.title); head.addStretch(1)
-            self.header = head
-            lay.addLayout(head)
+            if icon_name:
+                head.addWidget(icon_label(icon_name, T.TEXT_MUTED, T.ICON_S))
+            head.addWidget(label(title.upper(), "overline")); head.addStretch(1)
+            self.header = head; lay.addLayout(head)
         self.body = lay
 
 
-class Field(QWidget):
-    """'Label: control' pair that keeps together when a row wraps."""
-
-    def __init__(self, text, control, min_w=None, parent=None):
-        super().__init__(parent)
-        lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(T.SPACE_S)
-        self.label = label(text, "muted"); lay.addWidget(self.label)
-        lay.addWidget(control, 1)
-        if min_w:
-            control.setMinimumWidth(min_w)
-        control.setMinimumHeight(T.CONTROL_H)
-        self.control = control
-
-
-class FlowRow(QWidget):
-    """A row of controls that wraps onto the next line when the window is narrow (compact mode)."""
-
-    def __init__(self, widgets=(), parent=None):
-        super().__init__(parent)
-        self.flow = q.FlowLayout(self, needAni=False)
-        self.flow.setContentsMargins(0, 0, 0, 0)
-        self.flow.setHorizontalSpacing(T.SPACE_S); self.flow.setVerticalSpacing(T.SPACE_S)
-        for w in widgets:
-            self.flow.addWidget(w)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-
-    def add(self, w):
-        self.flow.addWidget(w); return w
-
-
 class Dot(QWidget):
-    """Small status dot (colour from theme)."""
-
-    def __init__(self, color=T.TEXT_FAINT, parent=None):
-        super().__init__(parent); self.color = color; self.setFixedSize(10, 10)
+    def __init__(self, color=T.NEUTRAL, size=10, parent=None):
+        super().__init__(parent); self.color, self.d = color, size; self.setFixedSize(size, size)
 
     def set_color(self, c):
         if c != self.color:
@@ -89,23 +84,203 @@ class Dot(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(self.color)); p.drawEllipse(1, 1, 8, 8)
-
-    def sizeHint(self):
-        return QSize(10, 10)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(self.color)); p.drawEllipse(0, 0, self.d, self.d)
 
 
-class InfoRow(QWidget):
-    """'Name   value' line of a status card; the value wraps."""
+class Bar(QWidget):
+    """Thin progress bar (HP)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent); self.v, self.color = 0.0, T.SUCCESS; self.setFixedHeight(4)
+
+    def set(self, v, color):
+        self.v, self.color = v, color; self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(T.FIELD)); p.drawRoundedRect(self.rect(), 2, 2)
+        r = self.rect(); r.setWidth(int(r.width() * self.v))
+        p.setBrush(QColor(self.color)); p.drawRoundedRect(r, 2, 2)
+
+
+class StatusTile(QFrame):
+    """One simple status: icon, title, big value with a semantic dot, short hint; optional bar."""
+
+    def __init__(self, icon_name, title, tip, parent=None):
+        super().__init__(parent)
+        self.setObjectName("tile"); self.setToolTip(tip); self.icon_name = icon_name
+        lay = QVBoxLayout(self); lay.setContentsMargins(T.SPACE_M + 2, T.SPACE_M, T.SPACE_M + 2, T.SPACE_M)
+        lay.setSpacing(T.SPACE_XS + 2)
+        top = QHBoxLayout(); top.setSpacing(T.SPACE_S)
+        self.ic = icon_label(icon_name, T.TEXT_MUTED, T.ICON_S); top.addWidget(self.ic)
+        top.addWidget(label(title.upper(), "overline")); top.addStretch(1)
+        self.dot = Dot(); top.addWidget(self.dot)
+        lay.addLayout(top)
+        self.value = label("-", "value"); lay.addWidget(self.value)
+        self.sub = label("", "caption", wrap=True); lay.addWidget(self.sub)
+        self.bar = Bar(); self.bar.hide(); lay.addWidget(self.bar)
+        lay.addStretch(1)
+        self.setMinimumHeight(104)
+
+    def set(self, t):
+        c = TONE.get(t.tone, T.NEUTRAL)
+        if self.value.text() != t.value:
+            self.value.setText(t.value)
+        if self.sub.text() != t.sub:
+            self.sub.setText(t.sub)
+        self.dot.set_color(c)
+        if t.progress is None:
+            self.bar.hide()
+        else:
+            self.bar.show(); self.bar.set(t.progress, c)
+
+
+class TileGrid(QWidget):
+    """Status tiles in N columns (2 in compact, 3 in full width)."""
+
+    def __init__(self, tiles, parent=None):
+        super().__init__(parent)
+        self.tiles = tiles; self.grid = QGridLayout(self); self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(T.SPACE_M); self.cols = None; self.set_columns(3)
+
+    def set_columns(self, n):
+        if n == self.cols:
+            return
+        self.cols = n
+        for t in self.tiles:
+            self.grid.removeWidget(t)
+        for i, t in enumerate(self.tiles):
+            self.grid.addWidget(t, i // n, i % n)
+        for c in range(4):
+            self.grid.setColumnStretch(c, 1 if c < n else 0)
+
+
+class Collapsible(QFrame):
+    """Card whose body opens/closes from its header (used for Advanced diagnostics)."""
+    toggled = Signal(bool)
+
+    def __init__(self, title, icon_name, tip=None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        lay = QVBoxLayout(self); lay.setContentsMargins(T.SPACE_L, T.SPACE_M, T.SPACE_L, T.SPACE_M); lay.setSpacing(T.SPACE_M)
+        self.head = QToolButton(); self.head.setCheckable(True); self.head.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.head.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.head.setText("  " + title); self.head.setIconSize(QSize(T.ICON_S, T.ICON_S))
+        self.head.setStyleSheet(f"QToolButton {{ color: {T.TEXT_MUTED}; border: none; font-weight: 600; "
+                                f"background: transparent; text-align: left; }} QToolButton:hover {{ color: {T.TEXT}; }}")
+        if tip:
+            self.head.setToolTip(tip)
+        self.head.toggled.connect(self.set_open)
+        lay.addWidget(self.head)
+        self.content = QWidget(); self.body = QVBoxLayout(self.content)
+        self.body.setContentsMargins(0, 0, 0, 0); self.body.setSpacing(T.SPACE_S)
+        lay.addWidget(self.content)
+        self.set_open(False)
+
+    def set_open(self, on):
+        self.content.setVisible(on)
+        self.head.setIcon(icon("chevron-down" if on else "chevron-right", T.TEXT_MUTED, T.ICON_S))
+        if self.head.isChecked() != on:
+            self.head.setChecked(on)
+        self.toggled.emit(on)
+
+
+class KeyValue(QWidget):
+    """'Name  value' line (technical details)."""
 
     def __init__(self, name, parent=None):
         super().__init__(parent)
         lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(T.SPACE_M)
-        self.dot = Dot(); lay.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignTop)
-        self.name = label(name, "muted"); self.name.setFixedWidth(96); lay.addWidget(self.name, 0, Qt.AlignmentFlag.AlignTop)
-        self.value = label("-", wrap=True); lay.addWidget(self.value, 1)
+        self.name = label(name, "caption"); self.name.setFixedWidth(130); self.name.setWordWrap(True)
+        lay.addWidget(self.name, 0, Qt.AlignmentFlag.AlignTop)
+        self.value = label("-", wrap=True); self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.value, 1)
 
-    def set(self, text, color=None):
-        if self.value.text() != text:
-            self.value.setText(text)
-        self.dot.set_color(color or T.TEXT_FAINT)
+
+# ---------------------------------------------------------------- navigation
+class NavButton(QToolButton):
+    def __init__(self, key, icon_name, text, tip, parent=None):
+        super().__init__(parent)
+        self.key, self.icon_name, self.full = key, icon_name, text
+        self.setCheckable(True); self.setAutoExclusive(False); self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tip); self.setIconSize(QSize(T.ICON_M, T.ICON_M)); self.setFixedHeight(40)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.toggled.connect(lambda _: self._restyle())
+        self.set_expanded(True)
+
+    def set_expanded(self, on):
+        self.setText(("  " + self.full) if on else "")
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if on else Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self._restyle()
+
+    def _restyle(self):
+        sel = self.isChecked()
+        self.setIcon(icon(self.icon_name, T.ACCENT if sel else T.TEXT_MUTED, T.ICON_M))
+        self.setStyleSheet(f"""QToolButton {{ border: none; border-radius: {T.RADIUS_CONTROL}px; text-align: left;
+            padding: 0 10px; color: {T.TEXT if sel else T.TEXT_MUTED}; font-weight: {600 if sel else 400};
+            background: {T.ACCENT_SOFT if sel else 'transparent'}; }}
+            QToolButton:hover {{ background: {T.ACCENT_SOFT if sel else T.CARD}; color: {T.TEXT}; }}""")
+
+
+class Brand(QWidget):
+    """App mark + name at the top of the sidebar."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self); lay.setContentsMargins(6, 0, 0, 0); lay.setSpacing(T.SPACE_S + 2)
+        self.mark = QLabel(); self.mark.setFixedSize(30, 30)
+        self.mark.setStyleSheet(f"background: {T.ACCENT}; border-radius: 8px;")
+        self.mark.setPixmap(pixmap("swords", T.ON_COLOR, 18)); self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.mark)
+        col = QVBoxLayout(); col.setSpacing(0)
+        self.name = label("MS Farm Bot", "brand"); col.addWidget(self.name)
+        self.tag = label("MapleStory farming", "faint"); col.addWidget(self.tag)
+        self.text = QWidget(); self.text.setLayout(col); lay.addWidget(self.text, 1)
+
+    def set_expanded(self, on):
+        self.text.setVisible(on)
+
+
+class Sidebar(QFrame):
+    """Slim rail (60 px, icons + tooltips) or expanded (200 px, icons + names); brand on top, toggle at the bottom."""
+    navigate = Signal(str)
+    expandedChanged = Signal(bool)
+
+    def __init__(self, items, bottom=(), parent=None):
+        super().__init__(parent)
+        self.setObjectName("sidebar")
+        lay = QVBoxLayout(self); lay.setContentsMargins(T.SPACE_S + 2, T.SPACE_L, T.SPACE_S + 2, T.SPACE_M)
+        lay.setSpacing(T.SPACE_XS)
+        self.brand = Brand(); lay.addWidget(self.brand); lay.addSpacing(T.SPACE_L)
+        self.buttons = {}
+        for key, ic, text, tip in items:
+            b = NavButton(key, ic, text, tip); b.clicked.connect(lambda _=False, k=key: self.select(k, emit=True))
+            self.buttons[key] = b; lay.addWidget(b)
+        lay.addStretch(1)
+        self.extra = {}
+        for key, ic, text, tip in bottom:
+            b = NavButton(key, ic, text, tip); b.setCheckable(False)
+            b.clicked.connect(lambda _=False, k=key: self.navigate.emit(k))
+            self.extra[key] = b; lay.addWidget(b)
+        self.toggle = NavButton("toggle", "panel-left-close", "Collapse", "Show or hide the page names")
+        self.toggle.setCheckable(False); self.toggle.clicked.connect(lambda: self.set_expanded(not self.expanded))
+        lay.addWidget(self.toggle)
+        self.expanded = None; self.set_expanded(True)
+
+    def set_expanded(self, on):
+        if on == self.expanded:
+            return
+        self.expanded = on
+        self.setFixedWidth(T.SIDEBAR_W if on else T.SIDEBAR_RAIL_W)
+        self.brand.set_expanded(on)
+        for b in list(self.buttons.values()) + list(self.extra.values()) + [self.toggle]:
+            b.set_expanded(on)
+        self.toggle.icon_name = "panel-left-close" if on else "panel-left-open"
+        self.toggle.full = "Collapse" if on else "Expand"; self.toggle.set_expanded(on)
+        self.expandedChanged.emit(on)
+
+    def select(self, key, emit=False):
+        for k, b in self.buttons.items():
+            b.setChecked(k == key)
+        if emit:
+            self.navigate.emit(key)

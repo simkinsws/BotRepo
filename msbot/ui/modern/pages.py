@@ -1,0 +1,137 @@
+"""Smaller pages of the modern UI: related actions grouped by task. Every button calls the classic controller."""
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+
+from . import theme as T
+from .components import Card, button, icon_label, label, q
+
+
+class Page(q.ScrollArea):
+    def __init__(self, title, subtitle, parent=None):
+        super().__init__(parent)
+        self.setWidgetResizable(True); self.enableTransparentBackground()
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        root = QWidget(); root.setObjectName("modernPage"); self.setWidget(root)
+        self.lay = QVBoxLayout(root); self.lay.setContentsMargins(T.SPACE_XL, T.SPACE_XL, T.SPACE_XL, T.SPACE_XL)
+        self.lay.setSpacing(T.SPACE_L)
+        self.lay.addWidget(label(title, "page"))
+        if subtitle:
+            self.lay.addWidget(label(subtitle, "muted", wrap=True))
+
+    def action_card(self, icon_name, title, text, btn):
+        c = Card()
+        row = QHBoxLayout(); row.setSpacing(T.SPACE_M)
+        row.addWidget(icon_label(icon_name, T.ACCENT, T.ICON_L), 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout(); col.setSpacing(2)
+        col.addWidget(label(title, "title")); col.addWidget(label(text, "caption", wrap=True))
+        row.addLayout(col, 1)
+        c.body.addLayout(row)
+        b = QHBoxLayout(); b.addStretch(1); b.addWidget(btn); c.body.addLayout(b)
+        self.lay.addWidget(c)
+        return c
+
+    def finish(self):
+        self.lay.addStretch(1)
+
+    def set_compact(self, compact):
+        m = T.SPACE_L if compact else T.SPACE_XL
+        self.lay.setContentsMargins(m, m, m, m)
+
+
+class MonstersPage(Page):
+    def __init__(self, classic, parent=None):
+        super().__init__("Monsters", "Teach the bot the monsters of this map. Both need the bot connected to the "
+                         "game (Start, or Connect on the Diagnostics page).", parent)
+        c = classic
+        self.wizard_btn = button("Open Monster Wizard", "wand-sparkles", c.wizard_btn.toolTip(), primary=True)
+        self.wizard_btn.clicked.connect(c.monster_wizard)
+        self.action_card("wand-sparkles", "Monster Wizard (recommended)",
+                         "Draw a box around one monster, fight it for about 45 seconds, then confirm what the bot "
+                         "learned. Easiest way to add a monster.", self.wizard_btn)
+        self.calib_btn = button("Open calibration", "scan-search", "Manual calibration: character, monsters, "
+                                "HP / MP bars and minimap, step by step")
+        self.calib_btn.clicked.connect(c.calibrate)
+        self.action_card("scan-search", "Manual calibration",
+                         "Set up the character, monsters, HP / MP bars and minimap by hand (Quick Setup included).",
+                         self.calib_btn)
+        self.setup = Card("Setup", "settings")                   # classic profiles only (map mode: Change map)
+        r = QHBoxLayout(); r.setSpacing(T.SPACE_S)
+        self.profile = q.ComboBox(); self.profile.setMinimumHeight(T.CONTROL_H)
+        self.profile.setToolTip("Which saved setup (profile) the bot uses")
+        self.new_btn = button("New setup", "settings", "Create a setup for another map (copies your character)")
+        self.new_btn.clicked.connect(c.new_profile)
+        r.addWidget(self.profile, 1); r.addWidget(self.new_btn)
+        self.setup.body.addLayout(r); self.lay.addWidget(self.setup)
+        self.profile.currentTextChanged.connect(lambda n: n and self._ready and n != c.profile.name and c.switch_profile(n))
+        self._ready, self._names, self.c = False, None, c
+        self.save_btn = button("Save setup", "save", "Save the monster and calibration changes of this map")
+        self.save_btn.clicked.connect(c.save_profile)
+        self.action_card("save", "Save setup", "Keeps your calibration changes for next time.", self.save_btn)
+        self.finish(); self.refresh()
+
+    def refresh(self):
+        c = self.c
+        names = [c.profile_box.itemText(i) for i in range(c.profile_box.count())]
+        self._ready = False
+        if names != self._names:
+            self.profile.clear(); self.profile.addItems(names); self._names = names
+        if self.profile.currentText() != c.profile.name:
+            self.profile.setCurrentText(c.profile.name)
+        self.profile.setEnabled(c.profile_box.isEnabled())
+        self._ready = True
+
+
+class DiagnosticsPage(Page):
+    def __init__(self, classic, open_classic, parent=None):
+        super().__init__("Diagnostics", "Game connection, checks and logs - for troubleshooting.", parent)
+        c = classic
+        conn = Card("Game connection", "monitor")
+        self.source = q.ComboBox(); self.source.addItems(["Game window", "Screenshot file or folder"])
+        self.source.setToolTip("Where the bot looks: the live game window, or saved screenshots (testing only)")
+        self.title_edit = q.LineEdit(); self.title_edit.setText(c.title_edit.text())
+        self.title_edit.setToolTip("Part of the game window's title the bot searches for (normally 'MapleStory')")
+        for lab, w in (("Source", self.source), ("Window title", self.title_edit)):
+            r = QHBoxLayout(); r.setSpacing(T.SPACE_M)
+            t = label(lab, "caption"); t.setFixedWidth(96); r.addWidget(t); r.addWidget(w, 1); w.setMinimumHeight(T.CONTROL_H)
+            conn.body.addLayout(r)
+        r = QHBoxLayout(); r.setSpacing(T.SPACE_S); r.addStretch(1)
+        self.connect_btn = button("Connect", "plug", "Start watching the game (no keys are pressed)")
+        self.disconnect_btn = button("Disconnect", "unplug", "Stop watching the game (also stops farming)")
+        r.addWidget(self.connect_btn); r.addWidget(self.disconnect_btn)
+        conn.body.addLayout(r)
+        self.lay.addWidget(conn)
+        self.diag_btn = button("Run checks", "activity", "Check every recognition step once and save a snapshot")
+        self.diag_btn.clicked.connect(c.diagnostics)
+        self.action_card("activity", "Startup checks", "Checks capture, character, monsters, minimap and HP once and "
+                         "saves a snapshot you can send for help.", self.diag_btn)
+        self.log_btn = button("Open log", "scroll-text", "The detailed log (opens the classic window)")
+        self.log_btn.clicked.connect(lambda: open_classic("Log"))
+        self.action_card("scroll-text", "Log", "Everything the bot decided and why, line by line.", self.log_btn)
+        self.finish()
+        self.c = c
+        self.source.setCurrentIndex(c.source_box.currentIndex())
+        self.source.currentIndexChanged.connect(self._source)
+        self.title_edit.textEdited.connect(c.title_edit.setText)
+        self.connect_btn.clicked.connect(c.start); self.disconnect_btn.clicked.connect(c.stop)
+
+    def _source(self, i):
+        self.c.source_box.setCurrentIndex(i)
+        if i == 1 and not self.c.file_path:
+            self.c.choose_file()
+            if not self.c.file_path:
+                self.source.setCurrentIndex(0)
+
+    def refresh(self):
+        running = self.c.worker is not None and self.c.worker.running
+        self.connect_btn.setEnabled(not running); self.disconnect_btn.setEnabled(running)
+
+
+class PendingPage(Page):
+    """A screen not redesigned yet: everything works as before in the classic window."""
+
+    def __init__(self, title, text, open_classic, parent=None):
+        super().__init__(title, None, parent)
+        self.open_btn = button("Open in classic window", "external-link", "Opens the classic window on this screen")
+        self.open_btn.clicked.connect(open_classic)
+        self.action_card("external-link", "Not redesigned yet", text, self.open_btn)
+        self.finish()
