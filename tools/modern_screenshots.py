@@ -29,6 +29,8 @@ t = time.time()
 while time.time() - t < 15 and not Win32Api().find("MSBotStandinGame"):
     time.sleep(0.2)
 tmp = tempfile.mkdtemp(); store = ConfigStore(tmp)
+from msbot.diagnostics import setup_logging                             # noqa: E402
+setup_logging(os.path.join(tmp, "logs"))                                 # as the real launcher: log lines reach the UI
 pack = [k for k in maplib.load_packs() if k.id == "forest_of_wisdom"][0]
 maplib.build_profile(store, pack, old_store=ConfigStore(os.path.join(ROOT, "data")))
 store.save_app({"window_title": "MSBotStandinGame", "active_profile": "forest_of_wisdom", "overlay": True,

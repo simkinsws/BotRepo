@@ -167,8 +167,9 @@ class TestModernWindow(unittest.TestCase):
         click(self.w.sidebar.buttons["diagnostics"]); dg = self.w.pages["diagnostics"]
         click(dg.connect_btn); self.assertTrue(self.c.worker.running)
         dg.refresh(); click(dg.disconnect_btn); self.assertFalse(self.c.worker.running)
-        click(dg.log_btn)                                                       # log still in the classic window
-        self.assertTrue(self.c.isVisible()); self.assertEqual(self.c.tabs.tabText(self.c.tabs.currentIndex()), "Log")
+        click(dg.log_btn); self.assertIs(self.w.stack.currentWidget(), self.w.pages["logs"])
+        click(self.w.sidebar.extra["classic"])                                  # the classic fallback stays reachable
+        self.assertTrue(self.c.isVisible())
         self.c.hide()
 
     def test_compact_550_and_full_width(self):
@@ -331,6 +332,44 @@ class TestAlertsPage(unittest.TestCase):
             click(self.p.new_btn)
         self.p.refresh()
         self.assertTrue(self.p.channel.text().startswith("msbot-")); self.assertEqual(self.p.channel.text(), self.f.alert_topic.text())
+
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
+class TestLogsPage(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        self.store = ConfigStore(d); self.store.save_profile(S.profile())
+        self.store.save_app({"window_title": "MapleStory", "active_profile": "test", "overlay": False})
+        self.w = ModernWindow(self.store, source_factory=lambda: Loop(S.scene()))
+        self.c = self.w.classic; self.p = self.w.pages["logs"]
+        self.addCleanup(lambda: (self.w.close(), self.w.deleteLater(), app.processEvents()))
+        for ln in ("10:00:01 INFO    msbot.farm: farm loop started in dry_run mode",
+                   "10:00:02 WARNING msbot.ui: map guard: WRONG MAP - the game shows Perion",
+                   "10:00:03 ERROR   msbot.engine: capture failed",
+                   "10:00:04 INFO    msbot.engine: CHARACTER_RECOGNITION OK"):
+            self.c.log_view.appendPlainText(ln)                         # exactly how the classic window gets lines
+
+    def test_lines_are_mirrored_and_the_classic_log_keeps_them(self):
+        self.assertEqual(len(self.p.lines), 4)
+        self.assertIn("capture failed", self.c.log_view.toPlainText())    # classic Log tab unchanged
+        self.assertEqual(self.p.lines[1][:3], ("10:00:02", "WARNING", "msbot.ui"))
+        self.assertIn("1 warnings", self.p.counts.text()); self.assertIn("1 errors", self.p.counts.text())
+
+    def test_filter_search_and_copy(self):
+        self.p.level.setCurrentIndex(2)                                       # warnings and errors
+        self.assertEqual(len(self.p.shown_text().splitlines()), 2)
+        self.p.level.setCurrentIndex(0); self.p.search.setText("engine")
+        self.assertEqual([l.split()[1] for l in self.p.shown_text().splitlines()], ["ERROR", "INFO"])
+        with mock.patch("msbot.ui.modern.logs_page.QGuiApplication") as g:
+            click(self.p.copy_btn)
+        self.assertIn("capture failed", g.clipboard.return_value.setText.call_args[0][0])
+        self.assertIn("WRONG MAP", self.p.html_line(self.p.lines[1]))
+        self.assertIn(theme.WARNING, self.p.html_line(self.p.lines[1]))          # warnings in amber
+
+    def test_unknown_format_is_kept(self):
+        from msbot.ui.modern.logs_page import parse
+        self.assertEqual(parse("Traceback (most recent call last):"), ("", "INFO", "", "Traceback (most recent call last):"))
 
 
 if __name__ == "__main__":

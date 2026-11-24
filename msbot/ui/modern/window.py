@@ -14,6 +14,7 @@ from .components import Sidebar
 from .dashboard import DashboardPage
 from .alerts_page import AlertsPage
 from .farming_page import FarmingPage
+from .logs_page import LogsPage
 from .pages import DiagnosticsPage, MonstersPage, PendingPage
 
 log = logging.getLogger("msbot.ui")
@@ -21,7 +22,8 @@ NAV = (("dashboard", "layout-dashboard", "Dashboard", "Status, Start and Stop"),
        ("farming", "swords", "Farming", "Farming edges, attack key and range, emergency stop reset"),
        ("monsters", "ghost", "Monsters", "Teach the bot this map's monsters"),
        ("alerts", "bell", "Alerts", "Phone alerts for the Lie Detector and wrong map"),
-       ("diagnostics", "activity", "Diagnostics", "Game connection, checks and log"))
+       ("logs", "scroll-text", "Logs", "What the bot decided and why - search, filter, copy"),
+       ("diagnostics", "activity", "Diagnostics", "Game connection, checks and recognition details"))
 BOTTOM = (("classic", "external-link", "Classic window", "Open the classic window (every feature, original layout)"),)
 
 
@@ -46,6 +48,7 @@ class ModernWindow(QWidget):
             "farming": FarmingPage(c),
             "monsters": MonstersPage(c),
             "alerts": AlertsPage(c),
+            "logs": LogsPage(c),
             "diagnostics": DiagnosticsPage(c, self.open_classic),
         }
         for p in self.pages.values():

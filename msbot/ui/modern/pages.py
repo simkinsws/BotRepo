@@ -156,8 +156,9 @@ class DiagnosticsPage(Page):
         self.diag_btn.clicked.connect(c.diagnostics)
         self.action_card("activity", "Startup checks", "Checks capture, character, monsters, minimap and HP once and "
                          "saves a snapshot you can send for help.", self.diag_btn)
-        self.log_btn = button("Open log", "scroll-text", "The detailed log (opens the classic window)")
-        self.log_btn.clicked.connect(lambda: open_classic("Log"))
+        self.log_btn = button("Open log", "scroll-text", "The detailed log, with search and filters")
+        self.log_btn.clicked.connect(lambda: self.window().show_page("logs") if hasattr(self.window(), "show_page")
+                                     else open_classic("Log"))
         self.action_card("scroll-text", "Log", "Everything the bot decided and why, line by line.", self.log_btn)
         self.finish()
         self.c = c
