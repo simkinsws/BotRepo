@@ -12,6 +12,7 @@ from ..main_window import MainWindow
 from . import theme as T
 from .components import Sidebar
 from .dashboard import DashboardPage
+from .farming_page import FarmingPage
 from .pages import DiagnosticsPage, MonstersPage, PendingPage
 
 log = logging.getLogger("msbot.ui")
@@ -41,8 +42,7 @@ class ModernWindow(QWidget):
         self.dashboard = DashboardPage(c)
         self.pages = {
             "dashboard": self.dashboard,
-            "farming": PendingPage("Farming", "Farming edges, attack key and range, platform tolerance and the "
-                                   "emergency-stop reset are still in the classic window.", lambda: self.open_classic("Farming")),
+            "farming": FarmingPage(c),
             "monsters": MonstersPage(c),
             "alerts": PendingPage("Alerts", "The phone alert channel (ntfy) and its Test button are still in the "
                                   "classic window (Farming tab).", lambda: self.open_classic("Farming")),

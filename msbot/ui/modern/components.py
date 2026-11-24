@@ -35,6 +35,31 @@ def button(text, icon_name=None, tip=None, primary=False):
     return b
 
 
+def spin_box(lo, hi):
+    """Number field. QFluentWidgets' SpinBox lays out its text field 1 px wide on PySide6 6.12 (value invisible,
+    found 24 Nov 2026), so this is a standard Qt spin box styled with the theme tokens."""
+    from PySide6.QtWidgets import QSpinBox
+    s = QSpinBox(); s.setRange(lo, hi); s.setMinimumHeight(T.CONTROL_H)
+    s.setStyleSheet(f"""
+        QSpinBox {{ background: {T.FIELD}; color: {T.TEXT}; border: 1px solid {T.CARD_BORDER};
+                    border-radius: {T.RADIUS_CONTROL}px; padding: 0 10px; selection-background-color: {T.ACCENT}; }}
+        QSpinBox:hover {{ border-color: {T.TEXT_FAINT}; }}
+        QSpinBox:focus {{ border: 1px solid {T.ACCENT}; }}
+        QSpinBox::up-button, QSpinBox::down-button {{ width: 22px; border: none; background: transparent; }}""")
+    return s
+
+
+class FlowButtons(QWidget):
+    """Buttons that wrap onto the next line when the page is narrow (compact)."""
+
+    def __init__(self, buttons, parent=None):
+        super().__init__(parent)
+        self.flow = q.FlowLayout(self, needAni=False); self.flow.setContentsMargins(0, 0, 0, 0)
+        self.flow.setHorizontalSpacing(T.SPACE_S); self.flow.setVerticalSpacing(T.SPACE_S)
+        for b in buttons:
+            self.flow.addWidget(b)
+
+
 class ActionButton(QPushButton):
     """Large semantic action (Start = green, Stop = red): solid colour, white label + icon, hover/pressed/disabled."""
 
@@ -47,7 +72,7 @@ class ActionButton(QPushButton):
             self.setToolTip(tip)
         self.setStyleSheet(f"""
             QPushButton {{ background: {color}; color: {T.ON_COLOR}; border: none; border-radius: {T.RADIUS_CONTROL}px;
-                           font-size: {T.SIZE_TITLE}pt; font-weight: 600; padding: 0 18px; }}
+                           font-size: {T.SIZE_TITLE}pt; font-weight: 600; padding: 0 12px; }}
             QPushButton:hover {{ background: {hover}; }}
             QPushButton:pressed {{ background: {color}; padding-top: 2px; }}
             QPushButton:disabled {{ background: {T.FIELD}; color: {T.TEXT_FAINT}; }}""")

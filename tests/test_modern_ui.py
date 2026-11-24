@@ -167,8 +167,8 @@ class TestModernWindow(unittest.TestCase):
         click(self.w.sidebar.buttons["diagnostics"]); dg = self.w.pages["diagnostics"]
         click(dg.connect_btn); self.assertTrue(self.c.worker.running)
         dg.refresh(); click(dg.disconnect_btn); self.assertFalse(self.c.worker.running)
-        click(self.w.sidebar.buttons["farming"])
-        click(self.w.pages["farming"].open_btn)
+        click(self.w.sidebar.buttons["alerts"])
+        click(self.w.pages["alerts"].open_btn)
         self.assertTrue(self.c.isVisible()); self.assertEqual(self.c.tabs.tabText(self.c.tabs.currentIndex()), "Farming")
         self.c.hide()
 
@@ -215,6 +215,57 @@ class TestModernWindow(unittest.TestCase):
         click(self.d.start_btn); pump(lambda: self.c.worker is not None and self.c.worker.latest() is not None, 10)
         self.w.close(); app.processEvents()
         self.assertFalse(self.c.worker.running)
+
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
+class TestFarmingPage(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        self.store = ConfigStore(d); self.store.save_profile(S.profile())
+        self.store.save_app({"window_title": "MapleStory", "active_profile": "test", "overlay": False})
+        self.w = ModernWindow(self.store, source_factory=lambda: Loop(S.scene(char=(640, 400, "left"))))
+        self.c = self.w.classic; self.f = self.c.farm; self.p = self.w.pages["farming"]
+        self.w.resize(1300, 820); self.w.show(); self.w.show_page("farming"); app.processEvents()
+        self.addCleanup(lambda: (self.w.close(), self.w.deleteLater(), app.processEvents()))
+
+    def test_edge_buttons_call_the_classic_methods(self):
+        with mock.patch.object(self.f, "set_bound") as sb:
+            self.p.left_btn.clicked.disconnect(); self.p.left_btn.clicked.connect(lambda: self.f.set_bound("left"))
+            click(self.p.left_btn); sb.assert_called_once_with("left")
+        self.f.cfg = replace(self.f.cfg, left_bound=20.0, right_bound=80.0); self.f.save(); self.p.refresh()
+        self.assertIn("Left edge 20.0", self.p.edges.text()); self.assertEqual(self.p.saved.text(), "Edges saved")
+        click(self.p.clear_btn); self.p.refresh()
+        self.assertIsNone(self.f.cfg.left_bound); self.assertIn("press Save", self.p.saved.text())   # as before
+
+    def test_combat_values_are_saved_to_the_real_settings(self):
+        from msbot.farm.config import load_farm
+        self.p.range.setValue(85); self.p.tol.setValue(25); self.p.key.setCurrentIndex(self.p.key.findText("z"))
+        self.assertEqual((self.f.range.value(), self.f.tol.value(), self.f.attack_key.currentData()), (85, 25, "z"))
+        click(self.p.save_btn)
+        cfg = load_farm(self.store.profiles_dir / "test")
+        self.assertEqual((cfg.attack_range_px, cfg.platform_tol_px, cfg.key_attack), (85, 25, "z"))
+        self.assertEqual(self.p.save_note.text(), "Saved")
+
+    def test_number_fields_show_their_value(self):
+        self.p.refresh()
+        self.assertEqual(self.p.range.text(), str(self.f.range.value()))
+        self.assertGreater(self.p.range.lineEdit().width(), 20)               # the library bug: 1 px wide
+
+    def test_emergency_stop_and_reset(self):
+        self.p.refresh(); self.assertFalse(self.p.reset_btn.isEnabled())
+        click(self.p.estop_btn); self.p.refresh()
+        self.assertTrue(self.f.estop.latched); self.assertIn("ACTIVE", self.p.estop_state.text())
+        click(self.p.reset_btn); self.p.refresh()
+        self.assertFalse(self.f.estop.latched); self.assertEqual(self.p.estop_state.text(), "Not active")
+
+    def test_compact_stacks_labels(self):
+        from PySide6.QtWidgets import QBoxLayout
+        self.w.resize(550, 980); app.processEvents()
+        from msbot.ui.modern.pages import FieldRow
+        rows = self.p.findChildren(FieldRow)
+        self.assertTrue(rows and all(r.box.direction() == QBoxLayout.Direction.TopToBottom for r in rows))
+        self.assertLessEqual(self.p.widget().minimumSizeHint().width(), 550 - theme.SIDEBAR_RAIL_W)
 
 
 if __name__ == "__main__":

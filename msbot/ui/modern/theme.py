@@ -39,6 +39,7 @@ SIZE_CAPTION, SIZE_BODY, SIZE_TITLE, SIZE_VALUE, SIZE_HEADLINE, SIZE_PAGE = 9, 1
 ICON_S, ICON_M, ICON_L, ICON_TILE = 16, 18, 22, 20
 
 # ---------------------------------------------------------------- layout
+FIELD_LABEL_W, FIELD_MAX_W = 170, 360   # form rows: label column, widest control
 COMPACT_MAX_W = 760          # below: compact layout (2 tiles per row, icon-only sidebar)
 SIDEBAR_W, SIDEBAR_RAIL_W = 200, 60
 SIDEBAR_AUTO_EXPAND_W = 980  # the sidebar opens by itself only from this window width

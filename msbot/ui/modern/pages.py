@@ -36,6 +36,37 @@ class Page(q.ScrollArea):
     def set_compact(self, compact):
         m = T.SPACE_L if compact else T.SPACE_XL
         self.lay.setContentsMargins(m, m, m, m)
+        for f in self.findChildren(FieldRow):
+            f.set_compact(compact)
+
+
+class FieldRow(QWidget):
+    """'Label  control' - side by side at full width (control capped at FIELD_MAX_W), label above in compact."""
+
+    def __init__(self, text, widget, tip=None, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QBoxLayout
+        self.box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self); self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(T.SPACE_M)
+        self.label = label(text, "muted"); self.label.setFixedWidth(T.FIELD_LABEL_W)
+        widget.setMinimumHeight(T.CONTROL_H); widget.setMaximumWidth(T.FIELD_MAX_W)
+        self.box.addWidget(self.label); self.box.addWidget(widget, 1); self.box.addStretch(0)
+        self.widget = widget
+        if tip:
+            widget.setToolTip(tip); self.label.setToolTip(tip)
+
+    def set_compact(self, compact):
+        from PySide6.QtWidgets import QBoxLayout
+        self.box.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self.box.setSpacing(T.SPACE_XS if compact else T.SPACE_M)
+        if compact:
+            self.label.setMinimumWidth(0); self.label.setMaximumWidth(16777215)
+        else:
+            self.label.setFixedWidth(T.FIELD_LABEL_W)
+
+
+def field_row(text, widget, tip=None):
+    return FieldRow(text, widget, tip)
 
 
 class MonstersPage(Page):
@@ -91,9 +122,7 @@ class DiagnosticsPage(Page):
         self.title_edit = q.LineEdit(); self.title_edit.setText(c.title_edit.text())
         self.title_edit.setToolTip("Part of the game window's title the bot searches for (normally 'MapleStory')")
         for lab, w in (("Source", self.source), ("Window title", self.title_edit)):
-            r = QHBoxLayout(); r.setSpacing(T.SPACE_M)
-            t = label(lab, "caption"); t.setFixedWidth(96); r.addWidget(t); r.addWidget(w, 1); w.setMinimumHeight(T.CONTROL_H)
-            conn.body.addLayout(r)
+            conn.body.addWidget(FieldRow(lab, w))
         r = QHBoxLayout(); r.setSpacing(T.SPACE_S); r.addStretch(1)
         self.connect_btn = button("Connect", "plug", "Start watching the game (no keys are pressed)")
         self.disconnect_btn = button("Disconnect", "unplug", "Stop watching the game (also stops farming)")

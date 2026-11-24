@@ -58,8 +58,14 @@ w.grab().save(os.path.join(OUT, "dashboard_compact.png"))
 w.sidebar.set_expanded(True); run(0.4)
 w.grab().save(os.path.join(OUT, "dashboard_compact_menu_open.png"))
 w.sidebar.set_expanded(False)
-for k in ("monsters", "diagnostics"):
+for k in ("farming", "monsters", "alerts", "diagnostics", "logs"):
+    if k not in w.pages:
+        continue
     w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_compact.png"))
+w.resize(1360, 860); run(0.6)
+for k in ("farming", "alerts", "logs"):
+    if k in w.pages:
+        w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_full.png"))
 w.close(); app.processEvents(); game.terminate()
 shutil.rmtree(tmp, True)
 print("saved to", OUT)
