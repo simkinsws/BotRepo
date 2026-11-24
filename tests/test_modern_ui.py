@@ -167,9 +167,8 @@ class TestModernWindow(unittest.TestCase):
         click(self.w.sidebar.buttons["diagnostics"]); dg = self.w.pages["diagnostics"]
         click(dg.connect_btn); self.assertTrue(self.c.worker.running)
         dg.refresh(); click(dg.disconnect_btn); self.assertFalse(self.c.worker.running)
-        click(self.w.sidebar.buttons["alerts"])
-        click(self.w.pages["alerts"].open_btn)
-        self.assertTrue(self.c.isVisible()); self.assertEqual(self.c.tabs.tabText(self.c.tabs.currentIndex()), "Farming")
+        click(dg.log_btn)                                                       # log still in the classic window
+        self.assertTrue(self.c.isVisible()); self.assertEqual(self.c.tabs.tabText(self.c.tabs.currentIndex()), "Log")
         self.c.hide()
 
     def test_compact_550_and_full_width(self):
@@ -266,6 +265,48 @@ class TestFarmingPage(unittest.TestCase):
         rows = self.p.findChildren(FieldRow)
         self.assertTrue(rows and all(r.box.direction() == QBoxLayout.Direction.TopToBottom for r in rows))
         self.assertLessEqual(self.p.widget().minimumSizeHint().width(), 550 - theme.SIDEBAR_RAIL_W)
+
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
+class TestAlertsPage(unittest.TestCase):
+    """The push is a mock here: nothing is ever sent to ntfy by the tests."""
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        self.store = ConfigStore(d); self.store.save_profile(S.profile())
+        self.store.save_app({"window_title": "MapleStory", "active_profile": "test", "overlay": False})
+        self.w = ModernWindow(self.store, source_factory=lambda: Loop(S.scene()))
+        self.c = self.w.classic; self.f = self.c.farm; self.p = self.w.pages["alerts"]
+        self.f.push = mock.Mock(return_value=(True, "HTTP 200")); self.f.warn = mock.Mock()
+        self.w.resize(1300, 820); self.w.show(); self.w.show_page("alerts"); app.processEvents()
+        self.addCleanup(lambda: (self.w.close(), self.w.deleteLater(), app.processEvents()))
+
+    def type_channel(self, text):
+        self.p.channel.clear(); QTest.keyClicks(self.p.channel, text)
+        self.p.channel.editingFinished.emit(); app.processEvents()
+
+    def test_off_by_default_and_saved_when_typed(self):
+        self.p.refresh(); self.assertIn("Off", self.p.state.text()); self.assertFalse(self.p.test_btn.isEnabled())
+        self.type_channel("msbot-abcdef123456")
+        self.assertEqual(self.f.alert_topic.text(), "msbot-abcdef123456")
+        self.assertEqual(self.store.load_app()["ntfy_topic"], "msbot-abcdef123456")      # saved like before
+        self.p.refresh(); self.assertIn("On", self.p.state.text()); self.assertTrue(self.p.test_btn.isEnabled())
+
+    def test_invalid_channel_is_refused_by_the_classic_check(self):
+        self.type_channel("bad name!")
+        self.f.warn.assert_called_once(); self.assertNotIn("ntfy_topic", self.store.load_app())
+
+    def test_send_test_uses_the_classic_push(self):
+        self.type_channel("msbot-abcdef123456"); self.p.refresh()
+        with mock.patch("msbot.ui.farm_panel.QMessageBox"):
+            click(self.p.test_btn)
+        self.assertEqual(self.f.push.call_args[0][0], "msbot-abcdef123456")
+
+    def test_generate_private_channel(self):
+        with mock.patch("msbot.ui.farm_panel.QMessageBox"):
+            click(self.p.new_btn)
+        self.p.refresh()
+        self.assertTrue(self.p.channel.text().startswith("msbot-")); self.assertEqual(self.p.channel.text(), self.f.alert_topic.text())
 
 
 if __name__ == "__main__":

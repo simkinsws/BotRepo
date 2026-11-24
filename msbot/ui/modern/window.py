@@ -12,6 +12,7 @@ from ..main_window import MainWindow
 from . import theme as T
 from .components import Sidebar
 from .dashboard import DashboardPage
+from .alerts_page import AlertsPage
 from .farming_page import FarmingPage
 from .pages import DiagnosticsPage, MonstersPage, PendingPage
 
@@ -44,8 +45,7 @@ class ModernWindow(QWidget):
             "dashboard": self.dashboard,
             "farming": FarmingPage(c),
             "monsters": MonstersPage(c),
-            "alerts": PendingPage("Alerts", "The phone alert channel (ntfy) and its Test button are still in the "
-                                  "classic window (Farming tab).", lambda: self.open_classic("Farming")),
+            "alerts": AlertsPage(c),
             "diagnostics": DiagnosticsPage(c, self.open_classic),
         }
         for p in self.pages.values():
