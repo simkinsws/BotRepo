@@ -15,6 +15,7 @@ from msbot.capture import enable_dpi_awareness                           # noqa:
 
 enable_dpi_awareness()
 live, k0, step = float(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+TITLE = sys.argv[4] if len(sys.argv) > 4 else "MSBotStandinGame"
 frames = [cv2.imread(f) for f in sorted(glob.glob(os.path.join(ROOT, "live_runs", "setup_forest_of_wisdom", "*.png")))]
 app = QApplication([])
 
@@ -22,7 +23,7 @@ app = QApplication([])
 class Standin(QWidget):
     def __init__(self):
         super().__init__(); self.k = k0
-        self.setWindowTitle("MSBotStandinGame")
+        self.setWindowTitle(TITLE)
         dpr = self.devicePixelRatioF()
         self.setFixedSize(int(round(1366 / dpr)), int(round(768 / dpr)))
 
