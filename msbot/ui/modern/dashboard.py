@@ -43,8 +43,9 @@ class DashboardPage(q.ScrollArea):
         self.wizard_btn = button("Monster Wizard...", q.FluentIcon.ROBOT, tip=classic.wizard_btn.toolTip())
         self.diag_btn = button("Diagnostics", q.FluentIcon.DEVELOPER_TOOLS)
         self.profile_field = Field("Profile", self.profile, 170)
-        s.body.addWidget(FlowRow([self.profile_field, self.new_btn, self.save_btn, self.calib_btn,
-                                  self.wizard_btn, self.diag_btn]))
+        self.profile_row = FlowRow([self.profile_field, self.new_btn, self.save_btn, self.calib_btn,
+                                    self.wizard_btn, self.diag_btn])
+        s.body.addWidget(self.profile_row)
         st = QHBoxLayout(); st.setSpacing(T.SPACE_S)
         self.status_dot = Dot(); st.addWidget(self.status_dot)
         self.status = label("Stopped.", "muted", wrap=True); st.addWidget(self.status, 1)
@@ -105,7 +106,8 @@ class DashboardPage(q.ScrollArea):
         if on_change is not None:
             self.change_map_btn.show()
             self.change_map_btn.clicked.connect(on_change)
-            self.profile_field.hide(); self.new_btn.hide()      # the map IS the profile: only Change map switches
+            for x in (self.profile_field, self.new_btn):          # the map IS the profile: only Change map switches
+                self.profile_row.flow.removeWidget(x); x.hide()      # removed, not just hidden: no gap in the row
 
     # ---------------------------------------------------------------- refresh from the controller (UI thread)
     def refresh(self):
