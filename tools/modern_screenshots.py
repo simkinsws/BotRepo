@@ -65,7 +65,7 @@ for k in ("farming", "monsters", "alerts", "diagnostics", "logs"):
         continue
     w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_compact.png"))
 w.resize(1360, 860); run(0.6)
-for k in ("farming", "alerts", "logs"):
+for k in ("farming", "alerts", "logs", "diagnostics", "monsters"):
     if k in w.pages:
         w.show_page(k); run(0.4); w.grab().save(os.path.join(OUT, f"page_{k}_full.png"))
 w.close(); app.processEvents(); game.terminate()

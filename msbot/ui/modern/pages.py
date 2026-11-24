@@ -137,7 +137,8 @@ class MonstersPage(Page):
 
 class DiagnosticsPage(Page):
     def __init__(self, classic, open_classic, parent=None):
-        super().__init__("Diagnostics", "Game connection, checks and logs - for troubleshooting.", parent)
+        super().__init__("Diagnostics", "Game connection, what the bot recognises, checks and the log - for "
+                         "troubleshooting.", parent)
         c = classic
         conn = Card("Game connection", "monitor")
         self.source = q.ComboBox(); self.source.addItems(["Game window", "Screenshot file or folder"])
@@ -147,11 +148,31 @@ class DiagnosticsPage(Page):
         for lab, w in (("Source", self.source), ("Window title", self.title_edit)):
             conn.body.addWidget(FieldRow(lab, w))
         r = QHBoxLayout(); r.setSpacing(T.SPACE_S); r.addStretch(1)
+        self.file_row = QWidget(); fr = QHBoxLayout(self.file_row); fr.setContentsMargins(0, 0, 0, 0); fr.setSpacing(T.SPACE_S)
+        self.file_btn = button("Choose file...", "file-image", "Pick a screenshot or a folder of screenshots (testing)")
+        self.file_label = label("", "caption", wrap=True)
+        self.scale = q.SwitchButton(); self.scale.setOnText("Scale to 1366 x 768"); self.scale.setOffText("Scale to 1366 x 768")
+        self.scale.setToolTip("Resize screenshots of another size (e.g. Game Bar recordings) to the game size")
+        self.scale.indicator.setToolTip(self.scale.toolTip())
+        fr.addWidget(self.file_btn); fr.addWidget(self.file_label, 1); fr.addWidget(self.scale)
+        conn.body.addWidget(self.file_row)
         self.connect_btn = button("Connect", "plug", "Start watching the game (no keys are pressed)")
         self.disconnect_btn = button("Disconnect", "unplug", "Stop watching the game (also stops farming)")
         r.addWidget(self.connect_btn); r.addWidget(self.disconnect_btn)
         conn.body.addLayout(r)
         self.lay.addWidget(conn)
+        self.rec = Card("Recognition details", "scan-search")
+        self.rec.body.addWidget(label("What the bot recognises on the latest picture (updates while connected).",
+                                      "caption", wrap=True))
+        self.rec_rows = {}
+        from .components import Dot
+        for name in ("Capture", "Foreground", "Character", "Monsters", "Minimap", "Marker", "HP", "MP", "Performance"):
+            row = QWidget(); rl = QHBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(T.SPACE_M)
+            dot = Dot(); rl.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+            nm = label(name, "muted"); nm.setFixedWidth(96); rl.addWidget(nm, 0, Qt.AlignmentFlag.AlignTop)
+            val = label("-", wrap=True); rl.addWidget(val, 1)
+            self.rec.body.addWidget(row); self.rec_rows[name] = (dot, val)
+        self.lay.addWidget(self.rec)
         self.diag_btn = button("Run checks", "activity", "Check every recognition step once and save a snapshot")
         self.diag_btn.clicked.connect(c.diagnostics)
         self.action_card("activity", "Startup checks", "Checks capture, character, monsters, minimap and HP once and "
@@ -166,6 +187,9 @@ class DiagnosticsPage(Page):
         self.source.currentIndexChanged.connect(self._source)
         self.title_edit.textEdited.connect(c.title_edit.setText)
         self.connect_btn.clicked.connect(c.start); self.disconnect_btn.clicked.connect(c.stop)
+        self.file_btn.clicked.connect(c.choose_file)
+        self.scale.setChecked(c.scale_chk.isChecked()); self.scale.checkedChanged.connect(c.scale_chk.setChecked)
+        self.refresh()
 
     def _source(self, i):
         self.c.source_box.setCurrentIndex(i)
@@ -175,8 +199,25 @@ class DiagnosticsPage(Page):
                 self.source.setCurrentIndex(0)
 
     def refresh(self):
-        running = self.c.worker is not None and self.c.worker.running
+        c = self.c
+        running = c.worker is not None and c.worker.running
         self.connect_btn.setEnabled(not running); self.disconnect_btn.setEnabled(running)
+        files = c.source_box.currentIndex() == 1
+        self.file_row.setVisible(files)
+        if self.source.currentIndex() != c.source_box.currentIndex():
+            self.source.blockSignals(True); self.source.setCurrentIndex(c.source_box.currentIndex()); self.source.blockSignals(False)
+        self.file_label.setText(c.file_path or "No file chosen")
+        good, bad = (205, 240, 205), (250, 215, 205)          # classic status-table colours -> theme dots
+        t = c.table
+        for i in range(t.rowCount()):
+            name = t.verticalHeaderItem(i).text()
+            if name not in self.rec_rows:
+                continue
+            cells = [t.item(i, j).text() if t.item(i, j) else "" for j in range(3)]
+            bg = t.item(i, 1).background().color().getRgb()[:3] if t.item(i, 1) else None
+            dot, val = self.rec_rows[name]
+            val.setText(" - ".join(x for x in cells if x) or "-")
+            dot.set_color(T.SUCCESS if bg == good else T.DANGER if bg == bad else T.NEUTRAL)
 
 
 class PendingPage(Page):

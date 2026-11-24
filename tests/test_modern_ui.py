@@ -372,5 +372,32 @@ class TestLogsPage(unittest.TestCase):
         self.assertEqual(parse("Traceback (most recent call last):"), ("", "INFO", "", "Traceback (most recent call last):"))
 
 
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed (prototype test environment .venv-ui)")
+class TestDiagnosticsPage(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        self.store = ConfigStore(d); self.store.save_profile(S.profile())
+        self.store.save_app({"window_title": "MapleStory", "active_profile": "test", "overlay": False})
+        self.w = ModernWindow(self.store, source_factory=lambda: Loop(S.scene(char=(640, 400, "left"))))
+        self.c = self.w.classic; self.p = self.w.pages["diagnostics"]
+        self.w.resize(1300, 820); self.w.show(); self.w.show_page("diagnostics"); app.processEvents()
+        self.addCleanup(lambda: (self.w.close(), self.w.deleteLater(), app.processEvents()))
+
+    def test_screenshot_options_only_for_files(self):
+        self.p.refresh(); self.assertTrue(self.p.file_row.isHidden())
+        self.c.file_path = "shots"; self.p.source.setCurrentIndex(1); self.p.refresh()
+        self.assertFalse(self.p.file_row.isHidden()); self.assertEqual(self.p.file_label.text(), "shots")
+        click(self.p.scale); self.assertTrue(self.c.scale_chk.isChecked())
+        with mock.patch.object(self.c, "choose_file") as cf:
+            self.p.file_btn.clicked.disconnect(); self.p.file_btn.clicked.connect(self.c.choose_file)
+            click(self.p.file_btn); cf.assert_called_once()
+
+    def test_recognition_details_follow_the_capture(self):
+        click(self.p.connect_btn); pump(lambda: self.c.worker.latest() is not None, 10)
+        self.assertTrue(pump(lambda: (self.c.poll(), self.p.refresh(), "OK" in self.p.rec_rows["Character"][1].text())[2], 5))
+        self.assertEqual(self.p.rec_rows["Character"][0].color, theme.SUCCESS)
+
+
 if __name__ == "__main__":
     unittest.main()
