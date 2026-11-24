@@ -98,9 +98,9 @@ class MonsterTile(QFrame):
     def __init__(self, m, pic, size, parent=None):
         super().__init__(parent)
         from .components import Dot
-        self.setObjectName("tile"); self.setFixedWidth(230)
-        self.setToolTip(f"{m.name}: threshold {m.threshold}, feet {m.feet_offset} px"
-                        + (f", pose of {m.group}" if m.group and m.group != m.name else ""))
+        self.setObjectName("tile"); self.setMinimumWidth(180)
+        self.setToolTip(f"{m.name}\ntemplate {size}\nthreshold {m.threshold:.2f}\nfeet {m.feet_offset} px"
+                        + (f"\npose of {m.group}" if m.group and m.group != m.name else ""))
         v = QVBoxLayout(self); v.setContentsMargins(10, 10, 10, 10); v.setSpacing(4)
         img = QLabel(); img.setFixedHeight(96); img.setAlignment(Qt.AlignmentFlag.AlignCenter)
         img.setStyleSheet(f"background: {T.BG}; border-radius: 8px;")
@@ -120,8 +120,7 @@ class MonsterTile(QFrame):
         st.addWidget(label("Hunting" if m.enabled else "Off", "caption"))
         if m.group and m.group != m.name:
             st.addWidget(label(f"  ·  pose of {m.group.replace('_', ' ')}", "caption"))
-        st.addStretch(1); v.addLayout(st)
-        v.addWidget(label(f"{size}   ·   threshold {m.threshold:.2f}   ·   feet {m.feet_offset} px", "caption"))
+        st.addStretch(1); v.addLayout(st)                      # technical values: in the tooltip
 
 
 class MonstersPage(Page):
@@ -143,14 +142,19 @@ class MonstersPage(Page):
                                    ("scan-search", "Manual calibration", "Character, monsters, HP / MP and minimap",
                                     self.calib_btn),
                                    ("save", "Save setup", "Keep your changes for next time", self.save_btn)):
-            t = QFrame(); t.setObjectName("card"); t.setFixedWidth(300)
+            t = QFrame(); t.setObjectName("card")
             tv = QVBoxLayout(t); tv.setContentsMargins(T.SPACE_L, T.SPACE_M, T.SPACE_L, T.SPACE_M); tv.setSpacing(4)
             hr = QHBoxLayout(); hr.setSpacing(T.SPACE_S); hr.addWidget(icon_label(ic, T.ACCENT, T.ICON_L))
             hr.addWidget(label(title, "title"), 1); tv.addLayout(hr)
             tv.addWidget(label(text, "caption", wrap=True))
             br = QHBoxLayout(); br.addStretch(1); br.addWidget(b); tv.addLayout(br)
             tiles.append(t)
-        self.lay.addWidget(FlowButtons(tiles))
+        from PySide6.QtWidgets import QBoxLayout
+        self.actions = QWidget(); self.actions_box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.actions)
+        self.actions_box.setContentsMargins(0, 0, 0, 0); self.actions_box.setSpacing(T.SPACE_M)
+        for t in tiles:
+            self.actions_box.addWidget(t, 1)                     # cards share the width (stacked in compact)
+        self.lay.addWidget(self.actions)
         self.setup = Card("Setup", "settings")                   # classic profiles only (map mode: Change map)
         r = QHBoxLayout(); r.setSpacing(T.SPACE_S)
         self.profile = q.ComboBox(); self.profile.setMinimumHeight(T.CONTROL_H)
@@ -163,12 +167,23 @@ class MonstersPage(Page):
         self._ready, self._names, self.c = False, None, c
         self.gallery_card = Card("Configured monsters", "ghost")
         self.gallery_count = label("", "caption"); self.gallery_card.header.addWidget(self.gallery_count)
-        self.gallery = FlowButtons([]); self.gallery_card.body.addWidget(self.gallery)
+        from PySide6.QtWidgets import QGridLayout
+        self.gallery = QWidget(); self.gallery_grid = QGridLayout(self.gallery)
+        self.gallery_grid.setContentsMargins(0, 0, 0, 0); self.gallery_grid.setSpacing(T.SPACE_M)
+        self.gallery_cols = 4; self.gallery_card.body.addWidget(self.gallery)
         self.gallery_card.body.addWidget(label("To change or remove a monster, use Manual calibration. Which monsters "
                                                "are hunted is chosen when you pick the map.", "caption", wrap=True))
         self.lay.addWidget(self.gallery_card)
         self._sig = None
         self.finish(); self.refresh()
+
+    def set_compact(self, compact):
+        from PySide6.QtWidgets import QBoxLayout
+        super().set_compact(compact)
+        self.actions_box.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        cols = 2 if compact else 4                               # two gallery columns where space permits
+        if cols != self.gallery_cols:
+            self.gallery_cols = cols; self._sig = None; self.refresh()
 
     def _signature(self):
         p = self.c.profile
@@ -177,15 +192,21 @@ class MonstersPage(Page):
 
     def _rebuild_gallery(self):
         from ...config import monster_key
-        fl = self.gallery.flow
-        fl.takeAllWidgets()                                      # removes and deletes the old tiles
+        g = self.gallery_grid
+        while g.count():                                         # remove the old tiles
+            w = g.takeAt(0).widget()
+            if w:
+                w.setParent(None); w.deleteLater()
         p = self.c.profile
         pack = self.c.farm.expected_map()
         for m in p.monsters:
             t = p.template(monster_key(m.name, "left")) if p.template(monster_key(m.name, "left")) is not None                 else p.template(monster_key(m.name, "right"))
             pic = pack.photos.get(m.name) if pack is not None else None
             size = f"{t.shape[1]}x{t.shape[0]}" if t is not None else "no template"
-            fl.addWidget(MonsterTile(m, pic if pic is not None else t, size))
+            i = g.count(); g.addWidget(MonsterTile(m, pic if pic is not None else t, size), i // self.gallery_cols,
+                                       i % self.gallery_cols)
+        for c in range(4):
+            g.setColumnStretch(c, 1 if c < self.gallery_cols else 0)
         hunted = sum(m.enabled for m in p.monsters)
         self.gallery_count.setText(f"{len(p.monsters)} configured  ·  {hunted} hunted")
 

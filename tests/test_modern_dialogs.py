@@ -99,6 +99,26 @@ class TestModernPresentation(unittest.TestCase):
         self.assertTrue(dlg.apply_btn.property("primary"))
         self.assertIn("templates", dlg.status.text())
 
+    def test_calibration_short_options_keep_the_keys(self):
+        from msbot.ui.calibration import TARGETS
+        from tests import synthetic as S
+        dlg = ModernCalibrationDialog(S.profile(), S.scene()); self.addCleanup(dlg.deleteLater)
+        self.assertEqual([dlg.target.itemData(i) for i in range(dlg.target.count())], [k for k, _ in TARGETS])
+        self.assertTrue(all(len(dlg.target.itemText(i)) <= 40 for i in range(dlg.target.count())))
+        dlg.target.setCurrentIndex(dlg.target.findData("hp"))
+        self.assertIn("HP bar", dlg.how.text())                              # the instructions sit underneath
+
+    def test_map_descriptions_are_user_facing(self):
+        from msbot import maplib
+        for p in maplib.load_packs():
+            for word in ("v2", "Gates", "corrected", "Tested live"):
+                self.assertNotIn(word, p.notes, p.id)
+
+    def test_checked_boxes_have_a_checkmark_image(self):
+        self.assertIn("QCheckBox::indicator:checked { image: url(", app.styleSheet())
+        path = app.styleSheet().split("QCheckBox::indicator:checked { image: url(")[1].split(")")[0]
+        self.assertTrue(Path(path).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

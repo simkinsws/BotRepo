@@ -401,6 +401,24 @@ selection logic, callbacks and saving as the classic ones (the classic dialog te
 Known library issue: QFluentWidgets' SpinBox shows no value on PySide6 6.12 (text field laid out 1 px wide) - a
 themed Qt spin box is used instead.
 
+**UI redesign FROZEN (24 Nov 2026, tag `ui-modern-stable-3`).** No further redesign or new features; next priority
+is manual validation and stability. Earlier stable points: `ui-modern-stable-1`, `ui-modern-stable-2`.
+
+Remaining limitations (known, accepted for now):
+- Not validated in the real game yet - every check so far used recordings and a stand-in window. Keep `run.cmd` /
+  `run_maps.cmd` and the "Classic window" button as the fallback until the real-game check passes.
+- Live input is never switched on automatically: the default mode is Practice; Walk / attack need your choice.
+- QFluentWidgets is GPLv3 (fine for personal use; matters only if the bot is ever distributed).
+- Cost vs the classic window: same CPU, about +45 MB memory, about +0.5 s start-up.
+- The classic window still runs hidden as the controller; the modern window drives it.
+- Lie Detector detection uses a template from one recording (13/13 frames found, 0 of 2,510 false alarms) - a
+  different-looking challenge window may be missed. The bot only stops and alerts; it never touches the challenge.
+- Map guard needs the minimap open with its title visible, otherwise farming stops after 6 s.
+- The detection overlay is hidden from the bot's capture only on Windows 10 2004 or newer.
+- A hurt (knocked-back) slime is followed by its HP bar, not by a template of that pose.
+- The pause after a real kill is unchanged (only the wait for vanished monsters was shortened).
+- Screenshots in `live_runs/` show in-game character names - check before sharing.
+
 ### Map guard (24 Nov 2026)
 A map-library profile belongs to ONE map. While farming, the bot reads the minimap title every 2 s: if the game
 shows another map (wrong choice, a portal, sent to town) it STOPS, beeps and sends the phone alert; if the chosen

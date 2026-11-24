@@ -52,7 +52,20 @@ PLAIN_SCOPES = ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox
                 "ModernMapChooser", "ModernCalibrationDialog", "ModernMonsterWizard")
 
 
-def plain_qss(primary=ACCENT, primary_hover=ACCENT):
+CHECK_PNG = None                 # rendered at start-up from the Lucide 'check' icon (QSS needs an image file)
+
+
+def _check_image():
+    import tempfile
+    from pathlib import Path
+    from .icons import pixmap
+    d = Path(tempfile.gettempdir()) / "msbot_ui"; d.mkdir(exist_ok=True)
+    f = d / "check.png"
+    pm = pixmap("check", "#0E1013", 14, dpr=2.0, stroke=3.0); pm.setDevicePixelRatio(1.0); pm.save(str(f), "PNG")
+    return f.as_posix()
+
+
+def plain_qss(primary=ACCENT, primary_hover=ACCENT, check=None):
     rules = []
     for S in PLAIN_SCOPES:
         rules.append(f"""
@@ -98,6 +111,7 @@ def plain_qss(primary=ACCENT, primary_hover=ACCENT):
             background: {FIELD}; border-radius: 4px; }}
         {S} QRadioButton::indicator {{ border-radius: 8px; }}
         {S} QCheckBox::indicator:checked, {S} QRadioButton::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+        {S} QCheckBox::indicator:checked {{ image: url({check or ''}); }}
         {S} QTabWidget::pane {{ border: 1px solid {CARD_BORDER}; border-radius: {RADIUS_CONTROL}px; top: -1px; }}
         {S} QTabBar::tab {{ background: {FIELD}; color: {TEXT_MUTED}; padding: 6px 14px; border: none;
             border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }}
@@ -151,5 +165,5 @@ def apply(app):
         QLabel[role="brand"] {{ font-size: {SIZE_TITLE}pt; font-weight: 700; }}
         QFrame#divider {{ background: {DIVIDER}; border: none; max-height: 1px; min-height: 1px; }}
         QToolTip {{ background: {FIELD}; color: {TEXT}; border: 1px solid {CARD_BORDER}; padding: 6px; }}
-    """ + plain_qss(q.ThemeColor.PRIMARY.color().name(), q.ThemeColor.LIGHT_1.color().name()))   # = QFluent primary
+    """ + plain_qss(q.ThemeColor.PRIMARY.color().name(), q.ThemeColor.LIGHT_1.color().name(), _check_image()))
     return q

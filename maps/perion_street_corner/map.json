@@ -2,7 +2,7 @@
   "name": "Perion Street Corner",
   "region": "Victoria Road",
   "version": 2,
-  "notes": "Snails (blue and red - same face), stumps and dark stumps (dark stumps hit harder). Tested live in Gates B and C. v2: positions corrected.",
+  "notes": "Snails (blue and red), stumps and dark stumps. Dark stumps hit harder.",
   "monsters": [
     {
       "name": "snail",

@@ -300,6 +300,21 @@ class ModernMapChooser(MapChooser):
 
 
 # ====================================================================== Calibration
+SHORT = {"mon_quick": "Monster - quick setup (recommended)", "char_left": "Character - facing left",
+         "char_right": "Character - facing right", "char_feet": "Character feet", "mon_left": "Monster - facing left",
+         "mon_right": "Monster - facing right", "mon_feet": "Monster feet", "hp": "HP bar", "mp": "MP bar",
+         "minimap": "Minimap area (manual)", "marker": "Minimap marker colour"}
+HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most distinctive part, e.g. its eye, close to "
+                    "your character. Facing, feet and checks are automatic.",
+       "char_left": "Turn your character LEFT, then drag about 15x15 on the hair, above the eyes (the eyes blink).",
+       "char_right": "Turn your character RIGHT, then drag the same part of the head.",
+       "char_feet": "Click the point where your character's feet touch the ground.",
+       "mon_left": "Drag about 10x10 on a stable part of a monster facing LEFT.",
+       "mon_right": "Drag the same part of a monster facing RIGHT.",
+       "mon_feet": "Click under the monster whose template you just took.",
+       "hp": "Drag exactly over the coloured HP bar.", "mp": "Drag exactly over the coloured MP bar.",
+       "minimap": "Drag over the minimap picture (switches the minimap to manual mode).",
+       "marker": "Click the yellow dot (you) on the minimap."}
 class ModernCalibrationDialog(CalibrationDialog):
     """Big screenshot canvas with a toolbar; Essential calibration (what to set, monster, selection, Apply);
     a template gallery; Advanced recognition folded away; Cancel / Save calibration footer."""
@@ -347,11 +362,16 @@ class ModernCalibrationDialog(CalibrationDialog):
         rp = QWidget(); rv = QVBoxLayout(rp); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(T.SPACE_M)
         ess, ev = _card("Essential calibration", "crosshair")
         from PySide6.QtWidgets import QComboBox
+        for i in range(self.target.count()):                     # display text only - the item keys stay the same
+            k = self.target.itemData(i); full = self.target.itemText(i)
+            self.target.setItemText(i, SHORT.get(k, full)); self.target.setItemData(i, full, Qt.ItemDataRole.ToolTipRole)
         ev.addWidget(label("What to set", "caption")); self.target.setMinimumHeight(T.CONTROL_H)
         for cb in (self.target, self.monster_box):                # long item texts must not widen the panel
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(12)
         self.target.setToolTip("Pick what you are setting, then drag or click on the picture"); ev.addWidget(self.target)
+        self.how = label("", "caption", wrap=True); ev.addWidget(self.how)
+        self.target.currentIndexChanged.connect(self._show_how); self._show_how()
         mr = QHBoxLayout(); mr.setSpacing(T.SPACE_S)
         self.monster_box.setMinimumHeight(T.CONTROL_H); self.monster_box.setToolTip("The monster the selection is for")
         add_b.setToolTip("Add a new monster to this setup"); rem_b.setToolTip("Remove the selected monster from this setup")
@@ -393,6 +413,10 @@ class ModernCalibrationDialog(CalibrationDialog):
         fr.addWidget(bb); root.addWidget(foot)
         side.setParent(None); side.deleteLater()
         self._refresh_previews(); _calm_defaults(self); save.setDefault(True)
+
+    def _show_how(self, *_):
+        k = self.target.currentData()
+        self.how.setText(HOW.get(k, self.target.itemData(self.target.currentIndex(), Qt.ItemDataRole.ToolTipRole) or ""))
 
     def _refresh_previews(self):
         """Templates as a gallery (same data as the classic grid)."""
