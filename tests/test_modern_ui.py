@@ -307,11 +307,23 @@ class TestAlertsPage(unittest.TestCase):
         self.type_channel("bad name!")
         self.f.warn.assert_called_once(); self.assertNotIn("ntfy_topic", self.store.load_app())
 
-    def test_send_test_uses_the_classic_push(self):
+    def test_send_test_uses_the_classic_push_and_shows_the_result_inline(self):
         self.type_channel("msbot-abcdef123456"); self.p.refresh()
-        with mock.patch("msbot.ui.farm_panel.QMessageBox"):
-            click(self.p.test_btn)
-        self.assertEqual(self.f.push.call_args[0][0], "msbot-abcdef123456")
+        click(self.p.test_btn)
+        self.assertTrue(pump(lambda: "Test sent" in self.p.feedback.text.text(), 5))
+        self.assertEqual(self.f.push.call_args[0][:3], ("msbot-abcdef123456", "MS Farm Bot test", "Test alert - phone alerts work."))
+        self.f.push.return_value = (False, "URLError: offline")
+        click(self.p.test_btn)
+        self.assertTrue(pump(lambda: "Sending failed" in self.p.feedback.text.text(), 5))
+
+    def test_masked_and_copy(self):
+        self.type_channel("msbot-abcdef123456")
+        self.assertFalse(self.p.channel.isPasswordVisible())                    # hidden by default
+        with mock.patch("msbot.ui.modern.alerts_page.QGuiApplication") as g:   # offscreen tests: no real clipboard
+            click(self.p.copy_btn)
+        g.clipboard.return_value.setText.assert_called_once_with("msbot-abcdef123456")
+        self.assertIn("copied", self.p.feedback.text.text())
+        self.assertFalse(self.p.steps.content.isVisible())                       # setup steps collapsed
 
     def test_generate_private_channel(self):
         with mock.patch("msbot.ui.farm_panel.QMessageBox"):
