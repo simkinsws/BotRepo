@@ -1,0 +1,16 @@
+# Exact versions of the modern UI environment (.venv-ui, run_modern.cmd) as tested at ui-modern-stable-3. Python 3.14.4.
+# Install: py -3.14 -m venv .venv-ui  then  .venv-ui\Scripts\python.exe -m pip install -r requirements-ui-lock.txt
+# PySide6-Fluent-Widgets is GPLv3.
+darkdetect==0.8.0
+numpy==2.5.5
+opencv-python==5.1.0.95
+pillow==13.0.0
+PySide6==6.12.0
+PySide6-Fluent-Widgets==1.11.3
+PySide6_Addons==6.12.0
+PySide6_Essentials==6.12.0
+PySide6_Pdf==6.12.0.140
+PySide6_WebEngine==6.12.0.140
+PySideSix-Frameless-Window==0.8.2
+pywin32==312
+shiboken6==6.12.0
