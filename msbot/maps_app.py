@@ -23,6 +23,19 @@ def unsaved_changes(store, p):
                for k, v in p.templates.items())
 
 
+def hide_profile_switch(w):
+    """Map-library windows: the map IS the profile. Switching profiles by hand (no map check) is hidden; only
+    'Change map...' (which checks the minimap title) changes it. The classic run.cmd window keeps its dropdown."""
+    from PySide6.QtWidgets import QLabel, QPushButton
+    w.profile_box.hide()
+    for x in w.centralWidget().findChildren(QLabel):
+        if x.text() == "Profile:":
+            x.hide()
+    for x in w.centralWidget().findChildren(QPushButton):
+        if x.text() == "New...":
+            x.hide()
+
+
 class MapSession:
     """Chooser -> bot window -> 'Change map...' (stop everything, back to the chooser) -> bot window ..."""
 
@@ -60,6 +73,7 @@ class MapSession:
         row.addWidget(lbl); row.addStretch(1); row.addWidget(btn)
         w.centralWidget().layout().insertLayout(0, row)                     # new top row; the rest is unchanged
         w.change_map_btn, w.map_label = btn, lbl
+        hide_profile_switch(w)
         self.window = w
         w.show()
         log.info("bot window opened for map %r", pack.name)

@@ -166,6 +166,102 @@ class FarmPanel(QGroupBox):
             log.warning("screenshot not saved: %s", e)
         self._ld_alerted = self.clock()
 
+    # ---- map guard: the profile must belong to the map the game shows (map-library profiles only)
+    MAP_CHECK_S = 2.0           # how often the minimap title is read while farming
+    MAP_UNSEEN_STOP_S = 6.0     # title of the chosen map not visible this long -> stop (minimap closed / other map)
+
+    def expected_map(self):
+        """The map pack this profile was made from (data_maps/profiles/<id>/map_pack.json), or None (classic
+        profiles: no guard, behaviour unchanged)."""
+        name = self.main.profile.name
+        cached = getattr(self, "_map_cache", None)
+        if cached is not None and cached[0] == name:
+            return cached[1]
+        pack = None
+        f = self._profile_dir() / "map_pack.json"
+        if f.exists():
+            try:
+                import json
+                from .. import maplib
+                pid = json.loads(f.read_text(encoding="utf-8"))["pack"]
+                packs = maplib.load_packs()
+                pack = next((p for p in packs if p.id == pid), None)
+                self._all_packs = packs
+            except (OSError, ValueError, KeyError) as e:
+                log.warning("map guard: %s unreadable (%s) - not checked", f, e)
+        self._map_cache = (name, pack)
+        return pack
+
+    def map_status(self, image):
+        """('ok' | 'wrong' | 'unseen' | 'off', shown pack or None)."""
+        pack = self.expected_map()
+        if pack is None or pack.title is None:
+            return "off", None
+        from .. import maplib
+        best = maplib.identify(image, getattr(self, "_all_packs", [pack]))
+        shown = best[0][1] if best and best[0][0] >= maplib.TITLE_MIN else None
+        if shown is None:
+            return "unseen", None
+        return ("ok" if shown.id == pack.id else "wrong"), shown
+
+    def check_map(self):
+        """Every MAP_CHECK_S while the farm loop runs: is the game still on the chosen map?"""
+        if self.loop is None or not self.loop.snapshot().running:
+            self._map_unseen_since = None
+            return None
+        now = self.clock()
+        if now - getattr(self, "_map_checked", -1e9) < self.MAP_CHECK_S:
+            return None
+        self._map_checked = now
+        w = self.main.worker; r = w.latest() if w is not None else None
+        if r is None or r.image is None:
+            return None
+        st, shown = self.map_status(r.image)
+        if st == "wrong":
+            self.on_wrong_map(r.image, shown)
+        elif st == "unseen":
+            since = getattr(self, "_map_unseen_since", None)
+            if since is None:
+                self._map_unseen_since = now
+            elif now - since >= self.MAP_UNSEEN_STOP_S:
+                self.on_wrong_map(r.image, None)
+        else:
+            self._map_unseen_since = None
+        return st
+
+    def on_wrong_map(self, image, shown):
+        exp = self.expected_map()
+        if shown is not None:
+            msg = (f"WRONG MAP - the game shows {shown.name}, but the bot is set up for {exp.name}. Bot STOPPED. "
+                   f"Use Change map (or go back to {exp.name}).")
+            push = f"Wrong map: game shows {shown.name}, bot is set for {exp.name} - stopped."
+        else:
+            msg = (f"MAP NOT CONFIRMED - the minimap title of {exp.name} is not visible (minimap closed or covered, "
+                   f"or another map). Bot STOPPED. Open the minimap (M) / check the map, then start again.")
+            push = f"Map not confirmed ({exp.name}) - bot stopped."
+        self.stop_farm(msg)
+        self._note = msg; self._map_unseen_since = None
+        log.warning("map guard: %s", msg)
+        self.alarm()
+        t = self.alert_topic.text().strip()
+        if t:
+            self.push(t, "MapleStory: wrong map", push)
+
+    def start_check_map(self):
+        """Before START FARM: None = OK (or no guard), else the reason to refuse."""
+        w = self.main.worker; r = w.latest() if w is not None else None
+        if r is None or r.image is None:
+            return None
+        st, shown = self.map_status(r.image)
+        exp = self.expected_map()
+        if st == "wrong":
+            return (f"The game shows {shown.name}, but this bot is set up for {exp.name}.\n\nUse Change map, or go to "
+                    f"{exp.name} first.")
+        if st == "unseen":
+            return (f"The bot cannot confirm the map: the minimap title of {exp.name} is not visible.\n\nOpen the "
+                    f"minimap in the game (M) so its title shows, then start again.")
+        return None
+
     # ---- helpers
     def _profile_dir(self):
         return self.main.store.profiles_dir / self.main.profile.name
@@ -248,6 +344,10 @@ class FarmPanel(QGroupBox):
             self.cfg = self._current_cfg()
         except ValueError as e:
             self.warn(str(e)); return
+        wrong = self.start_check_map()                 # map-library profiles: the game must show this map
+        if wrong:
+            self.warn(wrong); return
+        self._map_unseen_since = None; self._map_checked = self.clock()
         engine = None
         if mode in ("movement_only", "attack"):
             if not isinstance(w.source, WindowSource):
@@ -374,6 +474,7 @@ class FarmPanel(QGroupBox):
 
     def refresh(self):
         self.check_lie_detector()              # first: a Lie Detector stops everything else
+        self.check_map()                       # then: still on the map this profile belongs to?
         self.learn_map_values()
         self.labels["Map setup"].setText(self.setup_text())
         self._show_bounds()                    # live: where you are relative to the edges
