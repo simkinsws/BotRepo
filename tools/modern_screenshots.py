@@ -34,7 +34,7 @@ setup_logging(os.path.join(tmp, "logs"))                                 # as th
 pack = [k for k in maplib.load_packs() if k.id == "forest_of_wisdom"][0]
 maplib.build_profile(store, pack, old_store=ConfigStore(os.path.join(ROOT, "data")))
 store.save_app({"window_title": "MSBotStandinGame", "active_profile": "forest_of_wisdom", "overlay": True,
-                "ntfy_topic": "lie-detector"})
+                "ntfy_topic": "msbot-example-channel"})
 
 
 def run(s):

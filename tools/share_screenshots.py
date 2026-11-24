@@ -34,7 +34,7 @@ tmp = tempfile.mkdtemp(); store = ConfigStore(tmp); setup_logging(os.path.join(t
 pack = [k for k in maplib.load_packs() if k.id == "forest_of_wisdom"][0]
 old = ConfigStore(os.path.join(ROOT, "data"))
 maplib.build_profile(store, pack, old_store=old)
-store.save_app({"window_title": TITLE, "active_profile": "forest_of_wisdom", "overlay": True, "ntfy_topic": "lie-detector"})
+store.save_app({"window_title": TITLE, "active_profile": "forest_of_wisdom", "overlay": True, "ntfy_topic": "msbot-example-channel"})
 
 
 def run(s):
