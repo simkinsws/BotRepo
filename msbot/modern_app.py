@@ -44,8 +44,8 @@ def main(argv=None):
         def open_window(self, pack):
             self.pack = pack
             w = ModernWindow(self.store)
-            w.setWindowTitle(f"MS Farm Bot - {pack.name}")
-            w.set_map(f"Map: {pack.name} ({pack.region})", self.change_map)
+            w.setWindowTitle(f"MS Farm Bot - {pack.shown_name}")
+            w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
             self.window = w
             w.show()
 

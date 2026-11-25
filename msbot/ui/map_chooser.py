@@ -46,7 +46,7 @@ class MapChooser(QDialog):
 
         self.maps = QListWidget(); self.maps.setIconSize(QSize(120, 80)); self.maps.setMinimumWidth(300)
         for p in packs:
-            it = QListWidgetItem(QIcon(_pix(p.preview, 120, 80)), f"{p.name}\n{p.region}")
+            it = QListWidgetItem(QIcon(_pix(p.preview, 120, 80)), f"{p.shown_name}\n{p.region}")
             it.setData(Qt.UserRole, p.id); self.maps.addItem(it)
         self.maps.currentRowChanged.connect(self._show)
         self.find_btn = QPushButton("Find my map in the game"); self.find_btn.clicked.connect(self.find_map)
@@ -96,7 +96,9 @@ class MapChooser(QDialog):
         p = self.pack
         if p is None:
             return
-        self.title.setText(p.label); self.preview.setPixmap(_pix(p.preview, 360, 200)); self.notes.setText(p.notes)
+        self.title.setText(p.label + (" (Draft)" if p.draft else "")); self.preview.setPixmap(_pix(p.preview, 360, 200))
+        self.notes.setText(("DRAFT - built from recordings, not tested in the game yet. Start in Practice mode.\n\n"
+                            if p.draft else "") + p.notes)
         self.mons.clear()
         mine = self._user_profile(p)
         prev = {m.name: m for m in (mine.monsters if mine else ())}

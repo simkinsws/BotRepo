@@ -2,6 +2,7 @@
   "name": "The Forest of Wisdom",
   "region": "Victoria Road",
   "version": 2,
+  "status": "tested",
   "notes": "Slimes and green mushrooms. Slimes have two poses that count as one monster.",
   "monsters": [
     {

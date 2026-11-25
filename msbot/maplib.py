@@ -34,6 +34,9 @@ USER_FARM_KEYS = ("attack_range_px", "platform_tol_px", "attack_dy_px", "min_hp_
                   "key_attack", "attack_burst_s", "attack_interval_s", "turn_tap_s", "estop_vk")
 
 
+DRAFT_SUFFIX = "  ·  Draft - not tested in the game yet"
+
+
 @dataclass(frozen=True)
 class MapPack:
     id: str
@@ -47,10 +50,20 @@ class MapPack:
     title: object = field(default=None, compare=False, hash=False)
     preview: object = field(default=None, compare=False, hash=False)
     photos: dict = field(default_factory=dict, compare=False, hash=False)     # monster name -> photo for the list
+    status: str = "tested"                                 # "draft" = built from recordings, not tested in the game
 
     @property
     def label(self):
         return f"{self.region} - {self.name}" if self.region else self.name
+
+    @property
+    def draft(self):
+        return self.status == "draft"
+
+    @property
+    def shown_name(self):
+        """The name as shown to the user: drafts are always marked."""
+        return f"{self.name} (Draft)" if self.draft else self.name
 
 
 def _img(path, keep_alpha=False):
@@ -72,10 +85,14 @@ def load_pack(d):
                 raise ValueError(f"map {d.name}: template {monster_key(m.name, facing)}.png missing")
             tpl[monster_key(m.name, facing)] = im
     farm = {k: v for k, v in j.get("farm", {}).items() if k in MAP_FARM_KEYS}
+    status = j.get("status", "tested")
+    if status not in ("draft", "tested"):
+        raise ValueError(f"map {d.name}: status must be 'draft' or 'tested', not {status!r}")
     return MapPack(id=d.name, name=j["name"], region=j.get("region", ""), version=int(j.get("version", 1)),
                    notes=j.get("notes", ""), monsters=mons, farm=farm, templates=tpl,
                    title=_img(d / "title.png"), preview=_img(d / "preview.png"),
-                   photos={m.name: im for m in mons if (im := _img(d / "photos" / f"{m.name}.png")) is not None})
+                   photos={m.name: im for m in mons if (im := _img(d / "photos" / f"{m.name}.png")) is not None},
+                   status=status)
 
 
 def load_packs(root=None):

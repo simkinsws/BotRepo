@@ -65,11 +65,13 @@ class MapSession:
         from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton
         self.pack = pack
         w = self.window_factory(self.store)
-        w.setWindowTitle(f"MS Farm Bot - {pack.name} (F12 = stop)")
+        w.setWindowTitle(f"MS Farm Bot - {pack.shown_name} (F12 = stop)")
         btn = QPushButton("Change map..."); btn.setToolTip("Stop the bot and choose another map")
         btn.clicked.connect(self.change_map)
         row = QHBoxLayout()
-        lbl = QLabel(f"Map: <b>{pack.name}</b> ({pack.region})"); lbl.setStyleSheet("font-size: 13px")
+        from .maplib import DRAFT_SUFFIX
+        lbl = QLabel(f"Map: <b>{pack.name}</b> ({pack.region})" + (DRAFT_SUFFIX if pack.draft else ""))
+        lbl.setStyleSheet("font-size: 13px")
         row.addWidget(lbl); row.addStretch(1); row.addWidget(btn)
         w.centralWidget().layout().insertLayout(0, row)                     # new top row; the rest is unchanged
         w.change_map_btn, w.map_label = btn, lbl

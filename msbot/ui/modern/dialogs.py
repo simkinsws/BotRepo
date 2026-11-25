@@ -16,7 +16,7 @@ from ..map_chooser import MapChooser, pretty
 from ..monster_wizard import MonsterWizard
 from ..widgets import to_qimage
 from . import theme as T
-from .components import Collapsible, StepIndicator, icon_label, label
+from .components import Collapsible, Notice, StepIndicator, icon_label, label, tint
 from .icons import icon, pixmap
 
 
@@ -169,6 +169,16 @@ class ModernMonsterWizard(MonsterWizard):
 
 
 # ====================================================================== Map chooser
+DRAFT_NOTE = "Draft - built from recordings, not tested in the game yet. Start in Practice mode."
+
+
+def _draft_pill():
+    p = QLabel("Draft")
+    p.setStyleSheet(f"background: {tint(T.WARNING, 0.18)}; color: {T.WARNING}; border-radius: 9px; padding: 2px 8px;"
+                    f" font-weight: 600;")
+    return p
+
+
 class MapCard(QFrame):
     def __init__(self, pack, on_click, parent=None):
         super().__init__(parent)
@@ -178,6 +188,9 @@ class MapCard(QFrame):
         img = QLabel(); img.setPixmap(_pix(pack.preview, 240, 120)); img.setAlignment(Qt.AlignmentFlag.AlignCenter)
         img.setMinimumHeight(110); v.addWidget(img)
         top = QHBoxLayout(); top.addWidget(label(pack.name, "title"), 1)
+        self.draft = None
+        if getattr(pack, "draft", False):                          # not tested in the game yet
+            self.draft = _draft_pill(); self.draft.setToolTip(DRAFT_NOTE); top.addWidget(self.draft)
         self.check = icon_label("circle-check", T.ACCENT, T.ICON_M); self.check.hide(); top.addWidget(self.check)
         v.addLayout(top)
         v.addWidget(label(pack.region, "caption"))
@@ -251,6 +264,7 @@ class ModernMapChooser(MapChooser):
         self.sel_pill = QLabel("  Selected  "); self.sel_pill.setStyleSheet(
             f"background: rgba(63,178,127,0.18); color: {T.SUCCESS}; border-radius: 10px; padding: 3px 8px; font-weight: 600;")
         tr.addWidget(self.sel_pill, 0, Qt.AlignmentFlag.AlignTop); dv.addLayout(tr)
+        self.draft_note = Notice("triangle-alert", DRAFT_NOTE, "warn"); self.draft_note.hide(); dv.addWidget(self.draft_note)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter); self.preview.setMinimumHeight(210)
         self.preview.setStyleSheet(f"background: {T.BG}; border: 1px solid {T.CARD_BORDER}; border-radius: 8px;")
         dv.addWidget(self.preview)
@@ -259,7 +273,9 @@ class ModernMapChooser(MapChooser):
         self.mon_box = QVBoxLayout(); self.mon_box.setSpacing(T.SPACE_S); dv.addLayout(self.mon_box)
         self.hint.setProperty("role", "caption"); self.hint.setStyleSheet(""); dv.addWidget(self.hint)
         dv.addStretch(1)
-        det.setMinimumWidth(380); body.addWidget(det, 2)
+        det.setMinimumWidth(380)
+        self.details = dsc = QScrollArea(); dsc.setWidget(det); dsc.setWidgetResizable(True)   # many monsters: scroll,
+        dsc.setFrameShape(QFrame.Shape.NoFrame); dsc.setMinimumWidth(400); body.addWidget(dsc, 2)  # never squeeze
         root.addLayout(body, 1)
         # ---- footer
         foot = QHBoxLayout()
@@ -281,11 +297,13 @@ class ModernMapChooser(MapChooser):
         if p is None:
             return
         self.title.setText(p.name); self.region.setText(p.region)
+        self.draft_note.setVisible(bool(getattr(p, "draft", False)))
+        self.notes.setText(p.notes)                                  # the notice above says "draft" (not twice)
         self.preview.setPixmap(_pix(p.preview, 460, 260))
         while self.mon_box.count():
             w = self.mon_box.takeAt(0).widget()
             if w:
-                w.deleteLater()
+                w.setParent(None); w.deleteLater()        # detach now: old cards must not stay on screen until deleted
         for i in range(self.mons.count()):                          # one card per classic list item (same order)
             it = self.mons.item(i); name = it.data(Qt.ItemDataRole.UserRole)
             m = next((x for x in p.monsters if x.name == name), None)
