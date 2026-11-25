@@ -137,14 +137,21 @@ def _has_character(p):
     return p is not None and "character_left" in p.templates and "character_right" in p.templates
 
 
+def character_time(store, name):
+    """When the character in this profile was calibrated (older set-ups without a record: the file time)."""
+    t = store.character_time(name)
+    return t if t is not None else (store.profiles_dir / name / "profile.json").stat().st_mtime
+
+
 def find_character_source(store, old_store=None, exclude=None):
-    """The profile to take the user's character from: the newest profile in the user's folder that has character
-    templates; otherwise the active profile of the old (pre-library) data folder; otherwise None."""
+    """The profile to take the user's character from: the one in the user's folder with the most RECENTLY
+    CALIBRATED character (not the most recently saved file - opening a map saves it); otherwise the active profile
+    of the old (pre-library) data folder; otherwise None."""
     best, best_t = None, -1.0
     for name in store.list_profiles():
         if name == exclude:
             continue
-        t = (store.profiles_dir / name / "profile.json").stat().st_mtime
+        t = character_time(store, name)
         if t > best_t:
             p, _ = store.load_profile(name)
             if _has_character(p):
@@ -177,8 +184,15 @@ def build_profile(store, pack, enabled=None, old_store=None):
     existing = None
     if pack.id in store.list_profiles():
         existing, _ = store.load_profile(pack.id)
-    src_store, src = (store, existing) if _has_character(existing) else \
-        (find_character_source(store, old_store, exclude=pack.id) or (None, None))
+    # the character (+ HP/MP bars) is the user's, not the map's: ONE set-up for every map - the most recently
+    # calibrated one wins, so a re-calibration (new hair) reaches every map the next time it is opened
+    newest = find_character_source(store, old_store, exclude=pack.id)
+    if _has_character(existing) and (newest is None or newest[0] is not store
+                                     or character_time(store, pack.id) >= character_time(store, newest[1].name)):
+        src_store, src = store, existing
+    else:
+        src_store, src = newest or (None, None)
+    src_time = character_time(src_store, src.name) if src is not None and src_store is store else None
 
     old = {m.name: m for m in (existing.monsters if existing else ())}
     mons, tpl = [], {}
@@ -209,7 +223,7 @@ def build_profile(store, pack, enabled=None, old_store=None):
     if pack.minimap_roi is not None and base["minimap"].mode == "auto":     # this map's own minimap window only
         base["minimap"] = replace(base["minimap"], search_roi=pack.minimap_roi)
     p = Profile(name=pack.id, monsters=tuple(mons), templates=tpl, **base)
-    store.save_profile(p)
+    store.save_profile(p, character_time=src_time)
 
     d = store.profiles_dir / pack.id
     if (d / "farm.json").exists():

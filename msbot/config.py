@@ -6,6 +6,7 @@ data/profiles/<name>/templates/     character_left.png, character_right.png, mon
 
 Profiles are immutable snapshots for the vision thread: edit a copy (dataclasses.replace) and hand the new one over.
 Saving is atomic (write temp file, then replace). A corrupt profile is backed up and reported, never silently lost."""
+import hashlib
 import json
 import logging
 import os
@@ -241,9 +242,30 @@ class ConfigStore:
             tpl[png.stem] = img
         return replace(p, templates=tpl), None
 
-    def save_profile(self, p):
+    def character_time(self, name):
+        """When this profile's character (+ HP/MP bars) was last really calibrated (seconds), or None if unknown."""
+        f = self.profiles_dir / name / "character.json"
+        try:
+            return float(json.loads(f.read_text(encoding="utf-8"))["calibrated"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def save_profile(self, p, character_time=None):
+        """character_time: when the character in `p` was calibrated - given when it is COPIED from another profile
+        (a copy is not a new calibration). Otherwise: a changed character counts as calibrated now."""
         validate(p)
         d = self.profiles_dir / p.name
+        new_fp = character_fingerprint(p)
+        old_fp, old_time = None, None
+        meta = d / "character.json"
+        if meta.exists():
+            try:
+                j = json.loads(meta.read_text(encoding="utf-8")); old_fp, old_time = j.get("fingerprint"), j.get("calibrated")
+            except (OSError, ValueError):
+                pass
+        elif (d / "profile.json").exists():                       # saved before calibration times existed
+            prev, _ = self.load_profile(p.name)
+            old_fp, old_time = character_fingerprint(prev), (d / "profile.json").stat().st_mtime
         tdir = d / "templates"; tdir.mkdir(parents=True, exist_ok=True)
         keep = set()
         for key, img in p.templates.items():
@@ -256,6 +278,14 @@ class ConfigStore:
             if old.name not in keep:
                 old.unlink()
         _atomic_write(d / "profile.json", json.dumps(profile_to_dict(p), indent=2))
+        if new_fp is not None:
+            if character_time is not None:
+                t = float(character_time)
+            elif new_fp == old_fp and old_time is not None:
+                t = float(old_time)                                # unchanged character: keep its time
+            else:
+                t = time.time()                                    # a (re)calibration
+            _atomic_write(meta, json.dumps({"fingerprint": new_fp, "calibrated": t}))
         log.info("profile %r saved (%d templates)", p.name, len(p.templates))
 
     def delete_profile(self, name):
@@ -268,6 +298,20 @@ class ConfigStore:
         except OSError:
             pass
         log.error("could not read %s (%s); kept a copy as %s and used defaults", f, err, bak.name)
+
+
+def character_fingerprint(p):
+    """Hash of the user's character set-up (character templates + character and HP/MP settings), or None if the
+    profile has no character."""
+    keys = sorted(k for k in p.templates if k.startswith("character_"))
+    if not keys:
+        return None
+    h = hashlib.sha1()
+    for k in keys:
+        h.update(k.encode()); h.update(p.templates[k].tobytes()); h.update(str(p.templates[k].shape).encode())
+    d = profile_to_dict(p)
+    h.update(json.dumps({"character": d.get("character"), "vitals": d.get("vitals")}, sort_keys=True).encode())
+    return h.hexdigest()
 
 
 def _atomic_write(path, data):
