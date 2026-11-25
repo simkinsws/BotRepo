@@ -51,6 +51,8 @@ class MapPack:
     preview: object = field(default=None, compare=False, hash=False)
     photos: dict = field(default_factory=dict, compare=False, hash=False)     # monster name -> photo for the list
     status: str = "tested"                                 # "draft" = built from recordings, not tested in the game
+    minimap_roi: tuple = None                              # (x1, y1, x2, y2): where this map's minimap window is, so
+                                                           # scenery near it is never taken for the minimap (optional)
 
     @property
     def label(self):
@@ -86,13 +88,18 @@ def load_pack(d):
             tpl[monster_key(m.name, facing)] = im
     farm = {k: v for k, v in j.get("farm", {}).items() if k in MAP_FARM_KEYS}
     status = j.get("status", "tested")
+    roi = j.get("minimap_roi")
+    if roi is not None:
+        if not (isinstance(roi, list) and len(roi) == 4 and roi[0] < roi[2] and roi[1] < roi[3]):
+            raise ValueError(f"map {d.name}: minimap_roi must be [x1, y1, x2, y2]")
+        roi = tuple(int(v) for v in roi)
     if status not in ("draft", "tested"):
         raise ValueError(f"map {d.name}: status must be 'draft' or 'tested', not {status!r}")
     return MapPack(id=d.name, name=j["name"], region=j.get("region", ""), version=int(j.get("version", 1)),
                    notes=j.get("notes", ""), monsters=mons, farm=farm, templates=tpl,
                    title=_img(d / "title.png"), preview=_img(d / "preview.png"),
                    photos={m.name: im for m in mons if (im := _img(d / "photos" / f"{m.name}.png")) is not None},
-                   status=status)
+                   status=status, minimap_roi=roi)
 
 
 def load_packs(root=None):
@@ -199,6 +206,8 @@ def build_profile(store, pack, enabled=None, old_store=None):
                     monster_interval_s=src.monster_interval_s)
     else:
         base = dict(character=CharacterConfig(), minimap=MinimapConfig(), vitals=VitalsConfig())
+    if pack.minimap_roi is not None and base["minimap"].mode == "auto":     # this map's own minimap window only
+        base["minimap"] = replace(base["minimap"], search_roi=pack.minimap_roi)
     p = Profile(name=pack.id, monsters=tuple(mons), templates=tpl, **base)
     store.save_profile(p)
 

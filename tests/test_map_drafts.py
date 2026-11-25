@@ -105,3 +105,51 @@ class TestModernChooser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMinimapFixes(unittest.TestCase):
+    """2026-11-25: yellow minimap art (hay bales) and scenery rectangles hid the player's dot on draft maps."""
+    def minimap(self, blobs):
+        import cv2
+        import numpy as np
+        from msbot.config import MinimapConfig
+        im = np.zeros((120, 160, 3), np.uint8); im[:] = (60, 30, 20)                 # dark minimap background
+        for kind, x, y in blobs:
+            if kind == "you":                                    # yellow 6x6 dot, corners cut = 24 px like the game's
+                im[y - 3:y + 3, x - 3:x + 3] = (0, 220, 255)
+                for cx, cy in ((x - 3, y - 3), (x + 2, y - 3), (x - 3, y + 2), (x + 2, y + 2)):
+                    im[cy, cx] = (60, 30, 20)
+                for cx, cy in ((x - 2, y - 3), (x - 3, y - 2), (x + 1, y - 3), (x + 2, y - 2),
+                               (x - 3, y + 1), (x - 2, y + 2), (x + 2, y + 1), (x + 1, y + 2)):
+                    im[cy, cx] = (60, 30, 20)
+            elif kind == "hay":
+                cv2.rectangle(im, (x, y), (x + 4, y + 2), (0, 220, 255), -1)        # flat yellow art, 5x3
+            elif kind == "other":
+                cv2.circle(im, (x, y), 3, (0, 0, 230), -1)                          # red: another player
+        return im, MinimapConfig()
+
+    def test_round_dot_wins_over_flat_yellow_art_and_red_players_never_count(self):
+        from msbot.perception.minimap import find_marker
+        im, cfg = self.minimap([("you", 40, 60), ("hay", 80, 30), ("hay", 100, 70), ("other", 120, 40), ("other", 20, 20)])
+        pos, st, det = find_marker(im, (0, 0, 160, 120), cfg)
+        self.assertEqual(st.value, "OK"); self.assertAlmostEqual(pos[0], 40, delta=1.5); self.assertIn("round dot", det)
+
+    def test_two_round_dots_stay_ambiguous_and_one_blob_is_unchanged(self):
+        from msbot.perception.minimap import find_marker
+        im, cfg = self.minimap([("you", 40, 60), ("you", 100, 60)])
+        self.assertEqual(find_marker(im, (0, 0, 160, 120), cfg)[1].value, "AMBIGUOUS")   # never guesses
+        im, cfg = self.minimap([("you", 40, 60), ("other", 100, 60)])
+        pos, st, det = find_marker(im, (0, 0, 160, 120), cfg)
+        self.assertEqual(st.value, "OK"); self.assertNotIn("round dot", det)          # the old single-blob path
+
+    def test_map_minimap_area_is_applied_and_tested_maps_keep_theirs(self):
+        packs = {p.id: p for p in maplib.load_packs()}
+        for mid in ("henesys_hunting_ground_1", "forest_of_wisdom"):
+            store = ConfigStore(Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
+            maplib.build_profile(store, packs[mid]); prof, _ = store.load_profile(mid)
+            if packs[mid].minimap_roi:
+                self.assertEqual(tuple(prof.minimap.search_roi), packs[mid].minimap_roi)
+            else:
+                self.assertEqual(tuple(prof.minimap.search_roi), (0, 0, 430, 420))       # unchanged default
+        self.assertIsNone(packs["forest_of_wisdom"].minimap_roi); self.assertIsNone(packs["perion_street_corner"].minimap_roi)
+        self.assertTrue(all(p.minimap_roi for p in packs.values() if p.draft))

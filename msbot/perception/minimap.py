@@ -139,6 +139,13 @@ class MinimapLock:
 MARKER_NEAR_R = 5.0          # continuity: the own marker moves at most ~1-2 minimap px per frame
 
 
+def dot_like(c):
+    """The player's minimap dot: ~6x6, nearly square, filled like a disc (2026-11-25: 239 of 245 single-blob frames
+    on 7 maps were exactly 6x6 / 24 px; hay bales on Henesys Hunting Ground I are flatter, e.g. 5x3, 5x4, 4x4)."""
+    w, h, a = c[2], c[3], c[4]
+    return 5 <= w <= 7 and 5 <= h <= 7 and abs(w - h) <= 1 and 0.60 <= a / float(w * h) <= 0.75
+
+
 def find_marker(frame, rect, cfg, near=None):
     """((x, y) local to rect | None, status, detail). near: the last accepted marker position (recent) - with several
     yellow blobs (live 2026-11-22, Forest of Wisdom: yellow-green bits of the minimap art) the one within
@@ -158,6 +165,10 @@ def find_marker(frame, rect, cfg, near=None):
             if len(close) == 1 and all(v >= 2 * MARKER_NEAR_R for i, v in enumerate(d) if i != close[0]):
                 c = comps[close[0]]
                 return (round(c[0], 1), round(c[1], 1)), Status.OK, f"blob {c[2]}x{c[3]} by continuity ({where})"
+        dots = [c for c in comps if dot_like(c)]               # tie-breaker: exactly one blob shaped like the dot
+        if len(dots) == 1:
+            c = dots[0]
+            return (round(c[0], 1), round(c[1], 1)), Status.OK, f"round dot {c[2]}x{c[3]} among {len(comps)} blobs ({where})"
         return None, Status.AMBIGUOUS, f"{len(comps)} marker-coloured blobs: {where}"
     cx, cy = comps[0][:2]
     return (round(cx, 1), round(cy, 1)), Status.OK, f"blob {comps[0][2]}x{comps[0][3]}"

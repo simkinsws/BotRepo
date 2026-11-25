@@ -3,7 +3,7 @@
   "region": "Rainbow Street",
   "version": 1,
   "status": "draft",
-  "notes": "Monsters: blue snail, orange mushroom, red snail, snail. Built from recordings - set your farming edges in the game. Known issue: the bot may not find your position on this minimap yet (fix proposed).",
+  "notes": "Monsters: blue snail, orange mushroom, red snail, snail. Built from recordings - set your farming edges in the game.",
   "monsters": [
     {
       "name": "orange_mushroom",
@@ -42,5 +42,11 @@
       "x_offset": 0
     }
   ],
-  "farm": {}
+  "farm": {},
+  "minimap_roi": [
+    0,
+    0,
+    163,
+    195
+  ]
 }
