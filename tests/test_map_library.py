@@ -44,7 +44,10 @@ class Tmp(unittest.TestCase):
 class TestPacks(unittest.TestCase):
     def test_shipped_maps(self):
         p = packs()
-        self.assertEqual(set(p), {"perion_street_corner", "forest_of_wisdom"})
+        self.assertEqual({k for k, v in p.items() if not v.draft}, {"perion_street_corner", "forest_of_wisdom"})  # tested
+        self.assertEqual({k for k, v in p.items() if v.draft},                     # drafts from recordings (map-drafts)
+                         {"mushroom_garden", "snail_garden", "a_split_road", "field_west_of_amherst", "dangerous_forest",
+                          "henesys_hunting_ground_1", "forest_south_of_ellinia"})
         self.assertEqual([m.name for m in p["perion_street_corner"].monsters], ["snail", "dark_stump", "stump"])
         f = p["forest_of_wisdom"]
         self.assertEqual({m.name: m.group for m in f.monsters}, {"slime": "slime", "slime_open": "slime", "mushroom": None})

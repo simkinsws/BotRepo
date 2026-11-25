@@ -1,0 +1,48 @@
+{
+  "name": "The Forest South of Ellinia",
+  "region": "Victoria Road",
+  "version": 1,
+  "status": "draft",
+  "notes": "Monsters: dark stump, mushroom, slime. Built from recordings - set your farming edges in the game.",
+  "monsters": [
+    {
+      "name": "slime",
+      "enabled": true,
+      "threshold": 0.8,
+      "feet_offset": 26,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 14,
+      "group": "slime"
+    },
+    {
+      "name": "slime_open",
+      "enabled": true,
+      "threshold": 0.8,
+      "feet_offset": 28,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 12,
+      "group": "slime"
+    },
+    {
+      "name": "mushroom",
+      "enabled": true,
+      "threshold": 0.88,
+      "feet_offset": 28,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 0
+    },
+    {
+      "name": "dark_stump",
+      "enabled": true,
+      "threshold": 0.88,
+      "feet_offset": 44,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": -10
+    }
+  ],
+  "farm": {}
+}

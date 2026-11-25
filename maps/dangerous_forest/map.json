@@ -1,0 +1,46 @@
+{
+  "name": "Dangerous Forest",
+  "region": "Rainbow Street",
+  "version": 1,
+  "status": "draft",
+  "notes": "Monsters: blue snail, orange mushroom, red snail, snail. Built from recordings - set your farming edges in the game.",
+  "monsters": [
+    {
+      "name": "orange_mushroom",
+      "enabled": true,
+      "threshold": 0.85,
+      "feet_offset": 34,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": -3
+    },
+    {
+      "name": "blue_snail",
+      "enabled": true,
+      "threshold": 0.85,
+      "feet_offset": 11,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 8
+    },
+    {
+      "name": "red_snail",
+      "enabled": true,
+      "threshold": 0.85,
+      "feet_offset": 24,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": -2
+    },
+    {
+      "name": "snail",
+      "enabled": true,
+      "threshold": 0.85,
+      "feet_offset": 14,
+      "min_distance": 15,
+      "max_matches": 25,
+      "x_offset": 0
+    }
+  ],
+  "farm": {}
+}
