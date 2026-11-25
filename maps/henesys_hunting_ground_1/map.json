@@ -3,7 +3,7 @@
   "region": "Victoria Road",
   "version": 1,
   "status": "draft",
-  "notes": "Monsters: mushroom, slime, snail. Built from recordings - set your farming edges in the game.",
+  "notes": "Monsters: mushroom, slime, snail. Built from recordings - set your farming edges in the game. Known issue: hay bales on this minimap have the same yellow as your position dot - the bot may not find your position yet (fix proposed).",
   "monsters": [
     {
       "name": "mushroom",

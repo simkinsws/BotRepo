@@ -12,7 +12,7 @@
       "feet_offset": 34,
       "min_distance": 15,
       "max_matches": 25,
-      "x_offset": -3
+      "x_offset": 3
     },
     {
       "name": "blue_snail",
@@ -21,7 +21,7 @@
       "feet_offset": 11,
       "min_distance": 15,
       "max_matches": 25,
-      "x_offset": 8
+      "x_offset": -8
     },
     {
       "name": "red_snail",

@@ -35,6 +35,11 @@ MAPS = {   # id: (name, region, title/preview frame, preview width, preview heig
 }
 PHOTO_SRC = {"orange_mushroom": ("phase1b/labels_MG.json", "phase1b/frames/MG"), "snail": ("phase1b/labels_MG.json", "phase1b/frames/MG"),
              "blue_snail": ("phase1b/labels_SG.json", "phase1b/frames/SG"), "red_snail": ("phase1b/labels_SG.json", "phase1b/frames/SG")}
+KNOWN = {   # found by tools/draft_polish.py - shown in the map list so the live test knows what to watch
+    "dangerous_forest": " Known issue: the bot may not find your position on this minimap yet (fix proposed).",
+    "henesys_hunting_ground_1": " Known issue: hay bales on this minimap have the same yellow as your position dot - "
+                                "the bot may not find your position yet (fix proposed).",
+}
 NEW_NAMES = {"orange_mushroom": "Orange mushroom", "snail": "Snail", "blue_snail": "Blue snail", "red_snail": "Red snail"}
 
 
@@ -97,7 +102,7 @@ for mid, (name, region, src, pw, ph, mons) in MAPS.items():
             out.append(e)
     j = {"name": name, "region": region, "version": 1, "status": "draft",
          "notes": f"Monsters: {', '.join(n.replace('_', ' ') for n in sorted({e.get('group') or e['name'] for e in out}))}. "
-                  "Built from recordings - set your farming edges in the game.",
+                  "Built from recordings - set your farming edges in the game." + KNOWN.get(mid, ""),
          "monsters": out, "farm": {}}
     (d / "map.json").write_text(json.dumps(j, indent=2), encoding="utf-8")
     print(f"{mid}: title {tx2 - tx1}x{ty2 - ty1}, preview {pw}x{ph}, monsters {[e['name'] for e in out]}")
