@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .config import GAME_H, GAME_W
+from .config import GAME_H, GAME_W, game_sizes
 from .observation import CaptureStatus
 
 log = logging.getLogger("msbot.capture")
@@ -42,13 +42,15 @@ def _frame(image, status, detail, foreground=None, source=""):
     return Frame(image, status, detail, time.monotonic(), next(_ids), foreground, source)
 
 
-def check_image(image, expect=(GAME_W, GAME_H)):
-    """(status, detail) for a captured image."""
+def check_image(image, expect=None):
+    """(status, detail) for a captured image. expect: one (w, h); default = the accepted game sizes (game_sizes())."""
     if image is None or image.ndim != 3 or image.shape[0] < 2 or image.shape[1] < 2:
         return CaptureStatus.CAPTURE_FAILED, "empty image"
     h, w = image.shape[:2]
-    if (w, h) != expect:
-        return CaptureStatus.WRONG_RESOLUTION, f"client area is {w}x{h}, expected {expect[0]}x{expect[1]}"
+    allowed = [tuple(expect)] if expect is not None else game_sizes()
+    if (w, h) not in allowed:
+        return CaptureStatus.WRONG_RESOLUTION, (f"client area is {w}x{h}, expected "
+                                                f"{' or '.join(f'{a}x{b}' for a, b in allowed)}")
     small = image[::8, ::8]
     if float(small.std()) < 2.0:
         return CaptureStatus.EMPTY_FRAME, "frame is a single colour (loading screen, covered or minimised window?)"
@@ -252,7 +254,7 @@ class WindowSource:
             rect = self.api.client_rect(hwnd) if not self.api.is_minimized(hwnd) else None
             return (pname(hwnd) == GAME_EXE,                    # the real game process first (live: bot consoles,
                     t.strip().lower() == self.title.strip().lower(),   # browser tabs also contain 'MapleStory')
-                    rect is not None and tuple(rect[2:]) == (GAME_W, GAME_H),
+                    rect is not None and tuple(rect[2:]) in game_sizes(),
                     t.lower().startswith(self.title.lower()))
         best = max(found, key=rank)
         if len(found) > 1:

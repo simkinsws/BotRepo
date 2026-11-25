@@ -22,6 +22,16 @@ log = logging.getLogger("msbot.config")
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 GAME_W, GAME_H = 1366, 768
+TEST_SIZE = (800, 600)          # test-only window size, accepted only with MSBOT_TEST_800X600=1 (run_test_800.cmd)
+
+
+def game_sizes():
+    """Client-area sizes the bot accepts. Normally only 1366x768; the test launcher adds 800x600 for a local test
+    client (same pixel size of sprites - a smaller window only shows less of the map)."""
+    sizes = [(GAME_W, GAME_H)]
+    if os.environ.get("MSBOT_TEST_800X600") == "1":
+        sizes.append(TEST_SIZE)
+    return sizes
 NAME_RE = re.compile(r"^[A-Za-z0-9_\- ]{1,40}$")
 
 

@@ -121,7 +121,8 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     elif obs.foreground is False:
         tiles.append(Tile("game", "Game", "Not in front", WARN, "Click the game window"))
     else:
-        tiles.append(Tile("game", "Game", "Connected", OK, "1366 x 768"))
+        tiles.append(Tile("game", "Game", "Connected", OK, "%d x %d" % tuple(obs.frame_size)
+                          if getattr(obs, "frame_size", None) else "1366 x 768"))
     live = capturing and obs is not None and obs.capture.value == "OK"
     if not live:
         for k, title in (("character", "Character"), ("monsters", "Monsters"), ("hp", "HP")):
