@@ -3,6 +3,8 @@
 All actions go to the classic MainWindow (the controller) - the same methods with the same safety checks:
 Start = connect to the game if needed (classic START), then START FARM in the chosen mode; Stop = STOP FARM.
 Technical details live in the collapsed 'Advanced diagnostics' card."""
+import logging
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
@@ -20,6 +22,9 @@ TILES = (("game", "monitor", "Game", "Is the MapleStory window found and in fron
          ("hp", "heart-pulse", "HP", "Your HP; the bot stops below the HP limit (no potions yet)"),
          ("map", "map-pin", "Map", "Is the game on the map this setup belongs to? (read from the minimap title)"),
          ("area", "move-horizontal", "Farming area", "Your position between the LEFT and RIGHT farming edges"))
+
+
+log = logging.getLogger("msbot.ui")
 
 
 class DashboardPage(q.ScrollArea):
@@ -130,6 +135,7 @@ class DashboardPage(q.ScrollArea):
         self._map_state, self._map_t = None, -1e9
         self._waiting_start = 0
         self._owns_capture = False                                 # capture opened by this Dashboard session
+        self._session_farmed = False                               # the farm loop has run in this session
         self.refresh()
 
     # ---------------------------------------------------------------- actions
@@ -142,6 +148,7 @@ class DashboardPage(q.ScrollArea):
             if c.worker is None or not c.worker.running:
                 return False
             self._owns_capture = True                              # this session opened the capture: Stop closes it
+            self._session_farmed = False
             self._waiting_start = 50                               # up to 5 s for the first picture
             QTimer.singleShot(100, self._start_farm_when_ready)
             return True
@@ -156,8 +163,26 @@ class DashboardPage(q.ScrollArea):
         c.farm.stop_farm("stopped by user (STOP FARM)")
         if self._owns_capture and c.worker is not None and c.worker.running:
             c.stop()
-        self._owns_capture = False; self._waiting_start = 0
+        self._owns_capture = False; self._waiting_start = 0; self._session_farmed = False
         self.refresh()
+
+    def session_tick(self):
+        """Every UI tick (any page): when the farm loop of this session stopped BY ITSELF (HP guard, emergency stop,
+        map guard, Lie Detector ...), the session ends too - the capture this Dashboard opened stops, which hides the
+        overlay and ends diagnostic recording. The stop reason stays visible. A capture started elsewhere keeps running."""
+        c = self.c
+        capturing = c.worker is not None and c.worker.running
+        farming = c.farm.loop is not None and c.farm.loop.snapshot().running
+        if farming:
+            self._session_farmed = True
+        elif self._session_farmed and self._owns_capture and capturing and not self._waiting_start:
+            snap = c.farm.loop.snapshot() if c.farm.loop is not None else None
+            log.info("session ended after an automatic stop (%s): stopping the capture this session opened",
+                     snap.stopped_reason if snap is not None else "?")
+            c.stop()
+            self._owns_capture = False; self._session_farmed = False
+        elif not capturing:
+            self._owns_capture = self._owns_capture and self._waiting_start > 0
 
     def _start_farm_when_ready(self):
         c = self.c
@@ -215,7 +240,8 @@ class DashboardPage(q.ScrollArea):
         if self.detail.text() != v.detail:
             self.detail.setText(v.detail)
         self.start_btn.setEnabled(not v.farming and not v.estop)
-        self.stop_btn.setEnabled(v.farming)
+        capturing = self.c.worker is not None and self.c.worker.running
+        self.stop_btn.setEnabled(v.farming or (self._owns_capture and capturing))   # the session can always be ended
         self.mode.setEnabled(not v.farming)
         self.reset_estop_btn.setVisible(bool(v.estop))
         self.chip_row.setVisible(bool(v.stats))

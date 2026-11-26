@@ -133,6 +133,40 @@ class TestModernWindow(unittest.TestCase):
         self.assertFalse(self.c.worker.running)                                # session ended: capture (overlay, recording) too
         self.d.refresh(); self.assertTrue(self.d.start_btn.isEnabled())
 
+    def test_automatic_stop_ends_the_session_and_start_stop_still_work(self):
+        """B1 (live 2026-11-27): after an automatic latched stop (HP guard) the session's capture kept running and Stop
+        was disabled. Now: START -> automatic stop -> session ended (capture off, reason kept) -> START -> manual STOP."""
+        self.d.mode.setCurrentIndex(0); click(self.d.start_btn)
+        self.assertTrue(pump(lambda: self.c.farm.loop is not None and self.c.farm.loop.snapshot().running, 10))
+        self.w.refresh()
+        self.c.farm.loop._latch("HP 0% is below 30% - stopped (potions come later)")      # what the HP guard does
+        self.assertTrue(pump(lambda: (self.w.refresh(), not self.c.worker.running)[1], 5))
+        self.assertIn("HP 0%", self.c.farm.loop.snapshot().stopped_reason)               # the reason stays visible
+        self.d.refresh(); self.assertTrue(self.d.start_btn.isEnabled()); self.assertFalse(self.d.stop_btn.isEnabled())
+        click(self.d.start_btn)                                                           # START again
+        self.assertTrue(pump(lambda: self.c.farm.loop is not None and self.c.farm.loop.snapshot().running, 10))
+        self.w.refresh(); self.d.refresh(); self.assertTrue(self.d.stop_btn.isEnabled())
+        click(self.d.stop_btn)                                                            # manual STOP
+        self.assertFalse(self.c.farm.loop.snapshot().running); self.assertFalse(self.c.worker.running)
+
+    def test_stop_is_usable_while_the_session_capture_waits_for_the_farm_loop(self):
+        self.d.mode.setCurrentIndex(0)
+        with mock.patch.object(self.d, "_start_farm_when_ready"):                          # farm loop never starts
+            click(self.d.start_btn)
+            self.assertTrue(self.c.worker.running); self.d.refresh()
+            self.assertTrue(self.d.stop_btn.isEnabled())
+            click(self.d.stop_btn); self.assertFalse(self.c.worker.running)
+
+    def test_automatic_stop_keeps_a_capture_that_was_started_explicitly(self):
+        self.c.start()
+        self.assertTrue(pump(lambda: self.c.worker is not None and self.c.worker.latest() is not None, 10))
+        self.d.mode.setCurrentIndex(0); click(self.d.start_btn)
+        self.assertTrue(pump(lambda: self.c.farm.loop is not None and self.c.farm.loop.snapshot().running, 10))
+        self.w.refresh(); self.c.farm.loop._latch("HP 0% is below 30%")
+        for _ in range(5):
+            self.w.refresh(); app.processEvents()
+        self.assertTrue(self.c.worker.running)                                            # not ours: keeps running
+
     def test_stop_keeps_a_capture_that_was_started_explicitly(self):
         self.c.start()                                                          # diagnostics: capture opened on its own
         self.assertTrue(pump(lambda: self.c.worker is not None and self.c.worker.latest() is not None, 10))

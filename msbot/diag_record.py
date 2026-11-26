@@ -22,7 +22,13 @@ class DiagRecorder:
         self.dir = Path(folder); (self.dir / "frames").mkdir(parents=True, exist_ok=True)
         self.log = open(self.dir / "session.jsonl", "a", encoding="utf-8")
         self.q, self.n, self.t0, self.ok = int(jpeg_quality), 0, time.monotonic(), True
-        log.info("diagnostic session recording ON -> %s", self.dir)
+        # every recording session gets its own frame-name prefix: a second Start in the same folder never overwrites
+        # the frames of the first (the JSON rows of all sessions are appended to the same session.jsonl)
+        stamp = time.strftime("%Y%m%d-%H%M%S"); self.session = stamp; k = 1
+        while any((self.dir / "frames").glob(f"s{self.session}_*.jpg")):
+            k += 1; self.session = f"{stamp}-{k}"
+        self.log.write(json.dumps({"session_start": self.session}) + "\n"); self.log.flush()
+        log.info("diagnostic session recording ON -> %s (session %s)", self.dir, self.session)
 
     @classmethod
     def from_env(cls):
@@ -33,10 +39,10 @@ class DiagRecorder:
         if not self.ok or frame.image is None:
             return
         try:
-            name = f"f_{self.n:06d}.jpg"; self.n += 1
+            name = f"s{self.session}_{self.n:06d}.jpg"; self.n += 1
             cv2.imwrite(str(self.dir / "frames" / name), frame.image, [cv2.IMWRITE_JPEG_QUALITY, self.q])
             p = obs.player
-            row = {"i": self.n - 1, "t": round(frame.t - self.t0, 3), "frame": name,
+            row = {"session": self.session, "i": self.n - 1, "t": round(frame.t - self.t0, 3), "frame": name,
                    "fresh": bool(obs.monsters_fresh), "age_s": obs.monsters_age_s, "mon_status": obs.monsters_status.value,
                    "player": None if p is None else [round(p.x, 1), round(p.feet_y, 1), [int(v) for v in p.box]],
                    "monsters": [[m.name, [int(v) for v in m.box], round(m.confidence, 3)] for m in obs.monsters],

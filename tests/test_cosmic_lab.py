@@ -99,9 +99,32 @@ class TestDiagRecorder(unittest.TestCase):
         o = Observation(frame_id=1, t=fr.t, capture=CaptureStatus.OK, monsters=(obs("monster", 40, 50),),
                         monsters_status=Status.OK, monsters_fresh=True)
         rec.write(fr, o); rec.close()
-        row = json.loads((d / "session.jsonl").read_text().splitlines()[0])
-        self.assertEqual(row["frame"], "f_000000.jpg"); self.assertTrue((d / "frames" / "f_000000.jpg").exists())
-        self.assertEqual(row["monsters"][0][0], "monster"); self.assertTrue(row["fresh"])
+        lines = [json.loads(l) for l in (d / "session.jsonl").read_text().splitlines()]
+        self.assertEqual(lines[0], {"session_start": rec.session})
+        row = lines[1]
+        self.assertEqual(row["frame"], f"s{rec.session}_000000.jpg"); self.assertTrue((d / "frames" / row["frame"]).exists())
+        self.assertEqual(row["monsters"][0][0], "monster"); self.assertTrue(row["fresh"]); self.assertEqual(row["session"], rec.session)
+
+    def test_a_second_session_in_the_same_folder_never_overwrites_the_first(self):
+        import json, shutil, tempfile
+        from pathlib import Path
+        import numpy as np
+        from msbot.diag_record import DiagRecorder
+        from msbot.capture import CaptureStatus, Frame
+        from msbot.observation import Observation, Status
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        names = []
+        for value in (10, 200):                                   # two Start -> Stop sessions, same second
+            rec = DiagRecorder(d)
+            fr = Frame(image=np.full((60, 80, 3), value, np.uint8), status=CaptureStatus.OK, detail="", t=rec.t0, frame_id=1)
+            rec.write(fr, Observation(frame_id=1, t=fr.t, capture=CaptureStatus.OK, monsters_status=Status.OK))
+            rec.close(); names.append(f"s{rec.session}_000000.jpg")
+        self.assertNotEqual(names[0], names[1])
+        import cv2
+        self.assertEqual(int(cv2.imread(str(d / "frames" / names[0]))[0, 0, 0]), 10)     # first session intact
+        self.assertEqual(int(cv2.imread(str(d / "frames" / names[1]))[0, 0, 0]), 200)
+        rows = [json.loads(l) for l in (d / "session.jsonl").read_text().splitlines()]
+        self.assertEqual(sum("session_start" in r for r in rows), 2)
 
 
 if __name__ == "__main__":

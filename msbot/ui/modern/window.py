@@ -82,6 +82,7 @@ class ModernWindow(QWidget):
         c.show(); c.raise_(); c.activateWindow()
 
     def refresh(self):
+        self.dashboard.session_tick()                    # session lifecycle runs whatever page is shown
         page = self.stack.currentWidget()
         if page is self.dashboard:
             self.dashboard.refresh()                     # only the visible page is refreshed
