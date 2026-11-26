@@ -117,6 +117,18 @@ class TestMinimap(unittest.TestCase):
         pos, st, det = find_marker(f, S.MAP_RECT, MinimapConfig())
         self.assertIsNone(pos); self.assertEqual(st, Status.AMBIGUOUS)
 
+    def test_framed_box_in_the_game_scene_is_not_taken_for_the_minimap(self):
+        # Cosmic 800x600 (2026-11-26, Henesys Hunting Ground II): the search ROI covers part of the game scene; a small
+        # framed box there with a yellow fleck must not beat the minimap content, which lies inside the window frame.
+        f = S.scene(marker=(60, 90))
+        cv2.rectangle(f, (300, 300), (369, 349), (60, 90, 120), -1)
+        cv2.rectangle(f, (300, 300), (369, 349), (235, 235, 235), 1)
+        cv2.circle(f, (334, 324), 3, (0, 230, 255), -1)
+        rect, det = find_minimap_rect(f, MinimapConfig())
+        self.assertIsNotNone(rect, det)
+        for a, b in zip(rect, S.MAP_RECT):
+            self.assertLessEqual(abs(a - b), 1, (rect, S.MAP_RECT))
+
     def test_marker_outside_frame_rect_and_colour_mismatch(self):
         f = S.scene()
         self.assertEqual(find_marker(f, (1300, 700, 1500, 900), MinimapConfig())[1], Status.OUT_OF_FRAME)

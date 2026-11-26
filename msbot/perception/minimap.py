@@ -56,6 +56,11 @@ def find_minimap_rect(frame, cfg, prefer=None):
     holding = [r for r in rects if any(r[0] + 1 < m[0] < r[2] - 1 and r[1] + 1 < m[1] < r[3] - 1 for m in markers)]
     if not holding:
         return None, f"{len(rects)} rectangle(s) found, none contains the marker"
+    # The map content lies INSIDE the minimap window's frame rectangle. A box in the game scene (dirt texture with a
+    # yellow fleck; Cosmic 800x600, where the search ROI covers much of the scene) is nested in nothing -> prefer nested.
+    nested = [r for r in holding if any(o != r and o[0] <= r[0] and o[1] <= r[1] and o[2] >= r[2] and o[3] >= r[3]
+                                        for o in rects)]
+    holding = nested or holding
     if prefer is not None:
         pr = (prefer[0] - x1, prefer[1] - y1, prefer[2] - x1, prefer[3] - y1)
         same = [r for r in holding if max(abs(a - b) for a, b in zip(r, pr)) <= 2]
