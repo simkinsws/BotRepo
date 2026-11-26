@@ -1,0 +1,22 @@
+{
+ "label": "Slime",
+ "game_names": [
+  "Slime"
+ ],
+ "settings": {
+  "threshold": 0.8,
+  "feet_offset": 28,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": "slime",
+  "x_offset": 12
+ },
+ "status": "frozen Phase 1 library",
+ "limitations": [],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/slime_open",
+  "made_from": "Forest of Wisdom live set-up",
+  "first_pack": "forest_of_wisdom"
+ }
+}

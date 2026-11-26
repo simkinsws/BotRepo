@@ -1,0 +1,22 @@
+{
+ "label": "Green Mushroom",
+ "game_names": [
+  "Green Mushroom"
+ ],
+ "settings": {
+  "threshold": 0.88,
+  "feet_offset": 28,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": 0
+ },
+ "status": "frozen Phase 1 library",
+ "limitations": [],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/mushroom",
+  "made_from": "Forest of Wisdom live set-up",
+  "first_pack": "forest_of_wisdom"
+ }
+}

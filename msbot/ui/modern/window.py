@@ -101,8 +101,6 @@ class ModernWindow(QWidget):
 
     def set_map(self, text, on_change=None):
         self.dashboard.set_map(text, on_change)
-        if on_change is not None:
-            self.pages["monsters"].setup.hide()          # the map IS the setup: only Change map switches
 
     # ---------------------------------------------------------------- responsive
     def resizeEvent(self, e):

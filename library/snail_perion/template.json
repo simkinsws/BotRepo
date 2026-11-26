@@ -1,0 +1,24 @@
+{
+ "label": "Snail (Perion look)",
+ "game_names": [
+  "Red Snail"
+ ],
+ "settings": {
+  "threshold": 0.88,
+  "feet_offset": 32,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": 6
+ },
+ "status": "frozen Phase 1 library",
+ "limitations": [
+  "Also boxes red snails that red_snail boxes (double box); once boxed a blue snail as this look (wrong species)."
+ ],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/snail_perion",
+  "made_from": "Perion Street Corner live",
+  "first_pack": "henesys_hunting_ground_1"
+ }
+}

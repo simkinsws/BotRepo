@@ -139,7 +139,7 @@ class TestTodayThroughTheModernWindow(unittest.TestCase):
         s = S(self.store, maplib.load_packs(), ask_save=lambda t: "discard"); s.make_chooser = Chooser
         s.choose(); w1 = s.window
         self.addCleanup(lambda: s.window is not None and s.window.deleteLater())
-        self.assertTrue(w1.pages["monsters"].setup.isHidden())                   # no unchecked profile switch
+        self.assertFalse(hasattr(w1.pages["monsters"], "setup"))                  # no unchecked profile switch
         w1.dashboard.change_map_btn.click(); app.processEvents()
         self.assertIsNot(s.window, w1); self.assertIsNotNone(s.window)
 

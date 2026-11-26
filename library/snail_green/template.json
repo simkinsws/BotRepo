@@ -1,0 +1,26 @@
+{
+ "label": "Green Snail",
+ "game_names": [
+  "Snail",
+  "Green Snail"
+ ],
+ "settings": {
+  "threshold": 0.8,
+  "feet_offset": 14,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": 0
+ },
+ "status": "accepted (L1, l1-final)",
+ "limitations": [
+  "Persistent miss when a rope-bridge railing covers the snail (Forest South of Ellinia).",
+  "Independently validated on one Classic map only."
+ ],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/snail_green",
+  "made_from": "Mushroom/Snail Garden videos (labelled)",
+  "first_pack": "dangerous_forest"
+ }
+}

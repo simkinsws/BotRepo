@@ -157,12 +157,12 @@ class TestModernWindow(unittest.TestCase):
     def test_navigation_and_pages_call_the_same_methods(self):
         click(self.w.sidebar.buttons["monsters"]); self.assertIs(self.w.stack.currentWidget(), self.w.pages["monsters"])
         m = self.w.pages["monsters"]
-        for btn, meth in ((m.wizard_btn, "monster_wizard"), (m.calib_btn, "calibrate"), (m.save_btn, "save_profile"),
-                          (m.new_btn, "new_profile")):
+        for btn, meth in ((m.wizard_btn, "monster_wizard"), (m.calib_btn, "calibrate"), (m.save_btn, "save_profile")):
             with mock.patch.object(self.c, meth) as f:
                 btn.clicked.disconnect(); btn.clicked.connect(getattr(self.c, meth))   # bind to the patched method
                 click(btn); f.assert_called_once()
-        m.refresh(); m.profile.setCurrentText("second"); app.processEvents()
+        self.assertFalse(hasattr(m, "profile") or hasattr(m, "new_btn"))       # Phase 2: no profile switch here
+        self.c.switch_profile("second"); m.refresh()                            # the controller still can (classic)
         self.assertEqual(self.c.profile.name, "second")
         click(self.w.sidebar.buttons["diagnostics"]); dg = self.w.pages["diagnostics"]
         click(dg.connect_btn); self.assertTrue(self.c.worker.running)
@@ -188,7 +188,7 @@ class TestModernWindow(unittest.TestCase):
     def test_map_mode(self):
         called = []
         self.w.set_map("Map: Test (Region)", lambda: called.append(1))
-        self.assertFalse(self.d.change_map_btn.isHidden()); self.assertTrue(self.w.pages["monsters"].setup.isHidden())
+        self.assertFalse(self.d.change_map_btn.isHidden()); self.assertFalse(hasattr(self.w.pages["monsters"], "setup"))
         click(self.d.change_map_btn); self.assertEqual(called, [1])
 
     def test_every_control_has_a_tooltip(self):

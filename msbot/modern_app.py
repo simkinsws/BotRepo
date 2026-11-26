@@ -9,7 +9,7 @@ from .config import PROJECT_DIR
 
 
 def main(argv=None):
-    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / "data_maps")
+    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))
     from .capture import WindowSource, enable_dpi_awareness
     from .diagnostics import setup_logging
     from . import maplib
@@ -23,6 +23,9 @@ def main(argv=None):
     from . import single_instance
     if not single_instance.acquire():
         QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        return 1
+    from .maps_app import prepare_data
+    if not prepare_data(store):
         return 1
     settings, old = store.load_app(), maplib.old_store()
     if not settings.get("ntfy_topic") and old is not None and old.load_app().get("ntfy_topic"):
@@ -44,7 +47,7 @@ def main(argv=None):
         def open_window(self, pack):
             self.pack = pack
             w = ModernWindow(self.store)
-            w.setWindowTitle(f"MS Farm Bot - {pack.shown_name}")
+            w.setWindowTitle(("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {pack.shown_name}")
             w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
             self.window = w
             w.show()

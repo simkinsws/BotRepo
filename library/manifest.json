@@ -1,0 +1,96 @@
+{
+ "version": 1,
+ "built_from": "l1-final",
+ "templates": {
+  "blue_snail": {
+   "left.png": "114843f05166edc71f14cdc7aa1ce286a6d1a30246705ccb1de8858f1bcfc7e4",
+   "photo.png": "07c846606ab60fbaf0f4f0cda480766acec2457b80e034a490f9eefd4f2806a5",
+   "right.png": "e2dc2ab17cdf2a7a05072a5e59aaade1a7cdb637fafcba7de612269304a65d24",
+   "template.json": "096ff8af6e93b8f82e3b39a4376c766a2f1b6a3fe9a8cdb4b46369a694dcce33"
+  },
+  "dark_stump": {
+   "left.png": "98d68a185cf23070e49c1ebab67e345b3e42230c728ee05ce1cc4e43b5109460",
+   "photo.png": "78900a3588a88cef99b58931c91a81cbc54fcda66a38f624077421022211ed18",
+   "right.png": "f770f757bbd6436215a12f804ac7d5d0ec40060f4252dd6c1b1eefed8c53fec2",
+   "template.json": "4f52b86c20859dfe0937c1e357d2dd4dd3b510ff3dc686d702d7c32f86db06f0"
+  },
+  "green_mushroom": {
+   "left.png": "eab96eb6f43c716e17a9070013a53fe8864e7dd107bd026c890640dd75e95b10",
+   "photo.png": "3e5e7b4f5daa452980ba0dbc1aa81b8fca2534a86f5ca781b388d4a2c454bc6a",
+   "right.png": "fd0dfd9ee35fe2cf08081e7232ef9a25720008f7d8258d2ddf9fa6277f0bc3fd",
+   "template.json": "323ca020ad59e56252b151e04b218570c1a4f50f68030674f56a6d99f6b61f93"
+  },
+  "orange_mushroom_calm": {
+   "left.png": "a7d151d538895dfaf56661019810f12b7ba26bd550688b0c46e3f6e3bc0b1b6e",
+   "photo.png": "b314bed0a06f133df7c6409bf8765523863122cf7038ead89f46c3f09b9f8310",
+   "right.png": "e45e09765a3c2c812d4c0e7460ab7eaad96f07c7cbd59317b075ce3e242fb69f",
+   "template.json": "5e8c85d8135016b5a4126cff58bd8cfb82656fe5eaa9290f56c5de9dab54b1dd"
+  },
+  "orange_mushroom_hit": {
+   "left.png": "ab0870951648a283727a176eb9ffbac851942e5d9ef8de8cc7a214de8dfe1459",
+   "photo.png": "b314bed0a06f133df7c6409bf8765523863122cf7038ead89f46c3f09b9f8310",
+   "right.png": "deffd3aebcef5da63436aa64f33c67c80920ffcdd029b9d3a9ecb40e1bc3c060",
+   "template.json": "d656c5217676a6bec705fd1d613353a4ba8ad452f87153516aa30f6e57643bef"
+  },
+  "orange_mushroom_pose1": {
+   "left.png": "aa43c1ae382d4bfce86e923f5a1e80e8ffba9fec4cbc7daee5bd8718452c9bdb",
+   "photo.png": "b314bed0a06f133df7c6409bf8765523863122cf7038ead89f46c3f09b9f8310",
+   "right.png": "3d32967e47f0acdc3c5572d92ff1b9e723b715b33681d462ad3745e915df7e31",
+   "template.json": "4c6e076dc0a2c0039a9f0b4509e5cd5cca61ffe800a2f4993338e7a93a89d310"
+  },
+  "orange_mushroom_pose2": {
+   "left.png": "e14c95808a8f1116e9d313f2de616b834f70a06f4164f958b418ca5d748ec0cd",
+   "photo.png": "b314bed0a06f133df7c6409bf8765523863122cf7038ead89f46c3f09b9f8310",
+   "right.png": "8197c3a972f22ad027f3eb4d70871460d185c7f115a895ae1c8fe886bca881af",
+   "template.json": "d54dbf7e039dad0b974cdb3c2acb5c21183a20d7936d60889ae7a5d4fe5aaeff"
+  },
+  "orange_mushroom_smile": {
+   "left.png": "8657f798006ef6a88e21fb7c383bad628a32768bd06b0034459dbe0dc2a819ed",
+   "photo.png": "b314bed0a06f133df7c6409bf8765523863122cf7038ead89f46c3f09b9f8310",
+   "right.png": "2dd726129f55929b40803d0054d117be0c2331f69020428a93db3b1e9937a9c1",
+   "template.json": "1f8d1d1fea11497bbdfca19a4a4b4ead144eb41343bc104d2068ed24c5509f75"
+  },
+  "red_snail": {
+   "left.png": "51a2234df23ebe1c951e67953daf259cdafe0406801325dae042ba6b73153860",
+   "photo.png": "2d9a3514b13baf21e9d9f8510334b0ab6d5d07d292bc4fe5693d1d728bdb8532",
+   "right.png": "72fd60c13c19c8ac5004ab4c0652aa5a9de7dfed0dfeb296fd2d68eb551bbd26",
+   "template.json": "90c088c9bb8642802a9b8a67cb79334c7acc80e52fc33dca1acac7d234f963b2"
+  },
+  "shroom": {
+   "left.png": "4c0453684573ea9e7c5da2fe6620316aa80dcf00f0318adc965dc8a3dff6df9f",
+   "photo.png": "fef007a7f9e227032a3566c289f7334917e02b083815f512b7017efc8af552d4",
+   "right.png": "ad7da1b0fc0689ab2d4de07bee641f5f95e6acab8e46cb5be371862473b86c45",
+   "template.json": "bd211210d8c565cb15c947b83a64a0b000a857463bf93f398f46242113fb414b"
+  },
+  "slime": {
+   "left.png": "3f013e1bc0fa4f5b9c23812a1c6bdfb306228ff6f345fcaa56d9ef2c119edbe5",
+   "photo.png": "f5503fcf9713e62f47437ecc6577c1dc6137e9b984ebb1515d131d5b6af1d8a0",
+   "right.png": "a62ea4bbbd5140da5eda1fa29454343d0204065bfbc38a9df7a684c5d13c8d83",
+   "template.json": "546bf4a5b9fe14483f885ec5ccf894184432b8bf86c87df41da3a2b5200251d1"
+  },
+  "slime_open": {
+   "left.png": "1144e1ba4f2091ebdbd5ebd382da570cf4750b28f235fd41436876dff84c80da",
+   "photo.png": "17755b2b383578d7e7d1799cc1f855ee36cce7b15948435e156cf473979d7ae2",
+   "right.png": "e84aaf2b6f215d52de666a27a5cd99574651f216e58cd72e89a396b916ae4f71",
+   "template.json": "e0b4a4c11d4c6922ef8e765107267deb2121badddbb27286bc17363a1e8d38f3"
+  },
+  "snail_green": {
+   "left.png": "6bf6f222810628b933c327341cac8ff15e78d078d5d0dd43c6f5bc24b8ade9c0",
+   "photo.png": "79bc49e2bcd0d641bef11620f257c3fc146067628b5e646039e057a9c0cb0e3f",
+   "right.png": "e27124a3f47c43f65d4abd4b3d327b12e065d40997c5988cb7fe31923ef78caa",
+   "template.json": "ed21dac7ebd8305ae7b937f3346a7a50db61aab9a976eb1497912dc0dd0aa286"
+  },
+  "snail_perion": {
+   "left.png": "f644cfea97d718ca501a34d0507e1170688d359876462b0aa17663f5a8bb90e0",
+   "photo.png": "cbee8d5bce3030982aa875bd06e7351aac9b44af06731941301ba9451046c9f4",
+   "right.png": "952cfc861147aaec3eabe67f1adca3720706cc88022d620649b2e075dfe98413",
+   "template.json": "2e7a88c6db3e14f529526f584dd237edd66a597a22966fb463d70c0aec809230"
+  },
+  "stump": {
+   "left.png": "0d12abb2b414f1ac9698fd41dac8c445411b4bdce184367b06e05455d2d6546c",
+   "photo.png": "7db90f998fbb1d25c4d6d5e62d742b76fd68cadfb9b0d5bc4d693cdc6a30e384",
+   "right.png": "da6288be49c82c9a84ab03038c5a8cced74e0208bfeed2f0ad2db21bbf214eac",
+   "template.json": "b02448f3bc8fa9494d829cb585e6cf361fea627e805be375ef649391160361c1"
+  }
+ }
+}

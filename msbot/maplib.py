@@ -15,11 +15,13 @@ that ordinary profile, exactly as before.
 """
 import json
 import logging
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
 
+from . import library
 from .config import (PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
                      _build, monster_key)
 
@@ -34,7 +36,17 @@ USER_FARM_KEYS = ("attack_range_px", "platform_tol_px", "attack_dy_px", "min_hp_
                   "key_attack", "attack_burst_s", "attack_interval_s", "turn_tap_s", "estop_vk")
 
 
-DRAFT_SUFFIX = "  ·  Draft - not tested in the game yet"
+LAB_TITLES = PROJECT_DIR / "lab_titles"   # Cosmic (v83) lab only: minimap titles of the local test client
+
+
+def lab_mode():
+    """The Cosmic lab launcher (run_modern_lab.cmd) sets MSBOT_LAB=1: packs then use the lab's own minimap titles
+    (lab_titles/<pack id>.png) instead of the Classic ones; a pack without a lab title has none (map not confirmed:
+    the farm panel then allows Dry run only). Normal launchers never set it."""
+    return os.environ.get("MSBOT_LAB") == "1"
+
+
+DRAFT_SUFFIX ="  ·  Draft - not tested in the game yet"
 
 
 @dataclass(frozen=True)
@@ -75,17 +87,31 @@ def _img(path, keep_alpha=False):
     return im if im is not None and im.ndim == 3 else None
 
 
-def load_pack(d):
+def load_pack(d, lib=None):
+    """A pack's monsters either refer to the global library ({"name", "template", optional overrides}) or - the
+    older form, still supported - carry their own templates in templates/."""
     d = Path(d)
     j = json.loads((d / "map.json").read_text(encoding="utf-8"))
-    mons = tuple(_build(MonsterConfig, m) for m in j.get("monsters", []))
-    tpl = {}
-    for m in mons:
-        for facing in ("left", "right"):
-            im = _img(d / "templates" / f"{monster_key(m.name, facing)}.png", keep_alpha=True)
-            if im is None:
-                raise ValueError(f"map {d.name}: template {monster_key(m.name, facing)}.png missing")
-            tpl[monster_key(m.name, facing)] = im
+    mons, tpl, lib_photos = [], {}, {}
+    for entry in j.get("monsters", []):
+        if "template" in entry:
+            if lib is None:
+                lib = library.load_library()
+            m, left, right, photo = library.resolve(entry, lib, where=f"map {d.name}: ")
+            tpl[monster_key(m.name, "left")], tpl[monster_key(m.name, "right")] = left, right
+            if photo is not None:
+                lib_photos[m.name] = photo
+        else:
+            m = _build(MonsterConfig, entry)
+            for facing in ("left", "right"):
+                im = _img(d / "templates" / f"{monster_key(m.name, facing)}.png", keep_alpha=True)
+                if im is None:
+                    raise ValueError(f"map {d.name}: template {monster_key(m.name, facing)}.png missing")
+                tpl[monster_key(m.name, facing)] = im
+        mons.append(m)
+    mons = tuple(mons)
+    if len({m.name for m in mons}) != len(mons):
+        raise ValueError(f"map {d.name}: two monsters share a name")
     farm = {k: v for k, v in j.get("farm", {}).items() if k in MAP_FARM_KEYS}
     status = j.get("status", "tested")
     roi = j.get("minimap_roi")
@@ -95,19 +121,24 @@ def load_pack(d):
         roi = tuple(int(v) for v in roi)
     if status not in ("draft", "tested"):
         raise ValueError(f"map {d.name}: status must be 'draft' or 'tested', not {status!r}")
+    title = _img(LAB_TITLES / f"{d.name}.png") if lab_mode() else _img(d / "title.png")
     return MapPack(id=d.name, name=j["name"], region=j.get("region", ""), version=int(j.get("version", 1)),
                    notes=j.get("notes", ""), monsters=mons, farm=farm, templates=tpl,
-                   title=_img(d / "title.png"), preview=_img(d / "preview.png"),
-                   photos={m.name: im for m in mons if (im := _img(d / "photos" / f"{m.name}.png")) is not None},
+                   title=title, preview=_img(d / "preview.png"),
+                   photos={m.name: im for m in mons
+                           if (im := _img(d / "photos" / f"{m.name}.png")) is not None or
+                           (im := lib_photos.get(m.name)) is not None},
                    status=status, minimap_roi=roi)
 
 
-def load_packs(root=None):
+def load_packs(root=None, lib=None):
     root = Path(root) if root else MAPS_DIR
     out = []
     for d in sorted(p for p in root.iterdir() if (p / "map.json").exists()) if root.exists() else []:
         try:
-            out.append(load_pack(d))
+            if lib is None:
+                lib = library.load_library()                # once for all packs
+            out.append(load_pack(d, lib))
         except (OSError, ValueError, KeyError, TypeError) as e:
             log.error("map pack %s ignored: %s", d.name, e)
     return out
@@ -246,11 +277,18 @@ def build_profile(store, pack, enabled=None, old_store=None):
     return p
 
 
+def user_data_dir():
+    """data_maps (normal) or data_lab (Cosmic lab launcher: isolated, never mixed with the Classic set-ups)."""
+    return PROJECT_DIR / ("data_lab" if lab_mode() else "data_maps")
+
+
 def user_store(root=None):
     """The data folder of the map-library launcher (separate from the old data/ folder, which stays untouched)."""
-    return ConfigStore(root or PROJECT_DIR / "data_maps")
+    return ConfigStore(root or user_data_dir())
 
 
 def old_store():
-    d = PROJECT_DIR / "data"
+    """Read-only source of an existing character set-up: data/ (normal) or data_test800/ (the Cosmic test client's
+    calibration, lab only)."""
+    d = PROJECT_DIR / ("data_test800" if lab_mode() else "data")
     return ConfigStore(d) if (d / "profiles").exists() else None

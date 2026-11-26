@@ -7,32 +7,21 @@
   "monsters": [
     {
       "name": "snail",
+      "template": "snail_perion",
       "enabled": true,
-      "threshold": 0.88,
-      "feet_offset": 32,
-      "min_distance": 15,
-      "max_matches": 25,
-      "bar_offset": 62,
-      "x_offset": 6
+      "bar_offset": 62
     },
     {
       "name": "dark_stump",
+      "template": "dark_stump",
       "enabled": true,
       "threshold": 0.88,
-      "feet_offset": 44,
-      "min_distance": 15,
-      "max_matches": 25,
-      "bar_offset": 80,
-      "x_offset": -10
+      "bar_offset": 80
     },
     {
       "name": "stump",
-      "enabled": true,
-      "threshold": 0.88,
-      "feet_offset": 43,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 10
+      "template": "stump",
+      "enabled": true
     }
   ],
   "farm": {

@@ -1,0 +1,22 @@
+{
+ "label": "Blue Snail",
+ "game_names": [
+  "Blue Snail"
+ ],
+ "settings": {
+  "threshold": 0.85,
+  "feet_offset": 11,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": -8
+ },
+ "status": "frozen Phase 1 library",
+ "limitations": [],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/blue_snail",
+  "made_from": "Snail Garden video (labelled)",
+  "first_pack": "a_split_road"
+ }
+}

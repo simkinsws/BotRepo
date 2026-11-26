@@ -155,16 +155,9 @@ class MonstersPage(Page):
         for t in tiles:
             self.actions_box.addWidget(t, 1)                     # cards share the width (stacked in compact)
         self.lay.addWidget(self.actions)
-        self.setup = Card("Setup", "settings")                   # classic profiles only (map mode: Change map)
-        r = QHBoxLayout(); r.setSpacing(T.SPACE_S)
-        self.profile = q.ComboBox(); self.profile.setMinimumHeight(T.CONTROL_H)
-        self.profile.setToolTip("Which saved setup (profile) the bot uses")
-        self.new_btn = button("New setup", "settings", "Create a setup for another map (copies your character)")
-        self.new_btn.clicked.connect(c.new_profile)
-        r.addWidget(self.profile, 1); r.addWidget(self.new_btn)
-        self.setup.body.addLayout(r); self.lay.addWidget(self.setup)
-        self.profile.currentTextChanged.connect(lambda n: n and self._ready and n != c.profile.name and c.switch_profile(n))
-        self._ready, self._names, self.c = False, None, c
+        # no profile switch here: the map IS the setup ('Change map' checks the minimap title); the classic window
+        # (run.cmd) keeps its profile dropdown
+        self.c = c
         self.gallery_card = Card("Configured monsters", "ghost")
         self.gallery_count = label("", "caption"); self.gallery_card.header.addWidget(self.gallery_count)
         from PySide6.QtWidgets import QGridLayout
@@ -211,15 +204,6 @@ class MonstersPage(Page):
         self.gallery_count.setText(f"{len(p.monsters)} configured  ·  {hunted} hunted")
 
     def refresh(self):
-        c = self.c
-        names = [c.profile_box.itemText(i) for i in range(c.profile_box.count())]
-        self._ready = False
-        if names != self._names:
-            self.profile.clear(); self.profile.addItems(names); self._names = names
-        if self.profile.currentText() != c.profile.name:
-            self.profile.setCurrentText(c.profile.name)
-        self.profile.setEnabled(c.profile_box.isEnabled())
-        self._ready = True
         sig = self._signature()
         if sig != self._sig:
             self._sig = sig; self._rebuild_gallery()

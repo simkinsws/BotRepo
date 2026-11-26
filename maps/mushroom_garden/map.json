@@ -1,27 +1,19 @@
 {
   "name": "Mushroom Garden",
   "region": "Rainbow Street",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "notes": "Monsters: orange mushroom, snail. Built from recordings - set your farming edges in the game.",
   "monsters": [
     {
       "name": "orange_mushroom",
-      "enabled": true,
-      "threshold": 0.85,
-      "feet_offset": 34,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 3
+      "template": "shroom",
+      "enabled": true
     },
     {
       "name": "snail",
-      "enabled": true,
-      "threshold": 0.85,
-      "feet_offset": 14,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 0
+      "template": "snail_green",
+      "enabled": true
     }
   ],
   "farm": {},
