@@ -29,7 +29,8 @@ class FakeU32:
     def SetWindowLongW(self, h, i, v): self.calls.append(("style", v)); return 1
     def SetLayeredWindowAttributes(self, h, key, a, f): self.calls.append(("key", key, f)); return 1
     def SetWindowDisplayAffinity(self, h, v): self.calls.append(("affinity", v)); return 1 if self.affinity_ok else 0
-    def SetWindowLongPtrW(self, h, i, v): self.calls.append(("owner", v.value)); return 1
+    def SetWindowLongPtrW(self, h, i, v): self.calls.append(("owner", v.value)); self.owner = v.value; return 1
+    def GetWindow(self, h, cmd): return getattr(self, "owner", 0) if cmd == 4 else 0
     def SetWindowPos(self, h, after, x, y, w, hh, f): self.calls.append(("pos", x, y, w, hh)); return 1
 
 
@@ -65,6 +66,16 @@ class TestOverlay(unittest.TestCase):
         self.assertIn(("owner", 0x1234), ov.win32.calls); self.assertIn(("pos", 40, 71, 1366, 768), ov.win32.calls)
         n = len(ov.win32.calls); ov.follow(0x1234, (40, 71, 1366, 768))
         self.assertEqual(len(ov.win32.calls), n)                                  # nothing redone when unchanged
+
+    def test_owner_is_reapplied_after_qt_resets_it(self):
+        # live Cosmic 2026-11-26: Qt cleared the owner when showing the window -> the focused game covered the overlay
+        ov = self.overlay(); ov.prepare()
+        ov.follow(0x1234, (40, 71, 800, 600))
+        self.assertEqual(ov.win32.owner, 0x1234)
+        ov.win32.owner = 0                                        # what Qt's show / re-create does
+        ov.follow(0x1234, (40, 71, 800, 600))
+        self.assertEqual(ov.win32.owner, 0x1234)                  # restored on the next frame
+        self.assertEqual([c for c in ov.win32.calls if c[0] == "owner"], [("owner", 0x1234), ("owner", 0x1234)])
 
     def test_draws_and_marks_the_target(self):
         ov = self.overlay(); ov.prepare(); ov.resize(1366, 768)

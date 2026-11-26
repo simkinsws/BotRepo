@@ -21,7 +21,7 @@ log = logging.getLogger("msbot.ui")
 KEY = QColor(1, 1, 1)                          # see-through colour (never drawn on purpose)
 GWL_EXSTYLE, GWLP_HWNDPARENT = -20, -8
 WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x20, 0x80, 0x08000000
-LWA_COLORKEY, WDA_EXCLUDEFROMCAPTURE = 1, 0x11
+LWA_COLORKEY, WDA_EXCLUDEFROMCAPTURE, GW_OWNER = 1, 0x11, 4
 SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x10, 0x40
 
 YOU, MON, CACHED, BAR, TARGET, EDGE, TEXT = (QColor(255, 220, 0), QColor(60, 230, 90), QColor(170, 170, 170),
@@ -71,11 +71,14 @@ class GameOverlay(QWidget):
         if not self.capture_hidden:
             return False
         u = self.win32; h = ctypes.c_void_p(int(self.winId()))
-        if game_hwnd != self._owner:
-            u.SetWindowLongPtrW(h, GWLP_HWNDPARENT, ctypes.c_void_p(game_hwnd))   # stays above the game only
-            self._owner = game_hwnd
         if not self.isVisible():
             self.show()
+        # Ownership AFTER show and checked against Windows every time: Qt's Windows backend resets the owner when it
+        # shows the window (no transient parent), which left the overlay unowned - the focused game then covered it
+        # (live Cosmic 2026-11-26: owner 0, overlay below the game in z-order). Owned = always just above the game.
+        if (u.GetWindow(h, GW_OWNER) or 0) & 0xFFFFFFFF != int(game_hwnd) & 0xFFFFFFFF:
+            u.SetWindowLongPtrW(h, GWLP_HWNDPARENT, ctypes.c_void_p(game_hwnd))   # stays above the game only
+        self._owner = game_hwnd
         if client_rect != self._rect:
             x, y, w, hh = client_rect                      # physical pixels; Qt geometry is in logical pixels
             dpr = self.devicePixelRatioF() or 1.0

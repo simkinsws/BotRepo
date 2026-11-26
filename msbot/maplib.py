@@ -150,6 +150,8 @@ def unknown_pack(lib=None):
     lib = library.load_library() if lib is None else lib
     mons, tpl, photos = [], {}, {}
     for tid in sorted(lib):
+        if lib[tid].lab_only and not lab_mode():          # Cosmic-lab entries never reach Classic (D25/D38)
+            continue
         m, left, right, photo = library.resolve({"name": tid, "template": tid, "enabled": True}, lib)
         mons.append(m); tpl[monster_key(tid, "left")], tpl[monster_key(tid, "right")] = left, right
         if photo is not None:

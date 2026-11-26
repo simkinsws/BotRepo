@@ -29,7 +29,7 @@ def arr_sha(im):
 class TestLibrary(unittest.TestCase):
     def test_library_loads_and_matches_its_manifest(self):
         lib = library.load_library()
-        self.assertEqual(len(lib), 15)
+        self.assertEqual(len(lib), 19)            # 15 + 4 Cosmic-lab-only entries (2026-11-26)
         omw = [t for t in lib.values() if t.settings.get("group") == "orange_mushroom"]
         self.assertEqual(len(omw), 5)
         self.assertEqual(lib["dark_stump"].settings["threshold"], 0.80)

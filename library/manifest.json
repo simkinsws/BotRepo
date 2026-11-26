@@ -50,6 +50,18 @@
    "right.png": "2dd726129f55929b40803d0054d117be0c2331f69020428a93db3b1e9937a9c1",
    "template.json": "1f8d1d1fea11497bbdfca19a4a4b4ead144eb41343bc104d2068ed24c5509f75"
   },
+  "pig_face_0": {
+   "left.png": "1cd268dbaffa2c1f5222f4856140e29f3da987cd55cb0f227588aa21df1f0b5e",
+   "photo.png": "5be055b7b6af74eebb497c8a18d48df54f3b5c9df0eb50563ceedceea0a2dae4",
+   "right.png": "9069e305f2d62ef510355333edb7168c6641d6e230e8703995d24620eb67de25",
+   "template.json": "82d1059df5de7bf5115b29712c13d0f60fd9239a95483674c366423556e54e89"
+  },
+  "pig_face_1": {
+   "left.png": "3cf750e7567d47cdf2cee9004bf802523c8bccb83f7da5a8c7510baa9af51e5e",
+   "photo.png": "29cb04b09847e689d00f9b0a2acade7e02648583f146b3151acc6eabdfa343f0",
+   "right.png": "face2e8c27fccc1f6a27fddfeedbe27b49c92a999609996a5cf69ea8089ae9f4",
+   "template.json": "f0909de1e3b47c9fb23bcf57df90534d2c6c0fda234974bb2e2312bee6abd6ec"
+  },
   "red_snail": {
    "left.png": "51a2234df23ebe1c951e67953daf259cdafe0406801325dae042ba6b73153860",
    "photo.png": "2d9a3514b13baf21e9d9f8510334b0ab6d5d07d292bc4fe5693d1d728bdb8532",
@@ -91,6 +103,18 @@
    "photo.png": "7db90f998fbb1d25c4d6d5e62d742b76fd68cadfb9b0d5bc4d693cdc6a30e384",
    "right.png": "da6288be49c82c9a84ab03038c5a8cced74e0208bfeed2f0ad2db21bbf214eac",
    "template.json": "b02448f3bc8fa9494d829cb585e6cf361fea627e805be375ef649391160361c1"
+  },
+  "zombie_rec_a": {
+   "left.png": "7dccb700c157a7f6288d73e071493ef3288f855e6100b5ddbe1a272a4fddfee1",
+   "photo.png": "32a11bf19305d45742b913e86d05611d14e1eeb1645cf8a365b784ff30616c04",
+   "right.png": "1ad2c03f52b90e67078fab955fda8b00facfaff3cedbad60d7ceeb4a2ae846cb",
+   "template.json": "1b7c08e8796514dee7a13bf4e686b4e9f57a4fe5cc1dfbe4b081a758709001ec"
+  },
+  "zombie_rec_b": {
+   "left.png": "535d02d1b2ef9e224176a6e932a5f25c176a913925f863896e809c4a2654c938",
+   "photo.png": "dd43b6c8b14e573bf9612969426d1525a26d474c32f7a89cb92965d5092aeb9b",
+   "right.png": "892878fefac89e6d41b03e52dff890752d7c931f14a84311a097bc5903e5c840",
+   "template.json": "847f523b655829baf58d45a4212ce6c52a12c32dadd16b4bed987a0be173258b"
   }
  }
 }

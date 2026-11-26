@@ -1,0 +1,26 @@
+{
+ "label": "Pig / Ribbon Pig",
+ "game_names": [
+  "Pig / Ribbon Pig"
+ ],
+ "settings": {
+  "threshold": 0.85,
+  "feet_offset": 38,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": "pig",
+  "x_offset": 0
+ },
+ "status": "Cosmic lab - live-validated (read-only + supervised e2e)",
+ "lab_only": true,
+ "limitations": [
+  "Cosmic lab only (MSBOT_LAB=1); not validated on Classic (D25).",
+  "Some poses not covered (temporary misses)."
+ ],
+ "provenance": {
+  "made_from": "authorized sprite crop (E-PIG rule, tools: sprite_check/tools/new_look_templates.py)",
+  "source_sha256": "3cf750e7567d47cdf2cee9004bf802523c8bccb83f7da5a8c7510baa9af51e5e",
+  "added_by": "tools/add_cosmic_lab_templates.py"
+ }
+}

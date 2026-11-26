@@ -119,7 +119,7 @@ class DashboardPage(q.ScrollArea):
 
         # ---------------- wiring (all to the classic controller)
         self.start_btn.clicked.connect(self.start)
-        self.stop_btn.clicked.connect(lambda: classic.farm.stop_farm("stopped by user (STOP FARM)"))
+        self.stop_btn.clicked.connect(self.stop)
         self.reset_estop_btn.clicked.connect(classic.farm.reset_estop)
         self.mode.setCurrentIndex(classic.farm.mode.currentIndex())
         self.mode.currentIndexChanged.connect(classic.farm.mode.setCurrentIndex)
@@ -129,6 +129,7 @@ class DashboardPage(q.ScrollArea):
         self.markers.checkedChanged.connect(self._markers_changed)
         self._map_state, self._map_t = None, -1e9
         self._waiting_start = 0
+        self._owns_capture = False                                 # capture opened by this Dashboard session
         self.refresh()
 
     # ---------------------------------------------------------------- actions
@@ -140,11 +141,23 @@ class DashboardPage(q.ScrollArea):
             c.start()
             if c.worker is None or not c.worker.running:
                 return False
+            self._owns_capture = True                              # this session opened the capture: Stop closes it
             self._waiting_start = 50                               # up to 5 s for the first picture
             QTimer.singleShot(100, self._start_farm_when_ready)
             return True
         c.farm.start_farm()
         return True
+
+    def stop(self):
+        """End the session: STOP FARM (keys released) and, if this Dashboard session opened the capture, stop it too -
+        which hides the detection overlay and ends diagnostic recording. A capture started explicitly elsewhere (classic
+        START, diagnostics) keeps running."""
+        c = self.c
+        c.farm.stop_farm("stopped by user (STOP FARM)")
+        if self._owns_capture and c.worker is not None and c.worker.running:
+            c.stop()
+        self._owns_capture = False; self._waiting_start = 0
+        self.refresh()
 
     def _start_farm_when_ready(self):
         c = self.c

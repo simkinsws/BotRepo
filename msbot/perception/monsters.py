@@ -38,6 +38,25 @@ def _merge_groups(found, profile):
     return out
 
 
+GENERIC_MERGE_PX = 20      # Cosmic lab generic detection (D36): detections closer than this (x AND feet) are ONE monster
+
+
+def merge_species(found, dist=GENERIC_MERGE_PX):
+    """Species-agnostic merge (validated frozen MVP, sprite_check/generic/demo.py generic()): detections of ANY looks
+    within `dist` px (x and feet y) are one monster, named "monster"; best score and its position kept, box = union.
+    Used only for the Unknown map in the Cosmic lab (engine); known maps and Classic keep species names."""
+    out = []
+    for o in sorted(found, key=lambda o: -o.confidence):
+        for i, k in enumerate(out):
+            if abs(o.x - k.x) <= dist and abs(o.feet_y - k.feet_y) <= dist:
+                b, c = k.box, o.box
+                out[i] = replace(k, box=(min(b[0], c[0]), min(b[1], c[1]), max(b[2], c[2]), max(b[3], c[3])))
+                break
+        else:
+            out.append(replace(o, name="monster"))
+    return out
+
+
 def _workers():
     """Bounded parallel search (Phase 2): OpenCV's matching releases the GIL, so monster types are searched in up to
     this many threads (default 3: measured best latency/CPU balance, Phase 2 benchmark). 1 = the old sequential search. Results are identical either way (collected in profile order)."""

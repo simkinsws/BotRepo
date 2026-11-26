@@ -37,6 +37,7 @@ class LibraryTemplate:
     photo: object = field(default=None, compare=False, hash=False)
     status: str = ""
     limitations: tuple = ()
+    lab_only: bool = False        # Cosmic-lab-validated entry: used by the Unknown map only in lab mode (D42)
 
 
 def sha256(path):
@@ -72,7 +73,8 @@ def load_library(root=None):
             settings = {k: v for k, v in j.get("settings", {}).items() if k in SETTINGS}
             out[tid] = LibraryTemplate(id=tid, label=j.get("label", tid), settings=settings, left=left, right=right,
                                        photo=_read(d / "photo.png", False) if (d / "photo.png").exists() else None,
-                                       status=j.get("status", ""), limitations=tuple(j.get("limitations", ())))
+                                       status=j.get("status", ""), limitations=tuple(j.get("limitations", ())),
+                                       lab_only=bool(j.get("lab_only", False)))
         except (OSError, ValueError, KeyError, TypeError) as e:
             log.error("library template %s ignored: %s", tid, e)
     return out

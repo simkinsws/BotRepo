@@ -5,6 +5,7 @@ Cache rule: monster matching runs at most every `monster_interval_s`. Between ru
 list with monsters_fresh=False, the frame id it came from and its age. Anything that invalidates it (invalid
 capture, profile change, error) clears it instead of keeping an old target alive."""
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -17,11 +18,12 @@ from .perception.character import TRACK_R, detect_character
 from .perception.minimap import MinimapLock, find_marker
 from .perception.map_learn import BarHeightLearner, MapScaleMeter
 from .perception.monster_bar import find_bars
-from .perception.monsters import detect_monsters
+from .perception.monsters import detect_monsters, merge_species
 from .perception.vitals import bar_percent
 from .config import UNKNOWN_MAP_ID, character_key
 from .perception.name_tag import centre as name_centre, find_name
 from .scheduler import LookScheduler
+from .diag_record import DiagRecorder
 
 log = logging.getLogger("msbot.engine")
 LOCAL_HINT_S = 0.5             # (kept for reference) original hint age
@@ -34,6 +36,7 @@ CHAR_FULL_MAX_S = 1.0          # ... skipped on monster-search frames, but never
 MAX_CACHE_S = 0.5              # hard upper bound on the age of a cached monster list
 NAME_WIN_X, NAME_WIN_UP, NAME_WIN_DOWN = 120, 30, 60   # name search window under a directly matched head
 NAME_AGREE_PX = 40           # name-derived and tracked head positions further apart than this: trust the name
+STATS_EVERY_S = 5.0            # MONSTER_STATS diagnostic log line period (vision worker)
 COARSE_CHECK_EVERY = 10        # the fast monster search is compared with the full search on run 0, 10, 20, ...
 
 
@@ -44,6 +47,17 @@ BAR_SEARCH_UP = 140         # from feet-140 ...
 BAR_SEARCH_DOWN = 10        # ... to feet-10 (bars of same-platform monsters: top ~80 px above their feet)
 BAR_FEET_OFFSET = 80        # bar top -> monster feet: live run 2026-11-22 10:59, 93 bar/stump pairs, median 80 (74-83).
                             # (37 came from an old recording with outdated monster feet offsets - wrong)
+
+
+def _new_mon_stats():
+    return {"searches": 0, "with_monster": 0, "boxes": 0, "searched": {}, "found": {}}
+
+
+def format_monster_stats(s, frames, seconds):
+    looks = lambda d: ", ".join(f"{k}:{v}" for k, v in sorted(d.items(), key=lambda kv: -kv[1])) or "-"
+    return (f"MONSTER_STATS last {seconds:.1f}s: frames {frames}, searches {s['searches']} "
+            f"({s['with_monster']} with >=1 monster), boxes {s['boxes']}; found [{looks(s['found'])}]; "
+            f"searched [{looks(s['searched'])}]")
 
 
 class PerceptionEngine:
@@ -62,6 +76,7 @@ class PerceptionEngine:
         self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
         self.bar_learner = BarHeightLearner()
         self.scheduler = LookScheduler()       # unknown map only: active looks + K rotating looks per search
+        self.mon_stats = _new_mon_stats()      # diagnostics only (take_monster_stats); never used for decisions
         self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}   # name - head x, per facing (learned)
         self._name_dy = deque(maxlen=30)                                           # name - feet y (learned)
         self._last_facing = None
@@ -172,9 +187,14 @@ class PerceptionEngine:
                 sp = self.scheduler.select(p, now)
                 r = run("monsters", lambda: self._monsters(img, sp, band))
                 if not isinstance(r, Exception):
-                    self.scheduler.seen(r[0], now)
+                    self.scheduler.seen(r[0], now)               # look names (before any merge) drive the rotation
+                    self._count_monsters(sp, r[0])
+                    if os.environ.get("MSBOT_LAB") == "1":       # Cosmic lab: generic "monster" (D36/D42); Classic unchanged
+                        r = (tuple(merge_species(r[0])),) + tuple(r[1:])
             else:
                 r = run("monsters", lambda: self._monsters(img, p, band))
+                if not isinstance(r, Exception):
+                    self._count_monsters(p, r[0])
             if isinstance(r, Exception):
                 self._mon = None
                 out.update(monsters=(), monsters_status=Status.ERROR, monsters_detail=f"{type(r).__name__}: {r}")
@@ -250,6 +270,21 @@ class PerceptionEngine:
         out.update(player=PlayerObs(x=x, feet_y=feet, box=(x - tw / 2, top, x + tw / 2, top + th),
                                     confidence=round(score, 4), facing=facing),
                    player_status=Status.OK, player_detail=f"from name tag {score:.2f} ({why})", player_source="name")
+
+    def _count_monsters(self, searched, found):
+        s = self.mon_stats
+        s["searches"] += 1; s["with_monster"] += bool(found); s["boxes"] += len(found)
+        for m in searched.monsters:
+            if m.enabled:
+                s["searched"][m.group or m.name] = s["searched"].get(m.group or m.name, 0) + 1
+        for o in found:
+            s["found"][o.name] = s["found"].get(o.name, 0) + 1
+
+    def take_monster_stats(self):
+        """Diagnostics: counts since the last call (searches, searches with >= 1 monster, boxes, looks searched / found
+        BEFORE the generic merge) - then reset. Logged periodically by the VisionWorker."""
+        s, self.mon_stats = self.mon_stats, _new_mon_stats()
+        return s
 
     def bar_offsets(self):
         """HP-bar heights in use: calibrated/saved per monster, else learned on this map, else the Perion stump value."""
@@ -340,6 +375,8 @@ class VisionWorker:
         self.draw, self.on_status_change = draw, on_status_change
         self._lock = threading.Lock(); self._stop = threading.Event(); self._latest = None
         self._thread = None; self.error = None; self._prev = {}
+        self._stats_t, self._stats_frames = None, 0     # MONSTER_STATS diagnostics (logged every STATS_EVERY_S)
+        self._diag = DiagRecorder.from_env()            # OFF unless MSBOT_DIAG_RECORD is set (supervised validation runs)
 
     @property
     def running(self):
@@ -355,6 +392,8 @@ class VisionWorker:
         if self._thread is not None:
             self._thread.join(timeout)
         self.source.close()
+        if self._diag is not None:
+            self._diag.close()
 
     def latest(self):
         with self._lock:
@@ -378,6 +417,14 @@ class VisionWorker:
             with self._lock:
                 self._latest = WorkerResult(obs, frame.image, ann, fps)
             self._log_changes(obs)
+            if self._diag is not None:
+                self._diag.write(frame, obs)
+            self._stats_frames += 1
+            if self._stats_t is None:
+                self._stats_t = t0
+            elif t0 - self._stats_t >= STATS_EVERY_S:
+                log.info(format_monster_stats(self.engine.take_monster_stats(), self._stats_frames, t0 - self._stats_t))
+                self._stats_t, self._stats_frames = t0, 0
             if frame.status == CaptureStatus.SOURCE_ENDED:
                 return
             wait = (self.retry_s if not frame.ok else period) - (time.monotonic() - t0)

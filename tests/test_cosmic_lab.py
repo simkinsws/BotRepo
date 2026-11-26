@@ -1,0 +1,108 @@
+"""Cosmic-lab read-only integration (2026-11-26): lab-only library entries and the species-agnostic merge."""
+import os
+import unittest
+from unittest import mock
+
+from msbot import library, maplib
+from msbot.observation import MonsterObs
+from msbot.perception.monsters import merge_species
+
+LAB_IDS = {"zombie_rec_a", "zombie_rec_b", "pig_face_0", "pig_face_1"}
+
+
+def obs(name, x, feet, conf=0.9, w=14):
+    return MonsterObs(name=name, x=float(x), feet_y=float(feet), box=(int(x - w / 2), int(feet - 20), int(x + w / 2), int(feet)),
+                      confidence=conf, facing="left")
+
+
+class TestLabOnlyEntries(unittest.TestCase):
+    def test_lab_entries_load_and_are_flagged(self):
+        lib = library.load_library()
+        self.assertEqual({k for k, t in lib.items() if t.lab_only}, LAB_IDS)
+        self.assertEqual(lib["pig_face_0"].settings["group"], "pig")
+        self.assertEqual(lib["zombie_rec_b"].settings["feet_offset"], 58)
+
+    def test_classic_unknown_map_is_unchanged(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MSBOT_LAB", None)
+            names = {m.name for m in maplib.unknown_pack().monsters}
+        self.assertEqual(len(names), 15)
+        self.assertFalse(names & LAB_IDS)
+
+    def test_cosmic_lab_unknown_map_gets_the_lab_entries(self):
+        with mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
+            names = {m.name for m in maplib.unknown_pack().monsters}
+        self.assertEqual(len(names), 19)
+        self.assertTrue(LAB_IDS <= names)
+
+    def test_known_packs_never_contain_lab_entries(self):
+        for p in maplib.load_packs():
+            self.assertFalse({m.name for m in p.monsters} & LAB_IDS, p.id)
+
+
+class TestMergeSpecies(unittest.TestCase):
+    def test_look_alikes_on_one_monster_become_one_generic_monster(self):
+        out = merge_species([obs("green_mushroom", 100, 300, 0.99), obs("horny_mushroom", 108, 305, 0.95)])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].name, "monster")
+        self.assertEqual(out[0].x, 100.0)                       # best score kept
+        self.assertEqual(out[0].box, (93, 280, 115, 305))       # union box
+
+    def test_distant_monsters_stay_separate(self):
+        out = merge_species([obs("pig", 100, 300), obs("pig", 160, 300), obs("zombie_rec", 100, 360)])
+        self.assertEqual(len(out), 3)
+        self.assertTrue(all(o.name == "monster" for o in out))
+
+    def test_empty(self):
+        self.assertEqual(merge_species([]), [])
+
+
+
+class TestMonsterStats(unittest.TestCase):
+    """Diagnostics only: MONSTER_STATS counts searches / boxes / looks searched and found (before the generic merge)."""
+
+    def test_counts_and_reset(self):
+        from types import SimpleNamespace as NS
+        from msbot.engine import PerceptionEngine, format_monster_stats
+        eng = PerceptionEngine.__new__(PerceptionEngine)
+        from msbot.engine import _new_mon_stats
+        eng.mon_stats = _new_mon_stats()
+        searched = NS(monsters=(NS(name="pig_face_0", group="pig", enabled=True), NS(name="pig_face_1", group="pig", enabled=True),
+                                NS(name="slime", group=None, enabled=True)))
+        eng._count_monsters(searched, [obs("pig", 100, 300), obs("pig", 200, 300)])
+        eng._count_monsters(searched, [])
+        s = eng.take_monster_stats()
+        self.assertEqual((s["searches"], s["with_monster"], s["boxes"]), (2, 1, 2))
+        self.assertEqual(s["searched"], {"pig": 4, "slime": 2})
+        self.assertEqual(s["found"], {"pig": 2})
+        self.assertEqual(eng.take_monster_stats()["searches"], 0)          # reset after take
+        line = format_monster_stats(s, 100, 5.0)
+        self.assertIn("searches 2 (1 with >=1 monster), boxes 2", line)
+        self.assertIn("found [pig:2]", line)
+
+
+class TestDiagRecorder(unittest.TestCase):
+    def test_off_by_default_and_records_frame_plus_detections_when_enabled(self):
+        import json, shutil, tempfile
+        from pathlib import Path
+        import numpy as np
+        from msbot.diag_record import DiagRecorder, ENV
+        from msbot.capture import CaptureStatus, Frame
+        from msbot.observation import Observation, Status
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(ENV, None)
+            self.assertIsNone(DiagRecorder.from_env())
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.dict(os.environ, {ENV: str(d)}):
+            rec = DiagRecorder.from_env()
+        fr = Frame(image=np.zeros((60, 80, 3), np.uint8), status=CaptureStatus.OK, detail="", t=rec.t0 + 1.0, frame_id=1)
+        o = Observation(frame_id=1, t=fr.t, capture=CaptureStatus.OK, monsters=(obs("monster", 40, 50),),
+                        monsters_status=Status.OK, monsters_fresh=True)
+        rec.write(fr, o); rec.close()
+        row = json.loads((d / "session.jsonl").read_text().splitlines()[0])
+        self.assertEqual(row["frame"], "f_000000.jpg"); self.assertTrue((d / "frames" / "f_000000.jpg").exists())
+        self.assertEqual(row["monsters"][0][0], "monster"); self.assertTrue(row["fresh"])
+
+
+if __name__ == "__main__":
+    unittest.main()

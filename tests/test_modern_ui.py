@@ -130,7 +130,17 @@ class TestModernWindow(unittest.TestCase):
         self.d.refresh(); self.assertFalse(self.d.start_btn.isEnabled()); self.assertTrue(self.d.stop_btn.isEnabled())
         click(self.d.stop_btn)
         self.assertFalse(self.c.farm.loop.snapshot().running)
+        self.assertFalse(self.c.worker.running)                                # session ended: capture (overlay, recording) too
         self.d.refresh(); self.assertTrue(self.d.start_btn.isEnabled())
+
+    def test_stop_keeps_a_capture_that_was_started_explicitly(self):
+        self.c.start()                                                          # diagnostics: capture opened on its own
+        self.assertTrue(pump(lambda: self.c.worker is not None and self.c.worker.latest() is not None, 10))
+        self.d.mode.setCurrentIndex(0); click(self.d.start_btn)
+        self.assertTrue(pump(lambda: self.c.farm.loop is not None and self.c.farm.loop.snapshot().running, 10))
+        self.d.refresh(); click(self.d.stop_btn)
+        self.assertFalse(self.c.farm.loop.snapshot().running)
+        self.assertTrue(self.c.worker.running)                                 # not ours: keeps running for diagnostics
 
     def test_live_mode_keeps_the_classic_safety_checks(self):
         self.d.mode.setCurrentIndex(1)                                          # Walk only

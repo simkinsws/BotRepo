@@ -1,0 +1,54 @@
+"""Diagnostic session recorder (OFF by default; for supervised validation runs only).
+
+Enabled only when the environment variable MSBOT_DIAG_RECORD names a folder. The vision worker then saves, for EVERY
+processed frame, the clean source frame (JPEG, no markers - exactly what the engine saw) and one JSON line with what the
+app shows for that frame: monster boxes (name, box, score), fresh/cached + age, character box, monster HP bars. With it a
+reviewer can rebuild the on-game overlay offline and check every box against the frame it came from (genuine false
+match vs stale display, D37). Recording never changes perception or decisions; a write error disables it."""
+import json
+import logging
+import os
+import time
+from pathlib import Path
+
+import cv2
+
+log = logging.getLogger("msbot.diag")
+ENV = "MSBOT_DIAG_RECORD"
+
+
+class DiagRecorder:
+    def __init__(self, folder, jpeg_quality=85):
+        self.dir = Path(folder); (self.dir / "frames").mkdir(parents=True, exist_ok=True)
+        self.log = open(self.dir / "session.jsonl", "a", encoding="utf-8")
+        self.q, self.n, self.t0, self.ok = int(jpeg_quality), 0, time.monotonic(), True
+        log.info("diagnostic session recording ON -> %s", self.dir)
+
+    @classmethod
+    def from_env(cls):
+        d = os.environ.get(ENV)
+        return cls(d) if d else None
+
+    def write(self, frame, obs):
+        if not self.ok or frame.image is None:
+            return
+        try:
+            name = f"f_{self.n:06d}.jpg"; self.n += 1
+            cv2.imwrite(str(self.dir / "frames" / name), frame.image, [cv2.IMWRITE_JPEG_QUALITY, self.q])
+            p = obs.player
+            row = {"i": self.n - 1, "t": round(frame.t - self.t0, 3), "frame": name,
+                   "fresh": bool(obs.monsters_fresh), "age_s": obs.monsters_age_s, "mon_status": obs.monsters_status.value,
+                   "player": None if p is None else [round(p.x, 1), round(p.feet_y, 1), [int(v) for v in p.box]],
+                   "monsters": [[m.name, [int(v) for v in m.box], round(m.confidence, 3)] for m in obs.monsters],
+                   "bars": [[int(v) for v in b.box] for b in obs.monster_bars]}
+            self.log.write(json.dumps(row) + "\n")
+            if self.n % 50 == 0:
+                self.log.flush()
+        except Exception:                                  # diagnostics must never break the vision worker
+            log.exception("diagnostic recording failed - disabled"); self.ok = False
+
+    def close(self):
+        try:
+            self.log.close()
+        except Exception:
+            pass

@@ -1,0 +1,26 @@
+{
+ "label": "Zombie Mushroom",
+ "game_names": [
+  "Zombie Mushroom"
+ ],
+ "settings": {
+  "threshold": 0.85,
+  "feet_offset": 42,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": "zombie_rec",
+  "x_offset": 0
+ },
+ "status": "Cosmic lab - live-validated (read-only + supervised e2e)",
+ "lab_only": true,
+ "limitations": [
+  "Cosmic lab only (MSBOT_LAB=1); not validated on Classic (D25).",
+  "Some poses not covered (temporary misses)."
+ ],
+ "provenance": {
+  "made_from": "recording cut, Cosmic Ant Tunnel I frame 80 (frozen MVP)",
+  "source_sha256": "7dccb700c157a7f6288d73e071493ef3288f855e6100b5ddbe1a272a4fddfee1",
+  "added_by": "tools/add_cosmic_lab_templates.py"
+ }
+}
