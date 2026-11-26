@@ -15,6 +15,7 @@ that ordinary profile, exactly as before.
 """
 import json
 import logging
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -35,7 +36,17 @@ USER_FARM_KEYS = ("attack_range_px", "platform_tol_px", "attack_dy_px", "min_hp_
                   "key_attack", "attack_burst_s", "attack_interval_s", "turn_tap_s", "estop_vk")
 
 
-DRAFT_SUFFIX = "  ·  Draft - not tested in the game yet"
+LAB_TITLES = PROJECT_DIR / "lab_titles"   # Cosmic (v83) lab only: minimap titles of the local test client
+
+
+def lab_mode():
+    """The Cosmic lab launcher (run_modern_lab.cmd) sets MSBOT_LAB=1: packs then use the lab's own minimap titles
+    (lab_titles/<pack id>.png) instead of the Classic ones; a pack without a lab title has none (map not confirmed:
+    the farm panel then allows Dry run only). Normal launchers never set it."""
+    return os.environ.get("MSBOT_LAB") == "1"
+
+
+DRAFT_SUFFIX ="  ·  Draft - not tested in the game yet"
 
 
 @dataclass(frozen=True)
@@ -110,9 +121,10 @@ def load_pack(d, lib=None):
         roi = tuple(int(v) for v in roi)
     if status not in ("draft", "tested"):
         raise ValueError(f"map {d.name}: status must be 'draft' or 'tested', not {status!r}")
+    title = _img(LAB_TITLES / f"{d.name}.png") if lab_mode() else _img(d / "title.png")
     return MapPack(id=d.name, name=j["name"], region=j.get("region", ""), version=int(j.get("version", 1)),
                    notes=j.get("notes", ""), monsters=mons, farm=farm, templates=tpl,
-                   title=_img(d / "title.png"), preview=_img(d / "preview.png"),
+                   title=title, preview=_img(d / "preview.png"),
                    photos={m.name: im for m in mons
                            if (im := _img(d / "photos" / f"{m.name}.png")) is not None or
                            (im := lib_photos.get(m.name)) is not None},
@@ -265,11 +277,18 @@ def build_profile(store, pack, enabled=None, old_store=None):
     return p
 
 
+def user_data_dir():
+    """data_maps (normal) or data_lab (Cosmic lab launcher: isolated, never mixed with the Classic set-ups)."""
+    return PROJECT_DIR / ("data_lab" if lab_mode() else "data_maps")
+
+
 def user_store(root=None):
     """The data folder of the map-library launcher (separate from the old data/ folder, which stays untouched)."""
-    return ConfigStore(root or PROJECT_DIR / "data_maps")
+    return ConfigStore(root or user_data_dir())
 
 
 def old_store():
-    d = PROJECT_DIR / "data"
+    """Read-only source of an existing character set-up: data/ (normal) or data_test800/ (the Cosmic test client's
+    calibration, lab only)."""
+    d = PROJECT_DIR / ("data_test800" if lab_mode() else "data")
     return ConfigStore(d) if (d / "profiles").exists() else None

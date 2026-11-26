@@ -9,7 +9,7 @@ from .config import PROJECT_DIR
 
 
 def main(argv=None):
-    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / "data_maps")
+    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))
     from .capture import WindowSource, enable_dpi_awareness
     from .diagnostics import setup_logging
     from . import maplib
@@ -47,7 +47,7 @@ def main(argv=None):
         def open_window(self, pack):
             self.pack = pack
             w = ModernWindow(self.store)
-            w.setWindowTitle(f"MS Farm Bot - {pack.shown_name}")
+            w.setWindowTitle(("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {pack.shown_name}")
             w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
             self.window = w
             w.show()

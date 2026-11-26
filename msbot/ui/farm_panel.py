@@ -195,9 +195,11 @@ class FarmPanel(QGroupBox):
     def map_status(self, image):
         """('ok' | 'wrong' | 'unseen' | 'off', shown pack or None)."""
         pack = self.expected_map()
+        from .. import maplib
+        if pack is not None and pack.title is None and maplib.lab_mode():
+            return "unseen", None                       # lab map without a lab title: never confirmed
         if pack is None or pack.title is None:
             return "off", None
-        from .. import maplib
         best = maplib.identify(image, getattr(self, "_all_packs", [pack]))
         shown = best[0][1] if best and best[0][0] >= maplib.TITLE_MIN else None
         if shown is None:
@@ -219,6 +221,8 @@ class FarmPanel(QGroupBox):
         st, shown = self.map_status(r.image)
         if st == "wrong":
             self.on_wrong_map(r.image, shown)
+        elif st == "unseen" and self._lab_read_only():
+            self._note = self.LAB_NOTE                    # lab Dry run: warn only, no input is ever sent
         elif st == "unseen":
             since = getattr(self, "_map_unseen_since", None)
             if since is None:
@@ -257,10 +261,27 @@ class FarmPanel(QGroupBox):
         if st == "wrong":
             return (f"The game shows {shown.name}, but this bot is set up for {exp.name}.\n\nUse Change map, or go to "
                     f"{exp.name} first.")
+        if st == "unseen" and self._lab_read_only():
+            log.warning("map guard (Cosmic lab): %s", self.LAB_NOTE)
+            self._note = self.LAB_NOTE
+            return None
         if st == "unseen":
             return (f"The bot cannot confirm the map: the minimap title of {exp.name} is not visible.\n\nOpen the "
                     f"minimap in the game (M) so its title shows, then start again.")
         return None
+
+    LAB_NOTE = ("LAB: map not confirmed (no Cosmic title for this map) - Dry run only, no input is sent. "
+                "Movement and attacks need a confirmed map.")
+
+    def _lab_read_only(self):
+        """Cosmic lab launcher, Dry run selected: an unconfirmed map only warns (read-only diagnostics). Every other
+        case keeps the normal guard: Movement / attacks are refused or stopped exactly as before."""
+        from .. import maplib
+        if not maplib.lab_mode():
+            return False
+        if self.loop is not None and self.loop.snapshot().running:   # the RUNNING loop's mode, not the combo box
+            return self.loop.snapshot().mode == "dry_run"
+        return self.mode.currentData() == "dry_run"
 
     # ---- helpers
     def _profile_dir(self):
