@@ -345,7 +345,8 @@ class PerceptionEngine:
             mm = MinimapObs(rect, source, age)
         lm = self._last_marker
         near = lm[0] if lm is not None and now - lm[1] <= MARKER_HINT_S else None
-        pos, st, det = find_marker(img, mm.rect, cfg, near)
+        style = "cosmic" if os.environ.get("MSBOT_LAB") == "1" else "classic"   # Cosmic marker looks different
+        pos, st, det = find_marker(img, mm.rect, cfg, near, style)
         if pos is not None:
             self._last_marker = (pos, now)
         return dict(minimap=mm, minimap_status=Status.OK, minimap_detail=detail, marker=pos, marker_status=st,

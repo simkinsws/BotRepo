@@ -129,6 +129,39 @@ class TestMinimap(unittest.TestCase):
         for a, b in zip(rect, S.MAP_RECT):
             self.assertLessEqual(abs(a - b), 1, (rect, S.MAP_RECT))
 
+    @staticmethod
+    def _paint(f, x, y, rows, colours):
+        for j, row in enumerate(rows):
+            for i, ch in enumerate(row):
+                if ch in colours:
+                    f[y + j, x + i] = colours[ch]
+
+    def test_cosmic_marker_profile_and_classic_unchanged(self):
+        # Measured 2026-11-26 (raw captures): Classic = filled pale-yellow disc; Cosmic = saturated yellow diamond
+        # outline around a pale near-white 2x2 centre (left out of the colour range). Plus two 'hay bale' blobs.
+        disc = ("..##..", ".####.", "######", "######", ".####.", "..##..")
+        ring = ("..##..", ".####.", "##oo##", "##oo##", ".####.", "..##..")
+        bale = ("#####", "#####", "#####")
+        mx, my = S.MAP_RECT[0], S.MAP_RECT[1]
+
+        def scene(marker_rows, colours):
+            f = S.scene(marker=None)
+            self._paint(f, mx + 40, my + 50, marker_rows, colours)
+            self._paint(f, mx + 120, my + 30, bale, {"#": (40, 190, 220)})
+            self._paint(f, mx + 150, my + 90, bale, {"#": (40, 190, 220)})
+            return f
+        classic = scene(disc, {"#": (51, 230, 255)})
+        cosmic = scene(ring, {"#": (2, 233, 238), "o": (136, 255, 255)})
+        r = S.MAP_RECT
+        pos, st, det = find_marker(classic, r, MinimapConfig())                    # Classic: unchanged behaviour
+        self.assertEqual(st, Status.OK, det); self.assertLessEqual(abs(pos[0] - 42.5), 1)
+        pos, st, _ = find_marker(cosmic, r, MinimapConfig())                       # Classic rule: the ring is no 'dot'
+        self.assertEqual(st, Status.AMBIGUOUS)
+        pos, st, det = find_marker(cosmic, r, MinimapConfig(), style="cosmic")     # Cosmic profile
+        self.assertEqual(st, Status.OK, det)
+        self.assertLessEqual(abs(pos[0] - 42.5), 1); self.assertLessEqual(abs(pos[1] - 52.5), 1)
+        self.assertEqual(find_marker(classic, r, MinimapConfig(), style="cosmic")[1], Status.AMBIGUOUS)  # never guess
+
     def test_marker_outside_frame_rect_and_colour_mismatch(self):
         f = S.scene()
         self.assertEqual(find_marker(f, (1300, 700, 1500, 900), MinimapConfig())[1], Status.OUT_OF_FRAME)

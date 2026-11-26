@@ -151,7 +151,29 @@ def dot_like(c):
     return 5 <= w <= 7 and 5 <= h <= 7 and abs(w - h) <= 1 and 0.60 <= a / float(w * h) <= 0.75
 
 
-def find_marker(frame, rect, cfg, near=None):
+COSMIC_PALE_S, COSMIC_PALE_V, COSMIC_RIM_S = 140, 230, 200
+
+
+def cosmic_dot_like(c, hsv, mask):
+    """The Cosmic (v83 lab) player marker, measured 2026-11-26 on raw 800x600 captures: a 6x6 saturated yellow
+    diamond outline (S ~255) around a pale, near-white 2x2 centre (S ~119, V 255) that the marker colour range leaves
+    out -> a ring of ~20 px. (The Classic marker is a filled paler disc, see dot_like.) `hsv`/`mask` cover the minimap
+    rect, in the same coordinates as the component."""
+    w, h = c[2], c[3]
+    if not (5 <= w <= 7 and 5 <= h <= 7 and abs(w - h) <= 1):
+        return False
+    cx, cy = int(c[0] + 0.5), int(c[1] + 0.5)                           # the 2x2 centre around the blob centre
+    core_hsv = hsv[cy - 1:cy + 1, cx - 1:cx + 1].reshape(-1, 3); core_mask = mask[cy - 1:cy + 1, cx - 1:cx + 1].reshape(-1)
+    if core_hsv.shape[0] != 4:
+        return False
+    hole = core_mask == 0
+    pale = hole & (core_hsv[:, 1] < COSMIC_PALE_S) & (core_hsv[:, 2] >= COSMIC_PALE_V)
+    x1, y1 = int(c[0] - w / 2 + 0.5), int(c[1] - h / 2 + 0.5)
+    rim = hsv[y1:y1 + h, x1:x1 + w][mask[y1:y1 + h, x1:x1 + w] > 0]
+    return int(pale.sum()) >= 2 and rim.size > 0 and float(rim[:, 1].mean()) >= COSMIC_RIM_S
+
+
+def find_marker(frame, rect, cfg, near=None, style="classic"):
     """((x, y) local to rect | None, status, detail). near: the last accepted marker position (recent) - with several
     yellow blobs (live 2026-11-22, Forest of Wisdom: yellow-green bits of the minimap art) the one within
     MARKER_NEAR_R of it is taken when every other blob is far away; otherwise AMBIGUOUS as before."""
@@ -170,7 +192,12 @@ def find_marker(frame, rect, cfg, near=None):
             if len(close) == 1 and all(v >= 2 * MARKER_NEAR_R for i, v in enumerate(d) if i != close[0]):
                 c = comps[close[0]]
                 return (round(c[0], 1), round(c[1], 1)), Status.OK, f"blob {c[2]}x{c[3]} by continuity ({where})"
-        dots = [c for c in comps if dot_like(c)]               # tie-breaker: exactly one blob shaped like the dot
+        if style == "cosmic":                                   # tie-breaker: exactly one blob shaped like the dot
+            hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
+            mask = cv2.inRange(hsv, np.array(cfg.marker_hsv_lower, np.uint8), np.array(cfg.marker_hsv_upper, np.uint8))
+            dots = [c for c in comps if cosmic_dot_like(c, hsv, mask)]
+        else:
+            dots = [c for c in comps if dot_like(c)]
         if len(dots) == 1:
             c = dots[0]
             return (round(c[0], 1), round(c[1], 1)), Status.OK, f"round dot {c[2]}x{c[3]} among {len(comps)} blobs ({where})"
