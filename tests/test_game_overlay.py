@@ -29,9 +29,20 @@ class FakeU32:
     def SetWindowLongW(self, h, i, v): self.calls.append(("style", v)); return 1
     def SetLayeredWindowAttributes(self, h, key, a, f): self.calls.append(("key", key, f)); return 1
     def SetWindowDisplayAffinity(self, h, v): self.calls.append(("affinity", v)); return 1 if self.affinity_ok else 0
-    def SetWindowLongPtrW(self, h, i, v): self.calls.append(("owner", v.value)); self.owner = v.value; return 1
-    def GetWindow(self, h, cmd): return getattr(self, "owner", 0) if cmd == 4 else 0
-    def SetWindowPos(self, h, after, x, y, w, hh, f): self.calls.append(("pos", x, y, w, hh)); return 1
+    def SetWindowLongPtrW(self, h, i, v): self.calls.append(("owner", v.value or 0)); self.owner = v.value or 0; return 1
+    def GetWindow(self, h, cmd):
+        if cmd == 4: return getattr(self, "owner", 0)
+        if cmd == 3: return getattr(self, "above_game", 0)
+        return 0
+    def GetForegroundWindow(self): return getattr(self, "fg", 0)
+    def SetWindowPos(self, h, after, x, y, w, hh, f):
+        a = None if after is None else (after.value if hasattr(after, "value") else after)
+        if a is not None and a >= 2 ** 63: a -= 2 ** 64                         # (HWND)-1 / -2 as signed
+        if f & 0x3 == 0x3:
+            self.calls.append(("z", a))
+            if a != -1: self.above_game = h.value                               # Windows: the overlay is now above the game
+        else: self.calls.append(("pos", x, y, w, hh))
+        return 1
 
 
 def obs(fresh=True, age=0.0):
@@ -60,22 +71,35 @@ class TestOverlay(unittest.TestCase):
         self.assertFalse(bad.follow(0x1234, (10, 20, 1366, 768)))                  # never shown unprotected
         self.assertFalse(bad.isVisible())
 
-    def test_follows_the_game_client_area_and_is_owned_by_it(self):
-        ov = self.overlay(); ov.prepare()
+    def test_follows_the_game_client_area_and_is_never_owned_by_it(self):
+        ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare()
         self.assertTrue(ov.follow(0x1234, (40, 71, 1366, 768)))
-        self.assertIn(("owner", 0x1234), ov.win32.calls); self.assertIn(("pos", 40, 71, 1366, 768), ov.win32.calls)
+        self.assertNotIn(("owner", 0x1234), ov.win32.calls)                      # no cross-process owner (cursor bug)
+        self.assertIn(("pos", 40, 71, 1366, 768), ov.win32.calls)
         n = len(ov.win32.calls); ov.follow(0x1234, (40, 71, 1366, 768))
         self.assertEqual(len(ov.win32.calls), n)                                  # nothing redone when unchanged
 
-    def test_owner_is_reapplied_after_qt_resets_it(self):
-        # live Cosmic 2026-11-26: Qt cleared the owner when showing the window -> the focused game covered the overlay
-        ov = self.overlay(); ov.prepare()
+    def test_an_existing_owner_is_removed(self):
+        ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare()
+        ov.win32.owner = 0x1234                                                  # e.g. set by an older build
         ov.follow(0x1234, (40, 71, 800, 600))
-        self.assertEqual(ov.win32.owner, 0x1234)
-        ov.win32.owner = 0                                        # what Qt's show / re-create does
+        self.assertEqual(ov.win32.owner, 0); self.assertIn(("owner", 0), ov.win32.calls)
+
+    def test_topmost_only_while_the_game_has_focus_else_just_above_the_game(self):
+        ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare()
+        ov.win32.fg = 0x1234                                                     # game focused
         ov.follow(0x1234, (40, 71, 800, 600))
-        self.assertEqual(ov.win32.owner, 0x1234)                  # restored on the next frame
-        self.assertEqual([c for c in ov.win32.calls if c[0] == "owner"], [("owner", 0x1234), ("owner", 0x1234)])
+        self.assertIn(("z", -1), ov.win32.calls)                                 # HWND_TOPMOST
+        ov.win32.calls.clear(); ov.follow(0x1234, (40, 71, 800, 600))
+        self.assertEqual(ov.win32.calls, [])                                     # unchanged: no repeated calls
+        ov.win32.fg = 0x9999; ov.win32.above_game = 0x5555                       # another program in front
+        ov.follow(0x1234, (40, 71, 800, 600))
+        self.assertIn(("z", 0x5555), ov.win32.calls)                             # inserted right above the game
+        ov.win32.calls.clear(); ov.follow(0x1234, (40, 71, 800, 600))
+        self.assertEqual(ov.win32.calls, [])                                     # already right above the game
+        ov.win32.above_game = 0                                                  # game became the top normal window
+        ov.follow(0x1234, (40, 71, 800, 600))
+        self.assertIn(("z", -2), ov.win32.calls)                                 # HWND_NOTOPMOST
 
     def test_draws_and_marks_the_target(self):
         ov = self.overlay(); ov.prepare(); ov.resize(1366, 768)

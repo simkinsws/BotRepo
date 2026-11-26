@@ -6,8 +6,10 @@ How it stays out of the bot's own capture (measured 24 Nov 2026, Windows 10 buil
   - that call FAILS (error 8) on windows with per-pixel alpha (Qt's translucent windows), so the overlay is a layered
     window with a COLOUR KEY: every pixel of KEY becomes see-through (anti-aliased edges blend into a dark outline);
   - if the exclusion cannot be set, the overlay is NOT shown at all (the bot must never see its own markers).
-The window is click-through (WS_EX_TRANSPARENT), never takes focus (WS_EX_NOACTIVATE) and is OWNED by the game
-window: it stays just above the game (not above other programs) and hides when the game is minimized."""
+The window is click-through (WS_EX_TRANSPARENT) and never takes focus (WS_EX_NOACTIVATE). It is NOT owned by the
+game window (a cross-process owner links the bot's and the game's input state: the game then hid the cursor over the
+bot and blocked its buttons - live 2026-11-27). Instead: topmost while the game is the foreground window, otherwise
+placed directly above the game in the z-order (never above other programs)."""
 import ctypes
 import logging
 import re
@@ -21,8 +23,9 @@ log = logging.getLogger("msbot.ui")
 KEY = QColor(1, 1, 1)                          # see-through colour (never drawn on purpose)
 GWL_EXSTYLE, GWLP_HWNDPARENT = -20, -8
 WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x20, 0x80, 0x08000000
-LWA_COLORKEY, WDA_EXCLUDEFROMCAPTURE, GW_OWNER = 1, 0x11, 4
-SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x10, 0x40
+LWA_COLORKEY, WDA_EXCLUDEFROMCAPTURE, GW_OWNER, GW_HWNDPREV = 1, 0x11, 4, 3
+SWP_NOACTIVATE, SWP_SHOWWINDOW, SWP_NOSIZE, SWP_NOMOVE = 0x10, 0x40, 0x1, 0x2
+HWND_TOPMOST, HWND_NOTOPMOST, WS_EX_TOPMOST = -1, -2, 0x8
 
 YOU, MON, CACHED, BAR, TARGET, EDGE, TEXT = (QColor(255, 220, 0), QColor(60, 230, 90), QColor(170, 170, 170),
                                             QColor(255, 150, 0), QColor(255, 60, 60), QColor(255, 80, 255),
@@ -45,7 +48,7 @@ class GameOverlay(QWidget):
         self.win32 = win32 if win32 is not None else (_u32() if hasattr(ctypes, "WinDLL") else None)
         self.capture_hidden = False             # True only after Windows confirmed the capture exclusion
         self.obs = None; self.farm = None; self.status = None; self.heights = {}
-        self._owner = None; self._rect = None
+        self._owner = None; self._rect = None; self._top = None
 
     # ------------------------------------------------------------------ Windows setup
     def prepare(self):
@@ -67,23 +70,35 @@ class GameOverlay(QWidget):
         return True
 
     def follow(self, game_hwnd, client_rect):
-        """Sit exactly on the game's client area (physical pixels), owned by the game window."""
+        """Sit exactly on the game's client area (physical pixels): topmost while the game has focus, otherwise just
+        above the game window. Never owned by the game (see module doc)."""
         if not self.capture_hidden:
             return False
         u = self.win32; h = ctypes.c_void_p(int(self.winId()))
         if not self.isVisible():
-            self.show()
-        # Ownership AFTER show and checked against Windows every time: Qt's Windows backend resets the owner when it
-        # shows the window (no transient parent), which left the overlay unowned - the focused game then covered it
-        # (live Cosmic 2026-11-26: owner 0, overlay below the game in z-order). Owned = always just above the game.
-        if (u.GetWindow(h, GW_OWNER) or 0) & 0xFFFFFFFF != int(game_hwnd) & 0xFFFFFFFF:
-            u.SetWindowLongPtrW(h, GWLP_HWNDPARENT, ctypes.c_void_p(game_hwnd))   # stays above the game only
+            self.show(); self._top = None                  # z-order is re-established after every show
+        if (u.GetWindow(h, GW_OWNER) or 0) & 0xFFFFFFFF:            # an owner (e.g. from an older build): remove it
+            u.SetWindowLongPtrW(h, GWLP_HWNDPARENT, ctypes.c_void_p(0))
         self._owner = game_hwnd
+        flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        top = (u.GetForegroundWindow() or 0) & 0xFFFFFFFF == int(game_hwnd) & 0xFFFFFFFF
+        if top and self._top is not True:
+            u.SetWindowPos(h, ctypes.c_void_p(HWND_TOPMOST), 0, 0, 0, 0, flags)
+        elif not top:
+            above = (u.GetWindow(ctypes.c_void_p(game_hwnd), GW_HWNDPREV) or 0) & 0xFFFFFFFF
+            if above != int(h.value) & 0xFFFFFFFF or self._top is not False:
+                # insert directly above the game: after the window that is above it (losing topmost), or at the top
+                # of the normal windows when the game is the top normal window
+                if above and not (u.GetWindowLongW(ctypes.c_void_p(above), GWL_EXSTYLE) & WS_EX_TOPMOST):
+                    u.SetWindowPos(h, ctypes.c_void_p(above), 0, 0, 0, 0, flags)
+                else:
+                    u.SetWindowPos(h, ctypes.c_void_p(HWND_NOTOPMOST), 0, 0, 0, 0, flags)
+        self._top = top
         if client_rect != self._rect:
             x, y, w, hh = client_rect                      # physical pixels; Qt geometry is in logical pixels
             dpr = self.devicePixelRatioF() or 1.0
             self.setGeometry(round(x / dpr), round(y / dpr), round(w / dpr), round(hh / dpr))
-            u.SetWindowPos(h, None, int(x), int(y), int(w), int(hh), SWP_NOACTIVATE)   # exact physical placement
+            u.SetWindowPos(h, None, int(x), int(y), int(w), int(hh), SWP_NOACTIVATE | 0x4)   # exact placement, z kept
             self._rect = client_rect
         return True
 
