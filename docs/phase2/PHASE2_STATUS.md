@@ -20,48 +20,61 @@ Branch `phase2-global-library` (from `map-drafts` 5c9adaa). Last working configu
   - Forest South of Ellinia gains Green Snail.
 - **Equivalence tests** (`tests/test_library.py`) compare every pack with the pre-Phase 2 snapshot.
 
-## Benchmark: monster stage per search (ms), 1366×768, band of 270 rows × full width (D18)
-| Pack | Species | Before median / p95 | After median / p95 | Boxes per frame before → after |
-|---|---|---|---|---|
-| Perion Street Corner (tested) | 3 | 51.7 / 182 | 50.8 / 160 (15 repeats; first run 62 = noise) | 1.43 → 1.43 |
-| Forest of Wisdom (tested) | 3 | 55.4 / 165 | 55.5 / 169 | 3.23 → 3.23 |
-| Forest South of Ellinia (draft) | 4 → 5 | 68.3 / 205 | 85.0 / 256 | 0.66 → 2.67 |
-| Henesys Hunting Ground I (draft) | 4 → 12 | 66.0 / 200 | **212.3 / 634** | **0.00 → 3.01** |
+## Benchmark: monster stage per search, 1366×768 Classic frames, band of 270 rows × full width (D18)
+Bounded parallel search, 3 threads (`MSBOT_MONSTER_THREADS`; 1 = sequential). Identical results: **2,214
+comparisons on 123 real frames, 0 differences** (permanent test `tests/test_parallel_monsters.py`).
 
-- p95 includes the engine's periodic exact check (every 10th search).
-- The library loads in 0.02–0.03 s.
-- Each species costs about 17 ms (coarse search) in this band, roughly independent of template size, so the time
-  grows linearly with species count.
+| Pack | Species | Before, sequential: median / p95 / CPU per search | Phase 2, 3 threads: median / p95 / CPU per search |
+|---|---|---|---|
+| Perion Street Corner (tested) | 3 | 50.5 / 175 / 100 ms | **23.2 / 96 / 99 ms** |
+| Forest of Wisdom (tested) | 3 | 52.3 / 156 / 82 ms | **26.1 / 102 / 105 ms** |
+| Forest South of Ellinia (draft) | 5 | 87.6 / 268 / 135 ms | **47.3 / 161 / 176 ms** |
+| Henesys Hunting Ground I (draft) | 12 | 212.6 / 644 / 331 ms | **104.1 / 371 / 452 ms** (target 95–110 ms) |
 
-## Open blocker: Henesys Hunting Ground I monster stage is 212 ms (target ≤ 80 ms)
-This is a genuine performance blocker, not a correctness problem: the stage grows with the 12 templates on that map.
-Measured options (Classic dev clip):
-1. **Search species in parallel threads inside `detect_monsters`** (results identical; OpenCV `matchTemplate` releases
-   the GIL). Henesys: 200 → 103 ms (4 threads), 95 ms (6 threads). Ellinia: 41 ms.
-2. **Default-off for the two weakest Orange Mushroom poses on this map** (`hit`, `pose2`; together 12 of 256 boxes
-   on the dev clip, 4.7 %). They stay in the library and the pack, and the user can tick them. That is about
-   −35 ms.
+- p95 includes the engine's periodic exact check.
+- 4 threads gave 96 ms on Henesys for about 15 % more CPU, so 3 threads were chosen.
+- All Orange Mushroom poses stay enabled.
+- The library loads in 0.02 s.
 
-Recommended: 1 + 2 → about 80 ms expected for Henesys. Both need the user's approval:
-- option 1 changes the detector's execution, not its results;
-- option 2 changes a pack default.
+## Cosmic lab (`run_modern_lab.cmd`)
+- **Setup:**
+  - 800×600, data folder `data_lab`;
+  - Cosmic minimap titles in `lab_titles/` (Henesys Hunting Ground I, Forest South of Ellinia, Perion Street
+    Corner), made with `tools/lab_title.py`; Classic packs untouched;
+  - a recognised map gets the normal map guard;
+  - an unconfirmed map allows Dry run only (warning), with no input engine; Walk/Attack refused or stopped;
+  - normal launchers unchanged.
+- **Calibration** (2026-11-26, `data_lab` only): head template facing left and right (both detected at 1.000, correct
+  facing), feet 63 px, HP and MP bars (100 % read correctly). Done with the existing profile API on 2 read-only
+  frames; the user turned the character once.
 
-## Second blocker: Cosmic map titles are not recognised (Practice check, deliverable 8)
-- The map chooser and the map guard identify the map by its minimap title, and the packs hold **Classic** title
-  images.
-- On v83 lab frames, the best title scores are 0.48–0.50 (Dangerous Forest 0.84), below the required 0.90. So with
-  the Classic packs, the bot would refuse to start in the Cosmic lab, or the map guard would stop it.
-- Simplest proposal: a **lab launcher** `run_modern_lab.cmd`:
-  - 800×600 allowed (`MSBOT_TEST_800X600=1`), with its own data folder `data_lab`;
-  - the map is chosen by hand;
-  - a title mismatch only **warns** in this test mode (Practice only), and never in the normal launchers.
-  - No v83 metadata is mixed into the Classic packs (D11).
+## Read-only Practice verification in Cosmic (2026-11-26, Henesys Hunting Ground I)
+- **Lab app:** Practice started and stopped by the user. The farm loop ran in `dry_run`; no map-guard warning, so
+  the map was confirmed by its lab title.
+- **Headless check, 60 s, 377 frames:** the same components (PerceptionEngine + FarmLoop dry_run, no input
+  engine) with the `data_lab` setup.
+  - Map confirmed in 38 of 38 checks; character found in 377 of 377 frames.
+  - Monsters recognised: Blue Snail (338 frame-observations), red snail "snail" (389), Shroom (358).
+  - Dry-run decisions included "would walk left/right"; nothing was sent.
+  - Monster stage at 800×600: 72 ms median, 297 ms p95.
+  - The planner was mostly PAUSED with **"game window is not in front"**: the existing safety pause, because the bot
+    or terminal was in front. That is correct behaviour.
+- **Offline lab recognition on saved v83 recordings:** Perion Street Corner 60/60, Forest South of Ellinia 60/60;
+  Henesys Hunting Ground II (no pack) correctly not recognised 60/60.
+
+## Known limitations (carried forward, not fixed: D30/D32)
+- **Cosmic minimap:** several yellow dots make the player marker AMBIGUOUS. This affects edges and map-position
+  search in the lab, not monster recognition.
+- **Live Practice in Cosmic was done on one map** (Henesys Hunting Ground I). The other two lab maps were checked
+  offline only.
+- **The white-face Orange Mushroom was not seen** in the live Henesys Hunting Ground I check; none were in the
+  searched band.
+- **Inherited from L1:** the bridge snail miss; `red_snail` + `snail_perion` double boxes; limited cross-map
+  validation.
+- **CPU:** the parallel search uses about 1.0–1.4× the CPU per search of the sequential one, spread over up to
+  about 3 cores.
 
 ## Tests
-- `.venv-ui`: 332 OK (1 skipped).
-- `.venv`: 315 OK (48 skipped).
-- Previously 318 / 301; 14 new tests (`test_library`, `test_migrate`).
-
-## Not done yet
-- **Practice check in the Cosmic lab** (deliverable 8). It depends on the lab launcher above and the user's game
-  session.
+- `.venv-ui`: 340 OK (1 skipped).
+- `.venv`: 323 OK (48 skipped).
+- Before Phase 2: 318 / 301. New test files: `test_library`, `test_migrate`, `test_lab`, `test_parallel_monsters`.
