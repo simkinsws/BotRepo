@@ -452,7 +452,7 @@ class ModernCalibrationDialog(CalibrationDialog):
             nm = k.replace("character_", "character ").replace("monster_", "").replace("_", " ")
             v.addWidget(label(nm, "caption", wrap=True)); v.addWidget(label(f"{img.shape[1]}x{img.shape[0]}", "caption"))
             self.prev_grid.addWidget(t, i // 2, i % 2)
-        n = sum(1 for k in self.profile.templates if k.startswith("character_"))
+        n = sum(1 for k in self.profile.templates if k in ("character_left", "character_right"))
         if hasattr(self, "status"):
             self.status.setText(f"{len(self.profile.monsters)} monsters, {len(self.profile.templates)} templates"
                                 + ("" if n == 2 else "  -  character needs both facings"))

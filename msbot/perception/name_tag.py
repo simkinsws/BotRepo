@@ -33,11 +33,37 @@ def tight_to_text(crop):
     """The user's selection cut down to the bounding box of the white text (less background in the template).
     Returns (crop, (dx1, dy1, dx2, dy2) inside the selection) or (None, None) when no text is found."""
     g = cv2.cvtColor(crop[..., :3], cv2.COLOR_BGR2GRAY)
-    ys, xs = np.nonzero(g > TEXT_MIN)
+    white = (g > TEXT_MIN).astype(np.uint8)
+    if white.sum() < 10:
+        return None, None
+    # the name sits in a DARK tag box; bright scenery around it (hay, grass, sky, a weapon) must not count as text:
+    # a text pixel is a white pixel with enough dark tag-box pixels around it
+    dark_near = cv2.blur((g < 110).astype(np.float32), (5, 5))
+    white = white * (dark_near >= 0.3).astype(np.uint8)
+    if white.sum() < 10:
+        return None, None
+    # the name is ONE row of letters: join letters horizontally, keep the group with the most text pixels
+    n, lab = cv2.connectedComponents(cv2.dilate(white, np.ones((1, 7), np.uint8)))
+    best = max(range(1, n), key=lambda i: int(white[lab == i].sum()))
+    white = white * (lab == best).astype(np.uint8)
+    ys, xs = np.nonzero(white)
     if len(xs) < 10:
         return None, None
     x1, y1, x2, y2 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
     return np.ascontiguousarray(crop[y1:y2, x1:x2, :3]), (x1, y1, x2, y2)
+
+
+def _longest_run(flags):
+    """(start, end) of the longest run of True values, or None."""
+    best, start = None, None
+    for i, f in enumerate(list(flags) + [False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            if best is None or i - start > best[1] - best[0]:
+                best = (start, i)
+            start = None
+    return best
 
 
 def centre(box):
