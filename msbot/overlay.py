@@ -70,9 +70,17 @@ def draw_observation(image, o, farm=None):
     p = o.player
     if p is not None:
         x1, y1, x2, y2 = (int(v) for v in p.box)
-        cv2.rectangle(out, (x1, y1), (x2, y2), GREEN, 2)
-        cv2.drawMarker(out, (int(p.x), int(p.feet_y)), GREEN, cv2.MARKER_TILTED_CROSS, 12, 2)
-        _label(out, f"ME {p.facing} {p.confidence:.3f}", x1, y1 - 4, GREEN)
+        src = getattr(o, "player_source", "") or "head"
+        col = GREEN if src == "head" else YELLOW                 # yellow: position from tracking or the name tag
+        cv2.rectangle(out, (x1, y1), (x2, y2), col, 2)
+        cv2.drawMarker(out, (int(p.x), int(p.feet_y)), col, cv2.MARKER_TILTED_CROSS, 12, 2)
+        _label(out, f"ME [{src}] {p.facing} {p.confidence:.3f}", x1, y1 - 4, col)
+    nb = getattr(o, "name_box", None)
+    if nb is not None:                                           # optional name-tag reference (its own box)
+        x1, y1, x2, y2 = (int(v) for v in nb)
+        ok = o.name_score >= 0.80
+        cv2.rectangle(out, (x1 - 2, y1 - 2), (x2 + 2, y2 + 2), CYAN if ok else GREY, 1)
+        _label(out, f"NAME {o.name_score:.2f}", x1, y2 + 14, CYAN if ok else GREY)
     col = RED if o.monsters_fresh else GREY                 # grey = cached result from an earlier frame
     for m in o.monsters:
         x1, y1, x2, y2 = (int(v) for v in m.box)

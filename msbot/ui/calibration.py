@@ -23,6 +23,8 @@ TARGETS = [
     ("char_left", "Character head - facing LEFT (drag ~15x15 on the HAIR, above the eyes - eyes blink)"),
     ("char_right", "Character head - facing RIGHT (same body region)"),
     ("char_feet", "Character feet (click the point where the feet touch the ground)"),
+    ("char_name", "Character NAME TAG (optional): drag a box around YOUR name under the character - the text is "
+                  "cut out automatically; helps when the face is hidden (rope, back view)"),
     ("mon_left", "Monster - facing LEFT (drag ~10x10 on a stable part)"),
     ("mon_right", "Monster - facing RIGHT"),
     ("mon_feet", "Monster feet (click under the monster whose template you just took)"),
@@ -362,6 +364,24 @@ class CalibrationDialog(QDialog):
             self.profile = p.with_template(tk, t)
             self._last_monster_top[m.name] = self._sel[1]
             return f"Monster '{m.name}' {facing} template set ({t.shape[1]}x{t.shape[0]})."
+        if key == "char_name":
+            from ..perception.name_tag import tight_to_text
+            sel = crop(f, self._sel)
+            t, off = tight_to_text(sel) if sel is not None else (None, None)
+            if t is None:
+                raise ValueError("No white name text in the selection - drag around the name under your character.")
+            dx1, dy1, _, _ = off
+            if not (5 <= t.shape[0] <= 20 and 10 <= t.shape[1] <= 160):
+                raise ValueError(f"Name selection {t.shape[1]}x{t.shape[0]} px does not look like a name tag.")
+            pl, st, det = detect_character(f, p)
+            if pl is None:
+                raise ValueError(f"The character must be recognised on this frame first ({st.value}: {det}).")
+            x1, y1 = self._sel[0] + dx1, self._sel[1] + dy1
+            ncx, ncy = x1 + t.shape[1] / 2, y1 + t.shape[0] / 2
+            self.profile = replace(p.with_template(character_key("name"), t), character=replace(
+                p.character, name_dx=int(round(ncx - pl.x)), name_dy=int(round(ncy - pl.feet_y))))
+            return (f"Name tag set ({t.shape[1]}x{t.shape[0]} px, text only); it is used only when the head is not "
+                    f"found or tracking disagrees.")
         if key == "char_feet":
             pl, st, det = detect_character(f, p)
             if pl is None:

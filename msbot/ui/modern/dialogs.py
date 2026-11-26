@@ -319,7 +319,7 @@ class ModernMapChooser(MapChooser):
 
 # ====================================================================== Calibration
 SHORT = {"mon_quick": "Monster - quick setup (recommended)", "char_left": "Character - facing left",
-         "char_right": "Character - facing right", "char_feet": "Character feet", "mon_left": "Monster - facing left",
+         "char_right": "Character - facing right", "char_feet": "Character feet", "char_name": "Character name tag (optional)", "mon_left": "Monster - facing left",
          "mon_right": "Monster - facing right", "mon_feet": "Monster feet", "hp": "HP bar", "mp": "MP bar",
          "minimap": "Minimap area (manual)", "marker": "Minimap marker colour"}
 HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most distinctive part, e.g. its eye, close to "
@@ -327,6 +327,8 @@ HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most distin
        "char_left": "Turn your character LEFT, then drag about 15x15 on the hair, above the eyes (the eyes blink).",
        "char_right": "Turn your character RIGHT, then drag the same part of the head.",
        "char_feet": "Click the point where your character's feet touch the ground.",
+       "char_name": "Optional: drag a box around YOUR name under the character. Only the text is kept. It helps "
+                    "when the face is hidden (rope, back view); the head stays the main reference.",
        "mon_left": "Drag about 10x10 on a stable part of a monster facing LEFT.",
        "mon_right": "Drag the same part of a monster facing RIGHT.",
        "mon_feet": "Click under the monster whose template you just took.",

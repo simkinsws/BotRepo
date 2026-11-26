@@ -151,7 +151,13 @@ class GameOverlay(QWidget):
             p.setPen(QPen(YOU, 2)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(QRectF(x1 - 3, y1 - 3, x2 - x1 + 6, y2 - y1 + 6))
             p.drawLine(QPointF(pl.x - 18, pl.feet_y), QPointF(pl.x + 18, pl.feet_y))
-            self._label(p, "YOU", x1 - 4, y1 - 6, YOU)
+            src = getattr(o, "player_source", "") or "head"
+            self._label(p, "YOU" if src == "head" else f"YOU ({src})", x1 - 4, y1 - 6, YOU)
+        nb = getattr(o, "name_box", None)
+        if nb is not None and getattr(o, "name_score", 0.0) >= 0.80:   # optional name-tag reference: its own box
+            x1, y1, x2, y2 = nb
+            p.setPen(QPen(QColor(0, 220, 255), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRectF(x1 - 2, y1 - 2, x2 - x1 + 4, y2 - y1 + 4))
             if self.farm is not None and self.status is not None and getattr(self.status, "running", False):
                 rng = self.farm.attack_range_px          # attack reach, both sides
                 p.setPen(QPen(QColor(255, 220, 0, 255), 1, Qt.PenStyle.DotLine))

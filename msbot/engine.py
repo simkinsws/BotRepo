@@ -9,14 +9,18 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from .observation import CaptureStatus, MinimapObs, MonsterObs, Observation, Status
+import statistics
+from collections import deque
+
+from .observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status
 from .perception.character import TRACK_R, detect_character
 from .perception.minimap import MinimapLock, find_marker
 from .perception.map_learn import BarHeightLearner, MapScaleMeter
 from .perception.monster_bar import find_bars
 from .perception.monsters import detect_monsters
 from .perception.vitals import bar_percent
-from .config import UNKNOWN_MAP_ID
+from .config import UNKNOWN_MAP_ID, character_key
+from .perception.name_tag import centre as name_centre, find_name
 from .scheduler import LookScheduler
 
 log = logging.getLogger("msbot.engine")
@@ -28,6 +32,8 @@ TRACK_R_MAX = 100.0
 CHAR_FULL_EVERY_S = 0.5        # lost character: full-frame search at most this often (live cost ~96 ms) ...
 CHAR_FULL_MAX_S = 1.0          # ... skipped on monster-search frames, but never postponed longer than this
 MAX_CACHE_S = 0.5              # hard upper bound on the age of a cached monster list
+NAME_WIN_X, NAME_WIN_UP, NAME_WIN_DOWN = 120, 30, 60   # name search window under a directly matched head
+NAME_AGREE_PX = 40           # name-derived and tracked head positions further apart than this: trust the name
 COARSE_CHECK_EVERY = 10        # the fast monster search is compared with the full search on run 0, 10, 20, ...
 
 
@@ -56,6 +62,9 @@ class PerceptionEngine:
         self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
         self.bar_learner = BarHeightLearner()
         self.scheduler = LookScheduler()       # unknown map only: active looks + K rotating looks per search
+        self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}   # name - head x, per facing (learned)
+        self._name_dy = deque(maxlen=30)                                           # name - feet y (learned)
+        self._last_facing = None
 
     @property
     def profile(self):
@@ -71,7 +80,8 @@ class PerceptionEngine:
             self._profile, self._pending = self._pending, None
             self._mon = None; self._mm_lock.reset(); self._last_player = None; self._char_full_t = -1e9
             self._fresh = None
-            self.scheduler.reset()
+            self.scheduler.reset(); self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}
+            self._name_dy = deque(maxlen=30); self._last_facing = None
             self.coarse_ok, self._mon_runs = True, 0
             self.scale_meter.reset(); self.bar_learner = BarHeightLearner()     # another profile = another map
             self._last_marker = None
@@ -124,6 +134,12 @@ class PerceptionEngine:
             out.update(_split(r, "player"))
             if out["player"] is None and near is not None:
                 self._char_full_t = frame.t              # the local miss already fell back to a full search
+        if p.template(character_key("name")) is not None:              # optional name-tag reference
+            r = run("name", lambda: self._name_step(img, p, out))
+            if isinstance(r, Exception):
+                out["player_source"] = self._source(out)
+        else:
+            out["player_source"] = self._source(out)
         pl = out.get("player")
         self._last_player = (pl.x, (pl.box[1] + pl.box[3]) / 2, frame.t) if pl is not None else None
         if pl is not None:
@@ -189,6 +205,51 @@ class PerceptionEngine:
             out.update({kind: v, f"{kind}_status": st, f"{kind}_detail": det})
         out["timings_ms"] = tm
         return Observation(**out)
+
+    @staticmethod
+    def _source(out):
+        if out.get("player") is None:
+            return ""
+        return "tracked" if "tracked" in (out.get("player_detail") or "") else "head"
+
+    def _name_step(self, img, p, out):
+        """Complementary name-tag evidence. A DIRECT head match is never changed (it only teaches the per-facing
+        head-to-name offsets, which differ with facing and pose). The name supplies the position when the head is
+        lost (rope, back view, flash) and overrides head TRACKING only when the two disagree clearly."""
+        cfg = p.character
+        head, det = out.get("player"), out.get("player_detail") or ""
+        src = self._source(out)
+        # head matched directly: the name is only looked for right under it (learning + debug box; cheap);
+        # head lost or only tracked: the whole frame above the HUD
+        rect = (head.x - NAME_WIN_X, head.feet_y - NAME_WIN_UP, head.x + NAME_WIN_X, head.feet_y + NAME_WIN_DOWN)             if src == "head" else None
+        score, box = find_name(img, p.template(character_key("name")), rect=rect)
+        out["name_score"], out["name_box"] = round(score, 3), box
+        if src == "head":
+            self._last_facing = head.facing
+        if box is None or score < cfg.name_threshold:
+            out["player_source"] = src
+            return
+        nx, ny = name_centre(box)
+        if src == "head":
+            self._name_dx[head.facing].append(nx - head.x); self._name_dy.append(ny - head.feet_y)
+            out["player_source"] = src
+            return
+        facing = head.facing if head is not None else (self._last_facing or "left")
+        dxs = self._name_dx[facing]
+        dx = statistics.median(dxs) if len(dxs) >= 3 else cfg.name_dx
+        dy = statistics.median(self._name_dy) if len(self._name_dy) >= 3 else cfg.name_dy
+        x, feet = nx - dx, ny - dy
+        if src == "tracked" and abs(x - head.x) <= NAME_AGREE_PX and abs(feet - head.feet_y) <= NAME_AGREE_PX:
+            out["player_detail"] = det + f"; name tag agrees ({score:.2f})"
+            out["player_source"] = src
+            return
+        t = p.template(character_key(facing))
+        tw, th = (t.shape[1], t.shape[0]) if t is not None else (15, 15)
+        top = feet - cfg.feet_offset
+        why = "head not found" if head is None else f"head tracking disagreed at {head.x:.0f},{head.feet_y:.0f}"
+        out.update(player=PlayerObs(x=x, feet_y=feet, box=(x - tw / 2, top, x + tw / 2, top + th),
+                                    confidence=round(score, 4), facing=facing),
+                   player_status=Status.OK, player_detail=f"from name tag {score:.2f} ({why})", player_source="name")
 
     def bar_offsets(self):
         """HP-bar heights in use: calibrated/saved per monster, else learned on this map, else the Perion stump value."""

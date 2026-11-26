@@ -51,6 +51,10 @@ class CharacterConfig:
     feet_offset: int = 0              # head-template top -> feet (px); set by clicking the feet in calibration
     ambiguity_margin: float = 0.005   # two different places scoring within this -> AMBIGUOUS
     search_rect: tuple = None         # optional (x1, y1, x2, y2); None = whole frame
+    # optional NAME TAG reference (template 'character_name'; none = head-only, as before)
+    name_threshold: float = 0.80      # grayscale TM_CCOEFF_NORMED of the name text (measured: 0 false matches at 0.80)
+    name_dx: int = 0                  # name centre - head x, measured at calibration (refined per facing while running)
+    name_dy: int = 11                 # name centre - feet y, measured at calibration
 
 
 @dataclass(frozen=True)

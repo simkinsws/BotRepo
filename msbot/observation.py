@@ -70,6 +70,9 @@ class Observation:
     player: PlayerObs = None
     player_status: Status = Status.SKIPPED
     player_detail: str = ""
+    player_source: str = ""             # "head" | "tracked" | "name" (name-tag reference) | "" (none)
+    name_box: tuple = None             # best name-tag match (debug overlay), or None
+    name_score: float = 0.0
     monsters: tuple = ()
     monsters_status: Status = Status.SKIPPED
     monsters_detail: str = ""
