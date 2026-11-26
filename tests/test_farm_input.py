@@ -253,8 +253,8 @@ class TestFarmLoop(unittest.TestCase):
         self.assertFalse(fl.status.running); self.assertIn("HP 29%", fl.status.stopped_reason)
 
     def test_b2_unreadable_hp_behaviour_is_unchanged(self):
-        """The app loop has no separate unreadable-HP latch (the D39 > 1 s rule lives in the isolated e2e scripts);
-        unreadable HP with the game in front behaves exactly as before B2: no HP verdict, loop continues."""
+        """Dry run: unreadable HP with the game in front gives no HP verdict and the loop continues (the D47 latch
+        applies to the input modes only; see TestD47UnreadableHp)."""
         fl, kb, es, clk, notes = loop("dry_run")
         fl.tick(at(clk, dict(monsters=[mon(900)], marker=(100.0, 60.0), hp=None, hp_status=Status.NOT_FOUND)))
         self.assertTrue(fl.status.running); self.assertEqual(notes, [])
@@ -866,6 +866,119 @@ class TestKnockbackHopIsNotAFall(unittest.TestCase):
         self.assertEqual(g.anchor, (117.5, 63.5))
         t += 0.1
         self.assertIsNotNone(g.update(117.5, 70.5, walking=False, t=t))            # then dropping 7 px = a fall
+
+
+class TestD47UnreadableHp(unittest.TestCase):
+    """D47: the D39 unreadable-HP fail-safe in the app's FarmLoop (input modes): a foreground frame without an HP
+    reading releases every key at once and pauses; > 1.0 s of continuously unreadable foreground HP latches a stop.
+    Fake keyboard only - no real key is ever pressed."""
+    NO_HP = dict(hp=None, hp_status=Status.NOT_FOUND)
+
+    def frame(self, clk, t, **kw):
+        clk.t = t                                                  # exact times for the 1.0 s boundary
+        return obs(t=t - 0.01, **kw)
+
+    def walking(self, mode="movement_only"):
+        fl, kb, es, clk, notes = loop(mode)
+        clk.t = 200.0
+        fl.tick(self.frame(clk, 200.0, monsters=[mon(900)], marker=(100.0, 60.0)))
+        self.assertEqual(fl.engine.held, {"right"})
+        return fl, kb, es, clk, notes
+
+    def test_unreadable_foreground_hp_releases_at_once_and_pauses(self):
+        fl, kb, es, clk, notes = self.walking()
+        d = fl.tick(self.frame(clk, 200.1, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        self.assertEqual(fl.engine.held, set()); self.assertEqual(ev(kb), [("down", "right"), ("up", "right")])
+        self.assertEqual(d.state.value, "PAUSED"); self.assertIsNone(d.action)
+        self.assertEqual(fl.status.state, "PAUSED"); self.assertIn("HP not readable", fl.status.reason)
+        self.assertTrue(fl.status.running); self.assertEqual(notes, [])
+
+    def test_latches_only_after_more_than_one_second(self):
+        fl, kb, es, clk, notes = self.walking()
+        for t in (201.0, 201.5, 202.0):                            # unreadable since 201.0: exactly 1.0 s -> no latch
+            fl.tick(self.frame(clk, t, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        self.assertTrue(fl.status.running); self.assertEqual(notes, [])
+        fl.tick(self.frame(clk, 202.125, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))     # > 1.0 s
+        self.assertFalse(fl.status.running); self.assertIn("HP unreadable for > 1.0s", notes[0])
+        self.assertIn("NOT_FOUND", fl.status.stopped_reason); self.assertEqual(fl.engine.held, set())
+
+    def test_latched_stop_is_never_cleared_automatically(self):
+        fl, kb, es, clk, notes = self.walking()
+        for t in (201.0, 202.5):
+            fl.tick(self.frame(clk, t, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        self.assertFalse(fl.status.running)
+        n = len(kb.events)
+        for t in (202.6, 202.7, 202.8):                            # valid HP again: still stopped, nothing sent
+            fl.tick(self.frame(clk, t, monsters=[mon(900)], marker=(102.0, 60.0)))
+        self.assertFalse(fl.status.running); self.assertEqual(len(kb.events), n)
+        self.assertIn("HP unreadable", fl.status.stopped_reason)
+
+    def test_resumes_only_on_a_fresh_valid_foreground_frame_and_the_run_restarts(self):
+        fl, kb, es, clk, notes = self.walking()
+        fl.tick(self.frame(clk, 200.1, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        fl.tick(self.frame(clk, 200.9, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        self.assertEqual(fl.engine.held, set())
+        stale = replace(self.frame(clk, 201.0, monsters=[mon(900)], marker=(101.0, 60.0)), t=199.0)    # readable, 2 s old
+        d = fl.tick(stale)
+        self.assertEqual(d.state.value, "PAUSED"); self.assertEqual(fl.engine.held, set())    # stale: not a resume
+        fl.tick(self.frame(clk, 201.05, monsters=[mon(900)], marker=(101.0, 60.0)))         # fresh + readable
+        self.assertEqual(fl.engine.held, {"right"})
+        for t in (201.1, 201.6, 202.05):                           # a NEW run of 0.95 s: no latch
+            fl.tick(self.frame(clk, t, monsters=[mon(900)], marker=(102.0, 60.0), **self.NO_HP))
+        self.assertTrue(fl.status.running); self.assertEqual(notes, [])
+
+    def test_background_frames_are_unavailable_not_unreadable(self):
+        fl, kb, es, clk, notes = self.walking()
+        for k in range(50):                                        # 5 s with the game NOT in front, no HP
+            fl.tick(self.frame(clk, 200.1 + 0.1 * k, foreground=False, player=None, **self.NO_HP))
+        self.assertTrue(fl.status.running); self.assertEqual(notes, []); self.assertEqual(fl.engine.held, set())
+
+    def test_a_background_gap_breaks_the_continuous_run(self):
+        fl, kb, es, clk, notes = self.walking()
+        fl.tick(self.frame(clk, 201.0, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        fl.tick(self.frame(clk, 201.6, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        fl.tick(self.frame(clk, 202.5, foreground=False, player=None, **self.NO_HP))
+        fl.tick(self.frame(clk, 203.0, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        fl.tick(self.frame(clk, 203.9, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        self.assertTrue(fl.status.running); self.assertEqual(notes, [])
+        fl.tick(self.frame(clk, 204.05, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))   # > 1 s in front
+        self.assertFalse(fl.status.running); self.assertIn("HP unreadable", notes[0])
+
+    def test_unreadable_capture_in_front_counts_as_unreadable(self):
+        """Loading screen / covered game while it is the foreground window: no HP reading -> same fail-safe."""
+        from msbot.observation import CaptureStatus
+        fl, kb, es, clk, notes = self.walking()
+        bad = dict(capture=CaptureStatus.EMPTY_FRAME, player=None, monsters=[], marker=None, **self.NO_HP)
+        fl.tick(self.frame(clk, 200.5, **bad)); self.assertEqual(fl.engine.held, set())
+        fl.tick(self.frame(clk, 201.6, **bad))
+        self.assertFalse(fl.status.running); self.assertIn("HP unreadable", notes[0])
+
+    def test_attack_mode_sends_no_burst_while_hp_is_unreadable(self):
+        fl, kb, es, clk, notes = loop("attack")
+        fl.tick(self.frame(clk, 200.0, monsters=[mon(640)], marker=(100.0, 60.0), **self.NO_HP))
+        self.assertEqual(kb.events, []); self.assertEqual(fl.status.attacks, 0)
+        fl.tick(self.frame(clk, 200.2, monsters=[mon(640)], marker=(100.0, 60.0)))             # readable: attacks
+        self.assertEqual(fl.status.attacks, 1)
+
+    def test_dry_run_is_unchanged(self):
+        fl, kb, es, clk, notes = loop("dry_run")
+        for k in range(30):                                        # 3 s unreadable: no latch, nothing sent
+            fl.tick(self.frame(clk, 200.0 + 0.1 * k, monsters=[mon(900)], marker=(100.0, 60.0), **self.NO_HP))
+        self.assertTrue(fl.status.running); self.assertEqual(kb.events, []); self.assertEqual(notes, [])
+        self.assertIn("would walk right", fl.status.attempted)
+
+    def test_low_hp_threshold_unchanged_and_emergency_stop_still_first(self):
+        from msbot.observation import VitalObs
+        self.assertEqual(CFG.min_hp_pct, 30.0)
+        fl, kb, es, clk, notes = self.walking()
+        fl.tick(self.frame(clk, 200.1, monsters=[mon(900)], marker=(101.0, 60.0), hp=VitalObs(30.0), hp_status=Status.OK))
+        self.assertTrue(fl.status.running)                         # 30 % is not below 30 %
+        fl.tick(self.frame(clk, 200.2, monsters=[mon(900)], marker=(102.0, 60.0), hp=VitalObs(29.9), hp_status=Status.OK))
+        self.assertFalse(fl.status.running); self.assertIn("is below 30%", notes[0])
+        fl2, kb2, es2, clk2, notes2 = self.walking()
+        es2.trigger("F12")
+        fl2.tick(self.frame(clk2, 200.1, monsters=[mon(900)], marker=(101.0, 60.0), **self.NO_HP))
+        self.assertIn("emergency stop", fl2.status.stopped_reason); self.assertEqual(fl2.engine.held, set())
 
 
 if __name__ == "__main__":

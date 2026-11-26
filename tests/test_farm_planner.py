@@ -7,7 +7,7 @@ from pathlib import Path
 from msbot.config import MonsterConfig, Profile
 from msbot.farm.config import FarmConfig
 from msbot.farm.planner import Planner, State, decide
-from msbot.observation import CaptureStatus, MonsterObs, Observation, PlayerObs, Status
+from msbot.observation import CaptureStatus, MonsterObs, Observation, PlayerObs, Status, VitalObs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from replay_planner import check_invariants, replay  # noqa: E402
@@ -25,7 +25,8 @@ def obs(monsters=(), player=ME, fresh=True, t=10.0, marker=(100.0, 60.0), **kw):
     base = dict(frame_id=1, t=t, capture=CaptureStatus.OK, frame_size=(1366, 768), foreground=True, player=player,
                 player_status=Status.OK if player else Status.NOT_FOUND, monsters=tuple(monsters),
                 monsters_status=Status.OK, monsters_fresh=fresh, monsters_frame_id=1, monsters_age_s=0.0 if fresh else 0.1,
-                marker=marker, marker_status=Status.OK if marker else Status.NOT_FOUND)
+                marker=marker, marker_status=Status.OK if marker else Status.NOT_FOUND,
+                hp=VitalObs(100.0), hp_status=Status.OK)    # a normal frame has a readable HP (D47: input needs it)
     base.update(kw)
     return Observation(**base)
 

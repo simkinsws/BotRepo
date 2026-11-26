@@ -14,7 +14,9 @@
 Movement is verified while walking (never assumed): the minimap marker or the character's screen x must move in the
 walking direction; knockback (moving the other way) is not counted; `unconfirmed_limit` periods of no_move_s without
 movement latch a stop. A character missing for `lost_stop_s` also latches a stop (death, map change or a
-verification window: the bot never interacts with those); HP below min_hp_pct latches a stop (no potions yet)."""
+verification window: the bot never interacts with those); HP below min_hp_pct latches a stop (no potions yet).
+Unreadable HP (D39/D47, input modes): a foreground frame without an HP reading releases every key at once and pauses;
+more than HP_UNREADABLE_MAX_S of continuously unreadable foreground HP latches a stop."""
 import logging
 import threading
 import time
@@ -22,12 +24,13 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .ground import GroundTracker
-from .planner import Planner, State
+from .planner import Decision, Planner, State
 
 log = logging.getLogger("msbot.farm")
 MIN_SCREEN_PX = 4.0             # character screen-x change that also proves movement (camera not following)
 TARGET_TRACK_PX = 40.0          # attacked monster within this screen distance of the last one = same target
 KNOCKBACK_SCREEN_PX = 12.0      # screen move the other way that counts as knockback (live: camera drift ~5-7 px)
+HP_UNREADABLE_MAX_S = 1.0       # D39 (validated in the e2e HpGuard): unreadable foreground HP longer than this latches
 
 
 @dataclass
@@ -60,6 +63,7 @@ class FarmLoop:
         self._move_run = None           # (direction, marker_x, screen_x, t) since the walk / last confirmation
         self._last_seen = None          # last time the character was seen while running
         self._background = False        # B2: last frame had the game NOT in front (unavailable information)
+        self._hp_unread_since = None    # D47: start of the current run of unreadable-HP foreground frames
         self.ground = GroundTracker(cfg.slope_max, cfg.fall_tol_px, cfg.slope_step_px)
         self._reset_attack()
 
@@ -81,7 +85,7 @@ class FarmLoop:
             raise ValueError(f"{mode} needs an input engine")
         self.stop("restart")
         self.planner.reset(); self._move_run = None; self._last_seen = self.clock(); self._reset_attack()
-        self._background = False
+        self._background = False; self._hp_unread_since = None
         self.ground.reset()
         with self._lock:
             self.status = FarmStatus(mode=mode, running=True)
@@ -163,6 +167,33 @@ class FarmLoop:
         elif self._last_seen is not None and now - self._last_seen > self.cfg.lost_stop_s:
             self._latch(f"character not seen for {now - self._last_seen:.1f}s - stopped (check the game: death, "
                         f"map change or a verification window?)")
+            return d
+        # D47 (D39 fail-safe, the rule of the validated e2e HpGuard): in the input modes a FOREGROUND frame without an
+        # HP reading releases every key at once and pauses; more than HP_UNREADABLE_MAX_S of continuously unreadable
+        # foreground HP latches a stop (never cleared automatically). Unavailable (background) frames are not
+        # "unreadable" (B2): they break the run, and the loop is PAUSED by the planner meanwhile. Resuming needs a
+        # foreground frame with a valid HP reading (the planner's own freshness checks still apply).
+        # Dry run sends nothing and is unchanged.
+        if not available or mode == "dry_run" or o.hp is not None:
+            self._hp_unread_since = None
+        else:
+            if self.engine is not None:
+                self.engine.release_all()
+            self._move_run = None
+            if self._hp_unread_since is None:
+                self._hp_unread_since = now
+            if now - self._hp_unread_since > HP_UNREADABLE_MAX_S:
+                st = getattr(o, "hp_status", None)
+                self._latch(f"HP unreadable for > {HP_UNREADABLE_MAX_S:.1f}s ({getattr(st, 'value', st)}) - stopped "
+                            f"(check the game: HP bar covered, loading screen or map change?)")
+                return d
+            self.planner.committed = None; self.planner.last_attack_t = None    # as for any pause
+            d = Decision(State.PAUSED, "HP not readable on this frame - all keys released", frame_id=o.frame_id,
+                         obs_t=o.t)
+            with self._lock:
+                s = self.status
+                s.state, s.reason, s.target = d.state.value, d.reason, "-"
+                s.attempted = "nothing sent: HP not readable (keys released)"
             return d
         if available and o.hp is not None and o.hp.percent < self.cfg.min_hp_pct:
             self._latch(f"HP {o.hp.percent:.0f}% is below {self.cfg.min_hp_pct:.0f}% - stopped (potions come later)")
