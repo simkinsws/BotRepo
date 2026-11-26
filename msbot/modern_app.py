@@ -24,6 +24,9 @@ def main(argv=None):
     if not single_instance.acquire():
         QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
         return 1
+    from .maps_app import prepare_data
+    if not prepare_data(store):
+        return 1
     settings, old = store.load_app(), maplib.old_store()
     if not settings.get("ntfy_topic") and old is not None and old.load_app().get("ntfy_topic"):
         settings["ntfy_topic"] = old.load_app()["ntfy_topic"]; store.save_app(settings)

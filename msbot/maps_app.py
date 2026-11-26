@@ -36,6 +36,22 @@ def hide_profile_switch(w):
             x.hide()
 
 
+def prepare_data(store, parent=None):
+    """Back the data folder up once before the global-library storage is first used (msbot.migrate). False = the
+    backup failed: tell the user and do not open a map (nothing was changed)."""
+    from . import migrate
+    try:
+        migrate.backup_once(store.root)
+        return True
+    except OSError as e:
+        logging.getLogger("msbot.maps").error("data backup failed: %s", e)
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(parent, "MS Farm Bot", "Your setup could not be backed up before this update, so the "
+                             f"bot will not start.\n\n{e}\n\nFree some disk space and start the bot again. Nothing "
+                             "was changed.")
+        return False
+
+
 class MapSession:
     """Chooser -> bot window -> 'Change map...' (stop everything, back to the chooser) -> bot window ..."""
 
@@ -126,6 +142,8 @@ def main(argv=None):
     from . import single_instance
     if not single_instance.acquire():                              # same lock as the old launcher: never two bots
         QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        return 1
+    if not prepare_data(store):
         return 1
     settings, old = store.load_app(), maplib.old_store()
     if not settings.get("ntfy_topic") and old is not None and old.load_app().get("ntfy_topic"):
