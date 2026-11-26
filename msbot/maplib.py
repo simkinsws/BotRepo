@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from . import library
 from .config import (UNKNOWN_MAP_ID, PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
@@ -164,8 +165,38 @@ def is_unknown(pack):
     return pack is not None and pack.id == UNKNOWN_MAP_ID
 
 
+TITLE_WHITE, TITLE_MIN_PX, TITLE_GAP, TITLE_OUT_ROWS = 250, 3, 8, 3
+
+
+def _white_cols(img):
+    return (img.min(axis=2) >= TITLE_WHITE).sum(axis=0)
+
+
+def _title_continues(area, x, y, t):
+    """True if the title text on screen CONTINUES right after the template's last letter: the screen shows a longer
+    title that starts with this one ("Henesys Hunting Ground II" / "Ant Tunnel III" vs "... I"), so it is NOT this
+    map. Independent of how the template was cropped. A window border (bright also above and below the title rows) and
+    a border inside the template itself are not text."""
+    h = t.shape[0]; tc = _white_cols(t)
+    letters = [i for i in range(len(tc)) if TITLE_MIN_PX <= tc[i] < h - 1]       # >= h-1 white rows = a border
+    if not letters:
+        return False
+    X1 = x + letters[-1] + 2; X2 = min(area.shape[1], X1 + TITLE_GAP)
+    sc = _white_cols(area[y:y + h, X1:X2])
+    for i in range(len(sc)):
+        X = X1 + i
+        if sc[i] < TITLE_MIN_PX or (X - x < len(tc) and tc[X - x] >= h - 1):
+            continue
+        out = np.concatenate([area[max(0, y - TITLE_OUT_ROWS):y, X], area[y + h:y + h + TITLE_OUT_ROWS, X]])
+        if out.size and (out.min(axis=1) >= 200).all():                      # window border, not a letter
+            continue
+        return True
+    return False
+
+
 def identify(frame, packs, roi=TITLE_ROI):
-    """[(score, pack)] best first: how well each map's minimap title appears in the frame (needs the minimap open)."""
+    """[(score, pack)] best first: how well each map's minimap title appears in the frame (needs the minimap open).
+    A title that continues on screen (a longer map name with the same start) scores 0."""
     x1, y1, x2, y2 = roi
     area = frame[y1:min(y2, frame.shape[0]), x1:min(x2, frame.shape[1]), :3]
     out = []
@@ -173,7 +204,11 @@ def identify(frame, packs, roi=TITLE_ROI):
         t = p.title
         if t is None or area.shape[0] < t.shape[0] or area.shape[1] < t.shape[1]:
             out.append((0.0, p)); continue
-        out.append((float(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED).max()), p))
+        _, mx, _, (lx, ly) = cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))
+        if mx >= TITLE_MIN and _title_continues(area, lx, ly, t):
+            log.debug("map %s: title matches %.3f but continues on screen (longer map name) -> not this map", p.id, mx)
+            mx = 0.0
+        out.append((float(mx), p))
     return sorted(out, key=lambda x: -x[0])
 
 

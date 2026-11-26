@@ -106,3 +106,48 @@ class TestDiagRecorder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTitleContinues(unittest.TestCase):
+    """Generic 'complete title' check (2026-11-26): a longer map name with the same start (HHG II vs HHG I, Ant Tunnel
+    II/III vs I) must not be recognised as the shorter one - independent of how the title template was cropped."""
+
+    def _frame(self, t):
+        import numpy as np
+        f = np.full((200, 430, 3), (204, 180, 150), np.uint8)      # light title-bar colour
+        f[45:45 + t.shape[0], 48:48 + t.shape[1]] = t
+        return f
+
+    def _with_extra_letter(self, f, t):
+        tc = maplib._white_cols(t); h = t.shape[0]
+        letters = [i for i in range(len(tc)) if maplib.TITLE_MIN_PX <= tc[i] < h - 1]
+        L = letters[-1]; s = L
+        while s > 0 and tc[s - 1] >= maplib.TITLE_MIN_PX:
+            s -= 1
+        g = f[45:45 + h, 48 + s - 1:48 + L + 2].copy()                  # the last letter glyph ('I') + outline
+        f = f.copy(); f[45:45 + h, 48 + L + 2:48 + L + 2 + g.shape[1]] = g
+        return f
+
+    def test_lab_and_classic_titles_complete_vs_longer(self):
+        import cv2
+        for path in (maplib.LAB_TITLES / "henesys_hunting_ground_1.png",            # with padding + border inside
+                     maplib.MAPS_DIR / "henesys_hunting_ground_1" / "title.png"):    # Classic, no padding
+            t = cv2.imread(str(path))
+            f = self._frame(t)
+            self.assertFalse(maplib._title_continues(f, 48, 45, t), path)
+            self.assertTrue(maplib._title_continues(self._with_extra_letter(f, t), 48, 45, t), path)
+
+    def test_window_border_after_the_title_is_not_text(self):
+        import cv2
+        t = cv2.imread(str(maplib.MAPS_DIR / "henesys_hunting_ground_1" / "title.png"))
+        f = self._frame(t)
+        f[30:80, 48 + t.shape[1] + 2] = 255                            # full-height bright window border
+        self.assertFalse(maplib._title_continues(f, 48, 45, t))
+
+    def test_identify_scores_a_longer_title_zero(self):
+        import cv2
+        pack = mock.Mock(id="hhg1"); pack.title = cv2.imread(str(maplib.MAPS_DIR / "henesys_hunting_ground_1" / "title.png"))
+        f = self._frame(pack.title)
+        self.assertGreaterEqual(maplib.identify(f, [pack])[0][0], maplib.TITLE_MIN)
+        self.assertEqual(maplib.identify(self._with_extra_letter(f, pack.title), [pack])[0][0], 0.0)
+        self.assertIsNone(maplib.recognised(self._with_extra_letter(f, pack.title), [pack]))
