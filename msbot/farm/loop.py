@@ -59,6 +59,7 @@ class FarmLoop:
         self._lock = threading.Lock(); self._stop = threading.Event(); self._thread = None
         self._move_run = None           # (direction, marker_x, screen_x, t) since the walk / last confirmation
         self._last_seen = None          # last time the character was seen while running
+        self._background = False        # B2: last frame had the game NOT in front (unavailable information)
         self.ground = GroundTracker(cfg.slope_max, cfg.fall_tol_px, cfg.slope_step_px)
         self._reset_attack()
 
@@ -80,6 +81,7 @@ class FarmLoop:
             raise ValueError(f"{mode} needs an input engine")
         self.stop("restart")
         self.planner.reset(); self._move_run = None; self._last_seen = self.clock(); self._reset_attack()
+        self._background = False
         self.ground.reset()
         with self._lock:
             self.status = FarmStatus(mode=mode, running=True)
@@ -139,20 +141,33 @@ class FarmLoop:
         estop = self.estop is not None and self.estop.latched
         d = self.planner.decide(o, now, estop, facing=self._facing(o))
         mode = self.status.mode
+        if estop:
+            self._latch(f"emergency stop: {self.estop.reason}")
+            return d
+        # B2 (live 2026-11-27): while the game is NOT the foreground window the capture may show another program
+        # (an obscured HP bar read as "0 %"). Such frames are UNAVAILABLE information: no HP or character-lost
+        # verdict is taken from them and the planner keeps the loop PAUSED (no input). The checks resume on the first
+        # fresh frame taken with the game in front; the lost-character timer restarts there. Latched stops stay.
+        # The PAUSED decision itself (key release) is executed below as for any other pause.
+        available = o.foreground is not False
+        if not available:
+            self._background = True
+        elif self._background:
+            self._background = False
+            self._last_seen = now
         # character-lost watchdog (death, map change, verification challenge, ...): stop, never improvise
-        if o.player is not None:
+        if not available:
+            pass                                                  # unavailable frame: no verdict (keys: see below)
+        elif o.player is not None:
             self._last_seen = now
         elif self._last_seen is not None and now - self._last_seen > self.cfg.lost_stop_s:
             self._latch(f"character not seen for {now - self._last_seen:.1f}s - stopped (check the game: death, "
                         f"map change or a verification window?)")
             return d
-        if estop:
-            self._latch(f"emergency stop: {self.estop.reason}")
-            return d
-        if o.hp is not None and o.hp.percent < self.cfg.min_hp_pct:
+        if available and o.hp is not None and o.hp.percent < self.cfg.min_hp_pct:
             self._latch(f"HP {o.hp.percent:.0f}% is below {self.cfg.min_hp_pct:.0f}% - stopped (potions come later)")
             return d
-        if mode != "dry_run" and o.marker is not None:
+        if available and mode != "dry_run" and o.marker is not None:
             # live 08:58 / 09:xx: a FIXED platform height stopped on normal downhill slopes; the ground reference now
             # follows slopes and only a drop steeper than any measured slope stops (no climbing yet: never continue
             # on another level, never guess)

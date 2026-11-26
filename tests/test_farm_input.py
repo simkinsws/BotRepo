@@ -201,6 +201,64 @@ class TestFarmLoop(unittest.TestCase):
         fl.tick(at(clk, dict(monsters=[mon(900)], marker=(101.0, 60.0), hp=VitalObs(22.0), hp_status=Status.OK)))
         self.assertFalse(fl.status.running); self.assertIn("HP 22%", notes[0]); self.assertEqual(fl.engine.held, set())
 
+    # ---- B2 (live 2026-11-27): an obscured game read as "HP 0 %" latched a stop
+    def test_b2_focus_loss_obscured_hp_is_unavailable_not_zero(self):
+        from msbot.observation import VitalObs
+        for mode in ("dry_run", "movement_only"):
+            fl, kb, es, clk, notes = loop(mode)
+            fl.tick(at(clk, dict(monsters=[mon(900)], marker=(100.0, 60.0))))
+            d = fl.tick(at(clk, dict(foreground=False, player=None, hp=VitalObs(0.0), hp_status=Status.OK)))
+            self.assertTrue(fl.status.running, mode); self.assertEqual(notes, [])            # no latch
+            self.assertEqual(d.state.value, "PAUSED"); self.assertEqual(fl.engine.held if fl.engine else set(), set())
+
+    def test_b2_long_background_does_not_trigger_the_lost_character_stop(self):
+        fl, kb, es, clk, notes = loop("dry_run")
+        for _ in range(60):                                                                # 6 s > lost_stop_s 3 s
+            fl.tick(at(clk, dict(foreground=False, player=None)))
+        self.assertTrue(fl.status.running); self.assertEqual(notes, [])
+
+    def test_b2_focus_recovery_rechecks_on_the_first_fresh_foreground_frame(self):
+        from msbot.observation import VitalObs
+        fl, kb, es, clk, notes = loop()
+        fl.tick(at(clk, dict(foreground=False, player=None, hp=VitalObs(0.0), hp_status=Status.OK)))
+        self.assertTrue(fl.status.running)
+        fl.tick(at(clk, dict(monsters=[mon(900)], marker=(100.0, 60.0), hp=VitalObs(20.0), hp_status=Status.OK)))
+        self.assertFalse(fl.status.running); self.assertIn("HP 20% is below 30%", notes[0])   # genuine low HP
+
+    def test_b2_lost_timer_restarts_after_focus_returns(self):
+        fl, kb, es, clk, notes = loop("dry_run")
+        for _ in range(60):
+            fl.tick(at(clk, dict(foreground=False, player=None)))
+        for _ in range(20):                                                                # 2 s in front, no character
+            fl.tick(at(clk, dict(player=None)))
+        self.assertTrue(fl.status.running)
+        for _ in range(15):                                                                # > 3 s since focus returned
+            fl.tick(at(clk, dict(player=None)))
+        self.assertFalse(fl.status.running); self.assertIn("character not seen", notes[0])
+
+    def test_b2_stale_frame_is_paused_and_never_moves(self):
+        fl, kb, es, clk, notes = loop()
+        clk.t += 5.0
+        d = fl.tick(obs(t=clk.t - 3.0, monsters=[mon(900)], marker=(100.0, 60.0)))         # 3 s old frame
+        self.assertEqual(d.state.value, "PAUSED"); self.assertEqual(kb.events, [])
+
+    def test_b2_genuine_low_hp_in_front_still_latches_at_the_unchanged_30_percent(self):
+        from msbot.observation import VitalObs
+        self.assertEqual(CFG.min_hp_pct, 30.0)
+        fl, kb, es, clk, notes = loop()
+        fl.tick(at(clk, dict(monsters=[mon(900)], marker=(100.0, 60.0), hp=VitalObs(29.0), hp_status=Status.OK)))
+        self.assertFalse(fl.status.running)
+        fl.tick(at(clk, dict(foreground=False, player=None)))                              # never cleared automatically
+        fl.tick(at(clk, dict(monsters=[mon(900)], marker=(101.0, 60.0), hp=VitalObs(90.0), hp_status=Status.OK)))
+        self.assertFalse(fl.status.running); self.assertIn("HP 29%", fl.status.stopped_reason)
+
+    def test_b2_unreadable_hp_behaviour_is_unchanged(self):
+        """The app loop has no separate unreadable-HP latch (the D39 > 1 s rule lives in the isolated e2e scripts);
+        unreadable HP with the game in front behaves exactly as before B2: no HP verdict, loop continues."""
+        fl, kb, es, clk, notes = loop("dry_run")
+        fl.tick(at(clk, dict(monsters=[mon(900)], marker=(100.0, 60.0), hp=None, hp_status=Status.NOT_FOUND)))
+        self.assertTrue(fl.status.running); self.assertEqual(notes, [])
+
     def test_search_walks_between_boundaries_only_when_both_are_set(self):
         fl, kb, es, clk, _ = loop(cfg=replace(CFG, left_bound=50.0, right_bound=150.0))
         fl.tick(at(clk, dict(monsters=[], marker=(100.0, 60.0))))
