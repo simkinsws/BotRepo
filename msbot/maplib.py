@@ -22,7 +22,7 @@ from pathlib import Path
 import cv2
 
 from . import library
-from .config import (PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
+from .config import (UNKNOWN_MAP_ID, PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
                      _build, monster_key)
 
 log = logging.getLogger("msbot.maps")
@@ -142,6 +142,24 @@ def load_packs(root=None, lib=None):
         except (OSError, ValueError, KeyError, TypeError) as e:
             log.error("map pack %s ignored: %s", d.name, e)
     return out
+
+
+def unknown_pack(lib=None):
+    """Phase 3: the pseudo-pack of a map without its own pack - every library template, no title, no edges.
+    Its profile is searched with the recognition scheduler and runs in Practice only (no gameplay input)."""
+    lib = library.load_library() if lib is None else lib
+    mons, tpl, photos = [], {}, {}
+    for tid in sorted(lib):
+        m, left, right, photo = library.resolve({"name": tid, "template": tid, "enabled": True}, lib)
+        mons.append(m); tpl[monster_key(tid, "left")], tpl[monster_key(tid, "right")] = left, right
+        if photo is not None:
+            photos[tid] = photo
+    return MapPack(id=UNKNOWN_MAP_ID, name="Unknown map", region="Automatic - Practice only", monsters=tuple(mons),
+                   templates=tpl, photos=photos, status="tested")
+
+
+def is_unknown(pack):
+    return pack is not None and pack.id == UNKNOWN_MAP_ID
 
 
 def identify(frame, packs, roi=TITLE_ROI):

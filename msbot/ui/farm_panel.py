@@ -186,6 +186,8 @@ class FarmPanel(QGroupBox):
                 pid = json.loads(f.read_text(encoding="utf-8"))["pack"]
                 packs = maplib.load_packs()
                 pack = next((p for p in packs if p.id == pid), None)
+                if pack is None and pid == maplib.UNKNOWN_MAP_ID:
+                    pack = maplib.unknown_pack()          # Phase 3: no pack for this map (Practice only)
                 self._all_packs = packs
             except (OSError, ValueError, KeyError) as e:
                 log.warning("map guard: %s unreadable (%s) - not checked", f, e)
@@ -196,6 +198,9 @@ class FarmPanel(QGroupBox):
         """('ok' | 'wrong' | 'unseen' | 'off', shown pack or None)."""
         pack = self.expected_map()
         from .. import maplib
+        if maplib.is_unknown(pack):                    # unknown map: a KNOWN map's title means the map changed
+            shown = maplib.recognised(image, getattr(self, "_all_packs", []))
+            return ("wrong", shown) if shown is not None else ("ok", None)
         if pack is not None and pack.title is None and maplib.lab_mode():
             return "unseen", None                       # lab map without a lab title: never confirmed
         if pack is None or pack.title is None:
@@ -218,6 +223,10 @@ class FarmPanel(QGroupBox):
         w = self.main.worker; r = w.latest() if w is not None else None
         if r is None or r.image is None:
             return None
+        from .. import maplib
+        if maplib.is_unknown(self.expected_map()) and self.loop.snapshot().mode != "dry_run":
+            self.stop_farm(self.UNKNOWN_NOTE); self._note = self.UNKNOWN_NOTE      # defensive: never input here
+            return "wrong"
         st, shown = self.map_status(r.image)
         if st == "wrong":
             self.on_wrong_map(r.image, shown)
@@ -235,7 +244,12 @@ class FarmPanel(QGroupBox):
 
     def on_wrong_map(self, image, shown):
         exp = self.expected_map()
-        if shown is not None:
+        from .. import maplib
+        if maplib.is_unknown(exp) and shown is not None:
+            msg = (f"MAP CHANGED - the game now shows {shown.name}, which has its own setup. Practice STOPPED. "
+                   f"Use Change map to open {shown.name}.")
+            push = f"Map changed to {shown.name} - Practice stopped."
+        elif shown is not None:
             msg = (f"WRONG MAP - the game shows {shown.name}, but the bot is set up for {exp.name}. Bot STOPPED. "
                    f"Use Change map (or go back to {exp.name}).")
             push = f"Wrong map: game shows {shown.name}, bot is set for {exp.name} - stopped."
@@ -269,6 +283,9 @@ class FarmPanel(QGroupBox):
             return (f"The bot cannot confirm the map: the minimap title of {exp.name} is not visible.\n\nOpen the "
                     f"minimap in the game (M) so its title shows, then start again.")
         return None
+
+    UNKNOWN_NOTE = ("Unknown map: Practice only. The bot shows what it would do but sends no input. Movement and "
+                    "attacks need a known map (use Change map).")
 
     LAB_NOTE = ("LAB: map not confirmed (no Cosmic title for this map) - Dry run only, no input is sent. "
                 "Movement and attacks need a confirmed map.")
@@ -365,6 +382,9 @@ class FarmPanel(QGroupBox):
             self.cfg = self._current_cfg()
         except ValueError as e:
             self.warn(str(e)); return
+        from .. import maplib
+        if maplib.is_unknown(self.expected_map()) and mode != "dry_run":
+            self.warn(self.UNKNOWN_NOTE); return         # Phase 3: unknown maps are Practice only, no input
         wrong = self.start_check_map()                 # map-library profiles: the game must show this map
         if wrong:
             self.warn(wrong); return

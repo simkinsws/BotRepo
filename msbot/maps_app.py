@@ -66,6 +66,30 @@ class MapSession:
         from .ui.map_chooser import MapChooser
         return MapChooser(self.store, self.packs, grab=self.grab, old_store=self.old_store)
 
+    def start(self):
+        """Phase 3 start-up: open the map the game shows without asking (known title -> its pack; game visible but no
+        known title -> Unknown map, Practice only). No game picture -> the chooser, as before. 'Change map' always
+        shows the chooser."""
+        pack = self.auto_pack()
+        if pack is None:
+            return self.choose()
+        from . import maplib
+        maplib.build_profile(self.store, pack, old_store=self.old_store)
+        s = self.store.load_app(); s["active_profile"] = pack.id; self.store.save_app(s)
+        log.info("map identified automatically: %s", pack.label)
+        self.open_window(pack)
+        return True
+
+    def auto_pack(self):
+        from . import maplib
+        frame = self.grab() if self.grab else None
+        if frame is None:
+            return None
+        found = maplib.recognised(frame, [p for p in self.packs if not maplib.is_unknown(p)])
+        if found is not None:
+            return found
+        return next((p for p in self.packs if maplib.is_unknown(p)), None)
+
     def choose(self):
         """Show the chooser; on 'Open the bot' open the bot window for that map. False = the user quit."""
         from PySide6.QtWidgets import QDialog
@@ -155,8 +179,8 @@ def main(argv=None):
         f = src.grab()
         return f.image if f.ok else None
 
-    session = MapSession(store, maplib.load_packs(), grab=grab, old_store=maplib.old_store())
-    if not session.choose():
+    session = MapSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=maplib.old_store())
+    if not session.start():
         return 0
     rc = app.exec()
     if session.window is not None:

@@ -16,6 +16,8 @@ from .perception.map_learn import BarHeightLearner, MapScaleMeter
 from .perception.monster_bar import find_bars
 from .perception.monsters import detect_monsters
 from .perception.vitals import bar_percent
+from .config import UNKNOWN_MAP_ID
+from .scheduler import LookScheduler
 
 log = logging.getLogger("msbot.engine")
 LOCAL_HINT_S = 0.5             # (kept for reference) original hint age
@@ -53,6 +55,7 @@ class PerceptionEngine:
         self._mon_runs = 0
         self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
         self.bar_learner = BarHeightLearner()
+        self.scheduler = LookScheduler()       # unknown map only: active looks + K rotating looks per search
 
     @property
     def profile(self):
@@ -68,6 +71,7 @@ class PerceptionEngine:
             self._profile, self._pending = self._pending, None
             self._mon = None; self._mm_lock.reset(); self._last_player = None; self._char_full_t = -1e9
             self._fresh = None
+            self.scheduler.reset()
             self.coarse_ok, self._mon_runs = True, 0
             self.scale_meter.reset(); self.bar_learner = BarHeightLearner()     # another profile = another map
             self._last_marker = None
@@ -148,7 +152,13 @@ class PerceptionEngine:
                 # live 10:59: the full-screen monster search took 148 ms median (460 max) -> ~5 decisions/s and frames
                 # 450 ms old. Only monsters on the character's ground can be targets: search a band around its feet
                 band = (max(0, int(pl.feet_y - self._band_up(p))), min(img.shape[0], int(pl.feet_y + MON_BAND_DOWN)))
-            r = run("monsters", lambda: self._monsters(img, p, band))
+            if p.name == UNKNOWN_MAP_ID:                # whole library: scheduled search (known maps: unchanged)
+                sp = self.scheduler.select(p, now)
+                r = run("monsters", lambda: self._monsters(img, sp, band))
+                if not isinstance(r, Exception):
+                    self.scheduler.seen(r[0], now)
+            else:
+                r = run("monsters", lambda: self._monsters(img, p, band))
             if isinstance(r, Exception):
                 self._mon = None
                 out.update(monsters=(), monsters_status=Status.ERROR, monsters_detail=f"{type(r).__name__}: {r}")

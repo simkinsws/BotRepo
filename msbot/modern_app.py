@@ -52,8 +52,8 @@ def main(argv=None):
             self.window = w
             w.show()
 
-    session = ModernSession(store, maplib.load_packs(), grab=grab, old_store=old)
-    if not session.choose():
+    session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old)
+    if not session.start():
         return 0
     rc = app.exec()
     if session.window is not None:

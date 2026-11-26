@@ -34,6 +34,7 @@ def game_sizes():
         sizes.append(TEST_SIZE)
     return sizes
 NAME_RE = re.compile(r"^[A-Za-z0-9_\- ]{1,40}$")
+UNKNOWN_MAP_ID = "unknown_map"   # Phase 3: the profile of a map without a pack (whole library, Practice only)
 
 
 def data_dir():
