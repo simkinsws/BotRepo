@@ -1,0 +1,54 @@
+{
+ "library_load_s": 0.022,
+ "library_templates": 15,
+ "packs": {
+  "perion_street_corner": {
+   "frames": 7,
+   "species": 3,
+   "band_rows": [
+    370,
+    640
+   ],
+   "median_ms": 62.1,
+   "p95_ms": 202.0,
+   "boxes_per_frame": 1.43,
+   "coarse_ok": true
+  },
+  "forest_of_wisdom": {
+   "frames": 30,
+   "species": 3,
+   "band_rows": [
+    254,
+    524
+   ],
+   "median_ms": 55.5,
+   "p95_ms": 168.8,
+   "boxes_per_frame": 3.23,
+   "coarse_ok": true
+  },
+  "henesys_hunting_ground_1": {
+   "frames": 100,
+   "species": 12,
+   "band_rows": [
+    380,
+    650
+   ],
+   "median_ms": 212.3,
+   "p95_ms": 633.9,
+   "boxes_per_frame": 3.01,
+   "coarse_ok": true
+  },
+  "forest_south_of_ellinia": {
+   "frames": 90,
+   "species": 5,
+   "band_rows": [
+    378,
+    648
+   ],
+   "median_ms": 85.0,
+   "p95_ms": 255.5,
+   "boxes_per_frame": 2.67,
+   "coarse_ok": true
+  }
+ }
+}
