@@ -1,0 +1,32 @@
+{
+ "label": "Orange Mushroom",
+ "game_names": [
+  "Orange Mushroom"
+ ],
+ "settings": {
+  "threshold": 0.85,
+  "feet_offset": 32,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": "orange_mushroom",
+  "x_offset": 0
+ },
+ "status": "accepted (L1, l1-final)",
+ "limitations": [
+  "Independently validated on one Classic map only (Henesys Hunting Ground I)."
+ ],
+ "provenance": {
+  "source": "l1-final:research/l1_coverage/library_l1/omw_hit",
+  "cut_from": {
+   "frame": "../global_library/v83/orange_mushroom_hit/frame_009.png",
+   "rect": [
+    384,
+    331,
+    400,
+    346
+   ]
+  },
+  "feet_offset": "measured on the Classic dev clip (face top 514 -> feet 546)"
+ }
+}

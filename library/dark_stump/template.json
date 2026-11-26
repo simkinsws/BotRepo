@@ -1,0 +1,25 @@
+{
+ "label": "Stump / Dark Stump",
+ "game_names": [
+  "Stump",
+  "Dark Stump"
+ ],
+ "settings": {
+  "threshold": 0.8,
+  "feet_offset": 44,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": -10
+ },
+ "status": "accepted (L1, l1-final)",
+ "limitations": [
+  "Brief misses while a stump is hit or covered (temporary, D30)."
+ ],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/dark_stump",
+  "made_from": "Perion Street Corner live",
+  "first_pack": "forest_south_of_ellinia"
+ }
+}

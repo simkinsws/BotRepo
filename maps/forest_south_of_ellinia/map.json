@@ -1,47 +1,34 @@
 {
   "name": "The Forest South of Ellinia",
   "region": "Victoria Road",
-  "version": 1,
+  "version": 2,
   "status": "draft",
-  "notes": "Monsters: dark stump, mushroom, slime. Built from recordings - set your farming edges in the game.",
+  "notes": "Monsters: dark stump, mushroom, slime. Built from recordings - set your farming edges in the game. Phase 2: monsters from the global library (L1 looks added).",
   "monsters": [
     {
       "name": "slime",
-      "enabled": true,
-      "threshold": 0.8,
-      "feet_offset": 26,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 14,
-      "group": "slime"
+      "template": "slime",
+      "enabled": true
     },
     {
       "name": "slime_open",
-      "enabled": true,
-      "threshold": 0.8,
-      "feet_offset": 28,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 12,
-      "group": "slime"
+      "template": "slime_open",
+      "enabled": true
     },
     {
       "name": "mushroom",
-      "enabled": true,
-      "threshold": 0.88,
-      "feet_offset": 28,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 0
+      "template": "green_mushroom",
+      "enabled": true
     },
     {
       "name": "dark_stump",
-      "enabled": true,
-      "threshold": 0.88,
-      "feet_offset": 44,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": -10
+      "template": "dark_stump",
+      "enabled": true
+    },
+    {
+      "name": "snail",
+      "template": "snail_green",
+      "enabled": true
     }
   ],
   "farm": {},

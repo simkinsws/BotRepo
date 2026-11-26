@@ -1,0 +1,464 @@
+{
+ "a_split_road": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "orange_mushroom",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 34,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 3
+   },
+   {
+    "name": "blue_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 11,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -8
+   },
+   {
+    "name": "red_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 24,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -2
+   }
+  ],
+  "templates": {
+   "monster_blue_snail_left": "507b11f63d1b6a0d570e6fa37a9532700649055c67b893e2f9b87166a75dad44:(10, 10, 3)",
+   "monster_blue_snail_right": "3231dbdf84f71d853a3a15b8fb1a19d540d2a8f0406d85c4fba0964ad7f067f0:(10, 10, 3)",
+   "monster_orange_mushroom_left": "baebeafbfe34410e4e4a75885181aaa444e43923f83c9fbe5d97c44fba0e0158:(10, 10, 3)",
+   "monster_orange_mushroom_right": "196805e1b85811bb8e2463f2f63382fcb3bc40567a5434e7e0f83d53744e3b6c:(10, 10, 3)",
+   "monster_red_snail_left": "278dc1f3a16030fd2deef1f63cfdc913879a5528f9e6b21b2c9ba1d9ba64d6e0:(10, 10, 3)",
+   "monster_red_snail_right": "ba7dee29ecea916d8894bb618045973410be4a2bf9563f3426efd18bbb16dc63:(10, 10, 3)"
+  }
+ },
+ "dangerous_forest": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "orange_mushroom",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 34,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 3
+   },
+   {
+    "name": "blue_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 11,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -8
+   },
+   {
+    "name": "red_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 24,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -2
+   },
+   {
+    "name": "snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 14,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   }
+  ],
+  "templates": {
+   "monster_blue_snail_left": "507b11f63d1b6a0d570e6fa37a9532700649055c67b893e2f9b87166a75dad44:(10, 10, 3)",
+   "monster_blue_snail_right": "3231dbdf84f71d853a3a15b8fb1a19d540d2a8f0406d85c4fba0964ad7f067f0:(10, 10, 3)",
+   "monster_orange_mushroom_left": "baebeafbfe34410e4e4a75885181aaa444e43923f83c9fbe5d97c44fba0e0158:(10, 10, 3)",
+   "monster_orange_mushroom_right": "196805e1b85811bb8e2463f2f63382fcb3bc40567a5434e7e0f83d53744e3b6c:(10, 10, 3)",
+   "monster_red_snail_left": "278dc1f3a16030fd2deef1f63cfdc913879a5528f9e6b21b2c9ba1d9ba64d6e0:(10, 10, 3)",
+   "monster_red_snail_right": "ba7dee29ecea916d8894bb618045973410be4a2bf9563f3426efd18bbb16dc63:(10, 10, 3)",
+   "monster_snail_left": "3c67518dcd1f5ee09ea5f18065f14c45e754d3a3a27bc41fe8dbe3d4f85130f6:(12, 14, 3)",
+   "monster_snail_right": "c70ad234659935b3a0cc7796785d90f858d54f6379c8676d19eb4023e40281c4:(12, 14, 3)"
+  }
+ },
+ "field_west_of_amherst": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "red_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 24,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -2
+   },
+   {
+    "name": "blue_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 11,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -8
+   },
+   {
+    "name": "orange_mushroom",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 34,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 3
+   },
+   {
+    "name": "snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 14,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   }
+  ],
+  "templates": {
+   "monster_blue_snail_left": "507b11f63d1b6a0d570e6fa37a9532700649055c67b893e2f9b87166a75dad44:(10, 10, 3)",
+   "monster_blue_snail_right": "3231dbdf84f71d853a3a15b8fb1a19d540d2a8f0406d85c4fba0964ad7f067f0:(10, 10, 3)",
+   "monster_orange_mushroom_left": "baebeafbfe34410e4e4a75885181aaa444e43923f83c9fbe5d97c44fba0e0158:(10, 10, 3)",
+   "monster_orange_mushroom_right": "196805e1b85811bb8e2463f2f63382fcb3bc40567a5434e7e0f83d53744e3b6c:(10, 10, 3)",
+   "monster_red_snail_left": "278dc1f3a16030fd2deef1f63cfdc913879a5528f9e6b21b2c9ba1d9ba64d6e0:(10, 10, 3)",
+   "monster_red_snail_right": "ba7dee29ecea916d8894bb618045973410be4a2bf9563f3426efd18bbb16dc63:(10, 10, 3)",
+   "monster_snail_left": "3c67518dcd1f5ee09ea5f18065f14c45e754d3a3a27bc41fe8dbe3d4f85130f6:(12, 14, 3)",
+   "monster_snail_right": "c70ad234659935b3a0cc7796785d90f858d54f6379c8676d19eb4023e40281c4:(12, 14, 3)"
+  }
+ },
+ "forest_of_wisdom": {
+  "status": "tested",
+  "version": 2,
+  "monsters": [
+   {
+    "name": "slime",
+    "enabled": true,
+    "threshold": 0.8,
+    "feet_offset": 26,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": 72,
+    "group": "slime",
+    "x_offset": 14
+   },
+   {
+    "name": "slime_open",
+    "enabled": true,
+    "threshold": 0.8,
+    "feet_offset": 28,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": 74,
+    "group": "slime",
+    "x_offset": 12
+   },
+   {
+    "name": "mushroom",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 28,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   }
+  ],
+  "templates": {
+   "monster_mushroom_left": "d3349cbf8d4271d97132b3ebb33569086e34b8c949d9f3c24c3b87af29ef36db:(12, 14, 3)",
+   "monster_mushroom_right": "e69b80370db26fccc6f309fe504a9f7e2afcf3ebd41a1483494477a450c981f6:(12, 14, 3)",
+   "monster_slime_left": "511b7a02ab6b5dbb04bfa24d242bb29212e16fbaea9f7eec4c51a6c6a2b94c8a:(9, 16, 3)",
+   "monster_slime_open_left": "fd041a4e532b76e26d51c94f680b915b7a81ab8a4127a26ffea1888b2e587b9a:(9, 16, 3)",
+   "monster_slime_open_right": "7f242bc1c34596cbb06a82befdff86c64c24815c70e217c72be84feecfcc128e:(9, 16, 3)",
+   "monster_slime_right": "b326b4f99296f82e729222e272b90b6b1b53fe61f629103f6a8ff6c244dd7413:(9, 16, 3)"
+  }
+ },
+ "forest_south_of_ellinia": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "slime",
+    "enabled": true,
+    "threshold": 0.8,
+    "feet_offset": 26,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": "slime",
+    "x_offset": 14
+   },
+   {
+    "name": "slime_open",
+    "enabled": true,
+    "threshold": 0.8,
+    "feet_offset": 28,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": "slime",
+    "x_offset": 12
+   },
+   {
+    "name": "mushroom",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 28,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   },
+   {
+    "name": "dark_stump",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 44,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -10
+   }
+  ],
+  "templates": {
+   "monster_dark_stump_left": "709ea8ebf36d35081b45d56ea2f5befcbd7df4b7c3b2932e6b08a6829a7b5b2c:(10, 10, 3)",
+   "monster_dark_stump_right": "3b208257ebb9a948d8b2c98d561d9c46378aa193fba16f6054ddfb5b6d64cae2:(10, 10, 3)",
+   "monster_mushroom_left": "d3349cbf8d4271d97132b3ebb33569086e34b8c949d9f3c24c3b87af29ef36db:(12, 14, 3)",
+   "monster_mushroom_right": "e69b80370db26fccc6f309fe504a9f7e2afcf3ebd41a1483494477a450c981f6:(12, 14, 3)",
+   "monster_slime_left": "511b7a02ab6b5dbb04bfa24d242bb29212e16fbaea9f7eec4c51a6c6a2b94c8a:(9, 16, 3)",
+   "monster_slime_open_left": "fd041a4e532b76e26d51c94f680b915b7a81ab8a4127a26ffea1888b2e587b9a:(9, 16, 3)",
+   "monster_slime_open_right": "7f242bc1c34596cbb06a82befdff86c64c24815c70e217c72be84feecfcc128e:(9, 16, 3)",
+   "monster_slime_right": "b326b4f99296f82e729222e272b90b6b1b53fe61f629103f6a8ff6c244dd7413:(9, 16, 3)"
+  }
+ },
+ "henesys_hunting_ground_1": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "mushroom",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 28,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   },
+   {
+    "name": "slime",
+    "enabled": true,
+    "threshold": 0.8,
+    "feet_offset": 26,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": "slime",
+    "x_offset": 14
+   },
+   {
+    "name": "slime_open",
+    "enabled": true,
+    "threshold": 0.8,
+    "feet_offset": 28,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": "slime",
+    "x_offset": 12
+   },
+   {
+    "name": "snail",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 32,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 6
+   }
+  ],
+  "templates": {
+   "monster_mushroom_left": "d3349cbf8d4271d97132b3ebb33569086e34b8c949d9f3c24c3b87af29ef36db:(12, 14, 3)",
+   "monster_mushroom_right": "e69b80370db26fccc6f309fe504a9f7e2afcf3ebd41a1483494477a450c981f6:(12, 14, 3)",
+   "monster_slime_left": "511b7a02ab6b5dbb04bfa24d242bb29212e16fbaea9f7eec4c51a6c6a2b94c8a:(9, 16, 3)",
+   "monster_slime_open_left": "fd041a4e532b76e26d51c94f680b915b7a81ab8a4127a26ffea1888b2e587b9a:(9, 16, 3)",
+   "monster_slime_open_right": "7f242bc1c34596cbb06a82befdff86c64c24815c70e217c72be84feecfcc128e:(9, 16, 3)",
+   "monster_slime_right": "b326b4f99296f82e729222e272b90b6b1b53fe61f629103f6a8ff6c244dd7413:(9, 16, 3)",
+   "monster_snail_left": "2218286ef217647996fafae3670e29358b46fb4d20f4b315d900fab5efba0649:(10, 10, 3)",
+   "monster_snail_right": "ddbb8c35d03118b5a4b26bdcbd70812801d29182bdb2bf52159d870fed26470b:(10, 10, 3)"
+  }
+ },
+ "mushroom_garden": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "orange_mushroom",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 34,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 3
+   },
+   {
+    "name": "snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 14,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   }
+  ],
+  "templates": {
+   "monster_orange_mushroom_left": "baebeafbfe34410e4e4a75885181aaa444e43923f83c9fbe5d97c44fba0e0158:(10, 10, 3)",
+   "monster_orange_mushroom_right": "196805e1b85811bb8e2463f2f63382fcb3bc40567a5434e7e0f83d53744e3b6c:(10, 10, 3)",
+   "monster_snail_left": "3c67518dcd1f5ee09ea5f18065f14c45e754d3a3a27bc41fe8dbe3d4f85130f6:(12, 14, 3)",
+   "monster_snail_right": "c70ad234659935b3a0cc7796785d90f858d54f6379c8676d19eb4023e40281c4:(12, 14, 3)"
+  }
+ },
+ "perion_street_corner": {
+  "status": "tested",
+  "version": 2,
+  "monsters": [
+   {
+    "name": "snail",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 32,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": 62,
+    "group": null,
+    "x_offset": 6
+   },
+   {
+    "name": "dark_stump",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 44,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": 80,
+    "group": null,
+    "x_offset": -10
+   },
+   {
+    "name": "stump",
+    "enabled": true,
+    "threshold": 0.88,
+    "feet_offset": 43,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 10
+   }
+  ],
+  "templates": {
+   "monster_dark_stump_left": "709ea8ebf36d35081b45d56ea2f5befcbd7df4b7c3b2932e6b08a6829a7b5b2c:(10, 10, 3)",
+   "monster_dark_stump_right": "3b208257ebb9a948d8b2c98d561d9c46378aa193fba16f6054ddfb5b6d64cae2:(10, 10, 3)",
+   "monster_snail_left": "2218286ef217647996fafae3670e29358b46fb4d20f4b315d900fab5efba0649:(10, 10, 3)",
+   "monster_snail_right": "ddbb8c35d03118b5a4b26bdcbd70812801d29182bdb2bf52159d870fed26470b:(10, 10, 3)",
+   "monster_stump_left": "385996fffaf3c73c3595f0dddd8d0590f2b52ff39cbe8bf6709dfb4a5e22fc36:(10, 10, 3)",
+   "monster_stump_right": "bd2f385062b95839e757d322cc20fe7d02923ab380662f9f46ac3c32b26da52d:(10, 10, 3)"
+  }
+ },
+ "snail_garden": {
+  "status": "draft",
+  "version": 1,
+  "monsters": [
+   {
+    "name": "snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 14,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": 0
+   },
+   {
+    "name": "blue_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 11,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -8
+   },
+   {
+    "name": "red_snail",
+    "enabled": true,
+    "threshold": 0.85,
+    "feet_offset": 24,
+    "min_distance": 15,
+    "max_matches": 25,
+    "bar_offset": null,
+    "group": null,
+    "x_offset": -2
+   }
+  ],
+  "templates": {
+   "monster_blue_snail_left": "507b11f63d1b6a0d570e6fa37a9532700649055c67b893e2f9b87166a75dad44:(10, 10, 3)",
+   "monster_blue_snail_right": "3231dbdf84f71d853a3a15b8fb1a19d540d2a8f0406d85c4fba0964ad7f067f0:(10, 10, 3)",
+   "monster_red_snail_left": "278dc1f3a16030fd2deef1f63cfdc913879a5528f9e6b21b2c9ba1d9ba64d6e0:(10, 10, 3)",
+   "monster_red_snail_right": "ba7dee29ecea916d8894bb618045973410be4a2bf9563f3426efd18bbb16dc63:(10, 10, 3)",
+   "monster_snail_left": "3c67518dcd1f5ee09ea5f18065f14c45e754d3a3a27bc41fe8dbe3d4f85130f6:(12, 14, 3)",
+   "monster_snail_right": "c70ad234659935b3a0cc7796785d90f858d54f6379c8676d19eb4023e40281c4:(12, 14, 3)"
+  }
+ }
+}

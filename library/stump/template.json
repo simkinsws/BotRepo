@@ -1,0 +1,22 @@
+{
+ "label": "Stump",
+ "game_names": [
+  "Stump"
+ ],
+ "settings": {
+  "threshold": 0.88,
+  "feet_offset": 43,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": 10
+ },
+ "status": "frozen Phase 1 library",
+ "limitations": [],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/stump",
+  "made_from": "Perion Street Corner live",
+  "first_pack": "perion_street_corner"
+ }
+}

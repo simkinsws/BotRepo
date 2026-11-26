@@ -1,47 +1,69 @@
 {
   "name": "Henesys Hunting Ground I",
   "region": "Victoria Road",
-  "version": 1,
+  "version": 2,
   "status": "draft",
-  "notes": "Monsters: mushroom, slime, snail. Built from recordings - set your farming edges in the game.",
+  "notes": "Monsters: mushroom, slime, snail. Built from recordings - set your farming edges in the game. Phase 2: monsters from the global library (L1 looks added).",
   "monsters": [
     {
       "name": "mushroom",
-      "enabled": true,
-      "threshold": 0.88,
-      "feet_offset": 28,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 0
+      "template": "green_mushroom",
+      "enabled": true
     },
     {
       "name": "slime",
-      "enabled": true,
-      "threshold": 0.8,
-      "feet_offset": 26,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 14,
-      "group": "slime"
+      "template": "slime",
+      "enabled": true
     },
     {
       "name": "slime_open",
-      "enabled": true,
-      "threshold": 0.8,
-      "feet_offset": 28,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 12,
-      "group": "slime"
+      "template": "slime_open",
+      "enabled": true
     },
     {
       "name": "snail",
-      "enabled": true,
-      "threshold": 0.88,
-      "feet_offset": 32,
-      "min_distance": 15,
-      "max_matches": 25,
-      "x_offset": 6
+      "template": "snail_perion",
+      "enabled": true
+    },
+    {
+      "name": "orange_mushroom_calm",
+      "template": "orange_mushroom_calm",
+      "enabled": true
+    },
+    {
+      "name": "orange_mushroom_hit",
+      "template": "orange_mushroom_hit",
+      "enabled": true
+    },
+    {
+      "name": "orange_mushroom_pose1",
+      "template": "orange_mushroom_pose1",
+      "enabled": true
+    },
+    {
+      "name": "orange_mushroom_pose2",
+      "template": "orange_mushroom_pose2",
+      "enabled": true
+    },
+    {
+      "name": "orange_mushroom_smile",
+      "template": "orange_mushroom_smile",
+      "enabled": true
+    },
+    {
+      "name": "shroom",
+      "template": "shroom",
+      "enabled": true
+    },
+    {
+      "name": "stump",
+      "template": "dark_stump",
+      "enabled": true
+    },
+    {
+      "name": "blue_snail",
+      "template": "blue_snail",
+      "enabled": true
     }
   ],
   "farm": {},

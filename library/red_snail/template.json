@@ -1,0 +1,24 @@
+{
+ "label": "Red Snail",
+ "game_names": [
+  "Red Snail"
+ ],
+ "settings": {
+  "threshold": 0.85,
+  "feet_offset": 24,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": -2
+ },
+ "status": "frozen Phase 1 library",
+ "limitations": [
+  "Red snails are also boxed by snail_perion (two boxes on one snail)."
+ ],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/red_snail",
+  "made_from": "Snail Garden video (labelled)",
+  "first_pack": "a_split_road"
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "label": "Shroom",
+ "game_names": [
+  "Shroom"
+ ],
+ "settings": {
+  "threshold": 0.8,
+  "feet_offset": 34,
+  "min_distance": 15,
+  "max_matches": 25,
+  "bar_offset": null,
+  "group": null,
+  "x_offset": 3
+ },
+ "status": "accepted (L1, l1-final)",
+ "limitations": [
+  "Independently validated on one Classic map only."
+ ],
+ "provenance": {
+  "source": "l1-final:research/global_library/library/orange_mushroom",
+  "made_from": "Mushroom Garden video (labelled frames)",
+  "first_pack": "a_split_road"
+ }
+}
