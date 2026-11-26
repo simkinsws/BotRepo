@@ -389,6 +389,8 @@ class FarmPanel(QGroupBox):
         if wrong:
             self.warn(wrong); return
         self._map_unseen_since = None; self._map_checked = self.clock()
+        if getattr(self.main, "engine", None) is not None:
+            self.main.engine.fallback_enabled = mode == "dry_run"   # D46 lab fallback: read-only Practice only
         engine = None
         if mode in ("movement_only", "attack"):
             if not isinstance(w.source, WindowSource):

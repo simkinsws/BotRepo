@@ -1,4 +1,4 @@
-"""Recognition scheduler for the UNKNOWN MAP profile (Phase 3; known maps never use it).
+"""Recognition scheduler for the UNKNOWN MAP profile and (Cosmic lab, D46 option B) the library fallback on known maps.
 
 Every monster search covers the looks seen recently (active) plus K looks taken in turn from the rest of the library.
 A look is a monster group (several poses) or a single entry. A look that is on screen is therefore found within about
@@ -22,13 +22,15 @@ class LookScheduler:
     def reset(self):
         self._last_seen.clear(); self._next = 0
 
-    def select(self, profile, now):
-        """The profile restricted to the active looks + the next K looks of the rotation (same templates dict)."""
+    def select(self, profile, now, always=()):
+        """The profile restricted to the active looks + the next K looks of the rotation (same templates dict).
+        always: looks searched every time and never part of the rotation (a known map's own pack, D46 option B)."""
         looks = []
         for m in profile.monsters:
             if m.enabled and look_of(m) not in looks:
                 looks.append(look_of(m))
-        active = {lk for lk, t in self._last_seen.items() if now - t <= self.active_s and lk in looks}
+        always = set(always) & set(looks)
+        active = {lk for lk, t in self._last_seen.items() if now - t <= self.active_s and lk in looks} | always
         rest = [lk for lk in looks if lk not in active]
         chosen = set(active)
         if rest:

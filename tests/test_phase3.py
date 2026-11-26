@@ -162,3 +162,54 @@ class TestUnknownMapIsPracticeOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLabLibraryFallback(unittest.TestCase):
+    """D46 option B (Cosmic lab, read-only Practice): known map = pack looks every search + K rotating library looks."""
+
+    def setUp(self):
+        from msbot.config import monster_key
+        pack = S.profile(name="henesys_hunting_ground_1")                          # pack: snail + mushroom
+        snail_px = pack.template(monster_key("snail", "left"))
+        import numpy as np
+        lib_mons = (MonsterConfig("snail_perion"), MonsterConfig("pig"), MonsterConfig("mushroom", group="shroomy"))
+        tpl = {}
+        for m, t in (("snail_perion", snail_px), ("pig", np.full((10, 10, 3), 77, np.uint8)),
+                     ("mushroom", np.full((10, 10, 3), 33, np.uint8))):
+            tpl[monster_key(m, "left")] = t; tpl[monster_key(m, "right")] = t[:, ::-1]
+        self.pack = pack; self.lib = Profile(name="lab_library", monsters=lib_mons, templates=tpl)
+
+    def test_scheduler_always_set_is_searched_every_time_and_not_rotated(self):
+        s = LookScheduler(k=1)
+        p = Profile(name="x", monsters=tuple(MonsterConfig(n) for n in ("a", "b", "c", "d")))
+        for i in range(4):
+            names = {m.name for m in s.select(p, float(i), always={"a", "b"}).monsters}
+            self.assertTrue({"a", "b"} <= names); self.assertEqual(len(names), 3)
+
+    def test_fallback_adds_only_new_library_looks_and_keeps_pack_settings(self):
+        e = PerceptionEngine(self.pack); e.set_lab_fallback(self.lib)
+        cp, always = e._with_fallback(self.pack)
+        names = [m.name for m in cp.monsters]
+        self.assertNotIn("snail_perion", names)                                 # pixel-identical to the pack's snail
+        self.assertIn("pig", names); self.assertIn("lib_mushroom", names)         # name clash -> prefixed
+        self.assertEqual({m.name: m for m in cp.monsters}["lib_mushroom"].group, "shroomy")
+        self.assertEqual(always, {"snail", "mushroom"})
+        self.assertEqual(cp.monsters[:2], self.pack.monsters)                     # pack entries + thresholds unchanged
+
+    def test_engine_searches_pack_every_time_plus_rotating_library(self):
+        e = PerceptionEngine(self.pack); e.set_lab_fallback(self.lib); used = []
+        e._monsters = lambda img, prof, band=None: (used.append({m.name for m in prof.monsters}), ((), None, ""))[1]
+        for i in range(3):
+            e._mon = None; e.process(replace(_frame(S.scene()), t=1.0 + i, frame_id=i) if hasattr(_frame(S.scene()), "t") else _frame(S.scene()))
+        self.assertTrue(all({"snail", "mushroom"} <= u for u in used))
+        self.assertTrue(any("pig" in u for u in used) and any("lib_mushroom" in u for u in used))
+
+    def test_no_fallback_without_lab_setup_or_outside_practice(self):
+        for setup, enabled in ((False, True), (True, False)):
+            e = PerceptionEngine(self.pack); used = []
+            if setup:
+                e.set_lab_fallback(self.lib)
+            e.fallback_enabled = enabled
+            e._monsters = lambda img, prof, band=None: (used.append([m.name for m in prof.monsters]), ((), None, ""))[1]
+            e.process(_frame(S.scene()))
+            self.assertEqual(used[0], ["snail", "mushroom"])                      # Classic / live modes: pack only

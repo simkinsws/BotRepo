@@ -187,6 +187,11 @@ class MainWindow(QMainWindow):
         except (ValueError, RuntimeError, OSError) as e:
             QMessageBox.warning(self, "Start", str(e)); return
         self.engine = PerceptionEngine(self.profile)
+        from .. import maplib
+        if maplib.lab_mode():                            # D46 option B: Cosmic lab only; Classic unchanged
+            u = maplib.unknown_pack()
+            from ..config import Profile
+            self.engine.set_lab_fallback(Profile(name="lab_library", monsters=u.monsters, templates=u.templates))
         fps = 30.0 if isinstance(src, WindowSource) else 10.0
         farm = getattr(self, "farm", None)               # boundaries are drawn on the preview (display only)
         self.worker = VisionWorker(src, self.engine, max_fps=fps,

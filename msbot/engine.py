@@ -20,7 +20,7 @@ from .perception.map_learn import BarHeightLearner, MapScaleMeter
 from .perception.monster_bar import find_bars
 from .perception.monsters import detect_monsters, merge_species
 from .perception.vitals import bar_percent
-from .config import UNKNOWN_MAP_ID, character_key
+from .config import UNKNOWN_MAP_ID, character_key, monster_key
 from .perception.name_tag import centre as name_centre, find_name
 from .scheduler import LookScheduler
 from .diag_record import DiagRecorder
@@ -79,6 +79,8 @@ class PerceptionEngine:
         self.mon_stats = _new_mon_stats()      # diagnostics only (take_monster_stats); never used for decisions
         self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}   # name - head x, per facing (learned)
         self._name_dy = deque(maxlen=30)                                           # name - feet y (learned)
+        # D46 option B (Cosmic lab only, read-only Practice): library fallback on KNOWN maps. None = off (Classic).
+        self._lab_fallback = None; self.fallback_enabled = True; self._combined = (None, None, None)
         self._last_facing = None
 
     @property
@@ -191,6 +193,13 @@ class PerceptionEngine:
                     self._count_monsters(sp, r[0])
                     if os.environ.get("MSBOT_LAB") == "1":       # Cosmic lab: generic "monster" (D36/D42); Classic unchanged
                         r = (tuple(merge_species(r[0])),) + tuple(r[1:])
+            elif self._lab_fallback is not None and self.fallback_enabled:
+                cp, always = self._with_fallback(p)       # pack looks every search + K rotating library looks
+                sp = self.scheduler.select(cp, now, always=always)
+                r = run("monsters", lambda: self._monsters(img, sp, band))
+                if not isinstance(r, Exception):
+                    self.scheduler.seen(r[0], now)
+                    self._count_monsters(sp, r[0])
             else:
                 r = run("monsters", lambda: self._monsters(img, p, band))
                 if not isinstance(r, Exception):
@@ -225,6 +234,34 @@ class PerceptionEngine:
             out.update({kind: v, f"{kind}_status": st, f"{kind}_detail": det})
         out["timings_ms"] = tm
         return Observation(**out)
+
+    def set_lab_fallback(self, library_profile):
+        """D46 option B (Cosmic lab): library looks searched in rotation on known maps, in addition to the pack's own
+        looks (always searched, own thresholds kept). Entries pixel-identical to a pack template are skipped; a name
+        that clashes with a pack entry gets the prefix 'lib_'. Classic never calls this."""
+        self._lab_fallback = library_profile; self._combined = (None, None, None)
+
+    def _with_fallback(self, p):
+        from .scheduler import look_of
+        if self._combined[0] is p:
+            return self._combined[1], self._combined[2]
+        lib = self._lab_fallback
+        own = [p.template(monster_key(m.name, "left")) for m in p.monsters]
+        names = {m.name for m in p.monsters} | {m.group for m in p.monsters if m.group}
+        extra, tpl = [], dict(p.templates)
+        for m in lib.monsters:
+            t = lib.template(monster_key(m.name, "left"))
+            if t is None or any(o is not None and o.shape == t.shape and (o == t).all() for o in own):
+                continue
+            nm = m.name if m.name not in names else "lib_" + m.name
+            gr = None if not m.group else (m.group if m.group not in names else "lib_" + m.group)
+            extra.append(replace(m, name=nm, group=gr))
+            for f in ("left", "right"):
+                tpl[monster_key(nm, f)] = lib.template(monster_key(m.name, f))
+        cp = replace(p, monsters=tuple(p.monsters) + tuple(extra), templates=tpl)
+        always = {look_of(m) for m in p.monsters if m.enabled}
+        self._combined = (p, cp, always)
+        return cp, always
 
     @staticmethod
     def _source(out):
