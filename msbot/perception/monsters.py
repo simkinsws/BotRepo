@@ -6,6 +6,9 @@ Overall status:
   OK              all enabled types were searched (the list may be empty = no monsters visible)
   TOO_MANY        at least one type produced more than max_matches hits and was DROPPED (template too generic);
                   the other types are still listed, detail names the dropped ones"""
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import cv2
@@ -35,26 +38,64 @@ def _merge_groups(found, profile):
     return out
 
 
+def _workers():
+    """Bounded parallel search (Phase 2): OpenCV's matching releases the GIL, so monster types are searched in up to
+    this many threads (default 3: measured best latency/CPU balance, Phase 2 benchmark). 1 = the old sequential search. Results are identical either way (collected in profile order)."""
+    try:
+        n = int(os.environ.get("MSBOT_MONSTER_THREADS", "3"))
+    except ValueError:
+        n = 3
+    return max(1, min(n, (os.cpu_count() or 1)))
+
+
+_POOL, _POOL_N = None, 0
+_POOL_LOCK = threading.Lock()
+
+
+def _pool(n):
+    global _POOL, _POOL_N
+    with _POOL_LOCK:
+        if _POOL is None or _POOL_N != n:
+            if _POOL is not None:
+                _POOL.shutdown(wait=False)
+            _POOL, _POOL_N = ThreadPoolExecutor(max_workers=n, thread_name_prefix="msbot-monsters"), n
+        return _POOL
+
+
+def _search(frame, gray, m, tpls):
+    cands, size = [], {}
+    for facing, t in tpls.items():
+        bgr, mask = split_mask(t)
+        size[facing] = bgr.shape[:2]
+        cands += find(frame, bgr, METHOD, m.threshold, mask=mask, gray=gray, facing=facing)
+    return merge_close(cands, m.min_distance), size
+
+
 def detect_monsters(frame, profile, coarse=False):
     """coarse=True: grayscale pre-pass + colour re-scoring (~2x faster). Exact only if the pre-pass does not miss;
     the engine verifies it against the full colour search (see engine.COARSE_CHECK_EVERY)."""
     found, notes, dropped, searched = [], [], [], 0
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if coarse else None
+    jobs = []                                                    # (monster, its templates) in profile order
     for m in profile.monsters:
         if not m.enabled:
             continue
         tpls = {f: profile.template(monster_key(m.name, f)) for f in ("left", "right")}
         tpls = {f: t for f, t in tpls.items() if t is not None}
+        jobs.append((m, tpls))
+    n = _workers()
+    todo = [(m, t) for m, t in jobs if t]
+    if n > 1 and len(todo) > 1:
+        futures = {id(m): _pool(n).submit(_search, frame, gray, m, t) for m, t in todo}
+        results = {k: f.result() for k, f in futures.items()}
+    else:
+        results = {id(m): _search(frame, gray, m, t) for m, t in todo}
+    for m, tpls in jobs:
         if not tpls:
             notes.append(f"{m.name}: no template")
             continue
         searched += 1
-        cands, size = [], {}
-        for facing, t in tpls.items():
-            bgr, mask = split_mask(t)
-            size[facing] = bgr.shape[:2]
-            cands += find(frame, bgr, METHOD, m.threshold, mask=mask, gray=gray, facing=facing)
-        kept = merge_close(cands, m.min_distance)
+        kept, size = results[id(m)]
         if len(kept) > m.max_matches:
             dropped.append(f"{m.name} ({len(kept)} hits > {m.max_matches})")
             continue

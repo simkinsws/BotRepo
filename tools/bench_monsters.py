@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from msbot import library, maplib                    # noqa: E402
 from msbot.config import Profile                      # noqa: E402
 from msbot.engine import MON_BAND_DOWN, PerceptionEngine   # noqa: E402
+from msbot.perception import monsters                    # noqa: E402
 
 CL = "research/l1_coverage/classic"
 REC = {  # pack: (frames, feet row)
@@ -35,15 +36,16 @@ def bench(pack, files, feet, repeat):
     ims = [im for f in files if (im := cv2.imread(f)) is not None]
     eng = PerceptionEngine(prof)
     band = (max(0, feet - eng._band_up(prof)), min(768, feet + MON_BAND_DOWN))
-    ms, found = [], 0
+    ms, cpu, found = [], [], 0
     for _ in range(repeat):
         for im in ims:
-            t = time.perf_counter(); mons, _, _ = eng._monsters(im, prof, band)
-            ms.append((time.perf_counter() - t) * 1000); found += len(mons)
+            t, c = time.perf_counter(), time.process_time(); mons, _, _ = eng._monsters(im, prof, band)
+            ms.append((time.perf_counter() - t) * 1000); cpu.append((time.process_time() - c) * 1000); found += len(mons)
     ms.sort()
     return {"frames": len(ims), "species": len(prof.monsters), "band_rows": band, "median_ms": round(statistics.median(ms), 1),
             "p95_ms": round(ms[int(0.95 * (len(ms) - 1))], 1), "boxes_per_frame": round(found / len(ms), 2),
-            "coarse_ok": eng.coarse_ok}
+            "coarse_ok": eng.coarse_ok, "cpu_ms_per_search": round(statistics.mean(cpu), 1),
+            "cores_busy": round(sum(cpu) / sum(ms), 2), "threads": monsters._workers()}
 
 
 if __name__ == "__main__":
@@ -57,7 +59,8 @@ if __name__ == "__main__":
             r = bench(packs[pid], files, feet, o.repeat); out["packs"][pid] = r
             print(f"{pid:26s} {r['species']:2d} species  {r['frames']:3d} frames  rows {r['band_rows']}  "
                   f"median {r['median_ms']:6.1f} ms  p95 {r['p95_ms']:6.1f} ms  boxes/frame {r['boxes_per_frame']}"
-                  f"  coarse {'on' if r['coarse_ok'] else 'OFF (exact search)'}")
+                  f"  coarse {'on' if r['coarse_ok'] else 'OFF (exact search)'}  cpu {r['cpu_ms_per_search']} ms/search"
+                  f" ({r['cores_busy']} cores busy, {r['threads']} threads)")
     print(f"library load {out['library_load_s']} s ({out['library_templates']} templates)")
     if o.json:
         Path(o.json).write_text(json.dumps(out, indent=1))
