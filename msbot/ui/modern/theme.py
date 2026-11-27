@@ -38,6 +38,13 @@ FONT_FALLBACK = "Segoe UI"
 SIZE_CAPTION, SIZE_BODY, SIZE_TITLE, SIZE_VALUE, SIZE_HEADLINE, SIZE_PAGE = 9, 10, 11, 15, 15, 17   # points
 ICON_S, ICON_M, ICON_L, ICON_TILE = 16, 18, 22, 20
 
+# ---------------------------------------------------------------- compact density (Dashboard redesign 2026-11-27; shared
+# by the next screens): flatter cards, icon wells, tighter page rhythm
+SURFACE_2 = "#22262E"        # raised inner surface: icon wells, switch rows
+ICON_WELL = 34               # rounded square behind a tile / card icon
+TILE_MIN_H = 72              # compact status tile
+PAGE_PAD, PAGE_GAP = 20, 12  # page margins and the gap between cards
+
 # ---------------------------------------------------------------- layout
 FIELD_LABEL_W, FIELD_MAX_W = 170, 360   # form rows: label column, widest control
 COMPACT_MAX_W = 760          # below: compact layout (2 tiles per row, icon-only sidebar)

@@ -6,13 +6,13 @@ Technical details live in the collapsed 'Advanced diagnostics' card."""
 import logging
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from . import status as S
 from .icons import icon
 from . import theme as T
-from .components import (TONE, ActionButton, AreaBar, Card, Collapsible, Dot, KeyValue, Notice, StatChip,
-                         StatusTile, TileGrid, button, icon_label, label, q)
+from .components import (TONE, ActionButton, AreaBar, Card, Collapsible, CompactTile, Dot, KeyValue, Notice, StatChip,
+                         SwitchRow, TileGrid, button, danger_button, label, q)
 
 MODES = (("Practice", "Practice (dry run): the bot shows what it WOULD do. No keys are pressed."),
          ("Walk only", "Walks between your farming edges towards monsters. No attacks."),
@@ -36,28 +36,53 @@ class DashboardPage(q.ScrollArea):
         self.setWidgetResizable(True); self.enableTransparentBackground()
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         root = QWidget(); root.setObjectName("modernPage"); self.setWidget(root)
-        self.lay = lay = QVBoxLayout(root); lay.setContentsMargins(T.SPACE_XL, T.SPACE_XL, T.SPACE_XL, T.SPACE_XL)
-        lay.setSpacing(T.SPACE_L)
+        self.lay = lay = QVBoxLayout(root); lay.setContentsMargins(T.PAGE_PAD, T.PAGE_PAD, T.PAGE_PAD, T.PAGE_PAD)
+        lay.setSpacing(T.PAGE_GAP)
 
-        # ---------------- header: page title, map, change map
-        head = QHBoxLayout(); head.setSpacing(T.SPACE_M)
-        col = QVBoxLayout(); col.setSpacing(2)
+        # ---------------- header: page title + map | map calibration (lab), change map
+        self.head_grid = QGridLayout(); self.head_grid.setHorizontalSpacing(T.SPACE_M); self.head_grid.setVerticalSpacing(T.SPACE_S)
+        col = QVBoxLayout(); col.setSpacing(0)
         col.addWidget(label("Dashboard", "page"))
         self.map_label = label("", "muted"); col.addWidget(self.map_label)
-        head.addLayout(col, 1)
+        self.head_grid.addLayout(col, 0, 0); self.head_grid.setColumnStretch(0, 1)
+        self.head_btns = QWidget(); head = QHBoxLayout(self.head_btns); head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(T.SPACE_S)
+        self.map_title_btn = None
+        if getattr(classic, "geometry_chk", None) is not None:              # Cosmic lab only (display only)
+            self.map_title_btn = button("Calibrate map title...", "scan-search",
+                                        "Lab, display only: teach the app a map's minimap title so its geometry can be shown")
+            self.map_title_btn.clicked.connect(classic.calibrate_map_title)
+            head.addWidget(self.map_title_btn, 0, Qt.AlignmentFlag.AlignTop)
         self.change_map_btn = button("Change map", "map", "Stop the bot and choose another map"); self.change_map_btn.hide()
         head.addWidget(self.change_map_btn, 0, Qt.AlignmentFlag.AlignTop)
-        lay.addLayout(head)
+        self.head_grid.addWidget(self.head_btns, 0, 1, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        lay.addLayout(self.head_grid)
 
-        # ---------------- hero: status headline + primary controls
-        hero = Card(pad=T.SPACE_L + 2)
-        top = QHBoxLayout(); top.setSpacing(T.SPACE_M)
-        self.hero_dot = Dot(T.NEUTRAL, 12); top.addWidget(self.hero_dot, 0, Qt.AlignmentFlag.AlignVCenter)
-        tcol = QVBoxLayout(); tcol.setSpacing(2)
+        # ---------------- hero: status headline | mode + watching; Start / Stop / Emergency stop; F12 note
+        hero = Card(pad=T.SPACE_L)
+        hero.body.setSpacing(T.SPACE_M)
+        self.hero_top = QGridLayout(); self.hero_top.setHorizontalSpacing(T.SPACE_L); self.hero_top.setVerticalSpacing(T.SPACE_S)
+        st = QHBoxLayout(); st.setSpacing(T.SPACE_M)
+        self.hero_dot = Dot(T.NEUTRAL, 12); st.addWidget(self.hero_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        tcol = QVBoxLayout(); tcol.setSpacing(0)
         self.headline = label("Ready", "headline"); tcol.addWidget(self.headline)
         self.detail = label("", "muted", wrap=True); tcol.addWidget(self.detail)
-        top.addLayout(tcol, 1)
-        hero.body.addLayout(top)
+        st.addLayout(tcol, 1)
+        self.status_box = QWidget(); self.status_box.setLayout(st)
+        self.mode = q.ComboBox()
+        for name, tip in MODES:
+            self.mode.addItem(name)
+        self.mode.setToolTip("How the bot plays:\n" + "\n".join(f"- {n}: {t}" for n, t in MODES))
+        self.mode.setMinimumHeight(T.CONTROL_H); self.mode.setFixedWidth(170)
+        self.watching = q.CheckBox("I'm watching the game")
+        self.watching.setToolTip("Required for Walk only / Walk + attack: confirms you can stop the bot (F12) if "
+                                 "something goes wrong.")
+        opts = QHBoxLayout(); opts.setSpacing(T.SPACE_S)
+        opts.addWidget(label("Mode", "caption")); opts.addWidget(self.mode); opts.addSpacing(T.SPACE_M); opts.addWidget(self.watching)
+        self.opts_box = QWidget(); self.opts_box.setLayout(opts)
+        self.hero_top.addWidget(self.status_box, 0, 0); self.hero_top.addWidget(self.opts_box, 0, 1, Qt.AlignmentFlag.AlignRight)
+        self.hero_top.setColumnStretch(0, 1)
+        hero.body.addLayout(self.hero_top)
         self.chips = {k: StatChip(ic, k, tip) for k, ic, tip in (
             ("Attacks", "zap", "Attack bursts sent this session"),
             ("Walks", "footprints", "Walk pulses started this session"),
@@ -66,90 +91,61 @@ class DashboardPage(q.ScrollArea):
         for ch in self.chips.values():
             cr.addWidget(ch)
         cr.addStretch(1); hero.body.addWidget(self.chip_row); self.chip_row.hide()
-        opts = QHBoxLayout(); opts.setSpacing(T.SPACE_M)
-        self.mode = q.ComboBox()
-        for name, tip in MODES:
-            self.mode.addItem(name)
-        self.mode.setToolTip("How the bot plays:\n" + "\n".join(f"- {n}: {t}" for n, t in MODES))
-        self.mode.setMinimumHeight(T.CONTROL_H); self.mode.setFixedWidth(220)
-        mcol = QHBoxLayout(); mcol.setSpacing(T.SPACE_S)
-        mcol.addWidget(label("Mode", "caption")); mcol.addWidget(self.mode, 1); mcol.addStretch(0)
-        opts.addLayout(mcol); opts.addStretch(1)
-        self.watching = q.CheckBox("I'm watching the game")
-        self.watching.setToolTip("Required for Walk only / Walk + attack: confirms you can stop the bot (F12) if "
-                                 "something goes wrong.")
-        opts.addWidget(self.watching)
-        hero.body.addLayout(opts)
-        acts = QHBoxLayout(); acts.setSpacing(T.SPACE_M)
+        self.acts = acts = QGridLayout(); acts.setHorizontalSpacing(T.SPACE_M); acts.setVerticalSpacing(T.SPACE_S)
         self.start_btn = ActionButton("Start", "play", T.SUCCESS, T.SUCCESS_HOVER,
                                       "Connect to the game (if needed) and start farming in the chosen mode")
         self.stop_btn = ActionButton("Stop", "square", T.DANGER, T.DANGER_HOVER, "Stop farming and release all keys")
-        acts.addWidget(self.start_btn, 1); acts.addWidget(self.stop_btn, 1)
+        self.estop_btn = danger_button("Emergency stop (F12)", "octagon-x",
+                                       "Stop everything now and release every key (same as F12 and the Farming page)")
+        self.estop_btn.setMinimumHeight(T.ACTION_H)
+        self.reset_estop_btn = button("Reset emergency stop", "rotate-ccw", "Allow the bot to start again")
+        self.reset_estop_btn.setMinimumHeight(T.ACTION_H); self.reset_estop_btn.hide()
+        # placed by _layout_for (one row, or two rows on a narrow page); Reset takes the emergency-stop place when latched
         hero.body.addLayout(acts)
-        foot = QHBoxLayout(); foot.setSpacing(T.SPACE_S)
         self.f12 = Notice("octagon-x", "Press F12 at any time to stop everything (emergency stop)", "warn")
         self.f12.setToolTip("F12 works even while the game is in front: all keys are released at once")
-        foot.addWidget(self.f12, 1)
-        self.reset_estop_btn = button("Reset emergency stop", "rotate-ccw", "Allow the bot to start again")
-        self.reset_estop_btn.hide(); foot.addWidget(self.reset_estop_btn)
-        hero.body.addLayout(foot)
+        hero.body.addWidget(self.f12)
         lay.addWidget(hero)
         self.hero = hero
 
-        # ---------------- status tiles
-        lay.addWidget(label("STATUS", "overline"))
-        self.tiles = {k: StatusTile(ic, title, tip) for k, ic, title, tip in TILES}
+        # ---------------- status tiles (compact)
+        self.tiles = {k: CompactTile(ic, title, tip) for k, ic, title, tip in TILES}
         self.grid = TileGrid([self.tiles[k] for k, *_ in TILES]); lay.addWidget(self.grid)
         at = self.tiles["area"]; self.area_bar = AreaBar(); at.extra = self.area_bar   # same visual as Farming page
-        at.layout().insertWidget(3, self.area_bar)
+        at.body.insertWidget(3, self.area_bar)
         # the game connection on its own (watch only, no keys) - the same controller methods as Diagnostics' Connect
-        self.conn_btn = button("Connect", "plug", CONN_TIP)
+        self.conn_btn = button("Connect", "plug", CONN_TIP); self.conn_btn.setMinimumHeight(T.CONTROL_H - 4)
         self.conn_btn.clicked.connect(self._toggle_connection)
-        self.tiles["game"].layout().insertWidget(3, self.conn_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
-        # ---------------- display + advanced
-        disp = Card()
-        row = QHBoxLayout(); row.setSpacing(T.SPACE_M)
-        row.addWidget(icon_label("eye", T.TEXT_MUTED, T.ICON_M))
-        dcol = QVBoxLayout(); dcol.setSpacing(0)
-        dcol.addWidget(label("Show detection overlay", "title"))
-        dcol.addWidget(label("Boxes on monsters, your target and the farming edges, drawn on top of MapleStory",
-                             "caption", wrap=True))
-        row.addLayout(dcol, 1)
+        # ---------------- display options (passive visualization)
         self.markers = q.SwitchButton(); self.markers.setOnText(""); self.markers.setOffText("")
         self.markers.setToolTip(classic.overlay_chk.toolTip())
         self.markers.indicator.setToolTip(classic.overlay_chk.toolTip())     # the knob itself explains too
-        row.addWidget(self.markers)
-        disp.body.addLayout(row)
+        self.disp_box = QWidget(); self.disp = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.disp_box)
+        self.disp.setContentsMargins(0, 0, 0, 0); self.disp.setSpacing(T.PAGE_GAP)
+        self.disp.addWidget(SwitchRow("eye", "Detection overlay", "Boxes on monsters, your target and the farming edges, "
+                                      "drawn on top of MapleStory", self.markers), 1)
         self.geometry = None                                                 # D49: Cosmic lab only, off by default
         if getattr(classic, "geometry_chk", None) is not None:
-            grow = QHBoxLayout(); grow.setSpacing(T.SPACE_M)
-            grow.addWidget(icon_label("map", T.TEXT_MUTED, T.ICON_M))
-            gcol = QVBoxLayout(); gcol.setSpacing(0)
-            gcol.addWidget(label("Show map geometry (lab)", "title"))
-            gcol.addWidget(label("Static floors and ropes on the minimap - display only, shown only when the map is "
-                                 "confirmed and the alignment is verified", "caption", wrap=True))
-            grow.addLayout(gcol, 1)
             self.geometry = q.SwitchButton(); self.geometry.setOnText(""); self.geometry.setOffText("")
             self.geometry.setToolTip(classic.geometry_chk.toolTip())
             self.geometry.setChecked(classic.geometry_chk.isChecked())
             self.geometry.checkedChanged.connect(classic.geometry_chk.setChecked)
-            grow.addWidget(self.geometry); disp.body.addLayout(grow)
-            self.map_title_btn = button("Calibrate map title...", "scan-search",
-                                        "Lab, display only: teach the app a map's minimap title so its geometry can be shown")
-            self.map_title_btn.clicked.connect(classic.calibrate_map_title)
-            trow = QHBoxLayout(); trow.addStretch(1); trow.addWidget(self.map_title_btn); disp.body.addLayout(trow)
-        lay.addWidget(disp)
+            self.disp.addWidget(SwitchRow("map", "Show map geometry (lab)", "Static floors and ropes on the minimap - "
+                                          "display only, shown only when the map is confirmed and the alignment is "
+                                          "verified", self.geometry), 1)
+        lay.addWidget(self.disp_box)
         self.advanced = Collapsible("Advanced diagnostics", "activity",
                                     "Technical details of the decision, input and recognition (for troubleshooting)")
         self.adv_rows = {}
         lay.addWidget(self.advanced)
         lay.addStretch(1)
-
+        self._lay_key = None; self._layout_for(1200)
         # ---------------- wiring (all to the classic controller)
         self.start_btn.clicked.connect(self.start)
         self.stop_btn.clicked.connect(self.stop)
         self.reset_estop_btn.clicked.connect(classic.farm.reset_estop)
+        self.estop_btn.clicked.connect(lambda: classic.farm.estop.trigger("UI button"))    # = Farming page / F12
         self.mode.setCurrentIndex(classic.farm.mode.currentIndex())
         self.mode.currentIndexChanged.connect(classic.farm.mode.setCurrentIndex)
         self.watching.setChecked(classic.farm.watching.isChecked())
@@ -285,7 +281,7 @@ class DashboardPage(q.ScrollArea):
         self.conn_btn.setEnabled(not v.farming)
         self.conn_btn.setToolTip("Stop farming first" if v.farming else
                                  "Stop watching the game" if capturing else CONN_TIP)
-        self.reset_estop_btn.setVisible(bool(v.estop))
+        self.reset_estop_btn.setVisible(bool(v.estop)); self.estop_btn.setVisible(not v.estop)   # latched: Reset in its place
         self.chip_row.setVisible(bool(v.stats))
         for k, val in v.stats:
             self.chips[k].set(val)
@@ -311,7 +307,45 @@ class DashboardPage(q.ScrollArea):
 
     # ---------------------------------------------------------------- responsive
     def set_compact(self, compact):
-        self.grid.set_columns(2 if compact else 3)
-        self.mode.setFixedWidth(160 if compact else 220)          # 550 px: mode + "I'm watching" fit on one line
-        m = T.SPACE_L if compact else T.SPACE_XL
+        """Window-level compact (sidebar rail); the Dashboard itself follows its own width (_layout_for)."""
+        self._lay_key = None; self._layout_for(self.viewport().width() if not compact else min(self.viewport().width(), 620))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self._layout_for(self.viewport().width())
+
+    def _layout_for(self, w):
+        """Responsive layout by the page width: < 900 px two tile columns; < 640 px options, header buttons and the
+        emergency stop on their own rows, display options stacked. Only placement changes - never the controls."""
+        narrow, tight = w < 900, w < 640
+        if (narrow, tight) == self._lay_key:
+            return
+        self._lay_key = (narrow, tight)
+        self.grid.set_columns(2 if narrow else 3)
+        m = T.SPACE_M + 2 if narrow else T.PAGE_PAD
         self.lay.setContentsMargins(m, m, m, m)
+        self.mode.setFixedWidth(150 if tight else 170)
+        self.hero_top.removeWidget(self.opts_box)
+        if tight:
+            self.hero_top.addWidget(self.opts_box, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            self.hero_top.addWidget(self.opts_box, 0, 1, Qt.AlignmentFlag.AlignRight)
+        self.head_grid.removeWidget(self.head_btns)
+        if tight:
+            self.head_grid.addWidget(self.head_btns, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            self.head_grid.addWidget(self.head_btns, 0, 1, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        for b in (self.start_btn, self.stop_btn, self.estop_btn, self.reset_estop_btn):
+            self.acts.removeWidget(b)
+        self.acts.addWidget(self.start_btn, 0, 0); self.acts.addWidget(self.stop_btn, 0, 1)
+        if tight:
+            self.acts.addWidget(self.estop_btn, 1, 0, 1, 2); self.acts.addWidget(self.reset_estop_btn, 1, 0, 1, 2)
+        else:
+            self.acts.addWidget(self.estop_btn, 0, 2); self.acts.addWidget(self.reset_estop_btn, 0, 2)
+        for i in range(3):
+            self.acts.setColumnStretch(i, 1 if (i < 2 or not tight) else 0)
+        self.disp.setDirection(QBoxLayout.Direction.TopToBottom if tight else QBoxLayout.Direction.LeftToRight)
+        gt = self.tiles["game"]; gt.side.removeWidget(self.conn_btn); gt.body.removeWidget(self.conn_btn)
+        if tight:                                                  # narrow: under the text, not beside it
+            gt.body.insertWidget(3, self.conn_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            gt.side.addWidget(self.conn_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)

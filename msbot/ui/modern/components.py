@@ -251,6 +251,50 @@ class StatusTile(QFrame):
             self.bar.show(); self.bar.set(t.progress, c)
 
 
+def icon_well(name, color=T.TEXT_MUTED, size=T.ICON_WELL):
+    """Icon on a rounded raised square (compact tiles and switch rows)."""
+    lab = QLabel(); lab.setFixedSize(size, size); lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lab.setStyleSheet(f"background: {T.SURFACE_2}; border-radius: {T.RADIUS_CONTROL}px;")
+    lab.setPixmap(pixmap(name, color, T.ICON_M)); return lab
+
+
+class CompactTile(StatusTile):
+    """Compact status tile: icon well | title, value, hint (+ optional extras in .body) | dot (+ optional .side widget).
+    Same API as StatusTile (value, sub, dot, bar, extra, set())."""
+
+    def __init__(self, icon_name, title, tip, parent=None):
+        QFrame.__init__(self, parent)
+        self.setObjectName("tile"); self.setToolTip(tip); self.icon_name = icon_name
+        lay = QHBoxLayout(self); lay.setContentsMargins(T.SPACE_M, T.SPACE_M - 2, T.SPACE_M, T.SPACE_M - 2)
+        lay.setSpacing(T.SPACE_M)
+        self.ic = icon_well(icon_name); lay.addWidget(self.ic, 0, Qt.AlignmentFlag.AlignTop)
+        self.body = QVBoxLayout(); self.body.setSpacing(1)
+        self.body.addWidget(label(title, "caption"))
+        self.value = label("-", "value", wrap=True); self.body.addWidget(self.value)
+        self.sub = label("", "caption", wrap=True); self.body.addWidget(self.sub)
+        self.bar = Bar(); self.bar.hide(); self.body.addWidget(self.bar)
+        self.body.addStretch(1); lay.addLayout(self.body, 1)
+        self.side = QVBoxLayout(); self.side.setSpacing(T.SPACE_S)
+        self.dot = Dot(); self.side.addWidget(self.dot, 0, Qt.AlignmentFlag.AlignRight); self.side.addStretch(1)
+        lay.addLayout(self.side)
+        self.extra = None
+        self.setMinimumHeight(T.TILE_MIN_H)
+
+
+class SwitchRow(QFrame):
+    """Card row: icon well | title + caption | switch (display options)."""
+
+    def __init__(self, icon_name, title, caption, switch, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        lay = QHBoxLayout(self); lay.setContentsMargins(T.SPACE_M, T.SPACE_S + 2, T.SPACE_M, T.SPACE_S + 2)
+        lay.setSpacing(T.SPACE_M)
+        lay.addWidget(icon_well(icon_name), 0, Qt.AlignmentFlag.AlignVCenter)
+        col = QVBoxLayout(); col.setSpacing(0)
+        col.addWidget(label(title, "title")); self.caption = label(caption, "caption", wrap=True); col.addWidget(self.caption)
+        lay.addLayout(col, 1); lay.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+
+
 class TileGrid(QWidget):
     """Status tiles in N columns (2 in compact, 3 in full width)."""
 

@@ -68,6 +68,16 @@ class TestPages(unittest.TestCase):
         f.cfg = FarmConfig(); p.refresh()                                                    # cleared, not saved yet
         self.assertIn("cleared", p.saved.text()); self.assertIn("Clear edges", p.clear_btn.text())
 
+    def test_dashboard_emergency_stop_button_and_responsive_layout(self):
+        d = self.d; d.refresh(); self.assertFalse(d.estop_btn.isHidden()); self.assertTrue(d.reset_estop_btn.isHidden())
+        click(d.estop_btn); self.assertTrue(self.c.farm.estop.latched)              # same latch as F12 / Farming page
+        d.refresh(); self.assertTrue(d.estop_btn.isHidden()); self.assertFalse(d.reset_estop_btn.isHidden())
+        self.assertFalse(d.start_btn.isEnabled())
+        click(d.reset_estop_btn); d.refresh(); self.assertFalse(self.c.farm.estop.latched)
+        d._lay_key = None; d._layout_for(1100); self.assertEqual(d.grid.cols, 3)
+        self.assertEqual(d.acts.getItemPosition(d.acts.indexOf(d.estop_btn))[:2], (0, 2))
+        d._layout_for(700); self.assertEqual(d.grid.cols, 2)
+        d._layout_for(560); self.assertEqual(d.acts.getItemPosition(d.acts.indexOf(d.estop_btn))[:2], (1, 0))
     def test_developer_window_only_under_diagnostics_advanced(self):
         self.assertNotIn("classic", self.w.sidebar.extra)
         dg = self.w.pages["diagnostics"]; self.assertFalse(dg.advanced.content.isVisible())   # collapsed by default
