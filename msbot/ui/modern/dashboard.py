@@ -129,6 +129,10 @@ class DashboardPage(q.ScrollArea):
             self.geometry.setChecked(classic.geometry_chk.isChecked())
             self.geometry.checkedChanged.connect(classic.geometry_chk.setChecked)
             grow.addWidget(self.geometry); disp.body.addLayout(grow)
+            self.map_title_btn = button("Calibrate map title...", "scan-search",
+                                        "Lab, display only: teach the app a map's minimap title so its geometry can be shown")
+            self.map_title_btn.clicked.connect(classic.calibrate_map_title)
+            trow = QHBoxLayout(); trow.addStretch(1); trow.addWidget(self.map_title_btn); disp.body.addLayout(trow)
         lay.addWidget(disp)
         self.advanced = Collapsible("Advanced diagnostics", "activity",
                                     "Technical details of the decision, input and recognition (for troubleshooting)")

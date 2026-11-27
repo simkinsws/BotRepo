@@ -69,6 +69,9 @@ class MainWindow(QMainWindow):
                                          "minimap when the map is identified by its title and the alignment is verified.")
             self.geometry_chk.setChecked(False)
             self.geometry_chk.toggled.connect(self.set_geometry); r1.addWidget(self.geometry_chk)
+            self.map_title_btn = QPushButton("Calibrate map title..."); self.map_title_btn.clicked.connect(self.calibrate_map_title)
+            self.map_title_btn.setToolTip("Lab, display only: teach the app a map's minimap title so its geometry can be shown")
+            r1.addWidget(self.map_title_btn)
         self.calibration_factory = CalibrationDialog; self.wizard_factory = None   # the modern UI supplies its own
         r1.addStretch(1)
         # row 2: profile, calibration, diagnostics
@@ -275,6 +278,31 @@ class MainWindow(QMainWindow):
                 log.exception("geometry catalog could not be refreshed - using the last index")
             self.geo_title.reset("geometry switched on")
         self.geometry.set_enabled(on)
+
+    def calibrate_map_title(self):
+        """Lab only, display only: the self-service map-title calibration dialog (msbot.map_titles)."""
+        if self.geometry is None:
+            return None
+        from ..geometry_catalog import Catalog
+        from ..map_titles import MapTitleStore
+        from .map_title_dialog import MapTitleDialog
+        store = MapTitleStore()
+        try:
+            self.geometry.catalog = Catalog.open(refresh=True, user_titles=store)
+        except Exception:                                            # display only: keep the last index
+            log.exception("geometry catalog could not be refreshed")
+
+        def grab():
+            r = self.worker.latest() if self.worker else None
+            if r is None or r.image is None or r.obs.minimap is None:
+                return None
+            return r.image.copy(), r.obs.minimap.rect, time.monotonic()
+
+        def changed():
+            self.geometry.catalog.reload_titles(); self.geo_title.reset("map titles changed")
+        dlg = MapTitleDialog(self.geometry.catalog, store, grab, client=self.GEO_CLIENT, on_change=changed, parent=self)
+        dlg.exec()
+        return dlg
 
     def _geometry_for(self, r):
         """(drawable or None, status text) for the overlay, or None when the layer is off. Display only (D49/D50).

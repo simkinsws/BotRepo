@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 
 from . import geometry as G
@@ -47,6 +48,23 @@ def band_image(frame, rect):
     x1, y1, x2, y2 = TC.title_roi(rect, frame.shape)
     return frame[y1:y2, x1:x2].copy()
 
+
+def tighten_title_rect(frame, rough):
+    """Tighten a ROUGH user rectangle around the map-name line to the white text inside it (+1 px), like the name-tag
+    cut-out of the calibration dialog. Window-border columns (white over the whole height) are left out. None if there
+    is no text. The user's choice is still checked by validate() (completeness, location, ...)."""
+    x1, y1, x2, y2 = (int(v) for v in rough)
+    x1, y1 = max(0, x1), max(0, y1); x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
+    if x2 - x1 < 4 or y2 - y1 < 4:
+        return None
+    white = frame[y1:y2, x1:x2].min(axis=2) >= M.TITLE_WHITE
+    h = white.shape[0]
+    cols = white.sum(axis=0); border = cols >= h - 1
+    white[:, border] = False
+    ys, xs = np.flatnonzero(white.any(axis=1)), np.flatnonzero(white.any(axis=0))
+    if len(xs) < MIN_LETTER_COLS or not len(ys):
+        return None
+    return (x1 + int(xs[0]) - 1, y1 + int(ys[0]) - 1, x1 + int(xs[-1]) + 2, y1 + int(ys[-1]) + 2)
 
 def _sha(img):
     ok, buf = cv2.imencode(".png", img)
@@ -75,8 +93,9 @@ class Result:
     checks: dict = field(default_factory=dict)      # name -> (passed, detail)
     reasons: list = field(default_factory=list)
 
-    def add(self, name, passed, detail=""):
-        self.checks[name] = (bool(passed), detail)
+    def add(self, name, passed, detail="", ok_detail=None):
+        """detail: why it FAILED; ok_detail: what was found when it passed (default: detail)."""
+        self.checks[name] = (bool(passed), detail if not passed or ok_detail is None else ok_detail)
         if not passed:
             self.reasons.append(f"{name}: {detail}"); self.ok = False
         return passed
@@ -161,28 +180,35 @@ class MapTitleStore:
     def validate(self, catalog, client, map_id, frame, minimap_rect, title_rect, source="live"):
         """Static checks of one calibration attempt. Result.ok only if every check passed."""
         r = Result(True); mid = norm_id(map_id)
-        if not r.add("map id", mid is not None, f"{map_id!r} is not a map id"):
+        if not r.add("map id", mid is not None, f"{map_id!r} is not a map id", f"{mid}"):
             return r
-        if not r.add("geometry", catalog.has(mid), f"no valid geometry for {catalog.label(mid)} ({mid})"):
+        if not r.add("geometry", catalog.has(mid), f"no valid geometry for {catalog.label(mid)} ({mid})",
+                     f"valid JSON + PNG for {catalog.label(mid)}"):
             return r
-        r.add("lossless source", str(source).lower() in LOSSLESS, f"source {source!r} is not lossless (JPEG not allowed)")
-        if not r.add("minimap", minimap_rect is not None and frame is not None, "minimap not located"):
+        r.add("lossless source", str(source).lower() in LOSSLESS, f"source {source!r} is not lossless (JPEG not allowed)",
+              f"{source}")
+        if not r.add("minimap", minimap_rect is not None and frame is not None, "minimap not located",
+                     f"located at {minimap_rect}"):
             return r
         band = TC.title_roi(minimap_rect, frame.shape)
         x1, y1, x2, y2 = (int(v) for v in title_rect)
         inside = band[0] <= x1 < x2 <= band[2] and band[1] <= y1 < y2 <= band[3]
-        if not r.add("location", inside, f"title rect {title_rect} not inside the title band {band} above the minimap"):
+        if not r.add("location", inside, f"title rect {title_rect} not inside the title band {band} above the minimap",
+                     f"title rect {tuple(int(v) for v in title_rect)} inside the title band"):
             return r
         crop = frame[y1:y2, x1:x2].copy()
         r.add("completeness", *self._complete(crop))
         obs = TC.observe(frame, [(mid, crop)], band)[0]
-        r.add("brightness", obs.bright, f"letters peak {obs.peak} < {M.TITLE_WHITE} (fade / dimmed / not text)")
+        r.add("brightness", obs.bright, f"letters peak {obs.peak} < {M.TITLE_WHITE} (fade / dimmed / not text)",
+              f"letters peak {obs.peak} (full brightness)")
         refs = self.references(catalog, client, exclude=mid)
         st, got, why = TC.decide(TC.observe(frame, [(mid, crop)] + [(m, t) for m, (t, _) in refs.items()], band))
         r.add("self-match and screen ambiguity", (st, got) == ("MATCH", mid),
-              f"on this screen title_check says {st} {got or ''} ({why})")
+              f"on this screen title_check says {st} {got or ''} ({why})",
+              f"unique MATCH among {len(refs) + 1} titles of {client} ({why})")
         missing = [m for m, (_, b) in refs.items() if b is None]
-        r.add("reference bands", not missing, f"no reference band for titled map(s) {missing}")
+        r.add("reference bands", not missing, f"no reference band for titled map(s) {missing}",
+              f"{len(refs)} other titled map(s) of {client}")
         clash = []
         for m, (t, b) in refs.items():
             if b is None:
@@ -190,7 +216,8 @@ class MapTitleStore:
             o = TC.observe(b, [(mid, crop)], (0, 0, b.shape[1], b.shape[0]))
             if TC.decide(o)[0] == "MATCH":
                 clash.append(f"{catalog.label(m)} ({m})")
-        r.add("reverse ambiguity", not clash, f"this title is also accepted on the screen of {clash}")
+        r.add("reverse ambiguity", not clash, f"this title is also accepted on the screen of {clash}",
+              f"not accepted on the screen of any of the {len(refs)} other titled map(s)")
         r.add("geometry alignment", *self._aligned(catalog, mid, frame, minimap_rect)[:2])
         r.crop, r.band, r.map_id = crop, band_image(frame, minimap_rect), mid
         return r
@@ -209,6 +236,11 @@ class MapTitleStore:
         cut = [n for n, v in (("left", cols[0] and not border[0]), ("right", cols[-1] and not border[-1]),
                                ("top", inner[0].any()), ("bottom", inner[-1].any())) if v]
         return (not cut), (f"text cut at the {', '.join(cut)} edge" if cut else f"{letters} letter columns")
+
+    @staticmethod
+    def alignment(catalog, mid, frame, rect, offset=None):
+        """(ok, detail, (dx, dy)) of the map's geometry on the minimap rect (registration + floor-on-edge)."""
+        return MapTitleStore._aligned(catalog, mid, frame, rect, offset)
 
     @staticmethod
     def _aligned(catalog, mid, frame, rect, offset=None):
