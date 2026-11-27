@@ -62,7 +62,8 @@ class MainWindow(QMainWindow):
             from ..geometry import GeometryLayer
             from ..geometry_catalog import Catalog
             from ..title_check import TitleConfirmer
-            self.geometry = GeometryLayer(Catalog()); self.geo_title = TitleConfirmer()
+            from ..map_titles import MapTitleStore
+            self.geometry = GeometryLayer(Catalog(user_titles=MapTitleStore())); self.geo_title = TitleConfirmer()
             self.geometry_chk = QCheckBox("Show map geometry")
             self.geometry_chk.setToolTip("Cosmic lab, display only: draws the map's static floors and ropes on the "
                                          "minimap when the map is identified by its title and the alignment is verified.")
@@ -268,7 +269,8 @@ class MainWindow(QMainWindow):
         if on:
             from ..geometry_catalog import Catalog
             try:
-                self.geometry.catalog = Catalog.open(refresh=True)
+                from ..map_titles import MapTitleStore           # + CONFIRMED user title calibrations (data_lab)
+                self.geometry.catalog = Catalog.open(refresh=True, user_titles=MapTitleStore())
             except Exception:                                        # display only: never break the window
                 log.exception("geometry catalog could not be refreshed - using the last index")
             self.geo_title.reset("geometry switched on")

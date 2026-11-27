@@ -18,3 +18,8 @@ No offsets are stored anywhere: the position on the live minimap is always measu
   (stored unchanged; URL, pinned revision and SHA-256 in `names_source/SOURCE.json`). 4,416 ids, 9 digits. Descriptive
   metadata only - NOT map identity; independent of geometry; joined by id at `build`. A map without a known name is
   still imported and previewable ("Unknown map <id>"). Search: `python tools/geometry_catalog.py search <text>`.
+- `title_bands/<client>/<map id>.png` - lossless reference title band (the area above the minimap) of each built-in
+  title, cut from existing lab frames (sprite_check/map_titles_validation/make_bands.py). Used by the self-service
+  calibration (msbot/map_titles.py) to check that a NEW title is not also accepted on another map's screen.
+- User title calibrations are NOT stored here: they live in the local data folder (data_lab/map_titles/<client>/<id>/)
+  and only CONFIRMED ones are used, next to (or instead of) the built-in evidence.

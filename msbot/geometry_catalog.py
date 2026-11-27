@@ -162,8 +162,10 @@ def build(root=ROOT, write=True):
 class Catalog:
     """Read-only view of the generated index. Loads catalog.json only; geometry and titles on demand."""
 
-    def __init__(self, root=ROOT):
-        self.root = Path(root)
+    def __init__(self, root=ROOT, user_titles=None):
+        """user_titles: optional msbot.map_titles.MapTitleStore - CONFIRMED user calibrations join the built-in
+        title evidence (a user calibration of the same map + client replaces the built-in one)."""
+        self.root = Path(root); self.user_titles = user_titles
         p = self.root / "catalog.json"
         self.index = json.loads(p.read_text(encoding="utf-8")) if p.exists() else dict(schema=SCHEMA, maps={})
         self.maps = self.index.get("maps", {})
@@ -171,14 +173,14 @@ class Catalog:
         self._titles = {}
 
     @classmethod
-    def open(cls, root=ROOT, refresh=True):
+    def open(cls, root=ROOT, refresh=True, user_titles=None):
         """The catalog; with refresh=True the index is regenerated first if it is missing or out of date (on demand,
         e.g. when the geometry toggle is switched on - never per frame)."""
         root = Path(root)
         if refresh and is_stale(root):
             log.info("geometry catalog index missing or out of date: regenerating")
             build(root)
-        return cls(root)
+        return cls(root, user_titles)
 
     def has(self, mid):
         return mid in self._valid                                   # set lookup, no file access
@@ -225,12 +227,30 @@ class Catalog:
     def title_ids(self, client):
         return [m for m in sorted(self._valid) if client in self.maps[m]["titles"]]
 
+    def builtin_title(self, client, mid):
+        e = self.maps.get(mid) or {}
+        return cv2.imread(str(self.root / e["titles"][client])) if client in e.get("titles", {}) else None
+
+    def title_band(self, client, mid):
+        """Reference title band (lossless) of a built-in title: title_bands/<client>/<id>.png, or None."""
+        p = self.root / "title_bands" / client / f"{mid}.png"
+        return cv2.imread(str(p)) if p.is_file() else None
+
     def titles(self, client):
-        """[(map id, title image)] for a client, loaded once (the identity candidates)."""
+        """[(map id, title image)] for a client, loaded once (the identity candidates): built-in evidence plus the
+        CONFIRMED user calibrations of VALID maps (one title per map; the user one wins)."""
         if client not in self._titles:
-            self._titles[client] = [(m, cv2.imread(str(self.root / self.maps[m]["titles"][client])))
-                                    for m in self.title_ids(client)]
+            got = {m: self.builtin_title(client, m) for m in self.title_ids(client)}
+            if self.user_titles is not None:
+                for m, (t, _) in self.user_titles.active(client).items():
+                    if self.has(m):
+                        got[m] = t
+            self._titles[client] = sorted(got.items())
         return self._titles[client]
+
+    def reload_titles(self):
+        """Call after a calibration changed (outside the per-frame path)."""
+        self._titles = {}
 
 
 def is_stale(root=ROOT):

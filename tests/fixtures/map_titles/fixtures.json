@@ -1,0 +1,52 @@
+{
+ "hhg1_a": {
+  "rect": [
+   28,
+   72,
+   174,
+   187
+  ],
+  "t": 1795782074.128,
+  "source": "d49_hhg1_static/d49_hhg1_static_0010.png"
+ },
+ "hhg1_b": {
+  "rect": [
+   28,
+   72,
+   174,
+   187
+  ],
+  "t": 1795782075.149,
+  "source": "d49_hhg1_static/d49_hhg1_static_0012.png"
+ },
+ "hhg2_a": {
+  "rect": [
+   43,
+   72,
+   161,
+   196
+  ],
+  "t": 1795782623.319,
+  "source": "hhg1_to_hhg2_and_back_b/hhg1_to_hhg2_and_back_b_0045.png"
+ },
+ "hhg2_b": {
+  "rect": [
+   43,
+   72,
+   161,
+   196
+  ],
+  "t": 1795782624.315,
+  "source": "hhg1_to_hhg2_and_back_b/hhg1_to_hhg2_and_back_b_0047.png"
+ },
+ "hhg2_fade": {
+  "rect": [
+   43,
+   72,
+   161,
+   196
+  ],
+  "t": 1795782634.836,
+  "source": "hhg1_to_hhg2_and_back_b/hhg1_to_hhg2_and_back_b_0068.png"
+ }
+}
