@@ -142,6 +142,7 @@ def _classes():
             self.loaded = True
             if self.token is None and not self.service.closed:
                 self.token = self.service.subscribe(self.push, owner=self)   # delivers the newest snapshot at once
+                self.page_token = self.service.subscribe_pages(self.push_pages, owner=self)
 
         def push(self, snap):
             if not self.loaded:
@@ -158,15 +159,21 @@ def _classes():
             self.page.runJavaScript(to_js(snap.json))                  # fire and forget: no result comes back
             self.tick_ms.append((time.perf_counter() - t) * 1000.0)
 
+        def push_pages(self, text):                                    # other screens' data, on change, <= 1/s
+            if self.loaded:
+                self.page.runJavaScript("window.__msbotPages&&window.__msbotPages(%s)" % text)
+
         def eventFilter(self, obj, ev):
             if obj is self.window_ and ev.type() == q["QEvent"].Type.Close:
                 q["QTimer"].singleShot(0, self.close)
             return False
 
         def closeEvent(self, e):
-            if self.token is not None and not self.service.closed:
-                self.service.unsubscribe(self.token)
-            self.token = None
+            if not self.service.closed:
+                for tok in (self.token, getattr(self, "page_token", None)):
+                    if tok is not None:
+                        self.service.unsubscribe(tok)
+            self.token = self.page_token = None
             super().closeEvent(e)
 
     return ReadOnlyPage, ReactPreview

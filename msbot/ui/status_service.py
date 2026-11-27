@@ -96,6 +96,10 @@ class StatusService:
         self.tick_ms = deque(maxlen=20000)               # main-thread cost of each check (ms)
         self.errors = 0
         self._timer = None
+        # pages channel (screens other than the Dashboard): slower, separate subscribers, only while subscribed
+        self.pages_fn, self.pages_period_s = None, 1.0
+        self._page_subs, self._pages_text, self._pages_t, self._pages_latest = {}, None, -1e18, None
+        self.pages_tick_ms = deque(maxlen=20000)
         if use_timer:
             from PySide6.QtCore import QTimer
             self._timer = QTimer(); self._timer.setInterval(period_ms); self._timer.timeout.connect(self.tick)
@@ -125,9 +129,47 @@ class StatusService:
 
     def unsubscribe(self, token):
         self._owner_only("unsubscribe")
-        self._subs.pop(token, None)
-        if not self._subs:
+        self._subs.pop(token, None); self._page_subs.pop(token, None)
+        if not self._subs and not self._page_subs:
             self._stop_timer()                           # nobody listens: no work at all
+
+    def subscribe_pages(self, callback, owner=None):
+        """callback(json_text) when the page data changed (checked at most every pages_period_s). Main thread."""
+        self._owner_only("subscribe_pages")
+        if self.closed or self.pages_fn is None:
+            return None
+        self._next_token += 1; token = self._next_token
+        self._page_subs[token] = callback
+        if owner is not None:
+            owner.destroyed.connect(lambda *_: self.unsubscribe(token))
+        if self._timer is not None and not self._timer.isActive():
+            self._timer.start()
+        if self._pages_latest is None:
+            self._pages_t = -1e18; self.tick_pages()
+        else:
+            self._deliver(token, callback, self._pages_latest)
+        return token
+
+    def tick_pages(self):
+        """Publish the page data if it changed (at most every pages_period_s). Returns the JSON text or None."""
+        self._owner_only("tick_pages")
+        if self.closed or self.pages_fn is None or not self._page_subs:
+            return None
+        now = self.clock()
+        if now - self._pages_t < self.pages_period_s:
+            return None
+        self._pages_t = now; t = time.perf_counter()
+        try:
+            text = json.dumps(self.pages_fn(), ensure_ascii=True, separators=(",", ":"))
+        except Exception:
+            self.errors += 1; log.exception("page data failed (the bot is not affected)"); return None
+        out = None
+        if text != self._pages_text:
+            self._pages_text = self._pages_latest = out = text
+            for token, cb in list(self._page_subs.items()):
+                self._deliver(token, cb, text)
+        self.pages_tick_ms.append((time.perf_counter() - t) * 1000.0)
+        return out
 
     @property
     def subscribers(self):
@@ -141,7 +183,7 @@ class StatusService:
     def stop(self):
         """Window closing: no publish after this, subscribers dropped."""
         self._owner_only("stop")
-        self.closed = True; self._subs.clear()
+        self.closed = True; self._subs.clear(); self._page_subs.clear()
         self._stop_timer()
 
     def _stop_timer(self):
@@ -169,6 +211,8 @@ class StatusService:
         self._owner_only("tick")
         if self.closed:
             return None
+        if self._page_subs:
+            self.tick_pages()
         t = time.perf_counter()
         try:
             now = self.clock()
@@ -235,6 +279,8 @@ def for_window(window):
         return (w is not None and w.running), (w.latest() if w is not None else None)
     svc = StatusService(d.view, extra, result)
     svc.map_preview = preview                           # consumers fetch the (static) picture once per map
+    from .page_data import PageData
+    svc.pages_fn = PageData(window, preview).build       # the other screens' data (pages channel)
     window._status_service = svc
     from PySide6.QtCore import QEvent, QObject
 
