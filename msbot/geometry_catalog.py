@@ -1,0 +1,203 @@
+"""Generic, data-driven map GEOMETRY CATALOG (D50; Cosmic lab display only - nothing here is read by perception, the
+planner, the farm loop, the walking edges, the map guard or any safety check).
+
+Folder (no code change, no manual index editing, no map profile, no offsets needed to add a map):
+  geometry_catalog/source/<any folders>/<map id>.json + <map id>.png   map data, as received (folder names are ignored;
+                                                                        the FILE name is the map id)
+  geometry_catalog/titles/<client>/<map id>.png                         optional minimap title evidence per client
+  geometry_catalog/catalog.json                                         GENERATED index (build / refresh)
+
+Every map is validated; INVALID maps are listed with their errors and can never be loaded. A VALID map without title
+evidence for a client is available for geometry-only previews but is never identified (so never drawn over the game).
+The index stores a content fingerprint of all source + title files: `is_stale()` compares it (file sizes + hashes;
+called on demand, never per frame) and `refresh()` regenerates it. Geometry is loaded lazily (msbot.geometry LRU, 32
+maps); title images once per client."""
+import hashlib
+import json
+import logging
+import math
+import time
+from pathlib import Path
+
+import cv2
+
+log = logging.getLogger("msbot.geometry_catalog")
+ROOT = Path(__file__).resolve().parent.parent / "geometry_catalog"
+SCHEMA = 1
+
+
+def _files(root):
+    root = Path(root)
+    src = sorted(p for p in (root / "source").rglob("*") if p.is_file() and p.suffix.lower() in (".json", ".png"))
+    tit = sorted(p for p in (root / "titles").glob("*/*.png") if p.is_file())
+    return src, tit
+
+
+def fingerprint(root=ROOT):
+    """Content fingerprint of every source and title file (paths + bytes). Directory walk: call on demand only."""
+    h = hashlib.sha1()
+    root = Path(root)
+    for group in _files(root):
+        for p in group:
+            h.update(p.relative_to(root).as_posix().encode()); h.update(hashlib.sha1(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def validate_geometry(json_path, png_path):
+    """(errors, warnings, info) for one map. Errors make the map INVALID."""
+    err, warn, info = [], [], {}
+    try:
+        j = json.loads(Path(json_path).read_text(encoding="utf-8-sig"))
+    except Exception as e:
+        return [f"json unreadable: {e}"], warn, info
+    if not isinstance(j, dict):
+        return ["json is not an object"], warn, info
+    for k in ("w", "h", "floors", "ropes"):
+        if k not in j:
+            err.append(f"missing key {k!r}")
+    if err:
+        return err, warn, info
+    w, h = j["w"], j["h"]
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in (w, h)):
+        return [f"bad size w={w!r} h={h!r}"], warn, info
+    png = cv2.imread(str(png_path)) if png_path is not None and Path(png_path).exists() else None
+    if png is None:
+        err.append("minimap image (PNG) missing or unreadable")
+    else:
+        ph, pw = png.shape[:2]
+        if abs(pw - w) > 1 or abs(ph - h) > 1:
+            err.append(f"image {pw}x{ph} does not match w x h {w}x{h} (> 1 px)")
+        elif (pw, ph) != (w, h):
+            warn.append(f"image {pw}x{ph} vs {w}x{h} (1 px rounding)")
+
+    def nums(s):
+        return isinstance(s, list) and len(s) == 4 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in s)
+    floors, ropes = j["floors"], j["ropes"]
+    if not isinstance(floors, list) or not isinstance(ropes, list):
+        return err + ["floors / ropes must be lists"], warn, info
+    bad = sum(1 for s in floors if not nums(s))
+    zero = sum(1 for s in floors if nums(s) and s[0] == s[2] and s[1] == s[3])
+    outside = sum(1 for s in floors if nums(s) and (min(s) < -2 or max(s[0], s[2]) > w + 2 or max(s[1], s[3]) > h + 2))
+    if bad:
+        err.append(f"{bad} malformed floor segments")
+    if not floors:
+        err.append("no floor segments")
+    if outside:
+        err.append(f"{outside} floor segments outside the minimap")
+    if zero:
+        warn.append(f"{zero} zero-length floor segments (ignored when drawn)")
+    rbad = sum(1 for r in ropes if not nums(r))
+    rorder = sum(1 for r in ropes if nums(r) and r[2] <= r[1])
+    if rbad:
+        err.append(f"{rbad} malformed ropes")
+    if rorder:
+        err.append(f"{rorder} ropes with top >= bottom")
+    if ropes and {r[3] for r in ropes if nums(r)} == {0}:
+        warn.append("rope kind is 0 for every rope (rope / ladder not distinguishable)")
+    info.update(w=w, h=h, floors=len(floors), ropes=len(ropes))
+    return err, warn, info
+
+
+def build(root=ROOT, write=True):
+    """Scan, validate and (re)generate catalog.json. Returns the index dict. Source files are only read."""
+    root = Path(root); t0 = time.perf_counter()
+    src, tit = _files(root)
+    jsons, pngs = {}, {}
+    for p in src:
+        (jsons if p.suffix.lower() == ".json" else pngs).setdefault(p.stem, []).append(p)
+    rel = lambda p: p.relative_to(root).as_posix()                       # noqa: E731
+    maps, report = {}, {"duplicate_ids": [], "missing_png": [], "missing_json": [], "folder_name_differs": [],
+                        "titles_without_valid_geometry": [], "unreadable_titles": []}
+    for mid in sorted(set(jsons) | set(pngs)):
+        js, ps = jsons.get(mid, []), pngs.get(mid, [])
+        if not js:
+            report["missing_json"].append([rel(p) for p in ps]); continue      # a PNG alone is not a map
+        e = dict(status="INVALID", json=rel(js[0]), png=rel(ps[0]) if ps else None, errors=[], warnings=[], titles={})
+        if len(js) > 1 or len(ps) > 1:
+            report["duplicate_ids"].append([mid] + [rel(p) for p in js + ps])
+            e["errors"].append("duplicate map id: " + ", ".join(rel(p) for p in js + ps))
+        if not mid.isdigit():
+            e["errors"].append("map id (file name) is not numeric")
+        if not ps:
+            report["missing_png"].append(rel(js[0]))
+        if js[0].parent.name != mid:
+            report["folder_name_differs"].append([js[0].parent.name, mid])
+        err, warn, info = validate_geometry(js[0], ps[0] if ps else None)
+        e["errors"] += err; e["warnings"] += warn; e.update(info)
+        if not e["errors"]:
+            e["status"] = "VALID"
+        maps[mid] = e
+    for p in tit:
+        client, mid = p.parent.name, p.stem
+        if maps.get(mid, {}).get("status") != "VALID":
+            report["titles_without_valid_geometry"].append(rel(p)); continue
+        if cv2.imread(str(p)) is None:
+            report["unreadable_titles"].append(rel(p)); continue
+        maps[mid]["titles"][client] = rel(p)
+    clients = sorted({p.parent.name for p in tit})
+    for e in maps.values():
+        e["title_pending"] = [c for c in clients if c not in e["titles"]] if e["status"] == "VALID" else []
+    index = dict(schema=SCHEMA, fingerprint=fingerprint(root), clients=clients, maps=maps, report=report,
+                 summary=dict(valid=sum(e["status"] == "VALID" for e in maps.values()),
+                              invalid=sum(e["status"] != "VALID" for e in maps.values()),
+                              with_title={c: sum(c in e["titles"] for e in maps.values()) for c in clients}))
+    if write:
+        (root / "catalog.json").write_text(json.dumps(index, indent=1) + "\n", encoding="utf-8")
+    log.info("geometry catalog built in %.0f ms: %s", (time.perf_counter() - t0) * 1000, index["summary"])
+    return index
+
+
+class Catalog:
+    """Read-only view of the generated index. Loads catalog.json only; geometry and titles on demand."""
+
+    def __init__(self, root=ROOT):
+        self.root = Path(root)
+        p = self.root / "catalog.json"
+        self.index = json.loads(p.read_text(encoding="utf-8")) if p.exists() else dict(schema=SCHEMA, maps={})
+        self.maps = self.index.get("maps", {})
+        self._valid = frozenset(m for m, e in self.maps.items() if e.get("status") == "VALID")
+        self._titles = {}
+
+    @classmethod
+    def open(cls, root=ROOT, refresh=True):
+        """The catalog; with refresh=True the index is regenerated first if it is missing or out of date (on demand,
+        e.g. when the geometry toggle is switched on - never per frame)."""
+        root = Path(root)
+        if refresh and is_stale(root):
+            log.info("geometry catalog index missing or out of date: regenerating")
+            build(root)
+        return cls(root)
+
+    def has(self, mid):
+        return mid in self._valid                                   # set lookup, no file access
+
+    def valid(self):
+        return sorted(self._valid)
+
+    def geometry(self, mid):
+        if mid not in self._valid:
+            raise KeyError(f"{mid}: not a valid catalog map")
+        from . import geometry as G
+        e = self.maps[mid]
+        return G.load_files(str(self.root / e["json"]), str(self.root / e["png"]), mid)
+
+    def title_ids(self, client):
+        return [m for m in sorted(self._valid) if client in self.maps[m]["titles"]]
+
+    def titles(self, client):
+        """[(map id, title image)] for a client, loaded once (the identity candidates)."""
+        if client not in self._titles:
+            self._titles[client] = [(m, cv2.imread(str(self.root / self.maps[m]["titles"][client])))
+                                    for m in self.title_ids(client)]
+        return self._titles[client]
+
+
+def is_stale(root=ROOT):
+    """True if catalog.json is missing, unreadable, of another schema or does not match the current files."""
+    p = Path(root) / "catalog.json"
+    try:
+        idx = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return idx.get("schema") != SCHEMA or idx.get("fingerprint") != fingerprint(root)

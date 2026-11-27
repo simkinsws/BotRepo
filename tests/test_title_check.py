@@ -1,9 +1,6 @@
 """Display-only map-title confirmation for the lab geometry layer (msbot.title_check; F1/F2 2026-11-27)."""
-import os
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
 
 import cv2
 import numpy as np
@@ -120,30 +117,6 @@ class TestDisplayOnly(unittest.TestCase):
         for f in list((src / "farm").glob("*.py")) + [src / "engine.py", src / "maplib.py", src / "capture.py",
                                                        src / "ui" / "farm_panel.py", src / "maps_app.py"]:
             self.assertNotIn("title_check", f.read_text(encoding="utf-8"), f.name)
-
-    def test_lab_window_confirms_geometry_with_title_check(self):
-        import shutil, tempfile
-        from msbot.config import ConfigStore
-        from tests.test_farm_ui import _Base  # noqa: F401  (QApplication)
-        from tests import synthetic as S
-        from msbot.ui.main_window import MainWindow
-        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
-        st = ConfigStore(d); st.save_profile(S.profile())
-        with mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
-            w = MainWindow(st); self.addCleanup(w.close)
-        clk = Clock(); w.geo_title.clock = clk; w.geometry.run_async = False; w.geometry.set_enabled(True)
-        pack = SimpleNamespace(id="henesys_hunting_ground_1", title=T1)
-        mm = SimpleNamespace(rect=(40, 80, 190, 200))                        # minimap below the title at AT
-        r = lambda img, m=mm: SimpleNamespace(image=img, obs=SimpleNamespace(minimap=m))     # noqa: E731
-        with mock.patch.object(w.farm, "expected_map", return_value=pack):
-            clk.t += 1; _, text = w._geometry_for(r(screen(T1)))
-            self.assertIn("map not confirmed", text); self.assertIn("PENDING", text)          # 1st check only
-            clk.t += 1; _, text = w._geometry_for(r(screen(T1)))
-            self.assertNotIn("map not confirmed", text)                      # title VERIFIED -> alignment stage
-            clk.t += 1; _, text = w._geometry_for(r(screen(T1, scale=0.6)))
-            self.assertIn("map not confirmed", text); self.assertIn("UNRELIABLE", text)
-            clk.t += 1; _, text = w._geometry_for(r(screen(T1), None))
-            self.assertIn("minimap not found", text); self.assertFalse(w.geo_title.state.verified)
 
 
 if __name__ == "__main__":

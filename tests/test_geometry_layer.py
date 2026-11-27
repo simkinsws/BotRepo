@@ -11,14 +11,16 @@ import numpy as np
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from msbot import geometry as G  # noqa: E402
+from msbot.geometry_catalog import Catalog  # noqa: E402
 
-ROOT = G.ROOT
+CAT = Catalog()                                     # the repo's generated geometry_catalog/catalog.json (read-only)
+HHG1, MG = "104040000", "104030001"
 ALL8 = ("100040000", "101010102", "101040001", "104030001", "104040000", "104040001", "105050000", "105050300")
 
 
 def frame_with(gid, rect=(30, 70, 175, 184), off=(0, 0), H=600, W=800, noise=0):
     """A frame whose minimap rect holds the geometry image `gid` with its origin at rect + off (may be clipped)."""
-    png = cv2.imread(str(ROOT / f"{gid}.png")); img = np.full((H, W, 3), 40, np.uint8)
+    png = cv2.imread(str(CAT.root / CAT.maps[gid]["png"])); img = np.full((H, W, 3), 40, np.uint8)
     x1, y1, x2, y2 = rect; ox, oy = x1 + off[0], y1 + off[1]
     win = np.full((y2 - y1, x2 - x1, 3), 25, np.uint8)
     h, w = png.shape[:2]
@@ -43,90 +45,102 @@ class Clock:
 
 
 def layer(clock=None):
-    g = G.GeometryLayer(clock=clock or Clock(), run_async=False); g.set_enabled(True)
+    g = G.GeometryLayer(CAT, clock=clock or Clock(), run_async=False); g.set_enabled(True)
     return g
 
 
 class TestData(unittest.TestCase):
     def test_all_eight_samples_load_with_platforms_and_ropes(self):
-        self.assertEqual(sorted(G.available()), sorted(ALL8))
+        self.assertEqual(CAT.valid(), sorted(ALL8))
         for gid in ALL8:
-            geo = G.load(gid)
+            geo = CAT.geometry(gid)
             self.assertGreater(len(geo["floors"]), 10, gid); self.assertGreater(len(geo["ropes"]), 0, gid)
             self.assertGreater(len(geo["platforms"]), 1, gid); self.assertGreater(len(geo["points"]), 50, gid)
 
-    def test_map_association_points_only_to_existing_files_and_has_no_offsets(self):
-        ids = G.map_ids()
-        self.assertEqual(ids.get("henesys_hunting_ground_1"), "104040000")
-        for k, v in ids.items():
-            self.assertIn(v, ALL8, k); self.assertIsInstance(v, str)
-        raw = (ROOT / "maps.json").read_text(encoding="utf-8-sig")
-        self.assertNotIn("offset", raw.replace("NO offsets", "").replace("offsets are always measured", ""))
+    def test_the_catalog_stores_no_offsets_and_no_pack_association(self):
+        raw = (CAT.root / "catalog.json").read_text(encoding="utf-8")
+        self.assertNotIn("offset", raw); self.assertNotIn("henesys_hunting_ground", raw)
 
 
 class TestLayer(unittest.TestCase):
     def test_off_by_default_draws_nothing(self):
-        g = G.GeometryLayer(run_async=False)
+        g = G.GeometryLayer(CAT, run_async=False)
         self.assertFalse(g.enabled)
-        self.assertIsNone(g.update("henesys_hunting_ground_1", True, frame_with("104040000"), (30, 70, 175, 184)))
+        self.assertIsNone(g.update(HHG1, True, frame_with("104040000"), (30, 70, 175, 184)))
         self.assertEqual(g.status, "OFF"); self.assertIsNone(g.drawable())
 
     def test_registers_a_known_offset_and_draws_in_frame_coordinates(self):
         g = layer(); rect = (30, 70, 175, 184)
-        d = g.update("henesys_hunting_ground_1", True, frame_with("104040000", rect, off=(1, 1)), rect)
+        d = g.update(HHG1, True, frame_with("104040000", rect, off=(1, 1)), rect)
         self.assertEqual(g.status, "OK", g.reason); self.assertIsNotNone(d)
         self.assertEqual(g._offset, (1, 1))
-        a, b, _, _ = d["floors"][0]; f0 = G.load("104040000")["floors"][0]
+        a, b, _, _ = d["floors"][0]; f0 = CAT.geometry(HHG1)["floors"][0]
         self.assertAlmostEqual(a, rect[0] + 1 + f0[0], places=4); self.assertAlmostEqual(b, rect[1] + 1 + f0[1], places=4)
         self.assertEqual(d["clip"], rect)
 
     def test_clipped_and_wider_minimap_windows_register_without_fixed_offsets(self):
         for rect, off in (((47, 72, 159, 171), (-2, -23)), ((5, 72, 200, 189), (25, 12))):
             g = layer()
-            g.update("henesys_hunting_ground_1", True, frame_with("104040000", rect, off=off, noise=6), rect)
+            g.update(HHG1, True, frame_with("104040000", rect, off=off, noise=6), rect)
             self.assertEqual(g.status, "OK", (rect, g.reason)); self.assertEqual(g._offset, off)
 
     def test_wrong_map_is_rejected_and_nothing_is_drawn(self):
         g = layer(); rect = (30, 70, 175, 184)
-        with mock.patch.dict(G.map_ids(G.ROOT), {"test_wrong": "104030001"}):
-            d = g.update("test_wrong", True, frame_with("104040000", rect), rect)      # HHG I picture, MG geometry
+        d = g.update(MG, True, frame_with("104040000", rect), rect)                     # HHG I picture, MG geometry
         self.assertIsNone(d); self.assertEqual(g.status, "UNCERTAIN"); self.assertIsNone(g.drawable())
 
     def test_unavailable_cases_draw_nothing(self):
         g = layer(); img = frame_with("104040000")
-        self.assertIsNone(g.update("henesys_hunting_ground_1", False, img, (30, 70, 175, 184)))
+        self.assertIsNone(g.update(HHG1, False, img, (30, 70, 175, 184)))
         self.assertEqual(g.status, "UNAVAILABLE"); self.assertIn("not confirmed", g.reason)
-        self.assertIsNone(g.update("henesys_hunting_ground_1", True, img, None)); self.assertIn("minimap", g.reason)
-        self.assertIsNone(g.update("perion_street_corner", True, img, (30, 70, 175, 184))); self.assertIn("no geometry", g.reason)
-        self.assertIsNone(g.update(None, True, img, (30, 70, 175, 184)))
+        self.assertIsNone(g.update(HHG1, True, img, None)); self.assertIn("minimap", g.reason)
+        self.assertIsNone(g.update("999999999", True, img, (30, 70, 175, 184))); self.assertIn("no geometry", g.reason)
+        self.assertIsNone(g.update(None, True, img, (30, 70, 175, 184))); self.assertIn("not identified", g.reason)
 
     def test_registration_is_cached_and_invalidated_on_map_or_layout_change(self):
         g = layer(); clk = g.clock; rect = (30, 70, 175, 184); img = frame_with("104040000", rect, off=(1, 1))
         with mock.patch.object(G, "register", wraps=G.register) as reg:
             for _ in range(5):
-                clk.t += 0.1; self.assertIsNotNone(g.update("henesys_hunting_ground_1", True, img, rect))
+                clk.t += 0.1; self.assertIsNotNone(g.update(HHG1, True, img, rect))
             self.assertEqual(reg.call_count, 1)                                   # cached: one registration
             rect2 = (30, 70, 160, 184); img2 = frame_with("104040000", rect2, off=(-5, 1))
-            clk.t += 0.1; g.update("henesys_hunting_ground_1", True, img2, rect2)
+            clk.t += 0.1; g.update(HHG1, True, img2, rect2)
             self.assertEqual(reg.call_count, 2); self.assertEqual(g._offset, (-5, 1))   # layout change -> re-registered
-            with mock.patch.dict(G.map_ids(G.ROOT), {"mushroom_garden": "104030001"}):
-                rect3 = (5, 72, 162, 148); img3 = frame_with("104030001", rect3, off=(-2, 9))
-                clk.t += 0.1; g.update("mushroom_garden", True, img3, rect3)
-            self.assertEqual(reg.call_count, 3); self.assertEqual(g.status, "OK", g.reason)
+            rect3 = (5, 72, 162, 148); img3 = frame_with(MG, rect3, off=(-2, 9))
+            clk.t += 0.1; g.update(MG, True, img3, rect3)
+            self.assertEqual(reg.call_count, 3); self.assertEqual(g.status, "OK", g.reason)          # another map
+            with mock.patch.object(G, "floor_on_edge", wraps=G.floor_on_edge) as fe:
+                clk.t += 0.1; self.assertIsNotNone(g.update(HHG1, True, img2, rect2))               # back: known layout
+                self.assertEqual(reg.call_count, 3); self.assertEqual(fe.call_count, 1)             # re-verified, not
+            self.assertEqual(g._offset, (-5, 1))                                                    # re-registered
+
+    def test_a_known_offset_that_no_longer_fits_is_not_drawn_after_a_map_change(self):
+        g = layer(); clk = g.clock; rect = (30, 70, 175, 184)
+        g.update(HHG1, True, frame_with(HHG1, rect, off=(1, 1)), rect)
+        clk.t += 0.1; g.update(MG, True, frame_with(MG, rect, off=(-2, 9)), rect)
+        clk.t += 0.1                                                         # back to HHG I, same layout, but moved
+        self.assertIsNone(g.update(HHG1, True, frame_with(HHG1, rect, off=(1, 21)), rect))
+        self.assertEqual(g.status, "UNCERTAIN"); self.assertIsNone(g.drawable())
+
+    def test_the_offset_cache_is_bounded(self):
+        g = layer()
+        for k in range(G.KNOWN_MAX + 10):
+            g._remember((HHG1, 100 + k, 100), (0, 0))
+        self.assertEqual(len(g._known), G.KNOWN_MAX); self.assertNotIn((HHG1, 100, 100), g._known)
 
     def test_lost_alignment_hides_geometry_immediately(self):
         g = layer(); clk = g.clock; rect = (30, 70, 175, 184)
-        self.assertIsNotNone(g.update("henesys_hunting_ground_1", True, frame_with("104040000", rect, off=(1, 1)), rect))
+        self.assertIsNotNone(g.update(HHG1, True, frame_with("104040000", rect, off=(1, 1)), rect))
         clk.t += 0.6                                                              # > VERIFY_S (0.5 s): next check
         moved = frame_with("104040000", rect, off=(1, 20))                        # same size, content moved
-        self.assertIsNone(g.update("henesys_hunting_ground_1", True, moved, rect))
+        self.assertIsNone(g.update(HHG1, True, moved, rect))
         self.assertEqual(g.status, "UNCERTAIN"); self.assertIsNone(g.drawable())
         clk.t += G.RETRY_S                                                        # re-registered later
-        self.assertIsNotNone(g.update("henesys_hunting_ground_1", True, moved, rect)); self.assertEqual(g._offset, (1, 20))
+        self.assertIsNotNone(g.update(HHG1, True, moved, rect)); self.assertEqual(g._offset, (1, 20))
 
     def test_turning_off_drops_the_drawing(self):
         g = layer(); rect = (30, 70, 175, 184)
-        g.update("henesys_hunting_ground_1", True, frame_with("104040000", rect, off=(1, 1)), rect)
+        g.update(HHG1, True, frame_with("104040000", rect, off=(1, 1)), rect)
         g.set_enabled(False); self.assertIsNone(g.drawable()); self.assertEqual(g.status, "OFF")
 
 

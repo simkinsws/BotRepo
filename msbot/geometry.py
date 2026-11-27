@@ -8,10 +8,14 @@ registration over the OVERLAP only (a minimap window that clips the map still re
 "share of floor points on a platform top edge". There are NO per-map offsets: the offset of the geometry inside the
 locked minimap rectangle is always measured.
 
+D50: the geometry comes from the generic catalog (msbot.geometry_catalog; key = map id from the file name) and the
+map identity from msbot.title_check - no map pack is involved.
+
 Life cycle (GeometryLayer.update, called by the UI thread for each new frame while the toggle is on):
-  * map not confirmed / no geometry for the map / minimap not found  -> UNAVAILABLE, nothing drawn
-  * map or minimap rectangle size changed                              -> cache invalidated, REGISTERING (background
-    thread, once), nothing drawn until registration is confirmed
+  * map not identified / no geometry for the map / minimap not found -> UNAVAILABLE, nothing drawn
+  * map or minimap rectangle size changed                              -> REGISTERING (background thread, once per
+    map + layout), nothing drawn until registration is confirmed; a (map, layout) measured before reuses its offset
+    only after the floor-on-edge re-check passed
   * confirmed registration                                             -> OK, geometry drawn
   * periodic cheap re-check (VERIFY_S) fails, or registration fails     -> UNCERTAIN, hidden at once, re-registered
     after RETRY_S."""
@@ -26,7 +30,7 @@ import cv2
 import numpy as np
 
 log = logging.getLogger("msbot.geometry")
-ROOT = Path(__file__).resolve().parent.parent / "lab_geometry"
+KNOWN_MAX = 32           # bounded cache of measured offsets per (map, minimap layout); always re-verified before use
 FLOOR_OK = 0.80          # floor points on a platform top edge (validated correct registrations: 0.86-0.96; wrong map 0.21)
 CORR_OK = 0.30           # edge correlation of the registration (second criterion)
 VERIFY_S = 0.5           # cheap re-check period while OK
@@ -39,23 +43,12 @@ def _read_json(path):
         return json.load(f)
 
 
-@functools.lru_cache(maxsize=None)
-def map_ids(root=ROOT):
-    """{map pack id: geometry file id} from lab_geometry/maps.json (association only)."""
-    p = Path(root) / "maps.json"
-    if not p.exists():
-        return {}
-    return {k: str(v) for k, v in _read_json(p).items() if not k.startswith("_")}
-
-
-def available(root=ROOT):
-    return sorted(p.stem for p in Path(root).glob("*.json") if p.stem != "maps" and (p.with_suffix(".png")).exists())
-
-
 @functools.lru_cache(maxsize=32)
-def load(gid, root=ROOT):
-    """Cached static geometry of one map: json, png, edge map of the png, platforms (chained segments)."""
-    root = Path(root); j = _read_json(root / f"{gid}.json"); png = cv2.imread(str(root / f"{gid}.png"))
+def load_files(json_path, png_path, gid=None):
+    """Cached (LRU, 32 maps) static geometry of one map: json, png, edge map of the png, platforms (chained segments).
+    Paths come from the geometry catalog (msbot.geometry_catalog) - no map-specific code."""
+    gid = gid or Path(json_path).stem
+    j = _read_json(json_path); png = cv2.imread(str(png_path))
     if png is None or "floors" not in j or "ropes" not in j:
         raise ValueError(f"geometry {gid}: missing image or floors/ropes")
     segs = [tuple(map(float, s)) for s in j["floors"]]
@@ -120,8 +113,9 @@ def floor_on_edge(crop, geo, dx, dy):
 class GeometryLayer:
     """See the module doc. `run_async=False` registers synchronously (tests)."""
 
-    def __init__(self, root=ROOT, clock=time.monotonic, run_async=True):
-        self.root, self.clock, self.run_async = root, clock, run_async
+    def __init__(self, catalog, clock=time.monotonic, run_async=True):
+        """catalog: has(map id) -> bool (index lookup, no file access) and geometry(map id) -> loaded geometry."""
+        self.catalog, self.clock, self.run_async = catalog, clock, run_async
         self.enabled = False
         self.status, self.reason = "OFF", "geometry layer off"
         self._key = None; self._offset = None; self._score = None; self._known = {}   # confirmed offset per layout
@@ -142,12 +136,15 @@ class GeometryLayer:
             self._draw = None
 
     def update(self, map_key, confirmed, image, rect):
-        """map_key: the map pack id; confirmed: the app's own map check confirmed it on screen; image: the frame;
-        rect: the locked minimap rect (x1, y1, x2, y2) in frame pixels or None. Returns the drawable or None."""
+        """map_key: the catalog map id (or None: no identity); confirmed: the map identity is VERIFIED on screen;
+        image: the frame; rect: the locked minimap rect (x1, y1, x2, y2) in frame pixels or None. Returns the drawable
+        or None."""
         if not self.enabled:
             return None
-        gid = map_ids(self.root).get(map_key) if map_key else None
-        if gid is None or gid not in available(self.root):
+        if map_key is None:
+            self._set("UNAVAILABLE", "map not identified"); return None
+        gid = map_key
+        if not self.catalog.has(gid):
             self._invalidate(); self._set("UNAVAILABLE", f"no geometry for map {map_key!r}"); return None
         if not confirmed:
             self._set("UNAVAILABLE", "map not confirmed on screen"); return None
@@ -156,12 +153,10 @@ class GeometryLayer:
         x1, y1, x2, y2 = (int(v) for v in rect)
         key = (gid, x2 - x1, y2 - y1)
         if key != self._key:                                         # map or minimap layout changed
-            if self._key is None or self._key[0] != gid:
-                self._known = {}                                     # another map: forget every alignment
             self._invalidate(); self._key = key
-            if key in self._known:                                   # this layout was confirmed before: re-verify
-                self._offset = self._known[key]; self._score = None
-                self._verified_t = -1e9
+            if key in self._known:                                   # this map + layout was confirmed before:
+                self._offset = self._known[key]; self._score = None  # reuse the offset, but RE-VERIFY it (below)
+                self._verified_t = -1e9                              # before anything is drawn
         crop = image[y1:y2, x1:x2]
         if crop.size == 0:
             self._set("UNAVAILABLE", "minimap outside the frame"); return None
@@ -176,7 +171,7 @@ class GeometryLayer:
                     self._set("REGISTERING", f"registering {gid} in a {key[1]}x{key[2]} minimap")
                 return None
         if now - self._verified_t >= VERIFY_S:
-            t0 = time.perf_counter(); fe = floor_on_edge(crop, load(gid, self.root), *self._offset)
+            t0 = time.perf_counter(); fe = floor_on_edge(crop, self.catalog.geometry(gid), *self._offset)
             self.timings_ms["verify"].append((time.perf_counter() - t0) * 1000); self._verified_t = now
             if fe < FLOOR_OK:
                 self._known.pop(self._key, None)
@@ -185,7 +180,7 @@ class GeometryLayer:
             self._score = fe
         dx, dy = self._offset
         if self._draw is None or self._draw[0] != (x1, y1, dx, dy):
-            geo = load(gid, self.root); ox, oy = x1 + dx, y1 + dy
+            geo = self.catalog.geometry(gid); ox, oy = x1 + dx, y1 + dy
             floors = [(a + ox, b + oy, c + ox, d + oy) for a, b, c, d in geo["floors"]]
             ropes = [(x + ox, t + oy, x + ox, b + oy) for x, t, b, _ in geo["ropes"]]
             self._draw = ((x1, y1, dx, dy), dict(floors=floors, ropes=ropes, clip=(x1, y1, x2, y2)))
@@ -210,7 +205,7 @@ class GeometryLayer:
 
     def _work(self, key, crop, gid):
         try:
-            geo = load(gid, self.root); t0 = time.perf_counter()
+            geo = self.catalog.geometry(gid); t0 = time.perf_counter()
             c, dx, dy = register(crop, geo); fe = floor_on_edge(crop, geo, dx, dy)
             ms = (time.perf_counter() - t0) * 1000
             res = (key, c, dx, dy, fe, ms)
@@ -229,7 +224,13 @@ class GeometryLayer:
         _, c, dx, dy, fe, ms = res
         self.timings_ms["register"].append(ms)
         if fe >= FLOOR_OK and c >= CORR_OK:
-            self._offset = (dx, dy); self._score = fe; self._verified_t = self.clock(); self._known[key] = (dx, dy)
+            self._offset = (dx, dy); self._score = fe; self._verified_t = self.clock(); self._remember(key, (dx, dy))
         else:
             self._failed_t = self.clock()
             self._set("UNCERTAIN", f"registration not confirmed (floor-on-edge {fe:.2f}, corr {c:.2f})")
+
+    def _remember(self, key, offset):
+        """Measured offset per (map, layout), bounded (oldest dropped). Kept across map changes; always re-verified."""
+        self._known.pop(key, None); self._known[key] = offset
+        while len(self._known) > KNOWN_MAX:
+            self._known.pop(next(iter(self._known)))

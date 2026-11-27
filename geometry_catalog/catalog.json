@@ -1,0 +1,185 @@
+{
+ "schema": 1,
+ "fingerprint": "b6e40e0d6bc529bd9ef572658027237f320cd294",
+ "clients": [
+  "cosmic"
+ ],
+ "maps": {
+  "100040000": {
+   "status": "VALID",
+   "json": "source/104040000/100040000.json",
+   "png": "source/104040000/100040000.png",
+   "errors": [],
+   "warnings": [
+    "3 zero-length floor segments (ignored when drawn)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 216,
+   "h": 166,
+   "floors": 886,
+   "ropes": 7,
+   "title_pending": [
+    "cosmic"
+   ]
+  },
+  "101010102": {
+   "status": "VALID",
+   "json": "source/101010102/101010102.json",
+   "png": "source/101010102/101010102.png",
+   "errors": [],
+   "warnings": [
+    "image 106x161 vs 106x162 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 106,
+   "h": 162,
+   "floors": 281,
+   "ropes": 4,
+   "title_pending": [
+    "cosmic"
+   ]
+  },
+  "101040001": {
+   "status": "VALID",
+   "json": "source/104040001/101040001.json",
+   "png": "source/104040001/101040001.png",
+   "errors": [],
+   "warnings": [
+    "image 178x95 vs 178x96 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 178,
+   "h": 96,
+   "floors": 179,
+   "ropes": 8,
+   "title_pending": [
+    "cosmic"
+   ]
+  },
+  "104030001": {
+   "status": "VALID",
+   "json": "source/104030001/104030001.json",
+   "png": "source/104030001/104030001.png",
+   "errors": [],
+   "warnings": [
+    "image 161x68 vs 162x69 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 162,
+   "h": 69,
+   "floors": 64,
+   "ropes": 5,
+   "title_pending": [
+    "cosmic"
+   ]
+  },
+  "104040000": {
+   "status": "VALID",
+   "json": "source/100040000/104040000.json",
+   "png": "source/100040000/104040000.png",
+   "errors": [],
+   "warnings": [
+    "image 144x114 vs 145x114 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {
+    "cosmic": "titles/cosmic/104040000.png"
+   },
+   "w": 145,
+   "h": 114,
+   "floors": 153,
+   "ropes": 8,
+   "title_pending": []
+  },
+  "104040001": {
+   "status": "VALID",
+   "json": "source/101040001/104040001.json",
+   "png": "source/101040001/104040001.png",
+   "errors": [],
+   "warnings": [
+    "image 116x123 vs 117x123 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {
+    "cosmic": "titles/cosmic/104040001.png"
+   },
+   "w": 117,
+   "h": 123,
+   "floors": 144,
+   "ropes": 8,
+   "title_pending": []
+  },
+  "105050000": {
+   "status": "VALID",
+   "json": "source/105050000/105050000.json",
+   "png": "source/105050000/105050000.png",
+   "errors": [],
+   "warnings": [
+    "image 205x172 vs 205x173 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 205,
+   "h": 173,
+   "floors": 370,
+   "ropes": 11,
+   "title_pending": [
+    "cosmic"
+   ]
+  },
+  "105050300": {
+   "status": "VALID",
+   "json": "source/105050300/105050300.json",
+   "png": "source/105050300/105050300.png",
+   "errors": [],
+   "warnings": [
+    "image 216x184 vs 217x184 (1 px rounding)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 217,
+   "h": 184,
+   "floors": 476,
+   "ropes": 14,
+   "title_pending": [
+    "cosmic"
+   ]
+  }
+ },
+ "report": {
+  "duplicate_ids": [],
+  "missing_png": [],
+  "missing_json": [],
+  "folder_name_differs": [
+   [
+    "104040000",
+    "100040000"
+   ],
+   [
+    "104040001",
+    "101040001"
+   ],
+   [
+    "100040000",
+    "104040000"
+   ],
+   [
+    "101040001",
+    "104040001"
+   ]
+  ],
+  "titles_without_valid_geometry": [],
+  "unreadable_titles": []
+ },
+ "summary": {
+  "valid": 8,
+  "invalid": 0,
+  "with_title": {
+   "cosmic": 2
+  }
+ }
+}
