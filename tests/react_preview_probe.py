@@ -66,7 +66,25 @@ out["title"] = p.windowTitle()
 ticks = sorted(p.tick_ms)
 out["tick_ms_p95"] = ticks[int(len(ticks) * 0.95) - 1] if ticks else None
 out["seq"] = p.seq
+out["schema"] = js(page, "window.__got[0].schema")
+out["fresh_first"] = js(page, "window.__got[window.__got.length-1].freshness")
+out["seq_increasing"] = js(page, "window.__got.every((s, i, a) => i === 0 || s.seq > a[i-1].seq)")
+# stale data: the engine result stops changing (simulated: latest() keeps returning one result) -> "stale" reaches the page
+wk = w.classic.worker; frozen = wk.latest(); wk.latest = lambda: frozen
+wait(2800); out["fresh_frozen"] = js(page, "window.__got[window.__got.length-1].freshness")
+out["loaded_after_refused_navigation"] = p.loaded
+del wk.latest; wait(600); out["fresh_after"] = js(page, "window.__got[window.__got.length-1].freshness")
+# lifecycle: closing the preview unsubscribes (service idle); a new preview subscribes again
+svc = p.service; p.close(); wait(300)
+out["subs_after_preview_close"] = svc.subscribers; out["timer_after_preview_close"] = svc._timer.isActive()
+p = RP.open_preview(w)
+for _ in range(60):
+    if p.loaded:
+        break
+    wait(100)
+wait(800); out["got_after_reopen"] = js(p.page, "window.__got.length")
 w.close(); wait(300)
 out["closed_with_window"] = not p.isVisible()
+out["service_closed_with_window"] = svc.closed and svc.subscribers == 0 and not svc._timer.isActive()
 w.classic.stop(); shutil.rmtree(d, True); shutil.rmtree(WEB, True)
 print("PROBE " + json.dumps(out))

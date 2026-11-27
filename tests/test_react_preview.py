@@ -1,5 +1,5 @@
-"""Read-only React preview (proof of concept): opt-in only, one-way status bridge built from status.build, reads
-never change the bot, the page has no channel back. Offline: synthetic scene, no game, no input."""
+"""Read-only React preview (proof of concept): opt-in only; it shows what the read-only StatusService publishes; the page
+has no channel back; stale data and the window lifecycle reach the page. Offline: synthetic scene, no game, no input."""
 import json
 import os
 import shutil
@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from dataclasses import asdict
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,13 +15,6 @@ from tests.test_modern_ui import HAVE  # noqa: E402
 from msbot.ui import react_preview as RP  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-
-if HAVE:
-    from msbot.config import ConfigStore
-    from msbot.ui.modern import status as ST
-    from msbot.ui.modern.window import ModernWindow
-    from tests import synthetic as S
-    from tests.test_ui import Loop, pump
 
 
 class TestOptIn(unittest.TestCase):
@@ -37,53 +29,12 @@ class TestOptIn(unittest.TestCase):
         self.assertEqual(RP.parse_log("18:38:27 WARNING msbot.farm: HP 38% - close"), ["18:38:27", "WARNING", "HP 38% - close"])
         self.assertEqual(RP.parse_log("odd line"), ["", "INFO", "odd line"])
 
-    def test_js_payload_is_a_plain_literal(self):
-        js = RP.to_js({"a": "x y</script>", "b": [1, None]})
+    def test_js_payload_is_the_published_ascii_json(self):
+        import json as J
+        text = J.dumps({"a": "x y</script>", "b": [1, None]}, ensure_ascii=True)
+        js = RP.to_js(text)
         self.assertTrue(js.isascii())
         self.assertEqual(json.loads(js[js.index("(") + 1:-1]), {"a": "x y</script>", "b": [1, None]})
-
-
-@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
-class TestSnapshot(unittest.TestCase):
-    def setUp(self):
-        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
-        st = ConfigStore(d); st.save_profile(S.profile())
-        self.w = ModernWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left")))); self.addCleanup(self.w.close)
-        self.c = self.w.classic
-
-    def test_snapshot_is_the_status_build_view(self):
-        self.c.start(); pump(lambda: self.c.worker.latest() is not None, 5)
-        s = RP.snapshot(self.w, 7)
-        rt = lambda x: json.loads(json.dumps(x))                               # noqa: E731  (tuples become lists)
-        self.assertEqual(rt(s["view"]), rt(asdict(self.w.dashboard.view())))   # exactly the existing model
-        self.assertEqual([t["key"] for t in s["view"]["tiles"]], ["game", "character", "monsters", "hp", "map", "area"])
-        self.assertEqual(s["seq"], 7); self.assertEqual(s["mode"], self.c.farm.mode.currentData())
-        self.assertIsInstance(ST.build(True, None, None, None, None), ST.View)
-        self.c.stop()
-
-    def test_snapshot_never_changes_the_bot(self):
-        c, f = self.c, self.c.farm
-        c.start(); pump(lambda: c.worker.latest() is not None, 5)
-
-        def boom(*a, **k):
-            raise AssertionError("the preview called a command")
-        state = lambda: (f.mode.currentIndex(), f.watching.isChecked(), f.estop.latched, f.loop, c.worker.running,  # noqa: E731
-                         c.overlay_chk.isChecked(), f.cfg, c.profile.name)
-        before = state()
-        saved = {}
-        for obj, names in ((f, ("start_farm", "stop_farm", "reset_estop", "set_bound", "clear_bounds", "save", "push")),
-                           (f.estop, ("trigger", "reset", "start_hotkey", "stop_hotkey")),
-                           (c, ("start", "stop", "save_profile", "set_overlay", "set_geometry", "calibrate"))):
-            for n in names:
-                saved[(obj, n)] = getattr(obj, n); setattr(obj, n, boom)
-        try:
-            for i in range(20):
-                RP.snapshot(self.w, i)
-        finally:
-            for (obj, n), v in saved.items():
-                setattr(obj, n, v)
-        self.assertEqual(state(), before)
-        c.stop()
 
 
 @unittest.skipUnless(HAVE, "QFluentWidgets not installed")
@@ -103,6 +54,11 @@ class TestPage(unittest.TestCase):
         self.assertIn("READ-ONLY", p["title"])
         self.assertLess(p["tick_ms_p95"], 25.0)                                # main-thread cost per push
         self.assertTrue(p["closed_with_window"])
+        self.assertTrue(p["seq_increasing"]); self.assertEqual(p["schema"], 1); self.assertEqual(p["fresh_first"], "live")
+        self.assertEqual(p["fresh_frozen"], "stale"); self.assertEqual(p["fresh_after"], "live")   # stale data reaches the page
+        self.assertEqual(p["subs_after_preview_close"], 0); self.assertFalse(p["timer_after_preview_close"])
+        self.assertGreater(p["got_after_reopen"], 0)
+        self.assertTrue(p["service_closed_with_window"]); self.assertTrue(p["loaded_after_refused_navigation"])
 
 
 if __name__ == "__main__":

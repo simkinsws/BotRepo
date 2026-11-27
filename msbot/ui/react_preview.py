@@ -5,35 +5,29 @@ separate msbot_react_proto repository). Without it nothing here runs and Qt WebE
 application is unchanged and stays the working UI.
 
 Strictly one-way, Python -> page:
-- Every PERIOD_MS the preview serializes the Dashboard's existing status model (DashboardPage.view(), which is
-  status.build(...)) to JSON and calls window.__msbotSnapshot(json) with runJavaScript.
+- The preview subscribes to the window's read-only StatusService (msbot/ui/status_service.py). Each published
+  snapshot of the existing status model (DashboardPage.view(), which is status.build(...)) is passed as JSON text to
+  window.__msbotSnapshot(json) with runJavaScript.
 - There is no QWebChannel and no object, slot or URL through which the page could reach Python.
 - Navigation away from the build folder, new windows, remote URLs and the context menu are blocked. An
   off-the-record profile is used (nothing is stored).
 - The page shows every control disabled and says it is read-only.
 
-Reads only:
-- DashboardPage.view(): latest observation, farm loop snapshot, farm settings, emergency stop state, and the map
-  title result from the Dashboard's own 2 s cache - so the preview adds no recognition work.
-- The current values of the mode / watching / overlay / geometry widgets.
-- The last lines of the log view.
-It never calls a method that changes the bot. A failure in the preview is logged and never reaches the bot."""
-import json
+What the StatusService reads is documented there; it never calls a method that changes the bot. A failure in the
+preview is logged and never reaches the bot."""
 import logging
 import os
-import re
 import time
 from collections import deque
-from dataclasses import asdict
 from pathlib import Path
+
+from . import status_service
+from .status_service import log_tail, parse_log  # noqa: F401  (re-exported)
 
 log = logging.getLogger("msbot.ui.react_preview")
 
 ENV = "MSBOT_REACT_PREVIEW"
-PERIOD_MS = 250
-LOG_LINES = 6
 TITLE = "MS Farm Bot - Dashboard preview (READ-ONLY, proof of concept)"
-_LINE = re.compile(r"^(\d\d:\d\d:\d\d)\s+([A-Z]+)\s+(?:[\w.]+:\s)?(.*)$")
 
 
 def build_dir():
@@ -50,37 +44,9 @@ def prepare():
     return True
 
 
-def parse_log(line):
-    """'18:38:27 WARNING msbot.farm: text' -> ['18:38:27', 'WARNING', 'text']."""
-    m = _LINE.match(line)
-    return [m.group(1), m.group(2), m.group(3)] if m else ["", "INFO", line]
-
-
-def log_tail(log_view, n=LOG_LINES):
-    """The last n lines of a QPlainTextEdit without copying the whole text."""
-    out, b = [], log_view.document().lastBlock()
-    while b.isValid() and len(out) < n:
-        if b.text().strip():
-            out.append(parse_log(b.text()))
-        b = b.previous()
-    return out[::-1]
-
-
-def snapshot(window, seq=0):
-    """JSON-ready dict: the existing status.build() view plus what the Dashboard header shows. Reads only."""
-    d, c = window.dashboard, window.classic
-    f = c.farm
-    geo = getattr(c, "geometry_chk", None)
-    view = asdict(d.view())
-    return {"v": 1, "seq": seq, "sent_ms": round(time.time() * 1000, 1), "view": view,
-            "map": d.map_label.text(), "mode": f.mode.currentData(), "watching": f.watching.isChecked(),
-            "overlay": c.overlay_chk.isChecked(), "geometry": bool(geo is not None and geo.isChecked()),
-            "log": log_tail(c.log_view)}
-
-
-def to_js(snap):
-    """One JS call carrying the snapshot as a literal (ASCII-only JSON is a valid JS expression)."""
-    return "window.__msbotSnapshot&&window.__msbotSnapshot(%s)" % json.dumps(snap, ensure_ascii=True, separators=(",", ":"))
+def to_js(snapshot_json):
+    """One JS call carrying a published snapshot (ASCII-only JSON text is a valid JS expression)."""
+    return "window.__msbotSnapshot&&window.__msbotSnapshot(%s)" % snapshot_json
 
 
 def open_preview(window):
@@ -133,12 +99,14 @@ def _classes():
             log.debug("React preview console: %s (%s:%s)", message, source, line)
 
     class ReactPreview(QWidget):
-        def __init__(self, window, folder, period_ms=PERIOD_MS):
+        def __init__(self, window, folder):
             super().__init__(window, q["Qt"].WindowType.Window)       # closes with the bot window, never keeps it alive
             self.setAttribute(q["Qt"].WidgetAttribute.WA_QuitOnClose, False)
             self.setWindowTitle(TITLE)
             self.window_, self.seq, self.loaded = window, 0, False
-            self.tick_ms = deque(maxlen=5000)                         # main-thread cost of each push (ms)
+            self.tick_ms = deque(maxlen=20000)                        # main-thread cost of each push (ms)
+            self.service = status_service.for_window(window)
+            self.token = None
             self.profile = q["QWebEngineProfile"](self)                # off-the-record: nothing stored on disk
             self.page = ReadOnlyPage(self.profile, folder, self)
             s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
@@ -154,25 +122,25 @@ def _classes():
             self.page.loadFinished.connect(self._loaded)
             self.page.load(url)
             window.installEventFilter(self)
-            self.timer = q["QTimer"](self); self.timer.timeout.connect(self.push); self.timer.start(period_ms)
             self.resize(800, 600)
 
         def _loaded(self, ok):
-            self.loaded = bool(ok)
-            if ok:
-                self.push()
+            # a REFUSED navigation also ends in loadFinished(False) while the page stays as it was: only the first
+            # successful load counts, so a refused link can never silence the status updates
+            if not ok:
+                if not self.loaded:
+                    log.warning("React preview: the page did not load")
+                return
+            self.loaded = True
+            if self.token is None and not self.service.closed:
+                self.token = self.service.subscribe(self.push, owner=self)   # delivers the newest snapshot at once
 
-        def push(self):
+        def push(self, snap):
             if not self.loaded:
                 return
             t = time.perf_counter()
-            try:
-                self.seq += 1
-                js = to_js(snapshot(self.window_, self.seq))
-            except Exception:
-                log.exception("React preview: snapshot failed (the bot is not affected)")
-                return
-            self.page.runJavaScript(js)                                # fire and forget: no result comes back
+            self.seq = snap.seq
+            self.page.runJavaScript(to_js(snap.json))                  # fire and forget: no result comes back
             self.tick_ms.append((time.perf_counter() - t) * 1000.0)
 
         def eventFilter(self, obj, ev):
@@ -181,7 +149,9 @@ def _classes():
             return False
 
         def closeEvent(self, e):
-            self.timer.stop()
+            if self.token is not None and not self.service.closed:
+                self.service.unsubscribe(self.token)
+            self.token = None
             super().closeEvent(e)
 
     return ReadOnlyPage, ReactPreview

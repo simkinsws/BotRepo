@@ -1,0 +1,238 @@
+"""StatusService - READ-ONLY publisher of the bot's existing status snapshot to UI consumers (UI architecture, phase 1).
+
+Scope (user-approved 2026-11-27):
+- It publishes the EXISTING status model. Its source is a callable returning a status.View; in the app this is
+  the Dashboard's own unchanged view() (status.build plus the Dashboard's 2 s map-title cache). Nothing is
+  computed that the bot does not already compute.
+- It runs on the Qt main thread, exactly where the Dashboard already reads this status. No map check, safety
+  check or engine work moves between threads.
+- It is started only while it has subscribers (opt-in consumers such as the read-only React preview). Without
+  subscribers it does nothing, so the Qt application is unchanged.
+- It is read-only. It only reads; consumers receive immutable snapshots (JSON text) and get no reference to the
+  bot.
+
+Snapshot JSON:
+    {"schema": 1, "seq": n, "wall_ms": t, "changed": bool, "age_ms": int|null,
+     "freshness": "not_connected" | "no_data" | "live" | "stale",
+     "view": asdict(status.View), ...extra (map, mode, watching, overlay, geometry, log)}
+
+Freshness states:
+- "not_connected": the capture is not running.
+- "no_data": the capture runs but has produced no result yet.
+- "stale": the newest engine result has not changed for STALE_AFTER_S while the capture runs.
+- "live": otherwise.
+
+When it publishes: as soon as the content changes (checked every PERIOD_MS), and at least every HEARTBEAT_S even
+without a change (changed=false). The heartbeat lets a consumer tell a quiet bot from a hung one.
+
+Threads:
+- tick(), subscribe(), unsubscribe() and stop() must run on the thread that created the service (the Qt main
+  thread). They raise otherwise.
+- latest() may be called from any thread. It returns an immutable Snapshot taken under a lock.
+- A failing subscriber is logged and skipped; it never reaches the bot or the other subscribers."""
+import json
+import logging
+import re
+import threading
+import time
+from collections import deque
+from dataclasses import asdict
+from typing import NamedTuple
+
+log = logging.getLogger("msbot.ui.status")
+
+SCHEMA = 1
+PERIOD_MS = 100            # how often the content is checked for a change (main thread, ~0.5 ms per check)
+HEARTBEAT_S = 1.0          # republish unchanged content at least this often
+STALE_AFTER_S = 2.0        # capture running but no new engine result for this long -> "stale"
+LOG_LINES = 6
+_LINE = re.compile(r"^(\d\d:\d\d:\d\d)\s+([A-Z]+)\s+(?:[\w.]+:\s)?(.*)$")
+
+
+class Snapshot(NamedTuple):
+    seq: int
+    mono: float                # time.monotonic() when it was built
+    wall_ms: float
+    changed: bool
+    freshness: str
+    json: str                  # the full snapshot, ASCII-only JSON text (immutable; safe to hand to any thread)
+
+
+def parse_log(line):
+    """'18:38:27 WARNING msbot.farm: text' -> ['18:38:27', 'WARNING', 'text']."""
+    m = _LINE.match(line)
+    return [m.group(1), m.group(2), m.group(3)] if m else ["", "INFO", line]
+
+
+def log_tail(log_view, n=LOG_LINES):
+    """The last n lines of a QPlainTextEdit without copying the whole text."""
+    out, b = [], log_view.document().lastBlock()
+    while b.isValid() and len(out) < n:
+        if b.text().strip():
+            out.append(parse_log(b.text()))
+        b = b.previous()
+    return out[::-1]
+
+
+class StatusService:
+    def __init__(self, view_fn, extra_fn=None, result_fn=None, period_ms=PERIOD_MS, heartbeat_s=HEARTBEAT_S,
+                 stale_after_s=STALE_AFTER_S, clock=time.monotonic, wall=time.time, use_timer=True):
+        """view_fn() -> status.View; extra_fn() -> dict of JSON-safe extras; result_fn() -> (capturing, latest
+        engine result or None). use_timer=False: tests drive tick() themselves."""
+        self.view_fn, self.extra_fn, self.result_fn = view_fn, extra_fn or dict, result_fn or (lambda: (False, None))
+        self.period_ms, self.heartbeat_s, self.stale_after_s = period_ms, heartbeat_s, stale_after_s
+        self.clock, self.wall = clock, wall
+        self._thread = threading.get_ident()
+        self._lock = threading.Lock()
+        self._latest = None
+        self._subs = {}                                  # token -> callback
+        self._next_token = 0
+        self._content = None                             # last published content (without seq / times)
+        self._last_pub = -1e18
+        self._last_r, self._r_seen = None, 0.0
+        self.seq = 0
+        self.closed = False
+        self.tick_ms = deque(maxlen=20000)               # main-thread cost of each check (ms)
+        self.errors = 0
+        self._timer = None
+        if use_timer:
+            from PySide6.QtCore import QTimer
+            self._timer = QTimer(); self._timer.setInterval(period_ms); self._timer.timeout.connect(self.tick)
+
+    # ---------------------------------------------------------------- consumers
+    def _owner_only(self, what):
+        if threading.get_ident() != self._thread:
+            raise RuntimeError(f"StatusService.{what} must be called on the thread that created it (Qt main thread)")
+
+    def subscribe(self, callback, owner=None):
+        """callback(Snapshot) on every publish (main thread). owner: a QObject - unsubscribed when it is destroyed.
+        The newest snapshot is delivered at once. Returns a token for unsubscribe()."""
+        self._owner_only("subscribe")
+        if self.closed:
+            return None
+        self._next_token += 1; token = self._next_token
+        self._subs[token] = callback
+        if owner is not None:
+            owner.destroyed.connect(lambda *_: self.unsubscribe(token))
+        if self._timer is not None and not self._timer.isActive():
+            self._timer.start()
+        if self._latest is None:
+            self.tick()
+        else:
+            self._deliver(token, callback, self._latest)
+        return token
+
+    def unsubscribe(self, token):
+        self._owner_only("unsubscribe")
+        self._subs.pop(token, None)
+        if not self._subs:
+            self._stop_timer()                           # nobody listens: no work at all
+
+    @property
+    def subscribers(self):
+        return len(self._subs)
+
+    def latest(self):
+        """The newest Snapshot or None. Any thread."""
+        with self._lock:
+            return self._latest
+
+    def stop(self):
+        """Window closing: no publish after this, subscribers dropped."""
+        self._owner_only("stop")
+        self.closed = True; self._subs.clear()
+        self._stop_timer()
+
+    def _stop_timer(self):
+        try:
+            if self._timer is not None:
+                self._timer.stop()
+        except RuntimeError:                             # Qt already deleted it (interpreter shutdown)
+            pass
+
+    # ---------------------------------------------------------------- producer (main thread)
+    def _freshness(self, now):
+        capturing, r = self.result_fn()
+        if not capturing:
+            self._last_r = None
+            return "not_connected", None
+        if r is None:
+            return "no_data", None
+        if r is not self._last_r:
+            self._last_r, self._r_seen = r, now
+        age = now - self._r_seen
+        return ("stale" if age >= self.stale_after_s else "live"), int(age * 1000)
+
+    def tick(self):
+        """Check the status; publish if it changed or the heartbeat is due. Returns the Snapshot published or None."""
+        self._owner_only("tick")
+        if self.closed:
+            return None
+        t = time.perf_counter()
+        try:
+            now = self.clock()
+            fresh, age = self._freshness(now)
+            content = {"freshness": fresh, "view": asdict(self.view_fn())}
+            content.update(self.extra_fn())
+            text = json.dumps(content, ensure_ascii=True, separators=(",", ":"))
+        except Exception:
+            self.errors += 1
+            log.exception("status snapshot failed (the bot is not affected)")
+            return None
+        changed = text != self._content
+        if not changed and now - self._last_pub < self.heartbeat_s:
+            self.tick_ms.append((time.perf_counter() - t) * 1000.0)
+            return None
+        self.seq += 1
+        wall_ms = round(self.wall() * 1000, 1)
+        head = '{"schema":%d,"seq":%d,"wall_ms":%.1f,"changed":%s,"age_ms":%s,' % (
+            SCHEMA, self.seq, wall_ms, "true" if changed else "false", "null" if age is None else age)
+        snap = Snapshot(self.seq, now, wall_ms, changed, fresh, head + text[1:])
+        with self._lock:
+            self._latest = snap
+        self._content, self._last_pub = text, now
+        for token, cb in list(self._subs.items()):
+            self._deliver(token, cb, snap)
+        self.tick_ms.append((time.perf_counter() - t) * 1000.0)
+        return snap
+
+    def _deliver(self, token, cb, snap):
+        try:
+            cb(snap)
+        except Exception:
+            self.errors += 1
+            log.exception("status subscriber %s failed (skipped; the bot is not affected)", token)
+
+
+def for_window(window):
+    """The window's StatusService (created on first use; one per window; stopped when the window closes).
+    Sources are the window's existing objects, read only: DashboardPage.view() (status.build), the header map
+    text, the mode / watching / overlay / geometry widgets' values, the log view and the worker's latest result."""
+    svc = getattr(window, "_status_service", None)
+    if svc is not None and not svc.closed:
+        return svc
+    d, c = window.dashboard, window.classic
+    f = c.farm
+
+    def extra():
+        geo = getattr(c, "geometry_chk", None)
+        return {"map": d.map_label.text(), "mode": f.mode.currentData(), "watching": f.watching.isChecked(),
+                "overlay": c.overlay_chk.isChecked(), "geometry": bool(geo is not None and geo.isChecked()),
+                "log": log_tail(c.log_view)}
+
+    def result():
+        w = c.worker
+        return (w is not None and w.running), (w.latest() if w is not None else None)
+    svc = StatusService(d.view, extra, result)
+    window._status_service = svc
+    from PySide6.QtCore import QEvent, QObject
+
+    class _CloseWatch(QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() == QEvent.Type.Close and not svc.closed:
+                svc.stop()
+            return False
+    svc._watch = _CloseWatch(window)
+    window.installEventFilter(svc._watch)
+    window.destroyed.connect(lambda *_: svc.closed or svc.stop())
+    return svc
