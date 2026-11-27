@@ -24,7 +24,9 @@ log = logging.getLogger("msbot.ui")
 STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED": "#b35900", "-": "#555"}
 
 
+from ..confirmations import RequestBroker
 from ..settings_model import SettingsModel
+from .qt_requests import qt_answerer
 from .settings_binding import bind
 
 class FarmPanel(QGroupBox):
@@ -35,8 +37,10 @@ class FarmPanel(QGroupBox):
         self.loop = None; self._note = None
         self.cfg = load_farm(self._profile_dir())
         self._saved_bounds = self._bounds_key(self.cfg)
-        self.confirm = lambda title, text: QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
-        self.warn = lambda text: QMessageBox.warning(self, "Farming", text)
+        # phase 4: decisions / notices go through a UI-independent broker (fail closed); Qt shows the same dialogs
+        self.requests = RequestBroker(qt_answerer(self))
+        self.confirm = self.requests.confirm            # True only for an explicit, timely Yes
+        self.warn = self.requests.warn
         self.input_blocked = input_blocked_reason                   # replaceable in tests
         self.input_authorized = authorized_foreground               # S1 per-check gate; replaceable in tests
         self.recorder = FarmRecorder(self.main.store.root / "farm_runs")   # evidence for live tests
