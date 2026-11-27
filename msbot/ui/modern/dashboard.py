@@ -115,6 +115,20 @@ class DashboardPage(q.ScrollArea):
         self.markers.indicator.setToolTip(classic.overlay_chk.toolTip())     # the knob itself explains too
         row.addWidget(self.markers)
         disp.body.addLayout(row)
+        self.geometry = None                                                 # D49: Cosmic lab only, off by default
+        if getattr(classic, "geometry_chk", None) is not None:
+            grow = QHBoxLayout(); grow.setSpacing(T.SPACE_M)
+            grow.addWidget(icon_label("map", T.TEXT_MUTED, T.ICON_M))
+            gcol = QVBoxLayout(); gcol.setSpacing(0)
+            gcol.addWidget(label("Show map geometry (lab)", "title"))
+            gcol.addWidget(label("Static floors and ropes on the minimap - display only, shown only when the map is "
+                                 "confirmed and the alignment is verified", "caption", wrap=True))
+            grow.addLayout(gcol, 1)
+            self.geometry = q.SwitchButton(); self.geometry.setOnText(""); self.geometry.setOffText("")
+            self.geometry.setToolTip(classic.geometry_chk.toolTip())
+            self.geometry.setChecked(classic.geometry_chk.isChecked())
+            self.geometry.checkedChanged.connect(classic.geometry_chk.setChecked)
+            grow.addWidget(self.geometry); disp.body.addLayout(grow)
         lay.addWidget(disp)
         self.advanced = Collapsible("Advanced diagnostics", "activity",
                                     "Technical details of the decision, input and recognition (for troubleshooting)")

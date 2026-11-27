@@ -30,6 +30,7 @@ HWND_TOPMOST, HWND_NOTOPMOST, WS_EX_TOPMOST = -1, -2, 0x8
 YOU, MON, CACHED, BAR, TARGET, EDGE, TEXT = (QColor(255, 220, 0), QColor(60, 230, 90), QColor(170, 170, 170),
                                             QColor(255, 150, 0), QColor(255, 60, 60), QColor(255, 80, 255),
                                             QColor(255, 255, 255))
+GEO_FLOOR, GEO_ROPE, GEO_WARN = QColor(0, 255, 255), QColor(255, 90, 90), QColor(255, 190, 60)   # D49 geometry
 STATE_COL = {"ATTACK": QColor(255, 80, 80), "APPROACH": QColor(90, 170, 255), "WAIT": QColor(220, 220, 220),
              "PAUSED": QColor(255, 170, 60), "SEARCH": QColor(150, 220, 255)}
 
@@ -47,7 +48,7 @@ class GameOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.win32 = win32 if win32 is not None else (_u32() if hasattr(ctypes, "WinDLL") else None)
         self.capture_hidden = False             # True only after Windows confirmed the capture exclusion
-        self.obs = None; self.farm = None; self.status = None; self.heights = {}
+        self.obs = None; self.farm = None; self.status = None; self.heights = {}; self.geometry = None
         self._owner = None; self._rect = None; self._top = None
 
     # ------------------------------------------------------------------ Windows setup
@@ -102,8 +103,10 @@ class GameOverlay(QWidget):
             self._rect = client_rect
         return True
 
-    def set_data(self, obs, farm=None, status=None, heights=None):
+    def set_data(self, obs, farm=None, status=None, heights=None, geometry=None):
+        """geometry: None (layer off) or (drawable | None, status text) from msbot.geometry (D49, display only)."""
         self.obs, self.farm, self.status = obs, farm, status
+        self.geometry = geometry
         if heights is not None:
             self.heights = heights
         self.update()
@@ -143,8 +146,31 @@ class GameOverlay(QWidget):
         m = re.search(r"dx ([+-]?\d+)", s.target)
         return o.player.x + int(m.group(1)) if m else None
 
+    def paint_geometry(self, p):
+        """D49 passive map geometry: floors + ropes on the minimap, ONLY when the layer confirmed the alignment;
+        otherwise a short status line under the minimap (never misleading geometry)."""
+        g = self.geometry
+        if not g:
+            return
+        d, text = g
+        o = self.obs
+        if d is not None:
+            x1, y1, x2, y2 = d["clip"]
+            p.save(); p.setClipRect(QRectF(x1, y1, x2 - x1, y2 - y1))
+            p.setPen(QPen(GEO_FLOOR, 1))
+            for a, b, c, e in d["floors"]:
+                p.drawLine(QPointF(a, b), QPointF(c, e))
+            p.setPen(QPen(GEO_ROPE, 1))
+            for a, b, c, e in d["ropes"]:
+                p.drawLine(QPointF(a, b), QPointF(c, e))
+            p.restore()
+        else:
+            y = (o.minimap.rect[3] + 16) if o is not None and o.minimap is not None else 220
+            self._label(p, text[:90], 6, y, GEO_WARN, size=8, bold=False)
+
     def paint_markers(self, p):
         o = self.obs
+        self.paint_geometry(p)                       # under every detection marker (display only)
         if o is None:
             return
         tx = self.target_x()

@@ -53,6 +53,17 @@ class MainWindow(QMainWindow):
         self.overlay_chk.setChecked(bool(self.settings.get("overlay", True)))
         self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
         self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
+        # D49: passive static map geometry on the debug overlay - Cosmic lab only, display only, OFF by default
+        from .. import maplib
+        self.geometry = None; self.geometry_chk = None; self._geo_confirm = (None, None, -1e9)
+        if maplib.lab_mode():
+            from ..geometry import GeometryLayer
+            self.geometry = GeometryLayer()
+            self.geometry_chk = QCheckBox("Show map geometry")
+            self.geometry_chk.setToolTip("Cosmic lab, display only: draws the map's static floors and ropes on the "
+                                         "minimap when the map is confirmed and the alignment is verified.")
+            self.geometry_chk.setChecked(False)
+            self.geometry_chk.toggled.connect(self.geometry.set_enabled); r1.addWidget(self.geometry_chk)
         self.calibration_factory = CalibrationDialog; self.wizard_factory = None   # the modern UI supplies its own
         r1.addStretch(1)
         # row 2: profile, calibration, diagnostics
@@ -240,7 +251,29 @@ class MainWindow(QMainWindow):
             return
         ov.follow(hwnd, tuple(rect))
         loop = self.farm.loop
-        ov.set_data(r.obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights_for(self.profile))
+        ov.set_data(r.obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights_for(self.profile),
+                    geometry=self._geometry_for(r))
+
+    GEO_CONFIRM_S = 2.0                                  # map-title confirmation for the geometry layer (like the guard)
+
+    def _geometry_for(self, r):
+        """(drawable or None, status text) for the overlay, or None when the layer is off. Display only (D49)."""
+        g = self.geometry
+        if g is None or not g.enabled:
+            return None
+        from .. import maplib
+        pack = self.farm.expected_map()
+        key = None if pack is None or maplib.is_unknown(pack) else pack.id
+        now = time.monotonic(); ck, conf, t = self._geo_confirm
+        if key is None:
+            conf = False
+        elif ck != key or now - t >= self.GEO_CONFIRM_S:
+            # the expected map's own (lab) minimap title, same rule as the map guard, one template only (cheap)
+            best = maplib.identify(r.image, [pack]) if pack.title is not None else []
+            conf = bool(best) and best[0][0] >= maplib.TITLE_MIN; self._geo_confirm = (key, conf, now)
+        mm = r.obs.minimap
+        d = g.update(key, conf, r.image, mm.rect if mm is not None else None)
+        return d, f"map geometry: {g.status} - {g.reason}"
 
     def stop(self):
         if self.game_overlay is not None:

@@ -1,0 +1,5 @@
+﻿{
+  "_doc": "Cosmic lab only (D49): map pack id -> geometry file id (lab_geometry/<id>.json/.png). Association only, NO offsets (offsets are always measured).",
+  "henesys_hunting_ground_1": "104040000",
+  "mushroom_garden": "104030001"
+}

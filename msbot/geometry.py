@@ -1,0 +1,235 @@
+"""PASSIVE static map geometry layer (D49, Cosmic lab only, DISPLAY ONLY).
+
+Draws the authorized static geometry (floors = foothold segments, ropes) of a CONFIRMED map on the debug overlay's
+minimap. Nothing here is read by perception, the planner, the farm loop, the walking edges or any safety check.
+
+Validated D45/D49 components (sprite_check/map_geometry_research): JSON parsing, platform grouping, edge-map
+registration over the OVERLAP only (a minimap window that clips the map still registers) and the geometric check
+"share of floor points on a platform top edge". There are NO per-map offsets: the offset of the geometry inside the
+locked minimap rectangle is always measured.
+
+Life cycle (GeometryLayer.update, called by the UI thread for each new frame while the toggle is on):
+  * map not confirmed / no geometry for the map / minimap not found  -> UNAVAILABLE, nothing drawn
+  * map or minimap rectangle size changed                              -> cache invalidated, REGISTERING (background
+    thread, once), nothing drawn until registration is confirmed
+  * confirmed registration                                             -> OK, geometry drawn
+  * periodic cheap re-check (VERIFY_S) fails, or registration fails     -> UNCERTAIN, hidden at once, re-registered
+    after RETRY_S."""
+import functools
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+log = logging.getLogger("msbot.geometry")
+ROOT = Path(__file__).resolve().parent.parent / "lab_geometry"
+FLOOR_OK = 0.80          # floor points on a platform top edge (validated correct registrations: 0.86-0.96; wrong map 0.21)
+CORR_OK = 0.30           # edge correlation of the registration (second criterion)
+VERIFY_S = 0.5           # cheap re-check period while OK
+RETRY_S = 3.0            # re-registration back-off after a failure
+DX, DY, MIN_OVERLAP = range(-45, 50), range(-50, 40), 0.55
+
+
+def _read_json(path):
+    with open(path, encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+@functools.lru_cache(maxsize=None)
+def map_ids(root=ROOT):
+    """{map pack id: geometry file id} from lab_geometry/maps.json (association only)."""
+    p = Path(root) / "maps.json"
+    if not p.exists():
+        return {}
+    return {k: str(v) for k, v in _read_json(p).items() if not k.startswith("_")}
+
+
+def available(root=ROOT):
+    return sorted(p.stem for p in Path(root).glob("*.json") if p.stem != "maps" and (p.with_suffix(".png")).exists())
+
+
+@functools.lru_cache(maxsize=32)
+def load(gid, root=ROOT):
+    """Cached static geometry of one map: json, png, edge map of the png, platforms (chained segments)."""
+    root = Path(root); j = _read_json(root / f"{gid}.json"); png = cv2.imread(str(root / f"{gid}.png"))
+    if png is None or "floors" not in j or "ropes" not in j:
+        raise ValueError(f"geometry {gid}: missing image or floors/ropes")
+    segs = [tuple(map(float, s)) for s in j["floors"]]
+    parent = list(range(len(segs)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]; a = parent[a]
+        return a
+    ends = [((s[0], s[1]), (s[2], s[3])) for s in segs]
+    for a in range(len(segs)):
+        for b in range(a + 1, len(segs)):
+            if any(abs(p[0] - q[0]) <= 0.6 and abs(p[1] - q[1]) <= 0.6 for p in ends[a] for q in ends[b]):
+                parent[find(a)] = find(b)
+    groups = {}
+    for i in range(len(segs)):
+        groups.setdefault(find(i), []).append(i)
+    pts = []
+    for x1, y1, x2, y2 in segs:                                     # sample points for the floor check (1 px apart)
+        for u in np.linspace(0, 1, max(2, int(abs(x2 - x1)) + 1)):
+            pts.append((x1 + u * (x2 - x1), y1 + u * (y2 - y1)))
+    return dict(id=gid, w=j.get("w"), h=j.get("h"), floors=segs, ropes=[tuple(map(float, r)) for r in j["ropes"]],
+                platforms=list(groups.values()), edges=_edges(png), points=np.array(pts, np.float32))
+
+
+def _edges(img):
+    g = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32), (3, 3), 0)
+    return cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+
+
+def register(crop, geo):
+    """(corr, dx, dy): geometry origin relative to the minimap crop. Correlation over the overlap only."""
+    A, T = _edges(crop), geo["edges"]; H, W = A.shape; h, w = T.shape; best = (-2.0, 0, 0)
+    for dy in DY:
+        ay1, ay2 = max(0, dy), min(H, dy + h)
+        if ay2 - ay1 < MIN_OVERLAP * h:
+            continue
+        for dx in DX:
+            ax1, ax2 = max(0, dx), min(W, dx + w)
+            if ax2 - ax1 < MIN_OVERLAP * w:
+                continue
+            a = A[ay1:ay2, ax1:ax2]; t = T[ay1 - dy:ay2 - dy, ax1 - dx:ax2 - dx]
+            a = a - a.mean(); t = t - t.mean(); d = np.sqrt((a * a).sum() * (t * t).sum())
+            c = float((a * t).sum() / d) if d > 0 else -1.0
+            if c > best[0]:
+                best = (c, dx, dy)
+    return best
+
+
+def floor_on_edge(crop, geo, dx, dy):
+    """Share of the geometry's floor points (inside the crop) that lie on a platform top edge (vectorised)."""
+    g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32); gy = np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))
+    thr = np.percentile(gy, 85); H, W = g.shape
+    P = np.rint(geo["points"] + (dx, dy)).astype(int)
+    P = P[(P[:, 0] >= 1) & (P[:, 0] < W - 1) & (P[:, 1] >= 1) & (P[:, 1] < H - 2)]
+    if len(P) == 0:
+        return 0.0
+    near = np.maximum(np.maximum(gy[P[:, 1] - 1, P[:, 0]], gy[P[:, 1], P[:, 0]]), gy[P[:, 1] + 1, P[:, 0]])
+    return float((near >= thr).mean())
+
+
+class GeometryLayer:
+    """See the module doc. `run_async=False` registers synchronously (tests)."""
+
+    def __init__(self, root=ROOT, clock=time.monotonic, run_async=True):
+        self.root, self.clock, self.run_async = root, clock, run_async
+        self.enabled = False
+        self.status, self.reason = "OFF", "geometry layer off"
+        self._key = None; self._offset = None; self._score = None; self._known = {}   # confirmed offset per layout
+        self._busy = False; self._lock = threading.Lock(); self._result = None
+        self._verified_t = -1e9; self._failed_t = -1e9; self._draw = None
+        self.timings_ms = {"register": [], "verify": []}
+
+    def set_enabled(self, on):
+        self.enabled = bool(on)
+        if not self.enabled:
+            self._set("OFF", "geometry layer off"); self._key = None; self._offset = None; self._known = {}
+
+    def _set(self, status, reason):
+        if (status, reason) != (self.status, self.reason):
+            log.info("map geometry: %s - %s", status, reason)
+        self.status, self.reason = status, reason
+        if status != "OK":
+            self._draw = None
+
+    def update(self, map_key, confirmed, image, rect):
+        """map_key: the map pack id; confirmed: the app's own map check confirmed it on screen; image: the frame;
+        rect: the locked minimap rect (x1, y1, x2, y2) in frame pixels or None. Returns the drawable or None."""
+        if not self.enabled:
+            return None
+        gid = map_ids(self.root).get(map_key) if map_key else None
+        if gid is None or gid not in available(self.root):
+            self._invalidate(); self._set("UNAVAILABLE", f"no geometry for map {map_key!r}"); return None
+        if not confirmed:
+            self._set("UNAVAILABLE", "map not confirmed on screen"); return None
+        if rect is None or image is None:
+            self._set("UNAVAILABLE", "minimap not found"); return None
+        x1, y1, x2, y2 = (int(v) for v in rect)
+        key = (gid, x2 - x1, y2 - y1)
+        if key != self._key:                                         # map or minimap layout changed
+            if self._key is None or self._key[0] != gid:
+                self._known = {}                                     # another map: forget every alignment
+            self._invalidate(); self._key = key
+            if key in self._known:                                   # this layout was confirmed before: re-verify
+                self._offset = self._known[key]; self._score = None
+                self._verified_t = -1e9
+        crop = image[y1:y2, x1:x2]
+        if crop.size == 0:
+            self._set("UNAVAILABLE", "minimap outside the frame"); return None
+        self._collect(key)
+        now = self.clock()
+        if self._offset is None:
+            if not self._busy and now - self._failed_t >= RETRY_S:
+                self._start(key, crop.copy(), gid)
+                self._collect(key)
+            if self._offset is None:
+                if self.status != "UNCERTAIN":
+                    self._set("REGISTERING", f"registering {gid} in a {key[1]}x{key[2]} minimap")
+                return None
+        if now - self._verified_t >= VERIFY_S:
+            t0 = time.perf_counter(); fe = floor_on_edge(crop, load(gid, self.root), *self._offset)
+            self.timings_ms["verify"].append((time.perf_counter() - t0) * 1000); self._verified_t = now
+            if fe < FLOOR_OK:
+                self._known.pop(self._key, None)
+                self._offset = None; self._failed_t = now - RETRY_S + 0.5      # hide now, re-register shortly
+                self._set("UNCERTAIN", f"alignment lost (floor-on-edge {fe:.2f})"); return None
+            self._score = fe
+        dx, dy = self._offset
+        if self._draw is None or self._draw[0] != (x1, y1, dx, dy):
+            geo = load(gid, self.root); ox, oy = x1 + dx, y1 + dy
+            floors = [(a + ox, b + oy, c + ox, d + oy) for a, b, c, d in geo["floors"]]
+            ropes = [(x + ox, t + oy, x + ox, b + oy) for x, t, b, _ in geo["ropes"]]
+            self._draw = ((x1, y1, dx, dy), dict(floors=floors, ropes=ropes, clip=(x1, y1, x2, y2)))
+        self._set("OK", f"{gid} offset {dx:+d},{dy:+d} floor-on-edge {self._score:.2f}")
+        return self._draw[1]
+
+    def drawable(self):
+        return self._draw[1] if self.enabled and self.status == "OK" and self._draw else None
+
+    def _invalidate(self):
+        self._key = None; self._offset = None; self._score = None; self._draw = None
+        self._verified_t = -1e9; self._failed_t = -1e9
+        with self._lock:
+            self._result = None
+
+    def _start(self, key, crop, gid):
+        self._busy = True
+        if self.run_async:
+            threading.Thread(target=self._work, args=(key, crop, gid), name="geometry-register", daemon=True).start()
+        else:
+            self._work(key, crop, gid)
+
+    def _work(self, key, crop, gid):
+        try:
+            geo = load(gid, self.root); t0 = time.perf_counter()
+            c, dx, dy = register(crop, geo); fe = floor_on_edge(crop, geo, dx, dy)
+            ms = (time.perf_counter() - t0) * 1000
+            res = (key, c, dx, dy, fe, ms)
+        except Exception as e:                                       # display only: never propagate
+            log.exception("geometry registration failed"); res = (key, -1.0, 0, 0, 0.0, 0.0)
+            _ = e
+        with self._lock:
+            self._result = res
+        self._busy = False
+
+    def _collect(self, key):
+        with self._lock:
+            res, self._result = self._result, None
+        if res is None or res[0] != key:                             # stale result (layout changed meanwhile)
+            return
+        _, c, dx, dy, fe, ms = res
+        self.timings_ms["register"].append(ms)
+        if fe >= FLOOR_OK and c >= CORR_OK:
+            self._offset = (dx, dy); self._score = fe; self._verified_t = self.clock(); self._known[key] = (dx, dy)
+        else:
+            self._failed_t = self.clock()
+            self._set("UNCERTAIN", f"registration not confirmed (floor-on-edge {fe:.2f}, corr {c:.2f})")
