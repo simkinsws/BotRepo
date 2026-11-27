@@ -36,7 +36,7 @@ def summary(idx):
 
 
 def preview(mid, out=None, scale=3):
-    cat = GC.Catalog.open(); mid = GC.MN.norm_id(mid) or mid
+    cat = GC.Catalog.open(GC.ROOT); mid = GC.MN.norm_id(mid) or mid
     geo = cat.geometry(mid); e = cat.maps[mid]
     img = cv2.imread(str(cat.root / e["png"]))
     img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
@@ -49,17 +49,21 @@ def preview(mid, out=None, scale=3):
 
 
 def main(argv):
+    root = next((a.split("=", 1)[1] for a in argv if a.startswith("--catalog=")), None)
+    if root:                                            # another catalog folder (e.g. a copy)
+        GC.ROOT = Path(root)
+    argv = [a for a in argv if not a.startswith("--catalog=")]
     cmd = argv[1] if len(argv) > 1 else "check"
     if cmd == "build":
-        summary(GC.build()); return 0
+        summary(GC.build(GC.ROOT)); return 0
     if cmd == "check":
-        stale = GC.is_stale()
+        stale = GC.is_stale(GC.ROOT)
         print("index:", "OUT OF DATE - run build" if stale else "up to date")
-        idx = GC.build(write=False) if stale else json.loads((GC.ROOT / "catalog.json").read_text(encoding="utf-8"))
+        idx = GC.build(GC.ROOT, write=False) if stale else json.loads((GC.ROOT / "catalog.json").read_text(encoding="utf-8"))
         summary(idx)
         return 1 if stale or idx["summary"]["invalid"] else 0
     if cmd == "search" and len(argv) > 2:
-        for r in GC.Catalog.open().search(" ".join(argv[2:])):
+        for r in GC.Catalog.open(GC.ROOT).search(" ".join(argv[2:])):
             print(f"{r['id']}  {r['name'] or '(name unknown)'}  |  {r['street'] or '-'}  geometry {r['geometry']}"
                   f"  titles {','.join(r['titles']) or '-'}")
         return 0
