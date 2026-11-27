@@ -27,6 +27,7 @@ from .status_service import log_tail, parse_log  # noqa: F401  (re-exported)
 log = logging.getLogger("msbot.ui.react_preview")
 
 ENV = "MSBOT_REACT_PREVIEW"
+JS_HEAP_MB = 128                     # V8 old-space cap for the preview page (retained heap measured ~10 MB)
 TITLE = "MS Farm Bot - Dashboard preview (READ-ONLY, proof of concept)"
 
 
@@ -40,6 +41,12 @@ def prepare():
     """Call BEFORE the QApplication is created (Qt WebEngine must be imported first). No-op unless opted in."""
     if build_dir() is None:
         return False
+    # Bounded page memory: measured 2026-11-27, the page re-renders ~7x/s and V8 collected that garbage lazily (heap up
+    # to ~550 MB after 10 min) although only ~10 MB stay reachable after a collection. A heap cap makes V8 collect
+    # earlier. Only the preview uses Qt WebEngine, and only when opted in.
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if "max-old-space-size" not in flags:
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + f" --js-flags=--max-old-space-size={JS_HEAP_MB}").strip()
     import PySide6.QtWebEngineWidgets  # noqa: F401
     return True
 

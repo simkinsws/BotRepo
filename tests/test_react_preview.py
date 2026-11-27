@@ -25,6 +25,15 @@ class TestOptIn(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.stdout.strip().splitlines()[-1], "False None False", r.stderr[-2000:])
 
+    def test_page_heap_cap_only_when_opted_in(self):
+        base = {k: v for k, v in os.environ.items() if k not in (RP.ENV, "QTWEBENGINE_CHROMIUM_FLAGS")}
+        code = "import os; from msbot.ui import react_preview as r; r.prepare(); print(os.environ.get('QTWEBENGINE_CHROMIUM_FLAGS'))"
+        off = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=base, capture_output=True, text=True, timeout=120)
+        on = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=dict(base, **{RP.ENV: tempfile.gettempdir()}),
+                            capture_output=True, text=True, timeout=120)
+        self.assertEqual(off.stdout.strip().splitlines()[-1], "None")
+        self.assertIn(f"--max-old-space-size={RP.JS_HEAP_MB}", on.stdout)
+
     def test_log_lines_are_parsed(self):
         self.assertEqual(RP.parse_log("18:38:27 WARNING msbot.farm: HP 38% - close"), ["18:38:27", "WARNING", "HP 38% - close"])
         self.assertEqual(RP.parse_log("odd line"), ["", "INFO", "odd line"])
