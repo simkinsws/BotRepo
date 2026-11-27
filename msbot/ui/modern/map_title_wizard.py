@@ -12,7 +12,8 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from ... import title_check as TC
 from ...map_titles import tighten_title_rect
@@ -25,6 +26,8 @@ from .dialogs import _btn, _calm_defaults, _icon_tile
 from .icons import icon, pixmap
 
 STEPS = ("Select Map", "Capture Title", "Validate & Save")
+STEPS_SHORT = ("1. Map", "2. Title", "3. Save")
+COMPACT_W, COMPACT_H = 1000, 700                     # below: compact layout (the Cosmic launcher runs the desktop at 800x600)
 FILTERS = (("geometry", "With Geometry"), ("all", "All Maps"), ("todo", "Not Calibrated"), ("done", "Calibrated"))
 LIST_LIMIT = 200                                     # rows shown at once (4,416 names exist): refine the search
 LIVE_FRAMES, LIVE_DT = 5, 0.3                        # live verification: 5 frames over ~1.2 s (backend needs >= 0.5 s)
@@ -128,7 +131,7 @@ class Steps(QWidget):
     """1 Select Map -> 2 Capture Title -> 3 Validate & Save: done = green check, current = blue, next = outlined."""
 
     def __init__(self, parent=None):
-        super().__init__(parent); self.current = 0; self.setFixedHeight(58); self.setMinimumWidth(420)
+        super().__init__(parent); self.current = 0; self.setFixedHeight(58); self.setMinimumWidth(300)
 
     def set_current(self, i):
         self.current = i; self.update()
@@ -153,7 +156,8 @@ class Steps(QWidget):
                 p.drawText(QRectF(x - r, cy - r, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter, str(i + 1))
             f2 = QFont(self.font()); f2.setBold(cur); p.setFont(f2)
             p.setPen(QColor(T.TEXT if (done or cur) else T.TEXT_MUTED))
-            p.drawText(QRectF(x - 90, cy + r + 4, 180, 20), Qt.AlignmentFlag.AlignCenter, f"{i + 1}. {STEPS[i]}")
+            name = f"{i + 1}. {STEPS[i]}" if w / n >= 150 else STEPS_SHORT[i]       # narrow: short labels
+            p.drawText(QRectF(x - w / (2 * n), cy + r + 4, w / n, 20), Qt.AlignmentFlag.AlignCenter, name)
 
 
 class TitleView(ImageView):
@@ -211,7 +215,7 @@ class MapTitleWizard(QDialog):
         """grab(): (frame, minimap rect, capture time) from the running capture, or None. on_change(): titles changed."""
         super().__init__(parent)
         self.setObjectName("MapTitleWizard"); self.setWindowTitle("Map Calibration")
-        self.resize(1240, 780); self.setMinimumSize(980, 660)
+        self.resize(1240, 780); self.setMinimumSize(760, 520); self._fitted = False; self.compact = None
         self.cat, self.store, self.capture, self.client, self.on_change = catalog, store, grab, client, on_change
         self.sleep = time.sleep                                                  # replaceable in tests
         self.ask = self._ask
@@ -222,7 +226,8 @@ class MapTitleWizard(QDialog):
         root = QVBoxLayout(self); root.setContentsMargins(T.SPACE_XL, T.SPACE_L, T.SPACE_XL, T.SPACE_L); root.setSpacing(T.SPACE_L)
         head = QHBoxLayout(); head.setSpacing(T.SPACE_M); head.addWidget(_icon_tile("map-pin"))
         col = QVBoxLayout(); col.setSpacing(2); col.addWidget(label("Map Calibration", "page"))
-        col.addWidget(label("Add or update a map title for geometry visualization  ·  lab, display only", "muted"))
+        self.subtitle = label("Add or update a map title for geometry visualization  ·  lab, display only", "muted")
+        col.addWidget(self.subtitle)
         head.addLayout(col); head.addSpacing(T.SPACE_XL)
         self.steps = Steps(); head.addWidget(self.steps, 1); root.addLayout(head)
         self.pages = QStackedWidget(); root.addWidget(self.pages, 1)
@@ -387,7 +392,7 @@ class MapTitleWizard(QDialog):
         bl = QVBoxLayout(); bl.setSpacing(T.SPACE_S)
         bl.addWidget(self.info_geo, 0, Qt.AlignmentFlag.AlignLeft); bl.addWidget(self.info_title, 0, Qt.AlignmentFlag.AlignLeft)
         c.addLayout(bl)
-        left.addWidget(f)
+        left.addWidget(f); self.left_cards = (f,)
         f2, c2 = card(); f2.setMinimumWidth(240); f2.setMaximumWidth(300)
         hr = QHBoxLayout(); hr.addWidget(icon_label("list", T.ACCENT, T.ICON_M)); hr.addWidget(label("How to capture the title", "title")); hr.addStretch(1)
         c2.addLayout(hr)
@@ -398,11 +403,12 @@ class MapTitleWizard(QDialog):
             n = QLabel(str(i)); n.setFixedSize(24, 24); n.setAlignment(Qt.AlignmentFlag.AlignCenter)
             n.setStyleSheet(f"background: {T.FIELD}; color: {T.TEXT}; border-radius: 12px; font-weight: 600;")
             rr.addWidget(n, 0, Qt.AlignmentFlag.AlignTop); rr.addWidget(label(t, wrap=True), 1); c2.addLayout(rr)
-        c2.addStretch(1); left.addWidget(f2, 1); h.addLayout(left)
+        c2.addStretch(1); left.addWidget(f2, 1); h.addLayout(left); self.left_cards = (f, f2)
 
         mid = QVBoxLayout(); mid.setSpacing(T.SPACE_M)
         f3, c3 = card(); c3.setContentsMargins(T.SPACE_M, T.SPACE_M, T.SPACE_M, T.SPACE_M)
         self.view = TitleView(selectable=True); self.view.setMinimumSize(340, 260); self.view.rect_selected.connect(self._on_drag)
+        self.info_compact = label("", wrap=True); self.info_compact.hide(); c3.addWidget(self.info_compact)
         c3.addWidget(self.view, 1)
         tbw = QWidget(); tb = FlowLayout(tbw)
         self.grab_btn = _btn("Grab Frame", "camera", "Take the latest frame of the game (lossless)"); self.grab_btn.clicked.connect(self.grab_frame)
@@ -438,7 +444,10 @@ class MapTitleWizard(QDialog):
         self.details = Collapsible("Advanced details", "scroll-text", "Technical check results (for troubleshooting)")
         self.details_text = QPlainTextEdit(); self.details_text.setReadOnly(True); self.details_text.setMinimumHeight(140)
         self.details.body.addWidget(self.details_text); c4.addWidget(self.details)
-        right.addWidget(f4, 1)
+        self.check_card = f4
+        sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.Shape.NoFrame); sa.setWidget(f4)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)          # scrolls only if too short
+        right.addWidget(sa, 1)
         foot = QHBoxLayout(); foot.setSpacing(T.SPACE_M)
         b = _btn("Back"); b.clicked.connect(lambda: self.go(0)); foot.addWidget(b); foot.addStretch(1)
         self.next2 = _btn("Next: Validate && Save", "chevron-right", primary=True); self.next2.clicked.connect(self.next_step)
@@ -528,7 +537,7 @@ class MapTitleWizard(QDialog):
         self.state_card, sc = card("statecard"); right.addWidget(self.state_card)
         r = QHBoxLayout(); r.setSpacing(T.SPACE_M); self.state_icon = QLabel(); self.state_icon.setFixedSize(30, 30)
         r.addWidget(self.state_icon, 0, Qt.AlignmentFlag.AlignTop); cc = QVBoxLayout(); cc.setSpacing(2)
-        self.state_title = label("", "headline"); self.state_text = label("", "muted", wrap=True)
+        self.state_title = label("", "headline", wrap=True); self.state_text = label("", "muted", wrap=True)
         cc.addWidget(self.state_title); cc.addWidget(self.state_text); r.addLayout(cc, 1); sc.addLayout(r)
         self.facts = {}
         for key, name, ic in (("map", "Map", "map-pin"), ("geo", "Geometry", "map"), ("title", "Title checks", "scan-search"),
@@ -552,7 +561,13 @@ class MapTitleWizard(QDialog):
         self.close_btn = _btn("Close"); self.close_btn.clicked.connect(self.accept); foot.addWidget(self.close_btn)
         self.save_btn = success_button("Verify && Save Calibration"); self.save_btn.clicked.connect(self.verify_and_save)
         foot.addWidget(self.save_btn); right.addLayout(foot)
-        w = QWidget(); w.setLayout(right); w.setMinimumWidth(400); h.addWidget(w, 2)
+        foot_w = right.takeAt(right.count() - 1).layout()                 # footer stays visible, the rest may scroll
+        w = QWidget(); w.setLayout(right)
+        sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.Shape.NoFrame); sa.setWidget(w)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        col = QVBoxLayout(); col.setSpacing(T.SPACE_M); col.addWidget(sa, 1); col.addLayout(foot_w)
+        holder = QWidget(); holder.setLayout(col); holder.setMinimumWidth(400); h.addWidget(holder, 2)
+        self.save_right = holder; self.save_split = h
         return page
 
     def verify_and_save(self):
@@ -580,11 +595,45 @@ class MapTitleWizard(QDialog):
     def restart(self):
         self.mid = None; self._reset_capture(); self.table.clearSelection(); self.refresh_list(); self.go(0)
 
+    # ================================================================ window size (compact for an 800x600 desktop)
+    def showEvent(self, e):
+        if not self._fitted:                          # never larger than the screen (the Cosmic launcher: 800x600)
+            self._fitted = True
+            scr = (self.parent().screen() if self.parent() is not None else None) or QApplication.primaryScreen()
+            if scr is not None:
+                a = scr.availableGeometry()
+                self.resize(max(self.minimumWidth(), min(self.width(), a.width() - 16)),
+                            max(self.minimumHeight(), min(self.height(), a.height() - 40)))
+        super().showEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e); self.set_compact(self.width() < COMPACT_W or self.height() < COMPACT_H)
+
+    def set_compact(self, on):
+        if on == self.compact:
+            return
+        self.compact = on
+        m = T.SPACE_M if on else T.SPACE_XL
+        self.layout().setContentsMargins(m, T.SPACE_S if on else T.SPACE_L, m, T.SPACE_S if on else T.SPACE_L)
+        self.layout().setSpacing(T.SPACE_S if on else T.SPACE_L)
+        self.subtitle.setVisible(not on)
+        for f in self.left_cards:                     # step 2: the map card + instructions become one line
+            f.setVisible(not on)
+        self.info_compact.setVisible(on)
+        self.check_card.setMinimumWidth(250 if on else 300)
+        self.save_right.setMinimumWidth(330 if on else 400)
+        self.save_split.setStretch(0, 1 if on else 3); self.save_split.setStretch(1, 1 if on else 2)
+        self.save_btn.setText("  Verify && Save" if on else "  Verify && Save Calibration")
+        self.another.setText("Another map" if on else "Calibrate another map")
+        for i, (wide, narrow) in zip((1, 2, 3, 4), ((150, 110), (100, 90), (110, 90), (200, 160))):
+            self.table.setColumnWidth(i, narrow if on else wide)
+        self._update()
+
     # ================================================================ navigation, state, management
     def go(self, i):
         if i == 1 and not (self.mid and self.cat.has(self.mid)):
             return
-        if i == 2 and self.result is None:
+        if i == 2 and (self.result is None or not self.result.ok):
             return
         self.pages.setCurrentIndex(i); self.steps.set_current(i); self._update()
 
@@ -652,8 +701,10 @@ class MapTitleWizard(QDialog):
         self.zoom_in.setEnabled(self.frame is not None and self.zoom < len(ZOOMS) - 1)
         self.check_btn.setEnabled(valid and self.frame is not None and self.sel is not None)
         self.check_btn.setToolTip("" if self.check_btn.isEnabled() else "Grab a frame and select the map-name line first")
-        self.next2.setEnabled(self.result is not None)
-        self.next2.setToolTip("" if self.result is not None else "Check the selection first")
+        passed = self.result is not None and self.result.ok
+        self.next2.setEnabled(passed)
+        self.next2.setToolTip("" if passed else "Check the selection first" if self.result is None else
+                              "The checks did not pass - fix the items marked in red and check again")
         for (ic, msg), (_, ok, text) in zip(self.summary_rows, summarize(self.result)):
             ic.setPixmap(pixmap("circle-dashed" if ok is None else "circle-check" if ok else "octagon-x",
                                 T.TEXT_FAINT if ok is None else T.SUCCESS if ok else T.DANGER, T.ICON_M))
@@ -665,6 +716,9 @@ class MapTitleWizard(QDialog):
             self.info_id.setText(f"ID {mid}")
             txt, tone = STATUS[sk]
             restyle(self.info_title, f"Title: {txt}", tone)
+            self.info_compact.setText(f"<b>{e.get('name') or mid}</b> &nbsp;·&nbsp; {e.get('street') or ''} &nbsp;·&nbsp; ID {mid}"
+                                      f" &nbsp;·&nbsp; Title: {txt}<br><span style='color:{T.TEXT_MUTED}'>Grab a frame, drag a "
+                                      f"box around the map-name line (second line) - it is tightened to the text.</span>")
         # step 3
         self._update_step3()
 

@@ -95,9 +95,19 @@ class TestWizard(Base):
         # HHG II has no title yet, so nothing conflicts with it: the geometry check is what rejects this selection
         self.assertTrue(groups["Conflicting titles"]); self.assertFalse(groups["Geometry alignment"])
         self.assertEqual(w.verdict_title.text(), "Not ready")
-        w.next_step(); self.assertEqual(w.state_title.text(), "Not ready")
-        self.assertFalse(w.save_btn.isEnabled()); self.assertTrue(w.confirm_row.isHidden())
-        self.assertIn("Alignment rejected", w.preview_note.text())
+        self.assertFalse(w.next2.isEnabled()); self.assertIn("did not pass", w.next2.toolTip())   # Next blocked
+        w.next_step(); self.assertEqual(w.pages.currentIndex(), 1); w.go(2); self.assertEqual(w.pages.currentIndex(), 1)
+        self.assertFalse(w.save_btn.isEnabled())
+
+    def test_usable_at_800x600(self):
+        w = self.wizard("hhg2_a", "hhg2_a", "hhg2_b", "hhg2_a", "hhg2_b", "hhg2_b")
+        w.resize(800, 560); w.show(); self.assertTrue(w.compact)
+        self.assertTrue(w.minimumWidth() <= 800 and w.minimumHeight() <= 560)
+        self.assertTrue(all(f.isHidden() for f in w.left_cards))                  # step 2 info becomes one line
+        self.assertTrue(self.capture_and_check(w).ok); self.assertFalse(w.info_compact.isHidden())
+        self.assertIn("Henesys Hunting Ground II", w.info_compact.text())
+        w.next_step(); w.confirm.setChecked(True); self.assertTrue(w.verify_and_save().ok)
+        w.resize(1280, 800); self.assertFalse(w.compact); self.assertFalse(any(f.isHidden() for f in w.left_cards))
 
     def test_failed_live_verification_keeps_the_existing_calibration(self):
         w = self.wizard("hhg2_a", "hhg2_a", "hhg2_b", "hhg2_a", "hhg2_b", "hhg2_b",          # calibrate
