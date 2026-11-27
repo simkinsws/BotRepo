@@ -60,7 +60,7 @@ class TestPage(unittest.TestCase):
         self.assertFalse(p["web_channel"]); self.assertEqual(p["qt_object"], "undefined")
         self.assertEqual(p["window_open"], "null")
         self.assertTrue(p["url_unchanged"]); self.assertTrue(any("win.ini" in u for u in p["refused"]))
-        self.assertIn("READ-ONLY", p["title"])
+        self.assertIn("READ-ONLY", p["title"]); self.assertIn("no bot controls", p["title"])
         self.assertLess(p["tick_ms_p95"], 25.0)                                # main-thread cost per push
         self.assertTrue(p["closed_with_window"])
         self.assertTrue(p["seq_increasing"]); self.assertEqual(p["schema"], 1); self.assertEqual(p["fresh_first"], "live")
@@ -70,6 +70,10 @@ class TestPage(unittest.TestCase):
         self.assertTrue(p["service_closed_with_window"]); self.assertTrue(p["loaded_after_refused_navigation"])
         self.assertEqual(p["map_messages"], 1)
         self.assertEqual(p["pages"], "alerts,diagnostics,farming,logs,maps,monsters,settings")   # the other screens' data arrives
+        # from the page's own script: allowed / not allowed / malformed; injected code (no page source): rejected
+        self.assertEqual(json.loads(p["replies"]), [[1, "ui.show", True], [2, "farm.start", False], [None, None, False],
+                                                    [None, None, False]])
+        self.assertEqual(p["shown_page"], ["logs"]); self.assertTrue(p["farm_loop_after_commands"])
         self.assertIn('"reason"', p["map_ref"])
 
 

@@ -1,0 +1,125 @@
+"""Phase 5: the allowlisted NON-GAMEPLAY command bridge (React page -> Python). Rejected commands do nothing; allowed
+commands only touch the clipboard, a fixed export folder and the window's page; no gameplay or safety method is ever
+reached; the private alert channel never goes back to the page. Offline, no game, no input."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from msbot.ui import command_bridge as CB  # noqa: E402
+from tests.test_modern_ui import HAVE  # noqa: E402
+
+if HAVE:
+    from msbot.config import ConfigStore
+    from msbot.ui import status_service as SS
+    from msbot.ui.modern.window import ModernWindow
+    from tests import synthetic as S
+    from tests.test_ui import Loop, pump
+
+
+class Clip:
+    def __init__(self):
+        self.text = None
+
+    def setText(self, t):
+        self.text = t
+
+
+GAMEPLAY = ("farm.start", "farm.stop", "start", "stop", "connect", "disconnect", "estop.trigger", "estop.reset",
+            "settings.set", "mode.set", "watching.set", "edges.set", "edges.clear", "farm.save", "calibrate",
+            "map.change", "monster.wizard", "overlay.set", "geometry.set", "eval", "__import__", "", "logs.copy ")
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
+class Bridge(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True); self.d = d
+        st = ConfigStore(d); st.save_profile(S.profile())
+        self.w = ModernWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left")))); self.addCleanup(self.w.close)
+        self.c = self.w.classic; self.svc = SS.for_window(self.w)
+        self.replies, self.maps, self.clip, self.t = [], [], Clip(), [0.0]
+        self.b = CB.CommandBridge(self.w, self.svc, self.replies.append, self.maps.append, self.clip, d / "exports",
+                                  clock=lambda: self.t[0])
+
+    def cmd(self, cmd, args=None, rid=1, advance=0.2):
+        self.t[0] += advance
+        self.b.handle(json.dumps({"id": rid, "cmd": cmd, **({} if args is None else {"args": args})}))
+        return self.replies[-1]
+
+    def test_allowlist_is_exactly_the_non_gameplay_actions(self):
+        self.assertEqual(set(self.b.HANDLERS), {"logs.copy", "logs.export", "map.preview", "diag.copy",
+                                                "alerts.copy_channel", "ui.show"})
+        for name in GAMEPLAY:
+            r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
+
+    def test_malformed_oversized_and_flooding_commands_are_rejected(self):
+        for raw, why in (("{nope", "not JSON"), ("[1,2]", "malformed"), ('{"id":1,"cmd":"logs.copy","x":1}', "malformed"),
+                         ('{"id":"1","cmd":"logs.copy"}', "malformed"), ('{"id":true,"cmd":"logs.copy"}', "malformed"),
+                         ('{"id":1,"cmd":"logs.copy","args":[]}', "malformed"), ("x" * 3000, "too long")):
+            self.t[0] += 1; self.b.handle(raw)
+            self.assertFalse(self.replies[-1]["ok"]); self.assertIn(why, self.replies[-1]["detail"])
+        for args, why in (({"level": "DEBUG"}, "bad filter"), ({"query": "x" * 101}, "bad filter"),
+                          ({"path": "C:/Windows"}, "unknown argument")):
+            self.assertIn(why, self.cmd("logs.export", args)["detail"])
+        for args in ({"id": "1234"}, {"id": 104040000}, {"id": "../../x"}, {"id": "104040000", "png": "x"}, {"id": "999999999"}):
+            self.assertFalse(self.cmd("map.preview", args)["ok"], args)
+        for args in ({"page": "settings"}, {"page": "classic"}, {}, {"page": "logs", "x": 1}):
+            self.assertFalse(self.cmd("ui.show", args)["ok"], args)
+        self.assertFalse(self.cmd("diag.copy", {"x": 1})["ok"])
+        self.t[0] += 2; n0 = len(self.replies)                              # a fresh second
+        for i in range(12):                                                 # 12 within one second
+            self.cmd("diag.copy", advance=0.01)
+        self.assertEqual(sum(1 for r in self.replies[n0:] if "too many" in r["detail"]), 2)
+        self.assertFalse(list((self.d / "exports").glob("*")) if (self.d / "exports").exists() else [])
+
+    def test_console_entry_point(self):
+        self.assertFalse(self.b.handle_console("ordinary log line", True))          # not a command: ignored
+        self.assertTrue(self.b.handle_console(CB.PREFIX + json.dumps({"id": 9, "cmd": "diag.copy"}), False))
+        self.assertFalse(self.replies[-1]["ok"]); self.assertIn("local page", self.replies[-1]["detail"])
+        self.assertIsNone(self.clip.text)
+        self.assertTrue(self.b.handle_console(CB.PREFIX + json.dumps({"id": 10, "cmd": "diag.copy"}), True))
+        self.assertTrue(self.replies[-1]["ok"]); self.assertIsNotNone(self.clip.text)
+
+    def test_allowed_actions_do_only_their_ui_job(self):
+        c, f = self.c, self.c.farm
+        c.start(); pump(lambda: c.worker.latest() is not None, 5); c.poll()
+        f.alert_topic.setText("my-private-channel-123")
+        c.log_view.appendPlainText("12:00:00 INFO    msbot.ui: an info line")
+        c.log_view.appendPlainText("12:00:01 WARNING msbot.farm: a warning line")
+
+        def boom(*a, **k):
+            raise AssertionError("a UI command reached a bot control")
+        saved = {}
+        for obj, names in ((f, ("start_farm", "stop_farm", "reset_estop", "set_bound", "clear_bounds", "save", "push")),
+                           (f.estop, ("trigger", "reset", "start_hotkey", "stop_hotkey")),
+                           (c, ("start", "stop", "save_profile", "set_overlay", "set_geometry", "calibrate",
+                                "calibrate_map_title", "monster_wizard"))):
+            for n in names:
+                saved[(obj, n)] = getattr(obj, n); setattr(obj, n, boom)
+        before = c.settings_model.values()
+        try:
+            self.assertTrue(self.cmd("logs.copy", {"level": "ALL"})["ok"]); self.assertTrue(self.clip.text)
+            r = self.cmd("logs.export", {"level": "WARNING", "query": ""}); self.assertTrue(r["ok"])
+            files = list((self.d / "exports").glob("log_*.txt")); self.assertEqual(len(files), 1)
+            self.assertTrue(all("WARNING" in line for line in files[0].read_text(encoding="utf-8").splitlines() if line))
+            r = self.cmd("map.preview", {"id": "104040001"}); self.assertTrue(r["ok"])
+            self.assertEqual(self.maps[-1]["id"], "104040001")
+            self.assertTrue(self.cmd("diag.copy")["ok"]); self.assertIn("Emergency stop: not latched", self.clip.text)
+            r = self.cmd("alerts.copy_channel"); self.assertTrue(r["ok"])
+            self.assertEqual(self.clip.text, "my-private-channel-123")
+            self.assertNotIn("my-private-channel-123", json.dumps(self.replies))      # never back to the page
+            self.assertTrue(self.cmd("ui.show", {"page": "logs"})["ok"])
+            self.assertIs(self.w.stack.currentWidget(), self.w.pages["logs"])
+        finally:
+            for (obj, n), v in saved.items():
+                setattr(obj, n, v)
+        self.assertEqual(c.settings_model.values(), before)                          # no setting changed
+        c.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

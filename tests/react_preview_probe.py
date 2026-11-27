@@ -15,6 +15,8 @@ WEB = Path(tempfile.mkdtemp(prefix="msbot_rp_page_"))
 window.__got = []; window.__msbotSnapshot = function (s) { window.__got.push(s); };
 window.__maps = []; window.__msbotMap = function (m) { window.__maps.push(m); };
 window.__pages = []; window.__msbotPages = function (x) { window.__pages.push(Object.keys(x).sort().join(",")); };
+window.__replies = []; window.__msbotReply = function (r) { window.__replies.push(r); };
+window.__send = function (o) { console.log('MSBOT_CMD ' + (typeof o === 'string' ? o : JSON.stringify(o))); };
 </script></body></html>""", encoding="utf-8")
 os.environ["MSBOT_REACT_PREVIEW"] = str(WEB)
 
@@ -69,7 +71,14 @@ ticks = sorted(p.tick_ms)
 out["tick_ms_p95"] = ticks[int(len(ticks) * 0.95) - 1] if ticks else None
 out["seq"] = p.seq
 out["map_messages"] = js(page, "window.__maps.length")
-out["pages"] = js(page, "window.__pages.length ? window.__pages[window.__pages.length-1] : ''")                 # the static picture: once per map, not per update
+out["pages"] = js(page, "window.__pages.length ? window.__pages[window.__pages.length-1] : ''")
+# phase 5: commands go through ONE console line; allowed and rejected ones both get a reply, nothing else happens
+js(page, "window.__send({id: 1, cmd: 'ui.show', args: {page: 'logs'}}); window.__send({id: 2, cmd: 'farm.start'}); "
+         "window.__send('not json'); console.log('MSBOT_CMD ' + JSON.stringify({id: 3, cmd: 'diag.copy'})); 1")
+wait(600)
+out["replies"] = js(page, "JSON.stringify(window.__replies.map(r => [r.id, r.cmd, r.ok]))")
+out["shown_page"] = [k for k, v in w.pages.items() if v is w.stack.currentWidget()]
+out["farm_loop_after_commands"] = w.classic.farm.loop is None                 # the static picture: once per map, not per update
 out["map_ref"] = js(page, "JSON.stringify(window.__got[window.__got.length-1].map_preview)")
 out["schema"] = js(page, "window.__got[0].schema")
 out["fresh_first"] = js(page, "window.__got[window.__got.length-1].freshness")

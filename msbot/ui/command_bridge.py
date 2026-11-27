@@ -1,0 +1,199 @@
+"""Allowlisted UI COMMAND BRIDGE, React page -> Python (UI architecture phase 5, user-approved 2026-11-28).
+
+Scope: NON-GAMEPLAY UI actions only.
+- Allowed: copying / exporting the log, browsing catalog map previews, copying diagnostics, copying the private alert
+  channel (Python copies it; the page never receives the name), and bringing the main window to one of its pages.
+- Not reachable: start, stop, connect, mode, "I'm watching", edges, settings, calibration, emergency stop / reset,
+  or any other gameplay or safety control. There is no handler for them, so they are rejected.
+
+The only path from the page to Python:
+- The page writes ONE console line "MSBOT_CMD {json}". The preview's console handler gives it to handle_console().
+- There is no QWebChannel and no exposed object: the page cannot call any Qt or bot method.
+- Every command is checked in this order:
+  1. the source is the local page;
+  2. the size;
+  3. a rate limit;
+  4. a JSON object with only id / cmd / args;
+  5. the allowlist;
+  6. each argument's type and value, per command.
+- Rejected commands do nothing.
+- Every command and its result is logged (audit).
+- The reply goes back one-way (runJavaScript window.__msbotReply).
+
+Handlers read existing objects and touch only the clipboard, a fixed export folder (file names generated here) and
+the window's page selection."""
+import json
+import logging
+import re
+import time
+from collections import deque
+from pathlib import Path
+
+log = logging.getLogger("msbot.ui.commands")
+
+PREFIX = "MSBOT_CMD "
+MAX_LEN = 2000
+RATE_N, RATE_S = 10, 1.0                     # at most 10 commands per second
+QT_PAGES = ("dashboard", "farming", "monsters", "alerts", "logs", "diagnostics")
+LEVELS = ("ALL", "WARNING", "ERROR")
+_MAP_ID = re.compile(r"^\d{9}$")
+
+
+class Rejected(Exception):
+    pass
+
+
+def _filter_args(a):
+    if set(a) - {"level", "query"}:
+        raise Rejected("unknown argument")
+    lvl, q = a.get("level", "ALL"), a.get("query", "")
+    if lvl not in LEVELS or not isinstance(q, str) or len(q) > 100:
+        raise Rejected("bad filter")
+    return lvl, q
+
+
+def _no_args(a):
+    if a:
+        raise Rejected("this command takes no arguments")
+
+
+class CommandBridge:
+    def __init__(self, window, service, reply, send_map=None, clipboard=None, export_dir=None, clock=time.monotonic):
+        """reply(dict) / send_map(payload) go to the page; clipboard: an object with setText (Qt clipboard)."""
+        self.w, self.svc, self.reply, self.send_map = window, service, reply, send_map
+        self.clipboard, self.clock = clipboard, clock
+        self.export_dir = Path(export_dir) if export_dir else None
+        self._times = deque()
+        self.audit = deque(maxlen=200)               # (cmd, ok, detail) - also in the log
+        self.HANDLERS = {"logs.copy": self.logs_copy, "logs.export": self.logs_export, "map.preview": self.map_preview,
+                         "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
+                         "ui.show": self.ui_show}
+
+    # ---------------------------------------------------------------- entry points
+    def handle_console(self, message, source_is_local):
+        """True if the console line was a command (handled or rejected), False for ordinary console output."""
+        if not isinstance(message, str) or not message.startswith(PREFIX):
+            return False
+        if not source_is_local:
+            self._done(None, None, False, "not from the local page"); return True
+        self.handle(message[len(PREFIX):])
+        return True
+
+    def handle(self, raw):
+        rid, cmd = None, None
+        try:
+            if len(raw) > MAX_LEN:
+                raise Rejected("too long")
+            now = self.clock()
+            while self._times and now - self._times[0] > RATE_S:
+                self._times.popleft()
+            if len(self._times) >= RATE_N:
+                raise Rejected("too many commands")
+            self._times.append(now)
+            try:
+                m = json.loads(raw)
+            except ValueError:
+                raise Rejected("not JSON")
+            if not isinstance(m, dict) or set(m) - {"id", "cmd", "args"}:
+                raise Rejected("malformed command")
+            rid, cmd, args = m.get("id"), m.get("cmd"), m.get("args", {})
+            if not isinstance(rid, int) or isinstance(rid, bool) or not isinstance(cmd, str) or not isinstance(args, dict):
+                raise Rejected("malformed command")
+            h = self.HANDLERS.get(cmd)
+            if h is None:
+                raise Rejected(f"command not allowed: {cmd[:40]}")
+            detail = h(args)
+            self._done(rid, cmd, True, detail)
+        except Rejected as e:
+            self._done(rid, cmd, False, str(e))
+        except Exception as e:                           # a handler bug never reaches the bot
+            log.exception("UI command %s failed", cmd)
+            self._done(rid, cmd, False, f"failed: {type(e).__name__}")
+
+    def _done(self, rid, cmd, ok, detail):
+        self.audit.append((cmd, ok, detail))
+        (log.info if ok else log.warning)("UI command %s: %s - %s", cmd, "done" if ok else "REJECTED", detail)
+        try:
+            self.reply({"id": rid, "cmd": cmd, "ok": ok, "detail": detail})
+        except Exception:
+            log.exception("UI command reply failed")
+
+    # ---------------------------------------------------------------- handlers (non-gameplay only)
+    def _log_lines(self, level, query):
+        from .modern.logs_page import parse
+        doc = self.w.classic.log_view.document(); out = []
+        b = doc.firstBlock()
+        while b.isValid():
+            t = b.text()
+            if t.strip():
+                _, lvl, src, msg = parse(t)
+                ok = (level == "ALL" or (level == "WARNING" and lvl == "WARNING")
+                      or (level == "ERROR" and lvl in ("ERROR", "CRITICAL")))
+                if ok and (not query or query.lower() in f"{src} {msg}".lower()):
+                    out.append(t)
+            b = b.next()
+        return out
+
+    def logs_copy(self, a):
+        lines = self._log_lines(*_filter_args(a))
+        if self.clipboard is None:
+            raise Rejected("no clipboard")
+        self.clipboard.setText("\n".join(lines))
+        return f"copied {len(lines)} lines"
+
+    def logs_export(self, a):
+        lines = self._log_lines(*_filter_args(a))
+        if self.export_dir is None:
+            raise Rejected("no export folder")
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        f = self.export_dir / f"log_{time.strftime('%Y%m%d-%H%M%S')}.txt"     # name chosen here, never by the page
+        n = 1
+        while f.exists():
+            f = self.export_dir / f"log_{time.strftime('%Y%m%d-%H%M%S')}_{n}.txt"; n += 1
+        f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return f"exported {len(lines)} lines to {f}"
+
+    def map_preview(self, a):
+        if set(a) != {"id"} or not isinstance(a["id"], str) or not _MAP_ID.match(a["id"]):
+            raise Rejected("bad map id")
+        mp = getattr(self.svc, "map_preview", None)
+        if mp is None or not mp.catalog.has(a["id"]):
+            raise Rejected("not a valid catalog map")
+        payload = mp.payload(a["id"])
+        if payload is None or self.send_map is None:
+            raise Rejected("no picture for this map")
+        self.send_map(payload)
+        return f"preview {a['id']}"
+
+    def diag_copy(self, a):
+        _no_args(a)
+        from .page_data import PageData
+        d = PageData(self.w, self.svc.map_preview).diagnostics()
+        text = "\n".join([f"Connected: {d['connected']}  FPS: {d['fps']}  Frame: {d['frame']}  Picture: {d['capture']}",
+                          f"Source: {d['source']}  Window title: {d['window_title']}",
+                          f"Emergency stop: {'LATCHED - ' + d['estop']['reason'] if d['estop']['latched'] else 'not latched'}"]
+                         + [f"{r['name']}: {r['value']}" for r in d["recognition"]])
+        if self.clipboard is None:
+            raise Rejected("no clipboard")
+        self.clipboard.setText(text)
+        return "copied diagnostics"
+
+    def alerts_copy_channel(self, a):
+        _no_args(a)
+        t = self.w.classic.settings_model.alert_topic.strip()
+        if not t:
+            raise Rejected("no channel set")
+        if self.clipboard is None:
+            raise Rejected("no clipboard")
+        self.clipboard.setText(t)
+        return "channel name copied"                      # never the name itself
+
+    def ui_show(self, a):
+        if set(a) != {"page"} or a["page"] not in QT_PAGES:
+            raise Rejected("unknown page")
+        w = self.w
+        w.show_page(a["page"])
+        if w.isMinimized():
+            w.showNormal()
+        w.raise_(); w.activateWindow()
+        return f"main window: {a['page']}"

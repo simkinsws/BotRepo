@@ -4,11 +4,12 @@ Opt-in: set MSBOT_REACT_PREVIEW to the folder of the React build (index.html; bu
 separate msbot_react_proto repository). Without it nothing here runs and Qt WebEngine is never imported - the Qt
 application is unchanged and stays the working UI.
 
-Strictly one-way, Python -> page:
+Python -> page (status, pages, replies), plus ONE narrow path back (phase 5):
 - The preview subscribes to the window's read-only StatusService (msbot/ui/status_service.py). Each published
   snapshot of the existing status model (DashboardPage.view(), which is status.build(...)) is passed as JSON text to
   window.__msbotSnapshot(json) with runJavaScript.
-- There is no QWebChannel and no object, slot or URL through which the page could reach Python.
+- Page -> Python: only allowlisted NON-GAMEPLAY UI commands, one prefixed console line each, checked by
+  msbot/ui/command_bridge.py. There is no QWebChannel and no object, slot or URL through which the page could reach Python.
 - Navigation away from the build folder, new windows, remote URLs and the context menu are blocked. An
   off-the-record profile is used (nothing is stored).
 - The page shows every control disabled and says it is read-only.
@@ -29,7 +30,7 @@ log = logging.getLogger("msbot.ui.react_preview")
 
 ENV = "MSBOT_REACT_PREVIEW"
 JS_HEAP_MB = 128                     # V8 old-space cap for the preview page (retained heap measured ~10 MB)
-TITLE = "MS Farm Bot - Dashboard preview (READ-ONLY, proof of concept)"
+TITLE = "MS Farm Bot - Dashboard preview (READ-ONLY: no bot controls, proof of concept)"
 
 
 def build_dir():
@@ -93,6 +94,7 @@ def _classes():
             super().__init__(profile, parent)
             self.root = os.path.normcase(os.path.abspath(root))
             self.refused = []
+            self.on_command = None
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
             ok = url.isLocalFile() and os.path.normcase(os.path.abspath(url.toLocalFile())).startswith(self.root)
@@ -104,6 +106,11 @@ def _classes():
             return None
 
         def javaScriptConsoleMessage(self, level, message, line, source):
+            # phase 5: the ONLY path page -> Python is one prefixed console line, checked by the allowlisted bridge
+            u = q["QUrl"](source)
+            local = u.isLocalFile() and os.path.normcase(os.path.abspath(u.toLocalFile())).startswith(self.root)
+            if self.on_command is not None and self.on_command(message, local):
+                return
             log.debug("React preview console: %s (%s:%s)", message, source, line)
 
     class ReactPreview(QWidget):
@@ -117,6 +124,15 @@ def _classes():
             self.token = None; self._map_sent = "-"                    # "-" = nothing sent yet
             self.profile = q["QWebEngineProfile"](self)                # off-the-record: nothing stored on disk
             self.page = ReadOnlyPage(self.profile, folder, self)
+            from PySide6.QtGui import QGuiApplication
+            from .command_bridge import CommandBridge
+            js_call = lambda fn, obj: self.page.runJavaScript(                                 # noqa: E731
+                "window.%s&&window.%s(%s)" % (fn, fn, json.dumps(obj, ensure_ascii=True, separators=(",", ":"))))
+            self.commands = CommandBridge(window, self.service, reply=lambda d: js_call("__msbotReply", d),
+                                          send_map=lambda p: js_call("__msbotCatalogMap", p),
+                                          clipboard=QGuiApplication.clipboard(),
+                                          export_dir=Path(window.classic.store.root) / "exports")
+            self.page.on_command = self.commands.handle_console
             s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
             for attr, on in ((A.LocalContentCanAccessRemoteUrls, False), (A.JavascriptCanOpenWindows, False),
                              (A.JavascriptCanAccessClipboard, False), (A.PluginsEnabled, False),
