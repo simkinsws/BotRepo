@@ -219,11 +219,12 @@ def for_window(window):
 
     def extra():
         geo = getattr(c, "geometry_chk", None)
+        sv = c.settings_model.values()                  # phase 3: settings from the model, not from widgets
         r = c.worker.latest() if c.worker is not None and c.worker.running else None
         mk = r.obs.marker if r is not None else None
         cfg = f.cfg                                     # the same values the Dashboard's area bar shows
-        return {"map": d.map_label.text(), "mode": f.mode.currentData(), "watching": f.watching.isChecked(),
-                "overlay": c.overlay_chk.isChecked(), "geometry": bool(geo is not None and geo.isChecked()),
+        return {"map": d.map_label.text(), "mode": sv["mode"], "watching": sv["watching"],
+                "overlay": sv["overlay"], "geometry": bool(geo is not None and sv["geometry"]),
                 "lab": geo is not None, "change_map": not d.change_map_btn.isHidden(),
                 "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
                 "map_preview": preview.resolve(f.expected_map()),

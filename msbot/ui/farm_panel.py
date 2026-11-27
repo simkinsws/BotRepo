@@ -24,6 +24,9 @@ log = logging.getLogger("msbot.ui")
 STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED": "#b35900", "-": "#555"}
 
 
+from ..settings_model import SettingsModel
+from .settings_binding import bind
+
 class FarmPanel(QGroupBox):
     def __init__(self, main):
         super().__init__("Farming")
@@ -95,11 +98,17 @@ class FarmPanel(QGroupBox):
             lab = QLabel("-"); lab.setWordWrap(True); g.addWidget(lab, 8 + i, 1, Qt.AlignmentFlag.AlignTop)
             self.labels[k] = lab
         g.setRowStretch(18, 1)                 # keep the status rows compact at the top
+        # phase 3: the controller reads these settings from the UI-independent model; the widgets stay the editors
+        self.settings_model = getattr(main, "settings_model", None) or SettingsModel()
+        for name, w, kind in (("mode", self.mode, "combo_data"), ("watching", self.watching, "check"),
+                              ("attack_key", self.attack_key, "combo_data"), ("attack_range_px", self.range, "spin"),
+                              ("platform_tol_px", self.tol, "spin"), ("alert_topic", self.alert_topic, "text")):
+            bind(self.settings_model, name, w, kind)
         self._show_bounds()
 
     # ---- Lie Detector: stop, alarm, phone push (the bot never touches the window - you pass it by hand)
     def save_topic(self):
-        t = self.alert_topic.text().strip()
+        t = self.settings_model.alert_topic.strip()
         if t and not notify.valid_topic(t):
             self.warn("Channel name: 12-64 letters, digits, - or _ (press New for a private one).")
             return False
@@ -116,14 +125,14 @@ class FarmPanel(QGroupBox):
             nl = chr(10)
             QMessageBox.information(self, "Phone alerts", "1. Install the free app 'ntfy' on your phone." + nl +
                                     "2. Tap + (subscribe to topic) and type exactly:" + nl + nl +
-                                    self.alert_topic.text() + nl + nl +
+                                    self.settings_model.alert_topic + nl + nl +
                                     "3. Press Test here. Keep the name private: anyone who knows it can read the "
                                     "alerts.")
 
     def test_push(self):
         if not self.save_topic():
             return
-        t = self.alert_topic.text().strip()
+        t = self.settings_model.alert_topic.strip()
         if not t:
             self.warn("Set a channel name first (press New)."); return
         ok, detail = self.push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
@@ -153,7 +162,7 @@ class FarmPanel(QGroupBox):
         self._note = msg
         log.warning("Lie Detector window detected (score %.3f at %s) - farm stopped, alerting", score, loc)
         self.alarm()
-        t = self.alert_topic.text().strip()
+        t = self.settings_model.alert_topic.strip()
         if t:
             self.push(t, "MapleStory: Lie Detector!", "Lie Detector on screen - bot stopped. Pass it by hand now.")
         else:
@@ -262,7 +271,7 @@ class FarmPanel(QGroupBox):
         self._note = msg; self._map_unseen_since = None
         log.warning("map guard: %s", msg)
         self.alarm()
-        t = self.alert_topic.text().strip()
+        t = self.settings_model.alert_topic.strip()
         if t:
             self.push(t, "MapleStory: wrong map", push)
 
@@ -299,15 +308,16 @@ class FarmPanel(QGroupBox):
             return False
         if self.loop is not None and self.loop.snapshot().running:   # the RUNNING loop's mode, not the combo box
             return self.loop.snapshot().mode == "dry_run"
-        return self.mode.currentData() == "dry_run"
+        return self.settings_model.mode == "dry_run"
 
     # ---- helpers
     def _profile_dir(self):
         return self.main.store.profiles_dir / self.main.profile.name
 
     def _current_cfg(self):
-        return replace(self.cfg, attack_range_px=self.range.value(), platform_tol_px=self.tol.value(),
-                       key_attack=self.attack_key.currentData()).validate()
+        s = self.settings_model
+        return replace(self.cfg, attack_range_px=s.attack_range_px, platform_tol_px=s.platform_tol_px,
+                       key_attack=s.attack_key).validate()
 
     def _obs(self):
         w = self.main.worker
@@ -375,7 +385,7 @@ class FarmPanel(QGroupBox):
         if self.loop is not None:                        # never two loops (bug seen live: both sent pulses)
             self.loop.stop("restarted")
             self.loop = None
-        mode = self.mode.currentData()
+        mode = self.settings_model.mode
         w = self.main.worker
         if w is None or not w.running:
             self.warn("Press START (capture) first."); return
@@ -399,7 +409,7 @@ class FarmPanel(QGroupBox):
             blocked = self.input_blocked(w.source.hwnd)
             if blocked:
                 self.warn(blocked); return
-            if not self.watching.isChecked():
+            if not self.settings_model.watching:
                 self.warn("Tick 'I am watching the game' first."); return
             if self.estop.latched:
                 self.warn(f"Emergency stop is latched ({self.estop.reason}). Reset it first."); return

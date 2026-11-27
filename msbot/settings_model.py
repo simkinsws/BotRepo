@@ -1,0 +1,108 @@
+"""UI-independent SETTINGS MODEL (UI architecture phase 3, user-approved 2026-11-27).
+
+The session settings the user chooses in a UI, held once, without Qt:
+- mode (Practice / Walk only / Walk + attack);
+- "I'm watching the game";
+- detection overlay and map geometry display;
+- attack key, attack range, platform tolerance;
+- phone alert channel.
+
+The controller (FarmPanel / MainWindow) reads these values from here. The existing Qt widgets are BOUND to the
+model (msbot/ui/settings_binding.py) and remain the only writers: a widget change updates the model synchronously,
+so every value the controller reads is exactly what the widget shows, as before.
+
+What did not change:
+- The safety logic (S1, D47, emergency stop / F12, map guard, Lie Detector, HP guard) and every start gate: only
+  where the values are read from.
+- Farming edges stay in FarmConfig (the profile's saved farm settings).
+- React stays read-only: nothing outside the Qt widgets writes here (phase 5 would need its own approval).
+
+Threads:
+- set() / subscribe() only on the owner thread (the Qt main thread). Subscribers update widgets, so they run there.
+- get(), values() and attribute reads work from any thread.
+- A failing subscriber is logged and skipped."""
+import logging
+import threading
+
+log = logging.getLogger("msbot.settings")
+
+MODES = ("dry_run", "movement_only", "attack")
+
+
+def _is_bool(v):
+    return isinstance(v, bool)
+
+
+def _int_in(lo, hi):
+    return lambda v: isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+# name -> (validator, default). Ranges are the existing widget ranges (FarmPanel spin boxes).
+SPEC = {
+    "mode": (lambda v: v in MODES, "dry_run"),
+    "watching": (_is_bool, False),
+    "overlay": (_is_bool, True),
+    "geometry": (_is_bool, False),
+    "attack_key": (lambda v: isinstance(v, str) and v != "", "z"),
+    "attack_range_px": (_int_in(5, 600), 120),
+    "platform_tol_px": (_int_in(0, 100), 12),
+    "alert_topic": (lambda v: isinstance(v, str), ""),
+}
+
+
+class SettingsModel:
+    def __init__(self, **initial):
+        self._owner = threading.get_ident()
+        self._lock = threading.Lock()
+        self._v = {k: d for k, (_, d) in SPEC.items()}
+        self._subs = {}
+        self._next = 0
+        for k, v in initial.items():
+            self._check(k, v); self._v[k] = v
+
+    @staticmethod
+    def _check(name, value):
+        if name not in SPEC:
+            raise KeyError(f"unknown setting {name!r}")
+        if not SPEC[name][0](value):
+            raise ValueError(f"invalid value for {name}: {value!r}")
+
+    def get(self, name):
+        with self._lock:
+            return self._v[name]
+
+    def __getattr__(self, name):
+        if name in SPEC:
+            return self.get(name)
+        raise AttributeError(name)
+
+    def values(self):
+        """A copy of all settings (any thread)."""
+        with self._lock:
+            return dict(self._v)
+
+    def set(self, name, value, source=None):
+        """Change one setting; returns True if it changed. Invalid values raise and change nothing."""
+        if threading.get_ident() != self._owner:
+            raise RuntimeError("SettingsModel.set must be called on the thread that created it (Qt main thread)")
+        self._check(name, value)
+        with self._lock:
+            if self._v[name] == value and type(self._v[name]) is type(value):
+                return False
+            self._v[name] = value
+        for token, cb in list(self._subs.items()):
+            try:
+                cb(name, value, source)
+            except Exception:
+                log.exception("settings subscriber %s failed (skipped)", token)
+        return True
+
+    def subscribe(self, callback):
+        """callback(name, value, source) after every change (owner thread). Returns a token."""
+        if threading.get_ident() != self._owner:
+            raise RuntimeError("SettingsModel.subscribe must be called on the owner thread")
+        self._next += 1; self._subs[self._next] = callback
+        return self._next
+
+    def unsubscribe(self, token):
+        self._subs.pop(token, None)

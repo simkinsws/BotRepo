@@ -19,6 +19,8 @@ from ..observation import CaptureStatus, Status
 from ..overlay import draw_observation
 from .calibration import CalibrationDialog
 from .farm_panel import FarmPanel
+from ..settings_model import SettingsModel
+from .settings_binding import bind
 from .game_overlay import GameOverlay, heights_for
 from .widgets import ImageView
 
@@ -33,6 +35,7 @@ class MainWindow(QMainWindow):
         self.store = store or ConfigStore()
         self.settings = self.store.load_app()
         self.source_factory = source_factory          # tests inject a source; None = real window/file
+        self.settings_model = SettingsModel()           # phase 3: the UI settings, read by the controller (widgets bound)
         self.worker = None; self.engine = None; self._shown_id = None; self._last = None
         self.setWindowTitle("MS Farm Bot - recognition + farming (input only in Movement mode, F12 = stop)")
         self.resize(540, 1000)            # narrow: 1366 (game) + 540 fits a 1920 px screen
@@ -51,6 +54,7 @@ class MainWindow(QMainWindow):
         self.overlay_chk.setToolTip("Draw the bot's markers (monsters, you, target, edges) on top of the MapleStory "
                                     "window instead of the preview here. Hidden from the bot's own screen capture.")
         self.overlay_chk.setChecked(bool(self.settings.get("overlay", True)))
+        bind(self.settings_model, "overlay", self.overlay_chk, "check")      # before set_overlay: the model is current
         self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
         self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
         # D49/D50: passive static map geometry on the debug overlay - Cosmic lab only, display only, OFF by default.
@@ -68,6 +72,7 @@ class MainWindow(QMainWindow):
             self.geometry_chk.setToolTip("Cosmic lab, display only: draws the map's static floors and ropes on the "
                                          "minimap when the map is identified by its title and the alignment is verified.")
             self.geometry_chk.setChecked(False)
+            bind(self.settings_model, "geometry", self.geometry_chk, "check")
             self.geometry_chk.toggled.connect(self.set_geometry); r1.addWidget(self.geometry_chk)
             self.map_title_btn = QPushButton("Calibrate map title..."); self.map_title_btn.clicked.connect(self.calibrate_map_title)
             self.map_title_btn.setToolTip("Lab, display only: teach the app a map's minimap title so its geometry can be shown")
@@ -119,7 +124,7 @@ class MainWindow(QMainWindow):
         fs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tabs.insertTab(0, fs, "Farming"); self.tabs.setCurrentIndex(0)
         self.timer = QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(33)
-        if self.overlay_chk.isChecked():
+        if self.settings_model.overlay:
             self.set_overlay(True, quiet=True)
 
     # ------------------------------------------------------------------ profiles
@@ -228,6 +233,7 @@ class MainWindow(QMainWindow):
             if not ov.prepare():
                 ov.deleteLater()
                 self.overlay_chk.blockSignals(True); self.overlay_chk.setChecked(False); self.overlay_chk.blockSignals(False)
+                self.settings_model.set("overlay", False, source=self.overlay_chk)   # signals were blocked
                 self.settings["overlay"] = False
                 if not quiet:
                     QMessageBox.information(self, "Detection overlay", "Windows could not hide the markers from the bot's "
