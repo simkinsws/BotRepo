@@ -285,7 +285,6 @@ class MainWindow(QMainWindow):
             return None
         from ..geometry_catalog import Catalog
         from ..map_titles import MapTitleStore
-        from .map_title_dialog import MapTitleDialog
         store = MapTitleStore()
         try:
             self.geometry.catalog = Catalog.open(refresh=True, user_titles=store)
@@ -300,7 +299,8 @@ class MainWindow(QMainWindow):
 
         def changed():
             self.geometry.catalog.reload_titles(); self.geo_title.reset("map titles changed")
-        dlg = MapTitleDialog(self.geometry.catalog, store, grab, client=self.GEO_CLIENT, on_change=changed, parent=self)
+        from .modern.map_title_wizard import MapTitleWizard           # the Map Calibration wizard (modern look)
+        dlg = MapTitleWizard(self.geometry.catalog, store, grab, client=self.GEO_CLIENT, on_change=changed, parent=self)
         dlg.exec()
         return dlg
 

@@ -49,7 +49,7 @@ SIDEBAR_AUTO_EXPAND_W = 980  # the sidebar opens by itself only from this window
 # the classic window itself): themed with the same tokens by type-scoped rules, so QFluentWidgets controls (which
 # carry their own style) are never touched.
 PLAIN_SCOPES = ("MapChooser", "CalibrationDialog", "MonsterWizard", "QMessageBox", "QInputDialog", "MainWindow",
-                "ModernMapChooser", "ModernCalibrationDialog", "ModernMonsterWizard")
+                "ModernMapChooser", "ModernCalibrationDialog", "ModernMonsterWizard", "MapTitleWizard")
 
 
 CHECK_PNG = None                 # rendered at start-up from the Lucide 'check' icon (QSS needs an image file)
