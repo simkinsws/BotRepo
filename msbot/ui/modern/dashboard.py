@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from . import status as S
+from .icons import icon
 from . import theme as T
 from .components import (TONE, ActionButton, AreaBar, Card, Collapsible, Dot, KeyValue, Notice, StatChip,
                          StatusTile, TileGrid, button, icon_label, label, q)
@@ -25,6 +26,7 @@ TILES = (("game", "monitor", "Game", "Is the MapleStory window found and in fron
 
 
 log = logging.getLogger("msbot.ui")
+CONN_TIP = "Watch the game without farming - no keys are pressed. Needed for the calibrations; Start also connects."
 
 
 class DashboardPage(q.ScrollArea):
@@ -100,6 +102,10 @@ class DashboardPage(q.ScrollArea):
         self.grid = TileGrid([self.tiles[k] for k, *_ in TILES]); lay.addWidget(self.grid)
         at = self.tiles["area"]; self.area_bar = AreaBar(); at.extra = self.area_bar   # same visual as Farming page
         at.layout().insertWidget(3, self.area_bar)
+        # the game connection on its own (watch only, no keys) - the same controller methods as Diagnostics' Connect
+        self.conn_btn = button("Connect", "plug", CONN_TIP)
+        self.conn_btn.clicked.connect(self._toggle_connection)
+        self.tiles["game"].layout().insertWidget(3, self.conn_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         # ---------------- display + advanced
         disp = Card()
@@ -210,6 +216,17 @@ class DashboardPage(q.ScrollArea):
         if self._waiting_start > 0:
             QTimer.singleShot(100, self._start_farm_when_ready)
 
+    def _toggle_connection(self):
+        """Connect / Disconnect = classic START / STOP of the capture (as on Diagnostics); never while farming."""
+        c = self.c
+        if c.farm.loop is not None and c.farm.loop.snapshot().running:
+            return
+        if c.worker is not None and c.worker.running:
+            c.stop(); self._owns_capture = False
+        else:
+            c.start()
+        self.refresh()
+
     def _markers_changed(self, on):
         self.c.overlay_chk.setChecked(on)
         if self.c.overlay_chk.isChecked() != on:
@@ -261,6 +278,13 @@ class DashboardPage(q.ScrollArea):
         capturing = self.c.worker is not None and self.c.worker.running
         self.stop_btn.setEnabled(v.farming or (self._owns_capture and capturing))   # the session can always be ended
         self.mode.setEnabled(not v.farming)
+        txt = "  Disconnect" if capturing else "  Connect"
+        if self.conn_btn.text().strip() != txt.strip():
+            self.conn_btn.setText(txt.strip())
+            self.conn_btn.setIcon(icon("unplug" if capturing else "plug", T.TEXT, T.ICON_S, disabled=T.TEXT_FAINT))
+        self.conn_btn.setEnabled(not v.farming)
+        self.conn_btn.setToolTip("Stop farming first" if v.farming else
+                                 "Stop watching the game" if capturing else CONN_TIP)
         self.reset_estop_btn.setVisible(bool(v.estop))
         self.chip_row.setVisible(bool(v.stats))
         for k, val in v.stats:

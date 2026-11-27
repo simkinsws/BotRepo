@@ -125,8 +125,8 @@ class MonsterTile(QFrame):
 
 class MonstersPage(Page):
     def __init__(self, classic, parent=None):
-        super().__init__("Monsters", "Manage the monsters of this map. The Wizard and calibration need the bot "
-                         "connected to the game (Start, or Connect on Diagnostics).", parent)
+        super().__init__("Monsters", "Manage the monsters of this map. The Wizard and calibration need the game "
+                         "connected (Connect watches the game - no keys are pressed).", parent)
         from .components import FlowButtons
         c = classic
         self.wizard_btn = button("Open Monster Wizard", "wand-sparkles", c.wizard_btn.toolTip(), primary=True)
@@ -154,6 +154,14 @@ class MonstersPage(Page):
         self.actions_box.setContentsMargins(0, 0, 0, 0); self.actions_box.setSpacing(T.SPACE_M)
         for t in tiles:
             self.actions_box.addWidget(t, 1)                     # cards share the width (stacked in compact)
+        # the existing game connection, reachable where it is needed (same controller method as Diagnostics)
+        from .components import Notice
+        self.conn = QWidget(); cl = QHBoxLayout(self.conn); cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(T.SPACE_S)
+        cl.addWidget(Notice("plug", "Not connected to the game - the Wizard and calibration need a picture of it.",
+                            "warn"), 1)
+        self.connect_btn = button("Connect", "plug", "Watch the game (no keys are pressed)")
+        self.connect_btn.clicked.connect(c.start); cl.addWidget(self.connect_btn)
+        self.lay.addWidget(self.conn)
         self.lay.addWidget(self.actions)
         # no profile switch here: the map IS the setup ('Change map' checks the minimap title); the classic window
         # (run.cmd) keeps its profile dropdown
@@ -204,6 +212,7 @@ class MonstersPage(Page):
         self.gallery_count.setText(f"{len(p.monsters)} configured  ·  {hunted} hunted")
 
     def refresh(self):
+        self.conn.setVisible(not (self.c.worker is not None and self.c.worker.running))
         sig = self._signature()
         if sig != self._sig:
             self._sig = sig; self._rebuild_gallery()
@@ -235,7 +244,12 @@ class DiagnosticsPage(Page):
         r.addWidget(self.connect_btn); r.addWidget(self.disconnect_btn)
         conn.body.addLayout(r)
         self.lay.addWidget(conn)
-        self.rec = Card("Recognition details", "scan-search")
+        # developer-level details: collapsed under Advanced details (opened on request), with the developer window
+        from .components import Collapsible
+        self.advanced = Collapsible("Advanced details", "scroll-text",
+                                    "Technical recognition values and the developer window - for troubleshooting")
+        self.rec = self.advanced
+        self.rec.body.addWidget(label("RECOGNITION (TECHNICAL)", "overline"))
         self.rec.body.addWidget(label("What the bot recognises on the latest picture (updates while connected).",
                                       "caption", wrap=True))
         self.rec_rows = {}
@@ -246,7 +260,14 @@ class DiagnosticsPage(Page):
             nm = label(name, "muted"); nm.setFixedWidth(96); rl.addWidget(nm, 0, Qt.AlignmentFlag.AlignTop)
             val = label("-", wrap=True); rl.addWidget(val, 1)
             self.rec.body.addWidget(row); self.rec_rows[name] = (dot, val)
-        self.lay.addWidget(self.rec)
+        self.rec.body.addSpacing(T.SPACE_M)
+        self.rec.body.addWidget(label("DEVELOPER WINDOW", "overline"))
+        dr = QHBoxLayout(); dr.setSpacing(T.SPACE_M)
+        dr.addWidget(label("The original developer window with every control (expert use).", "caption", wrap=True), 1)
+        self.classic_btn = button("Open developer window", "external-link", "Opens the classic window (every feature, "
+                                  "original layout)")
+        self.classic_btn.clicked.connect(lambda: open_classic(None)); dr.addWidget(self.classic_btn)
+        self.rec.body.addLayout(dr)
         self.diag_btn = button("Run checks", "activity", "Check every recognition step once and save a snapshot")
         self.diag_btn.clicked.connect(c.diagnostics)
         self.action_card("activity", "Startup checks", "Checks capture, character, monsters, minimap and HP once and "
@@ -255,6 +276,7 @@ class DiagnosticsPage(Page):
         self.log_btn.clicked.connect(lambda: self.window().show_page("logs") if hasattr(self.window(), "show_page")
                                      else open_classic("Log"))
         self.action_card("scroll-text", "Log", "Everything the bot decided and why, line by line.", self.log_btn)
+        self.lay.addWidget(self.advanced)
         self.finish()
         self.c = c
         self.source.setCurrentIndex(c.source_box.currentIndex())

@@ -9,7 +9,7 @@ import time
 import cv2
 import numpy as np
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -211,12 +211,14 @@ class GeoPreview(QLabel):
 
 
 class MapTitleWizard(QDialog):
-    def __init__(self, catalog, store, grab, client="cosmic", on_change=None, parent=None):
-        """grab(): (frame, minimap rect, capture time) from the running capture, or None. on_change(): titles changed."""
+    def __init__(self, catalog, store, grab, client="cosmic", on_change=None, parent=None, connect=None, connected=None):
+        """grab(): (frame, minimap rect, capture time) from the running capture, or None. on_change(): titles changed.
+        connect() / connected(): the controller's existing game connection (Connect = watch only, no keys), optional."""
         super().__init__(parent)
         self.setObjectName("MapTitleWizard"); self.setWindowTitle("Map Calibration")
         self.resize(1240, 780); self.setMinimumSize(760, 520); self._fitted = False; self.compact = None
         self.cat, self.store, self.capture, self.client, self.on_change = catalog, store, grab, client, on_change
+        self.connect_game, self.is_connected = connect, connected
         self.sleep = time.sleep                                                  # replaceable in tests
         self.ask = self._ask
         self.mid = None; self.frame = None; self.rect = None; self.sel = None; self.result = None
@@ -252,6 +254,8 @@ class MapTitleWizard(QDialog):
                 border-radius: 14px; padding: 0 14px; min-height: 0px; }} QPushButton:hover {{ color: {T.TEXT}; }}
                 QPushButton:checked {{ background: {tint(T.SUCCESS, 0.16)}; color: {T.SUCCESS}; border-color: {tint(T.SUCCESS, 0.6)};
                 font-weight: 600; }}""")
+            bf = QFont(b.font()); bf.setWeight(QFont.Weight.DemiBold)         # the checked chip is bold: room for it
+            b.setMinimumWidth(QFontMetrics(bf).horizontalAdvance(text) + 36)
             b.clicked.connect(lambda _=False, k=key: self.set_filter(k))
             self.filter_group.addButton(b); self.filter_btns[key] = b; top.addWidget(b)
         self.filter_btns["geometry"].setChecked(True)
@@ -408,6 +412,14 @@ class MapTitleWizard(QDialog):
         mid = QVBoxLayout(); mid.setSpacing(T.SPACE_M)
         f3, c3 = card(); c3.setContentsMargins(T.SPACE_M, T.SPACE_M, T.SPACE_M, T.SPACE_M)
         self.view = TitleView(selectable=True); self.view.setMinimumSize(340, 260); self.view.rect_selected.connect(self._on_drag)
+        self.conn_row = QFrame(); self.conn_row.setObjectName("connrow")
+        self.conn_row.setStyleSheet(f"QFrame#connrow {{ background: {tint(T.WARNING, 0.10)}; border: 1px solid "
+                                    f"{tint(T.WARNING, 0.45)}; border-radius: {T.RADIUS_CONTROL}px; }}")
+        crl = QHBoxLayout(self.conn_row); crl.setContentsMargins(T.SPACE_M, T.SPACE_S, T.SPACE_S, T.SPACE_S)
+        crl.addWidget(icon_label("plug", T.WARNING, T.ICON_M))
+        crl.addWidget(label("Not connected to the game. Connect to grab a frame - no keys are pressed.", wrap=True), 1)
+        self.conn_btn = _btn("Connect", "plug", "Watch the game (no keys are pressed)"); self.conn_btn.clicked.connect(self._connect)
+        crl.addWidget(self.conn_btn); self.conn_row.hide(); c3.addWidget(self.conn_row)
         self.info_compact = label("", wrap=True); self.info_compact.hide(); c3.addWidget(self.info_compact)
         c3.addWidget(self.view, 1)
         tbw = QWidget(); tb = FlowLayout(tbw)
@@ -415,7 +427,7 @@ class MapTitleWizard(QDialog):
         self.reset_btn = _btn("Reset Selection", "rotate-ccw"); self.reset_btn.clicked.connect(self.reset_selection)
         tb.addWidget(self.grab_btn); tb.addWidget(self.reset_btn)
         self.zoom_out = _btn("-", tip="Show more of the screen"); self.zoom_out.setFixedWidth(40); self.zoom_out.clicked.connect(lambda: self.set_zoom(self.zoom - 1))
-        self.zoom_lab = label("", "muted"); self.zoom_lab.setMinimumWidth(64); self.zoom_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_lab = label(ZOOMS[1], "muted"); self.zoom_lab.setMinimumWidth(64); self.zoom_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.zoom_in = _btn("+", tip="Zoom in on the title"); self.zoom_in.setFixedWidth(40); self.zoom_in.clicked.connect(lambda: self.set_zoom(self.zoom + 1))
         zw = QWidget(); zl = QHBoxLayout(zw); zl.setContentsMargins(0, 0, 0, 0); zl.setSpacing(T.SPACE_XS)
         for w in (self.zoom_out, self.zoom_lab, self.zoom_in):
@@ -454,11 +466,17 @@ class MapTitleWizard(QDialog):
         trailing_icon(self.next2); foot.addWidget(self.next2); right.addLayout(foot); h.addLayout(right)
         return page
 
+    def _connect(self):
+        if self.connect_game:
+            self.connect_game()
+        self._update()
+
     def grab_frame(self):
         got = self.capture() if self.capture else None
         if not got or got[0] is None or got[1] is None:
-            self._set_verdict("bad", "No game frame", "No frame with a visible minimap. Connect to the game and show the "
-                              "minimap in full mode at the top-left, then try again.")
+            self._set_verdict("bad", "No game frame", ("Not connected - press Connect above, then try again."
+                              if self.is_connected and not self.is_connected() else
+                              "No frame with a visible minimap. Show the minimap in full mode at the top-left, then try again."))
             return False
         self.frame, self.rect = got[0].copy(), tuple(int(v) for v in got[1])
         self.sel = None; self._invalidate_checks(); self.set_zoom(self.zoom)
@@ -695,6 +713,7 @@ class MapTitleWizard(QDialog):
             self.select_note.setText(f"Selected: {self.cat.label(mid)}.{extra}")
             self.select_note.setStyleSheet(f"color: {T.TEXT_MUTED};")
         # step 2
+        self.conn_row.setVisible(bool(self.is_connected) and not self.is_connected())
         self.grab_btn.setEnabled(valid)
         self.reset_btn.setEnabled(self.sel is not None)
         self.zoom_out.setEnabled(self.frame is not None and self.zoom > 0)

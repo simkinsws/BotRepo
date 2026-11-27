@@ -69,7 +69,7 @@ class TestLabReadOnly(unittest.TestCase):
         s = w.farm.loop.snapshot()
         self.assertTrue(s.running); self.assertEqual(s.mode, "dry_run")
         self.assertIsNone(w.farm.loop.engine)                      # no input engine at all: nothing can be sent
-        self.assertIn("Dry run only", w.farm._note)
+        self.assertIn("Practice only", w.farm._note)
         self.t[0] += 10; self.assertEqual(w.farm.check_map(), "unseen"); self.t[0] += 10; w.farm.check_map()
         self.assertTrue(w.farm.loop.snapshot().running); w.farm.alarm.assert_not_called()
 

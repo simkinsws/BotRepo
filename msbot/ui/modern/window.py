@@ -24,7 +24,7 @@ NAV = (("dashboard", "layout-dashboard", "Dashboard", "Status, Start and Stop"),
        ("alerts", "bell", "Alerts", "Phone alerts for the Lie Detector and wrong map"),
        ("logs", "scroll-text", "Logs", "What the bot decided and why - search, filter, copy"),
        ("diagnostics", "activity", "Diagnostics", "Game connection, checks and recognition details"))
-BOTTOM = (("classic", "external-link", "Classic window", "Open the classic window (every feature, original layout)"),)
+BOTTOM = ()        # the developer (classic) window: Diagnostics -> Advanced details (no longer in the main navigation)
 
 
 class ModernWindow(QWidget):

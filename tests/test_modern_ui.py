@@ -212,7 +212,8 @@ class TestModernWindow(unittest.TestCase):
         click(dg.connect_btn); self.assertTrue(self.c.worker.running)
         dg.refresh(); click(dg.disconnect_btn); self.assertFalse(self.c.worker.running)
         click(dg.log_btn); self.assertIs(self.w.stack.currentWidget(), self.w.pages["logs"])
-        click(self.w.sidebar.extra["classic"])                                  # the classic fallback stays reachable
+        self.assertNotIn("classic", self.w.sidebar.extra)                     # not in the main navigation any more
+        dg.advanced.set_open(True); click(dg.classic_btn)                       # Diagnostics -> Advanced details
         self.assertTrue(self.c.isVisible())
         self.c.hide()
 
@@ -301,7 +302,7 @@ class TestFarmingPage(unittest.TestCase):
         self.p.refresh(); self.assertEqual((self.p.bar.left, self.p.bar.right), (20.0, 80.0))
         self.p.bar.set(20.0, 80.0, 50.0); self.assertTrue(self.p.bar.inside())
         self.p.bar.set(20.0, 80.0, 95.0); self.assertFalse(self.p.bar.inside())
-        self.assertIn("Clear boundaries", self.p.clear_btn.text())
+        self.assertIn("Clear edges", self.p.clear_btn.text())
         self.assertIn(theme.DANGER.lower(), self.p.clear_btn.styleSheet().lower())   # red outline, not a normal button
         self.assertIs(self.w.dashboard.tiles["area"].extra, self.w.dashboard.area_bar)
 

@@ -25,7 +25,7 @@ class FarmingPage(Page):
                                "Stand at the LEFT end of your farming platform in the game, then press (saved at once)")
         self.right_btn = button("Set right edge here", "arrow-right-to-line",
                                 "Stand at the RIGHT end of your farming platform in the game, then press (saved at once)")
-        self.clear_btn = danger_button("Clear boundaries", "eraser",
+        self.clear_btn = danger_button("Clear edges", "eraser",
                                        "Remove both edges. Not saved until you press Save farm settings.")
         area.body.addWidget(FlowButtons([self.left_btn, self.right_btn, self.clear_btn]))
         self.lay.addWidget(area)
@@ -107,7 +107,11 @@ class FarmingPage(Page):
                                "You are OUTSIDE the farming area - the bot walks back in first.")
             self.where.setStyleSheet(f"color: {T.SUCCESS if self.bar.inside() else T.WARNING};")
         saved = f._bounds_key(cfg) == f._saved_bounds
-        self.saved.setText("Edges saved" if saved else "Edges changed - press Save farm settings to keep them")
+        none = cfg.left_bound is None and cfg.right_bound is None
+        # one message that matches the edges shown above: nothing to confirm when no edge is set and nothing changed
+        self.saved.setVisible(not (saved and none))
+        self.saved.setText(("Edges saved" if saved else "Edges changed - press Save farm settings to keep them") if not none
+                           else "Edges cleared - press Save farm settings to keep this")
         self.saved.setStyleSheet(f"color: {T.SUCCESS if saved else T.WARNING};")
         latched = f.estop.latched
         self.estop_state.setText(f"ACTIVE - {f.estop.reason}" if latched else "Not active")

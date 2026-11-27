@@ -26,7 +26,7 @@ STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED
 
 class FarmPanel(QGroupBox):
     def __init__(self, main):
-        super().__init__("Farming (Phase 2: dry run / movement only - no attacks yet)")
+        super().__init__("Farming")
         self.main = main
         self.estop = EmergencyStop(); self.estop.on_trigger(self._on_estop)
         self.loop = None; self._note = None
@@ -42,19 +42,19 @@ class FarmPanel(QGroupBox):
         self.alarm, self.push = notify.alarm, notify.push            # replaceable in tests
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
-        self.mode = QComboBox(); self.mode.addItem("Dry run (no input)", "dry_run")
-        self.mode.addItem("Movement only (walks left/right)", "movement_only")
-        self.mode.addItem("Movement + attacks (Gate C)", "attack")    # approved by the user 2026-11-22; never default
+        self.mode = QComboBox(); self.mode.addItem("Practice (no keys are pressed)", "dry_run")
+        self.mode.addItem("Walk only (no attacks)", "movement_only")
+        self.mode.addItem("Walk + attack", "attack")    # approved by the user 2026-11-22; never default
         g.addWidget(QLabel("Mode:"), 0, 0); g.addWidget(self.mode, 0, 1)
-        self.watching = QCheckBox("I am watching the game (F12 = emergency stop)"); g.addWidget(self.watching, 1, 0, 1, 2)
+        self.watching = QCheckBox("I'm watching the game (F12 = emergency stop)"); g.addWidget(self.watching, 1, 0, 1, 2)
         row = QHBoxLayout()
-        self.start_btn = QPushButton("START FARM"); self.start_btn.clicked.connect(self.start_farm); row.addWidget(self.start_btn)
-        self.stop_btn = QPushButton("STOP FARM"); self.stop_btn.clicked.connect(lambda: self.stop_farm("stopped by user (STOP FARM)")); row.addWidget(self.stop_btn)
+        self.start_btn = QPushButton("Start farming"); self.start_btn.clicked.connect(self.start_farm); row.addWidget(self.start_btn)
+        self.stop_btn = QPushButton("Stop farming"); self.stop_btn.clicked.connect(lambda: self.stop_farm("stopped by user (STOP FARM)")); row.addWidget(self.stop_btn)
         g.addLayout(row, 2, 0, 1, 2)
         row = QHBoxLayout()
-        self.estop_btn = QPushButton("EMERGENCY STOP (F12)"); self.estop_btn.setStyleSheet("color: white; background: #b00000;")
+        self.estop_btn = QPushButton("Emergency stop (F12)"); self.estop_btn.setStyleSheet("color: white; background: #b00000;")
         self.estop_btn.clicked.connect(lambda: self.estop.trigger("UI button")); row.addWidget(self.estop_btn)
-        b = QPushButton("Reset E-stop"); b.clicked.connect(self.reset_estop); row.addWidget(b)
+        b = QPushButton("Reset emergency stop"); b.clicked.connect(self.reset_estop); row.addWidget(b)
         g.addLayout(row, 3, 0, 1, 2)
         self.range = QSpinBox(); self.range.setRange(5, 600); self.range.setValue(self.cfg.attack_range_px)
         self.tol = QSpinBox(); self.tol.setRange(0, 100); self.tol.setValue(self.cfg.platform_tol_px)
@@ -288,7 +288,7 @@ class FarmPanel(QGroupBox):
     UNKNOWN_NOTE = ("Unknown map: Practice only. The bot shows what it would do but sends no input. Movement and "
                     "attacks need a known map (use Change map).")
 
-    LAB_NOTE = ("LAB: map not confirmed (no Cosmic title for this map) - Dry run only, no input is sent. "
+    LAB_NOTE = ("LAB: map not confirmed (no Cosmic title for this map) - Practice only, no keys are pressed. "
                 "Movement and attacks need a confirmed map.")
 
     def _lab_read_only(self):

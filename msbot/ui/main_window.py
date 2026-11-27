@@ -44,10 +44,10 @@ class MainWindow(QMainWindow):
         r1.addWidget(QLabel("Title:"))
         self.title_edit = QLineEdit(self.settings.get("window_title", "MapleStory")); self.title_edit.setMaximumWidth(110)
         r1.addWidget(self.title_edit)
-        self.start_btn = QPushButton("START"); self.start_btn.clicked.connect(self.start); r1.addWidget(self.start_btn)
-        self.stop_btn = QPushButton("STOP"); self.stop_btn.clicked.connect(self.stop); self.stop_btn.setEnabled(False)
+        self.start_btn = QPushButton("Connect"); self.start_btn.clicked.connect(self.start); r1.addWidget(self.start_btn)
+        self.stop_btn = QPushButton("Disconnect"); self.stop_btn.clicked.connect(self.stop); self.stop_btn.setEnabled(False)
         r1.addWidget(self.stop_btn)
-        self.overlay_chk = QCheckBox("Markers on game")
+        self.overlay_chk = QCheckBox("Detection overlay")
         self.overlay_chk.setToolTip("Draw the bot's markers (monsters, you, target, edges) on top of the MapleStory "
                                     "window instead of the preview here. Hidden from the bot's own screen capture.")
         self.overlay_chk.setChecked(bool(self.settings.get("overlay", True)))
@@ -230,7 +230,7 @@ class MainWindow(QMainWindow):
                 self.overlay_chk.blockSignals(True); self.overlay_chk.setChecked(False); self.overlay_chk.blockSignals(False)
                 self.settings["overlay"] = False
                 if not quiet:
-                    QMessageBox.information(self, "Markers on game", "Windows could not hide the markers from the bot's "
+                    QMessageBox.information(self, "Detection overlay", "Windows could not hide the markers from the bot's "
                                             "screen capture (needs Windows 10 version 2004 or newer), so they stay in "
                                             "the preview here.")
                 self.view.setVisible(True)
@@ -300,7 +300,8 @@ class MainWindow(QMainWindow):
         def changed():
             self.geometry.catalog.reload_titles(); self.geo_title.reset("map titles changed")
         from .modern.map_title_wizard import MapTitleWizard           # the Map Calibration wizard (modern look)
-        dlg = MapTitleWizard(self.geometry.catalog, store, grab, client=self.GEO_CLIENT, on_change=changed, parent=self)
+        dlg = MapTitleWizard(self.geometry.catalog, store, grab, client=self.GEO_CLIENT, on_change=changed, parent=self,
+                             connect=self.start, connected=lambda: self.worker is not None and self.worker.running)
         dlg.exec()
         return dlg
 
@@ -351,7 +352,7 @@ class MainWindow(QMainWindow):
         if frame is None and self.file_path:
             frame = FileSource(self.file_path, scale_to_game=self.scale_chk.isChecked()).grab().image
         if frame is None:
-            QMessageBox.information(self, "Calibrate", "Press START first (or choose a screenshot file) so there is a "
+            QMessageBox.information(self, "Calibration", "Connect to the game first (Connect on the Dashboard) so there is a "
                                                        "frame to calibrate on.")
             return
         dlg = self.calibration_factory(self.profile, frame, grab_frame=self._current_frame, parent=self)
@@ -368,7 +369,7 @@ class MainWindow(QMainWindow):
     def monster_wizard(self):
         """Semi-automatic monster calibration (box, fight 45 s, confirm). Needs the live capture; never sends input."""
         if self.worker is None or not self.worker.running:
-            QMessageBox.information(self, "Monster Wizard", "Press START first so the wizard can see the game."); return None
+            QMessageBox.information(self, "Monster Wizard", "Connect to the game first (Connect on the Dashboard) so the wizard can see the game."); return None
         if getattr(self, "farm", None) is not None:
             self.farm.stop_farm("Monster Wizard opened")          # the user fights by hand: the bot must be idle
         from .monster_wizard import MonsterWizard
@@ -383,7 +384,7 @@ class MainWindow(QMainWindow):
     def diagnostics(self):
         r = self.worker.latest() if self.worker else None
         if r is None:
-            QMessageBox.information(self, "Diagnostics", "Press START first."); return None
+            QMessageBox.information(self, "Startup checks", "Connect to the game first (Connect on the Dashboard)."); return None
         checks = startup_checks(r.obs)
         folder = save_snapshot(self.store.root / "diagnostics", r.image, r.obs, checks)
         mark = {True: "PASS", False: "FAIL", None: "n/a "}

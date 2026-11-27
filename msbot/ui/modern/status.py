@@ -101,12 +101,23 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         if t and t[1] is not None and st in ("ATTACK", "APPROACH"):
             det = f"{t[0].capitalize()} {abs(t[1])} px to the {'right' if t[1] > 0 else 'left'}"
         if snap.mode == "dry_run":
-            det += "  (dry run - no keys are pressed)"
+            det += "  (Practice - no keys are pressed)"
     elif snap is not None and snap.stopped_reason and snap.stopped_reason != "stopped by user (STOP FARM)":
         msg = snap.stopped_reason
         bad = any(k in msg for k in ("LIE DETECTOR", "WRONG MAP", "MAP NOT CONFIRMED", "HP", "fell", "dropped",
                                      "character not seen", "latched"))
         head, tone, det = "Stopped", BAD if bad else WARN, simple(msg)
+    elif capturing and obs is None:
+        head, tone, det = "Connecting", INFO, "Looking for the game window..."
+    elif capturing and obs.capture.value != "OK":         # the headline follows the real capture state (= Game tile)
+        cv = obs.capture.value
+        head, tone, det = {
+            "WINDOW_NOT_FOUND": ("Game not found", BAD, "MapleStory is not running or its window is closed. Start the "
+                                                        "game - the bot keeps looking for it."),
+            "WINDOW_MINIMIZED": ("Game is minimized", WARN, "Restore the MapleStory window - the bot keeps watching."),
+        }.get(cv, ("No picture from the game", BAD, "The game window was found but no picture could be captured."))
+    elif capturing and obs.foreground is False:
+        head, tone, det = "Ready", WARN, "Connected, but the game is not in front - click the MapleStory window."
     elif capturing:
         head, tone, det = "Ready", INFO, "Connected to the game. Press Start to farm."
     else:
@@ -114,7 +125,7 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     # ---------------- tiles
     tiles = []
     if not capturing or obs is None:
-        tiles.append(Tile("game", "Game", "Not connected", IDLE, "Start connects to the game window"))
+        tiles.append(Tile("game", "Game", "Not connected", IDLE, "Connect to watch the game (no keys pressed)"))
     elif obs.capture.value != "OK":
         tiles.append(Tile("game", "Game", "Not found" if obs.capture.value == "WINDOW_NOT_FOUND" else "No picture", BAD,
                           {"WINDOW_MINIMIZED": "Game is minimized"}.get(obs.capture.value, "Is MapleStory running?")))
@@ -126,7 +137,7 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     live = capturing and obs is not None and obs.capture.value == "OK"
     if not live:
         for k, title in (("character", "Character"), ("monsters", "Monsters"), ("hp", "HP")):
-            tiles.append(Tile(k, title, "Waiting", IDLE, "Shown after Start"))
+            tiles.append(Tile(k, title, "Waiting", IDLE, "Shown when the game is visible" if capturing else "Shown after Connect or Start"))
     else:
         p = obs.player
         tiles.append(Tile("character", "Character", "Found" if p else "Not visible", OK if p else WARN,
