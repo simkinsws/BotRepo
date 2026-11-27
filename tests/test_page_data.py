@@ -62,7 +62,8 @@ class Sections(unittest.TestCase):
         c = self.c; c.start(); pump(lambda: c.worker.latest() is not None, 5); c.poll()
         c.farm.alert_topic.setText("my-private-channel-123")
         d = self.pd.build(); text = json.dumps(d)
-        self.assertEqual(set(d), {"maps", "settings", "monsters", "logs", "diagnostics"})
+        self.assertEqual(set(d), {"maps", "settings", "monsters", "logs", "diagnostics", "farming", "alerts"})
+        self.assertEqual(d["alerts"], {"channel": "set", "valid": True})
         self.assertNotIn("my-private-channel-123", text)                         # private: only "set"
         self.assertEqual(d["settings"]["bot"]["alert_channel"], "set")
         sv = c.settings_model.values()
@@ -81,6 +82,25 @@ class Sections(unittest.TestCase):
         self.assertEqual(len(d["maps"]["catalog"]), len(self.pd.mp.catalog.maps))
         c.stop()
 
+    def test_farming_texts_equal_the_qt_farming_page(self):
+        """Same rules, same words as the Qt Farming page, in each edge state."""
+        from msbot.farm.config import FarmConfig
+        c, f, qt = self.c, self.c.farm, self.w.pages["farming"]
+        c.start(); pump(lambda: c.worker.latest() is not None, 5)
+        for cfg, saved in ((FarmConfig(), True), (FarmConfig(left_bound=20.0, right_bound=80.0), True),
+                           (FarmConfig(left_bound=20.0, right_bound=80.0), False), (FarmConfig(), False)):
+            f.cfg = cfg; f._saved_bounds = f._bounds_key(cfg) if saved else ("changed",)
+            qt.refresh(); d = self.pd.farming()
+            self.assertEqual(d["where"], qt.where.text())
+            self.assertEqual(d["saved_msg"] is None, qt.saved.isHidden())
+            if d["saved_msg"] is not None:
+                self.assertEqual(d["saved_msg"], qt.saved.text())
+            self.assertEqual(d["estop"]["latched"], f.estop.latched)
+            self.assertEqual(d["combat"]["attack_range_px"], f.range.value())
+        f.alert_topic.setText("bad name!"); self.assertEqual(self.pd.alerts(), {"channel": "set", "valid": False})
+        self.assertNotIn("bad name", json.dumps(self.pd.alerts()))
+        c.stop()
+
     def test_broken_section_is_contained_and_reading_changes_nothing(self):
         c, f = self.c, self.c.farm
         self.pd.maps = lambda: 1 / 0
@@ -93,7 +113,7 @@ class Sections(unittest.TestCase):
         svc = SS.for_window(self.w); got = []
         self.assertIsNotNone(svc.pages_fn)
         svc.subscribe_pages(got.append); self.assertEqual(len(got), 1)
-        self.assertEqual(set(json.loads(got[0])), {"maps", "settings", "monsters", "logs", "diagnostics"})
+        self.assertEqual(set(json.loads(got[0])), {"maps", "settings", "monsters", "logs", "diagnostics", "farming", "alerts"})
         self.w.close(); self.assertTrue(svc.closed); self.assertIsNone(svc.tick_pages())
 
 

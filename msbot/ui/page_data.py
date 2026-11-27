@@ -11,6 +11,9 @@ bot, and nothing is computed that the bot does not already have.
 - logs: the last LOG_LINES lines of the log view, parsed like the Qt Logs page.
 - diagnostics: the capture, the recognition table (the colours the Qt Diagnostics page maps to dots), the
   emergency stop and the geometry layer.
+- farming: edges, the character's minimap x and the Qt Farming page's own messages, combat values (SettingsModel),
+  emergency stop.
+- alerts: the phone channel as on / off and valid / invalid (never the name).
 
 The StatusService publishes this at most once per second and only on change (pages channel)."""
 import base64
@@ -119,9 +122,41 @@ class PageData:
                 "recognition": rows, "estop": {"latched": c.farm.estop.latched, "reason": c.farm.estop.reason},
                 "geometry": None if geo is None else {"enabled": geo.enabled, "status": geo.status, "reason": geo.reason}}
 
+    def farming(self):
+        """As the Qt Farming page: edges, position, the same messages, combat values (model), emergency stop."""
+        c = self.w.classic; f = c.farm; cfg = f.cfg; v = c.settings_model.values()
+        o = f._obs() if c.worker is not None else None
+        x = float(o.marker[0]) if o is not None and o.marker is not None else None
+        inside = (None if None in (cfg.left_bound, cfg.right_bound, x)
+                  else cfg.left_bound - 1 <= x <= cfg.right_bound + 1)
+        if cfg.left_bound is None or cfg.right_bound is None:
+            where = "Stand at each end of your platform in the game and set the LEFT and RIGHT edges."
+        elif x is None:
+            where = "Your position (the dot) shows while the bot is connected to the game."
+        else:
+            where = ("You are inside the farming area." if inside else
+                     "You are OUTSIDE the farming area - the bot walks back in first.")
+        saved = f._bounds_key(cfg) == f._saved_bounds
+        none = cfg.left_bound is None and cfg.right_bound is None
+        saved_msg = None if (saved and none) else (("Edges saved" if saved else "Edges changed - press Save farm settings "
+                                                    "to keep them") if not none else
+                                                   "Edges cleared - press Save farm settings to keep this")
+        return {"area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": x, "left_y": cfg.left_bound_y,
+                         "right_y": cfg.right_bound_y},
+                "inside": inside, "where": where, "saved": saved, "saved_msg": saved_msg,
+                "combat": {"attack_key": v["attack_key"], "attack_range_px": v["attack_range_px"],
+                           "platform_tol_px": v["platform_tol_px"]},
+                "estop": {"latched": f.estop.latched, "reason": f.estop.reason}}
+
+    def alerts(self):
+        """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid."""
+        from .. import notify
+        t = self.w.classic.settings_model.alert_topic.strip()
+        return {"channel": "set" if t else "not set", "valid": bool(t) and notify.valid_topic(t)}
+
     def build(self):
         out = {}
-        for name in ("maps", "settings", "monsters", "logs", "diagnostics"):
+        for name in ("maps", "settings", "monsters", "logs", "diagnostics", "farming", "alerts"):
             try:
                 out[name] = getattr(self, name)()
             except Exception as e:                           # one broken section never hides the others or the bot

@@ -69,7 +69,7 @@ class TestPage(unittest.TestCase):
         self.assertGreater(p["got_after_reopen"], 0)
         self.assertTrue(p["service_closed_with_window"]); self.assertTrue(p["loaded_after_refused_navigation"])
         self.assertEqual(p["map_messages"], 1)
-        self.assertEqual(p["pages"], "diagnostics,logs,maps,monsters,settings")   # the other screens' data arrives
+        self.assertEqual(p["pages"], "alerts,diagnostics,farming,logs,maps,monsters,settings")   # the other screens' data arrives
         self.assertIn('"reason"', p["map_ref"])
 
 
