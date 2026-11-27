@@ -42,8 +42,12 @@ class TestGameWindowSelection(unittest.TestCase):
         import ctypes
         from msbot.farm.input import input_blocked_reason
         hwnd = ctypes.WinDLL("user32").GetDesktopWindow()            # owned by a process that is not MapleStory
-        reason = input_blocked_reason(hwnd)
-        self.assertIsNotNone(reason); self.assertIn("maplestory.exe", reason)
+        reason = input_blocked_reason(hwnd)                         # normal launcher: S1 blocks all input (D38)
+        self.assertIsNotNone(reason)
+        from unittest import mock
+        with mock.patch.dict("os.environ", {"MSBOT_LAB": "1"}):     # even in the lab: not the Cosmic client
+            reason = input_blocked_reason(hwnd)
+        self.assertIsNotNone(reason); self.assertIn("no input is sent", reason)   # unknown or wrong process: refused
 
 
 class TestAttackModeInUi(unittest.TestCase):

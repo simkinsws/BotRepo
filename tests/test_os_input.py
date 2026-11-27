@@ -40,7 +40,8 @@ class TestRealSendInput(unittest.TestCase):
         is_fg = lambda: u.GetForegroundWindow() == hwnd
         if not is_fg():
             w.close(); self.skipTest("Windows did not bring the test window to the front: nothing was sent")
-        eng = InputEngine(Win32Keyboard(), is_fg, EmergencyStop())
+        # our OWN test window (not a game): its own foreground check replaces the S1 lab-client gate for this test only
+        eng = InputEngine(Win32Keyboard(authorize=is_fg), is_fg, EmergencyStop())
         lat = []
         for key, qt_key in (("right", Qt.Key.Key_Right), ("left", Qt.Key.Key_Left)) * 3:
             n = len(got)

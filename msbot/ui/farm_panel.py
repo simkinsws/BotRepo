@@ -16,7 +16,7 @@ from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detect
 
 from ..capture import WindowSource
 from ..farm.config import KEY_NAMES, load_farm, save_farm
-from ..farm.input import EmergencyStop, InputEngine, Win32Keyboard, input_blocked_reason
+from ..farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground, input_blocked_reason
 from ..farm.loop import FarmLoop
 from ..farm.recorder import FarmRecorder
 
@@ -35,6 +35,7 @@ class FarmPanel(QGroupBox):
         self.confirm = lambda title, text: QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
         self.warn = lambda text: QMessageBox.warning(self, "Farming", text)
         self.input_blocked = input_blocked_reason                   # replaceable in tests
+        self.input_authorized = authorized_foreground               # S1 per-check gate; replaceable in tests
         self.recorder = FarmRecorder(self.main.store.root / "farm_runs")   # evidence for live tests
         self.clock = time.monotonic                                  # replaceable in tests
         self._ld_checked = 0.0; self._ld_alerted = None
@@ -413,7 +414,10 @@ class FarmPanel(QGroupBox):
                                 text + " F12 or the red button stops it at once." + chr(10) + chr(10) + "Start?"):
                 return
             src = w.source
-            fg = lambda: src.hwnd is not None and src.api.is_foreground(src.hwnd)
+            # S1: "in front" for input = the game window is in front AND it is still the authorized Cosmic lab client
+            # (re-verified on every check; Win32Keyboard verifies the foreground process again on every key-down)
+            fg = lambda: (src.hwnd is not None and src.api.is_foreground(src.hwnd)
+                          and self.input_authorized(src.hwnd))
             try:
                 engine = InputEngine(Win32Keyboard(), fg, self.estop)
             except RuntimeError as e:

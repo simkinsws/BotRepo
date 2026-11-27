@@ -6,7 +6,13 @@ Safety properties (all unit-tested with a fake keyboard):
   * release_all() on stop / error / emergency stop / program exit (atexit)
   * emergency stop is LATCHED (stays on until reset by the user), triggered by the UI or a global hotkey (F12,
     polled with GetAsyncKeyState so it works while the game has focus); it interrupts a running pulse at once
-  * sending a key never means the game accepted it - the farm loop verifies movement from later observations"""
+  * sending a key never means the game accepted it - the farm loop verifies movement from later observations
+  * S1 (D38, 2026-11-27) ENVIRONMENT GATE, fail closed: automated input exists ONLY in the authorized Cosmic lab
+    (lab launcher, MSBOT_LAB=1) and ONLY to the Cosmic client process (LAB_GAME_EXE). MapleStory Classic
+    (maplestory.exe) and every other process never receive a key-down, whatever mode the UI selected. Enforced twice:
+    at START (input_blocked_reason) and on EVERY key-down inside Win32Keyboard (authorized_foreground: the foreground
+    window's process is re-verified). Anything that cannot be verified counts as NOT authorized. Key-ups are always
+    allowed: they only release keys this program pressed (in the lab client)."""
 import atexit
 import ctypes
 import logging
@@ -18,6 +24,58 @@ from dataclasses import dataclass
 
 log = logging.getLogger("msbot.input")
 MAX_PULSE_S = 0.5
+LAB_GAME_EXE = "heavenms-localhost-window.exe"   # D38: the ONLY process that may ever receive automated input
+CLASSIC_GAME_EXE = "maplestory.exe"              # MapleStory Classic: strictly read-only, never any input (D20/D21/D38)
+
+
+class InputRefused(PermissionError):
+    """A key-down was refused by the S1 environment gate (nothing was sent)."""
+
+
+def environment_blocked_reason():
+    """None only inside the authorized Cosmic lab environment (lab launcher on Windows); otherwise why not."""
+    if sys.platform != "win32":
+        return "automated input needs Windows: no input is sent"
+    from ..maplib import lab_mode
+    if not lab_mode():
+        return ("automated input is disabled: only the Cosmic lab launcher (run_modern_lab.cmd) may send keys. "
+                "MapleStory Classic is strictly read-only (D38) - use Practice.")
+    return None
+
+
+def target_blocked_reason(process_name):
+    """None only for the authorized Cosmic lab client; fail closed for everything else (unknown included)."""
+    name = (process_name or "").strip().lower()
+    if not name:
+        return "the target window's process cannot be verified: no input is sent"
+    if name == CLASSIC_GAME_EXE:
+        return ("the target is MapleStory Classic (maplestory.exe): Classic is strictly read-only - "
+                "automated input is never sent to it (D38)")
+    if name != LAB_GAME_EXE:
+        return f"the target process {name} is not the authorized Cosmic lab client ({LAB_GAME_EXE}): no input is sent"
+    return None
+
+
+def _foreground_hwnd():
+    return ctypes.WinDLL("user32").GetForegroundWindow()
+
+
+def authorized_foreground(hwnd=None, foreground=None, process_name=None):
+    """Per key-down check: True only if the environment is the Cosmic lab, the foreground window exists (and is `hwnd`
+    when given) and it belongs to the Cosmic lab client. Any error or unverifiable value -> False (fail closed).
+    foreground / process_name are injectable for tests."""
+    try:
+        if environment_blocked_reason() is not None:
+            return False
+        fg = (foreground or _foreground_hwnd)()
+        if not fg or (hwnd is not None and fg != hwnd):
+            return False
+        if process_name is None:
+            from ..capture import window_process_name as process_name
+        return target_blocked_reason(process_name(fg)) is None
+    except Exception:
+        log.exception("input authorization check failed - treated as NOT authorized")
+        return False
 
 # hardware scan codes (set 1); extended keys need KEYEVENTF_EXTENDEDKEY
 SCAN = {"left": (0x4B, True), "right": (0x4D, True), "up": (0x48, True), "down": (0x50, True),
@@ -42,9 +100,12 @@ class Win32Keyboard:
         _anonymous_ = ("u",)
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
-    def __init__(self):
+    def __init__(self, authorize=None):
+        """authorize: called before EVERY key-down; default = authorized_foreground (S1 gate, Cosmic lab client
+        only). Only tests that send keys into their own test window pass their own check."""
         if sys.platform != "win32":
             raise RuntimeError("keyboard input needs Windows")
+        self.authorize = authorize or authorized_foreground
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
         self.user32.SendInput.restype = wintypes.UINT
@@ -61,6 +122,9 @@ class Win32Keyboard:
                           f"game runs as administrator")
 
     def down(self, key):
+        if not self.authorize():                                 # S1: re-verified on every key-down, fail closed
+            raise InputRefused(f"key-down '{key}' refused: the foreground window is not the authorized Cosmic lab "
+                               f"client (or the environment is not the Cosmic lab)")
         self._send(key, False)
 
     def up(self, key):
@@ -147,14 +211,18 @@ class InputEngine:
         if not self.is_foreground():
             return PulseResult(False, "game window is not in front - nothing sent", key)
         seconds = max(0.0, min(float(seconds), MAX_PULSE_S))
-        t_down = None
+        t_down = None; pressed = False
         try:
             with self._lock:
-                self.kb.down(key); self._held.add(key)
+                self.kb.down(key); self._held.add(key); pressed = True
             t_down = self.clock()
             self.estop.wait(seconds)                             # interrupted at once by the emergency stop
+        except InputRefused as e:                                # S1 gate: nothing was pressed, nothing to release
+            log.warning("%s", e)
+            return PulseResult(False, str(e), key)
         finally:
-            self._release(key)
+            if pressed:
+                self._release(key)
         t_up = self.clock()
         if self.estop.latched:
             return PulseResult(True, "interrupted by emergency stop", key, t_down, t_up)
@@ -177,11 +245,20 @@ class InputEngine:
         lease_s = max(0.05, min(float(lease_s), MAX_PULSE_S * 2))
         for other in self.held - {key}:
             self.release(other)
+        refused = None
         with self._lock:
             new = key not in self._held
             if new:
-                self.kb.down(key); self._held.add(key)
-            self._lease[key] = self.clock() + lease_s
+                try:
+                    self.kb.down(key); self._held.add(key)
+                except InputRefused as e:                        # S1 gate: nothing pressed
+                    refused = e
+            if refused is None:
+                self._lease[key] = self.clock() + lease_s
+        if refused is not None:
+            log.warning("%s", refused)
+            self.release_all()
+            return PulseResult(False, str(refused), key)
         t = self.clock()
         return PulseResult(True, "holding (key-down sent)" if new else "holding (lease renewed)", key,
                            t if new else None, None)
@@ -254,19 +331,29 @@ def _elevated_pid(pid):
         k.CloseHandle(h)
 
 
-def input_blocked_reason(hwnd):
-    """Text why Windows would silently drop our key presses to `hwnd` (UIPI), or None. SendInput does NOT report this
-    failure itself (found live: MapleStory runs elevated, so a normal-user bot's pulses had no effect)."""
-    if sys.platform != "win32" or hwnd is None:
-        return None
-    from ..capture import GAME_EXE, window_process_name
-    name = window_process_name(hwnd)
-    if name != GAME_EXE:                                         # keys only ever go to the real game process
-        return (f"the captured window belongs to {name or 'an unknown process'!s}, not {GAME_EXE}: no input is sent. "
-                f"Start MapleStory, then press STOP and START (capture) so the game window is selected.")
+def input_blocked_reason(hwnd, process_name=None):
+    """At START of an input mode: None only if keys may go to `hwnd`, otherwise the reason (fail closed).
+    S1 (D38): Cosmic lab environment + the Cosmic lab client process only; Classic and every other or unverifiable
+    target are refused. Then the UIPI check: Windows silently drops key presses to an elevated game from a normal
+    bot (SendInput does not report it; found live). process_name is injectable for tests."""
+    reason = environment_blocked_reason()
+    if reason:
+        return reason
+    if not hwnd:
+        return "no game window is selected: no input is sent"
+    try:
+        if process_name is None:
+            from ..capture import window_process_name as process_name
+        name = process_name(hwnd)
+    except Exception:
+        log.exception("process lookup failed")
+        name = None
+    reason = target_blocked_reason(name)
+    if reason:
+        return reason + ". Start the Cosmic lab client, then press STOP and START (capture) so its window is selected."
     pid = wintypes.DWORD(); ctypes.WinDLL("user32").GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     game, me = _elevated_pid(pid.value), _elevated_pid(ctypes.WinDLL("kernel32").GetCurrentProcessId())
     if game and not me:
-        return ("MapleStory runs as administrator but this bot does not: Windows silently blocks its key presses. "
-                "Close the bot and start it with run_admin.cmd.")
+        return ("The Cosmic lab client runs as administrator but this bot does not: Windows silently blocks its key "
+                "presses. Close the bot and start it with administrator rights.")
     return None
