@@ -15,6 +15,7 @@ Strictly one-way, Python -> page:
 
 What the StatusService reads is documented there; it never calls a method that changes the bot. A failure in the
 preview is logged and never reaches the bot."""
+import json
 import logging
 import os
 import time
@@ -113,7 +114,7 @@ def _classes():
             self.window_, self.seq, self.loaded = window, 0, False
             self.tick_ms = deque(maxlen=20000)                        # main-thread cost of each push (ms)
             self.service = status_service.for_window(window)
-            self.token = None
+            self.token = None; self._map_sent = "-"                    # "-" = nothing sent yet
             self.profile = q["QWebEngineProfile"](self)                # off-the-record: nothing stored on disk
             self.page = ReadOnlyPage(self.profile, folder, self)
             s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
@@ -147,6 +148,13 @@ def _classes():
                 return
             t = time.perf_counter()
             self.seq = snap.seq
+            mp = getattr(self.service, "map_preview", None)
+            mid = mp.last_id if mp is not None else None
+            if mid != self._map_sent:                                  # the static map picture: once per map
+                self._map_sent = mid
+                payload = mp.payload(mid) if mp is not None else None
+                self.page.runJavaScript("window.__msbotMap&&window.__msbotMap(%s)"
+                                        % json.dumps(payload, ensure_ascii=True, separators=(",", ":")))
             self.page.runJavaScript(to_js(snap.json))                  # fire and forget: no result comes back
             self.tick_ms.append((time.perf_counter() - t) * 1000.0)
 

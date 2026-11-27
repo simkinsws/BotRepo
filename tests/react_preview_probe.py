@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
 WEB = Path(tempfile.mkdtemp(prefix="msbot_rp_page_"))
 (WEB / "index.html").write_text("""<!doctype html><html><body><script>
 window.__got = []; window.__msbotSnapshot = function (s) { window.__got.push(s); };
+window.__maps = []; window.__msbotMap = function (m) { window.__maps.push(m); };
 </script></body></html>""", encoding="utf-8")
 os.environ["MSBOT_REACT_PREVIEW"] = str(WEB)
 
@@ -66,6 +67,8 @@ out["title"] = p.windowTitle()
 ticks = sorted(p.tick_ms)
 out["tick_ms_p95"] = ticks[int(len(ticks) * 0.95) - 1] if ticks else None
 out["seq"] = p.seq
+out["map_messages"] = js(page, "window.__maps.length")                 # the static picture: once per map, not per update
+out["map_ref"] = js(page, "JSON.stringify(window.__got[window.__got.length-1].map_preview)")
 out["schema"] = js(page, "window.__got[0].schema")
 out["fresh_first"] = js(page, "window.__got[window.__got.length-1].freshness")
 out["seq_increasing"] = js(page, "window.__got.every((s, i, a) => i === 0 || s.seq > a[i-1].seq)")

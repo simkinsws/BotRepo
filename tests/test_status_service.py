@@ -146,6 +146,14 @@ class InWindow(unittest.TestCase):
         self.assertEqual(d["view"], rt(asdict(self.w.dashboard.view())))
         self.assertEqual(d["freshness"], "live")
         self.assertEqual(d["mode"], self.c.farm.mode.currentData()); self.assertEqual(d["map"], self.w.dashboard.map_label.text())
+        # parity fields: the same values the Qt Dashboard shows (area bar, header buttons), the selected map reference
+        cfg = self.c.farm.cfg; mk = self.c.worker.latest().obs.marker
+        self.assertEqual((d["area"]["left"], d["area"]["right"]), (cfg.left_bound, cfg.right_bound))
+        self.assertEqual(d["area"]["x"], mk[0] if mk else None)
+        self.assertEqual(d["lab"], getattr(self.c, "geometry_chk", None) is not None)
+        self.assertEqual(d["change_map"], not self.w.dashboard.change_map_btn.isHidden())
+        self.assertEqual(set(d["map_preview"]), {"id", "label", "basis", "reason"})
+        self.assertIs(svc.map_preview.last_id, d["map_preview"]["id"])
         pump(lambda: len(got) >= 3, 5)                                    # timer-driven publishes arrive
         self.assertEqual([s.seq for s in got], sorted({s.seq for s in got}))
         svc.unsubscribe(tok); self.assertFalse(svc._timer.isActive())

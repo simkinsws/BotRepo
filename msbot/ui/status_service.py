@@ -14,7 +14,8 @@ Scope (user-approved 2026-11-27):
 Snapshot JSON:
     {"schema": 1, "seq": n, "wall_ms": t, "changed": bool, "age_ms": int|null,
      "freshness": "not_connected" | "no_data" | "live" | "stale",
-     "view": asdict(status.View), ...extra (map, mode, watching, overlay, geometry, log)}
+     "view": asdict(status.View), ...extra (map, mode, watching, overlay, geometry, lab, change_map,
+     area {left, right, x}, map_preview {id, label, basis, reason}, log)}
 
 Freshness states:
 - "not_connected": the capture is not running.
@@ -213,17 +214,26 @@ def for_window(window):
         return svc
     d, c = window.dashboard, window.classic
     f = c.farm
+    from .map_preview import MapPreview
+    preview = MapPreview(getattr(getattr(c, "geometry", None), "catalog", None))   # the lab layer's catalog if loaded
 
     def extra():
         geo = getattr(c, "geometry_chk", None)
+        r = c.worker.latest() if c.worker is not None and c.worker.running else None
+        mk = r.obs.marker if r is not None else None
+        cfg = f.cfg                                     # the same values the Dashboard's area bar shows
         return {"map": d.map_label.text(), "mode": f.mode.currentData(), "watching": f.watching.isChecked(),
                 "overlay": c.overlay_chk.isChecked(), "geometry": bool(geo is not None and geo.isChecked()),
+                "lab": geo is not None, "change_map": not d.change_map_btn.isHidden(),
+                "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
+                "map_preview": preview.resolve(f.expected_map()),
                 "log": log_tail(c.log_view)}
 
     def result():
         w = c.worker
         return (w is not None and w.running), (w.latest() if w is not None else None)
     svc = StatusService(d.view, extra, result)
+    svc.map_preview = preview                           # consumers fetch the (static) picture once per map
     window._status_service = svc
     from PySide6.QtCore import QEvent, QObject
 

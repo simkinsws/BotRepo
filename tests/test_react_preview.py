@@ -68,6 +68,8 @@ class TestPage(unittest.TestCase):
         self.assertEqual(p["subs_after_preview_close"], 0); self.assertFalse(p["timer_after_preview_close"])
         self.assertGreater(p["got_after_reopen"], 0)
         self.assertTrue(p["service_closed_with_window"]); self.assertTrue(p["loaded_after_refused_navigation"])
+        self.assertEqual(p["map_messages"], 1)
+        self.assertIn('"reason"', p["map_ref"])
 
 
 if __name__ == "__main__":
