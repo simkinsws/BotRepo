@@ -55,10 +55,11 @@ class MainWindow(QMainWindow):
         self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
         # D49: passive static map geometry on the debug overlay - Cosmic lab only, display only, OFF by default
         from .. import maplib
-        self.geometry = None; self.geometry_chk = None; self._geo_confirm = (None, None, -1e9)
+        self.geometry = None; self.geometry_chk = None; self.geo_title = None
         if maplib.lab_mode():
             from ..geometry import GeometryLayer
-            self.geometry = GeometryLayer()
+            from ..title_check import TitleConfirmer
+            self.geometry = GeometryLayer(); self.geo_title = TitleConfirmer()     # display-only title check (F1/F2)
             self.geometry_chk = QCheckBox("Show map geometry")
             self.geometry_chk.setToolTip("Cosmic lab, display only: draws the map's static floors and ropes on the "
                                          "minimap when the map is confirmed and the alignment is verified.")
@@ -254,26 +255,33 @@ class MainWindow(QMainWindow):
         ov.set_data(r.obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights_for(self.profile),
                     geometry=self._geometry_for(r))
 
-    GEO_CONFIRM_S = 2.0                                  # map-title confirmation for the geometry layer (like the guard)
-
     def _geometry_for(self, r):
-        """(drawable or None, status text) for the overlay, or None when the layer is off. Display only (D49)."""
+        """(drawable or None, status text) for the overlay, or None when the layer is off. Display only (D49).
+        The map is confirmed by msbot.title_check (stricter than the map guard: rejects dimmed titles during
+        transitions and titles with missing letters, needs 2 agreeing checks); the map guard itself is unchanged."""
         g = self.geometry
         if g is None or not g.enabled:
             return None
         from .. import maplib
         pack = self.farm.expected_map()
         key = None if pack is None or maplib.is_unknown(pack) else pack.id
-        now = time.monotonic(); ck, conf, t = self._geo_confirm
-        if key is None:
-            conf = False
-        elif ck != key or now - t >= self.GEO_CONFIRM_S:
-            # the expected map's own (lab) minimap title, same rule as the map guard, one template only (cheap)
-            best = maplib.identify(r.image, [pack]) if pack.title is not None else []
-            conf = bool(best) and best[0][0] >= maplib.TITLE_MIN; self._geo_confirm = (key, conf, now)
-        mm = r.obs.minimap
-        d = g.update(key, conf, r.image, mm.rect if mm is not None else None)
-        return d, f"map geometry: {g.status} - {g.reason}"
+        conf, why = False, ""
+        mm = r.obs.minimap; rect = mm.rect if mm is not None else None
+        if rect is None:
+            self.geo_title.reset("minimap not found")                    # no minimap: nothing to confirm
+            why = " (title: minimap not found)"
+        elif key is not None and pack.title is not None:
+            # every known title (not only the expected one), so a similar map's title makes the identity ambiguous
+            packs = [p for p in (getattr(self.farm, "_all_packs", None) or [pack]) if p.title is not None]
+            if all(p.id != pack.id for p in packs):
+                packs.append(pack)
+            st = self.geo_title.update(r.image, [(p.id, p.title) for p in packs], rect)
+            conf = st.verified and st.map_id == pack.id
+            why = "" if conf else f" (title: {st.status} {st.reason})"
+        else:
+            self.geo_title.reset("no map with a title expected")
+        d = g.update(key, conf, r.image, rect)
+        return d, f"map geometry: {g.status} - {g.reason}{why if g.status == 'UNAVAILABLE' else ''}"
 
     def stop(self):
         if self.game_overlay is not None:
