@@ -17,6 +17,8 @@ def main(argv=None):
     store = maplib.user_store()
     setup_logging(store.root / "logs")
     from PySide6.QtWidgets import QApplication, QMessageBox
+    from .ui import react_preview
+    react_preview.prepare()                    # opt-in read-only React preview (MSBOT_REACT_PREVIEW); else nothing
     app = QApplication(sys.argv if argv is None else argv)
     from .ui.modern import theme
     theme.apply(app)
@@ -51,6 +53,7 @@ def main(argv=None):
             w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
             self.window = w
             w.show()
+            self.preview = react_preview.open_preview(w)      # None unless opted in; read-only, closes with w
 
     session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old)
     if not session.start():
