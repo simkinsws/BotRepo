@@ -14,3 +14,7 @@ Generic static map GEOMETRY CATALOG (D50) for the Cosmic lab's PASSIVE geometry 
   switched on and the files changed). Never edit it by hand. `check` reports a stale index and invalid maps;
   `preview <id>` renders a map's geometry over its own minimap image.
 No offsets are stored anywhere: the position on the live minimap is always measured (registration).
+- `map_names.json` - GENERATED Cosmic v83 map names (`python tools/map_names.py import`) from `names_source/Map.img.xml`
+  (stored unchanged; URL, pinned revision and SHA-256 in `names_source/SOURCE.json`). 4,416 ids, 9 digits. Descriptive
+  metadata only - NOT map identity; independent of geometry; joined by id at `build`. A map without a known name is
+  still imported and previewable ("Unknown map <id>"). Search: `python tools/geometry_catalog.py search <text>`.

@@ -5,7 +5,11 @@ Folder (no code change, no manual index editing, no map profile, no offsets need
   geometry_catalog/source/<any folders>/<map id>.json + <map id>.png   map data, as received (folder names are ignored;
                                                                         the FILE name is the map id)
   geometry_catalog/titles/<client>/<map id>.png                         optional minimap title evidence per client
+  geometry_catalog/map_names.json                                       optional Cosmic map names (msbot.map_names;
+                                                                        descriptive metadata only, NOT identity)
   geometry_catalog/catalog.json                                         GENERATED index (build / refresh)
+Map ids are normalized to 9 digits (10000.json and 000010000.json are the same map). Names are joined by id when
+known; a map without a known name is still imported and previewable (name_status "unknown").
 
 Every map is validated; INVALID maps are listed with their errors and can never be loaded. A VALID map without title
 evidence for a client is available for geometry-only previews but is never identified (so never drawn over the game).
@@ -21,16 +25,19 @@ from pathlib import Path
 
 import cv2
 
+from . import map_names as MN
+
 log = logging.getLogger("msbot.geometry_catalog")
 ROOT = Path(__file__).resolve().parent.parent / "geometry_catalog"
-SCHEMA = 1
+SCHEMA = 2
 
 
 def _files(root):
     root = Path(root)
     src = sorted(p for p in (root / "source").rglob("*") if p.is_file() and p.suffix.lower() in (".json", ".png"))
     tit = sorted(p for p in (root / "titles").glob("*/*.png") if p.is_file())
-    return src, tit
+    names = [p for p in (root / "map_names.json",) if p.is_file()]
+    return src, tit, names
 
 
 def fingerprint(root=ROOT):
@@ -102,10 +109,10 @@ def validate_geometry(json_path, png_path):
 def build(root=ROOT, write=True):
     """Scan, validate and (re)generate catalog.json. Returns the index dict. Source files are only read."""
     root = Path(root); t0 = time.perf_counter()
-    src, tit = _files(root)
+    src, tit, _ = _files(root)
     jsons, pngs = {}, {}
     for p in src:
-        (jsons if p.suffix.lower() == ".json" else pngs).setdefault(p.stem, []).append(p)
+        (jsons if p.suffix.lower() == ".json" else pngs).setdefault(MN.norm_id(p.stem) or p.stem, []).append(p)
     rel = lambda p: p.relative_to(root).as_posix()                       # noqa: E731
     maps, report = {}, {"duplicate_ids": [], "missing_png": [], "missing_json": [], "folder_name_differs": [],
                         "titles_without_valid_geometry": [], "unreadable_titles": []}
@@ -117,11 +124,11 @@ def build(root=ROOT, write=True):
         if len(js) > 1 or len(ps) > 1:
             report["duplicate_ids"].append([mid] + [rel(p) for p in js + ps])
             e["errors"].append("duplicate map id: " + ", ".join(rel(p) for p in js + ps))
-        if not mid.isdigit():
-            e["errors"].append("map id (file name) is not numeric")
+        if MN.norm_id(mid) is None:
+            e["errors"].append("map id (file name) is not a numeric map id")
         if not ps:
             report["missing_png"].append(rel(js[0]))
-        if js[0].parent.name != mid:
+        if MN.norm_id(js[0].parent.name) != mid:
             report["folder_name_differs"].append([js[0].parent.name, mid])
         err, warn, info = validate_geometry(js[0], ps[0] if ps else None)
         e["errors"] += err; e["warnings"] += warn; e.update(info)
@@ -129,14 +136,18 @@ def build(root=ROOT, write=True):
             e["status"] = "VALID"
         maps[mid] = e
     for p in tit:
-        client, mid = p.parent.name, p.stem
+        client, mid = p.parent.name, MN.norm_id(p.stem) or p.stem
         if maps.get(mid, {}).get("status") != "VALID":
             report["titles_without_valid_geometry"].append(rel(p)); continue
         if cv2.imread(str(p)) is None:
             report["unreadable_titles"].append(rel(p)); continue
         maps[mid]["titles"][client] = rel(p)
     clients = sorted({p.parent.name for p in tit})
-    for e in maps.values():
+    names = MN.load(root / "map_names.json")
+    for mid, e in maps.items():
+        n = names.get(mid) or {}
+        e.update(name=n.get("name"), street=n.get("street"), category=n.get("category"),
+                 name_status="known" if n.get("name") else "unknown")
         e["title_pending"] = [c for c in clients if c not in e["titles"]] if e["status"] == "VALID" else []
     index = dict(schema=SCHEMA, fingerprint=fingerprint(root), clients=clients, maps=maps, report=report,
                  summary=dict(valid=sum(e["status"] == "VALID" for e in maps.values()),
@@ -181,6 +192,35 @@ class Catalog:
         from . import geometry as G
         e = self.maps[mid]
         return G.load_files(str(self.root / e["json"]), str(self.root / e["png"]), mid)
+
+    def label(self, mid):
+        """Human-readable label ("Henesys Hunting Ground I (Victoria Road)") or "Unknown map <id>" - not identity."""
+        e = self.maps.get(mid) or {}
+        if e.get("name"):
+            return f"{e['name']} ({e['street']})" if e.get("street") else e["name"]
+        return MN.label(mid, self.names())
+
+    def names(self):
+        """All known map names (independent of geometry; loaded on demand)."""
+        return MN.load(self.root / "map_names.json")
+
+    def search(self, query, limit=50):
+        """Rows for a map picker: every map known by NAME or by GEOMETRY that matches the query (name, street, id).
+        geometry: VALID | INVALID | NONE; name_status: known | unknown; titles: clients with title evidence."""
+        names = self.names(); q = str(query).strip().lower()
+        if not q:
+            return []
+        hits = {m for m, _ in MN.search(q, names, limit=10 ** 6)}
+        hits |= {m for m in self.maps if q in m or (MN.norm_id(q) and m == MN.norm_id(q))}
+        rows = []
+        for m in hits:
+            e, n = self.maps.get(m) or {}, names.get(m) or {}
+            rows.append(dict(id=m, name=n.get("name"), street=n.get("street"), category=n.get("category"),
+                             name_status="known" if n.get("name") else "unknown",
+                             geometry=e.get("status", "NONE"), titles=sorted(e.get("titles", {}))))
+        exact = MN.norm_id(q)
+        rows.sort(key=lambda r: (r["id"] != exact, r["geometry"] != "VALID", (r["name"] or "~").lower(), r["id"]))
+        return rows[:limit]
 
     def title_ids(self, client):
         return [m for m in sorted(self._valid) if client in self.maps[m]["titles"]]

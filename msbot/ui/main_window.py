@@ -289,7 +289,8 @@ class MainWindow(QMainWindow):
             st = self.geo_title.update(r.image, g.catalog.titles(self.GEO_CLIENT), rect)
         d = g.update(st.map_id, st.verified, r.image, rect)
         why = f" (title: {st.status} {st.reason})" if g.status == "UNAVAILABLE" else ""
-        return d, f"map geometry: {g.status} - {g.reason}{why}"
+        name = f" - {g.catalog.label(st.map_id)}" if st.map_id else ""      # descriptive name only, not identity
+        return d, f"map geometry: {g.status}{name} - {g.reason}{why}"
 
     def stop(self):
         if self.game_overlay is not None:

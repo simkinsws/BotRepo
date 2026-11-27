@@ -1,6 +1,6 @@
 {
- "schema": 1,
- "fingerprint": "b6e40e0d6bc529bd9ef572658027237f320cd294",
+ "schema": 2,
+ "fingerprint": "623a7fa35380ad56712ec4d016a2157d4a3549f8",
  "clients": [
   "cosmic"
  ],
@@ -19,6 +19,10 @@
    "h": 166,
    "floors": 886,
    "ropes": 7,
+   "name": "The Forest South of Ellinia",
+   "street": "Victoria Road",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": [
     "cosmic"
    ]
@@ -37,6 +41,10 @@
    "h": 162,
    "floors": 281,
    "ropes": 4,
+   "name": "The Tree That Grew III",
+   "street": "Victoria Road",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": [
     "cosmic"
    ]
@@ -55,6 +63,10 @@
    "h": 96,
    "floors": 179,
    "ropes": 8,
+   "name": "Land of Wild Boar",
+   "street": "Hidden Street",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": [
     "cosmic"
    ]
@@ -73,6 +85,10 @@
    "h": 69,
    "floors": 64,
    "ropes": 5,
+   "name": "Mushroom Garden",
+   "street": "Hidden Street",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": [
     "cosmic"
    ]
@@ -93,6 +109,10 @@
    "h": 114,
    "floors": 153,
    "ropes": 8,
+   "name": "Henesys Hunting Ground I",
+   "street": "Victoria Road",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": []
   },
   "104040001": {
@@ -111,6 +131,10 @@
    "h": 123,
    "floors": 144,
    "ropes": 8,
+   "name": "Henesys Hunting Ground II",
+   "street": "Victoria Road",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": []
   },
   "105050000": {
@@ -127,6 +151,10 @@
    "h": 173,
    "floors": 370,
    "ropes": 11,
+   "name": "Ant Tunnel I",
+   "street": "Dungeon",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": [
     "cosmic"
    ]
@@ -145,6 +173,10 @@
    "h": 184,
    "floors": 476,
    "ropes": 14,
+   "name": "Ant Tunnel IV",
+   "street": "Dungeon",
+   "category": "victoria",
+   "name_status": "known",
    "title_pending": [
     "cosmic"
    ]

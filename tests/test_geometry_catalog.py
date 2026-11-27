@@ -154,7 +154,7 @@ class TestLabWindowDisplay(unittest.TestCase):
         for mid in (HHG1, HHG2):
             for _ in range(2):
                 d, text = self.show(w, game_frame(mid, mid))
-            self.assertIsNotNone(d, text); self.assertIn(f"OK - {mid}", text)
+            self.assertIsNotNone(d, text); self.assertIn(f"OK - {GC.Catalog(REPO).label(mid)} - {mid}", text)
             f0 = GC.Catalog(REPO).geometry(mid)["floors"][0]
             self.assertAlmostEqual(d["floors"][0][0], RECT[0] + 1 + f0[0], places=3)
 
@@ -163,7 +163,7 @@ class TestLabWindowDisplay(unittest.TestCase):
         self.show(w, game_frame(HHG1, HHG1)); self.assertIsNotNone(self.show(w, game_frame(HHG1, HHG1))[0])
         d, text = self.show(w, game_frame(HHG2, HHG2))                  # map change: first check -> hidden at once
         self.assertIsNone(d); self.assertIn("PENDING", text)
-        d, text = self.show(w, game_frame(HHG2, HHG2)); self.assertIn(f"OK - {HHG2}", text)
+        d, text = self.show(w, game_frame(HHG2, HHG2)); self.assertIn(f"OK - Henesys Hunting Ground II (Victoria Road) - {HHG2}", text)
 
     def test_uncertain_identity_hides_the_geometry(self):
         w = self.window()

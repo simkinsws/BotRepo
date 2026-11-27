@@ -3,6 +3,7 @@
   python tools/geometry_catalog.py build              regenerate geometry_catalog/catalog.json from the files
   python tools/geometry_catalog.py check              is the index up to date? summary + problems (exit 1 if stale or
                                                       any map is INVALID)
+  python tools/geometry_catalog.py search <text>      maps by name, street or id, with geometry / title status
   python tools/geometry_catalog.py preview <id> [out.png] [scale]
                                                       geometry-only preview: the map's floors and ropes drawn over its
                                                       own minimap image (works without title evidence or map profile)
@@ -26,7 +27,8 @@ def summary(idx):
     for mid, e in sorted(idx["maps"].items()):
         flag = e["status"] if e["status"] != "VALID" else ("titles: " + ",".join(sorted(e["titles"])) if e["titles"]
                                                              else "preview only (no title evidence)")
-        print(f"  {mid}: {flag}" + "".join(f"\n      ERROR {x}" for x in e["errors"])
+        nm = e.get("name") or "(name unknown)"
+        print(f"  {mid} {nm}: {flag}" + "".join(f"\n      ERROR {x}" for x in e["errors"])
               + "".join(f"\n      warning {x}" for x in e["warnings"]))
     for k, v in rep.items():
         if v:
@@ -34,7 +36,7 @@ def summary(idx):
 
 
 def preview(mid, out=None, scale=3):
-    cat = GC.Catalog.open()
+    cat = GC.Catalog.open(); mid = GC.MN.norm_id(mid) or mid
     geo = cat.geometry(mid); e = cat.maps[mid]
     img = cv2.imread(str(cat.root / e["png"]))
     img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
@@ -43,7 +45,7 @@ def preview(mid, out=None, scale=3):
     for x, t, b, _ in geo["ropes"]:
         cv2.line(img, (round(x * scale), round(t * scale)), (round(x * scale), round(b * scale)), (90, 90, 255), 2)
     out = out or f"geometry_preview_{mid}.png"
-    cv2.imwrite(str(out), img); print(f"preview of {mid} -> {out}")
+    cv2.imwrite(str(out), img); print(f"preview of {mid} {cat.label(mid)} -> {out}")
 
 
 def main(argv):
@@ -56,6 +58,11 @@ def main(argv):
         idx = GC.build(write=False) if stale else json.loads((GC.ROOT / "catalog.json").read_text(encoding="utf-8"))
         summary(idx)
         return 1 if stale or idx["summary"]["invalid"] else 0
+    if cmd == "search" and len(argv) > 2:
+        for r in GC.Catalog.open().search(" ".join(argv[2:])):
+            print(f"{r['id']}  {r['name'] or '(name unknown)'}  |  {r['street'] or '-'}  geometry {r['geometry']}"
+                  f"  titles {','.join(r['titles']) or '-'}")
+        return 0
     if cmd == "preview" and len(argv) > 2:
         preview(argv[2], argv[3] if len(argv) > 3 else None, int(argv[4]) if len(argv) > 4 else 3); return 0
     print(__doc__); return 2
