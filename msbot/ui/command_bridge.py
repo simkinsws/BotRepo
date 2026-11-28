@@ -1,6 +1,7 @@
 """Allowlisted UI COMMAND BRIDGE, React page -> Python (UI architecture phase 5, user-approved 2026-11-28).
 
-Scope: NON-GAMEPLAY UI actions only.
+Scope (phase 5 + R3): NON-GAMEPLAY UI actions, plus the bot controls of the approved R3 scope (controlled Cosmic Lab,
+Practice only), each calling the EXISTING controller method.
 - Allowed:
   - copying / exporting the log, and the full log history on demand;
   - browsing catalog map previews;
@@ -78,7 +79,13 @@ class CommandBridge:
                          "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
                          "ui.show": self.ui_show, "logs.history": self.logs_history,
                          "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test,
-                         "ui.open_dialog": self.open_dialog}
+                         "ui.open_dialog": self.open_dialog,
+                         # R3 (controlled Cosmic Lab Practice scope): the EXISTING controller methods, nothing else
+                         "farm.start": self.farm_start, "farm.stop": self.farm_stop,
+                         "estop.trigger": self.estop_trigger, "estop.reset": self.estop_reset,
+                         "settings.set": self.settings_set, "capture.connect": self.capture_connect,
+                         "capture.disconnect": self.capture_disconnect, "edges.set": self.edges_set,
+                         "edges.clear": self.edges_clear, "farm.save": self.farm_save}
 
     # ---------------------------------------------------------------- entry points
     def handle_console(self, message, source_is_local):
@@ -256,6 +263,103 @@ class CommandBridge:
         from PySide6.QtCore import QTimer
         QTimer.singleShot(0, getattr(c, self.DIALOGS[a["name"]]))
         return f"opening {a['name'].replace('_', ' ')} (native window)"
+
+    # ---------------------------------------------------------------- R3: bot controls (existing methods only)
+    # No business logic or safety decision here: every command calls the method the Qt button calls, after the reply
+    # (so its native warnings / confirmations show normally), and every gate of that method still applies.
+    # Scope approved 2026-11-28: React starts PRACTICE only and can select Practice only; Walk only / Walk + attack
+    # stay in the main window. F12 and the emergency-stop latch are engine-side: React is one more trigger.
+    REACT_MODES = ("dry_run",)
+    SETTINGS = ("mode", "watching", "overlay", "geometry", "attack_key", "attack_range_px", "platform_tol_px")
+
+    def _later(self, fn, *args):
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, lambda: fn(*args))
+
+    def farm_start(self, a):
+        _no_args(a)
+        c = self.w.classic; mode = c.settings_model.mode
+        if c.farm.estop.latched:                               # the Qt Start button is disabled then, too
+            raise Rejected("emergency stop is latched - reset it first")
+        if c.farm.loop is not None and c.farm.loop.snapshot().running:
+            raise Rejected("already running")
+        if mode not in self.REACT_MODES:
+            raise Rejected("only Practice can be started from this window - Walk modes: main window")
+        self._later(self.w.dashboard.start)                   # = the Dashboard's Start (connect if needed, start_farm)
+        return "start requested (Practice)"
+
+    def farm_stop(self, a):
+        _no_args(a)
+        self._later(self.w.dashboard.stop)                    # = the Dashboard's Stop (keys released, session ends)
+        return "stop requested"
+
+    def estop_trigger(self, a):
+        _no_args(a)
+        self.w.classic.farm.estop.trigger("React UI button")  # immediate: the same latch as F12 / the Qt button
+        return "emergency stop triggered"
+
+    def estop_reset(self, a):
+        _no_args(a)
+        f = self.w.classic.farm
+        if not f.estop.latched:
+            raise Rejected("emergency stop is not latched")
+        self._later(f.reset_estop)
+        return "reset requested"
+
+    def settings_set(self, a):
+        if set(a) != {"name", "value"} or a["name"] not in self.SETTINGS:
+            raise Rejected("unknown setting")
+        name, value, c = a["name"], a["value"], self.w.classic
+        if name == "mode" and value not in self.REACT_MODES:
+            raise Rejected("only Practice can be selected in this window - Walk modes: main window")
+        if name == "geometry" and getattr(c, "geometry_chk", None) is None:
+            raise Rejected("map geometry exists only in the Cosmic lab")
+        if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
+            raise Rejected("unknown attack key")
+        f = c.farm
+        if f.loop is not None and f.loop.snapshot().running and name in ("mode", "attack_key", "attack_range_px",
+                                                                           "platform_tol_px"):
+            raise Rejected("stop farming first")
+        try:
+            from ..settings_model import SPEC
+            if not SPEC[name][0](value):
+                raise Rejected(f"invalid value for {name}")
+        except KeyError:
+            raise Rejected("unknown setting")
+        self._later(c.settings_model.set, name, value)        # -> the bound Qt widget -> its existing handlers
+        return f"{name} set"
+
+    def capture_connect(self, a):
+        _no_args(a)
+        w = self.w.classic.worker
+        if w is not None and w.running:
+            raise Rejected("already connected")
+        self._later(self.w.classic.start)                     # = Connect (watch only, no keys)
+        return "connect requested"
+
+    def capture_disconnect(self, a):
+        _no_args(a)
+        c = self.w.classic
+        if c.farm.loop is not None and c.farm.loop.snapshot().running:
+            raise Rejected("stop farming first")              # as the Qt Connect / Disconnect button
+        self._later(c.stop)
+        return "disconnect requested"
+
+    def edges_set(self, a):
+        if set(a) != {"side"} or a["side"] not in ("left", "right"):
+            raise Rejected("bad side")
+        self._later(self.w.classic.farm.set_bound, a["side"])  # needs the minimap marker; saved at once (existing)
+        return f"set {a['side']} edge requested"
+
+    def edges_clear(self, a):
+        _no_args(a)
+        self._later(self.w.classic.farm.clear_bounds)          # not saved until Save (existing behaviour)
+        return "clear edges requested"
+
+    def farm_save(self, a):
+        _no_args(a)
+        self._later(self.w.classic.farm.save)
+        return "save requested"
 
     def ui_show(self, a):
         if set(a) != {"page"} or a["page"] not in QT_PAGES:

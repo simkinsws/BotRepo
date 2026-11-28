@@ -73,7 +73,7 @@ out["seq"] = p.seq
 out["map_messages"] = js(page, "window.__maps.length")
 out["pages"] = js(page, "window.__pages.length ? window.__pages[window.__pages.length-1] : ''")
 # phase 5: commands go through ONE console line; allowed and rejected ones both get a reply, nothing else happens
-js(page, "window.__send({id: 1, cmd: 'ui.show', args: {page: 'logs'}}); window.__send({id: 2, cmd: 'farm.start'}); "
+js(page, "window.__send({id: 1, cmd: 'ui.show', args: {page: 'logs'}}); window.__send({id: 2, cmd: 'input.key'}); "
          "window.__send('not json'); console.log('MSBOT_CMD ' + JSON.stringify({id: 3, cmd: 'diag.copy'})); 1")
 wait(600)
 out["replies"] = js(page, "JSON.stringify(window.__replies.map(r => [r.id, r.cmd, r.ok]))")

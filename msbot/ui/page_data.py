@@ -147,6 +147,7 @@ class PageData:
                 "inside": inside, "where": where, "saved": saved, "saved_msg": saved_msg,
                 "combat": {"attack_key": v["attack_key"], "attack_range_px": v["attack_range_px"],
                            "platform_tol_px": v["platform_tol_px"]},
+                "keys": [f.attack_key.itemData(i) for i in range(f.attack_key.count())],   # the Qt combo's choices
                 "estop": {"latched": f.estop.latched, "reason": f.estop.reason}}
 
     def alerts(self):

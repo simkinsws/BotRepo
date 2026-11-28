@@ -32,7 +32,7 @@ ENV = "MSBOT_REACT_PREVIEW"
 PRIMARY_ENV = "MSBOT_REACT_PRIMARY"       # "1": the React window is the main window, the Qt window the hidden fallback
 JS_HEAP_MB = 128                     # V8 old-space cap for the preview page (retained heap measured ~10 MB)
 TITLE = "MS Farm Bot - Dashboard preview (READ-ONLY: no bot controls, proof of concept)"
-TITLE_PRIMARY = "MS Farm Bot (React - bot controls in the main window)"
+TITLE_PRIMARY = "MS Farm Bot (React - Practice controls; Walk modes in the main window)"
 
 
 def build_dir():

@@ -29,9 +29,9 @@ class Clip:
         self.text = t
 
 
-GAMEPLAY = ("farm.start", "farm.stop", "start", "stop", "connect", "disconnect", "estop.trigger", "estop.reset",
-            "settings.set", "mode.set", "watching.set", "edges.set", "edges.clear", "farm.save", "calibrate",
-            "map.change", "monster.wizard", "overlay.set", "geometry.set", "eval", "__import__", "", "logs.copy ")
+GAMEPLAY = ("start", "stop", "connect", "disconnect", "mode.set", "watching.set", "calibrate", "map.change",
+            "monster.wizard", "overlay.set", "geometry.set", "farm.attack", "input.key", "estop.disable",
+            "settings.delete", "eval", "__import__", "", "logs.copy ")
 
 
 @unittest.skipUnless(HAVE, "QFluentWidgets not installed")
@@ -53,7 +53,10 @@ class Bridge(unittest.TestCase):
     def test_allowlist_is_exactly_the_non_gameplay_actions(self):
         self.assertEqual(set(self.b.HANDLERS), {"logs.copy", "logs.export", "map.preview", "diag.copy",
                                                 "alerts.copy_channel", "ui.show", "logs.history",
-                                                "alerts.new_channel", "alerts.test", "ui.open_dialog"})
+                                                "alerts.new_channel", "alerts.test", "ui.open_dialog",
+                                                "farm.start", "farm.stop", "estop.trigger", "estop.reset",
+                                                "settings.set", "capture.connect", "capture.disconnect",
+                                                "edges.set", "edges.clear", "farm.save"})
         for name in GAMEPLAY:
             r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
 
