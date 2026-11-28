@@ -437,7 +437,8 @@ class FarmPanel(QGroupBox):
             except RuntimeError as e:
                 self.warn(str(e)); return
             self.estop.start_hotkey(self.cfg.estop_vk)
-        self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify)
+        hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
+        self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify, safety_age=hb)
         self.loop.start(mode)
         if mode in ("movement_only", "attack"):
             try:
@@ -536,6 +537,7 @@ class FarmPanel(QGroupBox):
     def refresh(self):
         self.check_lie_detector()              # first: a Lie Detector stops everything else
         self.check_map()                       # then: still on the map this profile belongs to?
+        self._safety_hb = self.clock()         # both safety checks have run (read by the farm loop: SAFETY_STALE_S)
         self.learn_map_values()
         self.labels["Map setup"].setText(self.setup_text())
         self._show_bounds()                    # live: where you are relative to the edges

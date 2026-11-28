@@ -31,6 +31,7 @@ MIN_SCREEN_PX = 4.0             # character screen-x change that also proves mov
 TARGET_TRACK_PX = 40.0          # attacked monster within this screen distance of the last one = same target
 KNOCKBACK_SCREEN_PX = 12.0      # screen move the other way that counts as knockback (live: camera drift ~5-7 px)
 HP_UNREADABLE_MAX_S = 1.0       # D39 (validated in the e2e HpGuard): unreadable foreground HP longer than this latches
+SAFETY_STALE_S = 0.75    # UI-side safety checks older than this in an input mode -> latched stop (0.5 s cadence + margin)
 
 
 @dataclass
@@ -52,9 +53,12 @@ class FarmStatus:
 
 
 class FarmLoop:
-    def __init__(self, get_obs, cfg, engine=None, estop=None, notify=None, clock=time.monotonic):
-        """get_obs() -> newest Observation (or None); engine: InputEngine (required for movement_only)."""
+    def __init__(self, get_obs, cfg, engine=None, estop=None, notify=None, clock=time.monotonic, safety_age=None):
+        """get_obs() -> newest Observation (or None); engine: InputEngine (required for movement_only).
+        safety_age() -> seconds since the UI-side safety checks (Lie Detector, map guard) last ran, or None if never
+        (see SAFETY_STALE_S)."""
         self.get_obs, self.cfg, self.engine, self.estop = get_obs, cfg, engine, estop
+        self.safety_age = safety_age
         self.notify = notify or (lambda msg: None)
         self.clock = clock
         self.planner = Planner(cfg)
@@ -148,6 +152,20 @@ class FarmLoop:
         if estop:
             self._latch(f"emergency stop: {self.estop.reason}")
             return d
+        # Safety isolation (Option A, 2026-11-28): the Lie Detector and map-guard checks run on the UI thread. If they
+        # have not run for SAFETY_STALE_S (UI not responding) - or never ran - input modes LATCH a stop (keys
+        # released, fail closed). Only a new Start (all gates + the movement confirmation) resumes. Dry run sends
+        # nothing and is unchanged.
+        if self.engine is not None and self.safety_age is not None:
+            try:
+                age = self.safety_age()
+            except Exception:
+                age = None
+            if age is None or age > SAFETY_STALE_S:
+                self._latch("SAFETY CHECKS DELAYED - the Lie Detector / map checks " +
+                            ("have not run yet" if age is None else f"have not run for {age:.1f}s (window not responding)") +
+                            " - stopped (latched), all keys released. Press Start to continue.")
+                return d
         # B2 (live 2026-11-27): while the game is NOT the foreground window the capture may show another program
         # (an obscured HP bar read as "0 %"). Such frames are UNAVAILABLE information: no HP or character-lost
         # verdict is taken from them and the planner keeps the loop PAUSED (no input). The checks resume on the first
