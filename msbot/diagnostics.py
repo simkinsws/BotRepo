@@ -37,8 +37,8 @@ def setup_logging(log_dir, level=logging.INFO):
 
 def startup_checks(o):
     """[(name, passed, detail)] for an Observation: what must work before a strategy could ever run."""
-    checks = [("Game window captured at a supported size (1366x768)", o.capture == CaptureStatus.OK,
-               o.capture_detail or "OK")]
+    checks = [("Game window captured at a supported size", o.capture == CaptureStatus.OK,
+               "captured " + (o.capture_detail or "OK"))]
     checks.append(("Game window in front", o.foreground is True if o.foreground is not None else None,
                    "unknown for screenshot files" if o.foreground is None else ("yes" if o.foreground else "no")))
     checks.append(("Character recognised", o.player_status == Status.OK, f"{o.player_status.value}: {o.player_detail}"))

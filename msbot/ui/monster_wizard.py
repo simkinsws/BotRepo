@@ -109,7 +109,7 @@ class MonsterWizard(QDialog):
         self.rv_q = self._text(""); v.addWidget(self.rv_q)
         row = QHBoxLayout()
         self.yes_btn = QPushButton("Yes - the boxes are on the monster"); self.yes_btn.clicked.connect(self.approve)
-        self.no_btn = QPushButton("No - show another suggestion"); self.no_btn.clicked.connect(self.reject)
+        self.no_btn = QPushButton("No - show another suggestion"); self.no_btn.clicked.connect(self.reject_proposal)
         row.addWidget(self.yes_btn); row.addWidget(self.no_btn)
         v.addLayout(row)
         self.pages.addWidget(w)
@@ -255,7 +255,8 @@ class MonsterWizard(QDialog):
             self._finish(); return
         self._adding = True; self._show_proposal()
 
-    def reject(self):
+    def reject_proposal(self):
+        """'No' on a suggestion (F9: NOT QDialog.reject, which X / Esc / Cancel / Close use to close the wizard)."""
         if self._adding:
             self._finish(); return
         self.k += 1; self._show_proposal()
@@ -310,6 +311,10 @@ class MonsterWizard(QDialog):
 
     def reject_dialog(self):
         self.reject()
+
+    def reject(self):
+        """Close without saving (X, Esc, Cancel, Close)."""
+        self.timer.stop(); super().reject()
 
     def closeEvent(self, e):
         self.timer.stop(); super().closeEvent(e)

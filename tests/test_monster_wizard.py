@@ -142,7 +142,7 @@ class TestWizardFlow(unittest.TestCase):
         self.assertEqual(w.pages.currentIndex(), 3, w.res_text.text())           # a suggestion is shown
         w.approve()
         while w.pages.currentIndex() == 3:                                       # decline extra poses
-            w.reject()
+            w.reject_proposal()
         self.assertTrue(w.save_btn.isEnabled(), w.res_text.text())
         w.save()
         p = w.result_profile
@@ -150,6 +150,55 @@ class TestWizardFlow(unittest.TestCase):
         t = p.template("monster_pig_left")
         self.assertTrue((p.template("monster_pig_right") == t[:, ::-1]).all())
         self.assertGreater(p.monsters[0].feet_offset, 0)
+
+
+class TestWizardCloses(unittest.TestCase):
+    """F9 (acceptance M8): X, Esc, Cancel and Close must close the wizard without saving, on any page, in the classic
+    wizard and in the modern one opened from React. 'No' on a suggestion must NOT close it."""
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _wizards(self):
+        from msbot.ui.modern.dialogs import ModernMonsterWizard
+        from msbot.ui.monster_wizard import MonsterWizard
+        prof = S.profile()
+        for cls in (MonsterWizard, ModernMonsterWizard):
+            w = cls(prof, lambda: None); self.addCleanup(w.deleteLater); w.timer.stop()
+            yield w
+
+    def _closes(self, w, how, page):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QDialog, QPushButton
+        w.show(); w.pages.setCurrentIndex(page)
+        if how == "x":
+            w.close()
+        elif how == "esc":
+            QTest.keyClick(w, Qt.Key.Key_Escape)
+        elif how == "cancel":
+            w.cancel_btn.click()
+        else:
+            next(b for b in w.findChildren(QPushButton) if b.text() == "Close").click()
+        self.assertFalse(w.isVisible(), f"{type(w).__name__} {how} on page {page}")
+        self.assertEqual(w.result(), QDialog.DialogCode.Rejected)
+        self.assertIsNone(getattr(w, "result_profile", None))
+
+    def test_x_esc_cancel_close_close_the_wizard(self):
+        for w in self._wizards():
+            for how, page in (("x", 0), ("esc", 0), ("x", 4), ("esc", 4), ("close", 4)) + \
+                    ((("cancel", 0), ("cancel", 4)) if hasattr(w, "cancel_btn") else ()):
+                self._closes(w, how, page)
+
+    def test_no_on_a_suggestion_keeps_the_wizard_open(self):
+        for w in self._wizards():
+            w.show(); w._adding = True; w.chosen = []
+            w.cal = SimpleNamespace(validate=lambda c: None, verdict=lambda c, v: (False, ["no pictures"]),
+                                    screenshots=lambda *a, **k: [])
+            w.no_btn.click()
+            self.assertTrue(w.isVisible()); self.assertEqual(w.pages.currentIndex(), 4)
+            w.close()
 
 
 if __name__ == "__main__":

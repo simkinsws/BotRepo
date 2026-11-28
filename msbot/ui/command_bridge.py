@@ -132,7 +132,7 @@ class CommandBridge:
 
     def _done(self, rid, cmd, ok, detail):
         self.audit.append((cmd, ok, detail))
-        (log.info if ok else log.warning)("UI command %s: %s - %s", cmd, "done" if ok else "REJECTED", detail)
+        (log.info if ok else log.warning)("UI command %s: %s - %s", cmd, "accepted" if ok else "REJECTED", detail)
         try:
             self.reply({"id": rid, "cmd": cmd, "ok": ok, "detail": detail})
         except Exception:

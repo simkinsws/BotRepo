@@ -287,8 +287,12 @@ class FarmPanel(QGroupBox):
         st, shown = self.map_status(r.image)
         exp = self.expected_map()
         if st == "wrong":
-            return (f"The game shows {shown.name}, but this bot is set up for {exp.name}.\n\nUse Change map, or go to "
-                    f"{exp.name} first.")
+            from .. import maplib
+            if maplib.is_unknown(exp):                     # F4: "go to Unknown map" is not a place in the game
+                return (f"The game shows {shown.name}, but this bot was opened without a known map.\n\nUse Change map "
+                        f"and choose {shown.name}.")
+            return (f"The game shows {shown.name}, but this bot is set up for {exp.name}.\n\nUse Change map and choose "
+                    f"{shown.name}, or go to {exp.name} in the game first.")
         if st == "unseen" and self._lab_read_only():
             log.warning("map guard (Cosmic lab): %s", self.LAB_NOTE)
             self._note = self.LAB_NOTE
@@ -402,7 +406,7 @@ class FarmPanel(QGroupBox):
             self.warn(self.UNKNOWN_NOTE); return         # Phase 3: unknown maps are Practice only, no input
         wrong = self.start_check_map()                 # map-library profiles: the game must show this map
         if wrong:
-            self.warn(wrong); return
+            log.warning("START FARM refused (map guard): %s", wrong.replace("\n", " ")); self.warn(wrong); return
         self._map_unseen_since = None; self._map_checked = self.clock()
         if getattr(self.main, "engine", None) is not None:
             self.main.engine.fallback_enabled = mode == "dry_run"   # D46 lab fallback: read-only Practice only
