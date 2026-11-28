@@ -1,7 +1,8 @@
 """Display-only map-title confirmation for the lab geometry layer (D49; findings F1/F2, 2026-11-27).
 
-NOT used by the map guard, the vision engine, movement, S1, D47 or any other decision: those keep maplib.identify
-unchanged. This module only decides whether the geometry overlay may be drawn, and it is deliberately stricter:
+NOT used by the map guard, the vision engine, movement, S1, D47 or any other safety decision: those keep
+maplib.identify unchanged. Since map-architecture step 2 (2026-11-28) the start-up identity in maps_app (which map to
+open; Practice-only rules unchanged) also uses observe/decide. This module only decides whether the geometry overlay may be drawn, and it is deliberately stricter:
 
   F1 - full brightness: the template match (TM_CCOEFF_NORMED) ignores brightness, so a dimmed title during a fade or a
        loading screen still scores 0.96-1.00, while maplib's white-pixel rules silently stop working below TITLE_WHITE.

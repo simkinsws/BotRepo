@@ -113,10 +113,15 @@ class TestConfirmation(unittest.TestCase):
 
 class TestDisplayOnly(unittest.TestCase):
     def test_no_decision_or_safety_module_uses_title_check(self):
+        """The wrong-map guard (farm_panel), the farm loop, input, engine and capture never use title_check. Map
+        architecture step 2 (approved 2026-11-28): maps_app uses it ONLY for the start-up identity (which map to open)."""
         src = ROOT / "msbot"
         for f in list((src / "farm").glob("*.py")) + [src / "engine.py", src / "maplib.py", src / "capture.py",
-                                                       src / "ui" / "farm_panel.py", src / "maps_app.py"]:
+                                                       src / "ui" / "farm_panel.py"]:
             self.assertNotIn("title_check", f.read_text(encoding="utf-8"), f.name)
+        uses = [ln.strip() for ln in (src / "maps_app.py").read_text(encoding="utf-8").splitlines()
+                if "title_check" in ln and ln.strip().startswith(("from", "import"))]
+        self.assertEqual(uses, ["from . import title_check as TC"])               # one import, in _catalog_pack
 
 
 if __name__ == "__main__":

@@ -55,9 +55,14 @@ def prepare_data(store, parent=None):
 class MapSession:
     """Chooser -> bot window -> 'Change map...' (stop everything, back to the chooser) -> bot window ..."""
 
-    def __init__(self, store, packs, grab=None, old_store=None, window_factory=None, ask_save=None):
+    def __init__(self, store, packs, grab=None, old_store=None, window_factory=None, ask_save=None, catalog=None,
+                 client=None):
+        """catalog + client (Cosmic lab): the start-up map check identifies the client-scoped CATALOG map id (catalog
+        titles + calibrations; no map pack needed). Without them (Classic): the pack titles, unchanged."""
         from .ui.main_window import MainWindow
         self.store, self.packs, self.grab, self.old_store = store, packs, grab, old_store
+        self.catalog, self.client = catalog, client
+        self.identity = None                        # (client, map id, label, linked pack id or None) once recognised
         self.window_factory = window_factory or MainWindow
         self.ask_save = ask_save                    # tests: callable(text) -> "save" | "discard" | "cancel"
         self.window = None; self.pack = None
@@ -96,10 +101,13 @@ class MapSession:
         return True
 
     def auto_pack(self):
-        """The pack whose minimap title is recognised (score >= maplib.TITLE_MIN, unchanged), or None with
-        self.start_note set. Bounded retries; read-only (pictures only)."""
+        """The pack to open, or None with self.start_note set (-> the chooser). Bounded retries; pictures only.
+        Catalog path (self.catalog): see _catalog_pack. Pack path (Classic): the pack whose title scores
+        >= maplib.TITLE_MIN on one picture - unchanged."""
         import time
         from . import maplib
+        if self.catalog is not None and self.client:
+            return self._catalog_pack()
         known = [p for p in self.packs if not maplib.is_unknown(p)]
         sleep = getattr(self, "sleep", time.sleep)
         best, pictures = 0.0, 0
@@ -121,16 +129,76 @@ class MapSession:
                 break                                # no game at all: the chooser at once, as before
             if i < self.START_TRIES - 1:
                 sleep(self.START_GAP_S)
+        return self._not_recognised(pictures, "best title match %.2f, %.2f needed" % (best, maplib.TITLE_MIN))
+
+    def recognition_titles(self):
+        """[(map id, title image)] for self.client: catalog titles (built-in + confirmed calibrations) plus the
+        legacy lab titles of the packs LINKED to an id (pack_links.json) that the catalog has no title for. Geometry is
+        not required for a linked pack title. One title per id (the catalog one wins)."""
+        from . import geometry_catalog as GC
+        got = dict(self.catalog.titles(self.client))
+        links = GC.pack_links(self.catalog.root)
+        for p in self.packs:
+            mid = links.get(p.id, {}).get(self.client)
+            if mid and mid not in got and p.title is not None:
+                got[mid] = p.title
+        return sorted(got.items())
+
+    def _catalog_pack(self):
+        """Step 2 (map architecture): identity = (client, catalog map id). Each picture: title_check observe/decide
+        (TITLE_MIN, full brightness, all letters, no continuation, unique); the same id on CONFIRMATIONS consecutive
+        pictures = recognised. Recognised + linked pack -> that pack (as before); recognised without a pack -> the
+        Unknown map setup (Practice only, unchanged rules) with the identity recorded - never a guessed pack."""
+        import time
+        from . import title_check as TC
+        titles = self.recognition_titles()
+        sleep = getattr(self, "sleep", time.sleep)
+        cand, n, pictures, last = None, 0, 0, "no picture"
+        for i in range(self.START_TRIES):
+            frame = self.grab() if self.grab else None
+            if frame is None:
+                log.info("startup map check %d/%d: no game picture", i + 1, self.START_TRIES)
+                cand, n = None, 0
+            else:
+                pictures += 1
+                status, mid, last = TC.decide(TC.observe(frame, titles))
+                n = n + 1 if (status == "MATCH" and mid == cand) else (1 if status == "MATCH" else 0)
+                cand = mid if status == "MATCH" else None
+                log.info("startup map check %d/%d (%s catalog, %d titles): %s %s - %s", i + 1, self.START_TRIES,
+                         self.client, len(titles), status, mid or "-", last)
+                if n >= TC.CONFIRMATIONS:
+                    return self._pack_for(cand)
+            if self.grab is None or (frame is None and pictures == 0):
+                break
+            if i < self.START_TRIES - 1:
+                sleep(self.START_GAP_S)
+        return self._not_recognised(pictures, last)
+
+    def _pack_for(self, mid):
+        from . import geometry_catalog as GC
+        from . import maplib
+        from . import map_names as MN
+        rev = {v[self.client]: p for p, v in GC.pack_links(self.catalog.root).items() if v.get(self.client)}
+        pack = next((p for p in self.packs if p.id == rev.get(mid)), None)
+        label = self.catalog.label(mid) if mid in self.catalog.maps else MN.label(mid)
+        self.identity = (self.client, mid, label, pack.id if pack is not None else None)
+        if pack is not None:
+            log.info("startup map check: recognised %s %s %s -> linked setup '%s'", self.client, mid, label, pack.id)
+            return pack
+        log.info("startup map check: recognised %s %s %s - no farming setup linked: Unknown map setup (Practice "
+                 "only)", self.client, mid, label)
+        return next((p for p in self.packs if maplib.is_unknown(p)), None)
+
+    def _not_recognised(self, pictures, detail):
         if pictures == 0:
             self.start_note = None                   # no game picture: the chooser as before
         else:
-            self.start_note = ("The map was not recognised automatically (best title match %.2f, %.2f needed). The "
-                               "minimap title may be hidden or unreadable - for example the minimap is closed or "
-                               "minimised, another window covers the top-left of the game, a loading screen - or this "
-                               "map has no farming setup yet. Choose your map below (or Unknown map, Practice only)."
-                               % (best, maplib.TITLE_MIN))
-        log.warning("startup map check: no known map title recognised (%d picture(s), best %.3f) - asking the user",
-                    pictures, best)
+            self.start_note = ("The map was not recognised automatically (%s). The minimap title may be hidden or "
+                               "unreadable - for example the minimap is closed or minimised, another window covers the "
+                               "top-left of the game, a loading screen - or this map has no farming setup yet. Choose "
+                               "your map below (or Unknown map, Practice only)." % detail)
+        log.warning("startup map check: no known map title recognised (%d picture(s), %s) - asking the user",
+                    pictures, detail)
         return None
 
     def choose(self, note=None):

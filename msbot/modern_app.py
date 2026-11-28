@@ -3,6 +3,7 @@
 Same flow and data as the map-library version (run_maps.cmd): choose your map, then the bot - but the bot window is
 the redesigned one. The classic window keeps running hidden as the controller and stays available as a fallback."""
 import os
+import logging
 import sys
 
 from .config import PROJECT_DIR
@@ -58,7 +59,16 @@ def main(argv=None):
             if self.preview is None and not w.isVisible():
                 w.show()                                      # React could not open: the Qt window is the fallback
 
-    session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old)
+    catalog = None
+    if maplib.lab_mode():                         # Cosmic lab: start-up identity = client-scoped catalog map id
+        try:
+            from . import geometry_catalog as GC
+            from .map_titles import MapTitleStore
+            catalog = GC.Catalog(GC.ROOT, user_titles=MapTitleStore())
+        except Exception as e:                    # a broken catalog never blocks the start: pack titles as before
+            logging.getLogger("msbot.ui").warning("map catalog unavailable at start-up (%s) - pack titles used", e)
+    session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
+                            catalog=catalog, client="cosmic" if catalog is not None else None)
     if not session.start():
         return 0
     rc = app.exec()
