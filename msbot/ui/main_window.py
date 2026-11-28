@@ -179,6 +179,8 @@ class MainWindow(QMainWindow):
         try:
             self.store.save_profile(self.profile)
             self.store.save_app(self._app_settings())
+            from .. import character_profile as CP              # step 4: keep the map-independent character in step
+            CP.save_from_window(self.store, self.profile)
         except (ValueError, OSError) as e:
             QMessageBox.warning(self, "Save", str(e)); return False
         self.statusBar().showMessage(f"Profile '{self.profile.name}' saved.", 4000)

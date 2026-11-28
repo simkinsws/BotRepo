@@ -81,7 +81,14 @@ class PageData:
         return {"bot": v, "farm": {k: x for k, x in asdict(f.cfg).items() if isinstance(x, (int, float, str, bool, type(None)))},
                 "capture": {"source": c.source_box.currentText(), "window_title": c.title_edit.text(),
                             "file": bool(getattr(c, "file_path", None))},
-                "profile": c.profile.name}
+                "profile": c.profile.name,
+                "character": self.character()}
+
+    def character(self):
+        """Step 4: the map-independent character profile (status only; thumbnails of the visual references)."""
+        from .. import character_profile as CP
+        c = self.w.classic
+        return CP.status(c.store, c.profile) if CP.enabled(c.store) else None
 
     def monsters(self):
         from ..config import monster_key

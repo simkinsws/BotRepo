@@ -287,6 +287,8 @@ def main(argv=None):
         f = src.grab()
         return f.image if f.ok else None
 
+    from . import character_profile as CP          # step 4: one character profile, independent of maps
+    CP.migrate(store, maplib.old_store())
     session = MapSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=maplib.old_store())
     if not session.start():
         return 0

@@ -67,6 +67,8 @@ def main(argv=None):
             catalog = GC.Catalog(GC.ROOT, user_titles=MapTitleStore())
         except Exception as e:                    # a broken catalog never blocks the start: pack titles as before
             logging.getLogger("msbot.ui").warning("map catalog unavailable at start-up (%s) - pack titles used", e)
+    from . import character_profile as CP          # step 4: one character profile, independent of maps
+    CP.migrate(store, old)
     session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
                             catalog=catalog, client="cosmic" if catalog is not None else None)
     if not session.start():
