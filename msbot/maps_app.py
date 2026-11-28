@@ -183,6 +183,11 @@ class MapSession:
                  "only)", self.client, mid, label)
         return next((p for p in self.packs if maplib.is_unknown(p)), None)
 
+    def apply_identity(self, classic_window):
+        """Step 5: a recognised catalog identity -> that map's optional settings (lab); otherwise nothing changes."""
+        if self.identity is not None and hasattr(classic_window, "use_map_settings"):
+            classic_window.use_map_settings(self.identity[1], linked=self.identity[3] is not None)
+
     def _not_recognised(self, pictures, detail):
         if pictures == 0:
             self.start_note = None                   # no game picture: the chooser as before
@@ -199,6 +204,7 @@ class MapSession:
         """Show the chooser; on 'Open the bot' open the bot window for that map. False = the user quit. note: why it
         opened (F2), shown at the top of the chooser."""
         from PySide6.QtWidgets import QDialog
+        self.identity = None                         # chosen by hand: no recognised catalog identity (step 5)
         ch = self.make_chooser()
         if note:
             self._show_note(ch, note)
@@ -225,6 +231,7 @@ class MapSession:
         w.change_map_btn, w.map_label = btn, lbl
         hide_profile_switch(w)
         self.window = w
+        self.apply_identity(w)
         w.show()
         log.info("bot window opened for map %r", pack.name)
 

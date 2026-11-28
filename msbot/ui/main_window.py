@@ -186,6 +186,21 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Profile '{self.profile.name}' saved.", 4000)
         return True
 
+    map_id = None                                     # step 5: the catalog map id this window was opened for (lab)
+    map_settings_source = None
+
+    def use_map_settings(self, map_id, linked):
+        """Step 5 (lab): the farm values of this window come from the optional per-map settings of catalog `map_id`
+        (msbot.map_settings) - or, until the user saves something, from the set-up: as it is when it is LINKED to this
+        map, without the map-specific values when it is the shared Unknown-map set-up. Saving writes the map's own
+        settings; the set-up's farm.json is never changed again by this window."""
+        from .. import map_settings as MS
+        cfg, src = MS.load(self.store, map_id, self.store.profiles_dir / self.profile.name, legacy_is_shared=not linked)
+        self.map_id, self.map_settings_source = map_id, f"{src} '{self.profile.name}'"
+        self.farm.cfg = cfg
+        self.farm._saved_bounds = self.farm._bounds_key(cfg); self.farm._show_bounds()
+        log.info("farm values for map %s: %s", map_id, self.map_settings_source)
+
     def _app_settings(self):
         return dict(self.settings, window_title=self.title_edit.text().strip() or "MapleStory",
                     active_profile=self.profile.name)

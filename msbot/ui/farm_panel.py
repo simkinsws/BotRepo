@@ -322,6 +322,16 @@ class FarmPanel(QGroupBox):
     def _profile_dir(self):
         return self.main.store.profiles_dir / self.main.profile.name
 
+    def _save_cfg(self, cfg):
+        """Step 5: the farm values belong to the map the window was opened for (catalog id) when it has one (lab);
+        otherwise to the set-up profile, as before."""
+        mid = getattr(self.main, "map_id", None)
+        if mid:
+            from .. import map_settings as MS
+            MS.save(self.main.store, mid, cfg, source=getattr(self.main, "map_settings_source", None))
+        else:
+            save_farm(self._profile_dir(), cfg)
+
     def _current_cfg(self):
         s = self.settings_model
         return replace(self.cfg, attack_range_px=s.attack_range_px, platform_tol_px=s.platform_tol_px,
@@ -383,7 +393,7 @@ class FarmPanel(QGroupBox):
 
     def save(self):
         try:
-            self.cfg = self._current_cfg(); save_farm(self._profile_dir(), self.cfg)
+            self.cfg = self._current_cfg(); self._save_cfg(self.cfg)
         except (ValueError, OSError) as e:
             self.warn(str(e)); return False
         self._saved_bounds = self._bounds_key(self.cfg); self._show_bounds()
@@ -491,7 +501,7 @@ class FarmPanel(QGroupBox):
             if merged != c.screen_px_per_minimap_px or n0 + n != c.scale_samples:
                 self.cfg = replace(c, screen_px_per_minimap_px=merged, scale_samples=n0 + n)
                 try:
-                    save_farm(self._profile_dir(), self.cfg)
+                    self._save_cfg(self.cfg)
                     log.info("map scale measured: %.2f screen px per minimap px (%d walks: %d before + %d this "
                              "session at %.2f) - saved", merged, n0 + n, n0, n, est)
                 except (OSError, ValueError) as e:

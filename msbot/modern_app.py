@@ -52,6 +52,7 @@ def main(argv=None):
             w = ModernWindow(self.store)
             w.setWindowTitle(("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {pack.shown_name}")
             w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
+            self.apply_identity(w.classic)
             self.window = w
             if not react_preview.primary():
                 w.show()
