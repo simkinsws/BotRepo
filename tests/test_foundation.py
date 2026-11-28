@@ -142,6 +142,7 @@ class TestEngineIntegration(unittest.TestCase):
         self.assertEqual(o.marker_status, Status.OK)
         self.assertAlmostEqual(o.hp.percent, 72, delta=1.5); self.assertAlmostEqual(o.mp.percent, 31, delta=1.5)
         self.assertTrue(all(c[1] in (True, None) for c in startup_checks(o)), startup_checks(o))
+        self.assertTrue(startup_checks(o)[0][2].startswith("captured 1366x768"), startup_checks(o)[0])   # F10
         json.dumps(o.to_dict(), default=str)
         self.assertEqual(draw_observation(S.scene(), o).shape, (768, 1366, 3))
 
