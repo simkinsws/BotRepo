@@ -311,6 +311,40 @@ class MainWindow(QMainWindow):
         dlg.exec()
         return dlg
 
+    def _observe_map(self, r):
+        """Lab: the OBSERVED map identity (client, catalog map id) from the title check on every new picture
+        (title_check throttles itself to CHECK_S). Display only: the map guard and the farm logic do not use it."""
+        if self.geo_title is None or self.geometry is None:
+            return
+        mm = r.obs.minimap; rect = mm.rect if mm is not None else None
+        if rect is None:
+            self.geo_title.reset("minimap not found")                    # no minimap: nothing to identify
+            return
+        from ..geometry_catalog import recognition_titles
+        if getattr(self, "_pack_titles", None) is None:
+            try:
+                from .. import maplib
+                self._pack_titles = {p.id: p.title for p in maplib.load_packs()}
+            except Exception:                                            # display only
+                self._pack_titles = {}
+        self.geo_title.update(r.image, recognition_titles(self.geometry.catalog, self.GEO_CLIENT, self._pack_titles),
+                              rect)
+
+    def map_observed(self):
+        """{client, id, label, status, reason, geometry} of the observed map (lab), or None. id only when VERIFIED.
+        Display only - not the selected setup, not a farming or safety decision."""
+        if self.geo_title is None or self.geometry is None:
+            return None
+        st, cat = self.geo_title.state, self.geometry.catalog
+        mid = st.map_id if st.verified else None
+        if mid is None:
+            return {"client": self.GEO_CLIENT, "id": None, "label": None, "status": st.status, "reason": st.reason,
+                    "geometry": None}
+        from .. import map_names as MN
+        return {"client": self.GEO_CLIENT, "id": mid, "status": st.status, "reason": st.reason,
+                "label": cat.label(mid) if mid in cat.maps else MN.label(mid),
+                "geometry": "VALID" if cat.has(mid) else "none"}
+
     def _geometry_for(self, r):
         """(drawable or None, status text) for the overlay, or None when the layer is off. Display only (D49/D50).
         Identity = the catalog's title templates for this client, confirmed by msbot.title_check (full brightness,
@@ -319,11 +353,7 @@ class MainWindow(QMainWindow):
         if g is None or not g.enabled:
             return None
         mm = r.obs.minimap; rect = mm.rect if mm is not None else None
-        if rect is None:
-            self.geo_title.reset("minimap not found")                    # no minimap: nothing to identify
-            st = self.geo_title.state
-        else:
-            st = self.geo_title.update(r.image, g.catalog.titles(self.GEO_CLIENT), rect)
+        st = self.geo_title.state                                        # updated by _observe_map for this picture
         d = g.update(st.map_id, st.verified, r.image, rect)
         why = f" (title: {st.status} {st.reason})" if g.status == "UNAVAILABLE" else ""
         name = f" - {g.catalog.label(st.map_id)}" if st.map_id else ""      # descriptive name only, not identity
@@ -413,6 +443,7 @@ class MainWindow(QMainWindow):
         if r is None or r.obs.frame_id == self._shown_id:
             return
         self._shown_id = r.obs.frame_id; self._last = r
+        self._observe_map(r)
         self._update_overlay(r)
         self.view.set_image(r.annotated if r.annotated is not None else None)
         self._fill_table(r)

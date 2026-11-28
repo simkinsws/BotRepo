@@ -264,6 +264,18 @@ def pack_links(root=ROOT):
     return {p: {c: v["map_id"] for c, v in l.items() if v} for p, l in d.get("links", {}).items()}
 
 
+def recognition_titles(catalog, client, pack_titles=None):
+    """[(map id, title image)] that identify a map of `client`: the catalog titles (built-in + confirmed user
+    calibrations) plus the legacy pack titles (pack_titles = {pack id: image}) of packs LINKED to an id that has no
+    catalog title (pack_links.json). Geometry is not required for a linked pack title. One title per id."""
+    got = dict(catalog.titles(client))
+    if pack_titles:
+        for p, mid in ((p, l.get(client)) for p, l in pack_links(catalog.root).items()):
+            if mid and mid not in got and pack_titles.get(p) is not None:
+                got[mid] = pack_titles[p]
+    return sorted(got.items())
+
+
 def is_stale(root=ROOT):
     """True if catalog.json is missing, unreadable, of another schema or does not match the current files."""
     p = Path(root) / "catalog.json"

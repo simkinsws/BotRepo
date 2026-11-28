@@ -51,6 +51,22 @@ class MapPreview:
         self.last_id = out["id"]
         return out
 
+    def resolve_map(self, observed, pack):
+        """Step 3 (map architecture): the map to DISPLAY. The OBSERVED catalog id (title check VERIFIED; client-scoped,
+        no pack needed) when there is one; otherwise the selected setup (pack) as before - with the reason why the
+        observed map is not used. Never a text guess when an id is known."""
+        if observed and observed.get("id"):
+            mid = observed["id"]; has = self.catalog.has(mid)
+            out = {"id": mid if has else None, "label": observed.get("label"), "basis": "title",
+                   "reason": ("Recognised by its map title" if has else
+                              "Recognised by its map title - no geometry in the catalog for this map")}
+            self.last_id = out["id"]
+            return out
+        out = dict(self.resolve(pack))
+        if observed is not None and out["id"] is None:          # lab, nothing recognised now: say why (no stale map)
+            out["reason"] = f"Map not recognised right now ({observed.get('status')}: {observed.get('reason')})"
+        return out
+
     def _match(self, pack):
         try:
             cat = self.catalog

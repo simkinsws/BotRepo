@@ -35,6 +35,8 @@ def _png_uri(img, max_w=200, max_h=90):
     return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
 
 
+from ..maplib import UNKNOWN_MAP_ID as UNKNOWN_SETUP  # noqa: E402
+
 class PageData:
     def __init__(self, window, map_preview):
         self.w, self.mp = window, map_preview
@@ -60,8 +62,11 @@ class PageData:
         packs = getattr(f, "_all_packs", None) or []          # the packs the map guard already loaded (no reload)
         gt = getattr(c, "geo_title", None)
         return {"selected": None if pack is None else {"id": pack.id, "name": pack.name, "region": getattr(pack, "region", ""),
-                                                        "status": getattr(pack, "status", ""), "title": pack.title is not None},
-                "preview": self.mp.resolve(pack), "catalog": rows,
+                                                        "status": getattr(pack, "status", ""), "title": pack.title is not None,
+                                                        "unknown": pack.id == UNKNOWN_SETUP},
+                "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
+                "preview": self.mp.resolve_map(c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
+                                               pack), "catalog": rows,
                 "packs": [{"id": p.id, "name": p.name, "region": p.region, "status": p.status, "title": p.title is not None}
                           for p in packs],
                 "geometry": None if geo is None else {"enabled": geo.enabled, "status": geo.status, "reason": geo.reason},

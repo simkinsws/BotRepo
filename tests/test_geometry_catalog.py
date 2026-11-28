@@ -147,7 +147,9 @@ class TestLabWindowDisplay(unittest.TestCase):
 
     def show(self, w, frame, rect=RECT, dt=0.6):
         self.clk.t += dt
-        return w._geometry_for(SimpleNamespace(image=frame, obs=SimpleNamespace(minimap=SimpleNamespace(rect=rect) if rect else None)))
+        r = SimpleNamespace(image=frame, obs=SimpleNamespace(minimap=SimpleNamespace(rect=rect) if rect else None))
+        w._observe_map(r)                                           # step 3: poll() observes, then the overlay draws
+        return w._geometry_for(r)
 
     def test_hhg1_and_hhg2_are_drawn_automatically_without_a_map_profile(self):
         w = self.window()

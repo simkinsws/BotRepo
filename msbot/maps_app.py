@@ -136,13 +136,7 @@ class MapSession:
         legacy lab titles of the packs LINKED to an id (pack_links.json) that the catalog has no title for. Geometry is
         not required for a linked pack title. One title per id (the catalog one wins)."""
         from . import geometry_catalog as GC
-        got = dict(self.catalog.titles(self.client))
-        links = GC.pack_links(self.catalog.root)
-        for p in self.packs:
-            mid = links.get(p.id, {}).get(self.client)
-            if mid and mid not in got and p.title is not None:
-                got[mid] = p.title
-        return sorted(got.items())
+        return GC.recognition_titles(self.catalog, self.client, {p.id: p.title for p in self.packs})
 
     def _catalog_pack(self):
         """Step 2 (map architecture): identity = (client, catalog map id). Each picture: title_check observe/decide

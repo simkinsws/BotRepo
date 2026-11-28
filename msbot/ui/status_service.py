@@ -15,7 +15,8 @@ Snapshot JSON:
     {"schema": 1, "seq": n, "wall_ms": t, "changed": bool, "age_ms": int|null,
      "freshness": "not_connected" | "no_data" | "live" | "stale",
      "view": asdict(status.View), ...extra (map, mode, watching, overlay, geometry, lab, change_map,
-     area {left, right, x}, map_preview {id, label, basis, reason}, log)}
+     area {left, right, x}, map_observed {client, id, label, status, reason, geometry} | null (lab),
+     setup {id, name, unknown} | null (the selected legacy setup), map_preview {id, label, basis, reason}, log)}
 
 Freshness states:
 - "not_connected": the capture is not running.
@@ -249,6 +250,14 @@ class StatusService:
             log.exception("status subscriber %s failed (skipped; the bot is not affected)", token)
 
 
+def _setup(pack):
+    """The SELECTED setup (legacy map pack the bot was opened with) - distinct from the observed map."""
+    if pack is None:
+        return None
+    from .. import maplib
+    return {"id": pack.id, "name": pack.name, "unknown": maplib.is_unknown(pack)}
+
+
 def for_window(window):
     """The window's StatusService (created on first use; one per window; stopped when the window closes).
     Sources are the window's existing objects, read only: DashboardPage.view() (status.build), the header map
@@ -263,6 +272,8 @@ def for_window(window):
 
     def extra():
         geo = getattr(c, "geometry_chk", None)
+        obs_fn = getattr(c, "map_observed", None)
+        observed = obs_fn() if callable(obs_fn) else None      # lab: the map the title check sees (display only)
         sv = c.settings_model.values()                  # phase 3: settings from the model, not from widgets
         r = c.worker.latest() if c.worker is not None and c.worker.running else None
         mk = r.obs.marker if r is not None else None
@@ -271,7 +282,9 @@ def for_window(window):
                 "overlay": sv["overlay"], "geometry": bool(geo is not None and sv["geometry"]),
                 "lab": geo is not None, "change_map": not d.change_map_btn.isHidden(),
                 "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
-                "map_preview": preview.resolve(f.expected_map()),
+                "map_observed": observed,
+                "setup": _setup(f.expected_map()),
+                "map_preview": preview.resolve_map(observed, f.expected_map()),
                 "log": log_tail(c.log_view)}
 
     def result():
