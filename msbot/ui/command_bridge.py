@@ -80,6 +80,7 @@ class CommandBridge:
                          "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
                          "ui.show": self.ui_show, "logs.history": self.logs_history,
                          "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test,
+                         "alerts.set_channel": self.alerts_set_channel,
                          "ui.open_dialog": self.open_dialog,
                          # R3 (Practice scope): the EXISTING controller methods, nothing else
                          "farm.start": self.farm_start, "farm.stop": self.farm_stop,
@@ -226,6 +227,20 @@ class CommandBridge:
             raise Rejected("channel not saved")
         return "new private channel set and saved - use Copy channel name, then subscribe in the ntfy app"
 
+    def alerts_set_channel(self, a):
+        """D55 / G2: as typing a name in the Qt Alerts channel field (saved on Enter): validated, then the same
+        save_topic. '' removes the channel (phone alerts off). The name is never sent back to the page or logged."""
+        if set(a) != {"name"} or not isinstance(a["name"], str) or len(a["name"]) > 200:
+            raise Rejected("expected a channel name")
+        from .. import notify
+        t = a["name"].strip()
+        if t and not notify.valid_topic(t):
+            raise Rejected("channel name: 12-64 letters, digits, - or _")
+        self.w.classic.settings_model.set("alert_topic", t)          # -> the bound channel widget
+        if not self.w.classic.farm.save_topic():
+            raise Rejected("channel not saved")
+        return "channel saved - subscribe to it in the ntfy app" if t else "channel removed - phone alerts off"
+
     def alerts_test(self, a):
         """As the Qt 'Send test': the same farm.push in a background thread; the result shows on the Alerts screen."""
         _no_args(a)
@@ -293,7 +308,7 @@ class CommandBridge:
         if c.farm.loop is not None and c.farm.loop.snapshot().running:
             raise Rejected("already running")
         if mode not in self.REACT_MODES:
-            raise Rejected("only Practice can be started from this window - Walk modes: main window")
+            raise Rejected("only Practice can be started here - Walk modes: developer window only (supervised tests)")
         self._later(self.w.dashboard.start)                   # = the Dashboard's Start (connect if needed, start_farm)
         return "start requested (Practice)"
 
@@ -320,7 +335,7 @@ class CommandBridge:
             raise Rejected("unknown setting")
         name, value, c = a["name"], a["value"], self.w.classic
         if name == "mode" and value not in self.REACT_MODES:
-            raise Rejected("only Practice can be selected in this window - Walk modes: main window")
+            raise Rejected("only Practice can be selected here - Walk modes: developer window only (supervised tests)")
         if name == "geometry" and getattr(c, "geometry_chk", None) is None:
             raise Rejected("map geometry is not available in this setup")
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:

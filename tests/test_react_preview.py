@@ -90,7 +90,7 @@ class TestPrimary(unittest.TestCase):
         for k in ("qt_hidden_at_start", "react_visible", "primary", "quit_on_close", "qt_shown_by_command",
                   "user_close_only_hides", "programmatic_close_closes_both", "closing_react_stops_capture"):
             self.assertTrue(p[k], (k, p))
-        self.assertIn("Walk modes in the main window", p["title"])
+        self.assertIn("Walk modes: developer window only", p["title"])
 
     def test_not_primary_without_the_flag(self):
         env = {k: v for k, v in os.environ.items() if k not in (RP.ENV, RP.PRIMARY_ENV)}

@@ -53,7 +53,7 @@ class Bridge(unittest.TestCase):
     def test_allowlist_is_exactly_the_non_gameplay_actions(self):
         self.assertEqual(set(self.b.HANDLERS), {"logs.copy", "logs.export", "map.preview", "diag.copy",
                                                 "alerts.copy_channel", "ui.show", "logs.history",
-                                                "alerts.new_channel", "alerts.test", "ui.open_dialog",
+                                                "alerts.new_channel", "alerts.test", "ui.open_dialog", "alerts.set_channel",
                                                 "farm.start", "farm.stop", "estop.trigger", "estop.reset",
                                                 "settings.set", "capture.connect", "capture.disconnect",
                                                 "edges.set", "edges.clear", "farm.save", "setup.save", "capture.config"})
@@ -110,6 +110,22 @@ class Bridge(unittest.TestCase):
         from msbot.ui.page_data import PageData
         a = PageData(self.w, self.svc.map_preview).alerts(); self.assertEqual(a["last_test"]["state"], "ok")
         self.assertNotIn(name, json.dumps(self.replies) + json.dumps(a))              # the name never reaches the page
+        # G2: own channel typed in React - validated, saved as the Qt field; '' turns alerts off; never echoed
+        for bad in ("short", "has space in it!!", 12, None):
+            r = self.cmd("alerts.set_channel", {"name": bad}); self.assertFalse(r["ok"])
+        self.assertFalse(self.cmd("alerts.set_channel", {"name": "x" * 20, "extra": 1})["ok"])
+        self.assertEqual(c.settings_model.alert_topic, name)                         # rejected = unchanged
+        own = "my-own_channel-2026"
+        with self.assertLogs("msbot", "INFO") as lg:
+            r = self.cmd("alerts.set_channel", {"name": "  " + own + " "}); self.assertTrue(r["ok"], r)
+        self.assertNotIn(own, " ".join(lg.output))                                  # the name is not logged
+        self.assertEqual((c.settings_model.alert_topic, f.alert_topic.text()), (own, own))
+        self.assertEqual(c.store.load_app().get("ntfy_topic"), own)
+        r = self.cmd("alerts.set_channel", {"name": ""}); self.assertTrue(r["ok"]); self.assertIn("off", r["detail"])
+        self.assertEqual(c.store.load_app().get("ntfy_topic"), "")
+        self.assertEqual(PageData(self.w, self.svc.map_preview).alerts()["channel"], "not set")
+        self.assertNotIn(own, json.dumps(self.replies))
+        self.assertEqual(f.push.call_count, 1)                                       # no notification sent by setting
         dg = PageData(self.w, self.svc.map_preview).diagnostics()
         self.assertEqual((dg["file"], dg["scale"]), (c.file_path, c.scale_chk.isChecked()))
 
