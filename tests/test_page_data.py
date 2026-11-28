@@ -63,7 +63,7 @@ class Sections(unittest.TestCase):
         c.farm.alert_topic.setText("my-private-channel-123")
         d = self.pd.build(); text = json.dumps(d)
         self.assertEqual(set(d), {"maps", "settings", "monsters", "logs", "diagnostics", "farming", "alerts"})
-        self.assertEqual(d["alerts"], {"channel": "set", "valid": True})
+        self.assertEqual(d["alerts"], {"channel": "set", "valid": True, "last_test": None})
         self.assertNotIn("my-private-channel-123", text)                         # private: only "set"
         self.assertEqual(d["settings"]["bot"]["alert_channel"], "set")
         sv = c.settings_model.values()
@@ -97,7 +97,7 @@ class Sections(unittest.TestCase):
                 self.assertEqual(d["saved_msg"], qt.saved.text())
             self.assertEqual(d["estop"]["latched"], f.estop.latched)
             self.assertEqual(d["combat"]["attack_range_px"], f.range.value())
-        f.alert_topic.setText("bad name!"); self.assertEqual(self.pd.alerts(), {"channel": "set", "valid": False})
+        f.alert_topic.setText("bad name!"); self.assertEqual(self.pd.alerts(), {"channel": "set", "valid": False, "last_test": None})
         self.assertNotIn("bad name", json.dumps(self.pd.alerts()))
         c.stop()
 

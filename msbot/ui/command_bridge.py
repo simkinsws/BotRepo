@@ -1,8 +1,13 @@
 """Allowlisted UI COMMAND BRIDGE, React page -> Python (UI architecture phase 5, user-approved 2026-11-28).
 
 Scope: NON-GAMEPLAY UI actions only.
-- Allowed: copying / exporting the log, browsing catalog map previews, copying diagnostics, copying the private alert
-  channel (Python copies it; the page never receives the name), and bringing the main window to one of its pages.
+- Allowed:
+  - copying / exporting the log, and the full log history on demand;
+  - browsing catalog map previews;
+  - copying diagnostics;
+  - the phone alert channel: copy it (Python copies it; the page never receives the name), generate a new private
+    one, and send a test push (in the background, at most once per 10 s, the same push as the Qt Alerts page);
+  - bringing the main window to one of its pages.
 - Not reachable: start, stop, connect, mode, "I'm watching", edges, settings, calibration, emergency stop / reset,
   or any other gameplay or safety control. There is no handler for them, so they are rejected.
 
@@ -58,16 +63,19 @@ def _no_args(a):
 
 
 class CommandBridge:
-    def __init__(self, window, service, reply, send_map=None, clipboard=None, export_dir=None, clock=time.monotonic):
-        """reply(dict) / send_map(payload) go to the page; clipboard: an object with setText (Qt clipboard)."""
-        self.w, self.svc, self.reply, self.send_map = window, service, reply, send_map
+    def __init__(self, window, service, reply, send_map=None, clipboard=None, export_dir=None, clock=time.monotonic,
+                 send_history=None):
+        """reply(dict) / send_map(payload) / send_history(lines) go to the page; clipboard: has setText (Qt clipboard)."""
+        self.w, self.svc, self.reply, self.send_map, self.send_history = window, service, reply, send_map, send_history
+        self._last_test = -1e18
         self.clipboard, self.clock = clipboard, clock
         self.export_dir = Path(export_dir) if export_dir else None
         self._times = deque()
         self.audit = deque(maxlen=200)               # (cmd, ok, detail) - also in the log
         self.HANDLERS = {"logs.copy": self.logs_copy, "logs.export": self.logs_export, "map.preview": self.map_preview,
                          "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
-                         "ui.show": self.ui_show}
+                         "ui.show": self.ui_show, "logs.history": self.logs_history,
+                         "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test}
 
     # ---------------------------------------------------------------- entry points
     def handle_console(self, message, source_is_local):
@@ -187,6 +195,49 @@ class CommandBridge:
             raise Rejected("no clipboard")
         self.clipboard.setText(t)
         return "channel name copied"                      # never the name itself
+
+    def logs_history(self, a):
+        lines = self._log_lines(*_filter_args(a))                     # the log view keeps at most 2000 lines
+        if self.send_history is None:
+            raise Rejected("no history view")
+        from .modern.logs_page import parse
+        self.send_history([list(parse(t)) for t in lines])
+        return f"{len(lines)} lines"
+
+    def alerts_new_channel(self, a):
+        """As the Qt 'Generate private channel': a new random name, saved. The name is never sent to the page."""
+        _no_args(a)
+        from .. import notify
+        f = self.w.classic.farm
+        self.w.classic.settings_model.set("alert_topic", notify.suggest_topic())   # -> the bound channel widget
+        if not f.save_topic():
+            raise Rejected("channel not saved")
+        return "new private channel set and saved - use Copy channel name, then subscribe in the ntfy app"
+
+    def alerts_test(self, a):
+        """As the Qt 'Send test': the same farm.push in a background thread; the result shows on the Alerts screen."""
+        _no_args(a)
+        import threading
+        t = self.w.classic.settings_model.alert_topic.strip()
+        if not t:
+            raise Rejected("no channel set")
+        now = self.clock()
+        if now - self._last_test < 10.0:
+            raise Rejected("a test was sent less than 10 s ago")
+        self._last_test = now
+        push, w = self.w.classic.farm.push, self.w
+        w._alert_test = {"state": "sending", "detail": "", "at": time.strftime("%H:%M:%S")}
+
+        def run():
+            try:
+                ok, detail = push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+            except Exception as e:                                   # network trouble never reaches the bot
+                ok, detail = False, type(e).__name__
+            w._alert_test = {"state": "ok" if ok else "failed", "detail": "" if ok else str(detail)[:120],
+                             "at": time.strftime("%H:%M:%S")}
+            log.info("alert test push: %s %s", "sent" if ok else "FAILED", "" if ok else detail)
+        threading.Thread(target=run, daemon=True, name="test-push").start()
+        return "sending test notification..."
 
     def ui_show(self, a):
         if set(a) != {"page"} or a["page"] not in QT_PAGES:

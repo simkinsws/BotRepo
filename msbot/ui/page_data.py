@@ -119,6 +119,7 @@ class PageData:
                 "frame": list(r.obs.frame_size) if r is not None and getattr(r.obs, "frame_size", None) else None,
                 "capture": r.obs.capture.value if r is not None else None,
                 "source": c.source_box.currentText(), "window_title": c.title_edit.text(),
+                "file": getattr(c, "file_path", None), "scale": c.scale_chk.isChecked(),
                 "recognition": rows, "estop": {"latched": c.farm.estop.latched, "reason": c.farm.estop.reason},
                 "geometry": None if geo is None else {"enabled": geo.enabled, "status": geo.status, "reason": geo.reason}}
 
@@ -152,7 +153,8 @@ class PageData:
         """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid."""
         from .. import notify
         t = self.w.classic.settings_model.alert_topic.strip()
-        return {"channel": "set" if t else "not set", "valid": bool(t) and notify.valid_topic(t)}
+        return {"channel": "set" if t else "not set", "valid": bool(t) and notify.valid_topic(t),
+                "last_test": getattr(self.w, "_alert_test", None)}
 
     def build(self):
         out = {}

@@ -131,7 +131,8 @@ def _classes():
             self.commands = CommandBridge(window, self.service, reply=lambda d: js_call("__msbotReply", d),
                                           send_map=lambda p: js_call("__msbotCatalogMap", p),
                                           clipboard=QGuiApplication.clipboard(),
-                                          export_dir=Path(window.classic.store.root) / "exports")
+                                          export_dir=Path(window.classic.store.root) / "exports",
+                                          send_history=lambda lines: js_call("__msbotLogHistory", lines))
             self.page.on_command = self.commands.handle_console
             s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
             for attr, on in ((A.LocalContentCanAccessRemoteUrls, False), (A.JavascriptCanOpenWindows, False),

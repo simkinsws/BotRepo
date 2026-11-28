@@ -41,9 +41,9 @@ class Bridge(unittest.TestCase):
         st = ConfigStore(d); st.save_profile(S.profile())
         self.w = ModernWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left")))); self.addCleanup(self.w.close)
         self.c = self.w.classic; self.svc = SS.for_window(self.w)
-        self.replies, self.maps, self.clip, self.t = [], [], Clip(), [0.0]
+        self.replies, self.maps, self.clip, self.t, self.hist = [], [], Clip(), [0.0], []
         self.b = CB.CommandBridge(self.w, self.svc, self.replies.append, self.maps.append, self.clip, d / "exports",
-                                  clock=lambda: self.t[0])
+                                  clock=lambda: self.t[0], send_history=self.hist.append)
 
     def cmd(self, cmd, args=None, rid=1, advance=0.2):
         self.t[0] += advance
@@ -52,7 +52,8 @@ class Bridge(unittest.TestCase):
 
     def test_allowlist_is_exactly_the_non_gameplay_actions(self):
         self.assertEqual(set(self.b.HANDLERS), {"logs.copy", "logs.export", "map.preview", "diag.copy",
-                                                "alerts.copy_channel", "ui.show"})
+                                                "alerts.copy_channel", "ui.show", "logs.history",
+                                                "alerts.new_channel", "alerts.test"})
         for name in GAMEPLAY:
             r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
 
@@ -83,6 +84,31 @@ class Bridge(unittest.TestCase):
         self.assertIsNone(self.clip.text)
         self.assertTrue(self.b.handle_console(CB.PREFIX + json.dumps({"id": 10, "cmd": "diag.copy"}), True))
         self.assertTrue(self.replies[-1]["ok"]); self.assertIsNotNone(self.clip.text)
+
+    def test_log_history_and_alert_channel_actions(self):
+        from unittest import mock
+        c, f = self.c, self.c.farm
+        c.log_view.appendPlainText("12:00:00 INFO    msbot.ui: an info line")
+        c.log_view.appendPlainText("12:00:01 WARNING msbot.farm: a warning line")
+        r = self.cmd("logs.history", {"level": "WARNING"}); self.assertTrue(r["ok"])
+        self.assertEqual([x[3] for x in self.hist[-1]], ["a warning line"])
+        self.assertIn("no channel", self.cmd("alerts.test")["detail"])                # nothing to send to
+        r = self.cmd("alerts.new_channel"); self.assertTrue(r["ok"])
+        name = c.settings_model.alert_topic
+        from msbot import notify
+        self.assertTrue(notify.valid_topic(name)); self.assertEqual(f.alert_topic.text(), name)
+        self.assertEqual(c.store.load_app().get("ntfy_topic"), name)                 # saved like the Qt button
+        f.push = mock.Mock(return_value=(True, "HTTP 200"))
+        r = self.cmd("alerts.test", advance=20); self.assertTrue(r["ok"])
+        pump(lambda: getattr(self.w, "_alert_test", {}).get("state") == "ok", 5)
+        f.push.assert_called_once_with(name, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
+        self.assertIn("less than 10 s", self.cmd("alerts.test", advance=1)["detail"])  # rate limited
+        self.assertEqual(f.push.call_count, 1)
+        from msbot.ui.page_data import PageData
+        a = PageData(self.w, self.svc.map_preview).alerts(); self.assertEqual(a["last_test"]["state"], "ok")
+        self.assertNotIn(name, json.dumps(self.replies) + json.dumps(a))              # the name never reaches the page
+        dg = PageData(self.w, self.svc.map_preview).diagnostics()
+        self.assertEqual((dg["file"], dg["scale"]), (c.file_path, c.scale_chk.isChecked()))
 
     def test_allowed_actions_do_only_their_ui_job(self):
         c, f = self.c, self.c.farm
