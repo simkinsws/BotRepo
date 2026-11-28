@@ -80,6 +80,8 @@ class Sections(unittest.TestCase):
         if last.strip():
             self.assertTrue(d["logs"] and last.endswith(d["logs"][-1][3]))
         self.assertEqual(len(d["maps"]["catalog"]), len(self.pd.mp.catalog.maps))
+        if getattr(c, "geometry", None) is None:                      # environment-agnostic: no client assumed
+            self.assertFalse(d["maps"]["lab"]); self.assertTrue(all(r["user_title"] is None for r in d["maps"]["catalog"]))
         c.stop()
 
     def test_farming_texts_equal_the_qt_farming_page(self):

@@ -1,7 +1,8 @@
 """Allowlisted UI COMMAND BRIDGE, React page -> Python (UI architecture phase 5, user-approved 2026-11-28).
 
-Scope (phase 5 + R3): NON-GAMEPLAY UI actions, plus the bot controls of the approved R3 scope (controlled Cosmic Lab,
-Practice only), each calling the EXISTING controller method.
+Scope (phase 5 + R3): NON-GAMEPLAY UI actions, plus the bot controls of the approved R3 scope (Practice only), each
+calling the EXISTING controller method. Environment-agnostic: availability follows the controller's capabilities
+(e.g. a geometry layer), never the game client; validation so far in the controlled lab.
 - Allowed:
   - copying / exporting the log, and the full log history on demand;
   - browsing catalog map previews;
@@ -80,7 +81,7 @@ class CommandBridge:
                          "ui.show": self.ui_show, "logs.history": self.logs_history,
                          "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test,
                          "ui.open_dialog": self.open_dialog,
-                         # R3 (controlled Cosmic Lab Practice scope): the EXISTING controller methods, nothing else
+                         # R3 (Practice scope): the EXISTING controller methods, nothing else
                          "farm.start": self.farm_start, "farm.stop": self.farm_stop,
                          "estop.trigger": self.estop_trigger, "estop.reset": self.estop_reset,
                          "settings.set": self.settings_set, "capture.connect": self.capture_connect,
@@ -259,7 +260,7 @@ class CommandBridge:
             raise Rejected("unknown dialog")
         c = self.w.classic
         if a["name"] == "map_title_wizard" and getattr(c, "geometry_chk", None) is None:
-            raise Rejected("map title calibration exists only in the Cosmic lab")
+            raise Rejected("map title calibration is not available in this setup")
         from PySide6.QtCore import QTimer
         QTimer.singleShot(0, getattr(c, self.DIALOGS[a["name"]]))
         return f"opening {a['name'].replace('_', ' ')} (native window)"
@@ -313,7 +314,7 @@ class CommandBridge:
         if name == "mode" and value not in self.REACT_MODES:
             raise Rejected("only Practice can be selected in this window - Walk modes: main window")
         if name == "geometry" and getattr(c, "geometry_chk", None) is None:
-            raise Rejected("map geometry exists only in the Cosmic lab")
+            raise Rejected("map geometry is not available in this setup")
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
             raise Rejected("unknown attack key")
         f = c.farm

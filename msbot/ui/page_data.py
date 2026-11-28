@@ -46,16 +46,19 @@ class PageData:
         pack = f.expected_map()
         cat = self.mp.catalog
         store = getattr(cat, "user_titles", None)
+        geo = getattr(c, "geometry", None)
+        client = getattr(c, "GEO_CLIENT", None) if geo is not None else None   # the controller's own client, if any
         rows = []
         for mid in sorted(cat.maps):
             e = cat.maps[mid]
-            user = store.status("cosmic", mid) if store is not None and mid in store.map_ids("cosmic") else None
+            user = (store.status(client, mid) if store is not None and client and mid in store.map_ids(client)
+                    else None)
             rows.append({"id": mid, "label": cat.label(mid), "status": e.get("status"), "floors": e.get("floors"),
                          "ropes": e.get("ropes"), "warnings": len(e.get("warnings") or []),
                          "errors": len(e.get("errors") or []), "titles": sorted((e.get("titles") or {}).keys()),
                          "user_title": user})
         packs = getattr(f, "_all_packs", None) or []          # the packs the map guard already loaded (no reload)
-        geo = getattr(c, "geometry", None); gt = getattr(c, "geo_title", None)
+        gt = getattr(c, "geo_title", None)
         return {"selected": None if pack is None else {"id": pack.id, "name": pack.name, "region": getattr(pack, "region", ""),
                                                         "status": getattr(pack, "status", ""), "title": pack.title is not None},
                 "preview": self.mp.resolve(pack), "catalog": rows,
