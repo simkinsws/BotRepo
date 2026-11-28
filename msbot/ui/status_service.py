@@ -268,7 +268,7 @@ def for_window(window):
     d, c = window.dashboard, window.classic
     f = c.farm
     from .map_preview import MapPreview
-    preview = MapPreview(getattr(getattr(c, "geometry", None), "catalog", None))   # the lab layer's catalog if loaded
+    preview = MapPreview(lambda: getattr(getattr(c, "geometry", None), "catalog", None))   # the CURRENT lab catalog
 
     def extra():
         geo = getattr(c, "geometry_chk", None)
@@ -284,6 +284,7 @@ def for_window(window):
                 "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
                 "map_observed": observed,
                 "setup": _setup(f.expected_map()),
+                "settings_map": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
                 "map_preview": preview.resolve_map(observed, f.expected_map()),
                 "log": log_tail(c.log_view)}
 

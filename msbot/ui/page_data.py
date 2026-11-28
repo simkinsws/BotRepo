@@ -164,7 +164,10 @@ class PageData:
                 "combat": {"attack_key": v["attack_key"], "attack_range_px": v["attack_range_px"],
                            "platform_tol_px": v["platform_tol_px"]},
                 "keys": [f.attack_key.itemData(i) for i in range(f.attack_key.count())],   # the Qt combo's choices
-                "estop": {"latched": f.estop.latched, "reason": f.estop.reason}}
+                "estop": {"latched": f.estop.latched, "reason": f.estop.reason},
+                # step 6: whose values these are vs the map the game shows now (never switched automatically)
+                "values_for": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
+                "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None}
 
     def alerts(self):
         """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid."""

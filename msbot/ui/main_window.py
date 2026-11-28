@@ -201,6 +201,15 @@ class MainWindow(QMainWindow):
         self.farm._saved_bounds = self.farm._bounds_key(cfg); self.farm._show_bounds()
         log.info("farm values for map %s: %s", map_id, self.map_settings_source)
 
+    def settings_map(self):
+        """{id, label} of the map whose farm values this window holds (step 5), or None (set-up values)."""
+        if not self.map_id:
+            return None
+        cat = self.geometry.catalog if self.geometry is not None else None
+        from .. import map_names as MN
+        return {"id": self.map_id, "label": cat.label(self.map_id) if cat is not None and self.map_id in cat.maps
+                else MN.label(self.map_id)}
+
     def _app_settings(self):
         return dict(self.settings, window_title=self.title_edit.text().strip() or "MapleStory",
                     active_profile=self.profile.name)

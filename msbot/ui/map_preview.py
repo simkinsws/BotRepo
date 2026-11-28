@@ -27,13 +27,23 @@ def _key(s):
 
 class MapPreview:
     def __init__(self, catalog=None):
-        self._catalog = catalog
+        """catalog: a Catalog, or a callable returning the current one (the lab layer replaces its catalog after a
+        title calibration or the geometry toggle - step 6: the preview always uses the current object)."""
+        self._source = catalog if callable(catalog) and not hasattr(catalog, "maps") else None
+        self._catalog = None if self._source is not None else catalog
         self._resolved = {}           # (pack id, name, region) -> dict
         self._payloads = {}           # map id -> dict
         self.last_id = None
 
     @property
     def catalog(self):
+        if self._source is not None:
+            cur = self._source()
+            if cur is not None:
+                if cur is not self._catalog:
+                    self._resolved.clear(); self._payloads.clear()     # another index: no stale picture / match
+                    self._catalog = cur
+                return cur
         if self._catalog is None:
             from .. import geometry_catalog as GC
             self._catalog = GC.Catalog(GC.ROOT)       # reads the generated index only (no rebuild, no per-frame work)
