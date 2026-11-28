@@ -107,6 +107,31 @@ class R3(unittest.TestCase):
             self.assertFalse(self.c.worker.running)
         self.kb.assert_not_called()
 
+    def test_change_map_uses_the_launchers_own_button_and_only_when_offered(self):
+        self.assertIn("not available", self.cmd("ui.open_dialog", {"name": "change_map"})["detail"])
+        hit = mock.Mock(); self.w.set_map("Henesys", hit)                # what the launcher does
+        self.assertTrue(self.cmd("ui.open_dialog", {"name": "change_map"})["ok"]); hit.assert_called_once()
+        self.kb.assert_not_called()
+
+    def test_save_setup_and_choose_file_call_the_qt_methods(self):
+        with mock.patch.object(self.c, "save_profile") as sp, mock.patch.object(self.c, "choose_file") as cf:
+            self.assertTrue(self.cmd("setup.save")["ok"]); sp.assert_called_once_with()
+            self.assertTrue(self.cmd("ui.open_dialog", {"name": "choose_file"})["ok"]); cf.assert_called_once()
+        self.assertFalse(self.cmd("setup.save", {"x": 1})["ok"])
+
+    def test_capture_settings_reach_the_classic_widgets_only_while_disconnected(self):
+        self.assertTrue(self.cmd("capture.config", {"source": "window", "title": "  Maple Lab "})["ok"])
+        self.assertEqual((self.c.source_box.currentIndex(), self.c.title_edit.text()), (0, "Maple Lab"))
+        self.assertTrue(self.cmd("capture.config", {"source": "file", "scale": True})["ok"])
+        self.assertEqual((self.c.source_box.currentIndex(), self.c.scale_chk.isChecked()), (1, True))
+        for bad in ({}, {"source": "net"}, {"title": ""}, {"title": "x" * 101}, {"scale": "yes"}, {"port": 1}):
+            self.assertFalse(self.cmd("capture.config", bad)["ok"], bad)
+        self.cmd("capture.config", {"source": "window"})
+        self.assertTrue(self.cmd("capture.connect")["ok"]); pump(lambda: self.c.worker and self.c.worker.running, 6)
+        self.assertIn("disconnect first", self.cmd("capture.config", {"title": "Other"})["detail"])
+        self.assertEqual(self.c.title_edit.text(), "Maple Lab")
+        self.cmd("capture.disconnect"); self.kb.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

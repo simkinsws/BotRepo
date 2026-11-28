@@ -123,6 +123,7 @@ class PageData:
                 "capture": r.obs.capture.value if r is not None else None,
                 "source": c.source_box.currentText(), "window_title": c.title_edit.text(),
                 "file": getattr(c, "file_path", None), "scale": c.scale_chk.isChecked(),
+                "source_index": c.source_box.currentIndex(),
                 "recognition": rows, "estop": {"latched": c.farm.estop.latched, "reason": c.farm.estop.reason},
                 "geometry": None if geo is None else {"enabled": geo.enabled, "status": geo.status, "reason": geo.reason}}
 

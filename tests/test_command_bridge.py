@@ -56,7 +56,7 @@ class Bridge(unittest.TestCase):
                                                 "alerts.new_channel", "alerts.test", "ui.open_dialog",
                                                 "farm.start", "farm.stop", "estop.trigger", "estop.reset",
                                                 "settings.set", "capture.connect", "capture.disconnect",
-                                                "edges.set", "edges.clear", "farm.save"})
+                                                "edges.set", "edges.clear", "farm.save", "setup.save", "capture.config"})
         for name in GAMEPLAY:
             r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
 

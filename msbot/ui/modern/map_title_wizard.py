@@ -273,7 +273,7 @@ class MapTitleWizard(QDialog):
             hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Fixed); self.table.setColumnWidth(i, w)
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.table.setStyleSheet(f"""QTableWidget {{ background: {T.CARD}; border: none; }}
-            QTableWidget::item {{ padding: 4px 8px; border-bottom: 1px solid {T.DIVIDER}; }}
+            QTableWidget::item {{ padding: 4px 8px; border-bottom: 1px solid {T.DIVIDER}; color: {T.TEXT}; }}
             QTableWidget::item:selected {{ background: {T.ACCENT_SOFT}; color: {T.TEXT}; }}
             QHeaderView::section {{ background: {T.CARD}; color: {T.TEXT_MUTED}; border: none;
                 border-bottom: 1px solid {T.DIVIDER}; padding: 8px; font-weight: 600; }}""")

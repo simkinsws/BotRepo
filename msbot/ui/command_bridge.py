@@ -86,7 +86,8 @@ class CommandBridge:
                          "estop.trigger": self.estop_trigger, "estop.reset": self.estop_reset,
                          "settings.set": self.settings_set, "capture.connect": self.capture_connect,
                          "capture.disconnect": self.capture_disconnect, "edges.set": self.edges_set,
-                         "edges.clear": self.edges_clear, "farm.save": self.farm_save}
+                         "edges.clear": self.edges_clear, "farm.save": self.farm_save,
+                         "setup.save": self.setup_save, "capture.config": self.capture_config}
 
     # ---------------------------------------------------------------- entry points
     def handle_console(self, message, source_is_local):
@@ -253,12 +254,19 @@ class CommandBridge:
     # R2: the EXISTING native dialogs, opened by the controller's own methods (unchanged, with their own checks, e.g.
     # "connect first"). They run after this command's reply (the bridge never blocks inside a dialog).
     DIALOGS = {"map_title_wizard": "calibrate_map_title", "monster_wizard": "monster_wizard",
-               "calibration": "calibrate", "startup_checks": "diagnostics"}
+               "calibration": "calibrate", "startup_checks": "diagnostics", "choose_file": "choose_file"}
 
     def open_dialog(self, a):
-        if set(a) != {"name"} or a["name"] not in self.DIALOGS:
+        if set(a) != {"name"} or a["name"] not in tuple(self.DIALOGS) + ("change_map",):
             raise Rejected("unknown dialog")
         c = self.w.classic
+        if a["name"] == "change_map":                         # the launcher's own Change map flow (stops the bot,
+            b = self.w.dashboard.change_map_btn               # offers to save, shows the native map chooser)
+            if b.isHidden():
+                raise Rejected("change map is not available in this setup")
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, b.click)
+            return "opening the map chooser (native window)"
         if a["name"] == "map_title_wizard" and getattr(c, "geometry_chk", None) is None:
             raise Rejected("map title calibration is not available in this setup")
         from PySide6.QtCore import QTimer
@@ -361,6 +369,35 @@ class CommandBridge:
         _no_args(a)
         self._later(self.w.classic.farm.save)
         return "save requested"
+
+    def setup_save(self, a):
+        _no_args(a)
+        self._later(self.w.classic.save_profile)                # = the Qt "Save setup" (native error message if any)
+        return "save setup requested"
+
+    def capture_config(self, a):
+        """The capture settings of the Qt Diagnostics page (the same classic widgets), only while not connected."""
+        if not a or set(a) - {"source", "title", "scale"}:
+            raise Rejected("unknown capture setting")
+        c = self.w.classic
+        if c.worker is not None and c.worker.running:
+            raise Rejected("disconnect first")
+        if "source" in a and a["source"] not in ("window", "file"):
+            raise Rejected("bad source")
+        if "title" in a and (not isinstance(a["title"], str) or not 0 < len(a["title"].strip()) <= 100):
+            raise Rejected("bad window title")
+        if "scale" in a and not isinstance(a["scale"], bool):
+            raise Rejected("bad scale value")
+
+        def apply():
+            if "source" in a:
+                c.source_box.setCurrentIndex(0 if a["source"] == "window" else 1)
+            if "title" in a:
+                c.title_edit.setText(a["title"].strip())
+            if "scale" in a:
+                c.scale_chk.setChecked(a["scale"])
+        self._later(apply)
+        return "capture settings applied"
 
     def ui_show(self, a):
         if set(a) != {"page"} or a["page"] not in QT_PAGES:
