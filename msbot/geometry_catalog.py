@@ -253,6 +253,17 @@ class Catalog:
         self._titles = {}
 
 
+def pack_links(root=ROOT):
+    """{pack id: {client: map id}} - the reviewed links of the legacy map packs to their client-scoped identity
+    (pack_links.json, tools/link_packs.py). Only linked clients appear; {} if the file is missing or unreadable.
+    A link says nothing about geometry, configuration or operational support."""
+    try:
+        d = json.loads((Path(root) / "pack_links.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {p: {c: v["map_id"] for c, v in l.items() if v} for p, l in d.get("links", {}).items()}
+
+
 def is_stale(root=ROOT):
     """True if catalog.json is missing, unreadable, of another schema or does not match the current files."""
     p = Path(root) / "catalog.json"
