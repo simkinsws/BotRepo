@@ -200,6 +200,14 @@ class GeoPreview(QLabel):
     def resizeEvent(self, e):
         super().resizeEvent(e); self._render()
 
+    # C2: a QLabel's size hint follows its pixmap; the pixmap is rendered to the label's size, so the hint grew with
+    # every resize and pushed the footer (Verify & Save) out of the window. The preview only takes the space it gets.
+    def minimumSizeHint(self):
+        return self.minimumSize()
+
+    def sizeHint(self):
+        return self.minimumSize()
+
     def _render(self):
         if self._img is None:
             return
@@ -459,12 +467,17 @@ class MapTitleWizard(QDialog):
         self.check_card = f4
         sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.Shape.NoFrame); sa.setWidget(f4)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)          # scrolls only if too short
+        self.check_scroll = sa; self._fit_check_scroll()   # C1: room for the card AND the vertical scroll bar
         right.addWidget(sa, 1)
         foot = QHBoxLayout(); foot.setSpacing(T.SPACE_M)
         b = _btn("Back"); b.clicked.connect(lambda: self.go(0)); foot.addWidget(b); foot.addStretch(1)
         self.next2 = _btn("Next: Validate && Save", "chevron-right", primary=True); self.next2.clicked.connect(self.next_step)
         trailing_icon(self.next2); foot.addWidget(self.next2); right.addLayout(foot); h.addLayout(right)
         return page
+
+    def _fit_check_scroll(self):
+        sa = self.check_scroll
+        sa.setMinimumWidth(self.check_card.minimumWidth() + sa.verticalScrollBar().sizeHint().width() + 2)
 
     def _connect(self):
         if self.connect_game:
@@ -638,7 +651,7 @@ class MapTitleWizard(QDialog):
         for f in self.left_cards:                     # step 2: the map card + instructions become one line
             f.setVisible(not on)
         self.info_compact.setVisible(on)
-        self.check_card.setMinimumWidth(250 if on else 300)
+        self.check_card.setMinimumWidth(250 if on else 300); self._fit_check_scroll()
         self.save_right.setMinimumWidth(330 if on else 400)
         self.save_split.setStretch(0, 1 if on else 3); self.save_split.setStretch(1, 1 if on else 2)
         self.save_btn.setText("  Verify && Save" if on else "  Verify && Save Calibration")

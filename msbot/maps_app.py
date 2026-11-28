@@ -62,17 +62,32 @@ class MapSession:
         self.ask_save = ask_save                    # tests: callable(text) -> "save" | "discard" | "cancel"
         self.window = None; self.pack = None
 
+    start_note = None
+
+    @staticmethod
+    def _show_note(ch, note):
+        from PySide6.QtWidgets import QLabel
+        lbl = QLabel(note); lbl.setWordWrap(True); lbl.setObjectName("startNote")
+        lbl.setStyleSheet("color: #F5B94A; padding: 6px 2px;")
+        lay = ch.layout()
+        if lay is not None and hasattr(lay, "insertWidget"):
+            lay.insertWidget(0, lbl)
+        ch.start_note_label = lbl
+
     def make_chooser(self):                         # replaceable in tests
         from .ui.map_chooser import MapChooser
         return MapChooser(self.store, self.packs, grab=self.grab, old_store=self.old_store)
 
+    START_TRIES, START_GAP_S = 6, 0.5               # F2: up to ~3 s of pictures before asking the user
+
     def start(self):
-        """Phase 3 start-up: open the map the game shows without asking (known title -> its pack; game visible but no
-        known title -> Unknown map, Practice only). No game picture -> the chooser, as before. 'Change map' always
+        """Phase 3 start-up: open the map the game shows without asking (known title -> its pack). F2: the title is
+        checked on up to START_TRIES pictures (every score is logged); if no known title is recognised - or there is
+        no game picture - the chooser opens with the reason (Unknown map stays selectable there). 'Change map' always
         shows the chooser."""
         pack = self.auto_pack()
         if pack is None:
-            return self.choose()
+            return self.choose(note=self.start_note)
         from . import maplib
         maplib.build_profile(self.store, pack, old_store=self.old_store)
         s = self.store.load_app(); s["active_profile"] = pack.id; self.store.save_app(s)
@@ -81,19 +96,50 @@ class MapSession:
         return True
 
     def auto_pack(self):
+        """The pack whose minimap title is recognised (score >= maplib.TITLE_MIN, unchanged), or None with
+        self.start_note set. Bounded retries; read-only (pictures only)."""
+        import time
         from . import maplib
-        frame = self.grab() if self.grab else None
-        if frame is None:
-            return None
-        found = maplib.recognised(frame, [p for p in self.packs if not maplib.is_unknown(p)])
-        if found is not None:
-            return found
-        return next((p for p in self.packs if maplib.is_unknown(p)), None)
+        known = [p for p in self.packs if not maplib.is_unknown(p)]
+        sleep = getattr(self, "sleep", time.sleep)
+        best, pictures = 0.0, 0
+        for i in range(self.START_TRIES):
+            frame = self.grab() if self.grab else None
+            if frame is None:
+                log.info("startup map check %d/%d: no game picture", i + 1, self.START_TRIES)
+            else:
+                pictures += 1
+                sc = maplib.identify(frame, known)
+                top = sc[0] if sc else (0.0, None)
+                nxt = sc[1][0] if len(sc) > 1 else 0.0
+                best = max(best, top[0])
+                log.info("startup map check %d/%d: best %.3f (%s), next %.3f, needed %.2f", i + 1, self.START_TRIES,
+                         top[0], top[1].id if top[1] is not None else "-", nxt, maplib.TITLE_MIN)
+                if top[0] >= maplib.TITLE_MIN:
+                    return top[1]
+            if self.grab is None or (frame is None and pictures == 0):
+                break                                # no game at all: the chooser at once, as before
+            if i < self.START_TRIES - 1:
+                sleep(self.START_GAP_S)
+        if pictures == 0:
+            self.start_note = None                   # no game picture: the chooser as before
+        else:
+            self.start_note = ("The map was not recognised automatically (best title match %.2f, %.2f needed). The "
+                               "minimap title may be hidden or unreadable - for example the minimap is closed or "
+                               "minimised, another window covers the top-left of the game, a loading screen - or this "
+                               "map has no farming setup yet. Choose your map below (or Unknown map, Practice only)."
+                               % (best, maplib.TITLE_MIN))
+        log.warning("startup map check: no known map title recognised (%d picture(s), best %.3f) - asking the user",
+                    pictures, best)
+        return None
 
-    def choose(self):
-        """Show the chooser; on 'Open the bot' open the bot window for that map. False = the user quit."""
+    def choose(self, note=None):
+        """Show the chooser; on 'Open the bot' open the bot window for that map. False = the user quit. note: why it
+        opened (F2), shown at the top of the chooser."""
         from PySide6.QtWidgets import QDialog
         ch = self.make_chooser()
+        if note:
+            self._show_note(ch, note)
         ok = ch.exec() == QDialog.DialogCode.Accepted
         pack = ch.pack; ch.deleteLater()
         if not ok:

@@ -109,6 +109,26 @@ class TestWizard(Base):
         w.next_step(); w.confirm.setChecked(True); self.assertTrue(w.verify_and_save().ok)
         w.resize(1280, 800); self.assertFalse(w.compact); self.assertFalse(any(f.isHidden() for f in w.left_cards))
 
+    def test_layout_keeps_validation_and_buttons_visible(self):
+        """C1: the Validation scroll area leaves room for its vertical scroll bar (no clipped card); C2: the geometry
+        preview never grows its own size hint from its picture (no footer pushed out of the window)."""
+        import numpy as np
+        from PySide6.QtWidgets import QApplication
+        w = self.wizard("hhg2_a", "hhg2_a", "hhg2_b", "hhg2_a", "hhg2_b", "hhg2_b")
+        for size in ((1750, 820), (800, 560)):
+            w.resize(*size); w.show(); QApplication.processEvents()
+            sa = w.check_scroll
+            self.assertGreaterEqual(sa.minimumWidth(), w.check_card.minimumWidth() + sa.verticalScrollBar().sizeHint().width())
+        hint = w.preview.minimumSizeHint()
+        w.preview.set(np.zeros((400, 900, 3), np.uint8), True)
+        for k in range(3):
+            w.preview.resize(900 + 50 * k, 600); QApplication.processEvents()
+        self.assertEqual(w.preview.minimumSizeHint(), hint); self.assertEqual(w.preview.sizeHint(), hint)
+        self.assertTrue(self.capture_and_check(w).ok); w.next_step(); w.confirm.setChecked(True)
+        w.resize(1750, 820); QApplication.processEvents()
+        for b in (w.save_btn, w.close_btn):
+            self.assertLessEqual(b.mapTo(w, b.rect().bottomRight()).x(), w.width())        # fully inside the window
+
     def test_failed_live_verification_keeps_the_existing_calibration(self):
         w = self.wizard("hhg2_a", "hhg2_a", "hhg2_b", "hhg2_a", "hhg2_b", "hhg2_b",          # calibrate
                         "hhg2_a", "hhg2_fade")                                                   # recalibrate: fade

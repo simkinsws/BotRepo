@@ -87,7 +87,10 @@ class TestAutoStart(unittest.TestCase):
 
     def session(self, frame):
         from msbot.maps_app import MapSession
-        s = MapSession(self.store, self.packs, grab=lambda: frame)
+        frames = frame if isinstance(frame, list) else None
+        s = MapSession(self.store, self.packs, grab=(lambda: frames.pop(0) if len(frames) > 1 else frames[0])
+                       if frames else lambda: frame)
+        s.sleep = self.slept = mock.Mock()
         s.choose = mock.Mock(return_value=True)
         s.open_window = mock.Mock()
         return s
@@ -101,16 +104,44 @@ class TestAutoStart(unittest.TestCase):
         p, _ = self.store.load_profile("forest_of_wisdom")
         self.assertIn("character_left", p.templates)                 # the global character was carried over
 
-    def test_no_known_title_opens_the_unknown_map(self):
+    def test_no_known_title_asks_with_the_reason_after_bounded_retries(self):
+        """F2: game visible but no known title on any of the START_TRIES pictures -> the chooser (Unknown map is
+        selectable there) with the reason; every score is logged; no profile is built behind the user's back."""
         s = self.session(frame_with_title())
+        with self.assertLogs("msbot.ui", "INFO") as lg:
+            self.assertTrue(s.start())
+        s.open_window.assert_not_called()
+        note = s.choose.call_args.kwargs["note"]
+        self.assertIn("not recognised", note); self.assertIn("covers", note); self.assertIn("no farming setup", note)
+        checks = [x for x in lg.output if "startup map check" in x and "best" in x]
+        self.assertEqual(len(checks), s.START_TRIES + 1)                         # each try + the summary
+        self.assertEqual(self.slept.call_count, s.START_TRIES - 1)               # bounded: ~3 s at most
+        self.assertNotIn(UNKNOWN_MAP_ID, self.store.list_profiles())
+
+    def test_title_found_on_a_later_try_opens_its_pack(self):
+        pack = next(p for p in self.packs if p.id == "forest_of_wisdom")
+        s = self.session([frame_with_title(), frame_with_title(), frame_with_title(pack)])
         self.assertTrue(s.start())
-        self.assertEqual(s.open_window.call_args[0][0].id, UNKNOWN_MAP_ID)
-        p, _ = self.store.load_profile(UNKNOWN_MAP_ID)
-        self.assertEqual(len(p.monsters), 15)
+        s.choose.assert_not_called(); self.assertEqual(s.open_window.call_args[0][0].id, "forest_of_wisdom")
+        self.assertEqual(self.slept.call_count, 2)
+
+    def test_note_is_shown_in_the_real_choosers(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from msbot.maps_app import MapSession
+        from msbot.ui.map_chooser import MapChooser
+        from msbot.ui.modern.dialogs import ModernMapChooser
+        for cls in (MapChooser, ModernMapChooser):
+            ch = cls(self.store, self.packs)
+            MapSession._show_note(ch, "the reason")
+            self.assertEqual(ch.start_note_label.text(), "the reason")
+            self.assertIs(ch.start_note_label.parent(), ch)
+            ch.deleteLater()
 
     def test_no_game_picture_shows_the_chooser(self):
         s = self.session(None)
         self.assertTrue(s.start()); s.choose.assert_called_once(); s.open_window.assert_not_called()
+        self.assertIsNone(s.choose.call_args.kwargs["note"])                    # as before: no picture, no reason
 
 
 class TestUnknownMapIsPracticeOnly(unittest.TestCase):
