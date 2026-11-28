@@ -4,9 +4,11 @@ from PySide6.QtWidgets import QMessageBox
 
 def qt_answerer(parent):
     def answer(req):
+        from PySide6.QtWidgets import QApplication
+        owner = QApplication.activeWindow() or parent            # on top of the window in use (React or Qt)
         if req.kind == "confirm":
-            b = QMessageBox.question(parent, req.title, req.text)
+            b = QMessageBox.question(owner, req.title, req.text)
             return True if b == QMessageBox.StandardButton.Yes else False if b == QMessageBox.StandardButton.No else None
-        QMessageBox.warning(parent, req.title, req.text)
+        QMessageBox.warning(owner, req.title, req.text)
         return None
     return answer

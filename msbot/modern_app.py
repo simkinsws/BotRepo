@@ -52,8 +52,11 @@ def main(argv=None):
             w.setWindowTitle(("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {pack.shown_name}")
             w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
             self.window = w
-            w.show()
+            if not react_preview.primary():
+                w.show()
             self.preview = react_preview.open_preview(w)      # None unless opted in; read-only, closes with w
+            if self.preview is None and not w.isVisible():
+                w.show()                                      # React could not open: the Qt window is the fallback
 
     session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old)
     if not session.start():

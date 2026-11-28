@@ -29,8 +29,10 @@ from .status_service import log_tail, parse_log  # noqa: F401  (re-exported)
 log = logging.getLogger("msbot.ui.react_preview")
 
 ENV = "MSBOT_REACT_PREVIEW"
+PRIMARY_ENV = "MSBOT_REACT_PRIMARY"       # "1": the React window is the main window, the Qt window the hidden fallback
 JS_HEAP_MB = 128                     # V8 old-space cap for the preview page (retained heap measured ~10 MB)
 TITLE = "MS Farm Bot - Dashboard preview (READ-ONLY: no bot controls, proof of concept)"
+TITLE_PRIMARY = "MS Farm Bot (React - bot controls in the main window)"
 
 
 def build_dir():
@@ -58,8 +60,16 @@ def to_js(snapshot_json):
     return "window.__msbotSnapshot&&window.__msbotSnapshot(%s)" % snapshot_json
 
 
-def open_preview(window):
-    """Open the preview next to the given ModernWindow. Never raises: on any problem the bot simply has no preview."""
+def primary():
+    """R1 (opt-in): React is the primary window. Only together with the preview itself."""
+    return build_dir() is not None and os.environ.get(PRIMARY_ENV, "").strip() == "1"
+
+
+def open_preview(window, as_primary=None):
+    """Open the React window for the given ModernWindow. Never raises: on any problem the bot simply has no preview
+    (and the launcher shows the Qt window instead).
+    as_primary: the React window is the main window. Closing it closes the app. Closing the Qt window only hides it
+    again ("Open in main window" shows it)."""
     folder = build_dir()
     if folder is None:
         return None
@@ -67,7 +77,7 @@ def open_preview(window):
         if not (folder / "index.html").is_file():
             log.warning("React preview: %s has no index.html - preview not opened", folder)
             return None
-        p = __getattr__("ReactPreview")(window, folder)
+        p = __getattr__("ReactPreview")(window, folder, primary() if as_primary is None else as_primary)
         p.show()
         return p
     except Exception:                                              # the preview must never disturb the bot
@@ -114,10 +124,11 @@ def _classes():
             log.debug("React preview console: %s (%s:%s)", message, source, line)
 
     class ReactPreview(QWidget):
-        def __init__(self, window, folder):
+        def __init__(self, window, folder, primary=False):
             super().__init__(window, q["Qt"].WindowType.Window)       # closes with the bot window, never keeps it alive
-            self.setAttribute(q["Qt"].WidgetAttribute.WA_QuitOnClose, False)
-            self.setWindowTitle(TITLE)
+            self.primary, self._closing = bool(primary), False
+            self.setAttribute(q["Qt"].WidgetAttribute.WA_QuitOnClose, self.primary)
+            self.setWindowTitle(TITLE_PRIMARY if self.primary else TITLE)
             self.window_, self.seq, self.loaded = window, 0, False
             self.tick_ms = deque(maxlen=20000)                        # main-thread cost of each push (ms)
             self.service = status_service.for_window(window)
@@ -143,11 +154,12 @@ def _classes():
             self.view.setPage(self.page)
             self.view.setContextMenuPolicy(q["Qt"].ContextMenuPolicy.NoContextMenu)
             lay = q["QVBoxLayout"](self); lay.setContentsMargins(0, 0, 0, 0); lay.addWidget(self.view)
-            url = q["QUrl"].fromLocalFile(str((Path(folder) / "index.html").resolve())); url.setQuery("bridge=qt")
+            url = q["QUrl"].fromLocalFile(str((Path(folder) / "index.html").resolve()))
+            url.setQuery("bridge=qt" + ("&primary=1" if self.primary else ""))
             self.page.loadFinished.connect(self._loaded)
             self.page.load(url)
             window.installEventFilter(self)
-            self.resize(800, 600)
+            self.resize(1280, 800) if self.primary else self.resize(800, 600)
 
         def _loaded(self, ok):
             # a REFUSED navigation also ends in loadFinished(False) while the page stays as it was: only the first
@@ -182,6 +194,11 @@ def _classes():
 
         def eventFilter(self, obj, ev):
             if obj is self.window_ and ev.type() == q["QEvent"].Type.Close:
+                # primary: the USER closing the Qt window only hides it again. A programmatic close (Change map
+                # replaces the window, app exit) goes through as before, and this window closes with it.
+                if self.primary and not self._closing and self.isVisible() and ev.spontaneous():
+                    ev.ignore(); self.window_.hide()
+                    return True
                 q["QTimer"].singleShot(0, self.close)
             return False
 
@@ -192,6 +209,9 @@ def _classes():
                         self.service.unsubscribe(tok)
             self.token = self.page_token = None
             super().closeEvent(e)
+            if self.primary and not self._closing:                     # primary: closing React closes the app (the Qt
+                self._closing = True                                    # window stops capture / farming, as today)
+                self.window_.close()
 
     return ReadOnlyPage, ReactPreview
 

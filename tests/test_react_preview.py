@@ -77,5 +77,28 @@ class TestPage(unittest.TestCase):
         self.assertIn('"reason"', p["map_ref"])
 
 
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
+class TestPrimary(unittest.TestCase):
+    def test_react_primary_window_lifecycle(self):
+        """R1: React is the main window; the Qt window is the hidden fallback (user close = hide); a programmatic
+        close (Change map) and closing React end the session as before."""
+        r = subprocess.run([sys.executable, "-m", "tests.react_primary_probe"], cwd=ROOT, capture_output=True, text=True,
+                           timeout=180)
+        line = [x for x in r.stdout.splitlines() if x.startswith("PROBE ")]
+        self.assertTrue(line, r.stdout[-1500:] + r.stderr[-3000:])
+        p = json.loads(line[-1][6:])
+        for k in ("qt_hidden_at_start", "react_visible", "primary", "quit_on_close", "qt_shown_by_command",
+                  "user_close_only_hides", "programmatic_close_closes_both", "closing_react_stops_capture"):
+            self.assertTrue(p[k], (k, p))
+        self.assertIn("bot controls in the main window", p["title"])
+
+    def test_not_primary_without_the_flag(self):
+        env = {k: v for k, v in os.environ.items() if k not in (RP.ENV, RP.PRIMARY_ENV)}
+        code = "from msbot.ui import react_preview as r; import os; print(r.primary())"
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=dict(env, MSBOT_REACT_PRIMARY="1"),
+                             capture_output=True, text=True, timeout=60).stdout.strip().splitlines()[-1]
+        self.assertEqual(out, "False")                                      # primary only together with the preview
+
+
 if __name__ == "__main__":
     unittest.main()

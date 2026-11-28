@@ -57,6 +57,9 @@ class QtAdapter(unittest.TestCase):
         with mock.patch("msbot.ui.qt_requests.QMessageBox.warning") as w:
             RequestBroker(a).warn("Tick 'I am watching the game' first.")
             w.assert_called_once_with("parent", "Farming", "Tick 'I am watching the game' first.")
+        with mock.patch("PySide6.QtWidgets.QApplication.activeWindow", return_value="react-window"),                 mock.patch("msbot.ui.qt_requests.QMessageBox.question", return_value=SB.No) as q:
+            RequestBroker(a).confirm("Movement only", "Start?")              # over the window in use (React primary)
+            q.assert_called_once_with("react-window", "Movement only", "Start?")
 
 
 class StartGate(_Base):

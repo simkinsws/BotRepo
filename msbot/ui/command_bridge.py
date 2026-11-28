@@ -7,7 +7,9 @@ Scope: NON-GAMEPLAY UI actions only.
   - copying diagnostics;
   - the phone alert channel: copy it (Python copies it; the page never receives the name), generate a new private
     one, and send a test push (in the background, at most once per 10 s, the same push as the Qt Alerts page);
-  - bringing the main window to one of its pages.
+  - bringing the main window to one of its pages;
+  - opening the EXISTING native dialogs (map title wizard, Monster Wizard, manual calibration, startup checks)
+    through the controller's own methods.
 - Not reachable: start, stop, connect, mode, "I'm watching", edges, settings, calibration, emergency stop / reset,
   or any other gameplay or safety control. There is no handler for them, so they are rejected.
 
@@ -75,7 +77,8 @@ class CommandBridge:
         self.HANDLERS = {"logs.copy": self.logs_copy, "logs.export": self.logs_export, "map.preview": self.map_preview,
                          "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
                          "ui.show": self.ui_show, "logs.history": self.logs_history,
-                         "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test}
+                         "alerts.new_channel": self.alerts_new_channel, "alerts.test": self.alerts_test,
+                         "ui.open_dialog": self.open_dialog}
 
     # ---------------------------------------------------------------- entry points
     def handle_console(self, message, source_is_local):
@@ -239,11 +242,28 @@ class CommandBridge:
         threading.Thread(target=run, daemon=True, name="test-push").start()
         return "sending test notification..."
 
+    # R2: the EXISTING native dialogs, opened by the controller's own methods (unchanged, with their own checks, e.g.
+    # "connect first"). They run after this command's reply (the bridge never blocks inside a dialog).
+    DIALOGS = {"map_title_wizard": "calibrate_map_title", "monster_wizard": "monster_wizard",
+               "calibration": "calibrate", "startup_checks": "diagnostics"}
+
+    def open_dialog(self, a):
+        if set(a) != {"name"} or a["name"] not in self.DIALOGS:
+            raise Rejected("unknown dialog")
+        c = self.w.classic
+        if a["name"] == "map_title_wizard" and getattr(c, "geometry_chk", None) is None:
+            raise Rejected("map title calibration exists only in the Cosmic lab")
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, getattr(c, self.DIALOGS[a["name"]]))
+        return f"opening {a['name'].replace('_', ' ')} (native window)"
+
     def ui_show(self, a):
         if set(a) != {"page"} or a["page"] not in QT_PAGES:
             raise Rejected("unknown page")
         w = self.w
         w.show_page(a["page"])
+        if not w.isVisible():
+            w.show()                                              # React primary: the Qt window was hidden
         if w.isMinimized():
             w.showNormal()
         w.raise_(); w.activateWindow()

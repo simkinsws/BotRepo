@@ -53,7 +53,7 @@ class Bridge(unittest.TestCase):
     def test_allowlist_is_exactly_the_non_gameplay_actions(self):
         self.assertEqual(set(self.b.HANDLERS), {"logs.copy", "logs.export", "map.preview", "diag.copy",
                                                 "alerts.copy_channel", "ui.show", "logs.history",
-                                                "alerts.new_channel", "alerts.test"})
+                                                "alerts.new_channel", "alerts.test", "ui.open_dialog"})
         for name in GAMEPLAY:
             r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
 
@@ -109,6 +109,23 @@ class Bridge(unittest.TestCase):
         self.assertNotIn(name, json.dumps(self.replies) + json.dumps(a))              # the name never reaches the page
         dg = PageData(self.w, self.svc.map_preview).diagnostics()
         self.assertEqual((dg["file"], dg["scale"]), (c.file_path, c.scale_chk.isChecked()))
+
+    def test_native_dialogs_open_through_the_controller_methods(self):
+        """R2: the EXISTING dialogs via the controller's own methods, after the reply; nothing else is reachable."""
+        c = self.c; called = []
+        for meth in ("monster_wizard", "calibrate", "diagnostics", "calibrate_map_title"):
+            setattr(c, meth, (lambda m=meth: called.append(m)))
+        for name, meth in (("monster_wizard", "monster_wizard"), ("calibration", "calibrate"),
+                           ("startup_checks", "diagnostics")):
+            r = self.cmd("ui.open_dialog", {"name": name}); self.assertTrue(r["ok"], r)
+            self.assertEqual(called, [])                                   # not inside the bridge call ...
+            pump(lambda: called, 2); self.assertEqual(called, [meth]); called.clear()   # ... but right after
+        lab = getattr(c, "geometry_chk", None) is not None
+        r = self.cmd("ui.open_dialog", {"name": "map_title_wizard"}); self.assertEqual(r["ok"], lab)
+        for args in ({"name": "change_map"}, {"name": "farm"}, {}, {"name": "calibration", "x": 1}, {"name": "classic"}):
+            self.assertFalse(self.cmd("ui.open_dialog", args)["ok"], args)
+        self.w.hide(); self.assertTrue(self.cmd("ui.show", {"page": "dashboard"})["ok"])
+        self.assertTrue(self.w.isVisible())                                # a hidden (React-primary) window is shown
 
     def test_allowed_actions_do_only_their_ui_job(self):
         c, f = self.c, self.c.farm
