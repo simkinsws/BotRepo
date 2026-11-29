@@ -1,0 +1,113 @@
+"""Mock game for Smart Patrol stage 0 (offline; NOT a game model): frozen geometry + sim World movement rules, engine-like
+Observations, R-B8-like delayed MonsterViews, and intents applied only to this mock (never to any input)."""
+import hashlib
+import random
+
+from msbot import geometry_catalog as GC
+from msbot.farm.config import FarmConfig
+from msbot.observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status
+from msbot.smart_patrol import geograph as GG
+from msbot.smart_patrol.actions import MockActionSink
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
+from msbot.smart_patrol.monster_source import MonsterView
+from msbot.smart_patrol.world import State, World
+
+TICK = 0.1
+SCREEN_X, SCREEN_FEET = 400.0, 450.0
+
+
+def geojson(mid):
+    c = GC.Catalog(GC.ROOT)
+    return GG.load(GC.ROOT / c.maps[mid]["json"])
+
+
+class SimGame:
+    def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
+                 refuse_climb=False, start=None):
+        self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
+        self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
+        regs = {}
+        for p in self.w.spans:
+            regs.setdefault(self.w.region[p], []).append(p)
+        self.region = max(regs.values(), key=lambda v: (len(v), -min(v)))
+        free = [(q, x / 4) for q in sorted(self.region) for a, b in self.w.spans[q] for x in range(int(a * 4) + 8, int(b * 4) - 8)
+                if all(abs(x / 4 - r["x"]) >= 3 for r in self.w.g["ropes"])]          # start on open ground (calibration)
+        p, x0 = self.rng.choice(free) if start is None else start
+        self.s = State(platform=p, x=x0)
+        self.t, self.fid, self.facing = 0.0, 0, "right"
+        spans = [(q, a, b) for q in sorted(self.region) for a, b in self.w.spans[q] if b - a >= 4]
+        self.spans = spans; self.mons = [self._spawn(k) for k in range(n_monsters)]; self.dead = []
+        self.hist = []; self.violations = []; self.kills = 0; self.refuse_climb = refuse_climb
+
+    def _spawn(self, k):
+        q, a, b = self.rng.choice(self.spans)
+        return [k, q, self.rng.uniform(a, b), self.rng.choice((-1, 1)), 3]
+
+    def geo_pos(self):
+        if self.s.rope is not None:
+            return self.w.links[self.s.rope]["x"], self.s.y
+        return self.s.x, self.w.surface_y(self.s.platform, self.s.x)
+
+    def observe(self):
+        gx, gy = self.geo_pos()
+        my = gy - (self.h if self.s.rope is None else 0.0)
+        marker = (round(gx + self.off[0], 2), round(my + self.off[1], 2))
+        snap = self.hist[0] if len(self.hist) > self.delay else None
+        mons = []
+        for k, q, x, _, _ in (snap or []):
+            sx = SCREEN_X + (x - gx) * self.scale
+            feet = SCREEN_FEET + (self.w.surface_y(q, x) - gy) * self.scale
+            if 0 <= sx <= 800 and 0 <= feet <= 600:
+                mons.append(MonsterObs("mock", sx, feet, (int(sx) - 20, int(feet) - 40, int(sx) + 20, int(feet)), 0.95, "left"))
+        o = Observation(frame_id=self.fid, t=self.t, capture=CaptureStatus.OK, foreground=True,
+                        player=PlayerObs(SCREEN_X, SCREEN_FEET, (393, 390, 407, 405), 1.0, self.facing),
+                        player_status=Status.OK, minimap=MinimapObs((5, 72, 5 + int(self.j["w"]), 72 + int(self.j["h"])), "auto"),
+                        minimap_status=Status.OK, marker=marker, marker_status=Status.OK, monsters_status=Status.SKIPPED)
+        mv = MonsterView("rb8", True, tuple(mons), self.t - self.delay * TICK, self.fid - self.delay) if snap is not None else None
+        return o, (self.off[0], self.off[1], 0.9), mv
+
+    def apply(self, act):
+        prev = self.s
+        if act in ("left", "right"):
+            self.s = self.w.step(self.s, "WALK_L" if act == "left" else "WALK_R"); self.facing = act
+        elif act in ("tap_left", "tap_right") and self.s.platform is not None:
+            a, b = self.w.span_at(self.s.platform, self.s.x)
+            x = min(b, max(a, self.s.x + (0.25 if act == "tap_right" else -0.25)))
+            self.s = State(platform=self.s.platform, x=x); self.facing = act[4:]
+        elif act in ("up", "down") and not (self.refuse_climb and self.s.rope is None):
+            self.s = self.w.step(self.s, "CLIMB_UP" if act == "up" else "CLIMB_DOWN")
+        elif act == "attack" and self.s.platform is not None:
+            near = [m for m in self.mons if m[1] == self.s.platform and abs(m[2] - self.s.x) <= 70 / self.scale]
+            if near:
+                m = min(near, key=lambda m: abs(m[2] - self.s.x)); m[4] -= 1
+                if m[4] <= 0:
+                    self.mons.remove(m); self.dead.append((self.t + 5.0, m[0])); self.kills += 1
+        wact = {"left": "WALK_L", "right": "WALK_R", "up": "CLIMB_UP", "down": "CLIMB_DOWN"}.get(act, "IDLE")
+        v = self.w.violations(prev, self.s, wact) if not (act or "").startswith("tap") else []
+        if v:
+            self.violations.append((self.t, act, v))
+        for m in self.mons:
+            a, b = self.w.span_at(m[1], m[2]) or (m[2], m[2])
+            x = m[2] + m[3] * 0.3
+            if not a <= x <= b:
+                m[3] = -m[3]; x = min(b, max(a, x))
+            m[2] = x
+        for d in [d for d in self.dead if d[0] <= self.t]:
+            self.dead.remove(d); self.mons.append(self._spawn(d[1]))
+        self.hist.append([list(m) for m in self.mons]); self.hist = self.hist[-(self.delay + 1):]
+        self.t = round(self.t + TICK, 3); self.fid += 1
+
+
+def run(mid, seed, seconds, cfg=None, game=None, hook=None):
+    g = game or SimGame(mid, seed)
+    ctl = Controller(g.j, FarmConfig(), cfg or SmartPatrolConfig(enabled=True)); sink = MockActionSink()
+    h = hashlib.sha1(); out = []
+    for k in range(int(seconds / TICK)):
+        if hook:
+            hook(k, g)
+        o, off, mv = g.observe()
+        it = ctl.tick(o, off, mv, g.t)
+        sent = sink.apply(it)
+        g.apply(sent)
+        out.append(it); h.update(repr((it.state, it.action, g.s)).encode())
+    return g, ctl, sink, out, h.hexdigest()

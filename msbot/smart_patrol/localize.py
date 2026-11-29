@@ -1,0 +1,121 @@
+"""Character -> frozen geometry (port of the accepted offline locator; automatic marker height FROZEN).
+
+Localizer.locate(marker, offset) -> Loc:
+  PLATFORM (platform, x) | ROPE (rope, y, verified link or not) | UNCERTAIN (reason) | MISSING (no marker).
+`offset` = (dx, dy, floor_on_edge) of the geometry inside the minimap - in the app from the GeometryLayer's verified
+registration, offline from RegistrationOffset (existing msbot.geometry.register / floor_on_edge, vote).
+Marker height: estimated per session (mode of floor gaps of samples not near a rope, a-priori range 1-10 px);
+UNCERTAIN ("calibrating") until established - never forced. Constants are the frozen accepted values."""
+from collections import Counter, deque
+from dataclasses import dataclass
+
+from . import geograph as GG
+
+FLOOR_OK = 0.80                       # = msbot.geometry.FLOOR_OK (registration confirmed)
+BAND, ROPE_X = 1.5, 2.5
+H_MIN, H_MAX = 1.0, 10.0
+HIST, MIN_N, MODE_SHARE = 300, 20, 0.3
+VOTES = 5
+
+
+@dataclass(frozen=True)
+class Loc:
+    status: str                       # PLATFORM | ROPE | UNCERTAIN | MISSING
+    platform: int = None
+    x: float = None                   # geometry px
+    rope: int = None
+    y: float = None
+    verified_link: bool = None
+    reason: str = ""
+    offset: tuple = None              # (dx, dy): geometry -> minimap-local
+    height: float = None
+
+    @property
+    def known(self):
+        return self.status == "PLATFORM" or (self.status == "ROPE" and self.verified_link)
+
+
+class RegistrationOffset:
+    """Offline / replay offset provider: existing registration until an offset is established by vote, then cheap
+    re-verification (as the display GeometryLayer does)."""
+
+    def __init__(self, json_path, png_path):
+        from ..geometry import floor_on_edge, load_files, register
+        self._fe, self._reg = floor_on_edge, register
+        self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
+
+    def __call__(self, crop):
+        if crop is None or crop.size == 0:
+            return None
+        if self.votes and sum(self.votes.values()) >= VOTES:
+            off = self.votes.most_common(1)[0][0]; fe = self._fe(crop, self.geo, *off)
+            if fe >= FLOOR_OK:
+                return off[0], off[1], fe
+        _, dx, dy = self._reg(crop, self.geo); self.registrations += 1
+        fe = self._fe(crop, self.geo, dx, dy)
+        if fe >= FLOOR_OK:
+            self.votes[(dx, dy)] += 1
+        off = self.votes.most_common(1)[0][0] if self.votes else (dx, dy)
+        return off[0], off[1], fe
+
+
+class Localizer:
+    def __init__(self, geojson):
+        self.j = geojson; self.g = GG.build(geojson)
+        self.links = {r["i"] for r in self.g["ropes"] if r["top_state"] == r["bottom_state"] == "attached"}
+        self.gaps = deque(maxlen=HIST)
+
+    def height(self):
+        if len(self.gaps) < MIN_N:
+            return None
+        bins = Counter(round(g * 2) / 2 for g in self.gaps)
+        b, n = bins.most_common(1)[0]
+        if n / len(self.gaps) < MODE_SHARE:
+            return None
+        inside = sorted(g for g in self.gaps if abs(g - b) <= 0.5)
+        return inside[len(inside) // 2]
+
+    def floors_below(self, gx, gy):
+        """[(gap, platform), ...] of walkable floors under the marker, nearest first."""
+        out = []
+        for i, (a, b, c, d) in enumerate(self.j["floors"]):
+            if a == c:
+                continue
+            lo, hi = (a, c) if a < c else (c, a)
+            if lo <= gx <= hi:
+                fy = b + (d - b) * (gx - a) / (c - a)
+                if fy >= gy - 1:
+                    out.append((fy - gy, self.g["platform_of"][i]))
+        return sorted(out)
+
+    def floor_below(self, gx, gy):
+        f = self.floors_below(gx, gy)
+        return f[0] if f else None
+
+    def locate(self, marker, offset, prefer=None):
+        """prefer: the platform the character is on now - kept when several floors are at marker height
+        (overlapping floor chains, e.g. FSoE); otherwise the longest of them."""
+        if marker is None:
+            return Loc("MISSING", reason="no marker")
+        if offset is None:
+            return Loc("UNCERTAIN", reason="no minimap / geometry offset")
+        dx, dy, fe = offset
+        if fe < FLOOR_OK:
+            return Loc("UNCERTAIN", reason=f"registration not confirmed (floor-on-edge {fe:.2f})", offset=(dx, dy))
+        gx, gy = marker[0] - dx, marker[1] - dy
+        below = self.floors_below(gx, gy); best = below[0] if below else None
+        rope = [q for q in self.g["ropes"] if abs(gx - q["x"]) <= ROPE_X and q["top"] - 6 <= gy <= q["bottom"]]
+        if best is not None and not rope and H_MIN <= best[0] <= H_MAX:
+            self.gaps.append(best[0])
+        h = self.height()
+        kw = dict(offset=(dx, dy), height=None if h is None else round(h, 2))
+        on = {f[1] for f in below if abs(f[0] - h) <= BAND} if h is not None else set()
+        if on:          # floors at marker height (a tiny floor piece just above it - HHG II boxes - is skipped)
+            p = prefer if prefer in on else max(on, key=lambda q: (self.g["platform_len"][q], -q))
+            return Loc("PLATFORM", platform=p, x=gx, **kw)
+        if rope:
+            q = min(rope, key=lambda q: abs(gx - q["x"]))
+            return Loc("ROPE", rope=q["i"], y=gy, verified_link=q["i"] in self.links, **kw)
+        if h is None and best is not None:
+            return Loc("UNCERTAIN", reason="calibrating marker height", x=gx, y=gy, **kw)
+        return Loc("UNCERTAIN", reason="between surfaces (jump / fall?)" if best else "no surface below", x=gx, y=gy, **kw)

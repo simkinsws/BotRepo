@@ -1,0 +1,222 @@
+"""Smart Patrol controller: localisation -> navigator -> EXISTING farm Planner (unchanged) per platform -> Intent.
+
+Per confirmed platform the existing planner runs with that platform's frozen-geometry span as its boundaries and with
+the R-B8 monster list (picture age instead of "matched on this frame"). When the planner has nothing to do and the
+platform is scanned, the navigator's next leg is executed: TRAVEL to the rope x, align, CLIMB, accept the level change
+only onto the expected platform. Output = Intent for an ActionSink - MOCK ONLY in this stage; nothing here sends input.
+
+Safety rules (all tested; the existing farm-loop guarantees remain in force when this is wired later):
+  S1 disabled by default -> PAUSED, no action.            S2 position unknown / unconfirmed -> PAUSED (no grace).
+  S3 climb only verified links of the current region.     S4 level / platform change other than the expected climb
+                                                             result -> LATCHED stop.
+  S5 climb without marker progress / over the timeout -> retry (bounded) then LATCHED stop.
+  S6 monster data older than max_monster_age_s -> no new target / attack (planner WAIT, existing cached-list rule).
+  S7 after an attack, the next attack needs a monster picture captured AFTER it.
+  S8 once latched, only reset() (a new Start) clears it."""
+from dataclasses import dataclass, replace
+
+from ..farm.planner import Planner, State
+from ..observation import Status
+from . import geograph as GG
+from .localize import ROPE_X, Localizer
+from .navigator import Navigator
+from .world import World
+
+
+@dataclass(frozen=True)
+class SmartPatrolConfig:
+    enabled: bool = False             # S1: feature off by default
+    confirm_frames: int = 3           # same platform this many frames before it counts
+    max_monster_age_s: float = 0.8    # R-B8 picture age limit (measured p95 ~0.8 s)
+    align_px: float = 0.5             # |marker x - rope x| (minimap px) to start a climb
+    tap_px: float = 2.0               # closer than this to the rope: short taps instead of holding
+    climb_no_move_s: float = 0.8      # no marker progress along the rope this long = failed attempt
+    climb_retries: int = 2            # failed attempts per leg before a latched stop
+    climb_timeout_s: float = 15.0     # whole climb (rope ~50 px at ~5 px/s + margin)
+    travel_timeout_s: float = 20.0    # walking to the rope
+    level_tol_px: float = 20.0        # local geometry filter: monster feet within this (screen px) of the current
+                                      # platform's surface at the monster's position (= the planner's platform_tol_px)
+
+
+@dataclass(frozen=True)
+class Intent:
+    state: str                        # PAUSED | LATCHED | WAIT | APPROACH | ATTACK | SEARCH | TRAVEL | CLIMB
+    action: str = None                # None | left | right | tap_left | tap_right | attack | up | down
+    reason: str = ""
+    platform: int = None
+    leg: object = None
+    accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
+
+
+class Controller:
+    def __init__(self, geojson, farm_cfg, cfg=SmartPatrolConfig()):
+        self.cfg, self.farm_cfg = cfg, farm_cfg
+        self.world = World(geojson); self.loc = Localizer(geojson); self.nav = Navigator(self.world)
+        self.planner = Planner(farm_cfg)
+        self.reset()
+
+    def reset(self):
+        self.latched = None; self.platform = None; self.cand = (None, 0)
+        self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
+        self.last_attack_t = -1e9; self.planner.reset(); self.ys = []
+
+    # ------------------------------------------------------------------ helpers
+    def _latch(self, why):
+        self.latched = why; self.mode = "FARM"; self.leg = None
+        return Intent("LATCHED", None, why, self.platform)
+
+    def _pause(self, why):
+        return Intent("PAUSED", None, why, self.platform, self.leg)
+
+    def _settled(self, obs):
+        """the marker y has not moved over the last confirm_frames frames (key held): off the rope."""
+        ys = self.ys[-self.cfg.confirm_frames:]
+        return len(ys) >= self.cfg.confirm_frames and max(ys) - min(ys) < 0.25
+
+    def _confirm(self, loc):
+        """stable platform id after confirm_frames consecutive PLATFORM frames, else None."""
+        if loc.status != "PLATFORM":
+            self.cand = (None, 0); return None
+        p, n = self.cand
+        self.cand = (loc.platform, n + 1 if p == loc.platform else 1)
+        return loc.platform if self.cand[1] >= self.cfg.confirm_frames else None
+
+    def _planner_cfg(self, p, gx, off):
+        a, b = self.world.span_at(p, gx) or self.world.spans[p][0]
+        ya, yb = self.world.surface_y(p, a), self.world.surface_y(p, b)
+        return replace(self.farm_cfg, left_bound=a + off[0], right_bound=b + off[0],
+                       left_bound_y=ya + off[1], right_bound_y=yb + off[1])
+
+    # ------------------------------------------------------------------ main
+    def tick(self, obs, offset, monsters, now):
+        """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
+        None; now: monotonic s. Returns an Intent. Never sends anything."""
+        if not self.cfg.enabled:
+            return self._pause("smart patrol disabled")
+        if self.latched:
+            return Intent("LATCHED", None, self.latched, self.platform)
+        loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform)
+        self.ys = (self.ys + [obs.marker[1]])[-10:] if obs is not None and obs.marker is not None else []
+        if (self.mode == "CLIMB" and loc.status == "PLATFORM" and loc.platform not in (self.leg.start, self.leg.to)
+                and abs(loc.x - self.leg.x) <= ROPE_X):
+            # passing a platform's height while still at the rope's x (e.g. MG rope 4 beside floating platform 5):
+            # still climbing, not a level change
+            loc = replace(loc, status="ROPE", rope=self.leg.rope, y=obs.marker[1] - loc.offset[1], verified_link=True)
+        stable = self._confirm(loc)
+        if stable is not None and self.platform is not None and stable != self.platform:      # S4
+            if self.mode == "CLIMB" and stable == self.leg.to and not self._settled(obs):
+                # looks like the target platform but the marker still moves while the climb key is held: still on
+                # the rope (climbing down passes the platform's marker height before the rope ends) - keep climbing
+                return Intent("CLIMB", self.leg.direction, f"near platform {stable}: still moving, keep climbing",
+                              self.platform, self.leg)
+            if self.mode == "CLIMB" and stable == self.leg.to:
+                frm, self.platform = self.platform, stable
+                self.mode, self.leg, self.attempts = "FARM", None, 0
+                self.planner.reset(); self.nav.arrive(stable)
+                return Intent("WAIT", None, f"climb done: platform {frm} -> {stable}", stable, accepted_level_change=(frm, stable))
+            return self._latch(f"unsanctioned level change: platform {self.platform} -> {stable}")
+        if stable is not None and self.platform is None:
+            self.platform = stable; self.nav.arrive(stable)
+        if self.mode == "CLIMB":
+            return self._climb(obs, loc, now)
+        if self.platform is None or stable is None:                                             # S2
+            if loc.status == "ROPE" and loc.height is None:
+                return self._pause("calibrating marker height: the character is at a rope - start on open ground "
+                                   "(>= 3 minimap px from any rope)")
+            return self._pause(f"position {loc.status.lower()}" + (f": {loc.reason}" if loc.reason else "") +
+                               ("" if loc.status != "PLATFORM" else " (confirming platform)"))
+        if self.mode == "TRAVEL":
+            return self._travel(obs, loc, now)
+        return self._farm(obs, loc, monsters, now)
+
+    def _farm(self, obs, loc, monsters, now):
+        p, off = self.platform, loc.offset
+        self.planner.cfg = self._planner_cfg(p, loc.x, off)
+        monsters = self._on_platform(obs, loc, monsters)
+        d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
+        engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
+        self.nav.observe(p, loc.x, engaged)
+        if d.state == State.ATTACK:
+            self.last_attack_t = now
+        idle = d.state == State.SEARCH or (d.state == State.WAIT and d.reason.startswith("no monster"))
+        if idle and self.nav.scanned:
+            leg = self.nav.next_leg(p)
+            if leg is not None:                                                                 # S3: verified only
+                self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
+                return self._travel(obs, loc, now)
+        return Intent(d.state.value, d.action, d.reason, p)
+
+    def _on_platform(self, obs, loc, mv):
+        """LOCAL geometry awareness (no global monster mapping): keep a monster only if its feet are where the current
+        platform's surface is at its horizontal offset (screen dx / measured map scale, relative to the character).
+        Removes monsters on stacked platforms that the planner's slope allowance would otherwise accept."""
+        if mv is None or obs.player is None:
+            return mv
+        p, sc = self.platform, self.farm_cfg.screen_px_per_minimap_px
+        y0 = self.world.surface_y(p, loc.x)
+        keep = []
+        for m in mv.monsters:
+            gx = loc.x + (m.x - obs.player.x) / sc
+            if self.world.span_at(p, gx) is None:
+                continue                                              # beyond the platform: not reachable by walking
+            expect = (self.world.surface_y(p, gx, near=y0) - y0) * sc
+            if abs((m.feet_y - obs.player.feet_y) - expect) <= self.cfg.level_tol_px:
+                keep.append(m)
+        return replace(mv, monsters=tuple(keep))
+
+    def _obs_for_planner(self, obs, mv, now):
+        """the engine observation with the R-B8 list; 'fresh' = young enough (S6) and captured after the last attack (S7)."""
+        if mv is None:
+            return replace(obs, monsters=(), monsters_status=Status.SKIPPED, monsters_detail="no monster source yet")
+        fresh = mv.ok and mv.age(now) <= self.cfg.max_monster_age_s and mv.picture_t > self.last_attack_t
+        return replace(obs, monsters=mv.monsters, monsters_status=Status.OK if mv.ok else Status.ERROR,
+                       monsters_detail=f"{mv.source} picture {mv.age(now) * 1000:.0f} ms old", monsters_fresh=fresh,
+                       monsters_age_s=round(mv.age(now), 3), monsters_frame_id=mv.frame_id)
+
+    def _travel(self, obs, loc, now):
+        leg, off = self.leg, loc.offset
+        if now - self.mode_t > self.cfg.travel_timeout_s:
+            return self._latch(f"could not reach rope {leg.rope} within {self.cfg.travel_timeout_s:.0f} s")
+        if self.platform != leg.start:
+            return self._latch(f"travel left platform {leg.start}")
+        dx = (leg.x + off[0]) - obs.marker[0]
+        if abs(dx) <= self.cfg.align_px / (1 + self.attempts):        # each retry lines up more tightly
+            self.mode, self.mode_t, self.progress = "CLIMB", now, None
+            return Intent("CLIMB", leg.direction, f"at rope {leg.rope}: climbing {leg.direction} to platform {leg.to}",
+                          self.platform, leg)
+        side = "right" if dx > 0 else "left"
+        act = side if abs(dx) > self.cfg.tap_px else "tap_" + side
+        return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
+                      self.platform, leg)
+
+    def _climb(self, obs, loc, now):
+        leg = self.leg
+        if now - self.mode_t > self.cfg.climb_timeout_s:                                        # S5
+            return self._latch(f"climb on rope {leg.rope} did not finish within {self.cfg.climb_timeout_s:.0f} s")
+        if loc.status == "ROPE" and loc.rope == leg.rope and loc.verified_link:
+            if self.progress is None or abs(loc.y - self.progress[0]) >= 0.5:
+                self.progress = (loc.y, now)
+            elif now - self.progress[1] > self.cfg.climb_no_move_s:
+                return self._failed(f"no progress on rope {leg.rope}")
+            return Intent("CLIMB", leg.direction, f"climbing {leg.direction} rope {leg.rope}", self.platform, leg)
+        if loc.status == "ROPE":                                                                # S3 / S4
+            return self._latch(f"on rope {loc.rope} instead of rope {leg.rope}")
+        if loc.status == "PLATFORM" and loc.platform == leg.start:
+            started = self.progress[1] if self.progress else self.mode_t
+            if now - started > self.cfg.climb_no_move_s:
+                return self._failed(f"did not get onto rope {leg.rope}")
+            return Intent("CLIMB", leg.direction, f"grabbing rope {leg.rope}", self.platform, leg)
+        if loc.status == "PLATFORM" and loc.platform == leg.to:
+            return Intent("CLIMB", leg.direction, f"arriving on platform {leg.to} (confirming, key held)", self.platform, leg)
+        return self._pause(f"climbing: position {loc.status.lower()} {loc.reason}")
+
+    def _failed(self, why):
+        self.attempts += 1
+        if self.attempts > self.cfg.climb_retries:
+            return self._latch(f"{why} - {self.attempts} attempts")
+        self.mode, self.progress = "TRAVEL", None                     # re-align, then try again
+        return Intent("TRAVEL", None, f"{why} - retry {self.attempts}/{self.cfg.climb_retries}", self.platform, self.leg)
+
+
+def load_controller(map_json_path, farm_cfg, cfg=SmartPatrolConfig()):
+    return Controller(GG.load(map_json_path), farm_cfg, cfg)
