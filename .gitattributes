@@ -4,3 +4,4 @@
 *.gz binary
 library/** binary
 geometry_catalog/** binary
+rb8/catalog.py -text
