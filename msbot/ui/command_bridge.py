@@ -294,7 +294,8 @@ class CommandBridge:
     # Scope approved 2026-11-28: React starts PRACTICE only and can select Practice only; Walk only / Walk + attack
     # stay in the main window. F12 and the emergency-stop latch are engine-side: React is one more trigger.
     REACT_MODES = ("dry_run",)
-    SETTINGS = ("mode", "watching", "overlay", "geometry", "attack_key", "attack_range_px", "platform_tol_px")
+    SETTINGS = ("mode", "watching", "overlay", "geometry", "rb8_diagnostics", "attack_key", "attack_range_px",
+                "platform_tol_px")
 
     def _later(self, fn, *args):
         from PySide6.QtCore import QTimer
@@ -338,6 +339,8 @@ class CommandBridge:
             raise Rejected("only Practice can be selected here - Walk modes: developer window only (supervised tests)")
         if name == "geometry" and getattr(c, "geometry_chk", None) is None:
             raise Rejected("map geometry is not available in this setup")
+        if name == "rb8_diagnostics" and getattr(c, "rb8_chk", None) is None:
+            raise Rejected("R-B8 diagnostics are not available in this setup")
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
             raise Rejected("unknown attack key")
         f = c.farm

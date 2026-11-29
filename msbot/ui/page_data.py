@@ -88,7 +88,20 @@ class PageData:
                 "capture": {"source": c.source_box.currentText(), "window_title": c.title_edit.text(),
                             "file": bool(getattr(c, "file_path", None))},
                 "profile": c.profile.name,
-                "character": self.character()}
+                "character": self.character(),
+                "rb8": self.rb8()}
+
+    def rb8(self):
+        """R-B8 diagnostics state (lab only; None elsewhere): chosen, running, last map / status / references /
+        boxes / detection time. Display only."""
+        c = self.w.classic
+        if getattr(c, "rb8_chk", None) is None:
+            return None
+        d = getattr(c, "rb8", None); r = d.latest() if d is not None and d.running else None
+        return {"available": True, "running": bool(d is not None and d.running),
+                "error": getattr(d, "error", None) if d is not None else None,
+                "map": r.map_id if r else None, "status": r.status if r else None, "refs": r.refs if r else None,
+                "boxes": len(r.monsters) if r else None, "ms": round(r.ms) if r else None}
 
     def character(self):
         """Step 4: the map-independent character profile (status only; thumbnails of the visual references)."""

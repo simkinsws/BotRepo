@@ -43,6 +43,7 @@ SPEC = {
     "watching": (_is_bool, False),
     "overlay": (_is_bool, True),
     "geometry": (_is_bool, False),
+    "rb8_diagnostics": (_is_bool, False),   # lab: overlay monster boxes from R-B8 (display only), engine search off
     "attack_key": (lambda v: isinstance(v, str) and v != "", "z"),
     "attack_range_px": (_int_in(5, 600), 120),
     "platform_tol_px": (_int_in(0, 100), 12),

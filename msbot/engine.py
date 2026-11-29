@@ -65,6 +65,9 @@ class PerceptionEngine:
         self.clock = clock
         self._profile = profile
         self._mon = None                # (frame_id, t, monsters, status, detail) of the last matching run
+        # R-B8 diagnostic mode (lab, display only) turns the ENGINE's monster search off so that only one monster
+        # recognition runs. Everything else (character, HP, minimap, guards) is unchanged. Default: on.
+        self.monster_search = True
         self._mm_lock = MinimapLock(log)  # stable auto minimap rectangle (locked, verified every frame)
         self._pending = None            # profile handed over by the UI thread, applied at the start of a frame
         self._last_player = None        # (x, y, t) of the last FRESH character detection (search hint only)
@@ -130,7 +133,7 @@ class PerceptionEngine:
         near = fr[:2] if fr and age <= TRACK_HINT_S else None
         track_r = min(TRACK_R + TRACK_GROW_PX_S * age, TRACK_R_MAX) if near is not None else TRACK_R
         since_full = frame.t - self._char_full_t
-        mon_due = self._mon is None or frame.t - self._mon[1] >= p.monster_interval_s
+        mon_due = self.monster_search and (self._mon is None or frame.t - self._mon[1] >= p.monster_interval_s)
         lost = self._last_player is None                 # throttle only when the LAST search failed, not merely
         throttled = lost and (since_full < CHAR_FULL_EVERY_S or (mon_due and since_full < CHAR_FULL_MAX_S))
         if throttled and near is not None:
@@ -179,6 +182,10 @@ class PerceptionEngine:
 
         now = frame.t
         due = self._mon is None or now - self._mon[1] >= p.monster_interval_s
+        if not self.monster_search:                       # R-B8 diagnostic mode: no engine monster search at all
+            self._mon = None; due = False
+            out.update(monsters=(), monsters_status=Status.SKIPPED,
+                       monsters_detail="engine monster search off (R-B8 diagnostics, display only)")
         if due:
             band = None
             if pl is not None:

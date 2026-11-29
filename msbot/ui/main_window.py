@@ -61,7 +61,8 @@ class MainWindow(QMainWindow):
         # Geometry from the generic catalog (geometry_catalog/), identity from the catalog titles (title_check, F1/F2);
         # no map pack involved.
         from .. import maplib
-        self.geometry = None; self.geometry_chk = None; self.geo_title = None
+        self.geometry = None; self.geometry_chk = None; self.geo_title = None; self.rb8_chk = None; self.rb8 = None
+        self._rb8_map = None
         if maplib.lab_mode():
             from ..geometry import GeometryLayer
             from ..geometry_catalog import Catalog
@@ -74,6 +75,12 @@ class MainWindow(QMainWindow):
             self.geometry_chk.setChecked(False)
             bind(self.settings_model, "geometry", self.geometry_chk, "check")
             self.geometry_chk.toggled.connect(self.set_geometry); r1.addWidget(self.geometry_chk)
+            self.rb8_chk = QCheckBox("R-B8 diagnostics")
+            self.rb8_chk.setToolTip("Lab, display only: the overlay shows R-B8 monster boxes (original sprites + map "
+                                    "metadata) instead of the engine's; the engine's monster search is off meanwhile. "
+                                    "Paused automatically while a Walk mode runs. Never used for farming decisions.")
+            self.rb8_chk.setChecked(False)
+            bind(self.settings_model, "rb8_diagnostics", self.rb8_chk, "check"); r1.addWidget(self.rb8_chk)
             self.map_title_btn = QPushButton("Calibrate map title..."); self.map_title_btn.clicked.connect(self.calibrate_map_title)
             self.map_title_btn.setToolTip("Lab, display only: teach the app a map's minimap title so its geometry can be shown")
             r1.addWidget(self.map_title_btn)
@@ -291,8 +298,55 @@ class MainWindow(QMainWindow):
             return
         ov.follow(hwnd, tuple(rect))
         loop = self.farm.loop
-        ov.set_data(r.obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights_for(self.profile),
+        obs, heights = self._overlay_monsters(r)
+        ov.set_data(obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights,
                     geometry=self._geometry_for(r))
+
+    # ---------------------------------------------------------------- R-B8 diagnostics (lab, display only)
+    def rb8_active(self):
+        """R-B8 diagnostics run only when chosen, in the lab, while connected, and never while a Walk mode runs."""
+        if self.rb8_chk is None or not self.settings_model.rb8_diagnostics:
+            return False
+        if self.worker is None or not self.worker.running:
+            return False
+        loop = self.farm.loop
+        walking = loop is not None and loop.snapshot().running and self.settings_model.mode != "dry_run"
+        return not walking
+
+    def _sync_rb8(self):
+        """Exclusive recognition source: R-B8 on -> the engine's monster search off, and back. Idempotent."""
+        on = self.rb8_active()
+        ident = self.map_identity() if on else None
+        self._rb8_map = ident["id"] if ident else None
+        if self.engine is not None:
+            self.engine.monster_search = not on
+        if on and (self.rb8 is None or not self.rb8.running):
+            if self.rb8 is None:
+                import os
+                from pathlib import Path
+                from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
+                self.rb8 = Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.store.root / "rb8_cache")
+
+            def frame():
+                w = self.worker; r = w.latest() if w is not None else None
+                return None if r is None or r.image is None else (r.image, r.obs.frame_id)
+            self.rb8.start(frame, lambda: self._rb8_map, interval_s=self.profile.monster_interval_s)
+        elif not on and self.rb8 is not None and self.rb8.running:
+            self.rb8.stop()
+
+    def _overlay_monsters(self, r):
+        """(observation, heights) for the OVERLAY only. In R-B8 mode a copy of the observation carries the R-B8 boxes;
+        r.obs itself (what the farm loop and the guards use) is never changed."""
+        heights = heights_for(self.profile)
+        res = self.rb8.latest() if self.rb8 is not None and self.rb8.running else None
+        if res is None or res.map_id != self._rb8_map:
+            return r.obs, heights
+        age = time.monotonic() - res.t
+        obs = replace(r.obs, monsters=res.monsters, monsters_status=Status.OK,
+                      monsters_detail=f"R-B8 diagnostics ({res.status}, {res.refs} references)",
+                      monsters_fresh=res.frame_id == r.obs.frame_id, monsters_frame_id=res.frame_id,
+                      monsters_age_s=round(age, 3))
+        return obs, dict(heights, **res.heights)
 
     GEO_CLIENT = "cosmic"                                # the geometry layer exists in the Cosmic lab only
 
@@ -409,6 +463,8 @@ class MainWindow(QMainWindow):
             self.farm.stop_farm("capture stopped")                         # never move without observations
         if self.worker:
             self.worker.stop(); log.info("stopped")
+        if self.rb8 is not None:
+            self.rb8.stop()
         if self.geo_title is not None:
             self.geo_title.reset("not connected")                         # no live observation after Disconnect
         self.start_btn.setEnabled(True); self.stop_btn.setEnabled(False)
@@ -489,6 +545,7 @@ class MainWindow(QMainWindow):
             return
         self._shown_id = r.obs.frame_id; self._last = r
         self._observe_map(r)
+        self._sync_rb8()
         self._update_overlay(r)
         self.view.set_image(r.annotated if r.annotated is not None else None)
         self._fill_table(r)
