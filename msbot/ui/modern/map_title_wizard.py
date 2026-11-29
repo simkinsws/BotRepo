@@ -295,8 +295,12 @@ class MapTitleWizard(QDialog):
         foot.addWidget(self.next1); v.addLayout(foot)
         return page
 
+    def _known(self, mid):
+        """A map that can be calibrated: catalog geometry, or a known map id (title only, no alignment check)."""
+        return bool(mid) and (self.cat.has(mid) or mid in self.cat.names())
+
     def status_key(self, mid):
-        if not self.cat.has(mid):
+        if not self._known(mid):
             return "nogeo"
         st = self.store.status(self.client, mid)
         if st["state"] == "corrupt":
@@ -346,15 +350,16 @@ class MapTitleWizard(QDialog):
         rows = self._rows(); shown = rows[:LIST_LIMIT]
         self.table.blockSignals(True); self.table.clearContents(); self.table.setRowCount(0); self.table.setRowCount(len(shown))
         for i, r in enumerate(shown):
-            ok = r["geometry"] == "VALID"
+            ok = self._known(r["id"])
             it = QTableWidgetItem(QIcon(self._thumb(r["id"])), "  " + (r["name"] or f"Unknown map {r['id']}"))
             it.setData(Qt.ItemDataRole.UserRole, r["id"]); f = it.font(); f.setBold(ok); it.setFont(f)
             items = [it, QTableWidgetItem(r["street"] or ""), QTableWidgetItem(r["id"])]
             for j, x in enumerate(items):
                 if not ok:
-                    x.setForeground(QColor(T.TEXT_FAINT)); x.setToolTip("No geometry data - this map cannot be calibrated")
+                    x.setForeground(QColor(T.TEXT_FAINT)); x.setToolTip("Unknown map id - this map cannot be calibrated")
                 self.table.setItem(i, j, x)
-            self.table.setCellWidget(i, 3, self._cell(badge("VALID" if ok else "NONE", "ok" if ok else "idle")))
+            geo = r["geometry"] == "VALID"
+            self.table.setCellWidget(i, 3, self._cell(badge("VALID" if geo else "NONE", "ok" if geo else "idle")))
             sk = self.status_key(r["id"]); txt, tone = STATUS[sk]
             self.table.setCellWidget(i, 4, self._cell(badge(txt, tone) if sk != "nogeo" else label("-", "muted")))
         self.table.blockSignals(False)
@@ -662,7 +667,7 @@ class MapTitleWizard(QDialog):
 
     # ================================================================ navigation, state, management
     def go(self, i):
-        if i == 1 and not (self.mid and self.cat.has(self.mid)):
+        if i == 1 and not self._known(self.mid):
             return
         if i == 2 and (self.result is None or not self.result.ok):
             return
@@ -708,7 +713,7 @@ class MapTitleWizard(QDialog):
         self.verdict_title.setStyleSheet(f"color: {c};"); self.verdict_text.setText(text); self.verdict_tone = tone
 
     def _update(self, *_):
-        page = self.pages.currentIndex(); mid = self.mid; valid = bool(mid) and self.cat.has(mid)
+        page = self.pages.currentIndex(); mid = self.mid; valid = self._known(mid); has_geo = bool(mid) and self.cat.has(mid)
         # step 1
         self.next1.setEnabled(valid)
         sk = self.status_key(mid) if mid else None
@@ -717,13 +722,14 @@ class MapTitleWizard(QDialog):
             self.select_note.setText("Select a map to calibrate.")
             self.select_note.setStyleSheet(f"color: {T.TEXT_MUTED};")
         elif not valid:
-            self.select_note.setText(f"{self.cat.label(mid)} has no geometry data, so it cannot be calibrated. Add its "
-                                     f"{mid}.json and {mid}.png to the geometry catalog first.")
+            self.select_note.setText(f"{mid} is not a known map id, so it cannot be calibrated.")
             self.select_note.setStyleSheet(f"color: {T.WARNING};")
         else:
             extra = {"builtin": " It already has a built-in title; a calibration of yours would replace it.",
                      "calibrated": " It is already calibrated; a new calibration replaces it only after it is verified."}.get(sk, "")
-            self.select_note.setText(f"Selected: {self.cat.label(mid)}.{extra}")
+            nogeo = "" if has_geo else (" No geometry for this map: its title is calibrated for recognition only "
+                                        "(no alignment check, no geometry lines).")
+            self.select_note.setText(f"Selected: {self.cat.label(mid)}.{extra}{nogeo}")
             self.select_note.setStyleSheet(f"color: {T.TEXT_MUTED};")
         # step 2
         self.conn_row.setVisible(bool(self.is_connected) and not self.is_connected())
@@ -742,8 +748,9 @@ class MapTitleWizard(QDialog):
                                 T.TEXT_FAINT if ok is None else T.SUCCESS if ok else T.DANGER, T.ICON_M))
             msg.setText(text); msg.setStyleSheet(f"color: {T.TEXT_MUTED if ok is not False else T.WARNING};")
         if valid:
-            self.info_thumb.setPixmap(thumb(cv2.imread(str(self.cat.root / self.cat.maps[mid]['png'])), 96, 66))
-            e = self.cat.maps[mid]
+            self.info_thumb.setPixmap(thumb(cv2.imread(str(self.cat.root / self.cat.maps[mid]['png'])) if has_geo else None,
+                                            96, 66))
+            e = self.cat.maps.get(mid) or self.cat.names().get(mid) or {}
             self.info_name.setText(e.get("name") or f"Unknown map {mid}"); self.info_street.setText(e.get("street") or "")
             self.info_id.setText(f"ID {mid}")
             txt, tone = STATUS[sk]
@@ -757,9 +764,11 @@ class MapTitleWizard(QDialog):
     def _update_step3(self):
         mid = self.mid; r = self.result; live = getattr(self, "live_result", None)
         name = self.cat.label(mid) if mid else ""
-        self.confirm_text.setText(f'I confirm the game shows <b>{name}</b> and the cyan lines sit on its platforms.')
+        geo = bool(mid) and self.cat.has(mid)
+        self.confirm_text.setText(f'I confirm the game shows <b>{name}</b> and the cyan lines sit on its platforms.' if geo
+                                  else f'I confirm the game shows <b>{name}</b> (no geometry for this map - title only).')
         self.facts["map"].setText(f"{name} ({mid})" if mid else "-")
-        self.facts["geo"].setText("Valid" if mid and self.cat.has(mid) else "-")
+        self.facts["geo"].setText("Valid" if geo else "None - title only" if mid else "-")
         self.facts["title"].setText("-" if r is None else "Passed" if r.ok else "Failed - go back to Capture Title")
         active = self.store.status(self.client, mid)["active"] if mid else None
         if self.saved:
@@ -771,7 +780,8 @@ class MapTitleWizard(QDialog):
             self.facts["cal"].setText(STATUS[self.status_key(mid)][0] if mid else "-")
         if self.saved:
             tone, ic, title, text = "ok", "circle-check", "Calibration saved", (
-                f"{name} is now recognised by its title and its geometry is shown automatically (display only).")
+                f"{name} is now recognised by its title" + (" and its geometry is shown automatically (display only)."
+                                                             if geo else " (display only; no geometry for this map)."))
         elif live is not None and not live.ok:
             tone, ic, title, text = "bad", "octagon-x", "Live verification failed", (
                 "Not saved. " + self._live_reason(live) + (" Your existing calibration is unchanged." if active else "")

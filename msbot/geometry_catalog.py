@@ -242,9 +242,13 @@ class Catalog:
         if client not in self._titles:
             got = {m: self.builtin_title(client, m) for m in self.title_ids(client)}
             if self.user_titles is not None:
+                names = None
                 for m, (t, _) in self.user_titles.active(client).items():
-                    if self.has(m):
-                        got[m] = t
+                    if not self.has(m):                  # a known map without geometry: title only (R-B8 / identity)
+                        names = self.names() if names is None else names
+                        if m not in names:
+                            continue
+                    got[m] = t
             self._titles[client] = sorted(got.items())
         return self._titles[client]
 

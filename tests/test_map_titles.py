@@ -77,6 +77,20 @@ class TestCorrectCalibration(Base):
             self.assertEqual(TC.decide(TC.observe(frame, self.cat.titles("cosmic"), TC.title_roi(rect, frame.shape)))[:2],
                              ("MATCH", mid))
 
+    def test_map_without_geometry_title_only_lifecycle(self):
+        """R-B8: a map WITHOUT catalog geometry can be calibrated by title only (no alignment check) and is then
+        identified. Stand-in data: the HHG II title / frames are submitted as HHG III (no geometry in the catalog); the
+        user's live confirmation is what vouches for the map identity on a real title-only calibration."""
+        self.assertFalse(self.cat.has(HHG3))
+        r, v = self.submit(HHG3, "hhg2_a", T[HHG2])
+        self.assertTrue(r.ok, r.reasons); self.assertNotIn("geometry alignment", r.checks)
+        c = self.store.confirm(self.cat, "cosmic", HHG3, v, self.live("hhg2_a", "hhg2_b"), user_confirmed=True)
+        self.assertTrue(c.ok, c.reasons); self.cat.reload_titles()
+        self.assertIn(HHG3, [m for m, _ in self.cat.titles("cosmic")])
+        frame, rect, _ = fx("hhg2_b")
+        self.assertEqual(TC.decide(TC.observe(frame, self.cat.titles("cosmic"), TC.title_roi(rect, frame.shape)))[:2],
+                         ("MATCH", HHG3))
+
     def test_persistence_across_restarts(self):
         _, v = self.submit(HHG2, "hhg2_a", T[HHG2])
         self.store.confirm(self.cat, "cosmic", HHG2, v, self.live("hhg2_a", "hhg2_b"), True)
@@ -111,9 +125,14 @@ class TestRejections(Base):
         self.assertFalse(r.ok); self.assertFalse(r.checks["geometry alignment"][0])
         self.assertFalse(r.checks["self-match and screen ambiguity"][0])
 
-    def test_invalid_or_missing_geometry_and_bad_ids_are_rejected(self):
-        r, _ = self.submit(HHG3, "hhg1_a", T[HHG1])             # named map without geometry
-        self.assertFalse(r.ok); self.assertIn("no valid geometry for Henesys Hunting Ground III", r.reasons[0])
+    def test_maps_without_geometry_are_title_only_and_bad_ids_are_rejected(self):
+        r, _ = self.submit(HHG3, "hhg1_a", T[HHG1])             # named map without geometry: title only ...
+        self.assertTrue(r.checks["geometry"][0]); self.assertIn("title only", r.checks["geometry"][1])
+        self.assertNotIn("geometry alignment", r.checks)         # ... no alignment check ...
+        self.assertFalse(r.ok)                                   # ... but HHG I's title on screen is still ambiguous
+        self.assertFalse(r.checks["self-match and screen ambiguity"][0])
+        r, v = self.submit("999999999", "hhg1_a", T[HHG1])      # numeric id without a name: unknown map
+        self.assertFalse(r.ok); self.assertIn("unknown map", r.reasons[0])
         r, v = self.submit("12ab", "hhg1_a", T[HHG1])
         self.assertFalse(r.ok); self.assertIsNone(v)
 

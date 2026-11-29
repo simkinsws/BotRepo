@@ -182,8 +182,10 @@ class MapTitleStore:
         r = Result(True); mid = norm_id(map_id)
         if not r.add("map id", mid is not None, f"{map_id!r} is not a map id", f"{mid}"):
             return r
-        if not r.add("geometry", catalog.has(mid), f"no valid geometry for {catalog.label(mid)} ({mid})",
-                     f"valid JSON + PNG for {catalog.label(mid)}"):
+        has_geo = catalog.has(mid)                 # maps WITHOUT geometry: title only, the alignment check is skipped
+        if not r.add("geometry", has_geo or mid in catalog.names(), f"unknown map {mid}",
+                     f"valid JSON + PNG for {catalog.label(mid)}" if has_geo else
+                     f"{catalog.label(mid)}: no geometry - title only (alignment not checked)"):
             return r
         r.add("lossless source", str(source).lower() in LOSSLESS, f"source {source!r} is not lossless (JPEG not allowed)",
               f"{source}")
@@ -218,7 +220,8 @@ class MapTitleStore:
                 clash.append(f"{catalog.label(m)} ({m})")
         r.add("reverse ambiguity", not clash, f"this title is also accepted on the screen of {clash}",
               f"not accepted on the screen of any of the {len(refs)} other titled map(s)")
-        r.add("geometry alignment", *self._aligned(catalog, mid, frame, minimap_rect)[:2])
+        if has_geo:
+            r.add("geometry alignment", *self._aligned(catalog, mid, frame, minimap_rect)[:2])
         r.crop, r.band, r.map_id = crop, band_image(frame, minimap_rect), mid
         return r
 
@@ -302,7 +305,8 @@ class MapTitleStore:
             offset = None; bad = []
             for t, frame, rect in frames:
                 st, m, why = TC.decide(TC.observe(frame, titles, TC.title_roi(rect, frame.shape)))
-                ok, detail, off = self._aligned(catalog, mid, frame, rect, offset)
+                ok, detail, off = (self._aligned(catalog, mid, frame, rect, offset) if catalog.has(mid)
+                                   else (True, "no geometry (title only)", None))
                 offset = offset or (off if ok else None)
                 if (st, m) != ("MATCH", mid) or not ok:
                     bad.append(f"t={t:.2f}: title {st} {m or ''} / {detail}")

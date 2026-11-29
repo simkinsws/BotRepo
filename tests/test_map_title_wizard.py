@@ -72,8 +72,11 @@ class TestWizard(Base):
         self.assertEqual(w.filter, "geometry"); self.assertEqual(len(self.ids(w)), 8)     # not 4,416 names
         w.search.setText("henesys hunting"); self.assertEqual(self.ids(w), [HHG1, HHG2])
         w.set_filter("all"); self.assertEqual(self.ids(w), [HHG1, HHG2, HHG3])
-        w.select_map(HHG3); self.assertFalse(w.next1.isEnabled())
-        self.assertIn("no geometry data", w.select_note.text()); w.next_step(); self.assertEqual(w.pages.currentIndex(), 0)
+        w.select_map(HHG3); self.assertTrue(w.next1.isEnabled())                          # R-B8: title-only calibration
+        self.assertIn("No geometry for this map", w.select_note.text())
+        w.next_step(); self.assertEqual(w.pages.currentIndex(), 1)
+        self.assertIn("title only", w.facts["geo"].text()); self.assertIn("no geometry", w.confirm_text.text())
+        w.go(0)
         w.set_filter("todo"); self.assertEqual(self.ids(w), [HHG2])                       # HHG I is built in
         w.set_filter("done"); self.assertEqual(self.ids(w), [HHG1])
         w.search.setText(""); w.set_filter("all"); self.assertEqual(w.table.rowCount(), 200)
