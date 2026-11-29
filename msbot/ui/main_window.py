@@ -364,6 +364,30 @@ class MainWindow(QMainWindow):
                 "label": cat.label(mid) if mid in cat.maps else MN.label(mid),
                 "geometry": "VALID" if cat.has(mid) else "none"}
 
+    startup_map = None                               # A1: the map recognised when the bot started (lab), or None
+
+    def set_startup_map(self, client, map_id, label, linked):
+        """A1: record the start-up identity (MapSession). Display only - it is never a live observation."""
+        import time
+        self.startup_map = {"client": client, "id": map_id, "label": label, "linked": bool(linked),
+                            "at": time.time()}
+
+    def map_identity(self):
+        """A1/A2: the ONE map identity every screen displays (lab), or None (Classic: no catalog identity).
+        Connected (or a live observation exists): the live title check - an id only when VERIFIED, never a stale
+        map. Not connected: the identity recognised at start-up (basis 'startup'), clearly not live.
+        basis: 'live' | 'startup' | None. Display only - not the map guard, not the farm values."""
+        obs = self.map_observed()
+        if obs is None:
+            return None
+        live = self.worker is not None and self.worker.running
+        if obs["id"] or live or not self.startup_map:
+            return dict(obs, basis="live" if obs["id"] else None, live=live)
+        s = self.startup_map; cat = self.geometry.catalog
+        return {"client": s["client"], "id": s["id"], "label": s["label"], "status": "STARTUP",
+                "reason": "Recognised when the bot started - not observed live (Connect to check)",
+                "geometry": "VALID" if cat.has(s["id"]) else "none", "basis": "startup", "live": False}
+
     def _geometry_for(self, r):
         """(drawable or None, status text) for the overlay, or None when the layer is off. Display only (D49/D50).
         Identity = the catalog's title templates for this client, confirmed by msbot.title_check (full brightness,
@@ -385,6 +409,8 @@ class MainWindow(QMainWindow):
             self.farm.stop_farm("capture stopped")                         # never move without observations
         if self.worker:
             self.worker.stop(); log.info("stopped")
+        if self.geo_title is not None:
+            self.geo_title.reset("not connected")                         # no live observation after Disconnect
         self.start_btn.setEnabled(True); self.stop_btn.setEnabled(False)
 
     def closeEvent(self, e):

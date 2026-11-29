@@ -37,6 +37,12 @@ def _png_uri(img, max_w=200, max_h=90):
 
 from ..maplib import UNKNOWN_MAP_ID as UNKNOWN_SETUP  # noqa: E402
 
+def _identity(c):
+    """A1/A2: the one displayed map identity (MainWindow.map_identity), or None."""
+    fn = getattr(c, "map_identity", None)
+    return fn() if callable(fn) else None
+
+
 class PageData:
     def __init__(self, window, map_preview):
         self.w, self.mp = window, map_preview
@@ -65,6 +71,7 @@ class PageData:
                                                         "status": getattr(pack, "status", ""), "title": pack.title is not None,
                                                         "unknown": pack.id == UNKNOWN_SETUP},
                 "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
+                "identity": _identity(c),
                 "preview": self.mp.resolve_map(c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
                                                pack), "catalog": rows,
                 "packs": [{"id": p.id, "name": p.name, "region": p.region, "status": p.status, "title": p.title is not None}
@@ -167,7 +174,8 @@ class PageData:
                 "estop": {"latched": f.estop.latched, "reason": f.estop.reason},
                 # step 6: whose values these are vs the map the game shows now (never switched automatically)
                 "values_for": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
-                "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None}
+                "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
+                "identity": _identity(c)}
 
     def alerts(self):
         """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid."""

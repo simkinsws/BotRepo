@@ -16,6 +16,7 @@ Snapshot JSON:
      "freshness": "not_connected" | "no_data" | "live" | "stale",
      "view": asdict(status.View), ...extra (map, mode, watching, overlay, geometry, lab, change_map,
      area {left, right, x}, map_observed {client, id, label, status, reason, geometry} | null (lab),
+     map_identity {.., basis live|startup|null, live} | null (the displayed map, A1),
      setup {id, name, unknown} | null (the selected legacy setup), map_preview {id, label, basis, reason}, log)}
 
 Freshness states:
@@ -274,6 +275,8 @@ def for_window(window):
         geo = getattr(c, "geometry_chk", None)
         obs_fn = getattr(c, "map_observed", None)
         observed = obs_fn() if callable(obs_fn) else None      # lab: the map the title check sees (display only)
+        id_fn = getattr(c, "map_identity", None)
+        identity = id_fn() if callable(id_fn) else None        # A1/A2: what every screen shows (live or start-up)
         sv = c.settings_model.values()                  # phase 3: settings from the model, not from widgets
         r = c.worker.latest() if c.worker is not None and c.worker.running else None
         mk = r.obs.marker if r is not None else None
@@ -283,6 +286,7 @@ def for_window(window):
                 "lab": geo is not None, "change_map": not d.change_map_btn.isHidden(),
                 "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
                 "map_observed": observed,
+                "map_identity": identity,
                 "setup": _setup(f.expected_map()),
                 "settings_map": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
                 "map_preview": preview.resolve_map(observed, f.expected_map()),

@@ -187,6 +187,9 @@ class MapSession:
         """Step 5: a recognised catalog identity -> that map's optional settings (lab); otherwise nothing changes."""
         if self.identity is not None and hasattr(classic_window, "use_map_settings"):
             classic_window.use_map_settings(self.identity[1], linked=self.identity[3] is not None)
+        if self.identity is not None and hasattr(classic_window, "set_startup_map"):   # A1: shown before Connect
+            client, mid, label, pack = self.identity
+            classic_window.set_startup_map(client, mid, label, pack is not None)
 
     def _not_recognised(self, pictures, detail):
         if pictures == 0:

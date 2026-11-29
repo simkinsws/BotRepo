@@ -32,5 +32,50 @@ class TestRecognitionWithoutPacks(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
 
 
+from tests.test_map_dynamic import HHG1_TITLE, TestDynamic as _Dyn  # noqa: E402
+from tests.test_map_display import MG, HHG1, MG_TITLE, WithMG, frame  # noqa: E402
+from tests.test_modern_ui import HAVE  # noqa: E402
+
+MG_LABEL = "Mushroom Garden (Hidden Street)"
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
+class TestStartupIdentity(_Dyn):
+    test_saving_a_title_calibration_updates_everything_without_restart = None
+    test_idle_transitions_update_the_observed_map_only = None
+    test_without_the_lab_layer_nothing_changes = None
+
+    def test_a1_startup_map_shown_before_connect_then_live(self):
+        w, c, svc, pd, _ = self.window()
+        c.geometry.catalog = WithMG(GC.ROOT)
+        self.assertEqual(svc.extra_fn()["map_identity"]["basis"], None)                 # nothing known yet
+        c.set_startup_map("cosmic", MG, MG_LABEL, linked=False)
+        x = svc.extra_fn()["map_identity"]
+        self.assertEqual((x["id"], x["basis"], x["live"], x["status"]), (MG, "startup", False, "STARTUP"))
+        self.assertIsNone(svc.extra_fn()["map_observed"]["id"])                         # never shown as observed
+        self.assertEqual(pd.maps()["identity"]["id"], MG); self.assertEqual(pd.farming()["identity"]["id"], MG)
+        self.see(c, frame(HHG1, HHG1_TITLE))                                            # a live observation wins
+        x = svc.extra_fn()["map_identity"]
+        self.assertEqual((x["id"], x["basis"]), (HHG1, "live"))
+        c.stop()                                                                        # Disconnect: no stale live map
+        self.assertIsNone(c.map_observed()["id"])
+        self.assertEqual(c.map_identity()["basis"], "startup")
+
+    def test_a1_connected_but_unrecognised_is_never_the_startup_map(self):
+        w, c, svc, pd, _ = self.window()
+        c.geometry.catalog = WithMG(GC.ROOT); c.set_startup_map("cosmic", MG, MG_LABEL, linked=False)
+        c.worker = mock.Mock(running=True)                                              # connected
+        self.addCleanup(setattr, c, "worker", None)
+        self.see(c, frame(MG, None))                                                    # title not readable
+        x = c.map_identity()
+        self.assertEqual((x["id"], x["basis"], x["live"]), (None, None, True))
+
+    def test_a1_session_records_the_startup_identity(self):
+        from msbot.maps_app import MapSession
+        s = MapSession(mock.Mock(), []); win = mock.Mock()
+        s.identity = ("cosmic", MG, MG_LABEL, None); s.apply_identity(win)
+        win.set_startup_map.assert_called_once_with("cosmic", MG, MG_LABEL, False)
+
+
 if __name__ == "__main__":
     unittest.main()
