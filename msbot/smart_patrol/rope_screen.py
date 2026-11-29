@@ -35,7 +35,7 @@ def _longest_run(mask):
     return best
 
 
-def detect(image, center_x, rows, half_window=24):
+def detect(image, center_x, rows, half_window=24, min_run=MIN_RUN):
     """image: BGR frame; center_x: coarse screen x; rows: iterable of (y0, y1) row ranges to use (e.g. above the
     head / below the feet, avoiding the character and its name tag). RopeHit or None."""
     h, w = image.shape[:2]
@@ -55,7 +55,7 @@ def detect(image, center_x, rows, half_window=24):
         pair = np.minimum(v[:-d], v[d:])
         for i in np.flatnonzero(pair >= MIN_V):
             run = _longest_run(strong[:, i] & strong[:, i + d])
-            if run < MIN_RUN:
+            if run < min_run:
                 continue
             cx = x0 + i + d / 2.0
             key = (run, round(float(pair[i]), 2), -abs(cx - center_x))
@@ -64,12 +64,33 @@ def detect(image, center_x, rows, half_window=24):
     return None if best is None else best[1]
 
 
-def entry_hit(image, obs, offset, leg, scale):
-    """Inspect the current frame at the planned rope entrance. Coordinates are client pixels."""
+# TOP ENTRY (standing above a rope, about to climb down) - criteria kept separate from the general detect():
+# 1) the coarse centre (marker + registration offset, x scale) is uncertain by the marker quantization (0.5 minimap
+#    px) plus the registration x ambiguity (observed up to 2 minimap px; offsets 0 and 2 both occur), so the search
+#    must cover that whole range instead of the general +-24 px (live runs 2026-11-29: the real rope lay ~30 px from
+#    the coarse centre and a scenery edge inside the narrow window was returned);
+# 2) seen from its top, a rope hangs through the band below the floor as ONE continuous line; scenery / cliff
+#    texture edges are short. The edge pair must therefore be continuous over at least TOP_RUN_FRACTION of the band.
+# Both are physical / measurement arguments, not map-specific values. Bottom entries keep the general criteria.
+TOP_COARSE_UNCERTAINTY_MINIMAP_PX = 2.5
+TOP_RUN_FRACTION = 0.5
+TOP_ROWS = (32, 130)                       # band below the character's feet (client px), as before
+
+
+def top_entry_hit(image, obs, offset, leg, scale):
     player = obs.player
     center = player.x + (leg.x + offset[0] - obs.marker[0]) * scale
+    a, b = player.feet_y + TOP_ROWS[0], player.feet_y + TOP_ROWS[1]
+    rows = int(min(image.shape[0], b) - max(0, a))
+    return detect(image, center, [(a, b)], half_window=TOP_COARSE_UNCERTAINTY_MINIMAP_PX * scale,
+                  min_run=max(MIN_RUN, int(TOP_RUN_FRACTION * rows)))
+
+
+def entry_hit(image, obs, offset, leg, scale):
+    """Inspect the current frame at the planned rope entrance. Coordinates are client pixels."""
     if leg.direction == "down":
-        rows = [(player.feet_y + 32, player.feet_y + 130)]
-    else:
-        rows = [(player.box[1] - 150, player.box[1] - 4)]
+        return top_entry_hit(image, obs, offset, leg, scale)
+    player = obs.player
+    center = player.x + (leg.x + offset[0] - obs.marker[0]) * scale
+    rows = [(player.box[1] - 150, player.box[1] - 4)]
     return detect(image, center, rows)
