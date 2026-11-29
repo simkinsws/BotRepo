@@ -441,5 +441,49 @@ class TestClosedLoopWithKeys(unittest.TestCase):
         self.assertFalse([r for r in recs if r["state"] in ("TRAVEL", "CLIMB")])
 
 
+class TestRopeEndQuantization(unittest.TestCase):
+    """Hanging at the climb's own rope end, the whole-pixel marker can read half a pixel beyond it (HHG II rope 0:
+    bottom 103.0, marker 103.5). The localizer keeps that UNCERTAIN (no grab, no height learning); the controller
+    keeps the leg's climb key for a bounded time instead of pausing until the climb times out."""
+
+    def ctl_on_leg(self):
+        from msbot.smart_patrol.navigator import Leg
+        ctl = Controller(S.geojson("104040001"), FarmConfig(),
+                         SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True, validate_transitions=True))
+        ctl.loc.gaps.extend([4.5] * 30)
+        r = ctl.world.links[0]
+        ctl.mode, ctl.mode_t, ctl.platform = "CLIMB", 0.0, r["bottom_platform"]
+        ctl.leg = Leg(0, r["x"], "up", r["bottom_platform"], r["top_platform"], "jump_up")
+        return ctl
+
+    def test_hold_at_the_rope_end_is_bounded(self):
+        ctl = self.ctl_on_leg()
+        loc = ctl.loc.locate((44.5, 104.5), (2, 1, 0.9))
+        self.assertEqual(loc.status, "UNCERTAIN")
+        it = ctl._climb(None, loc, 1.0)
+        self.assertEqual((it.state, it.action), ("CLIMB", "up"))
+        self.assertIsNone(it.accepted_level_change)
+        self.assertFalse(ctl.climb_advanced)                     # never counts as rope progress
+        it = ctl._climb(None, loc, 1.0 + ctl.cfg.climb_no_move_s + 0.1)
+        self.assertEqual(it.state, "PAUSED")
+
+    def test_other_uncertain_positions_still_pause(self):
+        ctl = self.ctl_on_leg()
+        for marker in ((44.5, 106.5), (52.5, 104.5)):            # 2.5 px below the end / beside another column
+            it = ctl._climb(None, ctl.loc.locate(marker, (2, 1, 0.9)), 1.0)
+            self.assertEqual(it.state, "PAUSED", marker)
+
+    def test_closed_loop_jump_grab_climb_no_longer_times_out(self):
+        g = S.SimGame("104040001", 1, quantize=True, grab_px=0.15)
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True, validate_transitions=True)
+        g, ctl, ses, kb, eng, recs = run_keys("104040001", 1, 120, cfg, game=g)
+        acc = [r for r in recs if r["level_change"]]
+        self.assertTrue(acc)
+        self.assertFalse([r for r in acc if r["game_platform"] != r["level_change"][1]])     # scored vs mock truth
+        self.assertNotIn("did not finish", ses.early or "")
+        self.assertFalse([r for r in recs if r["state"] in ("PAUSED", "LATCHED") and r["held"]])
+        self.assertFalse(g.violations)
+
+
 if __name__ == "__main__":
     unittest.main()

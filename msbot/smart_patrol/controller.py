@@ -18,6 +18,8 @@ from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
 from .localize import ROPE_X, Localizer
+
+END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
 from .world import World
 
@@ -74,7 +76,7 @@ class Controller:
     def reset(self):
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
-        self.climb_advanced = False
+        self.climb_advanced = False; self.end_t = None
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
@@ -144,7 +146,7 @@ class Controller:
             if now - self.mode_t > limit:
                 return self._latch(f"climb on rope {self.leg.rope} did not finish within {limit:.0f} s")
         else:
-            self.climb_advanced = False
+            self.climb_advanced = False; self.end_t = None
         if (self.mode == "CLIMB" and not self.cfg.validate_transitions and loc.status == "PLATFORM"
                 and loc.platform not in (self.leg.start, self.leg.to)
                 and abs(loc.x - self.leg.x) <= ROPE_X):
@@ -293,6 +295,8 @@ class Controller:
 
     def _climb(self, obs, loc, now):
         leg = self.leg
+        if loc.status != "UNCERTAIN":
+            self.end_t = None
         if loc.status == "ROPE" and loc.rope == leg.rope and loc.verified_link:
             if self.progress is None or abs(loc.y - self.progress[0]) >= 0.5:
                 if self.progress is not None and (loc.y > self.progress[0]) == (leg.direction == "down"):
@@ -313,6 +317,19 @@ class Controller:
             if self.cfg.validate_transitions and (not self.climb_advanced or abs(loc.x - leg.x) > ROPE_X):
                 return self._pause(f"confirming unexpected arrival on platform {leg.to}")
             return Intent("CLIMB", leg.direction, f"arriving on platform {leg.to} (confirming, key held)", self.platform, leg)
+        r = self.world.links[leg.rope]
+        if (loc.status == "UNCERTAIN" and loc.x is not None and loc.y is not None and abs(loc.x - leg.x) <= ROPE_X
+                and (r["bottom"] < loc.y <= r["bottom"] + END_MARKER_PX or r["top"] - 6 - END_MARKER_PX <= loc.y < r["top"] - 6)):
+            # The marker is drawn in whole minimap pixels. Hanging at this leg's own rope end can read up to half a
+            # pixel beyond it (rope bottom 103.0, marker 103.5): the localizer rightly refuses to call that ROPE or
+            # use it for height. Keep the leg's climb key for a bounded time so the climb leaves the ambiguous
+            # pixel. Releasing it froze the character there until the climb timed out.
+            # Never counts as rope progress or arrival; after climb_no_move_s it falls back to pausing.
+            if self.end_t is None:
+                self.end_t = now
+            if now - self.end_t <= self.cfg.climb_no_move_s:
+                return Intent("CLIMB", leg.direction, f"at the end of rope {leg.rope} (marker half a pixel beyond it)",
+                              self.platform, leg)
         return self._pause(f"climbing: position {loc.status.lower()} {loc.reason}")
 
     def _failed(self, why, now):
