@@ -64,7 +64,7 @@ class Measurement:
         ropes = []
         if offset and o.marker and o.player is not None:
             gx = o.marker[0] - offset[0]
-            for r in self.geo["ropes"]:
+            for r in self.loc.g["ropes"]:
                 if abs(r["x"] - gx) <= 3.0:
                     cx = o.player.x + (r["x"] + offset[0] - o.marker[0]) * self.scale
                     b = o.player.box
@@ -111,7 +111,10 @@ def main():
                 continue
             status, detail = check_image(image)
             n += 1
-            row = probe.measure(Frame(image, status, detail, now, n, True, "private client"))
+            try:
+                row = probe.measure(Frame(image, status, detail, now, n, True, "private client"))
+            except Exception as e:                                     # keep observing; the raw still is kept
+                row = dict(frame=n, error=f"{type(e).__name__}: {e}")
             row.update(elapsed=round(now - start, 3), keys=k, map=mid)
             if stills < MAX_STILLS and (k != prev_keys or now - last_still >= 0.5):
                 name = f"frame_{n:04d}.png"
