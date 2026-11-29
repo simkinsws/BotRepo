@@ -152,15 +152,19 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
             lim = cfg.min_hp_pct if cfg is not None else 30
             tiles.append(Tile("hp", "HP", f"{hp:.0f}%", OK if hp >= 50 else WARN if hp >= lim else BAD,
                               f"Stops below {lim:.0f}%", progress=max(0.0, min(1.0, hp / 100))))
+    # A2: this tile is the OPERATIONAL map check (the wrong-map guard against the selected setup) - unchanged values
+    # and meaning. It never names the observed map; the screens show that separately (map_identity).
     ms, exp, shown = map_state if map_state else ("off", None, None)
+    setup = f"Setup: {exp}" if exp else ""
     if ms == "ok":
-        tiles.append(Tile("map", "Map", "Confirmed", OK, exp or ""))
+        tiles.append(Tile("map", "Map check", "Confirmed", OK, setup))
     elif ms == "wrong":
-        tiles.append(Tile("map", "Map", "Wrong map", BAD, f"Game shows {shown}"))
+        tiles.append(Tile("map", "Map check", "Wrong map", BAD, f"Game shows {shown}"))
     elif ms == "unseen":
-        tiles.append(Tile("map", "Map", "Not confirmed", WARN, "Open the minimap (M)"))
+        tiles.append(Tile("map", "Map check", "Not confirmed", WARN, "Open the minimap (M)"))
     else:
-        tiles.append(Tile("map", "Map", exp or "Not checked", IDLE, "Classic profile" if not exp else "Not connected"))
+        tiles.append(Tile("map", "Map check", "Not checked", IDLE,
+                          "Classic profile" if not exp else f"{setup} - not connected"))
     if cfg is None or cfg.left_bound is None or cfg.right_bound is None:
         tiles.append(Tile("area", "Farming area", "Edges not set", WARN, "Set LEFT and RIGHT on the Farming page"))
     elif not live or obs.marker is None:

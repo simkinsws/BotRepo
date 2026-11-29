@@ -289,7 +289,7 @@ def for_window(window):
                 "map_identity": identity,
                 "setup": _setup(f.expected_map()),
                 "settings_map": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
-                "map_preview": preview.resolve_map(observed, f.expected_map()),
+                "map_preview": preview.resolve_map(identity, f.expected_map()),
                 "log": log_tail(c.log_view)}
 
     def result():

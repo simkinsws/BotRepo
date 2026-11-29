@@ -77,5 +77,33 @@ class TestStartupIdentity(_Dyn):
         win.set_startup_map.assert_called_once_with("cosmic", MG, MG_LABEL, False)
 
 
+class TestA2MapCheckAndPreview(unittest.TestCase):
+    def test_map_check_tile_keeps_the_guard_values(self):
+        from msbot.ui.modern import status as ST
+        def tile(ms):
+            v = ST.build(False, None, None, None, ms)
+            return next(t for t in v.tiles if t.key == "map")
+        t = tile(("ok", "Unknown map", None))
+        self.assertEqual((t.title, t.value, t.tone, t.sub), ("Map check", "Confirmed", ST.OK, "Setup: Unknown map"))
+        t = tile(("wrong", "Henesys Hunting Ground I", "Perion Street Corner"))
+        self.assertEqual((t.value, t.tone, t.sub), ("Wrong map", ST.BAD, "Game shows Perion Street Corner"))
+        self.assertEqual(tile(("unseen", "x", None)).value, "Not confirmed")
+        t = tile(("off", "Henesys Hunting Ground I", None))                   # never the setup name as the value
+        self.assertEqual((t.value, t.sub), ("Not checked", "Setup: Henesys Hunting Ground I - not connected"))
+
+    def test_lab_preview_follows_the_identity_never_the_setup_name(self):
+        from msbot.ui.map_preview import MapPreview
+        hhg = next(p for p in maplib.load_packs() if p.id == "henesys_hunting_ground_1")
+        mp = MapPreview(GC.Catalog())
+        self.assertEqual(mp.resolve_map(None, hhg)["basis"], "name")           # Classic (no lab layer): as before
+        out = mp.resolve_map({"id": None, "status": "NONE", "reason": "not connected"}, hhg)
+        self.assertEqual((out["id"], out["reason"]), (None, "Not connected - the map is shown after Connect"))
+        out = mp.resolve_map({"id": None, "status": "NONE", "reason": "no title"}, hhg)
+        self.assertIsNone(out["id"]); self.assertIn("not recognised right now", out["reason"])
+        out = mp.resolve_map({"id": HHG1, "label": "HHG I", "basis": "startup"}, None)
+        self.assertEqual((out["id"], out["basis"]), (HHG1, "startup"))
+        self.assertIn("not live", out["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,21 +61,27 @@ class MapPreview:
         self.last_id = out["id"]
         return out
 
-    def resolve_map(self, observed, pack):
-        """Step 3 (map architecture): the map to DISPLAY. The OBSERVED catalog id (title check VERIFIED; client-scoped,
-        no pack needed) when there is one; otherwise the selected setup (pack) as before - with the reason why the
-        observed map is not used. Never a text guess when an id is known."""
-        if observed and observed.get("id"):
-            mid = observed["id"]; has = self.catalog.has(mid)
-            out = {"id": mid if has else None, "label": observed.get("label"), "basis": "title",
-                   "reason": ("Recognised by its map title" if has else
-                              "Recognised by its map title - no geometry in the catalog for this map")}
+    def resolve_map(self, identity, pack):
+        """The map to DISPLAY. identity = MainWindow.map_identity() (lab) - the live VERIFIED title check, or the map
+        recognised at start-up while not connected (basis 'startup'); client-scoped, no pack needed. Lab without an
+        identity id: NO picture, with the reason (never a stale map, never a guess from the setup's name - D56).
+        Without the lab layer (identity None: Classic): the selected setup by name and street, as before."""
+        if identity is not None:
+            mid = identity.get("id")
+            if not mid:
+                why = identity.get("reason")
+                out = {"id": None, "label": None, "basis": None,
+                       "reason": ("Not connected - the map is shown after Connect" if why == "not connected" else
+                                  f"Map not recognised right now ({identity.get('status')}: {why})")}
+                self.last_id = None
+                return out
+            has = self.catalog.has(mid); start = identity.get("basis") == "startup"
+            out = {"id": mid if has else None, "label": identity.get("label"), "basis": "startup" if start else "title",
+                   "reason": ("Recognised when the bot started (not live)" if start else "Recognised by its map title")
+                   + ("" if has else " - no geometry in the catalog for this map")}
             self.last_id = out["id"]
             return out
-        out = dict(self.resolve(pack))
-        if observed is not None and out["id"] is None:          # lab, nothing recognised now: say why (no stale map)
-            out["reason"] = f"Map not recognised right now ({observed.get('status')}: {observed.get('reason')})"
-        return out
+        return dict(self.resolve(pack))
 
     def _match(self, pack):
         try:

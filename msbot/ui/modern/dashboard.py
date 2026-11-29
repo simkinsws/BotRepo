@@ -21,7 +21,7 @@ TILES = (("game", "monitor", "Game", "Is the MapleStory window found and in fron
          ("character", "user-round", "Character", "Is your character recognised on screen?"),
          ("monsters", "crosshair", "Monsters", "Monsters recognised around your character right now"),
          ("hp", "heart-pulse", "HP", "Your HP; the bot stops below the HP limit (no potions yet)"),
-         ("map", "map-pin", "Map", "Is the game on the map this setup belongs to? (read from the minimap title)"),
+         ("map", "map-pin", "Map check", "Is the game on the map this setup belongs to? (read from the minimap title)"),
          ("area", "move-horizontal", "Farming area", "Your position between the LEFT and RIGHT farming edges"))
 
 

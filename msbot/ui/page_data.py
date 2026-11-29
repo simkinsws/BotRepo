@@ -72,8 +72,7 @@ class PageData:
                                                         "unknown": pack.id == UNKNOWN_SETUP},
                 "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
                 "identity": _identity(c),
-                "preview": self.mp.resolve_map(c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
-                                               pack), "catalog": rows,
+                "preview": self.mp.resolve_map(_identity(c), pack), "catalog": rows,
                 "packs": [{"id": p.id, "name": p.name, "region": p.region, "status": p.status, "title": p.title is not None}
                           for p in packs],
                 "geometry": None if geo is None else {"enabled": geo.enabled, "status": geo.status, "reason": geo.reason},
