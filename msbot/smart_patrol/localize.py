@@ -47,16 +47,16 @@ class RegistrationOffset:
     def __call__(self, crop):
         if crop is None or crop.size == 0:
             return None
-        if self.votes and sum(self.votes.values()) >= VOTES:
+        if self.votes and self.votes.most_common(1)[0][1] >= VOTES:
             off = self.votes.most_common(1)[0][0]; fe = self._fe(crop, self.geo, *off)
             if fe >= FLOOR_OK:
                 return off[0], off[1], fe
+            self.votes.clear()
         _, dx, dy = self._reg(crop, self.geo); self.registrations += 1
         fe = self._fe(crop, self.geo, dx, dy)
         if fe >= FLOOR_OK:
             self.votes[(dx, dy)] += 1
-        off = self.votes.most_common(1)[0][0] if self.votes else (dx, dy)
-        return off[0], off[1], fe
+        return dx, dy, fe
 
 
 class Localizer:
@@ -104,8 +104,12 @@ class Localizer:
             return Loc("UNCERTAIN", reason=f"registration not confirmed (floor-on-edge {fe:.2f})", offset=(dx, dy))
         gx, gy = marker[0] - dx, marker[1] - dy
         below = self.floors_below(gx, gy); best = below[0] if below else None
-        rope = [q for q in self.g["ropes"] if abs(gx - q["x"]) <= ROPE_X and q["top"] - 6 <= gy <= q["bottom"]]
-        if best is not None and not rope and H_MIN <= best[0] <= H_MAX:
+        nearby = [q for q in self.g["ropes"] if abs(gx - q["x"]) <= ROPE_X]
+        rope = [q for q in nearby if q["top"] - 6 <= gy <= q["bottom"]]
+        # A quantized marker can fall just outside a rope end. Such a frame cannot
+        # teach us the standing marker height, even when it cannot establish a grab.
+        near_rope_end = any(q["top"] - 6.5 <= gy <= q["bottom"] + 0.5 for q in nearby)
+        if best is not None and not near_rope_end and H_MIN <= best[0] <= H_MAX:
             self.gaps.append(best[0])
         h = self.height()
         kw = dict(offset=(dx, dy), height=None if h is None else round(h, 2))

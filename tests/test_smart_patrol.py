@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import smart_patrol_sim as S  # noqa: E402
@@ -12,7 +13,7 @@ from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import CaptureStatus, MonsterObs, Observation, Status  # noqa: E402
 from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
-from msbot.smart_patrol.localize import Localizer  # noqa: E402
+from msbot.smart_patrol.localize import Localizer, RegistrationOffset, VOTES  # noqa: E402
 from msbot.smart_patrol.monster_source import MonsterView, from_engine, from_rb8  # noqa: E402
 from msbot.smart_patrol.world import State  # noqa: E402
 
@@ -114,6 +115,31 @@ class TestClosedLoop(unittest.TestCase):
 
 
 class TestParts(unittest.TestCase):
+    def test_registration_returns_the_score_for_the_current_offset(self):
+        import numpy as np
+        with mock.patch("msbot.geometry.load_files"), mock.patch("msbot.geometry.register") as register, \
+                mock.patch("msbot.geometry.floor_on_edge") as score:
+            reg = RegistrationOffset("geometry", "minimap")
+            crop = np.zeros((8, 8), dtype=np.uint8)
+            register.return_value = (1, 0, 0)
+            score.return_value = 0.95
+            for _ in range(VOTES):
+                self.assertEqual(reg(crop), (0, 0, 0.95))
+            register.return_value = (1, 2, 1)
+            score.side_effect = lambda crop, geo, dx, dy: 0.95 if (dx, dy) == (2, 1) else 0.20
+            self.assertEqual(reg(crop), (2, 1, 0.95))
+            score.side_effect = None
+            score.return_value = 0.20
+            self.assertLess(reg(crop)[2], 0.80)
+
+    def test_ambiguous_rope_endpoint_cannot_recalibrate_standing_height(self):
+        loc = Localizer(S.geojson("104040001"))
+        loc.gaps.extend([4.5] * 30)
+        for _ in range(300):
+            result = loc.locate((44.5, 104.5), (2, 1, 0.9))
+            self.assertEqual(result.status, "UNCERTAIN")
+        self.assertEqual(list(loc.gaps), [4.5] * 30)
+
     def test_localizer_skips_tiny_floor_pieces_and_keeps_the_current_platform(self):
         g = S.SimGame("104040001", 1, start=(0, 25.75))                   # under a 0.8 px box piece
         loc = Localizer(g.j); loc.gaps.extend([4.5] * 30)                 # height already calibrated elsewhere
