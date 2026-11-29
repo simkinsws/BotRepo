@@ -24,7 +24,7 @@ def geojson(mid):
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
                  refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None,
-                 quantize=False):
+                 quantize=False, grab_px=None):
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -41,7 +41,8 @@ class SimGame:
         self.hist = []; self.violations = []; self.kills = 0; self.refuse_climb = refuse_climb
         self.grab_truth, self.jump_truth = grab_truth, jump_truth      # MOCK physics: what really grabs a rope
         self.jumps = 0; self.grabs = {"up": 0, "jump_up": 0, "down": 0}
-        self.walls = walls or {}; self.quantize = quantize     # quantize: marker in whole minimap px (x.5) as live               # {(platform, "left"|"right"): x} - the game stops the character there
+        self.walls = walls or {}; self.quantize = quantize; self.grab_px = grab_px   # grab_px: tighter grab
+                                                                                     # than the world's 0.5     # quantize: marker in whole minimap px (x.5) as live               # {(platform, "left"|"right"): x} - the game stops the character there
         if monster_spans is not None:                                  # e.g. a monster-heavy platform
             self.spans = monster_spans; self.mons = [self._spawn(k) for k in range(n_monsters)]
 
@@ -87,6 +88,9 @@ class SimGame:
             a, b = self.w.span_at(self.s.platform, self.s.x)
             x = min(b, max(a, self.s.x + (0.25 if act == "tap_right" else -0.25)))
             self.s = State(platform=self.s.platform, x=x); self.facing = act[4:]
+        elif (act in ("up", "down", "jump_up") and self.grab_px is not None and self.s.rope is None
+              and not any(abs(r["x"] - self.s.x) <= self.grab_px for r in self.w.links.values())):
+            pass                                                          # not exactly over a rope: no grab
         elif act in ("up", "down", "jump_up") and not (self.refuse_climb and self.s.rope is None):
             if act == "jump_up":
                 self.jumps += 1

@@ -31,7 +31,9 @@ class SmartPatrolConfig:
     align_px: float = 0.5             # |marker x - rope x| (minimap px) to start a climb
     tap_px: float = 2.0               # closer than this to the rope: short taps instead of holding
     climb_no_move_s: float = 0.8      # no marker progress along the rope this long = failed attempt
-    climb_retries: int = 2            # failed attempts per leg before a latched stop
+    climb_retries: int = 4            # failed attempts per leg before a latched stop (5 attempts in total)
+    sweep: tuple = (0, -1, 1, -2, 2)  # retry n tries from this many tap-steps beside the first spot: the marker
+                                      # shows whole minimap px (~16 screen px), a grab needs a few screen px (live 2c)
     climb_timeout_s: float = 15.0     # whole climb (rope ~50 px at ~5 px/s + margin)
     travel_timeout_s: float = 20.0    # walking to the rope
     movement_only: bool = False       # stage 2: monsters ignored (patrol / travel / climb only, never ATTACK)
@@ -69,7 +71,7 @@ class Controller:
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
-        self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None            # physical edges found by walking (platform, side) -> geometry x
+        self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.nudges = []            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -152,6 +154,8 @@ class Controller:
                                    "(>= 3 minimap px from any rope)")
             return self._pause(f"position {loc.status.lower()}" + (f": {loc.reason}" if loc.reason else "") +
                                ("" if loc.status != "PLATFORM" else " (confirming platform)"))
+        if self.mode == "NUDGE":
+            return self._nudge(obs, loc, now)
         if self.mode == "TRAVEL":
             return self._travel(obs, loc, now)
         return self._farm(obs, loc, monsters, now)
@@ -264,9 +268,30 @@ class Controller:
         self.attempts += 1
         if self.attempts > self.cfg.climb_retries:
             return self._latch(f"{why} - {self.attempts} attempts")
-        self.mode, self.progress = "TRAVEL", None                     # re-align, then try again
-        self.flips, self.last_tap = 0, None
+        self.progress = None; self.flips, self.last_tap = 0, None
+        loc = self.last_loc
+        dx = None if loc is None or loc.x is None else self.leg.x - loc.x
+        sw = self.cfg.sweep
+        if dx is not None and abs(dx) <= 1.0 and self.attempts < len(sw):
+            # still at the rope's pixel: sweep beside it with single taps (sub-pixel), then try again from there
+            step = sw[self.attempts] - sw[self.attempts - 1]
+            self.nudges = ["tap_right" if step > 0 else "tap_left"] * abs(step)
+            self.mode = "NUDGE"
+            return Intent("TRAVEL", None, f"{why} - retry {self.attempts}/{self.cfg.climb_retries} "
+                          f"(sweep {sw[self.attempts]:+d} taps)", self.platform, self.leg)
+        self.mode = "TRAVEL"                                           # pushed away (knock-back): re-align first
         return Intent("TRAVEL", None, f"{why} - retry {self.attempts}/{self.cfg.climb_retries}", self.platform, self.leg)
+
+    def _nudge(self, obs, loc, now):
+        if self.platform != self.leg.start:
+            return self._latch(f"left platform {self.leg.start} while lining up")
+        if self.nudges:
+            act = self.nudges.pop(0)
+            return Intent("TRAVEL", act, f"sweeping beside rope {self.leg.rope}: {act}", self.platform, self.leg)
+        self.mode, self.mode_t, self.progress = "CLIMB", now, None
+        leg = self.leg
+        return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope} (sweep): {leg.entry or leg.direction}",
+                      self.platform, leg)
 
 
 def load_controller(map_json_path, farm_cfg, cfg=SmartPatrolConfig()):

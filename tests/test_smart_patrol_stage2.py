@@ -284,6 +284,16 @@ class TestRopeAlignmentLive2c(unittest.TestCase):
         self.assertTrue([r for r in recs if r["level_change"] and tuple(r["level_change"]) == (1, 0)], "never got down after the knock-back")
         self.assertIsNone(ses.early)
 
+    def test_sub_pixel_sweep_finds_the_rope_from_the_top(self):
+        """live 2c (21:00): at marker 19.5 (rope at 19.9) 'down' did not grab three times - the grab needs the
+        character closer than one marker pixel. The sweep taps beside the spot until the grab works."""
+        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.15)
+        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 150, SmartPatrolConfig(enabled=True, movement_only=True),
+                                                 game=g)
+        self.assertTrue([r for r in recs if r["level_change"] and tuple(r["level_change"]) == (1, 0)], "no descent")
+        self.assertTrue([r for r in recs if r["reason"] and "sweep" in r["reason"]])
+        self.assertIsNone(ses.early)
+
     def test_oscillation_backstop(self):
         g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, refuse_climb=True)
         cfg = SmartPatrolConfig(enabled=True, movement_only=True, climb_retries=50)
