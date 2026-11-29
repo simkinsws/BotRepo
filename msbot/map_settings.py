@@ -59,3 +59,24 @@ def save(user_store, map_id, cfg, source=None):
         (d / "source.json").write_text(json.dumps({"created": time.time(), "from": source}, indent=2), encoding="utf-8")
         log.info("map settings for %s created (first values from: %s)", map_id, source)
     return d
+
+
+def linked_dir(user_store, client, map_id, links_root=None):
+    """The legacy set-up folder LINKED to (client, map_id) in pack_links.json, if it has a farm.json, else None."""
+    from . import geometry_catalog as GC
+    links = GC.pack_links(links_root) if links_root is not None else GC.pack_links()
+    for pack, l in links.items():
+        d = Path(user_store.profiles_dir) / pack
+        if l.get(client) == str(map_id) and (d / "farm.json").is_file():
+            return d
+    return None
+
+
+def peek(user_store, client, map_id, links_root=None):
+    """READ ONLY: (FarmConfig, source) of the values `map_id` would get if the bot were opened for it - the map's own
+    settings, else its linked set-up, else defaults for the map values. Used to DISPLAY another map's values; it never
+    changes the active configuration."""
+    d = None if exists(user_store, map_id) else linked_dir(user_store, client, map_id, links_root)
+    cfg, src = load(user_store, map_id, d)
+    return cfg, ("no saved values for this map - defaults" if src == "defaults" else src)
+

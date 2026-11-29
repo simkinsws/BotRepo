@@ -105,5 +105,51 @@ class TestA2MapCheckAndPreview(unittest.TestCase):
         self.assertIn("not live", out["reason"])
 
 
+from tests.test_map_settings import Base as _MSBase, EDGES  # noqa: E402
+from tests.test_map_dynamic import tree  # noqa: E402
+
+
+class TestPeek(_MSBase):
+    def test_peek_reads_the_map_values_without_writing(self):
+        from msbot import map_settings as MS
+        cfg, src = MS.peek(self.st, "cosmic", HHG1)                              # linked set-up, nothing saved yet
+        self.assertEqual((src, cfg.left_bound), ("linked set-up (read only)", 90.5))
+        cfg, src = MS.peek(self.st, "cosmic", "104040001")                       # no settings, no link
+        self.assertEqual((src, cfg.left_bound), ("no saved values for this map - defaults", None))
+        self.assertIsNone(MS.peek(self.st, "classic", HHG1)[0].left_bound)       # client-scoped link
+        self.assertFalse(MS.root(self.st).exists())                              # read only
+
+
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
+class TestObservedValues(_Dyn):
+    test_saving_a_title_calibration_updates_everything_without_restart = None
+    test_idle_transitions_update_the_observed_map_only = None
+    test_without_the_lab_layer_nothing_changes = None
+
+    def test_displayed_map_values_follow_the_game_without_switching(self):
+        from dataclasses import replace
+        from msbot import map_settings as MS
+        from msbot.farm.config import FarmConfig
+        w, c, svc, pd, st = self.window()
+        c.geometry.catalog = WithMG(GC.ROOT); c.use_map_settings(MG, linked=False)      # the bot holds MG's values
+        cfg = c.farm.cfg
+        MS.save(st, HHG1, replace(FarmConfig(), **EDGES), source="test")                # HHG I saved earlier
+        before = tree(st.root)
+        self.see(c, frame(MG, MG_TITLE))
+        self.assertIsNone(pd.farming()["identity_values"])                              # the held map: nothing extra
+        self.see(c, frame(HHG1, HHG1_TITLE))                                            # idle: game moved to HHG I
+        iv = pd.farming()["identity_values"]
+        self.assertEqual((iv["id"], iv["source"], iv["area"]["left"]), (HHG1, "map settings", 90.5))
+        self.assertIs(c.farm.cfg, cfg); self.assertIsNone(c.farm.loop)                  # nothing switched / started
+        self.assertEqual(c.settings_map()["id"], MG)
+        MS.save(st, HHG1, replace(FarmConfig(), **dict(EDGES, left_bound=80.5)))         # saved again: refreshed
+        self.assertEqual(pd.farming()["identity_values"]["area"]["left"], 80.5)
+        self.see(c, frame(MG, None))                                                    # not recognised: nothing
+        self.assertIsNone(pd.farming()["identity_values"])
+        after = tree(st.root); after.pop("map_settings/104040000/farm.json", None)
+        before.pop("map_settings/104040000/farm.json", None)
+        self.assertEqual({k for k in after if not k.startswith("logs")}, {k for k in before if not k.startswith("logs")})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -174,7 +174,26 @@ class PageData:
                 # step 6: whose values these are vs the map the game shows now (never switched automatically)
                 "values_for": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
                 "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
-                "identity": _identity(c)}
+                "identity": _identity(c),
+                "identity_values": self.identity_values()}
+
+    def identity_values(self):
+        """Step 7: the DISPLAYED map's own saved values (or its defaults) when they are not the values the bot holds -
+        read only (map_settings.peek); the active configuration is never changed. None when not applicable."""
+        c = self.w.classic
+        ident = _identity(c); held = c.settings_map() if callable(getattr(c, "settings_map", None)) else None
+        mid = ident.get("id") if ident else None
+        if not mid or (held is not None and held["id"] == mid):
+            return None
+        from .. import map_settings as MS
+        f = MS.folder(c.store, mid) / "farm.json"
+        key = (mid, f.stat().st_mtime_ns if f.is_file() else None)
+        if getattr(self, "_iv_key", None) != key:                 # read once per map / per save
+            cfg, src = MS.peek(c.store, getattr(c, "GEO_CLIENT", None), mid)
+            self._iv_key, self._iv = key, {"id": mid, "label": ident.get("label"), "source": src,
+                                           "area": {"left": cfg.left_bound, "right": cfg.right_bound,
+                                                    "left_y": cfg.left_bound_y, "right_y": cfg.right_bound_y}}
+        return self._iv
 
     def alerts(self):
         """As the Qt Alerts page, without the channel name (private): on / off and whether the name is valid."""
