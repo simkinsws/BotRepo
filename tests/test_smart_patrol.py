@@ -18,6 +18,7 @@ from msbot.smart_patrol.world import State  # noqa: E402
 
 MAPS = ["104030001", "104040001", "104040000", "105050000", "101040001", "100040000", "101010102", "105050300"]
 ON = SmartPatrolConfig(enabled=True)
+STRICT = SmartPatrolConfig(enabled=True, jump_grab=True, recovery=False)
 
 
 class TestSafety(unittest.TestCase):
@@ -45,15 +46,14 @@ class TestSafety(unittest.TestCase):
             if k == 120:
                 p = [q for q in g.w.spans if q != g.s.platform and g.w.region[q] == g.w.region[g.s.platform]][0]
                 a, b = g.w.spans[p][0]; g.s = State(platform=p, x=(a + b) / 2)
-        g, ctl, sink, out, _ = S.run("104040001", 1, 30, hook=teleport)
+        g, ctl, sink, out, _ = S.run("104040001", 1, 30, cfg=STRICT, hook=teleport)
         self.assertEqual(out[-1].state, "LATCHED"); self.assertIn("unsanctioned level change", ctl.latched)
         self.assertTrue(sink.latched); self.assertIsNone(sink.held)
 
     def test_s5_failed_climbs_retry_then_latch(self):
         g = S.SimGame("104030001", 1, refuse_climb=True)
-        _, ctl, sink, out, _ = S.run("104030001", 1, 200, game=g)
-        self.assertTrue(any("retry" in i.reason for i in out))
-        self.assertIn("attempts", ctl.latched); self.assertTrue(sink.latched)
+        _, ctl, sink, out, _ = S.run("104030001", 1, 200, cfg=STRICT, game=g)
+        self.assertIn("did not get onto rope", ctl.latched); self.assertTrue(sink.latched)
 
     def test_s6_old_monster_pictures_never_cause_attacks(self):
         g = S.SimGame("104030001", 2, delay_ticks=12)                  # 1.2 s > max_monster_age_s 0.8
@@ -70,7 +70,7 @@ class TestSafety(unittest.TestCase):
 
     def test_s8_latched_stays_latched_until_reset(self):
         g = S.SimGame("104030001", 1, refuse_climb=True)
-        _, ctl, _, out, _ = S.run("104030001", 1, 220, game=g)
+        _, ctl, _, out, _ = S.run("104030001", 1, 220, cfg=STRICT, game=g)
         k = next(i for i, x in enumerate(out) if x.state == "LATCHED")
         self.assertEqual({x.state for x in out[k:]}, {"LATCHED"})
 

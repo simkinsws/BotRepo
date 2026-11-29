@@ -82,6 +82,7 @@ class SessionLimits:
     hp_unreadable_s: float = 1.0
     stale_s: float = 0.8
     no_move_s: float = 3.0             # backstop: a walk key held this long without marker movement -> stop
+    no_progress_s: float = 120.0       # GENUINE failure: no marker movement, no level change and no attack this long
 
 
 class SmartPatrolSession:
@@ -93,6 +94,8 @@ class SmartPatrolSession:
         self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
+        self.progress_ref = None; self.last_progress = clock()   # watchdog: last marker / level change / attack
+        self.events = {"abandoned": 0, "displaced": 0, "late grab": 0}
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
 
@@ -104,7 +107,7 @@ class SmartPatrolSession:
             self.ctl._latch(why)
         return why
 
-    def tick(self, obs, offset, monsters):
+    def tick(self, obs, offset, monsters, fine=None):
         now = self.clock()
         try:
             if self.stopped:
@@ -139,7 +142,16 @@ class SmartPatrolSession:
             elif not walking:
                 self.move_ref = None
             self.obs = obs
-            it = self.ctl.tick(obs, offset, monsters, now)
+            if obs.marker is not None and (self.progress_ref is None or
+                                           abs(obs.marker[0] - self.progress_ref[0]) + abs(obs.marker[1] - self.progress_ref[1]) >= 0.5):
+                self.progress_ref = obs.marker; self.last_progress = now
+            if now - self.last_progress > self.lim.no_progress_s:
+                return self._w(now, None, self._stop(f"no progress for {self.lim.no_progress_s:.0f} s"))
+            it = self.ctl.tick(obs, offset, monsters, now, fine)
+            if it.recovered:
+                self.events[it.recovered] += 1
+            if it.state == "ATTACK" or it.accepted_level_change:
+                self.last_progress = now
             if it.leg is not None and it.leg != self._leg and it.state == "CLIMB":
                 self._leg = it.leg; self.attempts += 1
                 if self.attempts > self.lim.max_climb_attempts:
@@ -160,7 +172,8 @@ class SmartPatrolSession:
                                              L.height, L.reason],
                "action": None if it is None else it.action, "reason": None if it is None else it.reason,
                "sent": sent, "held": sorted(self.engine.held), "platform": None if it is None else it.platform,
-               "level_change": None if it is None else it.accepted_level_change}
+               "level_change": None if it is None else it.accepted_level_change,
+               "recovered": None if it is None else it.recovered}
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
@@ -169,5 +182,6 @@ class SmartPatrolSession:
     def stop(self, why="stopped by the operator"):
         self._stop(why) if self.stopped is None else self.engine.release_all()
         if self.log is not None and not self.log.closed:
-            self.log.write(json.dumps({"end": self.stopped, "counts": self.counts}) + "\n"); self.log.close()
+            self.log.write(json.dumps({"end": self.stopped, "counts": self.counts, "events": self.events}) + "\n")
+            self.log.close()
         return self.stopped

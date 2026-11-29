@@ -28,6 +28,7 @@ class Leg:
 class Navigator:
     def __init__(self, world, grab_reach_px=1.0, jump_reach_px=7.0, jump_grab=False):
         self.w = world; self.platform = None; self.reached = set(); self.visited = set()
+        self.blocked = {}; self.now = 0.0                       # rope -> until (abandoned legs, recovery)
         self.grab_reach, self.jump_reach, self.jump_grab = grab_reach_px, jump_reach_px, jump_grab
 
     def entry(self, rope, direction):
@@ -41,8 +42,13 @@ class Navigator:
             return "jump_up"
         return None
 
+    def block(self, rope, until):
+        self.blocked[rope] = until
+
     def _edges(self, p):
         for r in sorted(self.w.links.values(), key=lambda r: r["i"]):
+            if self.blocked.get(r["i"], -1e9) > self.now:
+                continue
             if r["bottom_platform"] == p and self.entry(r["i"], "up"):
                 yield r["top_platform"], r["i"], "up"
             if r["top_platform"] == p:
@@ -88,8 +94,10 @@ class Navigator:
     def scanned(self):
         return self.reached == {"left", "right"}
 
-    def next_leg(self, p):
+    def next_leg(self, p, now=None):
         """the first accessible leg toward the next reachable platform of the region, or None (stay)."""
+        if now is not None:
+            self.now = now
         plans = [(q, self.plan(p, q)) for q in self.region_platforms(p) if q != p]
         plans = [(q, legs) for q, legs in plans if legs]
         if not plans:

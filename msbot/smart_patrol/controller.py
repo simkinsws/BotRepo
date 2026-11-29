@@ -31,10 +31,13 @@ class SmartPatrolConfig:
     align_px: float = 0.5             # |marker x - rope x| (minimap px) to start a climb
     tap_px: float = 2.0               # closer than this to the rope: short taps instead of holding
     climb_no_move_s: float = 0.8      # no marker progress along the rope this long = failed attempt
-    climb_retries: int = 4            # failed attempts per leg before a latched stop (5 attempts in total)
-    sweep: tuple = (0, -1, 1, -2, 2)  # retry n tries from this many tap-steps beside the first spot: the marker
-                                      # shows whole minimap px (~16 screen px), a grab needs a few screen px (live 2c)
-    climb_timeout_s: float = 15.0     # whole climb (rope ~50 px at ~5 px/s + margin)
+    recovery: bool = True             # ordinary disturbances recover (abandon a leg / re-plan when displaced);
+                                      # False = strict stage-2 harness behaviour (every such event latches)
+    rope_cooldown_s: float = 60.0     # an abandoned rope is not planned again for this long
+    fine_align_px: float = 4.0        # screen px: |rope screen x - character screen x| to start a climb
+    fine_offset_px: float = 0.0       # character x minus rope x when lined up (ASSUMPTION; measured -5..+8 on MG)
+    climb_timeout_s: float = 6.0      # whole climb = this + rope length / climb_min_px_s (from the geometry)
+    climb_min_px_s: float = 3.0       # slowest climbing speed assumed (measured MG: ~6 minimap px/s)
     travel_timeout_s: float = 20.0    # walking to the rope
     movement_only: bool = False       # stage 2: monsters ignored (patrol / travel / climb only, never ATTACK)
     jump_grab: bool = False           # rope entry by one jump + up where "up" alone cannot reach (OFF by default)
@@ -57,6 +60,7 @@ class Intent:
     platform: int = None
     leg: object = None
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
+    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position)
 
 
 class Controller:
@@ -71,7 +75,7 @@ class Controller:
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
-        self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.nudges = []            # physical edges found by walking (platform, side) -> geometry x
+        self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -116,7 +120,7 @@ class Controller:
                        left_bound_y=ya + off[1], right_bound_y=yb + off[1])
 
     # ------------------------------------------------------------------ main
-    def tick(self, obs, offset, monsters, now):
+    def tick(self, obs, offset, monsters, now, fine=None):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything."""
         if not self.cfg.enabled:
@@ -139,11 +143,12 @@ class Controller:
                 return Intent("CLIMB", self.leg.direction, f"near platform {stable}: still moving, keep climbing",
                               self.platform, self.leg)
             if self.mode == "CLIMB" and stable == self.leg.to:
+                self.abandoned = None
                 frm, self.platform = self.platform, stable
                 self.mode, self.leg, self.attempts = "FARM", None, 0
                 self.planner.reset(); self.nav.arrive(stable)
                 return Intent("WAIT", None, f"climb done: platform {frm} -> {stable}", stable, accepted_level_change=(frm, stable))
-            return self._latch(f"unsanctioned level change: platform {self.platform} -> {stable}")
+            return self._displaced(stable, f"unsanctioned level change: platform {self.platform} -> {stable}")
         if stable is not None and self.platform is None:
             self.platform = stable; self.nav.arrive(stable)
         if self.mode == "CLIMB":
@@ -154,13 +159,11 @@ class Controller:
                                    "(>= 3 minimap px from any rope)")
             return self._pause(f"position {loc.status.lower()}" + (f": {loc.reason}" if loc.reason else "") +
                                ("" if loc.status != "PLATFORM" else " (confirming platform)"))
-        if self.mode == "NUDGE":
-            return self._nudge(obs, loc, now)
         if self.mode == "TRAVEL":
-            return self._travel(obs, loc, now)
-        return self._farm(obs, loc, monsters, now)
+            return self._travel(obs, loc, now, fine)
+        return self._farm(obs, loc, monsters, now, fine)
 
-    def _farm(self, obs, loc, monsters, now):
+    def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
         if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
@@ -169,7 +172,15 @@ class Controller:
         monsters = self._on_platform(obs, loc, monsters)
         d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
-        if self._walked(d.action, loc.x, now) >= self.cfg.edge_stuck_s:                       # physical edge
+        stuck = self._walked(d.action, loc.x, now) >= self.cfg.edge_stuck_s
+        if stuck and self.abandoned is not None and abs(loc.x - self.abandoned.x) <= ROPE_X:
+            # walking does not move right where a climb was just abandoned: the grab DID happen late - the character
+            # hangs on that rope (unexpected state change, recoverable): finish the climb instead of a false edge
+            leg, self.abandoned = self.abandoned, None
+            self.mode, self.leg, self.mode_t, self.progress, self.walk = "CLIMB", leg, now, None, None
+            return Intent("CLIMB", leg.direction, f"on rope {leg.rope} after all (late grab): climbing {leg.direction}",
+                          p, leg, recovered="late grab")
+        if stuck:                                                                               # physical edge
             self.edges[(p, d.action)] = loc.x; self.walk = None
             self.nav.observe(p, loc.x, False, span=self._span(p, loc.x))
             return Intent("WAIT", None, f"physical edge: walking {d.action} does not move (minimap x "
@@ -179,11 +190,11 @@ class Controller:
             self.last_attack_t = now
         idle = d.state == State.SEARCH or (d.state == State.WAIT and d.reason.startswith("no monster"))
         if idle and self.nav.scanned:
-            leg = self.nav.next_leg(p)
+            leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
                 self.flips, self.last_tap = 0, None
-                return self._travel(obs, loc, now)
+                return self._travel(obs, loc, now, fine)
         return Intent(d.state.value, d.action, d.reason, p)
 
     def _on_platform(self, obs, loc, mv):
@@ -213,13 +224,29 @@ class Controller:
                        monsters_detail=f"{mv.source} picture {mv.age(now) * 1000:.0f} ms old", monsters_fresh=fresh,
                        monsters_age_s=round(mv.age(now), 3), monsters_frame_id=mv.frame_id)
 
-    def _travel(self, obs, loc, now):
+    def _travel(self, obs, loc, now, fine=None):
         leg, off = self.leg, loc.offset
         if now - self.mode_t > self.cfg.travel_timeout_s:
-            return self._latch(f"could not reach rope {leg.rope} within {self.cfg.travel_timeout_s:.0f} s")
+            return self._abandon(f"could not reach rope {leg.rope} within {self.cfg.travel_timeout_s:.0f} s", now)
         if self.platform != leg.start:
-            return self._latch(f"travel left platform {leg.start}")
+            return self._abandon(f"travel left platform {leg.start}", now)
         dx = (leg.x + off[0]) - obs.marker[0]
+        rx = fine(leg) if fine is not None and abs(dx) <= 1.0 and obs.player is not None else None
+        if rx is not None:
+            # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
+            d = rx + self.cfg.fine_offset_px - obs.player.x
+            if abs(d) <= self.cfg.fine_align_px:
+                self.mode, self.mode_t, self.progress = "CLIMB", now, None
+                self.flips, self.last_tap = 0, None
+                return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope} (screen {d:+.0f} px): "
+                              f"{leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
+            act = "tap_" + ("right" if d > 0 else "left")
+            if self.last_tap is not None and act != self.last_tap:
+                self.flips += 1
+            self.last_tap = act
+            if self.flips >= self.cfg.max_tap_flips:
+                return self._abandon(f"cannot line up under rope {leg.rope} on screen", now)
+            return Intent("TRAVEL", act, f"lining up on rope {leg.rope} by screen ({d:+.0f} px)", self.platform, leg)
         # the live marker moves in whole minimap pixels (live 2c: 19.5 / 20.5 around a rope at 19.9): when the taps
         # start to go back and forth around the rope, that IS the closest reachable position - climb from there
         # (a tighter tolerance on retries alone could never be met and made the character tap left / right forever)
@@ -236,21 +263,23 @@ class Controller:
                 self.flips += 1
             self.last_tap = act
             if self.flips >= self.cfg.max_tap_flips:                                           # backstop
-                return self._latch(f"cannot line up under rope {leg.rope} ({self.flips} direction changes)")
+                return self._abandon(f"cannot line up under rope {leg.rope} ({self.flips} direction changes)", now)
         if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
-            return self._latch(f"blocked on the way to rope {leg.rope} (walking {side} does not move)")
+            return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
                       self.platform, leg)
 
     def _climb(self, obs, loc, now):
         leg = self.leg
-        if now - self.mode_t > self.cfg.climb_timeout_s:                                        # S5
-            return self._latch(f"climb on rope {leg.rope} did not finish within {self.cfg.climb_timeout_s:.0f} s")
+        r = self.world.links[leg.rope]
+        limit = self.cfg.climb_timeout_s + (r["bottom"] - r["top"]) / self.cfg.climb_min_px_s
+        if now - self.mode_t > limit:                                                           # S5
+            return self._latch(f"climb on rope {leg.rope} did not finish within {limit:.0f} s")
         if loc.status == "ROPE" and loc.rope == leg.rope and loc.verified_link:
             if self.progress is None or abs(loc.y - self.progress[0]) >= 0.5:
                 self.progress = (loc.y, now)
             elif now - self.progress[1] > self.cfg.climb_no_move_s:
-                return self._failed(f"no progress on rope {leg.rope}")
+                return self._latch(f"stuck on rope {leg.rope}: no progress while climbing")     # genuine
             return Intent("CLIMB", leg.direction, f"climbing {leg.direction} rope {leg.rope}", self.platform, leg)
         if loc.status == "ROPE":                                                                # S3 / S4
             return self._latch(f"on rope {loc.rope} instead of rope {leg.rope}")
@@ -258,40 +287,43 @@ class Controller:
             started = self.progress[1] if self.progress else self.mode_t
             window = self.cfg.grab_window_s if leg.entry == "jump_up" else self.cfg.climb_no_move_s
             if now - started > window:
-                return self._failed(f"did not get onto rope {leg.rope}" + (" (jump-grab)" if leg.entry == "jump_up" else ""))
+                return self._failed(f"did not get onto rope {leg.rope}" + (" (jump-grab)" if leg.entry == "jump_up" else ""), now)
             return Intent("CLIMB", leg.entry or leg.direction, f"grabbing rope {leg.rope}", self.platform, leg)
         if loc.status == "PLATFORM" and loc.platform == leg.to:
             return Intent("CLIMB", leg.direction, f"arriving on platform {leg.to} (confirming, key held)", self.platform, leg)
         return self._pause(f"climbing: position {loc.status.lower()} {loc.reason}")
 
-    def _failed(self, why):
-        self.attempts += 1
-        if self.attempts > self.cfg.climb_retries:
-            return self._latch(f"{why} - {self.attempts} attempts")
+    def _failed(self, why, now):
+        """a grab did not work (failed LOCAL operation). Knocked away by more than a marker pixel -> line up once
+        more (a disturbance, not a counted retry); otherwise the leg is abandoned (recovery) or latched (strict)."""
         self.progress = None; self.flips, self.last_tap = 0, None
         loc = self.last_loc
         dx = None if loc is None or loc.x is None else self.leg.x - loc.x
-        sw = self.cfg.sweep
-        if dx is not None and abs(dx) <= 1.0 and self.attempts < len(sw):
-            # still at the rope's pixel: sweep beside it with single taps (sub-pixel), then try again from there
-            step = sw[self.attempts] - sw[self.attempts - 1]
-            self.nudges = ["tap_right" if step > 0 else "tap_left"] * abs(step)
-            self.mode = "NUDGE"
-            return Intent("TRAVEL", None, f"{why} - retry {self.attempts}/{self.cfg.climb_retries} "
-                          f"(sweep {sw[self.attempts]:+d} taps)", self.platform, self.leg)
-        self.mode = "TRAVEL"                                           # pushed away (knock-back): re-align first
-        return Intent("TRAVEL", None, f"{why} - retry {self.attempts}/{self.cfg.climb_retries}", self.platform, self.leg)
+        if self.attempts == 0 and dx is not None and abs(dx) > 1.0:
+            self.attempts = 1; self.mode = "TRAVEL"
+            return Intent("TRAVEL", None, f"{why} - pushed away, lining up again", self.platform, self.leg)
+        return self._abandon(why, now)
 
-    def _nudge(self, obs, loc, now):
-        if self.platform != self.leg.start:
-            return self._latch(f"left platform {self.leg.start} while lining up")
-        if self.nudges:
-            act = self.nudges.pop(0)
-            return Intent("TRAVEL", act, f"sweeping beside rope {self.leg.rope}: {act}", self.platform, self.leg)
-        self.mode, self.mode_t, self.progress = "CLIMB", now, None
-        leg = self.leg
-        return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope} (sweep): {leg.entry or leg.direction}",
-                      self.platform, leg)
+    def _abandon(self, why, now):
+        """failed local operation: in recovery mode give up THIS leg, avoid the rope for a while, keep patrolling."""
+        if not self.cfg.recovery:
+            return self._latch(why)
+        rope = self.leg.rope if self.leg else None
+        if rope is not None:
+            self.nav.block(rope, now + self.cfg.rope_cooldown_s)
+            self.abandoned = self.leg if self.mode == "CLIMB" else None
+        self.mode, self.leg, self.attempts, self.walk = "FARM", None, 0, None
+        self.flips, self.last_tap = 0, None; self.nav.reached = set()
+        tail = f", rope {rope} avoided for {self.cfg.rope_cooldown_s:.0f} s" if rope is not None else ""
+        return Intent("WAIT", None, f"{why} - leg abandoned{tail}", self.platform, recovered="abandoned")
+
+    def _displaced(self, new, why):
+        """unexpected but KNOWN position (knock-back, fall onto a known platform, manual move): re-plan from there."""
+        if not self.cfg.recovery:
+            return self._latch(why)
+        self.platform, self.mode, self.leg, self.attempts, self.walk = new, "FARM", None, 0, None
+        self.planner.reset(); self.nav.arrive(new)
+        return Intent("WAIT", None, f"{why} - displaced, re-planning from platform {new}", new, recovered="displaced")
 
 
 def load_controller(map_json_path, farm_cfg, cfg=SmartPatrolConfig()):

@@ -24,7 +24,7 @@ def geojson(mid):
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
                  refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None,
-                 quantize=False, grab_px=None):
+                 quantize=False, grab_px=None, rope_visible=1.0):
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -41,6 +41,7 @@ class SimGame:
         self.hist = []; self.violations = []; self.kills = 0; self.refuse_climb = refuse_climb
         self.grab_truth, self.jump_truth = grab_truth, jump_truth      # MOCK physics: what really grabs a rope
         self.jumps = 0; self.grabs = {"up": 0, "jump_up": 0, "down": 0}
+        self.rope_visible = rope_visible                       # share of frames the rope is visible on screen
         self.walls = walls or {}; self.quantize = quantize; self.grab_px = grab_px   # grab_px: tighter grab
                                                                                      # than the world's 0.5     # quantize: marker in whole minimap px (x.5) as live               # {(platform, "left"|"right"): x} - the game stops the character there
         if monster_spans is not None:                                  # e.g. a monster-heavy platform
@@ -54,6 +55,13 @@ class SimGame:
         if self.s.rope is not None:
             return self.w.links[self.s.rope]["x"], self.s.y
         return self.s.x, self.w.surface_y(self.s.platform, self.s.x)
+
+    def fine(self, leg):
+        """MOCK screen rope position (what rope_screen.detect measures): exact when visible, None when occluded."""
+        if self.rng.random() >= self.rope_visible:
+            return None
+        gx, _ = self.geo_pos()
+        return SCREEN_X + (self.w.links[leg.rope]["x"] - gx) * self.scale
 
     def observe(self):
         gx, gy = self.geo_pos()
@@ -135,7 +143,7 @@ def run(mid, seed, seconds, cfg=None, game=None, hook=None):
         if hook:
             hook(k, g)
         o, off, mv = g.observe()
-        it = ctl.tick(o, off, mv, g.t)
+        it = ctl.tick(o, off, mv, g.t, g.fine)
         sent = sink.apply(it)
         g.apply(sent)
         out.append(it); h.update(repr((it.state, it.action, g.s)).encode())
