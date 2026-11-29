@@ -410,6 +410,7 @@ class WorkerResult:
     image: object            # raw BGR frame (None if capture failed)
     annotated: object        # frame with overlay (None if capture failed)
     fps: float
+    capture_ms: float = None # time the frame grab took (measurement only)
 
 
 class VisionWorker:
@@ -451,6 +452,7 @@ class VisionWorker:
             t0 = time.monotonic()
             try:
                 frame = self.source.grab()
+                capture_ms = (time.monotonic() - t0) * 1000     # measurement only (R-B8 diagnostics)
                 obs = self.engine.process(frame)
                 ann = self.draw(frame.image, obs) if (self.draw and frame.image is not None) else None
             except Exception as e:                          # report and stop; the UI stays alive
@@ -460,7 +462,7 @@ class VisionWorker:
             times = [t for t in times if t0 - t < 2.0] + [t0]
             fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
             with self._lock:
-                self._latest = WorkerResult(obs, frame.image, ann, fps)
+                self._latest = WorkerResult(obs, frame.image, ann, fps, capture_ms)
             self._log_changes(obs)
             if self._diag is not None:
                 self._diag.write(frame, obs)

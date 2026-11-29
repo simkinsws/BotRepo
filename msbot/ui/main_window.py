@@ -321,16 +321,19 @@ class MainWindow(QMainWindow):
         if self.engine is not None:
             self.engine.monster_search = not on
         if on and (self.rb8 is None or not self.rb8.running):
+            import os
             if self.rb8 is None:
-                import os
                 from pathlib import Path
                 from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
                 self.rb8 = Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.store.root / "rb8_cache")
 
             def frame():
                 w = self.worker; r = w.latest() if w is not None else None
-                return None if r is None or r.image is None else (r.image, r.obs.frame_id)
-            self.rb8.start(frame, lambda: self._rb8_map, interval_s=self.profile.monster_interval_s)
+                return None if r is None or r.image is None else (r.image, r.obs.frame_id, r.obs.t,
+                                                                  getattr(r, "capture_ms", None))
+            ev = os.environ.get("MSBOT_RB8_EVIDENCE") == "1"           # validation launcher: evidence frames
+            self.rb8.start(frame, lambda: self._rb8_map, interval_s=self.profile.monster_interval_s,
+                           record_dir=self.store.root / "rb8_sessions", evidence_every_s=2.0 if ev else None)
         elif not on and self.rb8 is not None and self.rb8.running:
             self.rb8.stop()
 
@@ -341,7 +344,8 @@ class MainWindow(QMainWindow):
         res = self.rb8.latest() if self.rb8 is not None and self.rb8.running else None
         if res is None or res.map_id != self._rb8_map:
             return r.obs, heights
-        age = time.monotonic() - res.t
+        now = time.monotonic(); age = now - res.t
+        self.rb8.presented(res, now)
         obs = replace(r.obs, monsters=res.monsters, monsters_status=Status.OK,
                       monsters_detail=f"R-B8 diagnostics ({res.status}, {res.refs} references)",
                       monsters_fresh=res.frame_id == r.obs.frame_id, monsters_frame_id=res.frame_id,

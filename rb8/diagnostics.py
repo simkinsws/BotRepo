@@ -9,7 +9,10 @@ Adapter around the frozen `rb8.catalog` (unchanged) and the production `detect_m
 - one background thread takes the bot's latest captured frame (no second capture), at most every `interval_s`.
 Results stay in this object. They are never written into the engine Observation and are never read by the farm loop,
 targeting, map guard, HP / emergency stop or any other engine decision."""
+import ctypes
+import json
 import logging
+import statistics
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -35,6 +38,7 @@ class Result:
     monsters: tuple             # MonsterObs with x / feet_y on the monster and display names
     heights: dict               # display name -> visible sprite height (px)
     ms: float
+    frame_t: float = None       # time.monotonic() when the analysed frame was captured (measurement)
 
 
 def _offsets(rgba, kind, rules):
@@ -49,13 +53,110 @@ def _offsets(rgba, kind, rules):
     return int(bottom + 1 - y), int(round(cx - (x + w / 2.0))), int(ys.max() - ys.min() + 1), rgba[y:y + h, x:x + w, :3]
 
 
+def _process_ram_mb():
+    """Working set of this process in MB (Windows; None elsewhere). Measurement only."""
+    try:
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + \
+                       [(n, ctypes.c_size_t) for n in ("Peak", "WS", "a", "b", "c", "d", "e", "f")]
+        k = ctypes.WinDLL("kernel32"); k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.K32GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD)
+        c = PMC(); c.cb = ctypes.sizeof(PMC); k.K32GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(c), c.cb)
+        return c.WS / 2**20
+    except Exception:
+        return None
+
+
+class Recorder:
+    """Session measurements while R-B8 diagnostics run (read-only; no effect on recognition or the overlay):
+    metrics.jsonl lines - "det" (capture ms, detection ms, map, status, refs, boxes, evidence frame), "show" (age of
+    the analysed picture and of the result when the overlay presents it), "res" (process CPU cores, RAM MB, 1 s);
+    optional evidence: every `evidence_every_s` one JPEG of the analysed frame (boxes are in the "det" line);
+    summary.json on stop (median / p95 per measure, CPU / RAM over time, per-map counts)."""
+
+    def __init__(self, root, evidence_every_s=None):
+        self.dir = Path(root) / time.strftime("%Y%m%d-%H%M%S"); self.dir.mkdir(parents=True, exist_ok=True)
+        self.f = open(self.dir / "metrics.jsonl", "a", encoding="utf-8"); self.lock = threading.Lock()
+        self.ev_every, self.ev_last, self.ev_n = evidence_every_s, -1e9, 0
+        if evidence_every_s:
+            (self.dir / "evidence").mkdir(exist_ok=True)
+        self.t0, self.cpu0 = time.monotonic(), time.process_time(); self.last_res = (self.t0, self.cpu0)
+        self.cap, self.det, self.age_pic, self.age_res, self.cpu, self.ram, self.maps = [], [], [], [], [], [], {}
+
+    def _w(self, d):
+        with self.lock:
+            self.f.write(json.dumps(d) + "\n")
+
+    def detection(self, r, capture_ms, image):
+        ev = None
+        if self.ev_every and r.t - self.ev_last >= self.ev_every and image is not None:
+            ev = f"ev_{self.ev_n:05d}.jpg"
+            cv2.imwrite(str(self.dir / "evidence" / ev), image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            self.ev_last, self.ev_n = r.t, self.ev_n + 1
+        with self.lock:
+            if capture_ms is not None:
+                self.cap.append(capture_ms)
+            if r.ms:
+                self.det.append(r.ms)
+            m = self.maps.setdefault(r.map_id or "-", {"detections": 0, "with_box": 0, "boxes": 0, "status": r.status,
+                                                       "refs": r.refs})
+            m["detections"] += 1; m["boxes"] += len(r.monsters); m["with_box"] += bool(r.monsters)
+        self._w({"k": "det", "t": round(r.t - self.t0, 3), "frame": r.frame_id, "map": r.map_id, "status": r.status,
+                 "refs": r.refs, "capture_ms": None if capture_ms is None else round(capture_ms, 1),
+                 "det_ms": round(r.ms, 1), "evidence": ev,
+                 "boxes": [[o.name, *o.box, round(o.x), round(o.feet_y), round(o.confidence, 3)] for o in r.monsters]})
+
+    def presented(self, age_picture_s, age_result_s):
+        with self.lock:
+            self.age_pic.append(age_picture_s * 1000); self.age_res.append(age_result_s * 1000)
+        self._w({"k": "show", "t": round(time.monotonic() - self.t0, 3), "picture_age_ms": round(age_picture_s * 1000, 1),
+                 "result_age_ms": round(age_result_s * 1000, 1)})
+
+    def sample(self):
+        now, cpu = time.monotonic(), time.process_time()
+        if now - self.last_res[0] < 1.0:
+            return
+        cores = (cpu - self.last_res[1]) / (now - self.last_res[0]); self.last_res = (now, cpu)
+        ram = _process_ram_mb()
+        with self.lock:
+            self.cpu.append(cores)
+            if ram is not None:
+                self.ram.append(ram)
+        self._w({"k": "res", "t": round(now - self.t0, 1), "cpu_cores": round(cores, 2),
+                 "ram_mb": None if ram is None else round(ram, 1)})
+
+    def close(self):
+        def q(xs, p):
+            xs = sorted(xs)
+            return round(xs[min(len(xs) - 1, int(p * len(xs)))], 1) if xs else None
+        with self.lock:
+            out = {"seconds": round(time.monotonic() - self.t0, 1), "detections": len(self.det),
+                   "capture_ms": {"median": q(self.cap, .5), "p95": q(self.cap, .95)},
+                   "detection_ms": {"median": q(self.det, .5), "p95": q(self.det, .95)},
+                   "picture_age_at_presentation_ms": {"median": q(self.age_pic, .5), "p95": q(self.age_pic, .95),
+                                                      "n": len(self.age_pic)},
+                   "result_age_at_presentation_ms": {"median": q(self.age_res, .5), "p95": q(self.age_res, .95)},
+                   "cpu_cores": {"mean": round(statistics.mean(self.cpu), 2) if self.cpu else None,
+                                 "p95": q(self.cpu, .95)},
+                   "ram_mb": {"median": q(self.ram, .5), "max": round(max(self.ram), 1) if self.ram else None,
+                              "first": round(self.ram[0], 1) if self.ram else None,
+                              "last": round(self.ram[-1], 1) if self.ram else None},
+                   "maps": self.maps, "evidence_frames": self.ev_n}
+            self.f.close()
+        (self.dir / "summary.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+        log.info("R-B8 session saved: %s %s", self.dir, json.dumps(out)[:400])
+        return out
+
+
 class Diagnostics:
     def __init__(self, catalog_dir, cache_dir, threshold=THRESHOLD):
         self.catalog_dir, self.cache_dir, self.threshold = Path(catalog_dir), Path(cache_dir), threshold
         self.cat = None; self.error = None
         self._maps = {}                             # map id -> (status, refs, profile, names, heights)
         self._lock = threading.Lock(); self._latest = None
-        self._thread = None; self._stop = threading.Event()
+        self._thread = None; self._stop = threading.Event(); self.recorder = None
 
     # ------------------------------------------------------------------ catalog / profiles
     def load(self):
@@ -110,7 +211,7 @@ class Diagnostics:
         return None
 
     # ------------------------------------------------------------------ one detection
-    def detect(self, image, frame_id, map_id):
+    def detect(self, image, frame_id, map_id, frame_t=None):
         from msbot.perception.monsters import detect_monsters
         if self.load() is None:
             return Result(frame_id, time.monotonic(), map_id, self.error or "catalog unavailable", 0, (), {}, 0.0)
@@ -121,14 +222,16 @@ class Diagnostics:
         found = detect_monsters(image, prof, coarse=True)[0]
         ms = (time.perf_counter() - s) * 1000
         mons = tuple(replace(o, name=names.get(o.name, o.name)) for o in found)
-        return Result(frame_id, time.monotonic(), map_id, status, nrefs, mons, heights, ms)
+        return Result(frame_id, time.monotonic(), map_id, status, nrefs, mons, heights, ms, frame_t)
 
     # ------------------------------------------------------------------ background thread
-    def start(self, get_frame, get_map_id, interval_s=0.2):
-        """get_frame() -> (image, frame_id) or None (no new frame); get_map_id() -> map id or None."""
+    def start(self, get_frame, get_map_id, interval_s=0.2, record_dir=None, evidence_every_s=None):
+        """get_frame() -> (image, frame_id, capture time, capture ms) or None (no new frame); get_map_id() -> map id
+        or None. record_dir: session measurements (Recorder) go there; evidence_every_s: also save frames."""
         if self._thread is not None:
             return
         self._stop.clear()
+        self.recorder = Recorder(record_dir, evidence_every_s) if record_dir else None
 
         def loop():
             last_id = None
@@ -138,9 +241,13 @@ class Diagnostics:
                     got = get_frame()
                     if got is not None and got[1] != last_id:
                         last_id = got[1]
-                        r = self.detect(got[0], got[1], get_map_id())
+                        r = self.detect(got[0], got[1], get_map_id(), got[2] if len(got) > 2 else None)
                         with self._lock:
                             self._latest = r
+                        if self.recorder is not None:
+                            self.recorder.detection(r, got[3] if len(got) > 3 else None, got[0])
+                    if self.recorder is not None:
+                        self.recorder.sample()
                 except Exception:                    # diagnostics never take the bot down
                     log.exception("R-B8 diagnostics failed on a frame")
                 self._stop.wait(max(0.02, interval_s - (time.monotonic() - t0)))
@@ -152,11 +259,20 @@ class Diagnostics:
             self._stop.set(); self._thread.join(timeout=3); self._thread = None
             with self._lock:
                 self._latest = None
+            if self.recorder is not None:
+                self.recorder.close(); self.recorder = None
             log.info("R-B8 diagnostics stopped")
 
     @property
     def running(self):
         return self._thread is not None
+
+    def presented(self, result, now=None):
+        """The overlay showed `result` (measurement only)."""
+        rec = self.recorder
+        if rec is not None and result.frame_t is not None:
+            now = time.monotonic() if now is None else now
+            rec.presented(now - result.frame_t, now - result.t)
 
     def latest(self):
         with self._lock:

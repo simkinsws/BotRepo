@@ -93,7 +93,7 @@ class TestWindow(_Dyn):
         c._sync_rb8()
         self.assertFalse(c.engine.monster_search)                  # exclusive: engine monster search off
         self.assertTrue(c.rb8.running)
-        for _ in range(200):
+        for _ in range(800):                                       # cold catalog build ~10 s in a temp cache
             if c.rb8.latest() is not None:
                 break
             time.sleep(0.05)
@@ -107,6 +107,14 @@ class TestWindow(_Dyn):
         c.settings_model.set("rb8_diagnostics", False)
         c._sync_rb8()
         self.assertTrue(c.engine.monster_search); self.assertFalse(c.rb8.running)
+        import json
+        sessions = sorted((st.root / "rb8_sessions").glob("*/summary.json"))          # measurements (read-only)
+        self.assertTrue(sessions)
+        summ = json.loads(sessions[-1].read_text(encoding="utf-8"))
+        for k in ("capture_ms", "detection_ms", "picture_age_at_presentation_ms", "result_age_at_presentation_ms",
+                  "cpu_cores", "ram_mb", "maps"):
+            self.assertIn(k, summ)
+        self.assertGreaterEqual(summ["picture_age_at_presentation_ms"]["n"], 1)
         self.assertIs(c._overlay_monsters(r)[0], r.obs)
 
     def test_paused_while_a_walk_mode_runs(self):
