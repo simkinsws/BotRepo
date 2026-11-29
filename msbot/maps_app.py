@@ -133,10 +133,10 @@ class MapSession:
 
     def recognition_titles(self):
         """[(map id, title image)] for self.client: catalog titles (built-in + confirmed calibrations) plus the
-        legacy lab titles of the packs LINKED to an id (pack_links.json) that the catalog has no title for. Geometry is
-        not required for a linked pack title. One title per id (the catalog one wins)."""
+        legacy lab titles linked to an id the catalog has no title for (geometry_catalog.linked_titles; no map pack is
+        loaded). One title per id (the catalog one wins)."""
         from . import geometry_catalog as GC
-        return GC.recognition_titles(self.catalog, self.client, {p.id: p.title for p in self.packs})
+        return GC.recognition_titles(self.catalog, self.client)
 
     def _catalog_pack(self):
         """Step 2 (map architecture): identity = (client, catalog map id). Each picture: title_check observe/decide

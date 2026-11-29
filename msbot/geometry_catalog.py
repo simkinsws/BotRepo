@@ -264,15 +264,40 @@ def pack_links(root=ROOT):
     return {p: {c: v["map_id"] for c, v in l.items() if v} for p, l in d.get("links", {}).items()}
 
 
-def recognition_titles(catalog, client, pack_titles=None):
+_LINKED = {}
+
+
+def linked_titles(root, client):
+    """{map id: title image} - the legacy Cosmic lab titles (<project>/lab_titles/<pack id>.png) of the packs LINKED
+    to a `client` id (pack_links.json). Read directly as title files - no map pack, map.json or monster library is
+    loaded. Loaded once per (root, client); call reload_linked_titles() if the files change. Documented legacy
+    dependency (D56): kept until those maps have catalog titles (Perion Street Corner has no geometry)."""
+    import cv2
+    key = (str(Path(root).resolve()), client)
+    if key not in _LINKED:
+        d = Path(root).resolve().parent / "lab_titles"
+        got = {}
+        for p, l in pack_links(root).items():
+            f = d / f"{p}.png"
+            if l.get(client) and f.is_file():
+                t = cv2.imread(str(f))
+                if t is not None:
+                    got[l[client]] = t
+        _LINKED[key] = got
+    return _LINKED[key]
+
+
+def reload_linked_titles():
+    _LINKED.clear()
+
+
+def recognition_titles(catalog, client):
     """[(map id, title image)] that identify a map of `client`: the catalog titles (built-in + confirmed user
-    calibrations) plus the legacy pack titles (pack_titles = {pack id: image}) of packs LINKED to an id that has no
-    catalog title (pack_links.json). Geometry is not required for a linked pack title. One title per id."""
+    calibrations) plus the legacy lab titles of ids LINKED to a pack that have no catalog title (linked_titles).
+    Geometry is not required for a linked title. One title per id (the catalog one wins)."""
     got = dict(catalog.titles(client))
-    if pack_titles:
-        for p, mid in ((p, l.get(client)) for p, l in pack_links(catalog.root).items()):
-            if mid and mid not in got and pack_titles.get(p) is not None:
-                got[mid] = pack_titles[p]
+    for mid, t in linked_titles(catalog.root, client).items():
+        got.setdefault(mid, t)
     return sorted(got.items())
 
 

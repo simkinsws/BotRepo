@@ -346,15 +346,8 @@ class MainWindow(QMainWindow):
         if rect is None:
             self.geo_title.reset("minimap not found")                    # no minimap: nothing to identify
             return
-        from ..geometry_catalog import recognition_titles
-        if getattr(self, "_pack_titles", None) is None:
-            try:
-                from .. import maplib
-                self._pack_titles = {p.id: p.title for p in maplib.load_packs()}
-            except Exception:                                            # display only
-                self._pack_titles = {}
-        self.geo_title.update(r.image, recognition_titles(self.geometry.catalog, self.GEO_CLIENT, self._pack_titles),
-                              rect)
+        from ..geometry_catalog import recognition_titles                # D56: no map pack is loaded here
+        self.geo_title.update(r.image, recognition_titles(self.geometry.catalog, self.GEO_CLIENT), rect)
 
     def map_observed(self):
         """{client, id, label, status, reason, geometry} of the observed map (lab), or None. id only when VERIFIED.
