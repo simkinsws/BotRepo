@@ -5,7 +5,7 @@ import random
 
 from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
-from msbot.observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status
+from msbot.observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status, VitalObs
 from msbot.smart_patrol import geograph as GG
 from msbot.smart_patrol.actions import MockActionSink
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
@@ -23,7 +23,7 @@ def geojson(mid):
 
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
-                 refuse_climb=False, start=None):
+                 refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None):
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -38,6 +38,10 @@ class SimGame:
         spans = [(q, a, b) for q in sorted(self.region) for a, b in self.w.spans[q] if b - a >= 4]
         self.spans = spans; self.mons = [self._spawn(k) for k in range(n_monsters)]; self.dead = []
         self.hist = []; self.violations = []; self.kills = 0; self.refuse_climb = refuse_climb
+        self.grab_truth, self.jump_truth = grab_truth, jump_truth      # MOCK physics: what really grabs a rope
+        self.jumps = 0; self.grabs = {"up": 0, "jump_up": 0, "down": 0}
+        if monster_spans is not None:                                  # e.g. a monster-heavy platform
+            self.spans = monster_spans; self.mons = [self._spawn(k) for k in range(n_monsters)]
 
     def _spawn(self, k):
         q, a, b = self.rng.choice(self.spans)
@@ -62,7 +66,8 @@ class SimGame:
         o = Observation(frame_id=self.fid, t=self.t, capture=CaptureStatus.OK, foreground=True,
                         player=PlayerObs(SCREEN_X, SCREEN_FEET, (393, 390, 407, 405), 1.0, self.facing),
                         player_status=Status.OK, minimap=MinimapObs((5, 72, 5 + int(self.j["w"]), 72 + int(self.j["h"])), "auto"),
-                        minimap_status=Status.OK, marker=marker, marker_status=Status.OK, monsters_status=Status.SKIPPED)
+                        minimap_status=Status.OK, marker=marker, marker_status=Status.OK, monsters_status=Status.SKIPPED,
+                        hp=VitalObs(100.0), hp_status=Status.OK)
         mv = MonsterView("rb8", True, tuple(mons), self.t - self.delay * TICK, self.fid - self.delay) if snap is not None else None
         return o, (self.off[0], self.off[1], 0.9), mv
 
@@ -74,15 +79,27 @@ class SimGame:
             a, b = self.w.span_at(self.s.platform, self.s.x)
             x = min(b, max(a, self.s.x + (0.25 if act == "tap_right" else -0.25)))
             self.s = State(platform=self.s.platform, x=x); self.facing = act[4:]
-        elif act in ("up", "down") and not (self.refuse_climb and self.s.rope is None):
-            self.s = self.w.step(self.s, "CLIMB_UP" if act == "up" else "CLIMB_DOWN")
+        elif act in ("up", "down", "jump_up") and not (self.refuse_climb and self.s.rope is None):
+            if act == "jump_up":
+                self.jumps += 1
+            if self.s.rope is None and act in ("up", "jump_up"):      # entering from below: physical reach
+                r = self.w.rope_here(self.s, True)
+                gap = (r.get("bottom_gap") or 0.0) if r else None
+                reach = self.grab_truth if act == "up" else self.jump_truth
+                if r is not None and gap <= reach:
+                    self.s = self.w.step(self.s, "CLIMB_UP"); self.grabs[act] += 1
+            else:
+                was = self.s.rope
+                self.s = self.w.step(self.s, "CLIMB_UP" if act in ("up", "jump_up") else "CLIMB_DOWN")
+                if was is None and self.s.rope is not None:
+                    self.grabs["down"] += 1
         elif act == "attack" and self.s.platform is not None:
             near = [m for m in self.mons if m[1] == self.s.platform and abs(m[2] - self.s.x) <= 70 / self.scale]
             if near:
                 m = min(near, key=lambda m: abs(m[2] - self.s.x)); m[4] -= 1
                 if m[4] <= 0:
                     self.mons.remove(m); self.dead.append((self.t + 5.0, m[0])); self.kills += 1
-        wact = {"left": "WALK_L", "right": "WALK_R", "up": "CLIMB_UP", "down": "CLIMB_DOWN"}.get(act, "IDLE")
+        wact = {"left": "WALK_L", "right": "WALK_R", "up": "CLIMB_UP", "jump_up": "CLIMB_UP", "down": "CLIMB_DOWN"}.get(act, "IDLE")
         v = self.w.violations(prev, self.s, wact) if not (act or "").startswith("tap") else []
         if v:
             self.violations.append((self.t, act, v))
@@ -100,7 +117,7 @@ class SimGame:
 
 def run(mid, seed, seconds, cfg=None, game=None, hook=None):
     g = game or SimGame(mid, seed)
-    ctl = Controller(g.j, FarmConfig(), cfg or SmartPatrolConfig(enabled=True)); sink = MockActionSink()
+    ctl = Controller(g.j, FarmConfig(), cfg or SmartPatrolConfig(enabled=True, jump_grab=True)); sink = MockActionSink()
     h = hashlib.sha1(); out = []
     for k in range(int(seconds / TICK)):
         if hook:

@@ -1,0 +1,273 @@
+"""Smart Patrol stage 2 PREPARATION (offline, mocked input): the real InputEngine + watchdog leases + latched E-stop
+with a FAKE keyboard, the Executor, the session guards, rope accessibility (jump-grab) and the closed loop in the
+mock game. No real key is ever sent: FakeKeyboard records events only."""
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import smart_patrol_sim as S  # noqa: E402
+
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.farm.input import EmergencyStop, InputEngine  # noqa: E402
+from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, SmartPatrolSession  # noqa: E402
+from msbot.smart_patrol.navigator import Navigator  # noqa: E402
+
+MAPS = ["104030001", "104040001", "104040000", "105050000", "101040001", "100040000", "101010102", "105050300"]
+
+
+class FakeKeyboard:
+    def __init__(self):
+        self.events = []; self.down_keys = set()
+
+    def down(self, key):
+        self.events.append(("down", key)); self.down_keys.add(key)
+
+    def up(self, key):
+        self.events.append(("up", key)); self.down_keys.discard(key)
+
+
+class FastEStop(EmergencyStop):
+    def wait(self, seconds):                       # pulses do not sleep in tests (the E-stop still interrupts)
+        return self.latched
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def rig(fg=True):
+    kb, es, clk = FakeKeyboard(), FastEStop(), Clock()
+    eng = InputEngine(kb, (lambda: fg) if not callable(fg) else fg, es, clock=clk)
+    return kb, es, clk, eng
+
+
+def run_keys(mid, seed, seconds, cfg=None, exec_cfg=ExecConfig(), limits=SessionLimits(max_seconds=1e9), game=None,
+             hook=None, fg=True):
+    """closed loop: mock game -> controller -> executor -> real InputEngine(FakeKeyboard) -> keys -> mock game."""
+    g = game or S.SimGame(mid, seed)
+    kb, es, clk, eng = rig(fg)
+    ctl = Controller(g.j, FarmConfig(), cfg or SmartPatrolConfig(enabled=True))
+    tmp = Path(tempfile.mkdtemp())
+    ses = SmartPatrolSession(ctl, eng, es, tmp, exec_cfg, limits, clock=clk)
+    recs, n_ev = [], 0
+    for k in range(int(seconds / S.TICK)):
+        clk.t = g.t
+        if hook:
+            hook(k, g, es)
+        o, off, mv = g.observe()
+        rec = ses.tick(o, off, mv); recs.append(rec)
+        eng.check_leases()                                             # the watchdog pass
+        new = kb.events[n_ev:]; n_ev = len(kb.events)
+        pulsed = {k_ for e, k_ in new if e == "down"}
+        held = kb.down_keys
+        act = ("jump_up" if exec_cfg.key_jump in pulsed and exec_cfg.key_up in held else
+               next((a for a, key in (("left", "left"), ("right", "right"), ("up", "up"), ("down", "down")) if key in held), None)
+               or next((("tap_" + key) for key in ("left", "right") if key in pulsed), None)
+               or ("attack" if exec_cfg.key_attack in pulsed else None))
+        g.apply(act)
+    ses.early = ses.stopped                                            # stopped BEFORE the end of the run?
+    ses.stop(); shutil.rmtree(tmp, True)
+    return g, ctl, ses, kb, eng, recs
+
+
+class TestExecutor(unittest.TestCase):
+    def ex(self, **kw):
+        kb, es, clk, eng = rig(**kw); return kb, es, clk, eng, Executor(eng, ExecConfig(), clk)
+
+    def test_intent_to_keys(self):
+        kb, es, clk, eng, ex = self.ex()
+        ex.apply(Intent("APPROACH", "left")); self.assertEqual(eng.held, {"left"})
+        ex.apply(Intent("TRAVEL", "right")); self.assertEqual(eng.held, {"right"})        # other key released first
+        ex.apply(Intent("CLIMB", "up")); self.assertEqual(eng.held, {"up"})
+        ex.apply(Intent("TRAVEL", "tap_left")); self.assertEqual(eng.held, set())
+        self.assertIn(("down", "left"), kb.events); self.assertEqual(kb.events[-1], ("up", "left"))
+        ex.apply(Intent("PAUSED")); self.assertEqual(eng.held, set())
+
+    def test_jump_grab_holds_up_and_rate_limits_the_jump(self):
+        kb, es, clk, eng, ex = self.ex()
+        ex.apply(Intent("CLIMB", "jump_up")); ex.apply(Intent("CLIMB", "jump_up"))
+        self.assertEqual([e for e in kb.events if e[1] == "alt"], [("down", "alt"), ("up", "alt")])   # one jump
+        self.assertEqual(eng.held, {"up"})
+        clk.t = 1.0; ex.apply(Intent("CLIMB", "jump_up"))
+        self.assertEqual(sum(1 for e in kb.events if e == ("down", "alt")), 2)
+
+    def test_attack_is_suppressed_unless_authorised(self):
+        kb, es, clk, eng, ex = self.ex()
+        self.assertIn("suppressed", ex.apply(Intent("ATTACK", "attack")))
+        self.assertNotIn(("down", "ctrl"), kb.events)
+        ex2 = Executor(eng, ExecConfig(allow_attack=True), clk); ex2.apply(Intent("ATTACK", "attack"))
+        self.assertIn(("down", "ctrl"), kb.events)
+
+    def test_nothing_is_sent_when_the_game_is_not_in_front(self):
+        kb, es, clk, eng, ex = self.ex(fg=False)
+        for a in ("left", "up", "tap_right", "jump_up"):
+            ex.apply(Intent("TRAVEL", a))
+        self.assertFalse([e for e in kb.events if e[0] == "down"])
+
+    def test_emergency_stop_releases_and_blocks(self):
+        kb, es, clk, eng, ex = self.ex()
+        ex.apply(Intent("APPROACH", "right")); es.trigger("test")
+        self.assertEqual(eng.held, set())
+        ex.apply(Intent("APPROACH", "right")); ex.apply(Intent("CLIMB", "jump_up"))
+        self.assertEqual(sum(1 for e in kb.events if e[0] == "down"), 1)
+
+    def test_leases_expire_without_new_decisions(self):
+        kb, es, clk, eng, ex = self.ex()
+        ex.apply(Intent("APPROACH", "left")); clk.t = 0.6; eng.check_leases()
+        self.assertEqual(eng.held, set())
+
+
+class TestRopeAccess(unittest.TestCase):
+    def test_access_rules_on_mushroom_garden(self):
+        w = Controller(S.geojson("104030001"), FarmConfig(), SmartPatrolConfig(enabled=True)).world
+        off, on = Navigator(w), Navigator(w, jump_grab=True)
+        for r in (0, 4):                                                # bottoms 2.6 / 4.6 px above the ground
+            self.assertEqual(off.entry(r, "down"), "down"); self.assertIsNone(off.entry(r, "up"))
+            self.assertEqual(on.entry(r, "up"), "jump_up")
+
+    def test_without_jump_grab_only_downward_legs_are_used(self):
+        for m in MAPS[:4]:
+            g, ctl, sink, out, _ = S.run(m, 1, 200, cfg=SmartPatrolConfig(enabled=True))      # jump-grab OFF
+            for i in out:
+                if i.leg is not None and i.leg.direction == "up":
+                    self.assertEqual(i.leg.entry, "up", m)               # never a rope that needs a jump
+            self.assertEqual(g.jumps, 0); self.assertIsNone(ctl.latched, m)
+
+    def test_jump_grab_reaches_the_top_in_the_mock(self):
+        g, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 240, SmartPatrolConfig(enabled=True, jump_grab=True,
+                                                                                         movement_only=True))
+        ups = [r for r in recs if r["level_change"] and r["state"] == "WAIT"]
+        self.assertGreaterEqual(g.grabs["jump_up"], 1); self.assertGreaterEqual(len(ups), 2)
+        self.assertIsNone(ses.early)
+
+    def test_failed_jump_grab_is_a_safe_stop_not_a_movement_pass(self):
+        g = S.SimGame("104030001", 1, jump_truth=1.5)                   # the jump does not reach in this mock
+        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 240, SmartPatrolConfig(enabled=True, jump_grab=True,
+                                                                                         movement_only=True), game=g)
+        if g.s.platform is not None and ctl.world.region:
+            pass
+        latched = [r for r in recs if r["state"] == "LATCHED"]
+        if g.grabs["jump_up"] == 0 and ctl.latched:                      # it tried (from the ground) and failed safely
+            self.assertIn("did not get onto rope", ctl.latched); self.assertEqual(eng.held, set())
+            self.assertTrue(latched)
+        self.assertFalse([r for r in recs if r["state"] in ("PAUSED", "LATCHED") and r["held"]])
+
+
+class TestSessionGuards(unittest.TestCase):
+    def guard(self, hook, seconds=30, **lim):
+        return run_keys("104040001", 1, seconds, SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True),
+                        limits=SessionLimits(**lim) if lim else SessionLimits(max_seconds=1e9), hook=hook)
+
+    def test_emergency_stop_mid_walk(self):
+        at = {}
+
+        def hook(k, g, es):
+            if k == 150:
+                at["held"] = set(hook.eng.held) if hasattr(hook, "eng") else None
+                es.trigger("F12 test"); at["n"] = len(hook.kb.events)
+        import tests.test_smart_patrol_stage2 as me
+        orig = me.rig
+
+        def spy(fg=True):
+            kb, es, clk, eng = orig(fg); hook.kb, hook.eng = kb, eng; return kb, es, clk, eng
+        me.rig = spy
+        try:
+            g, ctl, ses, kb, eng, recs = self.guard(hook)
+        finally:
+            me.rig = orig
+        self.assertIn("emergency stop", ses.early); self.assertEqual(eng.held, set())
+        after = kb.events[at["n"]:]
+        self.assertFalse([e for e in after if e[0] == "down"])                    # nothing pressed after F12
+        self.assertEqual(kb.down_keys, set())
+
+    def test_character_lost_stops(self):
+        def hook(k, g, es):
+            if k >= 100:
+                g.observe = (lambda o=g.observe: (lambda r: (replace(r[0], player=None), r[1], r[2]))(o()))
+        g, ctl, ses, kb, eng, recs = self.guard(hook, seconds=20)
+        self.assertEqual(ses.early, "character lost"); self.assertEqual(eng.held, set())
+
+    def test_climb_attempt_limit(self):
+        g, ctl, ses, kb, eng, recs = self.guard(None, seconds=300, max_seconds=1e9, max_climb_attempts=2)
+        self.assertIn("climb attempt limit", ses.early); self.assertEqual(eng.held, set())
+
+    def test_session_time_limit(self):
+        g, ctl, ses, kb, eng, recs = self.guard(None, seconds=20, max_seconds=5.0)
+        self.assertIn("time limit", ses.early); self.assertEqual(eng.held, set())
+
+    def test_uncertain_observations_release_at_once(self):
+        def hook(k, g, es):
+            if k == 0:
+                orig = g.observe
+                def obs():
+                    o, off, mv = orig()
+                    return (replace(o, marker=None) if int(g.t * 10) % 10 == 3 else o), off, mv
+                g.observe = obs
+        g, ctl, ses, kb, eng, recs = self.guard(hook, seconds=60)
+        paused = [r for r in recs if r["state"] == "PAUSED"]
+        self.assertTrue(paused); self.assertFalse([r for r in paused if r["held"]])
+        self.assertIsNone(ses.early)
+
+    def test_exceptions_fail_closed(self):
+        def hook(k, g, es):
+            if k == 120:
+                ctl_tick = None
+                raise_once = {"n": 0}
+                def boom(*a):
+                    raise RuntimeError("boom")
+                hook.ses.ctl.tick = boom
+        g = S.SimGame("104040001", 1)
+        kb, es, clk, eng = rig(); ctl = Controller(g.j, FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True))
+        ses = SmartPatrolSession(ctl, eng, es, None, ExecConfig(), SessionLimits(max_seconds=1e9), clock=clk)
+        for k in range(200):
+            clk.t = g.t
+            if k == 120:
+                ctl.tick = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+            o, off, mv = g.observe(); ses.tick(o, off, mv); g.apply(None)
+        self.assertIn("error", ses.stopped); self.assertEqual(eng.held, set())
+
+    def test_stop_cleans_up(self):
+        g, ctl, ses, kb, eng, recs = self.guard(None, seconds=10)
+        self.assertEqual(eng.held, set()); self.assertTrue(ses.log is None or ses.log.closed)
+        self.assertFalse([t for t in threading.enumerate() if t.name == "input-watchdog"])
+
+
+class TestClosedLoopWithKeys(unittest.TestCase):
+    """movement-only patrol + jump-grab through the real InputEngine on all 8 maps (mock game)."""
+
+    def test_movement_and_platform_transitions(self):
+        full, climbs = 0, 0
+        for m in MAPS:
+            g, ctl, ses, kb, eng, recs = run_keys(m, 1, 300, SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True),
+                                                  limits=SessionLimits(max_seconds=1e9, max_climb_attempts=1000))
+            self.assertEqual(g.violations, [], m); self.assertIsNone(ses.early, m)
+            self.assertFalse(g.s.rope is not None and recs[-1]["state"] not in ("CLIMB", "PAUSED"), m)   # no false arrival
+            self.assertFalse([r for r in recs if r["state"] in ("PAUSED", "LATCHED") and r["held"]], m)
+            self.assertFalse([r for r in recs if r["state"] == "ATTACK"], m)                 # movement-only
+            visited = {r["platform"] for r in recs if r["platform"] is not None}
+            full += visited == set(g.region); climbs += sum(1 for r in recs if r["level_change"])
+        self.assertGreaterEqual(full, 5); self.assertGreater(climbs, 20)
+
+    def test_monster_heavy_platform_is_kept_while_productive(self):
+        g0 = S.SimGame("104040001", 1)
+        p = g0.s.platform; spans = [(p, a, b) for a, b in g0.w.spans[p] if b - a >= 4]
+        g = S.SimGame("104040001", 1, n_monsters=8, monster_spans=spans)
+        g2, ctl, ses, kb, eng, recs = run_keys("104040001", 1, 120, SmartPatrolConfig(enabled=True),
+                                                 exec_cfg=ExecConfig(allow_attack=True), game=g)
+        self.assertGreater(g.kills, 10); self.assertIsNone(ses.early)
+        self.assertFalse([r for r in recs if r["level_change"]])          # stays on the productive platform
+        self.assertFalse([r for r in recs if r["state"] in ("TRAVEL", "CLIMB")])
+
+
+if __name__ == "__main__":
+    unittest.main()

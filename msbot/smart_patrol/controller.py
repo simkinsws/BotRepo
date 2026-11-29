@@ -34,6 +34,11 @@ class SmartPatrolConfig:
     climb_retries: int = 2            # failed attempts per leg before a latched stop
     climb_timeout_s: float = 15.0     # whole climb (rope ~50 px at ~5 px/s + margin)
     travel_timeout_s: float = 20.0    # walking to the rope
+    movement_only: bool = False       # stage 2: monsters ignored (patrol / travel / climb only, never ATTACK)
+    jump_grab: bool = False           # rope entry by one jump + up where "up" alone cannot reach (OFF by default)
+    grab_reach_px: float = 1.0        # rope bottom <= this above the floor: "up" alone grabs it      (ASSUMPTION)
+    jump_reach_px: float = 7.0        # rope bottom <= this: reachable with jump-grab                    (ASSUMPTION)
+    grab_window_s: float = 1.2        # time to get onto the rope after a jump-grab before it counts as failed
     level_tol_px: float = 20.0        # local geometry filter: monster feet within this (screen px) of the current
                                       # platform's surface at the monster's position (= the planner's platform_tol_px)
 
@@ -51,7 +56,8 @@ class Intent:
 class Controller:
     def __init__(self, geojson, farm_cfg, cfg=SmartPatrolConfig()):
         self.cfg, self.farm_cfg = cfg, farm_cfg
-        self.world = World(geojson); self.loc = Localizer(geojson); self.nav = Navigator(self.world)
+        self.world = World(geojson); self.loc = Localizer(geojson)
+        self.nav = Navigator(self.world, cfg.grab_reach_px, cfg.jump_reach_px, cfg.jump_grab)
         self.planner = Planner(farm_cfg)
         self.reset()
 
@@ -133,6 +139,9 @@ class Controller:
     def _farm(self, obs, loc, monsters, now):
         p, off = self.platform, loc.offset
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
+        if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
+            from .monster_source import MonsterView
+            monsters = MonsterView("movement-only", True, (), now, -1)
         monsters = self._on_platform(obs, loc, monsters)
         d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
@@ -183,8 +192,8 @@ class Controller:
         dx = (leg.x + off[0]) - obs.marker[0]
         if abs(dx) <= self.cfg.align_px / (1 + self.attempts):        # each retry lines up more tightly
             self.mode, self.mode_t, self.progress = "CLIMB", now, None
-            return Intent("CLIMB", leg.direction, f"at rope {leg.rope}: climbing {leg.direction} to platform {leg.to}",
-                          self.platform, leg)
+            return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope}: {leg.entry or leg.direction} "
+                          f"to platform {leg.to}", self.platform, leg)
         side = "right" if dx > 0 else "left"
         act = side if abs(dx) > self.cfg.tap_px else "tap_" + side
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
@@ -204,9 +213,10 @@ class Controller:
             return self._latch(f"on rope {loc.rope} instead of rope {leg.rope}")
         if loc.status == "PLATFORM" and loc.platform == leg.start:
             started = self.progress[1] if self.progress else self.mode_t
-            if now - started > self.cfg.climb_no_move_s:
-                return self._failed(f"did not get onto rope {leg.rope}")
-            return Intent("CLIMB", leg.direction, f"grabbing rope {leg.rope}", self.platform, leg)
+            window = self.cfg.grab_window_s if leg.entry == "jump_up" else self.cfg.climb_no_move_s
+            if now - started > window:
+                return self._failed(f"did not get onto rope {leg.rope}" + (" (jump-grab)" if leg.entry == "jump_up" else ""))
+            return Intent("CLIMB", leg.entry or leg.direction, f"grabbing rope {leg.rope}", self.platform, leg)
         if loc.status == "PLATFORM" and loc.platform == leg.to:
             return Intent("CLIMB", leg.direction, f"arriving on platform {leg.to} (confirming, key held)", self.platform, leg)
         return self._pause(f"climbing: position {loc.status.lower()} {loc.reason}")

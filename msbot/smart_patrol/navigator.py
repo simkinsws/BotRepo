@@ -1,12 +1,16 @@
-"""Multi-platform patrol inside the character's VERIFIED region of the frozen geometry.
+"""Multi-platform patrol inside the character's VERIFIED region of the frozen geometry - with PHYSICAL rope access.
 
 A platform is farmed until both of its ends have been reached without monster activity ("scanned"); then the
-navigator picks the next platform of the region (fewest verified ropes, then lowest id, not visited in this round) and
-returns the first leg: the rope to climb and the platform it leads to. Monster activity on the platform resets the
-scan. Only verified links (both rope ends attached) are ever used; unverified ropes and jumps / falls never are."""
-from dataclasses import dataclass
+navigator picks the next platform reachable over ACCESSIBLE rope legs (fewest legs, then lowest id, not visited in
+this round). Monster activity resets the scan - staying on a productive platform is intended (no residence limit).
 
-from . import route as R
+Rope access per direction (static connectivity != physical accessibility, user observation on Mushroom Garden):
+  down    : always (both rope ends are attached; the top is entered from the platform above)
+  up      : by "up" only if the rope's bottom is <= grab_reach_px above the floor
+  jump_up : otherwise, only with jump-grab enabled and a bottom gap <= jump_reach_px (one jump + up, nothing more)
+Ropes that are not verified links are never used. Thresholds are ASSUMPTIONS (minimap px), to be measured live."""
+from collections import deque
+from dataclasses import dataclass
 
 SCAN_EDGE_PX = 4.0        # geometry px from a platform end that counts as "reached" (edge look-ahead 3 px + 1)
 
@@ -18,11 +22,48 @@ class Leg:
     direction: str           # "up" | "down"
     start: int               # platform the climb starts on
     to: int                  # platform it must end on
+    entry: str = None        # "down" | "up" | "jump_up" - how the rope is entered
 
 
 class Navigator:
-    def __init__(self, world):
+    def __init__(self, world, grab_reach_px=1.0, jump_reach_px=7.0, jump_grab=False):
         self.w = world; self.platform = None; self.reached = set(); self.visited = set()
+        self.grab_reach, self.jump_reach, self.jump_grab = grab_reach_px, jump_reach_px, jump_grab
+
+    def entry(self, rope, direction):
+        """how a verified rope can be entered for `direction`, or None (physically not accessible)."""
+        if direction == "down":
+            return "down"
+        gap = self.w.links[rope].get("bottom_gap") or 0.0
+        if gap <= self.grab_reach:
+            return "up"
+        if self.jump_grab and gap <= self.jump_reach:
+            return "jump_up"
+        return None
+
+    def _edges(self, p):
+        for r in sorted(self.w.links.values(), key=lambda r: r["i"]):
+            if r["bottom_platform"] == p and self.entry(r["i"], "up"):
+                yield r["top_platform"], r["i"], "up"
+            if r["top_platform"] == p:
+                yield r["bottom_platform"], r["i"], "down"
+
+    def plan(self, start, goal):
+        """[(rope, direction, next platform), ...] over accessible legs, or None."""
+        prev = {start: None}; q = deque([start])
+        while q:
+            p = q.popleft()
+            if p == goal:
+                break
+            for nxt, rope, d in self._edges(p):
+                if nxt not in prev:
+                    prev[nxt] = (p, rope, d); q.append(nxt)
+        if goal not in prev:
+            return None
+        out, p = [], goal
+        while prev[p] is not None:
+            a, rope, d = prev[p]; out.append((rope, d, p)); p = a
+        return out[::-1]
 
     def region_platforms(self, p):
         return sorted(q for q in self.w.spans if self.w.region[q] == self.w.region[p])
@@ -47,16 +88,14 @@ class Navigator:
         return self.reached == {"left", "right"}
 
     def next_leg(self, p):
-        """the first leg toward the next platform of the region, or None (single-platform region)."""
-        options = [q for q in self.region_platforms(p) if q != p]
-        if not options:
-            return None
-        todo = [q for q in options if q not in self.visited] or options
-        if not [q for q in options if q not in self.visited]:
-            self.visited = {p}
-        plans = [(len(legs), q, legs) for q in todo for legs in [R.plan(self.w, p, q)] if legs]
+        """the first accessible leg toward the next reachable platform of the region, or None (stay)."""
+        plans = [(q, self.plan(p, q)) for q in self.region_platforms(p) if q != p]
+        plans = [(q, legs) for q, legs in plans if legs]
         if not plans:
             return None
-        _, q, legs = min(plans, key=lambda t: (t[0], t[1]))
-        rope, nxt = legs[0]; r = self.w.links[rope]
-        return Leg(rope, r["x"], "up" if nxt == r["top_platform"] else "down", p, nxt)
+        todo = [(q, legs) for q, legs in plans if q not in self.visited]
+        if not todo:
+            self.visited = {p}; todo = plans
+        q, legs = min(todo, key=lambda t: (len(t[1]), t[0]))
+        rope, d, nxt = legs[0]; r = self.w.links[rope]
+        return Leg(rope, r["x"], d, p, nxt, self.entry(rope, d))

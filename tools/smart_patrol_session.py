@@ -1,0 +1,178 @@
+"""Smart Patrol V1 - SUPERVISED stage-2 session (authorised private Cosmic lab ONLY). Run with the bot app CLOSED.
+
+  DRY (default, no key ever sent):  .venv-ui\\Scripts\\python.exe -m tools.smart_patrol_session --seconds 120
+  INPUT (operator present, F12 ready): add --input  (asks for a typed confirmation; every gate must pass)
+  options: --map 104030001 (catalog id, default Mushroom Garden)  --jump-grab (rope entry by jump + up)
+           --estop-test (input: walk only, waits for F12 and measures the key release)  --seconds <= 300
+Movement-only (monsters ignored, attack key never used): stage 3 combat is NOT available in this tool version.
+
+Gates for --input (all must pass, fail closed): S1 Cosmic lab environment + the Cosmic client window (existing
+input_blocked_reason); the frozen geometry of --map registers on the live minimap (floor-on-edge >= 0.80); typed
+"YES". Keys go only through the existing InputEngine (foreground check per key-down, S1 gate in Win32Keyboard, 0.5 s
+leases + watchdog, latched F12 emergency stop, release_all on exit). Log: data_lab/smart_patrol_runs/session_<ts>/."""
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+MAX_SECONDS = 300.0
+
+
+class RecordingKeyboard:
+    """DRY keyboard: records, never sends (same InputEngine code path as a real run)."""
+
+    def __init__(self):
+        self.events = []
+
+    def down(self, key):
+        self.events.append(("down", key, time.monotonic()))
+
+    def up(self, key):
+        self.events.append(("up", key, time.monotonic()))
+
+
+class TimedKeyboard:
+    """wraps the real keyboard and timestamps key-ups (E-stop latency measurement)."""
+
+    def __init__(self, kb):
+        self.kb, self.ups = kb, []
+
+    def down(self, key):
+        self.kb.down(key)
+
+    def up(self, key):
+        self.kb.up(key); self.ups.append((key, time.monotonic()))
+
+
+def parse(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--map", default="104030001")
+    ap.add_argument("--seconds", type=float, default=120.0)
+    ap.add_argument("--input", action="store_true")
+    ap.add_argument("--jump-grab", action="store_true")
+    ap.add_argument("--estop-test", action="store_true")
+    ap.add_argument("--title", default=None)
+    a = ap.parse_args(argv)
+    a.seconds = min(a.seconds, MAX_SECONDS)
+    return a
+
+
+def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None):
+    """None if keys may be sent, else the reason (fail closed). blocked_reason injectable for tests."""
+    if not args.input:
+        return "dry run: --input not given"
+    if blocked_reason is None:
+        from msbot.farm.input import input_blocked_reason as blocked_reason
+    why = blocked_reason(hwnd)
+    if why:
+        return why
+    if not offset_ok:
+        return f"the geometry of map {args.map} does not match the live minimap (wrong map or minimap not found)"
+    if confirm() != "YES":
+        return "not confirmed by the operator"
+    return None
+
+
+def main(argv=None, source=None, confirm=None):
+    args = parse(argv)
+    os.environ.setdefault("MSBOT_LAB", "1"); os.environ.setdefault("MSBOT_TEST_800X600", "1")
+    from msbot import geometry_catalog as GC
+    from msbot.capture import WindowSource, enable_dpi_awareness
+    from msbot.config import ConfigStore
+    from msbot.engine import PerceptionEngine
+    from msbot.farm.config import FarmConfig
+    from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
+    from msbot.smart_patrol import geograph as GG
+    from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
+    from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession
+    from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset
+
+    cat = GC.Catalog(GC.ROOT)
+    if not cat.has(args.map):
+        print(f"map {args.map} has no catalog geometry"); return 2
+    e = cat.maps[args.map]
+    enable_dpi_awareness()
+    store = ConfigStore(ROOT / "data_lab"); app = store.load_app(); prof, _ = store.load_profile(app["active_profile"])
+    src = source or WindowSource(args.title or app.get("window_title") or "MapleStory")
+    eng_p = PerceptionEngine(prof); eng_p.monster_search = False
+    reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
+    out = ROOT / "data_lab" / "smart_patrol_runs" / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
+
+    def frame():
+        f = src.grab()
+        if f.image is None:
+            return None, None, None
+        o = eng_p.process(f); off = None
+        if o.minimap is not None:
+            x1, y1, x2, y2 = (int(v) for v in o.minimap.rect); off = reg(f.image[y1:y2, x1:x2])
+        return f, o, off
+
+    offs = [frame()[2] for _ in range(8)]                                 # registration check (read-only)
+    offset_ok = sum(1 for x in offs if x and x[2] >= FLOOR_OK) >= 5
+    hwnd = getattr(src, "hwnd", None)
+    why = gate_input(args, hwnd, offset_ok, confirm or (lambda: input(
+        f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {args.seconds:.0f} s, F12 = stop)? Type YES: ").strip()))
+    live = why is None
+    estop = EmergencyStop(); trig = {}
+    estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
+    if live:
+        fg = lambda: hwnd is not None and src.api.is_foreground(hwnd) and authorized_foreground(hwnd)   # noqa: E731
+        kb = TimedKeyboard(Win32Keyboard())
+        estop.start_hotkey(FarmConfig().estop_vk)
+    else:
+        fg = lambda: True                                                     # noqa: E731
+        kb = TimedKeyboard(RecordingKeyboard())
+    engine = InputEngine(kb, fg, estop); engine.start_watchdog()
+    print(("INPUT ACTIVE" if live else f"DRY RUN ({why})") + f" -> {out}")
+    ctl = Controller(GG.load(GC.ROOT / e["json"]), FarmConfig(),
+                     SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=args.jump_grab))
+    ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=False),
+                             SessionLimits(max_seconds=args.seconds))
+    t0, cpu0, rams = time.monotonic(), time.process_time(), []
+    estop_t = None
+    if args.estop_test and not live:
+        print("E-stop test needs --input (keys must actually be held to measure their release)")
+    try:
+        from rb8.diagnostics import _process_ram_mb
+    except Exception:                                                        # pragma: no cover
+        _process_ram_mb = lambda: None                                       # noqa: E731
+    try:
+        while time.monotonic() - t0 < args.seconds and not ses.stopped:
+            s = time.perf_counter()
+            if args.estop_test:                                              # walk only, until F12
+                from msbot.smart_patrol.controller import Intent
+                ses.ex.apply(Intent("TRAVEL", "right" if int(time.monotonic() - t0) % 4 < 2 else "left"))
+                if estop.latched:
+                    estop_t = trig.get("t", time.monotonic()); ses.stop("E-stop test"); break
+            else:
+                f, o, off = frame()
+                if o is not None:
+                    ses.tick(o, off, None)
+            if int(time.monotonic() - t0) % 5 == 0:
+                rams.append(_process_ram_mb())
+            time.sleep(max(0.0, 0.1 - (time.perf_counter() - s)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        reason = ses.stop(ses.stopped or "session ended")
+        engine.stop_watchdog(); estop.stop_hotkey(); engine.release_all()
+        release_ms = None
+        if estop_t is not None:
+            ups = [t for k, t in kb.ups if t >= estop_t]                   # key-ups caused by the E-stop
+            release_ms = round((max(ups) - estop_t) * 1000, 1) if ups else None
+        summary = dict(live=live, gate=why, map=args.map, jump_grab=args.jump_grab, seconds=round(time.monotonic() - t0, 1),
+                       end=reason, counts=ses.counts, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
+                       ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
+                       keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None)
+        (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
+        print(json.dumps(summary, indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

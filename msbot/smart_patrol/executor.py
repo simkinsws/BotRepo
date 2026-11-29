@@ -1,0 +1,158 @@
+"""Stage 2: Smart Patrol Intents -> the EXISTING input engine (msbot.farm.input.InputEngine), plus session guards.
+
+The executor adds NO new way of sending keys: it only calls InputEngine.hold / pulse / release_all, so every existing
+guarantee stays in force - foreground check before each key-down, S1 Cosmic-lab gate (Win32Keyboard), 0.5 s leases
+released by the watchdog, latched F12 emergency stop that interrupts pulses, release_all on exit.
+
+Intent -> keys:  left / right / up / down -> hold(key, lease)   tap_left / tap_right -> pulse(key, tap_s)
+                 jump_up -> hold(up) + one jump pulse at most every jump_every_s     attack -> pulse(attack key)
+                 only if allow_attack (stage 3); otherwise released and logged   PAUSED / LATCHED / WAIT / None -> release_all
+Session guards (SmartPatrolSession, mirroring the farm loop's latched stops): E-stop, character lost >= lost_stop_s,
+HP < min_hp_pct, HP unreadable > 1 s, stale observation -> pause, session time / climb-attempt limits, any exception
+-> release_all + latched stop. The controller's own rules S1-S8 apply first."""
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class ExecConfig:
+    key_left: str = "left"
+    key_right: str = "right"
+    key_up: str = "up"
+    key_down: str = "down"
+    key_jump: str = "alt"
+    key_attack: str = "ctrl"
+    lease_s: float = 0.5
+    tap_s: float = 0.06
+    jump_pulse_s: float = 0.08
+    jump_every_s: float = 0.8
+    attack_burst_s: float = 0.10
+    attack_interval_s: float = 0.6
+    allow_attack: bool = False         # stage 2: never; stage 3 only with explicit authorisation
+
+
+class Executor:
+    def __init__(self, engine, cfg=ExecConfig(), clock=time.monotonic):
+        self.e, self.cfg, self.clock = engine, cfg, clock
+        self.last_jump = -1e9; self.last_attack = -1e9
+
+    def apply(self, intent):
+        """execute one Intent; returns a short text of what was sent (for the log)."""
+        c, a = self.cfg, intent.action
+        if intent.state in ("PAUSED", "LATCHED") or a is None:
+            if self.e.held:
+                self.e.release_all(); return "released"
+            return "-"
+        now = self.clock()
+        keys = {"left": c.key_left, "right": c.key_right, "up": c.key_up, "down": c.key_down}
+        if a in keys:
+            r = self.e.hold(keys[a], c.lease_s); return f"hold {keys[a]}: {r.reason}"
+        if a in ("tap_left", "tap_right"):
+            self.e.release_all()
+            r = self.e.pulse(keys[a[4:]], c.tap_s); return f"tap {keys[a[4:]]}: {r.reason}"
+        if a == "jump_up":
+            r = self.e.hold(c.key_up, c.lease_s)
+            if not r.sent:
+                return f"hold {c.key_up}: {r.reason}"
+            if now - self.last_jump >= c.jump_every_s:
+                self.last_jump = now
+                j = self.e.pulse(c.key_jump, c.jump_pulse_s)       # the up key stays held (pulse is another key)
+                return f"hold {c.key_up} + jump: {j.reason}"
+            return f"hold {c.key_up} (jump rate-limited)"
+        if a == "attack":
+            self.e.release_all()
+            if not c.allow_attack:
+                return "attack suppressed (not authorised in this stage)"
+            if now - self.last_attack < c.attack_interval_s:
+                return "attack: interval"
+            self.last_attack = now
+            r = self.e.pulse(c.key_attack, c.attack_burst_s); return f"attack: {r.reason}"
+        self.e.release_all()
+        return f"unknown action {a!r}: released"
+
+
+@dataclass(frozen=True)
+class SessionLimits:
+    max_seconds: float = 300.0
+    max_climb_attempts: int = 10
+    lost_stop_s: float = 3.0
+    min_hp_pct: float = 30.0
+    hp_unreadable_s: float = 1.0
+    stale_s: float = 0.8
+
+
+class SmartPatrolSession:
+    """controller + executor + guards for ONE supervised run. tick() per new observation; stop() always cleans up."""
+
+    def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
+                 clock=time.monotonic):
+        self.ctl, self.engine, self.estop, self.lim, self.clock = controller, engine, estop, limits, clock
+        self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
+        self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
+        self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
+        self.counts = {}
+
+    def _stop(self, why):
+        if self.stopped is None:
+            self.stopped = why
+        self.engine.release_all()
+        if not self.ctl.latched:
+            self.ctl._latch(why)
+        return why
+
+    def tick(self, obs, offset, monsters):
+        now = self.clock()
+        try:
+            if self.stopped:
+                self.engine.release_all(); return self._w(now, None, "stopped: " + self.stopped)
+            if self.estop.latched:
+                return self._w(now, None, self._stop(f"emergency stop: {self.estop.reason}"))
+            if now - self.t0 > self.lim.max_seconds:
+                return self._w(now, None, self._stop(f"session time limit {self.lim.max_seconds:.0f} s"))
+            if obs.player is None:
+                self.lost_since = self.lost_since or now
+                if now - self.lost_since >= self.lim.lost_stop_s:
+                    return self._w(now, None, self._stop("character lost"))
+            else:
+                self.lost_since = None
+            if obs.foreground is not False:
+                if obs.hp is not None and obs.hp.percent < self.lim.min_hp_pct:
+                    return self._w(now, None, self._stop(f"HP {obs.hp.percent:.0f}% below {self.lim.min_hp_pct:.0f}%"))
+                if obs.hp is None:
+                    self.hp_bad_since = self.hp_bad_since or now
+                    if now - self.hp_bad_since > self.lim.hp_unreadable_s:
+                        return self._w(now, None, self._stop("HP unreadable"))
+                else:
+                    self.hp_bad_since = None
+            if now - obs.t > self.lim.stale_s:
+                self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+            it = self.ctl.tick(obs, offset, monsters, now)
+            if it.leg is not None and it.leg != self._leg and it.state == "CLIMB":
+                self._leg = it.leg; self.attempts += 1
+                if self.attempts > self.lim.max_climb_attempts:
+                    return self._w(now, it, self._stop(f"climb attempt limit {self.lim.max_climb_attempts}"))
+            if it.state == "LATCHED":
+                self.engine.release_all(); self.stopped = self.stopped or it.reason
+                return self._w(now, it, "latched: keys released")
+            return self._w(now, it, self.ex.apply(it))
+        except Exception as e:                                    # fail closed
+            self.engine.release_all(); self.stopped = self.stopped or f"error: {type(e).__name__}: {e}"
+            return self._w(now, None, "error: keys released")
+
+    def _w(self, now, it, sent):
+        rec = {"t": round(now - self.t0, 3), "state": None if it is None else it.state,
+               "action": None if it is None else it.action, "reason": None if it is None else it.reason,
+               "sent": sent, "held": sorted(self.engine.held), "platform": None if it is None else it.platform,
+               "level_change": None if it is None else it.accepted_level_change}
+        self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
+        if self.log is not None:
+            self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
+        return rec
+
+    def stop(self, why="stopped by the operator"):
+        self._stop(why) if self.stopped is None else self.engine.release_all()
+        if self.log is not None and not self.log.closed:
+            self.log.write(json.dumps({"end": self.stopped, "counts": self.counts}) + "\n"); self.log.close()
+        return self.stopped
