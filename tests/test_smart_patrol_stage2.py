@@ -228,7 +228,7 @@ class TestSessionGuards(unittest.TestCase):
                 hook.ses.ctl.tick = boom
         g = S.SimGame("104040001", 1)
         kb, es, clk, eng = rig(); ctl = Controller(g.j, FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True))
-        ses = SmartPatrolSession(ctl, eng, es, None, ExecConfig(), SessionLimits(max_seconds=1e9), clock=clk)
+        ses = SmartPatrolSession(ctl, eng, es, None, ExecConfig(), SessionLimits(max_seconds=1e9, no_move_s=1e9), clock=clk)
         for k in range(200):
             clk.t = g.t
             if k == 120:
@@ -240,6 +240,32 @@ class TestSessionGuards(unittest.TestCase):
         g, ctl, ses, kb, eng, recs = self.guard(None, seconds=10)
         self.assertEqual(eng.held, set()); self.assertTrue(ses.log is None or ses.log.closed)
         self.assertFalse([t for t in threading.enumerate() if t.name == "input-watchdog"])
+
+
+class TestPhysicalEdges(unittest.TestCase):
+    """live 2c finding: the game stopped the character before the geometry's right end of the MG ground."""
+
+    def test_turns_at_a_physical_edge_and_keeps_patrolling(self):
+        g = S.SimGame("104030001", 1, start=(0, 80.0), walls={(0, "right"): 140.0})
+        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 120, SmartPatrolConfig(enabled=True, movement_only=True),
+                                                 game=g)
+        self.assertIsNone(ses.early); self.assertEqual(g.violations, [])
+        self.assertAlmostEqual(ctl.edges.get((0, "right")), 140.0, delta=0.5)
+        edge_t = next(r["t"] for r in recs if r["reason"] and r["reason"].startswith("physical edge"))
+        after = [r for r in recs if r["t"] > edge_t + 1 and r["state"] == "SEARCH"]
+        self.assertTrue(any(r["action"] == "left" for r in after))                 # it turned around
+        self.assertTrue(all(r["marker"] is None or r["marker"][0] <= 140.0 + 2 + 0.6 for r in recs))   # offset dx 2
+
+    def test_backstop_stops_a_walk_that_never_moves(self):
+        g = S.SimGame("104030001", 1, start=(0, 80.0), walls={(0, "right"): 140.0})
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, edge_stuck_s=1e9)        # edge detection disabled
+        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 120, cfg, game=g)
+        self.assertIn("no movement", ses.early); self.assertEqual(eng.held, set())
+
+    def test_session_log_records_marker_and_localisation(self):
+        g, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 10, SmartPatrolConfig(enabled=True, movement_only=True))
+        r = recs[-1]
+        self.assertIsNotNone(r["marker"]); self.assertEqual(r["loc"][0], "PLATFORM")
 
 
 class TestClosedLoopWithKeys(unittest.TestCase):

@@ -39,6 +39,9 @@ class SmartPatrolConfig:
     grab_reach_px: float = 1.0        # rope bottom <= this above the floor: "up" alone grabs it      (ASSUMPTION)
     jump_reach_px: float = 7.0        # rope bottom <= this: reachable with jump-grab                    (ASSUMPTION)
     grab_window_s: float = 1.2        # time to get onto the rope after a jump-grab before it counts as failed
+    edge_stuck_s: float = 1.0         # walking without marker progress this long = a PHYSICAL edge (turn there)
+    travel_stuck_s: float = 2.0       # blocked this long on the way to a rope -> latched stop
+    min_move_px: float = 0.3          # marker x change that counts as progress (minimap px)
     level_tol_px: float = 20.0        # local geometry filter: monster feet within this (screen px) of the current
                                       # platform's surface at the monster's position (= the planner's platform_tol_px)
 
@@ -65,6 +68,7 @@ class Controller:
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
+        self.edges = {}; self.walk = None            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -87,8 +91,23 @@ class Controller:
         self.cand = (loc.platform, n + 1 if p == loc.platform else 1)
         return loc.platform if self.cand[1] >= self.cfg.confirm_frames else None
 
-    def _planner_cfg(self, p, gx, off):
+    def _span(self, p, gx):
+        """walkable span of the platform, narrowed to the physical edges found while walking (the game can stop the
+        character before the geometry's end - live 2c, Mushroom Garden ground, right end)."""
         a, b = self.world.span_at(p, gx) or self.world.spans[p][0]
+        return max(a, self.edges.get((p, "left"), a)), min(b, self.edges.get((p, "right"), b))
+
+    def _walked(self, act, x, now):
+        """track a continuous walk; True when the marker made no progress for stuck_s while walking the same way."""
+        if act not in ("left", "right"):
+            self.walk = None; return 0.0
+        w = self.walk
+        if w is None or w[0] != act or abs(x - w[1]) >= self.cfg.min_move_px:
+            self.walk = (act, x, now); return 0.0
+        return now - w[2]
+
+    def _planner_cfg(self, p, gx, off):
+        a, b = self._span(p, gx)
         ya, yb = self.world.surface_y(p, a), self.world.surface_y(p, b)
         return replace(self.farm_cfg, left_bound=a + off[0], right_bound=b + off[0],
                        left_bound_y=ya + off[1], right_bound_y=yb + off[1])
@@ -145,7 +164,12 @@ class Controller:
         monsters = self._on_platform(obs, loc, monsters)
         d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
-        self.nav.observe(p, loc.x, engaged)
+        if self._walked(d.action, loc.x, now) >= self.cfg.edge_stuck_s:                       # physical edge
+            self.edges[(p, d.action)] = loc.x; self.walk = None
+            self.nav.observe(p, loc.x, False, span=self._span(p, loc.x))
+            return Intent("WAIT", None, f"physical edge: walking {d.action} does not move (minimap x "
+                          f"{obs.marker[0]:.1f}) - turning there", p)
+        self.nav.observe(p, loc.x, engaged, span=self._span(p, loc.x))
         if d.state == State.ATTACK:
             self.last_attack_t = now
         idle = d.state == State.SEARCH or (d.state == State.WAIT and d.reason.startswith("no monster"))
@@ -196,6 +220,8 @@ class Controller:
                           f"to platform {leg.to}", self.platform, leg)
         side = "right" if dx > 0 else "left"
         act = side if abs(dx) > self.cfg.tap_px else "tap_" + side
+        if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
+            return self._latch(f"blocked on the way to rope {leg.rope} (walking {side} does not move)")
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
                       self.platform, leg)
 

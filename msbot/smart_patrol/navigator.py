@@ -71,13 +71,14 @@ class Navigator:
     def arrive(self, p):
         self.platform = p; self.reached = set(); self.visited.add(p)
 
-    def observe(self, p, x, engaged):
-        """call on every confirmed platform frame; engaged = the local planner is busy with a monster."""
+    def observe(self, p, x, engaged, span=None):
+        """call on every confirmed platform frame; engaged = the local planner is busy with a monster; span = the
+        walkable span (narrowed to physical edges found while walking), default the geometry span."""
         if p != self.platform:
             self.arrive(p)
         if engaged:
             self.reached = set(); return
-        a, b = self.w.span_at(p, x) or (x, x)
+        a, b = span or self.w.span_at(p, x) or (x, x)
         if x <= a + SCAN_EDGE_PX:
             self.reached.add("left")
         if x >= b - SCAN_EDGE_PX:

@@ -23,7 +23,7 @@ def geojson(mid):
 
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
-                 refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None):
+                 refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None):
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -40,6 +40,7 @@ class SimGame:
         self.hist = []; self.violations = []; self.kills = 0; self.refuse_climb = refuse_climb
         self.grab_truth, self.jump_truth = grab_truth, jump_truth      # MOCK physics: what really grabs a rope
         self.jumps = 0; self.grabs = {"up": 0, "jump_up": 0, "down": 0}
+        self.walls = walls or {}               # {(platform, "left"|"right"): x} - the game stops the character there
         if monster_spans is not None:                                  # e.g. a monster-heavy platform
             self.spans = monster_spans; self.mons = [self._spawn(k) for k in range(n_monsters)]
 
@@ -75,6 +76,9 @@ class SimGame:
         prev = self.s
         if act in ("left", "right"):
             self.s = self.w.step(self.s, "WALK_L" if act == "left" else "WALK_R"); self.facing = act
+            wx = self.walls.get((self.s.platform, act))
+            if wx is not None and ((act == "right" and self.s.x > wx) or (act == "left" and self.s.x < wx)):
+                self.s = State(platform=self.s.platform, x=wx)       # an invisible game wall before the geometry end
         elif act in ("tap_left", "tap_right") and self.s.platform is not None:
             a, b = self.w.span_at(self.s.platform, self.s.x)
             x = min(b, max(a, self.s.x + (0.25 if act == "tap_right" else -0.25)))

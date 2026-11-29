@@ -81,6 +81,7 @@ class SessionLimits:
     min_hp_pct: float = 30.0
     hp_unreadable_s: float = 1.0
     stale_s: float = 0.8
+    no_move_s: float = 3.0             # backstop: a walk key held this long without marker movement -> stop
 
 
 class SmartPatrolSession:
@@ -91,6 +92,7 @@ class SmartPatrolSession:
         self.ctl, self.engine, self.estop, self.lim, self.clock = controller, engine, estop, limits, clock
         self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
+        self.move_ref = None                                     # (marker x, since) while a walk key is held
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
 
@@ -128,6 +130,15 @@ class SmartPatrolSession:
                     self.hp_bad_since = None
             if now - obs.t > self.lim.stale_s:
                 self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+            walking = bool(self.engine.held & {self.ex.cfg.key_left, self.ex.cfg.key_right})
+            if walking and obs.marker is not None:                       # backstop (existing farm-loop guarantee)
+                if self.move_ref is None or abs(obs.marker[0] - self.move_ref[0]) >= 0.3:
+                    self.move_ref = (obs.marker[0], now)
+                elif now - self.move_ref[1] >= self.lim.no_move_s:
+                    return self._w(now, None, self._stop(f"no movement for {self.lim.no_move_s:.0f} s while walking"))
+            elif not walking:
+                self.move_ref = None
+            self.obs = obs
             it = self.ctl.tick(obs, offset, monsters, now)
             if it.leg is not None and it.leg != self._leg and it.state == "CLIMB":
                 self._leg = it.leg; self.attempts += 1
@@ -142,7 +153,11 @@ class SmartPatrolSession:
             return self._w(now, None, "error: keys released")
 
     def _w(self, now, it, sent):
+        L = self.ctl.last_loc; o = getattr(self, "obs", None)
         rec = {"t": round(now - self.t0, 3), "state": None if it is None else it.state,
+               "marker": None if o is None or o.marker is None else [round(o.marker[0], 1), round(o.marker[1], 1)],
+               "loc": None if L is None else [L.status, L.platform, None if L.x is None else round(L.x, 1), L.rope,
+                                             L.height, L.reason],
                "action": None if it is None else it.action, "reason": None if it is None else it.reason,
                "sent": sent, "held": sorted(self.engine.held), "platform": None if it is None else it.platform,
                "level_change": None if it is None else it.accepted_level_change}
