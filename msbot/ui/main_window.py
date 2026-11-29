@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
         from .. import maplib
         self.geometry = None; self.geometry_chk = None; self.geo_title = None; self.rb8_chk = None; self.rb8 = None
         self._rb8_map = None
+        self.sp_dry = None                      # Smart Patrol stage 1 dry run (MSBOT_SMART_PATROL_DRY=1; logs only)
         if maplib.lab_mode():
             from ..geometry import GeometryLayer
             from ..geometry_catalog import Catalog
@@ -337,6 +338,22 @@ class MainWindow(QMainWindow):
         elif not on and self.rb8 is not None and self.rb8.running:
             self.rb8.stop()
 
+    def _sync_smart_patrol_dry(self):
+        """Smart Patrol stage 1 (lab, READ-ONLY): with MSBOT_SMART_PATROL_DRY=1 and R-B8 diagnostics running, the
+        controller runs on the live stream in its own thread and only LOGS its decisions (data/smart_patrol_runs/);
+        nothing is sent, the farm loop and the overlay are not touched. Idempotent."""
+        import os
+        on = (os.environ.get("MSBOT_SMART_PATROL_DRY") == "1" and self.geometry is not None
+              and self.rb8 is not None and self.rb8.running)
+        if on and self.sp_dry is None:
+            from ..smart_patrol.live import DryRun
+            self.sp_dry = DryRun(self.geometry.catalog, self.store.root / "smart_patrol_runs")
+        if on and not self.sp_dry.running:
+            self.sp_dry.start(lambda: self.worker.latest() if self.worker is not None else None,
+                              lambda: self.rb8.latest() if self.rb8 is not None else None, lambda: self._rb8_map)
+        elif not on and self.sp_dry is not None and self.sp_dry.running:
+            self.sp_dry.stop()
+
     def _overlay_monsters(self, r):
         """(observation, heights) for the OVERLAY only. In R-B8 mode a copy of the observation carries the R-B8 boxes;
         r.obs itself (what the farm loop and the guards use) is never changed."""
@@ -467,6 +484,8 @@ class MainWindow(QMainWindow):
             self.farm.stop_farm("capture stopped")                         # never move without observations
         if self.worker:
             self.worker.stop(); log.info("stopped")
+        if self.sp_dry is not None:
+            self.sp_dry.stop()
         if self.rb8 is not None:
             self.rb8.stop()
         if self.geo_title is not None:
@@ -550,6 +569,7 @@ class MainWindow(QMainWindow):
         self._shown_id = r.obs.frame_id; self._last = r
         self._observe_map(r)
         self._sync_rb8()
+        self._sync_smart_patrol_dry()
         self._update_overlay(r)
         self.view.set_image(r.annotated if r.annotated is not None else None)
         self._fill_table(r)

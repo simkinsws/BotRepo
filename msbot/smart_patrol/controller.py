@@ -58,7 +58,7 @@ class Controller:
     def reset(self):
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
-        self.last_attack_t = -1e9; self.planner.reset(); self.ys = []
+        self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -96,6 +96,7 @@ class Controller:
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform)
+        self.last_loc = loc
         self.ys = (self.ys + [obs.marker[1]])[-10:] if obs is not None and obs.marker is not None else []
         if (self.mode == "CLIMB" and loc.status == "PLATFORM" and loc.platform not in (self.leg.start, self.leg.to)
                 and abs(loc.x - self.leg.x) <= ROPE_X):
