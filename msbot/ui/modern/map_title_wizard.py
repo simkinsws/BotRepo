@@ -755,6 +755,8 @@ class MapTitleWizard(QDialog):
             self.info_id.setText(f"ID {mid}")
             txt, tone = STATUS[sk]
             restyle(self.info_title, f"Title: {txt}", tone)
+            restyle(self.info_geo, "Geometry: Available" if has_geo else "Geometry: None (title only)",
+                    "ok" if has_geo else "idle")
             self.info_compact.setText(f"<b>{e.get('name') or mid}</b> &nbsp;·&nbsp; {e.get('street') or ''} &nbsp;·&nbsp; ID {mid}"
                                       f" &nbsp;·&nbsp; Title: {txt}<br><span style='color:{T.TEXT_MUTED}'>Grab a frame, drag a "
                                       f"box around the map-name line (second line) - it is tightened to the text.</span>")

@@ -74,6 +74,7 @@ class TestWizard(Base):
         w.set_filter("all"); self.assertEqual(self.ids(w), [HHG1, HHG2, HHG3])
         w.select_map(HHG3); self.assertTrue(w.next1.isEnabled())                          # R-B8: title-only calibration
         self.assertIn("No geometry for this map", w.select_note.text())
+        self.assertEqual(w.info_geo.text(), "Geometry: None (title only)")
         w.next_step(); self.assertEqual(w.pages.currentIndex(), 1)
         self.assertIn("title only", w.facts["geo"].text()); self.assertIn("no geometry", w.confirm_text.text())
         w.go(0)

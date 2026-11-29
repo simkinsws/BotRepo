@@ -318,6 +318,9 @@ def build_profile(store, pack, enabled=None, old_store=None):
         base = dict(character=CharacterConfig(), minimap=MinimapConfig(), vitals=VitalsConfig())
     if pack.minimap_roi is not None and base["minimap"].mode == "auto":     # this map's own minimap window only
         base["minimap"] = replace(base["minimap"], search_roi=pack.minimap_roi)
+    elif is_unknown(pack) and base["minimap"].mode == "auto":
+        # the Unknown-map setup serves many maps: never inherit another map's (smaller) minimap search area
+        base["minimap"] = replace(base["minimap"], search_roi=MinimapConfig().search_roi)
     p = Profile(name=pack.id, monsters=tuple(mons), templates=tpl, **base)
     store.save_profile(p, character_time=src_time)
 
