@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .rope_screen import entry_hit
+
 
 @dataclass(frozen=True)
 class ExecConfig:
@@ -107,8 +109,17 @@ class SmartPatrolSession:
             self.ctl._latch(why)
         return why
 
-    def tick(self, obs, offset, monsters, fine=None):
+    def tick(self, obs, offset, monsters, fine=None, *, image=None):
         now = self.clock()
+        self.obs = obs
+        self.screen_measurement = None
+        self.ctl.last_loc = None  # a guard can return before localization runs for this frame
+
+        def screen_x(leg):
+            hit = entry_hit(image, obs, offset, leg, self.ctl.farm_cfg.screen_px_per_minimap_px)
+            self.screen_measurement = {"rope": leg.rope, "x": hit.x if hit else None}
+            return hit.x if hit else None
+
         try:
             if self.stopped:
                 self.engine.release_all(); return self._w(now, None, "stopped: " + self.stopped)
@@ -117,7 +128,8 @@ class SmartPatrolSession:
             if now - self.t0 > self.lim.max_seconds:
                 return self._w(now, None, self._stop(f"session time limit {self.lim.max_seconds:.0f} s"))
             if obs.player is None:
-                self.lost_since = self.lost_since or now
+                if self.lost_since is None:
+                    self.lost_since = now
                 if now - self.lost_since >= self.lim.lost_stop_s:
                     return self._w(now, None, self._stop("character lost"))
             else:
@@ -126,13 +138,18 @@ class SmartPatrolSession:
                 if obs.hp is not None and obs.hp.percent < self.lim.min_hp_pct:
                     return self._w(now, None, self._stop(f"HP {obs.hp.percent:.0f}% below {self.lim.min_hp_pct:.0f}%"))
                 if obs.hp is None:
-                    self.hp_bad_since = self.hp_bad_since or now
+                    if self.hp_bad_since is None:
+                        self.hp_bad_since = now
                     if now - self.hp_bad_since > self.lim.hp_unreadable_s:
                         return self._w(now, None, self._stop("HP unreadable"))
                 else:
                     self.hp_bad_since = None
             if now - obs.t > self.lim.stale_s:
+                self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+            if obs.player is None:
+                self.ctl.interrupt_observation()
+                self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
             walking = bool(self.engine.held & {self.ex.cfg.key_left, self.ex.cfg.key_right})
             if walking and obs.marker is not None:                       # backstop (existing farm-loop guarantee)
                 if self.move_ref is None or abs(obs.marker[0] - self.move_ref[0]) >= 0.3:
@@ -141,17 +158,18 @@ class SmartPatrolSession:
                     return self._w(now, None, self._stop(f"no movement for {self.lim.no_move_s:.0f} s while walking"))
             elif not walking:
                 self.move_ref = None
-            self.obs = obs
             if obs.marker is not None and (self.progress_ref is None or
                                            abs(obs.marker[0] - self.progress_ref[0]) + abs(obs.marker[1] - self.progress_ref[1]) >= 0.5):
                 self.progress_ref = obs.marker; self.last_progress = now
             if now - self.last_progress > self.lim.no_progress_s:
                 return self._w(now, None, self._stop(f"no progress for {self.lim.no_progress_s:.0f} s"))
-            it = self.ctl.tick(obs, offset, monsters, now, fine)
+            it = self.ctl.tick(obs, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:
                 self.events[it.recovered] += 1
             if it.state == "ATTACK" or it.accepted_level_change:
                 self.last_progress = now
+            if self.ctl.mode != "CLIMB":
+                self._leg = None  # a new approach to the same rope is another attempt
             if it.leg is not None and it.leg != self._leg and it.state == "CLIMB":
                 self._leg = it.leg; self.attempts += 1
                 if self.attempts > self.lim.max_climb_attempts:
@@ -173,7 +191,7 @@ class SmartPatrolSession:
                "action": None if it is None else it.action, "reason": None if it is None else it.reason,
                "sent": sent, "held": sorted(self.engine.held), "platform": None if it is None else it.platform,
                "level_change": None if it is None else it.accepted_level_change,
-               "recovered": None if it is None else it.recovered}
+               "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered}
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()

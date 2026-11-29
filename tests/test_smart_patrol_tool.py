@@ -1,7 +1,7 @@
 """tools/smart_patrol_session.py: input gates fail closed; a DRY session on recorded frames never creates a real
 keyboard and never sends anything."""
 import json
-import shutil
+import tempfile
 import time
 import types
 import unittest
@@ -13,6 +13,7 @@ import cv2
 from tools import smart_patrol_session as T
 
 REC = Path(r"C:\GIT\sprite_check\d46\live_session")
+MG = T.ROOT / "data_lab" / "rb8_sessions" / "20261129-150013" / "evidence"
 
 
 class TestGates(unittest.TestCase):
@@ -49,19 +50,98 @@ class Replay:
 @unittest.skipUnless(REC.exists(), "HHG II recording not available")
 class TestDrySession(unittest.TestCase):
     def test_dry_session_never_creates_a_real_keyboard(self):
-        before = set((T.ROOT / "data_lab" / "smart_patrol_runs").glob("session_*"))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        runs = Path(tmp.name)
         with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
             rc = T.main(["--map", "104040001", "--seconds", "10", "--jump-grab"], source=Replay(),
+                        runs_dir=runs,
                         confirm=lambda: self.fail("asked for confirmation in a dry run"))
         self.assertEqual(rc, 0)
-        new = set((T.ROOT / "data_lab" / "smart_patrol_runs").glob("session_*")) - before
-        self.assertEqual(len(new), 1); d = new.pop()
+        d, = runs.glob("session_*")
         s = json.loads((d / "summary.json").read_text())
         self.assertFalse(s["live"]); self.assertIn("dry run", s["gate"])
         self.assertGreater(sum(s["counts"].values()), 5)
         decided = sum(v for k, v in s["counts"].items() if k not in ("PAUSED", "LATCHED", "None", None))
         self.assertGreater(decided, 0)                                  # the controller got past calibration
-        shutil.rmtree(d, True)
+
+
+@unittest.skipUnless((MG / "ev_00049.jpg").exists(), "Mushroom Garden recording unavailable")
+class TestRecordedRopeApproach(unittest.TestCase):
+    def test_visible_rope_matches_its_column_in_the_recorded_image(self):
+        from msbot import geometry_catalog as GC
+        from msbot.capture import Frame
+        from msbot.config import ConfigStore
+        from msbot.engine import PerceptionEngine
+        from msbot.farm.config import FarmConfig
+        from msbot.observation import CaptureStatus
+        from msbot.smart_patrol import geograph
+        from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset
+        from msbot.smart_patrol.navigator import Leg
+        from msbot.smart_patrol.rope_screen import entry_hit
+
+        store = ConfigStore(T.ROOT / "data_lab")
+        entry = GC.Catalog(GC.ROOT).maps["104030001"]
+        path = GC.ROOT / entry["json"]
+        rope = geograph.build(geograph.load(path))["ropes"][4]
+        leg = Leg(4, rope["x"], "up", rope["bottom_platform"], rope["top_platform"], "jump_up")
+        img = cv2.imread(str(MG / "ev_00663.jpg"))
+        with mock.patch.dict("os.environ", MSBOT_LAB="1", MSBOT_TEST_800X600="1"):
+            engine = PerceptionEngine(store.load_profile(store.load_app()["active_profile"])[0])
+            engine.monster_search = False
+            for i in range(8):  # same minimap acquisition warm-up as the session tool
+                obs = engine.process(Frame(img, CaptureStatus.OK, "", time.monotonic(), i, True, "recording"))
+        self.assertIsNotNone(obs.minimap)
+        x1, y1, x2, y2 = obs.minimap.rect
+        offset = RegistrationOffset(path, GC.ROOT / entry["png"])(img[y1:y2, x1:x2])
+        self.assertGreaterEqual(offset[2], FLOOR_OK)
+        hit = entry_hit(img, obs, offset, leg, FarmConfig().screen_px_per_minimap_px)
+        self.assertIsNotNone(hit)
+        # Manually read at the exposed shaft above the foliage in the 800x600 frame.
+        self.assertAlmostEqual(hit.x, 291, delta=2)
+
+    def test_same_frame_screen_measurement_through_the_dry_tool(self):
+        from msbot.capture import Frame
+        from msbot.observation import CaptureStatus
+        from msbot.smart_patrol.controller import Controller
+        from msbot.smart_patrol.navigator import Leg
+
+        # Recorded bottom entrance. Seed the preceding scan and approach, since
+        # recorded human play cannot react to the dry keyboard's decisions.
+        def approach(*args):
+            ctl = Controller(*args)
+            self.assertTrue(ctl.cfg.validate_transitions)
+            r = ctl.world.links[4]
+            ctl.platform = r["bottom_platform"]
+            ctl.nav.arrive(ctl.platform)
+            ctl.loc.gaps.extend([5.1] * 30)
+            ctl.mode = "TRAVEL"
+            ctl.mode_t = time.monotonic()
+            ctl.leg = Leg(4, r["x"], "up", ctl.platform, r["top_platform"], "jump_up")
+            return ctl
+
+        # Eight registration frames, two platform confirmations and one decision.
+        img = cv2.imread(str(MG / "ev_00049.jpg"))
+        seq = iter(range(11))
+        def grab():
+            i = next(seq, None)
+            if i is None:
+                raise KeyboardInterrupt
+            return Frame(img, CaptureStatus.OK, "", time.monotonic(), i, True, "recording")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("msbot.smart_patrol.controller.Controller", side_effect=approach), \
+                mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            rc = T.main(["--jump-grab"], source=types.SimpleNamespace(grab=grab), runs_dir=Path(tmp))
+            self.assertEqual(rc, 0)
+            run, = Path(tmp).glob("session_*")
+            self.assertFalse(json.loads((run / "summary.json").read_text())["live"])
+            rows = [json.loads(line) for line in (run / "session.jsonl").read_text().splitlines()]
+            checked = [r for r in rows if r.get("screen_rope")]
+            self.assertEqual([r["screen_rope"] for r in checked], [{"rope": 4, "x": None}])
+            self.assertEqual(checked[0]["loc"][:2], ["PLATFORM", 0])
+            self.assertEqual((checked[0]["recovered"], checked[0]["held"]), ("abandoned", []))
+            self.assertIsNone(checked[0]["level_change"])
 
 
 if __name__ == "__main__":

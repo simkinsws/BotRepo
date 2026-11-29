@@ -65,7 +65,9 @@ def run_keys(mid, seed, seconds, cfg=None, exec_cfg=ExecConfig(), limits=Session
         if hook:
             hook(k, g, es)
         o, off, mv = g.observe()
-        rec = ses.tick(o, off, mv, fine=g.fine if use_fine else None); recs.append(rec)
+        rec = ses.tick(o, off, mv, image=g.screen() if use_fine else None)
+        rec.update(game_platform=g.s.platform, game_rope=g.s.rope)
+        recs.append(rec)
         eng.check_leases()                                             # the watchdog pass
         new = kb.events[n_ev:]; n_ev = len(kb.events)
         pulsed = {k_ for e, k_ in new if e == "down"}
@@ -154,12 +156,11 @@ class TestRopeAccess(unittest.TestCase):
         g = S.SimGame("104030001", 1, jump_truth=1.5)                   # the jump does not reach in this mock
         g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 240, SmartPatrolConfig(enabled=True, jump_grab=True,
                                                                                          movement_only=True, recovery=False), game=g)
-        if g.s.platform is not None and ctl.world.region:
-            pass
         latched = [r for r in recs if r["state"] == "LATCHED"]
-        if g.grabs["jump_up"] == 0 and ctl.latched:                      # it tried (from the ground) and failed safely
-            self.assertIn("did not get onto rope", ctl.latched); self.assertEqual(eng.held, set())
-            self.assertTrue(latched)
+        self.assertGreater(g.jumps, 0)
+        self.assertEqual(g.grabs["jump_up"], 0)
+        self.assertIn("did not get onto rope", ses.early)
+        self.assertTrue(latched)
         self.assertFalse([r for r in recs if r["state"] in ("PAUSED", "LATCHED") and r["held"]])
 
 
@@ -286,25 +287,42 @@ class TestRopeAlignmentLive2c(unittest.TestCase):
 
     def test_fine_screen_alignment_grabs_first_time(self):
         """the marker shows whole pixels; the screen rope position lines the character up (no blind tries)."""
-        # mock grab tolerance = the alignment target (4 screen px = 0.25 minimap px); the REAL tolerance is unmeasured
-        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.26)
-        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 150, SmartPatrolConfig(enabled=True, movement_only=True),
-                                                 game=g)
-        self.assertTrue([r for r in recs if r["level_change"] and tuple(r["level_change"]) == (1, 0)], "no descent")
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
+        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.15)
+        _, _, ses, _, _, recs = run_keys("104030001", 1, 150, cfg, game=g, limits=SessionLimits())
+        arrivals = [r for r in recs if r["level_change"]]
+        self.assertEqual([(r["level_change"], r["game_platform"]) for r in arrivals], [((1, 0), 0)])
+        self.assertEqual({r["game_rope"] for r in recs if r["game_rope"] is not None}, {0})
+        self.assertTrue(any(r["screen_rope"] and r["screen_rope"]["x"] is not None for r in recs))
+        self.assertEqual(ses.attempts, 1)
         self.assertFalse([r for r in recs if r["recovered"]], "needed recovery although the rope was visible")
         self.assertIsNone(ses.early)
-        # contrast: the same scenario with the minimap only (no screen rope) cannot line up that precisely
-        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.26)
-        g2, ctl, ses, kb, eng, recs2 = run_keys("104030001", 1, 150, SmartPatrolConfig(enabled=True, movement_only=True),
-                                                  game=g, use_fine=False)
-        self.assertTrue([r for r in recs2 if r["recovered"] == "abandoned"])
 
     def test_rope_hidden_on_screen_falls_back_and_recovers_without_stopping(self):
         g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.15, rope_visible=0.0)
-        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 200, SmartPatrolConfig(enabled=True, movement_only=True),
-                                                 game=g)
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True)
+        _, _, ses, _, _, recs = run_keys("104030001", 1, 200, cfg, game=g, limits=SessionLimits())
+        measurements = [r["screen_rope"] for r in recs if r["screen_rope"]]
+        self.assertTrue(measurements)
+        self.assertTrue(all(m["x"] is None for m in measurements))
+        self.assertTrue(any(r["recovered"] == "abandoned" and r["game_platform"] == 1 for r in recs))
+        arrivals = [r for r in recs if r["level_change"]]
+        self.assertEqual([(r["level_change"], r["game_platform"]) for r in arrivals], [((1, 0), 0)])
         self.assertIsNone(ses.early)                                       # a failed grab is not fatal
         self.assertFalse([r for r in recs if r["state"] in ("PAUSED", "LATCHED") and r["held"]])
+
+    def test_validation_abandons_an_occluded_entrance_on_the_original_platform(self):
+        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.15, rope_visible=0.0)
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
+        _, _, ses, _, _, rows = run_keys("104030001", 1, 150, cfg, game=g, limits=SessionLimits())
+        misses = [r for r in rows if r["screen_rope"]]
+        self.assertTrue(misses)
+        for r in misses:
+            self.assertIsNone(r["screen_rope"]["x"])
+            self.assertEqual((r["recovered"], r["held"]), ("abandoned", []))
+        self.assertTrue(all(r["game_platform"] == 1 and r["level_change"] is None for r in rows))
+        self.assertFalse(any(r["state"] == "CLIMB" for r in rows))
+        self.assertIsNone(ses.early)
 
     def test_oscillation_backstop(self):
         g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, refuse_climb=True)
@@ -369,6 +387,29 @@ class TestRecoveryCategories(unittest.TestCase):
                                                                                       jump_grab=True, recovery=False), hook=push)
         self.assertIn("unsanctioned level change", ses.early)
 
+    def test_validation_latches_a_fall_onto_the_destination_before_a_grab(self):
+        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, grab_px=0.15)
+        def fall(k, game, es):
+            if game.s.rope is not None:
+                r = game.w.links[game.s.rope]
+                game.s = S.State(platform=r["bottom_platform"], x=r["x"])
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
+        _, _, ses, kb, _, recs = run_keys("104030001", 1, 40, cfg, game=g, hook=fall)
+        self.assertIn("unverified arrival", ses.early)
+        self.assertFalse(any(r["level_change"] for r in recs))
+        self.assertEqual(kb.down_keys, set())
+
+    def test_validation_latches_a_confirmed_displacement_with_local_recovery_enabled(self):
+        def fall(k, game, es):
+            if k == 100:
+                game.s = S.State(platform=0, x=80.0)
+        g = S.SimGame("104030001", 1, start=(1, 60.0))
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
+        _, _, ses, kb, _, recs = run_keys("104030001", 1, 25, cfg, game=g, hook=fall)
+        self.assertIn("unsanctioned level change", ses.early)
+        self.assertFalse(any(r["recovered"] or r["level_change"] for r in recs))
+        self.assertEqual(kb.down_keys, set())
+
 
 class TestClosedLoopWithKeys(unittest.TestCase):
     """movement-only patrol + jump-grab through the real InputEngine on all 8 maps (mock game)."""
@@ -379,7 +420,10 @@ class TestClosedLoopWithKeys(unittest.TestCase):
             g, ctl, ses, kb, eng, recs = run_keys(m, 1, 300, SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True),
                                                   limits=SessionLimits(max_seconds=1e9, max_climb_attempts=1000))
             self.assertEqual(g.violations, [], m); self.assertIsNone(ses.early, m)
-            self.assertFalse(g.s.rope is not None and recs[-1]["state"] not in ("CLIMB", "PAUSED"), m)   # no false arrival
+            for r in recs:
+                if r["level_change"]:
+                    self.assertEqual(r["game_platform"], r["level_change"][1], m)
+            self.assertFalse(g.s.rope is not None and recs[-1]["state"] not in ("CLIMB", "PAUSED"), m)
             self.assertFalse([r for r in recs if r["state"] in ("PAUSED", "LATCHED") and r["held"]], m)
             self.assertFalse([r for r in recs if r["state"] == "ATTACK"], m)                 # movement-only
             visited = {r["platform"] for r in recs if r["platform"] is not None}

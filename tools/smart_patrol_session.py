@@ -78,7 +78,7 @@ def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None):
     return None
 
 
-def main(argv=None, source=None, confirm=None):
+def main(argv=None, source=None, confirm=None, runs_dir=None):
     args = parse(argv)
     os.environ.setdefault("MSBOT_LAB", "1"); os.environ.setdefault("MSBOT_TEST_800X600", "1")
     from msbot import geometry_catalog as GC
@@ -101,12 +101,11 @@ def main(argv=None, source=None, confirm=None):
     src = source or WindowSource(args.title or app.get("window_title") or "MapleStory")
     eng_p = PerceptionEngine(prof); eng_p.monster_search = False
     reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
-    out = ROOT / "data_lab" / "smart_patrol_runs" / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
+    runs = runs_dir if runs_dir is not None else ROOT / "data_lab" / "smart_patrol_runs"
+    out = runs / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
 
     def frame():
         f = src.grab()
-        if f.image is None:
-            return None, None, None
         o = eng_p.process(f); off = None
         if o.minimap is not None:
             x1, y1, x2, y2 = (int(v) for v in o.minimap.rect); off = reg(f.image[y1:y2, x1:x2])
@@ -130,7 +129,8 @@ def main(argv=None, source=None, confirm=None):
     engine = InputEngine(kb, fg, estop); engine.start_watchdog()
     print(("INPUT ACTIVE" if live else f"DRY RUN ({why})") + f" -> {out}")
     ctl = Controller(GG.load(GC.ROOT / e["json"]), FarmConfig(),
-                     SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=args.jump_grab))
+                     SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=args.jump_grab,
+                                       validate_transitions=True))
     ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=False),
                              SessionLimits(max_seconds=args.seconds))
     t0, cpu0, rams = time.monotonic(), time.process_time(), []
@@ -151,8 +151,7 @@ def main(argv=None, source=None, confirm=None):
                     estop_t = trig.get("t", time.monotonic()); ses.stop("E-stop test"); break
             else:
                 f, o, off = frame()
-                if o is not None:
-                    ses.tick(o, off, None)
+                ses.tick(o, off, None, image=f.image)
             if int(time.monotonic() - t0) % 5 == 0:
                 rams.append(_process_ram_mb())
             time.sleep(max(0.0, 0.1 - (time.perf_counter() - s)))

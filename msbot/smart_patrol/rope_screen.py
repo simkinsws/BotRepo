@@ -5,7 +5,7 @@ marker moves in whole pixels); the screen says exactly where. A rope is a thin v
 2-10 px apart that stay present over many rows. In a narrow column window around the coarse estimate, each column's
 vertical consistency V = share of rows with a strong horizontal intensity change; the rope = the best edge pair whose
 both columns are consistent. Measured relative to the character in the SAME frame, so camera movement cancels out.
-No training, no templates, no map-specific values. Returns None when nothing rope-like is found (never guesses)."""
+No training, no templates, no map-specific values. A hit is a visual candidate and can be a scenery edge."""
 from dataclasses import dataclass
 
 import cv2
@@ -62,3 +62,14 @@ def detect(image, center_x, rows, half_window=24):
             if best is None or key > best[0]:
                 best = (key, RopeHit(cx, float(pair[i]), d, g.shape[0]))
     return None if best is None else best[1]
+
+
+def entry_hit(image, obs, offset, leg, scale):
+    """Inspect the current frame at the planned rope entrance. Coordinates are client pixels."""
+    player = obs.player
+    center = player.x + (leg.x + offset[0] - obs.marker[0]) * scale
+    if leg.direction == "down":
+        rows = [(player.feet_y + 32, player.feet_y + 130)]
+    else:
+        rows = [(player.box[1] - 150, player.box[1] - 4)]
+    return detect(image, center, rows)

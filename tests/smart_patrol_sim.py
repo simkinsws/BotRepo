@@ -3,6 +3,8 @@ Observations, R-B8-like delayed MonsterViews, and intents applied only to this m
 import hashlib
 import random
 
+import numpy as np
+
 from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
 from msbot.observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status, VitalObs
@@ -10,6 +12,7 @@ from msbot.smart_patrol import geograph as GG
 from msbot.smart_patrol.actions import MockActionSink
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
 from msbot.smart_patrol.monster_source import MonsterView
+from msbot.smart_patrol.rope_screen import entry_hit
 from msbot.smart_patrol.world import State, World
 
 TICK = 0.1
@@ -42,8 +45,8 @@ class SimGame:
         self.grab_truth, self.jump_truth = grab_truth, jump_truth      # MOCK physics: what really grabs a rope
         self.jumps = 0; self.grabs = {"up": 0, "jump_up": 0, "down": 0}
         self.rope_visible = rope_visible                       # share of frames the rope is visible on screen
-        self.walls = walls or {}; self.quantize = quantize; self.grab_px = grab_px   # grab_px: tighter grab
-                                                                                     # than the world's 0.5     # quantize: marker in whole minimap px (x.5) as live               # {(platform, "left"|"right"): x} - the game stops the character there
+        self.visibility_rng = random.Random(seed)
+        self.walls = walls or {}; self.quantize = quantize; self.grab_px = grab_px
         if monster_spans is not None:                                  # e.g. a monster-heavy platform
             self.spans = monster_spans; self.mons = [self._spawn(k) for k in range(n_monsters)]
 
@@ -56,12 +59,17 @@ class SimGame:
             return self.w.links[self.s.rope]["x"], self.s.y
         return self.s.x, self.w.surface_y(self.s.platform, self.s.x)
 
-    def fine(self, leg):
-        """MOCK screen rope position (what rope_screen.detect measures): exact when visible, None when occluded."""
-        if self.rng.random() >= self.rope_visible:
-            return None
-        gx, _ = self.geo_pos()
-        return SCREEN_X + (self.w.links[leg.rope]["x"] - gx) * self.scale
+    def screen(self):
+        """Render world ropes from game position. The renderer receives no intended leg or observed marker."""
+        image = np.zeros((600, 800, 3), np.uint8)
+        gx, gy = self.geo_pos()
+        for rope in self.w.g["ropes"]:
+            x = round(SCREEN_X + (rope["x"] - gx) * self.scale)
+            top = max(0, round(SCREEN_FEET + (rope["top"] - gy) * self.scale))
+            bottom = min(600, round(SCREEN_FEET + (rope["bottom"] - gy) * self.scale) + 1)
+            if 2 <= x < 798 and top < bottom and self.visibility_rng.random() < self.rope_visible:
+                image[top:bottom, x - 2:x + 3] = 180
+        return image
 
     def observe(self):
         gx, gy = self.geo_pos()
@@ -97,7 +105,7 @@ class SimGame:
             x = min(b, max(a, self.s.x + (0.25 if act == "tap_right" else -0.25)))
             self.s = State(platform=self.s.platform, x=x); self.facing = act[4:]
         elif (act in ("up", "down", "jump_up") and self.grab_px is not None and self.s.rope is None
-              and not any(abs(r["x"] - self.s.x) <= self.grab_px for r in self.w.links.values())):
+              and ((r := self.w.rope_here(self.s, act != "down")) is None or abs(r["x"] - self.s.x) > self.grab_px)):
             pass                                                          # not exactly over a rope: no grab
         elif act in ("up", "down", "jump_up") and not (self.refuse_climb and self.s.rope is None):
             if act == "jump_up":
@@ -143,7 +151,10 @@ def run(mid, seed, seconds, cfg=None, game=None, hook=None):
         if hook:
             hook(k, g)
         o, off, mv = g.observe()
-        it = ctl.tick(o, off, mv, g.t, g.fine)
+        def fine(leg):
+            hit = entry_hit(g.screen(), o, off, leg, ctl.farm_cfg.screen_px_per_minimap_px)
+            return hit.x if hit else None
+        it = ctl.tick(o, off, mv, g.t, fine)
         sent = sink.apply(it)
         g.apply(sent)
         out.append(it); h.update(repr((it.state, it.action, g.s)).encode())
