@@ -23,7 +23,8 @@ def geojson(mid):
 
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
-                 refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None):
+                 refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None,
+                 quantize=False):
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -40,7 +41,7 @@ class SimGame:
         self.hist = []; self.violations = []; self.kills = 0; self.refuse_climb = refuse_climb
         self.grab_truth, self.jump_truth = grab_truth, jump_truth      # MOCK physics: what really grabs a rope
         self.jumps = 0; self.grabs = {"up": 0, "jump_up": 0, "down": 0}
-        self.walls = walls or {}               # {(platform, "left"|"right"): x} - the game stops the character there
+        self.walls = walls or {}; self.quantize = quantize     # quantize: marker in whole minimap px (x.5) as live               # {(platform, "left"|"right"): x} - the game stops the character there
         if monster_spans is not None:                                  # e.g. a monster-heavy platform
             self.spans = monster_spans; self.mons = [self._spawn(k) for k in range(n_monsters)]
 
@@ -57,6 +58,9 @@ class SimGame:
         gx, gy = self.geo_pos()
         my = gy - (self.h if self.s.rope is None else 0.0)
         marker = (round(gx + self.off[0], 2), round(my + self.off[1], 2))
+        if self.quantize:
+            import math
+            marker = (math.floor(marker[0]) + 0.5, math.floor(marker[1]) + 0.5)
         snap = self.hist[0] if len(self.hist) > self.delay else None
         mons = []
         for k, q, x, _, _ in (snap or []):

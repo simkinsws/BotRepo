@@ -41,7 +41,8 @@ class SmartPatrolConfig:
     grab_window_s: float = 1.2        # time to get onto the rope after a jump-grab before it counts as failed
     edge_stuck_s: float = 1.0         # walking without marker progress this long = a PHYSICAL edge (turn there)
     travel_stuck_s: float = 2.0       # blocked this long on the way to a rope -> latched stop
-    min_move_px: float = 0.3          # marker x change that counts as progress (minimap px)
+    min_move_px: float = 0.3
+    max_tap_flips: int = 8            # tap direction changes at one rope before a latched stop (oscillation backstop)          # marker x change that counts as progress (minimap px)
     level_tol_px: float = 20.0        # local geometry filter: monster feet within this (screen px) of the current
                                       # platform's surface at the monster's position (= the planner's platform_tol_px)
 
@@ -68,7 +69,7 @@ class Controller:
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
-        self.edges = {}; self.walk = None            # physical edges found by walking (platform, side) -> geometry x
+        self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -177,6 +178,7 @@ class Controller:
             leg = self.nav.next_leg(p)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
+                self.flips, self.last_tap = 0, None
                 return self._travel(obs, loc, now)
         return Intent(d.state.value, d.action, d.reason, p)
 
@@ -214,12 +216,23 @@ class Controller:
         if self.platform != leg.start:
             return self._latch(f"travel left platform {leg.start}")
         dx = (leg.x + off[0]) - obs.marker[0]
-        if abs(dx) <= self.cfg.align_px / (1 + self.attempts):        # each retry lines up more tightly
+        # the live marker moves in whole minimap pixels (live 2c: 19.5 / 20.5 around a rope at 19.9): when the taps
+        # start to go back and forth around the rope, that IS the closest reachable position - climb from there
+        # (a tighter tolerance on retries alone could never be met and made the character tap left / right forever)
+        settled = self.flips >= 2 and abs(dx) <= 1.0
+        if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:
             self.mode, self.mode_t, self.progress = "CLIMB", now, None
+            self.flips, self.last_tap = 0, None
             return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope}: {leg.entry or leg.direction} "
                           f"to platform {leg.to}", self.platform, leg)
         side = "right" if dx > 0 else "left"
         act = side if abs(dx) > self.cfg.tap_px else "tap_" + side
+        if act.startswith("tap_"):
+            if self.last_tap is not None and act != self.last_tap:
+                self.flips += 1
+            self.last_tap = act
+            if self.flips >= self.cfg.max_tap_flips:                                           # backstop
+                return self._latch(f"cannot line up under rope {leg.rope} ({self.flips} direction changes)")
         if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
             return self._latch(f"blocked on the way to rope {leg.rope} (walking {side} does not move)")
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
@@ -252,6 +265,7 @@ class Controller:
         if self.attempts > self.cfg.climb_retries:
             return self._latch(f"{why} - {self.attempts} attempts")
         self.mode, self.progress = "TRAVEL", None                     # re-align, then try again
+        self.flips, self.last_tap = 0, None
         return Intent("TRAVEL", None, f"{why} - retry {self.attempts}/{self.cfg.climb_retries}", self.platform, self.leg)
 
 

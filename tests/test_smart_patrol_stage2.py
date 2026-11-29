@@ -268,6 +268,34 @@ class TestPhysicalEdges(unittest.TestCase):
         self.assertIsNotNone(r["marker"]); self.assertEqual(r["loc"][0], "PLATFORM")
 
 
+class TestRopeAlignmentLive2c(unittest.TestCase):
+    """live 2c finding: marker in whole pixels + a knock-back on the first attempt -> endless left / right taps."""
+
+    def test_knock_back_then_retry_with_a_pixel_marker(self):
+        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True)
+        state = {"pushed": False}
+
+        def hook(k, g_, es):
+            if not state["pushed"] and g_.s.platform == 1 and abs(g_.s.x - 17.9) <= 0.6 and k > 50:
+                g_.s = S.State(platform=1, x=g_.s.x + 1.2); state["pushed"] = True        # monster knock-back
+        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 150, SmartPatrolConfig(enabled=True, movement_only=True),
+                                                 game=g, hook=hook)
+        self.assertTrue(state["pushed"])
+        self.assertTrue([r for r in recs if r["level_change"] and tuple(r["level_change"]) == (1, 0)], "never got down after the knock-back")
+        self.assertIsNone(ses.early)
+
+    def test_oscillation_backstop(self):
+        g = S.SimGame("104030001", 1, start=(1, 60.0), quantize=True, refuse_climb=True)
+        cfg = SmartPatrolConfig(enabled=True, movement_only=True, climb_retries=50)
+        g2, ctl, ses, kb, eng, recs = run_keys("104030001", 1, 200, cfg, game=g)
+        flips = 0; last = None
+        for r in recs:
+            if r["action"] in ("tap_left", "tap_right"):
+                flips += last is not None and r["action"] != last; last = r["action"]
+        self.assertLess(flips, 200)                                            # bounded: no endless dance
+        self.assertIsNotNone(ses.early); self.assertEqual(eng.held, set())
+
+
 class TestClosedLoopWithKeys(unittest.TestCase):
     """movement-only patrol + jump-grab through the real InputEngine on all 8 maps (mock game)."""
 
