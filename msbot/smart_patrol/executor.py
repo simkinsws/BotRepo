@@ -191,7 +191,10 @@ class SmartPatrolSession:
                "action": None if it is None else it.action, "reason": None if it is None else it.reason,
                "sent": sent, "held": sorted(self.engine.held), "platform": None if it is None else it.platform,
                "level_change": None if it is None else it.accepted_level_change,
-               "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered}
+               "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered,
+               "player_x": None if o is None or o.player is None else round(o.player.x, 1),
+               "offset": None if L is None or L.offset is None else list(L.offset),
+               "leg": None if it is None or it.leg is None else [it.leg.rope, it.leg.direction, it.leg.entry, round(it.leg.x, 1)]}
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
