@@ -194,7 +194,9 @@ class SmartPatrolSession:
                "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered,
                "player_x": None if o is None or o.player is None else round(o.player.x, 1),
                "offset": None if L is None or L.offset is None else list(L.offset),
-               "leg": None if it is None or it.leg is None else [it.leg.rope, it.leg.direction, it.leg.entry, round(it.leg.x, 1)]}
+               "leg": None if it is None or it.leg is None else [it.leg.rope, it.leg.direction, it.leg.entry, round(it.leg.x, 1)],
+               "anchor": None if it is None or it.leg is None or getattr(self.ctl, "anchor", None) is None
+               else round(self.ctl.anchor, 3)}                                    # screen anchor of the active leg
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()

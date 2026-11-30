@@ -12,6 +12,7 @@ Safety rules:
   S6 monster data older than max_monster_age_s -> no new target / attack (planner WAIT, existing cached-list rule).
   S7 after an attack, the next attack needs a monster picture captured AFTER it.
   S8 once latched, only reset() (a new Start) clears it."""
+import statistics
 from dataclasses import dataclass, replace
 
 from ..farm.planner import Planner, State
@@ -21,7 +22,33 @@ from .localize import ROPE_X, Localizer
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
+from .rope_screen import TOP_COARSE_UNCERTAINTY_MINIMAP_PX, TOP_ROWS
 from .world import World
+
+
+ABOVE_PX = 150           # = rope_screen.entry_hit's band above the head (client px); tests/test_smart_patrol_anchor checks it
+
+
+def rope_identity(ropes, leg, hit_x, player_x, marker, offset, height, scale):
+    """Screen anchor (ALIGNMENT_ARCHITECTURE_NOTE.md, approach B): is the leg's rope the ONLY rope of the map that can
+    explain a screen hit? Candidates = ropes whose vertical extent overlaps the band the detector inspects (taken
+    generously: up = from ABOVE_PX above the marker down to the feet; down = from the feet to TOP_ROWS[1] below) and
+    whose implied coarse bias b = (predicted screen x - hit x) / scale lies within the registration uncertainty
+    (rope_screen.TOP_COARSE_UNCERTAINTY_MINIMAP_PX). A detector hit - even several consistent ones - is not identity.
+    Returns (ok, b in minimap px, reason)."""
+    gy = marker[1] - offset[1]; feet = gy + (height or 0.0)
+    lo, hi = (feet, feet + TOP_ROWS[1] / scale) if leg.direction == "down" else (gy - ABOVE_PX / scale, feet)
+    cands = []
+    for r in ropes:
+        if r["top"] <= hi and r["bottom"] >= lo:
+            b = (player_x + (r["x"] + offset[0] - marker[0]) * scale - hit_x) / scale
+            if abs(b) <= TOP_COARSE_UNCERTAINTY_MINIMAP_PX:
+                cands.append((r["i"], b))
+    if len(cands) != 1:
+        return False, None, f"ambiguous: {len(cands)} ropes explain the hit"
+    if cands[0][0] != leg.rope:
+        return False, None, f"the hit is rope {cands[0][0]}, not rope {leg.rope}"
+    return True, cands[0][1], "unique"
 
 
 @dataclass(frozen=True)
@@ -77,6 +104,7 @@ class Controller:
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.climb_advanced = False; self.end_t = None
+        self.anchor, self._anchor_key, self._anchor_bs = None, None, []   # screen anchor of the current leg
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
@@ -216,6 +244,7 @@ class Controller:
             leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
+                self._anchor_key = None                                                         # learn afresh
                 self.flips, self.last_tap = 0, None
                 return self._travel(obs, loc, now, fine)
         return Intent(d.state.value, d.action, d.reason, p)
@@ -253,8 +282,20 @@ class Controller:
             return self._abandon(f"could not reach rope {leg.rope} within {self.cfg.travel_timeout_s:.0f} s", now)
         if self.platform != leg.start:
             return self._abandon(f"travel left platform {leg.start}", now)
-        dx = (leg.x + off[0]) - obs.marker[0]
-        rx = fine(leg) if fine is not None and abs(dx) <= 1.0 and obs.player is not None else None
+        # SCREEN ANCHOR (approach B): the coarse estimate (whole-pixel marker + registration) and the screen disagree by
+        # the residual registration bias (live Ant Tunnel I: +0.7 px). Switching between them at |dx| = 1.0 made them
+        # fight. Once the leg's rope has been seen, identity-checked (rope_identity) and consistent on confirm_frames
+        # hits, the coarse dx AND the detector's window centre are corrected by that bias; kept for this leg and
+        # registration offset (also while the rope is hidden), reset otherwise. Gates and thresholds are unchanged.
+        key = (leg, off[0], off[1])
+        if key != self._anchor_key:
+            self._anchor_key, self._anchor_bs, self.anchor = key, [], None
+        b = self.anchor or 0.0
+        dx = (leg.x + off[0]) - obs.marker[0] - b
+        probe = replace(leg, x=leg.x - b) if b else leg
+        rx = fine(probe) if fine is not None and abs(dx) <= 1.0 and obs.player is not None else None
+        if rx is not None and self.anchor is None:
+            self._learn_anchor(obs, loc, leg, rx)
         if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None:
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
         if rx is not None:
@@ -293,6 +334,16 @@ class Controller:
             return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
                       self.platform, leg)
+
+    def _learn_anchor(self, obs, loc, leg, rx):
+        ok, b, _ = rope_identity(self.loc.g["ropes"], leg, rx, obs.player.x, obs.marker, loc.offset, loc.height,
+                                 self.farm_cfg.screen_px_per_minimap_px)
+        if not ok:
+            return
+        self._anchor_bs.append(b)
+        last = self._anchor_bs[-self.cfg.confirm_frames:]
+        if len(last) >= self.cfg.confirm_frames and max(last) - min(last) <= 1.0:      # one marker pixel
+            self.anchor = statistics.median(last)
 
     def _climb(self, obs, loc, now):
         leg = self.leg
