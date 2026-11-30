@@ -367,7 +367,15 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Proposal, NOT implemented: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STARTUP_PROPOSAL.md`.
     - Four failure kinds: edge, next to a rope, on a rope, floor piece at the marker's height.
     - Fix: one bounded start-up step to a spot where the unchanged calibration works. It is limited to 3 steps; on a known rope it climbs down.
-    - Awaiting approval.
+  - Start-up step IMPLEMENTED (user-approved; OFFLINE-verified; tag `startup-step-offline` = 9f70901; `Controller._startup_step`).
+    - Trigger: 2 s without a calibration sample, with the registration confirmed and the marker still. At most 3 steps; never in `--validate`.
+    - Climb down a known rope ONLY when nothing is within the calibration range below (no-movement alone is not evidence). Otherwise walk toward the nearest spot where the unchanged calibration rule samples.
+    - 25 recorded sessions: every open-ground start unchanged; only the two failed starts get a step.
+    - 988 recorded positions as starts: 0 climbs where the character stood.
+    - Mock: the two stuck starts now navigate.
+    - Targeted regression 194 OK. Review GIFs: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/gifs_startup/`.
+    - Physical effect: unverified live.
+  - Next: supervised start tests from operator-chosen positions (platform edge, next to a rope or ladder, on a rope or ladder). Needs authorization; the user is away, so no game input.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
