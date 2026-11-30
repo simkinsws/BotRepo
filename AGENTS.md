@@ -77,6 +77,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Top entry: rope 6/6, ladder 0/5 (the neighbouring rope or tree-bark pairs).
     - The coarse estimate is ~+1 minimap px right on both maps (29/29 climbs).
     - Proposed, not implemented: per-session climb-offset self-calibration, a narrow screen window, removal of `ladder_top_hit`.
+  - Calibration evaluation + change (ff08460; offline only; `poc_readiness/climb_offset_eval.py`, top of GENERALIZATION_REVIEW.md):
+    - The climb offset is consistent within a map but differs between maps, so it is learned per session.
+    - Down legs use the corrected estimate and a +-1 minimap px window; the ladder rule is removed; one closer retry after a failed down press.
+    - Ropes 12/12, ladders 10/12 on held-out frames; mock 117 -> 234 climbs, 0 wrong. Full regression 775 = base.
+    - Validation mode may descend from the calibrated estimate without a screen hit. This validation-policy change needs the user's approval.
+    - Live: unverified.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
