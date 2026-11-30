@@ -14,6 +14,19 @@ Current authorization covers offline work and one supervised, read-only observat
 
 Keep physical grab tolerance independent of controller settings. Pixel repeatability, a detector hit and an accepted mock landing each answer different questions. Retain negative cases for occlusion, stale registration and unexpected landings. Avoid map-specific exceptions, threshold relaxation, research restarts, UI work and model training.
 
+## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
+
+When the user is at the computer, prioritize short, supervised, read-only gameplay observations in the authorized private Cosmic lab.
+- Plan 1-3 minute cycles: one short, simple instruction at a time.
+- Use `.venv-ui\Scripts\python.exe -m tools.observe_movement <map_id> [seconds]`. It records only and has no input executor.
+- Analyse the real recording before the next cycle.
+- Prefer actual observations over unverified simulator assumptions. Label every claim as measured or assumed.
+- Avoid 10-30 minute simulation cycles when a short observation can answer the question.
+- Use offline analysis, recorded replays and regression tests when the user is away, or when they are the right tool (safety checks, regression, root-cause analysis of a recorded failure).
+- Keep automated game inputs disabled unless the user separately authorizes an input-enabled session.
+- Keep solutions generic across maps, ropes and ladders: no map-specific offsets or workarounds.
+- Preserve existing functionality and every safety mechanism.
+
 ## Offline verification
 
 Use the repository's `.venv-ui` Python. Exercise the normal entry points with the focused suite.
