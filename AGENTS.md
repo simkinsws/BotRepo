@@ -327,9 +327,16 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
   - D71 (user): run 6 accepted as the functional navigation milestone on this map. Tag `m3g-fsoe-functional-navigation` = 95cb6a4.
     - Do not optimize or modify navigation, registration, calibration or geometry based on it.
     - The unexercised recovery paths stay marked UNVERIFIED LIVE.
-  - Next (roadmap step 3): a supervised PRODUCT-mode generalization test from a start position the OPERATOR chooses, with unchanged code.
-    - Do not recommend a location or prepare for one. The operator says when positioned and ready.
-    - Ask for availability and authorization as usual.
+  - Run 7, supervised PRODUCT-mode generalization test from an OPERATOR-CHOSEN start (user-authorized; code 9d6a0ad unchanged; `poc_out/run7_operator_start_session_20261130-215319`). Full 180 s, no freeze:
+    - Started on upper-left platform 2 with the minimap scrolled (dy -35). Calibrated in 2 s; 0 unconfirmed registration frames all run.
+    - 4 falls in 32 s at the open right ends of upper platforms (2 -> 5 -> 21 -> 38 -> ground). Each time the patrol turned left, the character kept moving 2-7 px the old way, then fell. All 4 landings recovered (`displaced`).
+    - Then 148 s of ground patrol end to end, with 7 passes through the former freeze spot, all localized. The run-4/5 ground freeze is resolved live.
+    - No rope or ladder used.
+    - GENUINE LIMITATIONS (documented, not fixed):
+      - L1: turn overshoot at open platform ends causes falls (4 of 6; run 6 turns 0-1 px; cause not established).
+      - L2: falls are one-way. A platform without verified links (the FSoE ground) is a dead end, so coverage collapses there (roadmap step 5).
+    - The abandon and step-back paths are still UNVERIFIED LIVE.
+  - Next: the user's review of run 7.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
