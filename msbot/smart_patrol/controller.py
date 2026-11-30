@@ -460,10 +460,14 @@ class Controller:
             # which starts on platform 4 right above): a rope that meets the leg's rope at the leg's end platform,
             # within ROPE_X, is AMBIGUOUS - not progress, not arrival, not a wrong rope. Keep the climb key (bounded by
             # the climb timeout); the arrival is accepted only by the platform rules below. Any other rope latches.
+            # The same holds at the leg's START platform (real M2-V run 1 and all 4 O1 rope-5 descents: the first frames
+            # going down read ladder 3, stacked above rope 5 at platform 4) - the same ambiguity rule, both junctions.
             other = next((r for r in self.loc.g["ropes"] if r["i"] == loc.rope), None)
             mine = self.world.links[leg.rope]
+            up = leg.direction == "up"
             if (other is not None and abs(other["x"] - mine["x"]) <= ROPE_X
-                    and (other["bottom_platform"] if leg.direction == "up" else other["top_platform"]) == leg.to):
+                    and ((other["bottom_platform"] if up else other["top_platform"]) == leg.to
+                         or (other["top_platform"] if up else other["bottom_platform"]) == leg.start)):
                 return Intent("CLIMB", leg.direction, f"junction of rope {leg.rope} and stacked rope {loc.rope} "
                               f"(ambiguous: not progress, not arrival)", self.platform, leg)
             return self._latch(f"on rope {loc.rope} instead of rope {leg.rope}")
