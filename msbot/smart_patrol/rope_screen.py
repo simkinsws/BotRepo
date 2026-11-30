@@ -78,67 +78,15 @@ TOP_ROWS = (32, 130)                       # band below the character's feet (cl
 
 
 def top_entry_hit(image, obs, offset, leg, scale):
+    """Top entry with the frozen rope criteria. The search half-width is the coarse uncertainty, or the leg's own narrower
+    window when the controller has a self-calibrated estimate (Leg.window, minimap px). 2026-11-30: the ladder rule of
+    d93ffcc was removed - it relied on one ladder sprite and paired tree-bark texture on a second map (O5)."""
     player = obs.player
     center = player.x + (leg.x + offset[0] - obs.marker[0]) * scale
     a, b = player.feet_y + TOP_ROWS[0], player.feet_y + TOP_ROWS[1]
     rows = int(min(image.shape[0], b) - max(0, a))
-    min_run = max(MIN_RUN, int(TOP_RUN_FRACTION * rows))
-    hit = detect(image, center, [(a, b)], half_window=TOP_COARSE_UNCERTAINTY_MINIMAP_PX * scale, min_run=min_run)
-    return hit if hit is not None else ladder_top_hit(image, center, (a, b), TOP_COARSE_UNCERTAINTY_MINIMAP_PX * scale, min_run)
-
-
-# LADDER seen from its top (2026-11-30, O3 / O4, Ant Tunnel I). Only when the rope criteria above find NOTHING, so a rope
-# keeps exactly the result above. Measured:
-#   - the two rails are strong (column consistency 0.86-0.91) but each is broken for 1-2 rows by the rung ends and the
-#     name tag, so neither passes the continuity rule (unbroken 33-48 < 49 rows): 0/3 live, 0/4 on stills;
-#   - pressing down grabs the ladder only near its CENTRE (+7.5 px yes; +14.5 / +35 px no); a rail lies 16-19 px off
-#     centre, so the centre is what must be returned.
-# A ladder = two rails, each an edge pair of the general kind that is continuous over the same share of the band when
-# gaps of <= RAIL_GAP_ROWS rows are bridged, of similar width, LADDER_RAIL_SPACING_PX apart (rail to rail: measured
-# 35-39 px on 10 ladders and 35-35.5 px live). The hit is their midpoint. Generic, no map values.
-RAIL_GAP_ROWS = 2
-LADDER_RAIL_SPACING_PX = (32, 42)
-
-
-def _run_bridging(mask, gap):
-    best = cur = miss = 0
-    for m in mask:
-        if m:
-            cur, miss = (cur + 1 + miss if cur else 1), 0
-        elif cur and miss < gap:
-            miss += 1
-        else:
-            cur = miss = 0
-        best = max(best, cur)
-    return best
-
-
-def ladder_top_hit(image, center_x, band, half_window, min_run):
-    h, w = image.shape[:2]
-    a, b = max(0, int(band[0])), min(h, int(band[1]))
-    x0, x1 = int(max(0, center_x - half_window - LADDER_RAIL_SPACING_PX[1])), int(min(w, center_x + half_window + LADDER_RAIL_SPACING_PX[1]))
-    if b - a < MIN_ROWS or x1 - x0 < 12:
-        return None
-    g = cv2.cvtColor(image[a:b, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
-    strong = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)) > EDGE_T
-    v = strong.mean(axis=0)
-    rails = []
-    for d in WIDTHS:
-        pair = np.minimum(v[:-d], v[d:])
-        for i in np.flatnonzero(pair >= MIN_V):
-            run = _run_bridging(strong[:, i] & strong[:, i + d], RAIL_GAP_ROWS)
-            if run >= min_run:
-                rails.append((x0 + i + d / 2.0, run, float(pair[i]), d))
-    inside = [r for r in rails if abs(r[0] - center_x) <= half_window]
-    if not inside:
-        return None
-    first = max(inside, key=lambda r: (r[1], round(r[2], 2), -abs(r[0] - center_x)))
-    mates = [r for r in rails if LADDER_RAIL_SPACING_PX[0] <= abs(r[0] - first[0]) <= LADDER_RAIL_SPACING_PX[1]
-             and abs(r[3] - first[3]) <= 2]
-    if not mates:
-        return None
-    mate = max(mates, key=lambda r: (r[1], r[2]))
-    return RopeHit((first[0] + mate[0]) / 2.0, min(first[2], mate[2]), int(round(abs(first[0] - mate[0]))), b - a)
+    half = (getattr(leg, "window", None) or TOP_COARSE_UNCERTAINTY_MINIMAP_PX) * scale
+    return detect(image, center, [(a, b)], half_window=half, min_run=max(MIN_RUN, int(TOP_RUN_FRACTION * rows)))
 
 
 def entry_hit(image, obs, offset, leg, scale):

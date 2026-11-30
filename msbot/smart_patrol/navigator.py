@@ -23,6 +23,7 @@ class Leg:
     start: int               # platform the climb starts on
     to: int                  # platform it must end on
     entry: str = None        # "down" | "up" | "jump_up" - how the rope is entered
+    window: float = None     # screen search half-width (minimap px) around x; None = the detector's own default
 
 
 class Navigator:

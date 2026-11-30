@@ -307,7 +307,9 @@ class TestRopeAlignmentLive2c(unittest.TestCase):
         measurements = [r["screen_rope"] for r in recs if r["screen_rope"]]
         self.assertTrue(measurements)
         self.assertTrue(all(m["x"] is None for m in measurements))
-        self.assertTrue(any(r["recovered"] == "abandoned" and r["game_platform"] == 1 for r in recs))
+        # the failed grab is recovered on platform 1: retried closer (2026-11-30, one bounded retry) or abandoned
+        self.assertTrue(any(r["game_platform"] == 1 and (r["recovered"] == "abandoned" or "lining up again" in (r["reason"] or ""))
+                            for r in recs))
         arrivals = [r for r in recs if r["level_change"]]
         self.assertEqual([(r["level_change"], r["game_platform"]) for r in arrivals], [((1, 0), 0)])
         self.assertIsNone(ses.early)                                       # a failed grab is not fatal

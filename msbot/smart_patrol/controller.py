@@ -27,6 +27,7 @@ from .world import World
 
 
 ABOVE_PX = 150           # = rope_screen.entry_hit's band above the head (client px); tests/test_smart_patrol_anchor checks it
+CAL_WINDOW_MINIMAP_PX = 1.0   # calibrated top-entry search half-width: marker quantization 0.5 + learned-offset quantization 0.5
 
 
 def rope_identity(ropes, leg, hit_x, player_x, marker, offset, height, scale):
@@ -108,6 +109,8 @@ class Controller:
         self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
         self._up_leg = None                                # the up leg for which up was held in the final approach
         self._down_seen = None                             # the down leg whose rope top the screen has measured
+        self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
+        self._down_d = None                                # |screen distance| at which the last down press was made
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
@@ -298,9 +301,20 @@ class Controller:
         key = (leg, off[0], off[1])
         if key != self._anchor_key:
             self._anchor_key, self._anchor_bs, self.anchor = key, [], None
-        b = self.anchor or 0.0
-        dx = (leg.x + off[0]) - obs.marker[0] - b
-        probe = replace(leg, x=leg.x - b) if b else leg
+        # SELF-CALIBRATED descents (O5 + held-out recordings of 2 maps, poc_readiness/climb_offset_eval.py): while the
+        # character climbs, the game holds it at the rope's x, so marker x - (rope x + dx) measures this session's
+        # coarse x offset (Ant Tunnel I ~-0.65, The Forest South of Ellinia ~-1.35 minimap px: NOT a constant, so it
+        # is learned, never assumed). Down legs then aim at the corrected estimate and search the screen only within
+        # CAL_WINDOW_MINIMAP_PX of it (neighbouring ropes / texture 40-48 px away stay outside). Before the first climb:
+        # unchanged. Up legs: unchanged.
+        cal = self.climb_offset() if leg.direction == "down" else None
+        if cal is None:
+            b = self.anchor or 0.0
+            dx = (leg.x + off[0]) - obs.marker[0] - b
+            probe = replace(leg, x=leg.x - b) if b else leg
+        else:
+            dx = (leg.x + cal + off[0]) - obs.marker[0]
+            probe = replace(leg, x=leg.x + cal, window=CAL_WINDOW_MINIMAP_PX)
         # DOWN entries (real O3 run C, Ant Tunnel I rope 5): once the screen has measured the leg's rope top, keep asking
         # it while the coarse distance is inside the top-entry detector's own window. The coarse estimate (registration
         # bias +1.4 px, whole-pixel marker) otherwise took over one pixel away and tapped AWAY from the rope the screen
@@ -310,9 +324,11 @@ class Controller:
         rx = fine(probe) if fine is not None and look and obs.player is not None else None
         if rx is not None and leg.direction == "down":
             self._down_seen = leg
-        if rx is not None and self.anchor is None:
+        if rx is not None and self.anchor is None and cal is None:
             self._learn_anchor(obs, loc, leg, rx)
-        if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None:
+        if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None and cal is None:
+            # (with a climb-calibrated estimate the descent may proceed without a screen hit - a ladder top is not a
+            # continuous line; acceptance still needs observed rope travel and the confirmed platform)
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
         if leg.direction == "up":
             return self._travel_up(obs, loc, now, leg, dx, rx)
@@ -320,12 +336,14 @@ class Controller:
         if rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
             d = rx + self.cfg.fine_offset_px - obs.player.x
-            if abs(d) <= self.cfg.fine_align_px:
+            # a retry after a failed down press must start CLOSER than the failed press (it repeated the same spot)
+            if abs(d) <= self.cfg.fine_align_px and (self.attempts == 0 or self._down_d is None or abs(d) < self._down_d):
+                self._down_d = abs(d)
                 self.mode, self.mode_t, self.progress = "CLIMB", now, None
                 self.flips, self.last_tap = 0, None
                 return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope} (screen {d:+.0f} px): "
                               f"{leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
-            act = "tap_" + ("right" if d > 0 else "left")
+            act = "tap_" + ("right" if d > 0 or (d == 0 and self.last_tap == "tap_right") else "left")
             if self.last_tap is not None and act != self.last_tap:
                 self.flips += 1
             self.last_tap = act
@@ -339,8 +357,9 @@ class Controller:
         if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:
             self.mode, self.mode_t, self.progress = "CLIMB", now, None
             self.flips, self.last_tap = 0, None
-            return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope}: {leg.entry or leg.direction} "
-                          f"to platform {leg.to}", self.platform, leg)
+            return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope}" +
+                          (f" (climb-calibrated estimate, offset {cal:+.2f})" if cal is not None else "") +
+                          f": {leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
         side = "right" if dx > 0 else "left"
         act = side if abs(dx) > self.cfg.tap_px else "tap_" + side
         if act.startswith("tap_"):
@@ -407,6 +426,10 @@ class Controller:
         """concurrent action of an up entry: keep walking `side` with up held (+ the jump of a jump-up rope)."""
         return f"{side}+up" + ("+jump" if jump and leg.entry == "jump_up" else "")
 
+    def climb_offset(self):
+        """this session's coarse x offset learned from its own climbs (median), or None before the first climb."""
+        return statistics.median(self.climb_offsets) if self.climb_offsets else None
+
     def _learn_anchor(self, obs, loc, leg, rx):
         ok, b, _ = rope_identity(self.loc.g["ropes"], leg, rx, obs.player.x, obs.marker, loc.offset, loc.height,
                                  self.farm_cfg.screen_px_per_minimap_px)
@@ -425,6 +448,9 @@ class Controller:
             if self.progress is None or abs(loc.y - self.progress[0]) >= 0.5:
                 if self.progress is not None and (loc.y > self.progress[0]) == (leg.direction == "down"):
                     self.climb_advanced = True
+                if self.progress is not None and obs.marker is not None and loc.offset is not None:
+                    # climbing on the leg's own rope: the game holds the character at the rope's x (calibration sample)
+                    self.climb_offsets = (self.climb_offsets + [obs.marker[0] - (leg.x + loc.offset[0])])[-60:]
                 self.progress = (loc.y, now)
             elif now - self.progress[1] > self.cfg.climb_no_move_s:
                 return self._latch(f"stuck on rope {leg.rope}: no progress while climbing")     # genuine
@@ -478,6 +504,11 @@ class Controller:
             # natural entry missed the rope while walking through: turn and walk through once more (recoverable)
             self.attempts = 1; self.mode, self.mode_t, self._nd = "TRAVEL", now, None
             return Intent("TRAVEL", None, f"{why} - walking through once more", self.platform, self.leg)
+        if self.leg is not None and self.leg.direction == "down" and self.attempts == 0:
+            # a down press at the edge of the grab window failed: line up once more, closer than that press
+            # (O3 / O4 / O5: down grabs only within a few px of the object; recovery over perfection)
+            self.attempts = 1; self.mode = "TRAVEL"
+            return Intent("TRAVEL", None, f"{why} - lining up again, closer", self.platform, self.leg)
         loc = self.last_loc
         dx = None if loc is None or loc.x is None else self.leg.x - loc.x
         if self.attempts == 0 and dx is not None and abs(dx) > 1.0:

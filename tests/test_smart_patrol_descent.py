@@ -8,9 +8,8 @@ Measured:
   - O3 run C: the rope-5 descent tapped back and forth. The screen showed the rope 8-28 px LEFT, then the coarse estimate
     (+1.4 px registration bias) took over one marker pixel later and tapped RIGHT; 8 changes -> abandoned.
   - O3 rope 2: 7/7 descents with the first screen reading inside +-4 px (must stay unchanged).
-Changes: rope_screen.ladder_top_hit (only when the rope criteria find nothing: two gap-tolerant rails 32-42 px apart
--> their midpoint) and controller._travel (a down leg keeps asking the screen inside the top-entry window once it has
-seen the rope)."""
+Changes: controller._travel (a down leg keeps asking the screen inside the top-entry window once it has seen the rope).
+The ladder rule rope_screen.ladder_top_hit of d93ffcc was removed again after the second-map observation (O5)."""
 import json
 import unittest
 from pathlib import Path
@@ -58,21 +57,18 @@ def strict(img, r, rope_x):
 
 @unittest.skipUnless(HAVE, "recorded Ant Tunnel I stills not available")
 class TestLadderTopEntryOnRealStills(unittest.TestCase):
-    def test_labelled_ladders_give_the_centre(self):
+    def test_ladder_tops_give_no_screen_target(self):
+        """The art-specific ladder rule (d93ffcc) was REMOVED after O5: on a second map it paired tree-bark texture and
+        lost to a neighbouring rope (0/5). A ladder top is not a continuous line, so the frozen rope criteria report
+        nothing; a ladder is descended from the climb-calibrated estimate (tests/test_smart_patrol_calibration.py)."""
         rr, rp = rows(R2), ropes("105050000")
-        for f, rope, (a, b) in ((116, 0, (351, 390)), (327, 0, (354, 391)), (325, 0, (353, 392)), (420, 1, (353, 391))):
+        for f, rope in ((116, 0), (327, 0), (325, 0), (420, 1)):
             r = rr[f]; img = cv2.imread(str(R2 / r["still"]))
-            self.assertIsNone(strict(img, r, rp[rope]["x"]), f)                    # the rope criteria miss it
-            h = top(img, r, rp[rope]["x"])
-            self.assertIsNotNone(h, f); self.assertLessEqual(abs(h.x - (a + b) / 2), 6, (f, h))
-
-    def test_o4_ladder_top_positions_give_the_centre(self):
-        """A / B / C of the manual check: the ladder centre measured on the crops (+-2 px)."""
-        rr = rows(O4)
-        for f, offset in ((27, -7.5), (48, -14.5), (61, -35.5)):
-            r = rr[f]; img = cv2.imread(str(O4 / r["still"]))
-            h = top(img, r, next(q for q in r["ropes"] if q["i"] == 3)["x"])
-            self.assertIsNotNone(h, f); self.assertLessEqual(abs(h.x - (r["player_x"] + offset)), 6, (f, h))
+            self.assertIsNone(top(img, r, rp[rope]["x"]), f)
+        r4 = rows(O4)
+        for f in (27, 48, 61):
+            r = r4[f]; img = cv2.imread(str(O4 / r["still"]))
+            self.assertIsNone(top(img, r, next(q for q in r["ropes"] if q["i"] == 3)["x"]), f)
 
     def test_rope_tops_are_unchanged(self):
         rr = rows(R2); rp = ropes("105050000")
