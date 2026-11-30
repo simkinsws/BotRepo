@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
-from .localize import ROPE_X, Localizer
+from .localize import H_MAX, H_MIN, ROPE_X, Localizer
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
@@ -111,7 +111,7 @@ class Controller:
         self._down_seen = None                             # the down leg whose rope top the screen has measured
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
         self._down_d = None                                # |screen distance| at which the last down press was made
-        self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
+        self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
@@ -126,7 +126,7 @@ class Controller:
         """A sample gap breaks consecutive platform and arrival confirmations."""
         self.last_loc = None
         self.cand = (None, 0)
-        self.ys = []
+        self.ys = []; self.gys = []
         self.climb_advanced = False
 
     def _settled(self, obs):
@@ -172,8 +172,23 @@ class Controller:
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform)
-        self.last_loc = loc
         self.ys = (self.ys + [obs.marker[1]])[-10:] if obs is not None and obs.marker is not None else []
+        # map-space marker height: the minimap scrolls to follow the character, so the marker alone can stand still
+        # while the character moves (M2-V run 2: marker y 52.5 through a whole ladder descent)
+        self.gys = (self.gys + [loc.y])[-10:] if loc.y is not None else []
+        still = (len(self.gys) >= self.cfg.confirm_frames
+                 and max(self.gys[-self.cfg.confirm_frames:]) - min(self.gys[-self.cfg.confirm_frames:]) < 0.25)
+        if (loc.status == "UNCERTAIN" and self.platform is not None and loc.x is not None and loc.y is not None
+                and still and not any(abs(loc.x - q["x"]) <= ROPE_X for q in self.loc.g["ropes"])):
+            # STANDING STILL over the current platform where the frozen floor is a little off (M2-V run 2: 1.5 px at
+            # the right end of Ant Tunnel I platform 3 after a knock-back; the mock's platform 0 near x 36: 1.6 px).
+            # The established marker height stays (Localizer); a map-space height that does not change is neither a
+            # jump nor a fall, and no rope is near: the character stands on that platform. Before, such spots only resolved by corrupting
+            # the height for the rest of the session.
+            fb = self.loc.floor_below(loc.x, loc.y)
+            if fb is not None and fb[1] == self.platform and H_MIN <= fb[0] <= H_MAX:
+                loc = replace(loc, status="PLATFORM", platform=self.platform, reason="")
+        self.last_loc = loc
         if self.mode == "CLIMB":
             r = self.world.links[self.leg.rope]
             limit = self.cfg.climb_timeout_s + (r["bottom"] - r["top"]) / self.cfg.climb_min_px_s

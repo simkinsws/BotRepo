@@ -131,7 +131,15 @@ class Localizer:
         # A quantized marker can fall just outside a rope end. Such a frame cannot
         # teach us the standing marker height, even when it cannot establish a grab.
         near_rope_end = any(q["top"] - 6.5 <= gy <= q["bottom"] + 0.5 for q in nearby)
-        if best is not None and not near_rope_end and H_MIN <= best[0] <= H_MAX:
+        h0 = self.height()
+        # Once the height is established, only samples inside its own estimator tolerance (the 0.5 px 'inside' of
+        # height()) may refine it. M2-V run 2 (Ant Tunnel I): 4 s standing where the frozen floor is 1.5 px off, after a
+        # knock-back, replaced the height 4.16 -> 2.62 and every later position was wrong (a completed ladder descent
+        # read 'stuck on the ladder'); on The Forest South of Ellinia floors 1 px off made it wander 4.61 -> 5.65.
+        # Unexplained or off-floor observations must not corrupt an established calibration; they are still
+        # classified with BAND as before.
+        if (best is not None and not near_rope_end and H_MIN <= best[0] <= H_MAX
+                and (h0 is None or abs(best[0] - h0) <= 0.5)):
             self.gaps.append(best[0])
         h = self.height()
         kw = dict(offset=(dx, dy), height=None if h is None else round(h, 2))
