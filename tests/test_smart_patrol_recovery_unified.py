@@ -6,22 +6,37 @@ Before this change three ordinary climb failures also ended a product-mode sessi
 
 Change 1: climb timeout, no progress on the rope and a wrong rope abandon the leg in product mode through the existing
 mechanism (rope avoided, re-plan); a rope abandoned twice is avoided for the rest of the session (no endless retry cycle).
-Strict validation (--validate) still latches. Replay checks decisions; physical recovery needs supervised validation."""
+Strict validation (--validate) still latches.
+
+Change 2: a navigation pause is not permanent. After step_after_s of pause on consecutive fresh frames with the marker
+still, ONE bounded step back the way the bot came per episode (until the next genuine platform reading): on a KNOWN rope
+right after an abandoned climb, the reverse of that climb; otherwise only within CARRY_S of a GENUINE platform
+confirmation with the marker still on that floor, the reverse of the bot's own last walk (the spot becomes the scan's
+turn point; in travel the leg is abandoned). Never on a low-confidence match alone, stale or missing observations, a
+missing marker or offset, an unknown rope or direction, strict validation or start-up. Replay checks decisions only:
+physical recovery needs supervised validation."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smart_patrol_sim as S  # noqa: E402
+import test_smart_patrol_stage2 as T  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, VitalObs  # noqa: E402
 from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
+from test_smart_patrol_edge_recovery import OUT, fresh, replay  # noqa: E402
 from test_smart_patrol_m1prep import CLIMBS, O1, replay_climb  # noqa: E402
 
 MAP, SEED = "105050000", 2
 PRODUCT = SmartPatrolConfig(enabled=True, jump_grab=True)
 STRICT = SmartPatrolConfig(enabled=True, jump_grab=True, validate_transitions=True)
+MOVE = SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True)          # product, patrol / travel / climb only
+RUN4 = OUT / "m3g_run4_product_session_20261130-193829"
+FREEZE_T, SURE_T, SURE_X = 38.99, 38.651, 160.5    # run 4: first 'registration not confirmed' frame; last genuine reading
 
 
 def run(cfg, game, seconds, hook=None):
@@ -114,6 +129,148 @@ class TestNoEndlessRetry(unittest.TestCase):
             c.mode, c.leg = "TRAVEL", Leg(3, 10.0, "up", 0, 1, None)
             c._abandon("could not reach rope 3", 100.0 * k)
             self.assertEqual(c.nav.blocked[3], 100.0 * k + STRICT.rope_cooldown_s)
+
+
+def frame(t, marker, player_x=514.5):
+    return Observation(frame_id=int(t * 100), t=t, capture=CaptureStatus.OK, foreground=True,
+                       player=PlayerObs(player_x, 450.0, (int(player_x) - 7, 390, int(player_x) + 8, 405), 1.0, "left"),
+                       player_status=Status.OK, marker=marker, marker_status=Status.OK, hp=VitalObs(100.0))
+
+
+def steps(out):
+    return [(r, it) for r, it, _ in out if it.recovered == "step back"]
+
+
+@unittest.skipUnless(RUN4.exists(), "M3-G run 4 session log not available")
+class TestRunFourFreeze(unittest.TestCase):
+    def test_one_bounded_step_back_where_the_live_run_froze(self):
+        ctl, out = replay(RUN4, validate=False)
+        for r, it, _ in out:
+            if r["t"] < FREEZE_T and fresh(r):       # bridge, climb 14 -> 8, the fall + 'displaced', the ground scan: as live
+                self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
+        st = steps(out)
+        self.assertEqual(len(st), 1)                                    # one step per episode
+        r, it = st[0]
+        self.assertGreaterEqual(r["t"], FREEZE_T + MOVE.step_after_s)   # only after a pause of step_after_s
+        self.assertEqual((it.state, it.action), ("RECOVER", "left"))     # back the way it came (it walked right)
+        self.assertIn("registration not confirmed", it.reason)
+        self.assertLessEqual(r["t"] - SURE_T, 5.0)                       # anchored on a genuine reading <= CARRY_S old
+        rec = [r["t"] for r, it, _ in out if it.state == "RECOVER"]
+        self.assertLessEqual(max(rec) - min(rec), MOVE.step_s)          # bounded
+        self.assertEqual(ctl.edges.get((0, "right")), SURE_X)           # the scan turns at the last confirmed spot
+        after = [it for r, it, _ in out if r["t"] > max(rec)]           # open-loop: the recorded picture never changes
+        self.assertTrue(after and all(it.state == "PAUSED" and it.action is None for it in after))
+        self.assertFalse([it for r, it, _ in out if r["t"] > FREEZE_T and it.accepted_level_change])
+
+    def test_strict_validation_is_unchanged(self):
+        _, out = replay(RUN4, validate=True)
+        self.assertFalse([it for _, it, _ in out if it.state == "RECOVER" or it.recovered == "step back"])
+
+    def test_no_step_without_a_recent_genuine_confirmation(self):
+        def later(ctl, r):
+            if r["t"] > FREEZE_T - 0.01:
+                r["t"] += 6.0                                             # the last genuine reading is > CARRY_S old
+        _, out = replay(RUN4, validate=False, mutate=later)
+        self.assertFalse(steps(out))
+
+    def test_no_step_once_the_marker_left_that_floor(self):
+        def fell(ctl, r):
+            if r["t"] > FREEZE_T - 0.01:
+                r["marker"] = [r["marker"][0], r["marker"][1] + 3]
+        _, out = replay(RUN4, validate=False, mutate=fell)
+        self.assertFalse(steps(out))
+
+    def test_no_step_without_consecutive_fresh_frames(self):
+        def gaps(ctl, r):                                                 # every third frame: character missing
+            if r["t"] > FREEZE_T - 0.01 and int(round(r["t"] * 4)) % 3 == 0:
+                r["offset"] = None
+        _, out = replay(RUN4, validate=False, mutate=gaps)
+        self.assertFalse(steps(out))
+
+    def test_no_step_when_the_map_registration_or_the_marker_is_lost(self):
+        for lost in (None, "offset", "marker"):                           # None: the positive control
+            ctl, _ = replay(RUN4, validate=False, until=FREEZE_T - 0.01)
+            its = [ctl.tick(frame(t, None if lost == "marker" else (164.5, 97.5)),
+                            None if lost == "offset" else (1, -53, 0.74), None, t)
+                   for t in (FREEZE_T + 0.25 * k for k in range(12))]   # 3 s of fresh, still frames
+            moved = [it for it in its if it.state == "RECOVER"]
+            if lost is None:
+                self.assertTrue(moved)
+            else:
+                self.assertFalse(moved, lost)
+                self.assertTrue(all(it.state == "PAUSED" and it.action is None for it in its), lost)
+
+    def test_in_travel_the_step_also_abandons_the_leg(self):
+        def travel(ctl, r):
+            if abs(r["t"] - FREEZE_T) < 0.01:
+                q = next(iter(ctl.world.links.values()))
+                ctl.mode, ctl.mode_t = "TRAVEL", r["t"]
+                ctl.leg = Leg(q["i"], q["x"], "up", q["bottom_platform"], q["top_platform"], None)
+        ctl, out = replay(RUN4, validate=False, mutate=travel)
+        st = steps(out)
+        self.assertEqual(len(st), 1)
+        self.assertIn("leg abandoned", st[0][1].reason)
+        self.assertEqual((ctl.mode, ctl.leg), ("FARM", None))
+        self.assertTrue(ctl.nav.blocked)
+
+
+O3A = OUT / "o3_runA_session_20261130-124455"              # Ant Tunnel I, jump-grab attempts at rope 5
+
+
+@unittest.skipUnless(O3A.exists(), "O3 run A session log not available")
+class TestNoStepWhileMoving(unittest.TestCase):
+    def test_a_jump_grab_at_constant_height_is_not_standing_still(self):
+        """O3 run A 17.4-17.7 s: 'between surfaces' at a constant height while x moved 95.5 -> 91.5 over the middle of
+        platform 3. A first version tested the marker height only: it stepped back there and cut platform 3 in half.
+        The marker must be still in BOTH axes (as the edge rule learned on the same frames)."""
+        for validate in (False, True):
+            ctl, out = replay(O3A, map_id="105050000", validate=validate)
+            self.assertFalse([r["t"] for r, it, _ in out if it.state == "RECOVER"], validate)
+            self.assertFalse([k for k in ctl.edges if k[0] == 3], validate)
+
+
+class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
+    def go(self, both):
+        """closed loop WITH the executor and the real InputEngine on a fake keyboard (tests/test_smart_patrol_stage2)."""
+        g = S.SimGame(MAP, SEED); blocked_rope(g, both=both)
+        _, ctl, ses, _, _, recs = T.run_keys(MAP, SEED, 60, MOVE, game=g,
+                                            limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None))
+        return ctl, ses, recs
+
+    def test_climbs_back_and_navigation_continues(self):
+        ctl, ses, recs = self.go(both=False)                              # the rope blocks only the leg's direction
+        self.assertEqual((ses.events["abandoned"], ses.events["step back"]), (1, 1))
+        k = next(i for i, r in enumerate(recs) if r.get("recovered") == "step back")
+        self.assertIn("climbing back down", recs[k]["reason"]); self.assertEqual(recs[k]["held"], ["down"])
+        back = next(i for i in range(k, len(recs)) if recs[i]["game_rope"] is None)
+        self.assertLessEqual(recs[back]["t"] - recs[k]["t"], 1.0)
+        nxt = next(i for i in range(back, len(recs)) if recs[i]["state"] in ("TRAVEL", "CLIMB"))
+        self.assertFalse([r for r in recs[k:nxt] if r["level_change"]])   # nothing accepted from the step
+        self.assertFalse([r for r in recs if r["state"] == "LATCHED"]); self.assertIsNone(ses.early)
+
+    def test_stuck_both_ways_one_bounded_step_then_paused(self):
+        ctl, ses, recs = self.go(both=True)
+        self.assertEqual(ses.events["step back"], 1)
+        rec = [r["t"] for r in recs if r["state"] == "RECOVER"]
+        self.assertLessEqual(max(rec) - min(rec), MOVE.climb_no_move_s + 0.11)
+        after = [r for r in recs if r["t"] > max(rec)]
+        self.assertTrue(after and all(r["state"] == "PAUSED" and not r["held"] for r in after))
+        self.assertFalse([r for r in recs if r["state"] == "LATCHED"])
+
+    def test_never_a_blind_climb(self):
+        for forget in ("direction", "stale"):
+            def hook(k, g, ctl, forget=forget):
+                if ctl.abandoned is not None and ctl.mode == "FARM":
+                    if forget == "direction":
+                        ctl.abandoned = None                              # which way it came is unknown
+                    elif ctl.abandoned_t > g.t - 1.0:
+                        ctl.abandoned_t -= 10.0                           # the abandon is older than CARRY_S
+            g = S.SimGame(MAP, SEED); blocked_rope(g, both=False)
+            ctl, out = run(MOVE, g, 40, hook=hook)
+            self.assertTrue([it for _, it, _ in out if it.recovered == "abandoned"], forget)
+            self.assertFalse([it for _, it, _ in out if it.state == "RECOVER"], forget)
+            self.assertIsNotNone(out[-1][2].rope, forget)                 # still on the rope, paused, no key
+            self.assertEqual((out[-1][1].state, out[-1][1].action), ("PAUSED", None), forget)
 
 
 if __name__ == "__main__":

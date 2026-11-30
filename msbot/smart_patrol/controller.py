@@ -81,17 +81,19 @@ class SmartPatrolConfig:
     level_tol_px: float = 20.0        # local geometry filter: monster feet within this (screen px) of the current
                                       # platform's surface at the monster's position (= the planner's platform_tol_px)
     validate_transitions: bool = False  # Stage 2 requires screen alignment and observed travel along the planned rope
+    step_after_s: float = 1.0         # a navigation pause this long (fresh frames, no key) -> ONE bounded step back (D70)
+    step_s: float = 1.0               # longest walking step back (a rope step: that rope's own climb limit)
 
 
 @dataclass(frozen=True)
 class Intent:
-    state: str                        # PAUSED | LATCHED | WAIT | APPROACH | ATTACK | SEARCH | TRAVEL | CLIMB
+    state: str                        # PAUSED | LATCHED | WAIT | APPROACH | ATTACK | SEARCH | TRAVEL | CLIMB | RECOVER
     action: str = None                # None | left | right | tap_left | tap_right | attack | up | down
     reason: str = ""
     platform: int = None
     leg: object = None
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
-    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end)
+    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end) | "step back" (bounded step out of a navigation pause)
     verified: bool = None             # an accepted climb with the strict evidence: observed climbing + arrival at the rope's x
 
 
@@ -119,6 +121,11 @@ class Controller:
         self._seen_t = None; self._gap_keep = None          # last localized frame; climb evidence pending a short gap
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
         self.abandon_count = {}                            # rope -> legs abandoned there this session
+        self.abandoned_t = None                            # when the last climb was abandoned
+        self._sure = None                                  # (platform, x, marker y, t): last GENUINE platform reading
+        self._pause_t = None; self._step = None            # start of the current navigation pause; a step in progress
+        self._stepped = False; self._last_walk = None      # the episode's step is used; (side, t) of the last walk key
+        self.mxs = []                                      # raw marker x of the last frames (with self.ys: marker still)
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -136,7 +143,8 @@ class Controller:
         latched as unverified. The arrival itself is still confirmed afterwards by the unchanged platform rules."""
         self.last_loc = None
         self.cand = (None, 0)
-        self.ys = []; self.gys = []; self.gxs = []
+        self.ys = []; self.gys = []; self.gxs = []; self.mxs = []
+        self._pause_t = None; self._step = None             # a step needs consecutive fresh frames
         if keep_s > 0 and self.climb_advanced:
             self._gap_keep = keep_s if self._gap_keep is None else min(self._gap_keep, keep_s)
         else:
@@ -180,17 +188,36 @@ class Controller:
     def tick(self, obs, offset, monsters, now, fine=None):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything."""
+        it = self._tick(obs, offset, monsters, now, fine)
+        if it.state == "PAUSED":                              # how long the bot has been paused (fresh frames only)
+            self._pause_t = now if self._pause_t is None else self._pause_t
+        else:
+            self._pause_t = None
+        if it.state != "RECOVER":
+            self._step = None
+        toks = (it.action or "").replace("tap_", "").split("+")
+        side = "left" if "left" in toks else "right" if "right" in toks else None
+        if side is not None:
+            self._last_walk = (side, now)                     # the bot's own last walk (the way it came)
+        return it
+
+    def _tick(self, obs, offset, monsters, now, fine=None):
         if not self.cfg.enabled:
             return self._pause("smart patrol disabled")
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform, now=now)
+        if (loc.status == "PLATFORM" and not loc.reason and self.platform is not None and loc.platform == self.platform
+                and obs is not None and obs.marker is not None):
+            self._sure = (loc.platform, loc.x, obs.marker[1], now)   # genuine: registration confirmed, not carried
+            self._stepped = False                                    # a new episode may use one step
         if self._gap_keep is not None:                       # after a detection gap: was it short enough?
             if self._seen_t is None or now - self._seen_t > self._gap_keep:
                 self.climb_advanced = False
             self._gap_keep = None
         self._seen_t = now
         self.ys = (self.ys + [obs.marker[1]])[-10:] if obs is not None and obs.marker is not None else []
+        self.mxs = (self.mxs + [obs.marker[0]])[-10:] if obs is not None and obs.marker is not None else []
         # map-space marker height: the minimap scrolls to follow the character, so the marker alone can stand still
         # while the character moves (M2-V run 2: marker y 52.5 through a whole ladder descent)
         self.gys = (self.gys + [loc.y])[-10:] if loc.y is not None else []
@@ -257,6 +284,10 @@ class Controller:
         if self.platform is None or stable is None:                                             # S2
             rec = self._edge_recovery(loc, now)
             if rec is not None:
+                self._stepped = True                         # shares the episode's one step back
+                return rec
+            rec = self._step_back(obs, offset, loc, now)
+            if rec is not None:
                 return rec
             if loc.status == "ROPE" and loc.height is None:
                 return self._pause("calibrating marker height: the character is at a rope - start on open ground "
@@ -289,6 +320,75 @@ class Controller:
         self.edges[(self.platform, side)] = lp[1]; self.walk = None
         return Intent("SEARCH", back, f"position unexplained just beyond the {side} end of platform {self.platform} "
                       f"(standing still): edge recorded at {lp[1]:.1f}, stepping back", self.platform, recovered="edge")
+
+    def _marker_still(self):
+        """the raw minimap marker has not moved in EITHER axis over the last confirm_frames frames: not walking, jumping,
+        falling or being knocked back (a jump-grab can keep the height while x moves: O3 run A, 17.4-17.7 s)."""
+        n = self.cfg.confirm_frames
+        xs, ys = self.mxs[-n:], self.ys[-n:]
+        return len(xs) >= n and len(ys) >= n and max(xs) - min(xs) < 0.25 and max(ys) - min(ys) < 0.25
+
+    def _step_back(self, obs, offset, loc, now):
+        """D68/D70 unified recovery: a navigation pause must not become permanent (M3-G run 4: 'registration not
+        confirmed' while standing still froze the session for good; on a known rope outside a climb the bot paused
+        until the watchdog). ONE bounded step back the way the bot came per episode (until the next genuine platform
+        reading), after step_after_s of pause on consecutive fresh frames with the marker still:
+          - on a KNOWN rope (the localizer's own ROPE reading of a verified link) within CARRY_S of an abandoned climb:
+            the reverse of that climb's direction (back where it came from), bounded by that rope's climb limit;
+          - otherwise only if this platform was GENUINELY confirmed (registration confirmed, not carried) at most
+            CARRY_S ago, the minimap marker is still on that floor (marker y within one pixel) and the bot itself walked
+            within CARRY_S: the reverse of that walk for at most step_s, and the spot that failed becomes the scan's
+            turn point there (the existing edge mechanism; partial coverage is acceptable). In travel the leg is
+            abandoned (existing mechanism: cooldown, avoided for the session the second time).
+        Never moves on: a low-confidence map match alone, stale or missing observations (the executor does not tick
+        then), a missing marker or registration offset, an unknown rope or direction, strict validation, start-up.
+        Never a success: no level change is accepted from a step; a level change after it is 'displaced'. The step
+        ends as soon as a platform reads again, the marker stops moving (climb_no_move_s) or its limit expires."""
+        if self.cfg.validate_transitions or not self.cfg.recovery or self.platform is None:
+            return None
+        mk = obs.marker if obs is not None else None
+        if self._step is not None:                                                    # a step in progress
+            act, t0, limit, ref, tref = self._step
+            if mk is not None and abs(mk[0] - ref[0]) + abs(mk[1] - ref[1]) >= 0.5:
+                ref, tref = mk, now
+            if (mk is None or offset is None or loc.status in ("PLATFORM", "MISSING") or now - t0 > limit
+                    or now - tref > self.cfg.climb_no_move_s):
+                self._step = None
+                return None                                        # done: the normal rules decide from here
+            self._step = (act, t0, limit, ref, tref)
+            return Intent("RECOVER", act, f"step back {act} ({now - t0:.1f} s, bounded)", self.platform)
+        if (self._stepped or self._pause_t is None or now - self._pause_t < self.cfg.step_after_s
+                or mk is None or offset is None or not self._marker_still()):
+            return None
+        if loc.status == "ROPE":
+            ab = self.abandoned
+            if (not loc.verified_link or ab is None or self.abandoned_t is None
+                    or now - self.abandoned_t > CARRY_S):
+                return None                                        # unknown rope or direction: never a blind climb
+            act = "down" if ab.direction == "up" else "up"
+            r = self.world.links[loc.rope]
+            limit = self.cfg.climb_timeout_s + (r["bottom"] - r["top"]) / self.cfg.climb_min_px_s
+            why = f"on rope {loc.rope} after the abandoned climb on rope {ab.rope}: climbing back {act}"
+        elif loc.status == "UNCERTAIN":
+            s, w = self._sure, self._last_walk
+            if (s is None or s[0] != self.platform or now - s[3] > CARRY_S or abs(mk[1] - s[2]) > 1.0
+                    or w is None or now - w[1] > CARRY_S):
+                return None                                        # not reliably established: stay paused
+            act = "right" if w[0] == "left" else "left"
+            limit = self.cfg.step_s
+            a, b = self._span(self.platform, s[1])
+            if a < s[1] < b:
+                self.edges[(self.platform, w[0])] = s[1]           # the scan turns at the last confirmed spot
+            self.walk = None
+            why = (f"position not established ({loc.reason}); last confirmed on platform {self.platform} at "
+                   f"{s[1]:.1f} {now - s[3]:.1f} s ago: stepping back {act}")
+            if self.mode == "TRAVEL":
+                why += "; " + self._abandon("travel interrupted: position not established", now).reason
+        else:
+            return None
+        self._stepped = True
+        self._step = (act, now, limit, mk, now)
+        return Intent("RECOVER", act, why, self.platform, recovered="step back")
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
@@ -607,6 +707,7 @@ class Controller:
             final = n >= 2 and not self.cfg.validate_transitions
             self.nav.block(rope, float("inf") if final else now + self.cfg.rope_cooldown_s)
             self.abandoned = self.leg if self.mode == "CLIMB" else None
+            self.abandoned_t = now
             tail = (f", rope {rope} avoided for the rest of the session" if final
                     else f", rope {rope} avoided for {self.cfg.rope_cooldown_s:.0f} s")
         self.mode, self.leg, self.attempts, self.walk = "FARM", None, 0, None
