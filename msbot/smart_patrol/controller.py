@@ -106,6 +106,7 @@ class Controller:
         self.climb_advanced = False; self.end_t = None
         self.anchor, self._anchor_key, self._anchor_bs = None, None, []   # screen anchor of the current leg
         self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
+        self._up_leg = None                                # the up leg for which up was held in the final approach
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
@@ -250,7 +251,7 @@ class Controller:
             leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
-                self._anchor_key = None                                                         # learn afresh
+                self._anchor_key, self._up_leg = None, None                                     # learn afresh
                 self.flips, self.last_tap = 0, None
                 return self._travel(obs, loc, now, fine)
         return Intent(d.state.value, d.action, d.reason, p)
@@ -372,7 +373,22 @@ class Controller:
             return Intent("CLIMB", self._entry(leg, side, jump=True), f"reached rope {leg.rope} walking ({d:+.0f} px): "
                           f"{leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
         if self._walked(side, loc.x, now) >= self.cfg.travel_stuck_s:
+            if (self._up_leg == leg and leg.entry != "jump_up" and self.attempts == 0
+                    and abs(loc.x - leg.x) <= ROPE_X):
+                # BOTTOM GRAB (real O2 runs 1-2, Ant Tunnel I ladder 3): up was held in the final approach and the game
+                # grabbed the ladder at its bottom. A rope / ladder reached by up alone starts at floor level, so the
+                # marker y does not change and the position still reads as the start platform; walking does nothing
+                # on a rope or ladder. Walking that does not move AT the leg's rope after up was held = hanging on it:
+                # climb. The climb rules still need observed rope travel and the expected platform; a miss walks
+                # through once more and then abandons. Not for a jump rope (hanging there reads as ROPE), not away
+                # from the rope, not twice in one leg.
+                self.mode, self.mode_t, self.progress, self.walk = "CLIMB", now, None, None
+                return Intent("CLIMB", self._entry(leg, side, jump=False), f"walking {side} does not move at rope "
+                              f"{leg.rope} after up was held: hanging at its bottom - climbing to platform {leg.to}",
+                              self.platform, leg)
             return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
+        if near:
+            self._up_leg = leg                     # up is held from here on: the game may grab the rope at any moment
         return Intent("TRAVEL", self._entry(leg, side, jump=False) if near else side,
                       f"walking to rope {leg.rope} ({d:+.0f} px), then {leg.entry or leg.direction} to {leg.to}",
                       self.platform, leg)
