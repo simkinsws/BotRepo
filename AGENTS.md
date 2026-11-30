@@ -30,6 +30,32 @@ Final-POC requirement (user, 2026-11-30): ordinary knock-backs and falls onto a 
 
 The primary objective is a functional, sufficiently reliable, generic POC in the authorized private Cosmic lab. Preserve the existing architecture unless evidence demonstrates a fundamental problem. Rope and ladder navigation has already received considerable investment: no endless optimization cycles.
 
+## Core requirement: autonomous recovery (D68, 2026-11-30, user; extends D64 and D66)
+
+AUTONOMOUS RECOVERY IS A CORE POC REQUIREMENT, NOT AN OPTIONAL FUTURE IMPROVEMENT. Normal gameplay is not an exact science: human players also miss ropes, fall from platforms, get knocked back and end up in unexpected positions.
+
+The product must tolerate ordinary disturbances, reassess its current state and keep functioning without operator intervention. This covers:
+- falling onto another platform;
+- monster knock-back;
+- missing a rope or ladder;
+- unexpected positioning;
+- temporary recognition or localization ambiguity;
+- unsuccessful movement attempts;
+- blocked routes and repetitive traversal.
+
+Rules:
+- These events are NOT genuine safety failures and must not automatically be treated as such.
+- Keep emergency stops and every genuine safety mechanism unchanged.
+- Keep strict milestone validation distinct from normal product recovery.
+- Never count an unverified transition as successful.
+- Measure overall session functionality, not the perfection of every action. Do not require 100% success, perfect recognition or complete map coverage.
+- Scope: recorded for the upcoming recovery milestone (D62 priority 4). Do not widen the current implementation to cover every recovery scenario now.
+- Known gaps to address then:
+  - pausing on an unplanned known rope until the watchdog;
+  - repetitive traversal while a leg cools down;
+  - calibration requires a start >= 3 minimap px from a rope;
+  - validation-mode latches on knock-backs at arrival.
+
 ## Delivery priorities (D62, 2026-11-30, user; Claude and Codex)
 
 Milestone-oriented product delivery on the current architecture (checkpoint c47b99e; D61 approved, the BRBXP / technology comparison is closed). Priorities, strictly in order:
