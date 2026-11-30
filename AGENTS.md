@@ -215,7 +215,14 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Effect: the end is recorded as a physical edge at the last on-platform position and the bot steps back. 'Registration not confirmed' still pauses.
     - The learned climb offset is NOT applied globally (still descent-only).
     - Test: `tests/test_smart_patrol_edge_recovery.py` (run-2 replay, negatives, Ant Tunnel I jump-grab near-miss). Targeted regression 144 OK (1 expected failure, the known top-entry case; = previous 136 + 8 new; poc_out/edge_targeted_regression.log). Mock (ladder_hang_mock_check, 8 maps x 2 seeds x strict/product): 32/32 runs identical to the last baseline (253 accepted, 0 wrong, 70 abandoned, 0 keys while paused; poc_out/ladder_hang_mock_edge.json).
-  - Next: M3-G run 3 from the SAME start. Report first; ask the operator's availability; needs authorization.
+  - M3-G run 3 (user-authorized; `poc_out/m3g_run3_session_20261130-165012`; code ab53f16 unchanged):
+    - Ladder UP climbed again (observed climbing; climb offset -1.3/-1.35 again). The operator saw the character on platform 8.
+    - A 2-frame (0.3 s) character-detection gap at the ladder top reached `interrupt_observation()`, which also clears the observed-climb evidence (`climb_advanced`, a strict Stage 2 rule since 9e02fea). The correct arrival then read as unverified, so validation latched.
+    - The replay reproduces it exactly. Counterfactual (analysis only): keeping the evidence across the gap accepts 14 -> 8.
+    - Recorded frequency: 1 gap inside 33 climbs (16 sessions); at this ladder top, 1 of 2 arrivals.
+    - Not a safety failure and not a product-mode issue. The edge recovery was NOT exercised (it never reached the platform-8 scan), so it is still unverified live.
+    - The plan's 3-run budget is used. Options: re-run unchanged, or a focused offline change (a short gap keeps the climb evidence).
+  - Next: the user's decision on the run-3 latch. No code change without approval; any further run needs authorization.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
