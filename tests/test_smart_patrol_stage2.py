@@ -485,5 +485,22 @@ class TestRopeEndQuantization(unittest.TestCase):
         self.assertFalse(g.violations)
 
 
+class TestMovementOnlyIgnoresMonsterBars(unittest.TestCase):
+    """live dry run, Ant Tunnel I (2026-11-30): movement-only still APPROACHed a monster HP bar found in the frame
+    (obs.monster_bars), so the platform was never scanned and no leg was ever chosen."""
+
+    def test_hp_bar_in_the_frame_is_not_approached(self):
+        from msbot.observation import MonsterObs
+        g = S.SimGame("104030001", 1, start=(0, 40.0))
+        ctl = Controller(g.j, FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True))
+        bar = MonsterObs("HP bar", S.SCREEN_X + 100, S.SCREEN_FEET, (490, 400, 510, 450), 1.0, "left")
+        states = []
+        for _ in range(40):
+            o, off, mv = g.observe()
+            it = ctl.tick(replace(o, monster_bars=(bar,)), off, mv, g.t)
+            states.append(it.state); g.apply(it.action); g.t = round(g.t + S.TICK, 3)
+        self.assertNotIn("APPROACH", states); self.assertNotIn("ATTACK", states)
+
+
 if __name__ == "__main__":
     unittest.main()

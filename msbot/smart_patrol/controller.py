@@ -190,6 +190,7 @@ class Controller:
         if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
             from .monster_source import MonsterView
             monsters = MonsterView("movement-only", True, (), now, -1)
+            obs = replace(obs, monster_bars=())                    # HP bars found in this frame are monsters too
         monsters = self._on_platform(obs, loc, monsters)
         d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
