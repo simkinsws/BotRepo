@@ -294,7 +294,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - On 318 recorded FSoE frames (bridge / rope area; there are no ground frames), the confirmation score is highest at the wrong -52 in 318/318. The art correlation picks -53 in 318/318.
     - Re-checking candidates with that score would favour the wrong row, so it was not implemented.
     - Generic candidate, not implemented: choose dy by the existing art correlation (as x). Ground-region confirmation rates are unknown.
-  - Next: awaiting the user's decision (e.g. a short supervised READ-ONLY observation of the FSoE ground to measure it).
+  - Read-only FSoE ground observation done (user-approved; `poc_out/movement_100040000_20261130_210127`). Findings in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/REGISTRATION_METRIC_FINDINGS.md`; NOTHING implemented:
+    - The minimap window does not scroll on the ground. The art correlation picks dy -53 in 383/383 FSoE frames. The confidence metric (floor_on_edge) rejects it at x 160-164 (0/28).
+    - Two reasons: a relative 85th-percentile threshold on a translucent minimap (background raised it 110 -> 123; score 0.85 -> 0.73, alignment unchanged), and a one-row bias toward the first grass row.
+    - The cyan overlay (GeometryLayer) and Smart Patrol (RegistrationOffset) use different searches over the same primitives. On FSoE the overlay cannot reach -53.
+    - Art separates right from wrong maps: peak margin 0.25-0.36 vs <= 0.057. Same dy as today on Ant Tunnel I (586/589); one row higher on Mushroom Garden.
+  - Next: awaiting the user's approval of the recommended direction. One registration for overlay + Smart Patrol: edge-search candidate, art peak in both axes, art-peak distinctness as the confirmation; localizer unchanged.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
