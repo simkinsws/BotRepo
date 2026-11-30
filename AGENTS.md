@@ -125,9 +125,13 @@ Rules:
    - Do not implement or redesign map recognition now; review the existing integration at roadmap step 6.
 8. **Ordered roadmap.** Not an authorization to implement all steps now:
    1. Complete and checkpoint the height-calibration fix. DONE: 032c069, tag `m2-height-fix-offline`, offline-verified only.
-   2. Validate rope and ladder navigation generalization on The Forest South of Ellinia. NEXT (M3-G); plan in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_FSOE_GENERALIZATION_PLAN.md`.
-   3. Startup localization from arbitrary positions, including near ropes.
-   4. Validate and address autonomous recovery from ordinary disturbances.
+   2. Validate rope and ladder navigation generalization on The Forest South of Ellinia. DONE (user-accepted functional milestone D71, run 6): tag `m3g-fsoe-functional-navigation` = 95cb6a4. Plan was `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_FSOE_GENERALIZATION_PLAN.md`.
+   3. Startup localization from arbitrary positions, including near ropes. NEXT:
+      - first, a supervised PRODUCT-mode generalization test from a start position the OPERATOR chooses, with unchanged code (no recommendation, no preparation for a specific position);
+      - then arbitrary-start support, including starts near ropes and ladders.
+   4. Validate and address autonomous recovery from ordinary disturbances. Status:
+      - the freezes did not recur in run 6;
+      - UNVERIFIED LIVE: the climb-failure abandon path (240dfb3) and the bounded step back (113ecf1).
    5. Repetitive traversal and blocked-route navigation.
    6. Review the integration with the existing automatic map recognition.
    7. Evaluate integrated system functionality in the authorized private lab (separate approval).
@@ -320,7 +324,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - The ground freeze spot was not visited. A read-only observation before the run confirmed it at 1.0.
     - Abandon and step-back paths were not exercised live. Coverage: platforms 14 <-> 8 only (repetitive traversal, roadmap step 5).
   - WZ geometry comparison for 100040000 (read-only; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/WZ_GEOMETRY_COMPARISON_100040000.md`): geometry accurate. The ladder flag `l` and the prev/next links are lost in conversion. Do not change the geometry before the user reviews it.
-  - Next: the user's review of run 6. The user's stated next priority after the recovery milestone is arbitrary-start support, including starts near ropes and ladders (roadmap step 3).
+  - D71 (user): run 6 accepted as the functional navigation milestone on this map. Tag `m3g-fsoe-functional-navigation` = 95cb6a4.
+    - Do not optimize or modify navigation, registration, calibration or geometry based on it.
+    - The unexercised recovery paths stay marked UNVERIFIED LIVE.
+  - Next (roadmap step 3): a supervised PRODUCT-mode generalization test from a start position the OPERATOR chooses, with unchanged code.
+    - Do not recommend a location or prepare for one. The operator says when positioned and ready.
+    - Ask for availability and authorization as usual.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
