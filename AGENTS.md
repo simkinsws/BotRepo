@@ -251,7 +251,20 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     4. The 'standing still' rule would explain the position, but its rope check is x-only: rope 1, about 44 px higher, blocks it.
     5. A pause without action is permanent.
     - NOT fixed: calibration and recognition logic were outside the approved scope.
-  - Next: the user's decision on the bridge stall, and on running supervised generalization tests in product (recovery) mode (D70). Any further run needs authorization.
+  - D70 step (user-approved; OFFLINE-verified; tag `d70-product-mode-offline` = 19c5263), three separate commits:
+    - f3cc611: the supervised tool runs in PRODUCT (recovery) mode by default; `--validate` is an optional strict test mode. Each accepted climb is logged `verified` true or false; an unverified climb is never counted as a success. Safety guards unchanged.
+    - a069052: provisional start height. A start calibrated at one standing spot is confirmed by 3 other positions (median, re-established if > 0.5 px off) before the 032c069 protection applies. Runs 3b/3c: 5.65 -> 4.68.
+    - 19c5263: the standing rule's rope guard uses the height-aware `Localizer.near_rope` (the localizer's own rope-end test).
+    - Runs 3b/3c replays now continue past the bridge.
+    - 18 sessions: change 2 alters only the three 5.65-start sessions; change 3 alters two frames of O3 run A.
+    - Targeted regression 162 OK; mock 32/32 identical.
+  - NEXT RECOVERY ITEM (documented, not implemented): in product mode three climb failures still latch:
+    - the climb timeout;
+    - 'stuck on rope: no progress while climbing';
+    - the wrong rope.
+    - Under D70, abandon the leg through the existing mechanism and continue; keep the latch in `--validate`.
+    - Prefer one generic 'no permanent pause' behaviour over more special cases.
+  - Next: one supervised PRODUCT-mode run on The Forest South of Ellinia from the same start (the platform-edge stall and continued functioning; ladder descent secondary). Needs authorization; ask the operator's availability.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
