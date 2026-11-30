@@ -31,6 +31,16 @@ Current milestone M1: Ant Tunnel I rope 5. O1 (2026-11-30, watch-only) measured 
 - Stop rule: after two focused cycles without measurable progress, stop and reassess with the user instead of adding patches.
 - Success means demonstrated functionality, not the number of tests, commits or lines.
 
+## Mandatory product requirement: concurrent actions (D65, 2026-11-30, user)
+
+Movement, jumping, skills and HP/MP recovery must be able to act at the same time when they do not conflict. The current single-key hold of the input layer is incompatible with the product and must be replaced, keeping every guarantee: emergency stop, watchdog, input ownership, refusal of conflicting actions (left+right, up+down; fail-closed) and reliable release of all keys on stop.
+- Offline prototype and 15 focused tests: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/concurrent_input_prototype.py`, `test_concurrent_input_prototype.py`.
+- Measured live defect: with the watchdog running, a pulse (jump, tap) is released after about 30 ms because the pulse key has no lease.
+- Changing the live input layer needs user authorization.
+- Distinguish bounded test-session limits (the climb cap) from product behaviour.
+- Never count ambiguous localization (stacked ropes) as a successful transition.
+- Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/CONCURRENT_ACTIONS_REPORT.md`.
+
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
 When the user is at the computer, prioritize short, supervised, read-only gameplay observations in the authorized private Cosmic lab.
