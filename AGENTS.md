@@ -289,7 +289,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Recovery milestone NOT practically validated. No fix implemented (report first).
     - Proposed (not implemented): a focused registration change, which the freeze rule allows now that a measured downstream failure points at it. When the confirmed offset is lost, re-check it and its +-1 px neighbours with the existing floor check before the full search. Verify offline on recorded minimap frames first.
   - User direction: once the recovery milestone is practically validated, arbitrary-start support (including starts near ropes and ladders) is the next priority (roadmap step 3).
-  - Next: awaiting the user's decision on the registration option.
+  - Registration correction, offline evaluation (user-authorized; NO code change; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/REGISTRATION_DY_EVALUATION.md`). REFUTED:
+    - The physics reference (constant marker height) shows dy -53 is correct on the FSoE ground. The -52 confirmed during the run-4/5 ground walks was a false confirmation. The freeze is the correct -53 scoring 0.72-0.76.
+    - On 318 recorded FSoE frames (bridge / rope area; there are no ground frames), the confirmation score is highest at the wrong -52 in 318/318. The art correlation picks -53 in 318/318.
+    - Re-checking candidates with that score would favour the wrong row, so it was not implemented.
+    - Generic candidate, not implemented: choose dy by the existing art correlation (as x). Ground-region confirmation rates are unknown.
+  - Next: awaiting the user's decision (e.g. a short supervised READ-ONLY observation of the FSoE ground to measure it).
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
