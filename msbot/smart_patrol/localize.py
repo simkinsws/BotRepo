@@ -16,6 +16,14 @@ BAND, ROPE_X = 1.5, 2.5
 H_MIN, H_MAX = 1.0, 10.0
 HIST, MIN_N, MODE_SHARE = 300, 20, 0.3
 VOTES = 5
+# REGISTRATION CONTINUITY (M3-G run 1, The Forest South of Ellinia, 2026-11-30): at some character positions the
+# confirmation score dips just below FLOOR_OK while the registration is unchanged; the pause then froze the character
+# and the score forever (116 frames). Measured on the recordings: every temporary dip kept the SAME offset as the last
+# confirmed one, scored 0.765-0.80 and lasted <= 2.9 s while moving; genuine failures change the offset (old FSoE
+# recording: 0.55-0.62) or come from another map (best 0.20-0.79, but not at the same offset). A frame is carried over
+# only if its offset equals the last CONFIRMED one, its score is >= CARRY_MIN_FE and the last genuine confirmation is at
+# most CARRY_S old - never indefinitely. Carried frames do not refine the marker height. Generic, no map values.
+CARRY_S, CARRY_MIN_FE = 5.0, 0.70
 
 
 @dataclass(frozen=True)
@@ -86,6 +94,7 @@ class Localizer:
         self.j = geojson; self.g = GG.build(geojson)
         self.links = {r["i"] for r in self.g["ropes"] if r["top_state"] == r["bottom_state"] == "attached"}
         self.gaps = deque(maxlen=HIST)
+        self._confirmed = None                # (dx, dy, t) of the last registration confirmed with floor-on-edge >= FLOOR_OK
 
     def height(self):
         if len(self.gaps) < MIN_N:
@@ -114,15 +123,23 @@ class Localizer:
         f = self.floors_below(gx, gy)
         return f[0] if f else None
 
-    def locate(self, marker, offset, prefer=None):
+    def locate(self, marker, offset, prefer=None, now=None):
         """prefer: the platform the character is on now - kept when several floors are at marker height
-        (overlapping floor chains, e.g. FSoE); otherwise the longest of them."""
+        (overlapping floor chains, e.g. FSoE); otherwise the longest of them. now: monotonic s; only with it can a
+        temporary confidence dip be carried over (CARRY_S); without it (recorders, replays) the strict rule applies."""
         if marker is None:
             return Loc("MISSING", reason="no marker")
         if offset is None:
             return Loc("UNCERTAIN", reason="no minimap / geometry offset")
         dx, dy, fe = offset
-        if fe < FLOOR_OK:
+        carried = False
+        if fe >= FLOOR_OK:
+            if now is not None:
+                self._confirmed = (dx, dy, now)
+        elif (now is not None and self._confirmed is not None and (dx, dy) == self._confirmed[:2]
+              and fe >= CARRY_MIN_FE and now - self._confirmed[2] <= CARRY_S):
+            carried = True
+        else:
             return Loc("UNCERTAIN", reason=f"registration not confirmed (floor-on-edge {fe:.2f})", offset=(dx, dy))
         gx, gy = marker[0] - dx, marker[1] - dy
         below = self.floors_below(gx, gy); best = below[0] if below else None
@@ -138,7 +155,7 @@ class Localizer:
         # read 'stuck on the ladder'); on The Forest South of Ellinia floors 1 px off made it wander 4.61 -> 5.65.
         # Unexplained or off-floor observations must not corrupt an established calibration; they are still
         # classified with BAND as before.
-        if (best is not None and not near_rope_end and H_MIN <= best[0] <= H_MAX
+        if (best is not None and not near_rope_end and not carried and H_MIN <= best[0] <= H_MAX
                 and (h0 is None or abs(best[0] - h0) <= 0.5)):
             self.gaps.append(best[0])
         h = self.height()
@@ -146,10 +163,11 @@ class Localizer:
         on = {f[1] for f in below if abs(f[0] - h) <= BAND} if h is not None else set()
         if on:          # floors at marker height (a tiny floor piece just above it - HHG II boxes - is skipped)
             p = prefer if prefer in on else max(on, key=lambda q: (self.g["platform_len"][q], -q))
-            return Loc("PLATFORM", platform=p, x=gx, **kw)
+            return Loc("PLATFORM", platform=p, x=gx, reason="registration carried over" if carried else "", **kw)
         if rope:
             q = min(rope, key=lambda q: abs(gx - q["x"]))
-            return Loc("ROPE", rope=q["i"], y=gy, verified_link=q["i"] in self.links, **kw)
+            return Loc("ROPE", rope=q["i"], y=gy, verified_link=q["i"] in self.links,
+                       reason="registration carried over" if carried else "", **kw)
         if h is None and best is not None:
             return Loc("UNCERTAIN", reason="calibrating marker height", x=gx, y=gy, **kw)
         return Loc("UNCERTAIN", reason="between surfaces (jump / fall?)" if best else "no surface below", x=gx, y=gy, **kw)

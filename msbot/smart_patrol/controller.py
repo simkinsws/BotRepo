@@ -171,7 +171,7 @@ class Controller:
             return self._pause("smart patrol disabled")
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
-        loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform)
+        loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform, now=now)
         self.ys = (self.ys + [obs.marker[1]])[-10:] if obs is not None and obs.marker is not None else []
         # map-space marker height: the minimap scrolls to follow the character, so the marker alone can stand still
         # while the character moves (M2-V run 2: marker y 52.5 through a whole ladder descent)
