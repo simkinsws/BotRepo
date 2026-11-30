@@ -342,7 +342,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Investigation (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/PLATFORM_END_OVERSHOOT.md`; read-only) ruled out key switching, a marker/geometry offset at the ends, and registration.
     - Measured cause: the patrol turns at a FIXED 3 px before the end (`FarmConfig.edge_lookahead_px`). The travel after the turn decision grows with walking speed: 0-1 px at 7-9 px/s (all earlier sessions), 2-3 px at 11.1-11.7 px/s (run 7).
     - Proposed, NOT implemented: a speed-aware margin in the Smart Patrol controller only, `max(edge_lookahead_px, speed x ~0.35 s)`. It is unchanged at <= 8.6 px/s. The farm planner and Classic stay unchanged.
-  - Next: awaiting the user's approval of the overshoot correction.
+  - D72 addendum (user): the Assassin's Haste buff was active in run 7. This is the likely explanation of the faster walking, not yet a confirmed root cause.
+    - REQUIREMENT: support different movement speeds (buffs, classes, equipment). Never assume a fixed speed.
+    - No Haste-specific or map-specific logic.
+    - Other possibly speed-dependent assumptions are recorded, not changed: alignment taps, the walk-through grab.
+  - Next: awaiting the user's approval of the speed-aware turn margin.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
