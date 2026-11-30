@@ -58,6 +58,24 @@ Rules:
   - strict mode stops when a rope passes another platform's height (mock, Henesys Hunting Ground I; seen after 032c069);
   - more abandons in the mock after 032c069 (55 -> 70): the bot keeps trying instead of pausing. Documented, not fixed.
 
+## Expected product behaviour (D70, 2026-11-30, user; PERMANENT requirement; refines D64, D66 and D68)
+
+We are building a functional product, not a perfect navigation simulator or an academic research project. Ordinary gameplay events are NOT critical failures and must not terminate the session:
+- Falling from a platform: recognize the new position and continue.
+- Missing a rope or ladder: continue operating on the current platform, or reconsider the route later.
+- Monster knock-back: reassess the position and continue.
+- Brief character or monster recognition failures: tolerate the temporary uncertainty and recover.
+- A failed navigation attempt: choose another available action rather than terminating the session.
+- Partial map coverage: perfectly acceptable. We do not care whether every rope, ladder or platform is traversed.
+
+Rules:
+- Future integrated behaviour prioritizes continuous productive activity over perfect navigation. That includes combat, once its milestone is separately approved for the private Cosmic lab.
+- Keep the genuine safety mechanisms intact: emergency stop, focus protection and input release.
+- Keep strict validation available for isolated technical tests, but its acceptance criteria are NOT the definition of successful product behaviour.
+- Prefer simple, reliable recovery and continued operation over complicated validation mechanisms. Do not overengineer.
+- Goal: a working, stable POC.
+- This requirement does not by itself expand the current implementation scope.
+
 ## Development methodology (D69, 2026-11-30, user; mandatory for every session and coding agent)
 
 1. **Incremental development, one milestone at a time.**
@@ -222,7 +240,18 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Recorded frequency: 1 gap inside 33 climbs (16 sessions); at this ladder top, 1 of 2 arrivals.
     - Not a safety failure and not a product-mode issue. The edge recovery was NOT exercised (it never reached the platform-8 scan), so it is still unverified live.
     - The plan's 3-run budget is used. Options: re-run unchanged, or a focused offline change (a short gap keeps the climb evidence).
-  - Next: the user's decision on the run-3 latch. No code change without approval; any further run needs authorization.
+  - Fix 89d6253 (tag `m3g-climb-gap-offline`), OFFLINE-verified: `interrupt_observation(keep_s)`. The observed-climb evidence survives a missed character only if the next localized frame comes within the executor's existing `SessionLimits.stale_s` (0.8 s).
+    - Keys are still released on the missing frame, and the arrival checks are unchanged.
+    - Test: `tests/test_smart_patrol_climb_gap.py`. Targeted regression 150 OK.
+    - 18 recorded sessions: only run 3's three arrival frames change.
+  - Operator runs 3b/3c (`poc_out/m3g_run3b_operator_session_20261130-165109`, `m3g_run3c_operator_session_20261130-165138`): both paused for good on the rope bridge at x 75.5, before any climb. Deterministic. Cause chain:
+    1. The start marker read 1 px higher, so the height calibrated to 5.65 instead of 4.65.
+    2. The 032c069 height protection keeps that wrong start value.
+    3. The lower bridge then falls outside BAND, so it reads 'between surfaces'.
+    4. The 'standing still' rule would explain the position, but its rope check is x-only: rope 1, about 44 px higher, blocks it.
+    5. A pause without action is permanent.
+    - NOT fixed: calibration and recognition logic were outside the approved scope.
+  - Next: the user's decision on the bridge stall, and on running supervised generalization tests in product (recovery) mode (D70). Any further run needs authorization.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
