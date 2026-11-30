@@ -115,22 +115,29 @@ class TestClosedLoop(unittest.TestCase):
 
 
 class TestParts(unittest.TestCase):
-    def test_registration_returns_the_score_for_the_current_offset(self):
+    def test_registration_returns_the_art_peak_and_its_confidence(self):
+        """the offset is the colour-art peak near the edge search's candidate; confirmed (>= FLOOR_OK) only when that peak
+        beats its four one-pixel neighbours by ART_MARGIN_OK; a flat art response is never confirmed."""
         import numpy as np
+        from msbot.smart_patrol.localize import ART_MARGIN_OK, FLOOR_OK
+
+        def sharp(at, top=0.8, rest=0.3):
+            return lambda crop, geo, dx, dy: top if (dx, dy) == at else rest
         with mock.patch("msbot.geometry.load_files"), mock.patch("msbot.geometry.register") as register, \
-                mock.patch("msbot.geometry.floor_on_edge") as score:
+                mock.patch("msbot.geometry.art_corr") as art:
             reg = RegistrationOffset("geometry", "minimap")
             crop = np.zeros((8, 8), dtype=np.uint8)
             register.return_value = (1, 0, 0)
-            score.return_value = 0.95
+            art.side_effect = sharp((0, -1))                             # the art peak is one row above the candidate
             for _ in range(VOTES):
-                self.assertEqual(reg(crop), (0, 0, 0.95))
-            register.return_value = (1, 2, 1)
-            score.side_effect = lambda crop, geo, dx, dy: 0.95 if (dx, dy) == (2, 1) else 0.20
-            self.assertEqual(reg(crop), (2, 1, 0.95))
-            score.side_effect = None
-            score.return_value = 0.20
-            self.assertLess(reg(crop)[2], 0.80)
+                self.assertEqual(reg(crop), (0, -1, 1.0))
+            art.side_effect = sharp((0, -1), top=0.3 + ART_MARGIN_OK)       # exactly the provisional margin
+            self.assertEqual(reg(crop), (0, -1, FLOOR_OK))
+            register.return_value = (1, 2, 1)                              # the view scrolled: re-registered at the new peak
+            art.side_effect = sharp((2, 1))
+            self.assertEqual(reg(crop)[:2], (2, 1))
+            art.side_effect = lambda crop, geo, dx, dy: 0.3                 # flat: no unique peak
+            self.assertLess(reg(crop)[2], FLOOR_OK)
 
     def test_ambiguous_rope_endpoint_cannot_recalibrate_standing_height(self):
         loc = Localizer(S.geojson("104040001"))

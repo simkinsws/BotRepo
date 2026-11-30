@@ -2,8 +2,8 @@
 
 Localizer.locate(marker, offset) -> Loc:
   PLATFORM (platform, x) | ROPE (rope, y, verified link or not) | UNCERTAIN (reason) | MISSING (no marker).
-`offset` = (dx, dy, floor_on_edge) of the geometry inside the minimap - in the app from the GeometryLayer's verified
-registration, offline from RegistrationOffset (existing msbot.geometry.register / floor_on_edge, vote).
+`offset` = (dx, dy, confidence) of the geometry inside the minimap, from RegistrationOffset (existing edge search, then
+the colour-art peak; confirmed when the confidence is >= FLOOR_OK - see RegistrationOffset).
 Marker height: estimated per session (mode of floor gaps of samples not near a rope, a-priori range 1-10 px);
 UNCERTAIN ("calibrating") until established - never forced. Constants are the frozen accepted values."""
 import statistics
@@ -26,6 +26,14 @@ VOTES = 5
 # only if its offset equals the last CONFIRMED one, its score is >= CARRY_MIN_FE and the last genuine confirmation is at
 # most CARRY_S old - never indefinitely. Carried frames do not refine the marker height. Generic, no map values.
 CARRY_S, CARRY_MIN_FE = 5.0, 0.70
+# ART-PEAK CONFIRMATION (2026-11-30, poc_readiness/REGISTRATION_METRIC_FINDINGS.md): the floor-on-edge share rejected the
+# correct alignment on a translucent minimap (its pass mark is the 85th percentile of the whole crop, which the game scene
+# behind the minimap moves: FSoE ground 0.85 -> 0.73, alignment unchanged) and favours the row below the walking surface.
+# The colour-art correlation peaked at the same offset in every recorded FSoE frame and separates maps: its margin over the
+# four one-pixel neighbours was 0.25-0.36 at the correct alignment (Mushroom Garden, Ant Tunnel I, FSoE incl. cluttered
+# backgrounds) and <= 0.057 for every wrong catalog map. ART_MARGIN_OK is PROVISIONAL: inside that measured gap, supported
+# by the current evidence, not a universally proven value. Generic, no map values.
+ART_MARGIN_OK = 0.15
 
 
 @dataclass(frozen=True)
@@ -55,29 +63,49 @@ class RegistrationOffset:
       - search range from the minimap and map sizes (geometry.search_range): a scrolled / clipped window was outside
         the fixed DY range (Forest South of Ellinia dy -53) and could never be confirmed;
       - a scrolling minimap changes the offset every few frames: first re-register within +-TRACK px of the last
-        confirmed offset (~20 ms) before a full coarse-to-fine search (was a full 0.6-0.7 s search per scroll step)."""
+        confirmed offset (~20 ms) before a full coarse-to-fine search (was a full 0.6-0.7 s search per scroll step).
+    2026-11-30 (REGISTRATION_METRIC_FINDINGS.md): the final offset is the colour-art peak within +-1 x / +-2 y of the edge
+    search's candidate, and it is confirmed by that peak's margin over its four one-pixel neighbours (ART_MARGIN_OK),
+    replacing the floor-on-edge share. The returned confidence keeps the localizer's contract unchanged:
+    confidence = FLOOR_OK * margin / ART_MARGIN_OK (capped at 1), i.e. >= FLOOR_OK exactly when the margin reaches
+    ART_MARGIN_OK; the carry-over (>= CARRY_MIN_FE) then needs a margin >= 0.131 (wrong maps measured <= 0.057)."""
 
     ART_X, TRACK, STEP = 3, 8, 2
 
     def __init__(self, json_path, png_path):
-        from ..geometry import floor_on_edge, load_files, register
-        self._fe, self._reg = floor_on_edge, register
+        from ..geometry import art_corr, load_files, register
+        self._art, self._reg = art_corr, register
         self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
         self.last = None                                  # last confirmed offset (local tracking while scrolling)
 
-    def _confirmed(self, crop, dx, dy):
-        fe = self._fe(crop, self.geo, dx, dy)
-        if fe >= FLOOR_OK:
+    def _peak(self, crop, dx0, dy0, rx=1, ry=2):
+        """(dx, dy, confidence): the colour-art peak within +-rx / +-ry of a candidate and its margin over the four
+        one-pixel neighbours (a unique sharp peak occurs only at the correct alignment of the correct map)."""
+        memo = {}
+
+        def art(dx, dy):
+            if (dx, dy) not in memo:
+                v = self._art(crop, self.geo, dx, dy); memo[(dx, dy)] = -1.0 if v is None else v
+            return memo[(dx, dy)]
+        dx, dy = max(((x, y) for y in range(dy0 - ry, dy0 + ry + 1) for x in range(dx0 - rx, dx0 + rx + 1)),
+                     key=lambda o: art(*o))
+        margin = art(dx, dy) - max(art(dx - 1, dy), art(dx + 1, dy), art(dx, dy - 1), art(dx, dy + 1))
+        return dx, dy, round(max(0.0, min(1.0, FLOOR_OK * margin / ART_MARGIN_OK)), 6)
+
+    def _confirmed(self, crop, dx, dy, rx=1, ry=2):
+        dx, dy, conf = self._peak(crop, dx, dy, rx, ry)
+        if conf >= FLOOR_OK:
             self.votes[(dx, dy)] += 1; self.last = (dx, dy)
-        return dx, dy, fe
+        return dx, dy, conf
 
     def __call__(self, crop):
         if crop is None or crop.size == 0:
             return None
         if self.votes and self.votes.most_common(1)[0][1] >= VOTES:
-            off = self.votes.most_common(1)[0][0]; fe = self._fe(crop, self.geo, *off)
-            if fe >= FLOOR_OK:
-                return off[0], off[1], fe
+            off = self.votes.most_common(1)[0][0]
+            dx, dy, conf = self._peak(crop, *off, rx=0, ry=0)                  # cheap re-check: still the sharp peak?
+            if conf >= FLOOR_OK:
+                return dx, dy, conf
             self.votes.clear()
         if self.last is not None:                         # scrolled a little: track locally first
             lx, ly = self.last
@@ -148,7 +176,7 @@ class Localizer:
               and fe >= CARRY_MIN_FE and now - self._confirmed[2] <= CARRY_S):
             carried = True
         else:
-            return Loc("UNCERTAIN", reason=f"registration not confirmed (floor-on-edge {fe:.2f})", offset=(dx, dy))
+            return Loc("UNCERTAIN", reason=f"registration not confirmed (score {fe:.2f})", offset=(dx, dy))
         gx, gy = marker[0] - dx, marker[1] - dy
         below = self.floors_below(gx, gy); best = below[0] if below else None
         nearby = [q for q in self.g["ropes"] if abs(gx - q["x"]) <= ROPE_X]

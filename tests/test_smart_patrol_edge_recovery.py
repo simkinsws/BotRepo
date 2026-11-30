@@ -32,7 +32,7 @@ def rows(d):
     out = [r for r in map(json.loads, (d / "session.jsonl").read_text(encoding="utf8").splitlines())
            if "t" in r and ((r.get("offset") and r.get("marker")) or r.get("sent", "").startswith("character missing"))]
     for r in out:
-        m = re.search(r"floor-on-edge ([0-9.]+)", r.get("reason") or "")
+        m = re.search(r"(?:floor-on-edge|score) ([0-9.]+)", r.get("reason") or "")
         carried = r.get("loc") and len(r["loc"]) > 5 and r["loc"][5] == "registration carried over"
         r["fe"] = float(m.group(1)) if m else (0.79 if carried else 0.9)          # carried frames: a dip, same offset
     # the score is logged only when the registration is NOT confirmed, and 'carried' only on PLATFORM / ROPE readings.
@@ -46,7 +46,7 @@ def rows(d):
         if r.get("offset") and "registration not confirmed" in (r.get("reason") or "") and r["fe"] >= CARRY_MIN_FE:
             for q in out:
                 if (q.get("offset") == r["offset"] and r["t"] - CARRY_S < q["t"] < r["t"]
-                        and "floor-on-edge" not in (q.get("reason") or "")):
+                        and not re.search(r"(?:floor-on-edge|score) [0-9]", q.get("reason") or "")):
                     q["fe"] = min(q["fe"], 0.79)
     return out
 

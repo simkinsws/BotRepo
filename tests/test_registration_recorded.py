@@ -55,12 +55,17 @@ class TestRecordedRegistration(unittest.TestCase):
         self.assertTrue(all(abs(dy - (-53)) <= 1 for _, dy, _ in ok), ok)
 
     def test_vertical_offset_unchanged_on_static_views(self):
+        """one constant dy on a static view. The logged values came from the floor-on-edge registration, which favours the
+        row below the walking surface (REGISTRATION_METRIC_FINDINGS.md): the colour-art peak keeps Ant Tunnel I's dy and is
+        one row higher on Mushroom Garden (48/48 stills) - at most one row from the old value, never a different alignment."""
         for key in ("mg1", "at1"):
-            run, mid, _ = RUNS[key]; reg = provider(mid)
+            run, mid, _ = RUNS[key]; reg = provider(mid); dys = set()
             for s, c in crops(run, 15):
                 dx, dy, fe = reg(c)
                 if fe >= FLOOR_OK and s.get("logged_reg"):
-                    self.assertEqual(dy, s["logged_reg"][1], (key, s["frame"]))
+                    dys.add(dy)
+                    self.assertLessEqual(abs(dy - s["logged_reg"][1]), 1, (key, s["frame"]))
+            self.assertEqual(len(dys), 1, (key, dys))
 
     def test_scrolling_is_tracked_without_full_searches(self):
         run, mid, _ = RUNS["at1_scroll"]; reg = provider(mid)
@@ -76,6 +81,26 @@ class TestRecordedRegistration(unittest.TestCase):
                     continue
                 for c in sample:
                     self.assertLess(provider(other)(c)[2], FLOOR_OK, (key, other))
+
+
+GROUND = OUT / "movement_100040000_20261130_210127"     # read-only FSoE ground walk x 6 -> 163.5 (no input sent)
+
+
+@unittest.skipUnless((GROUND / "observations.jsonl").exists(), "FSoE ground recording not available")
+class TestForestGround(unittest.TestCase):
+    """M3-G runs 4 / 5 froze at ground x 155-165: the floor-on-edge share confirmed a 1-row-wrong dy -52 on the way and then
+    rejected the correct -53 where the game scene behind the translucent minimap is busy (0/28 frames). The colour-art
+    peak confirms one constant offset along the whole recorded ground (REGISTRATION_METRIC_FINDINGS.md)."""
+
+    def test_the_whole_ground_is_confirmed_at_one_offset_including_the_freeze_spot(self):
+        reg = provider("100040000"); out = []
+        for r in map(json.loads, (GROUND / "observations.jsonl").read_text(encoding="utf8").splitlines()):
+            if r.get("still") and r.get("marker") and (GROUND / r["still"]).exists():
+                out.append((r["marker"], reg(cv2.imread(str(GROUND / r["still"]))[71:185, 5:223])))
+        self.assertGreaterEqual(len(out), 60)
+        self.assertTrue([m for m, _ in out if m[0] >= 160])                        # the freeze spot is covered
+        self.assertTrue(all(o[2] >= FLOOR_OK for _, o in out), [(m, o) for m, o in out if o[2] < FLOOR_OK][:3])
+        self.assertEqual({o[:2] for _, o in out}, {(1, -53)})
 
 
 if __name__ == "__main__":

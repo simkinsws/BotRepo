@@ -37,7 +37,7 @@ def session_rows():
     rows = [r for r in map(json.loads, (RUN1 / "session.jsonl").read_text(encoding="utf8").splitlines())
             if "t" in r and r.get("offset") and r.get("marker")]                # (the final E-stop row has neither)
     for r in rows:                                   # the score is logged in the reason of unconfirmed frames only
-        m = re.search(r"floor-on-edge ([0-9.]+)", (r.get("reason") or ""))
+        m = re.search(r"(?:floor-on-edge|score) ([0-9.]+)", (r.get("reason") or ""))
         r["fe"] = float(m.group(1)) if m else 0.9
     return rows
 
