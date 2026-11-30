@@ -375,7 +375,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Mock: the two stuck starts now navigate.
     - Targeted regression 194 OK. Review GIFs: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/gifs_startup/`.
     - Physical effect: unverified live.
-  - Next: supervised start tests from operator-chosen positions (platform edge, next to a rope or ladder, on a rope or ladder). Needs authorization; the user is away, so no game input.
+  - Offline checkpoint ACCEPTED (user): tag `startup-step-accepted-offline` = ec94c3f.
+    - Do NOT pursue the remaining start-up edge cases before practical validation: dense rope clusters, small overlapping floor pieces, hanging low on a rope.
+    - Known limitations are listed at the top of `C:/GIT/MAPLE_BOT_CONTEXT/HANDOFF.md`.
+    - Provide labelled review GIFs (real vs simulated, lightweight) for meaningful milestones (user). Script: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/startup_gifs.py`.
+  - Next (planned for the next day): supervised start tests from operator-chosen positions (platform edge, next to a rope or ladder, on a rope or ladder). Needs the operator and authorization. No implementation or game input before then.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
