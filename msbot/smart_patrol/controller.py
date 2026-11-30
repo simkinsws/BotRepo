@@ -8,7 +8,8 @@ only onto the expected platform. The session executor consumes these intents.
 Safety rules:
   S1 disabled by default -> PAUSED, no action.            S2 position unknown / unconfirmed -> PAUSED (no grace).
   S3 climb only verified links of the current region.     S4 unexpected landing -> latch in Stage 2 validation.
-  S5 abandon a failed local grab in recovery mode. A stuck or overdue climb latches.
+  S5 abandon a failed local grab in recovery mode. A stuck, overdue or wrong-rope climb latches in strict validation
+     and is abandoned in product mode (D70); a rope abandoned twice is avoided for the rest of the session.
   S6 monster data older than max_monster_age_s -> no new target / attack (planner WAIT, existing cached-list rule).
   S7 after an attack, the next attack needs a monster picture captured AFTER it.
   S8 once latched, only reset() (a new Start) clears it."""
@@ -117,6 +118,7 @@ class Controller:
         self.gxs = []
         self._seen_t = None; self._gap_keep = None          # last localized frame; climb evidence pending a short gap
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
+        self.abandon_count = {}                            # rope -> legs abandoned there this session
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -213,7 +215,7 @@ class Controller:
             r = self.world.links[self.leg.rope]
             limit = self.cfg.climb_timeout_s + (r["bottom"] - r["top"]) / self.cfg.climb_min_px_s
             if now - self.mode_t > limit:
-                return self._latch(f"climb on rope {self.leg.rope} did not finish within {limit:.0f} s")
+                return self._climb_failed(f"climb on rope {self.leg.rope} did not finish within {limit:.0f} s", now)
         else:
             self.climb_advanced = False; self.end_t = None
         if (self.mode == "CLIMB" and not self.cfg.validate_transitions and loc.status == "PLATFORM"
@@ -518,7 +520,7 @@ class Controller:
                     self.climb_offsets = (self.climb_offsets + [obs.marker[0] - (leg.x + loc.offset[0])])[-60:]
                 self.progress = (loc.y, now)
             elif now - self.progress[1] > self.cfg.climb_no_move_s:
-                return self._latch(f"stuck on rope {leg.rope}: no progress while climbing")     # genuine
+                return self._climb_failed(f"stuck on rope {leg.rope}: no progress while climbing", now)
             return Intent("CLIMB", leg.direction, f"climbing {leg.direction} rope {leg.rope}", self.platform, leg)
         if loc.status == "ROPE":                                                                # S3 / S4
             # STACKED ropes (real O1 climbs of Ant Tunnel I rope 5: the last frames before platform 4 read rope 3,
@@ -535,7 +537,7 @@ class Controller:
                          or (other["top_platform"] if up else other["bottom_platform"]) == leg.start)):
                 return Intent("CLIMB", leg.direction, f"junction of rope {leg.rope} and stacked rope {loc.rope} "
                               f"(ambiguous: not progress, not arrival)", self.platform, leg)
-            return self._latch(f"on rope {loc.rope} instead of rope {leg.rope}")
+            return self._climb_failed(f"on rope {loc.rope} instead of rope {leg.rope}", now)
         if loc.status == "PLATFORM" and loc.platform == leg.start:
             started = self.progress[1] if self.progress else self.mode_t
             window = self.cfg.grab_window_s if leg.entry == "jump_up" else self.cfg.climb_no_move_s
@@ -585,17 +587,30 @@ class Controller:
             return Intent("TRAVEL", None, f"{why} - pushed away, lining up again", self.platform, self.leg)
         return self._abandon(why, now)
 
+    def _climb_failed(self, why, now):
+        """an ordinary failed climb (timeout, no progress on the rope, wrong rope; D68/D70): strict validation latches,
+        product mode gives up the leg through the existing abandon mechanism (rope avoided, re-plan from here)."""
+        if self.cfg.validate_transitions:
+            return self._latch(why)
+        return self._abandon(why, now)
+
     def _abandon(self, why, now):
-        """failed local operation: in recovery mode give up THIS leg, avoid the rope for a while, keep patrolling."""
+        """failed local operation: in recovery mode give up THIS leg, avoid the rope for a while, keep patrolling.
+        Product mode: a rope abandoned a second time is avoided for the rest of the session (no endless retry cycle;
+        an abandoned route is acceptable, D66/D70)."""
         if not self.cfg.recovery:
             return self._latch(why)
         rope = self.leg.rope if self.leg else None
+        tail = ""
         if rope is not None:
-            self.nav.block(rope, now + self.cfg.rope_cooldown_s)
+            n = self.abandon_count[rope] = self.abandon_count.get(rope, 0) + 1
+            final = n >= 2 and not self.cfg.validate_transitions
+            self.nav.block(rope, float("inf") if final else now + self.cfg.rope_cooldown_s)
             self.abandoned = self.leg if self.mode == "CLIMB" else None
+            tail = (f", rope {rope} avoided for the rest of the session" if final
+                    else f", rope {rope} avoided for {self.cfg.rope_cooldown_s:.0f} s")
         self.mode, self.leg, self.attempts, self.walk = "FARM", None, 0, None
         self.flips, self.last_tap = 0, None; self.nav.reached = set()
-        tail = f", rope {rope} avoided for {self.cfg.rope_cooldown_s:.0f} s" if rope is not None else ""
         return Intent("WAIT", None, f"{why} - leg abandoned{tail}", self.platform, recovered="abandoned")
 
     def _displaced(self, new, why):
