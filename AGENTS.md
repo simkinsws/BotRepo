@@ -360,7 +360,14 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
       Both falls were recovered.
     - On long platform 5: ~55 s of patrol, 10 turns at both ends, 0 FALLS (run 7, same platform, fell at its first right-end turn).
     - 0 registration failures. No rope or ladder used. The abandon and step-back paths are still UNVERIFIED LIVE.
-  - Next: the user's review of run 8.
+  - Speed-aware turns ACCEPTED (user): tag `m3-speed-aware-turns-accepted` = 12676fd (code 9443ce8).
+    - ACCEPTED LIMITATION, not to be pursued: turns on very short (~8 px) platforms can still fall.
+    - DOCUMENTED, not investigated: in run 8 platform 5's available rope (rope 0 to platform 2) was not used.
+  - NEXT PRIORITY (user): arbitrary-position start-up, including starts near platform edges, ropes and ladders.
+    - Proposal, NOT implemented: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STARTUP_PROPOSAL.md`.
+    - Four failure kinds: edge, next to a rope, on a rope, floor piece at the marker's height.
+    - Fix: one bounded start-up step to a spot where the unchanged calibration works. It is limited to 3 steps; on a known rope it climbs down.
+    - Awaiting approval.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
