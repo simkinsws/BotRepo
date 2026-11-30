@@ -64,7 +64,13 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - descent tap size;
     - repetitive traversal while another route is blocked;
     - calibration needs a start >= 3 minimap px from a rope.
-  - Next: a supervised input re-run at Ant Tunnel I (ladder 3 down, rope 5 down). Needs the user's authorization.
+  - Descent re-run (user-authorized, `poc_out/o3_descent_session_20261130-140801`): ladder descent 0/1.
+    - A vertical structure about 40 px right of the ladder centre passed the frozen rope criteria first, so the ladder rule never ran.
+    - Down was pressed twice at that structure (no grab), then the leg was abandoned. Live ladder descents: 0/4.
+  - Self-review: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/GENERALIZATION_REVIEW.md`. Verdict: keep the architecture.
+    - Stop adding Ant Tunnel I recognition heuristics. Treat screen hits as hints, and enter by game feedback with bounded retries (a descent probe; standing jump-grab).
+    - Validate on a second map next (read-only first; new maps need user direction).
+    - `ladder_top_hit` is a candidate for removal.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
