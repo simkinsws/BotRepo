@@ -21,6 +21,14 @@ if HAVE:
     from tests.test_ui import Loop, pump
 
 
+def _dispose(w):
+    """close AND destroy the test window: close() only hides it, and under the offscreen platform a hidden window can
+    stay QApplication.activeWindow() for later test modules (test_confirmations then saw it as the dialog parent)."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    w.close(); w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 class Clip:
     def __init__(self):
         self.text = None
@@ -39,7 +47,7 @@ class Bridge(unittest.TestCase):
     def setUp(self):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True); self.d = d
         st = ConfigStore(d); st.save_profile(S.profile())
-        self.w = ModernWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left")))); self.addCleanup(self.w.close)
+        self.w = ModernWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left")))); self.addCleanup(_dispose, self.w)
         self.c = self.w.classic; self.svc = SS.for_window(self.w)
         self.replies, self.maps, self.clip, self.t, self.hist = [], [], Clip(), [0.0], []
         self.b = CB.CommandBridge(self.w, self.svc, self.replies.append, self.maps.append, self.clip, d / "exports",
