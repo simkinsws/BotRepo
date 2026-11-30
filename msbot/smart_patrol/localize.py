@@ -36,13 +36,30 @@ class Loc:
 
 
 class RegistrationOffset:
-    """Offline / replay offset provider: existing registration until an offset is established by vote, then cheap
-    re-verification (as the display GeometryLayer does)."""
+    """Offline / replay / live offset provider: existing registration until an offset is established by vote, then cheap
+    re-verification (as the display GeometryLayer does). The returned score is always floor_on_edge AT the returned
+    offset (confirmation unchanged: >= FLOOR_OK).
+    2026-11-30 (REGISTRATION_ASSESSMENT.md, recorded Mushroom Garden / Ant Tunnel I / Forest South of Ellinia):
+      - x by the map ART (geometry.art_corr, +-ART_X px around the edge result): the edge correlation and the floor
+        check are nearly flat in x and chose dx 2 where the art and the climbed ropes put it at 1 / ~0;
+      - search range from the minimap and map sizes (geometry.search_range): a scrolled / clipped window was outside
+        the fixed DY range (Forest South of Ellinia dy -53) and could never be confirmed;
+      - a scrolling minimap changes the offset every few frames: first re-register within +-TRACK px of the last
+        confirmed offset (~20 ms) before a full coarse-to-fine search (was a full 0.6-0.7 s search per scroll step)."""
+
+    ART_X, TRACK, STEP = 3, 8, 2
 
     def __init__(self, json_path, png_path):
         from ..geometry import floor_on_edge, load_files, register
         self._fe, self._reg = floor_on_edge, register
         self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
+        self.last = None                                  # last confirmed offset (local tracking while scrolling)
+
+    def _confirmed(self, crop, dx, dy):
+        fe = self._fe(crop, self.geo, dx, dy)
+        if fe >= FLOOR_OK:
+            self.votes[(dx, dy)] += 1; self.last = (dx, dy)
+        return dx, dy, fe
 
     def __call__(self, crop):
         if crop is None or crop.size == 0:
@@ -52,11 +69,16 @@ class RegistrationOffset:
             if fe >= FLOOR_OK:
                 return off[0], off[1], fe
             self.votes.clear()
-        _, dx, dy = self._reg(crop, self.geo); self.registrations += 1
-        fe = self._fe(crop, self.geo, dx, dy)
-        if fe >= FLOOR_OK:
-            self.votes[(dx, dy)] += 1
-        return dx, dy, fe
+        if self.last is not None:                         # scrolled a little: track locally first
+            lx, ly = self.last
+            _, dx, dy = self._reg(crop, self.geo, dxs=range(lx - self.TRACK, lx + self.TRACK + 1),
+                                  dys=range(ly - self.TRACK, ly + self.TRACK + 1), art_x=self.ART_X)
+            dx, dy, fe = self._confirmed(crop, dx, dy)
+            if fe >= FLOOR_OK:
+                return dx, dy, fe
+            self.last = None
+        _, dx, dy = self._reg(crop, self.geo, sized=True, step=self.STEP, art_x=self.ART_X); self.registrations += 1
+        return self._confirmed(crop, dx, dy)
 
 
 class Localizer:

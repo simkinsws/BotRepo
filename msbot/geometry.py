@@ -71,7 +71,7 @@ def load_files(json_path, png_path, gid=None):
         for u in np.linspace(0, 1, max(2, int(abs(x2 - x1)) + 1)):
             pts.append((x1 + u * (x2 - x1), y1 + u * (y2 - y1)))
     return dict(id=gid, w=j.get("w"), h=j.get("h"), floors=segs, ropes=[tuple(map(float, r)) for r in j["ropes"]],
-                platforms=list(groups.values()), edges=_edges(png), points=np.array(pts, np.float32))
+                platforms=list(groups.values()), edges=_edges(png), points=np.array(pts, np.float32), art=png)
 
 
 def _edges(img):
@@ -79,22 +79,72 @@ def _edges(img):
     return cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
 
 
-def register(crop, geo):
-    """(corr, dx, dy): geometry origin relative to the minimap crop. Correlation over the overlap only."""
-    A, T = _edges(crop), geo["edges"]; H, W = A.shape; h, w = T.shape; best = (-2.0, 0, 0)
-    for dy in DY:
-        ay1, ay2 = max(0, dy), min(H, dy + h)
-        if ay2 - ay1 < MIN_OVERLAP * h:
-            continue
-        for dx in DX:
-            ax1, ax2 = max(0, dx), min(W, dx + w)
-            if ax2 - ax1 < MIN_OVERLAP * w:
-                continue
-            a = A[ay1:ay2, ax1:ax2]; t = T[ay1 - dy:ay2 - dy, ax1 - dx:ax2 - dx]
-            a = a - a.mean(); t = t - t.mean(); d = np.sqrt((a * a).sum() * (t * t).sum())
-            c = float((a * t).sum() / d) if d > 0 else -1.0
-            if c > best[0]:
-                best = (c, dx, dy)
+def _corr(A, T, dx, dy):
+    """edge correlation of one offset over the overlap, or None when the overlap is too small."""
+    H, W = A.shape; h, w = T.shape
+    ay1, ay2 = max(0, dy), min(H, dy + h)
+    ax1, ax2 = max(0, dx), min(W, dx + w)
+    if ay2 - ay1 < MIN_OVERLAP * h or ax2 - ax1 < MIN_OVERLAP * w:
+        return None
+    a = A[ay1:ay2, ax1:ax2]; t = T[ay1 - dy:ay2 - dy, ax1 - dx:ax2 - dx]
+    a = a - a.mean(); t = t - t.mean(); d = np.sqrt((a * a).sum() * (t * t).sum())
+    return float((a * t).sum() / d) if d > 0 else -1.0
+
+
+def search_range(crop_shape, geo, pad=8):
+    """offsets to search: the fixed DX / DY ranges, widened when the minimap shows only part of a larger map (scrolled
+    or clipped window) - derived from the two sizes, never narrower than before, no map-specific value."""
+    H, W = crop_shape[:2]; h, w = geo["edges"].shape
+    lo_x, hi_x = min(0, W - w) - pad, max(0, W - w) + pad
+    lo_y, hi_y = min(0, H - h) - pad, max(0, H - h) + pad
+    return range(min(DX.start, lo_x), max(DX.stop, hi_x + 1)), range(min(DY.start, lo_y), max(DY.stop, hi_y + 1))
+
+
+def art_corr(crop, geo, dx, dy):
+    """colour correlation only where the map image has art (its background is black, the live minimap has a
+    background and window texture). Sensitive to x, unlike the floor check. None when too little overlaps."""
+    A = crop.astype(np.float32); T = geo["art"].astype(np.float32); H, W = A.shape[:2]; h, w = T.shape[:2]
+    ay1, ay2 = max(0, dy), min(H, dy + h); ax1, ax2 = max(0, dx), min(W, dx + w)
+    if ay2 <= ay1 or ax2 <= ax1:
+        return None
+    a = A[ay1:ay2, ax1:ax2].reshape(-1, 3); t = T[ay1 - dy:ay2 - dy, ax1 - dx:ax2 - dx].reshape(-1, 3)
+    m = t.sum(axis=1) > 0
+    if m.sum() < 50:
+        return None
+    a = a[m] - a[m].mean(0); t = t[m] - t[m].mean(0); d = np.sqrt((a * a).sum() * (t * t).sum())
+    return float((a * t).sum() / d) if d > 0 else None
+
+
+def register(crop, geo, dxs=None, dys=None, step=1, art_x=0, sized=False):
+    """(corr, dx, dy): geometry origin relative to the minimap crop. Correlation over the overlap only.
+    Defaults = the original exhaustive search over DX x DY. Options (Smart Patrol RegistrationOffset):
+      dxs / dys  offsets to search (e.g. search_range(), or a small window around the last offset while scrolling);
+      step > 1   coarse grid first, then every offset within +-step of the 3 best coarse candidates;
+      art_x > 0  choose x within +-art_x of the edge result by art_corr (the edge correlation is nearly flat in x);
+      sized      search search_range(crop, geo) instead of DX x DY (scrolled / clipped minimap windows)."""
+    A, T = _edges(crop), geo["edges"]
+    if sized:
+        dxs, dys = search_range(crop.shape, geo)
+    dxs = DX if dxs is None else dxs; dys = DY if dys is None else dys
+    if step > 1:
+        coarse = [(c, dx, dy) for dy in dys[::step] for dx in dxs[::step] if (c := _corr(A, T, dx, dy)) is not None]
+        cand = {(dx + i, dy + j) for _, dx, dy in sorted(coarse, reverse=True)[:3]
+                for i in range(-step, step + 1) for j in range(-step, step + 1)}
+        grid = sorted(((dx, dy) for dx, dy in cand if dx in dxs and dy in dys), key=lambda o: (o[1], o[0]))
+    else:
+        grid = [(dx, dy) for dy in dys for dx in dxs]
+    best = (-2.0, 0, 0)
+    for dx, dy in grid:
+        c = _corr(A, T, dx, dy)
+        if c is not None and c > best[0]:                              # first maximum in (dy, dx) order wins
+            best = (c, dx, dy)
+    if art_x and best[0] > -2.0:
+        _, dx0, dy = best
+        scores = {dx: s for dx in range(dx0 - art_x, dx0 + art_x + 1) if (s := art_corr(crop, geo, dx, dy)) is not None}
+        if scores:
+            dx = max(scores, key=scores.get)
+            c = _corr(A, T, dx, dy)
+            best = (c if c is not None else best[0], dx, dy)
     return best
 
 

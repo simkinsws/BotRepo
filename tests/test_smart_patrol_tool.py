@@ -138,9 +138,14 @@ class TestRecordedRopeApproach(unittest.TestCase):
             self.assertFalse(json.loads((run / "summary.json").read_text())["live"])
             rows = [json.loads(line) for line in (run / "session.jsonl").read_text().splitlines()]
             checked = [r for r in rows if r.get("screen_rope")]
-            self.assertEqual([r["screen_rope"] for r in checked], [{"rope": 4, "x": None}])
+            # rope 4 hangs visibly at screen x ~406 in this frame (inspected: registration_visual/MG_ev00049_rope4_zoom.png).
+            # Before the registration x correction (2026-11-30) the coarse centre was 32 px off (dx 2 instead of ~0)
+            # and this measurement was None (leg abandoned); the abandon-on-miss path is covered by the Stage 2
+            # hidden-rope tests.
+            self.assertEqual([r["screen_rope"]["rope"] for r in checked], [4])
+            self.assertAlmostEqual(checked[0]["screen_rope"]["x"], 406, delta=2)
             self.assertEqual(checked[0]["loc"][:2], ["PLATFORM", 0])
-            self.assertEqual((checked[0]["recovered"], checked[0]["held"]), ("abandoned", []))
+            self.assertNotEqual(checked[0]["recovered"], "abandoned")
             self.assertIsNone(checked[0]["level_change"])
 
 
