@@ -14,6 +14,23 @@ Current authorization covers offline work and one supervised, read-only observat
 
 Final-POC requirement (user, 2026-11-30): ordinary knock-backs and falls onto a known platform must be recovered (re-plan from the landing platform, recovery mode), not a permanent stop; Stage 2 validation mode keeps latching for supervised acceptance. Real evidence: Mushroom Garden run 1 (tests/test_smart_patrol_knockback.py) and Ant Tunnel I (tests/test_smart_patrol_knockback_at1.py). Keep physical grab tolerance independent of controller settings. Pixel repeatability, a detector hit and an accepted mock landing each answer different questions. Retain negative cases for occlusion, stale registration and unexpected landings. Avoid map-specific exceptions, threshold relaxation, research restarts, UI work and model training.
 
+## Delivery priorities (D62, 2026-11-30, user; Claude and Codex)
+
+Milestone-oriented product delivery on the current architecture (checkpoint c47b99e; D61 approved, the BRBXP / technology comparison is closed). Priorities, strictly in order:
+1. Rope navigation.
+2. The measured ladder gaps.
+3. Connected-platform coverage.
+4. Disturbance recovery.
+5. Integrated behaviour.
+6. Long-term stability.
+
+Current milestone M1: Ant Tunnel I rope 5. Acceptance criteria, evidence and required observations are in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_ROPE5_ACCEPTANCE.md`.
+- Deferred: Dashboard, UI, optional features and non-blocking performance work.
+- Do not start architecture investigations, broad simulation campaigns or technology comparisons.
+- No production change without a demonstrated need. No change of physics assumptions or acceptance thresholds to make tests pass.
+- Stop rule: after two focused cycles without measurable progress, stop and reassess with the user instead of adding patches.
+- Success means demonstrated functionality, not the number of tests, commits or lines.
+
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
 When the user is at the computer, prioritize short, supervised, read-only gameplay observations in the authorized private Cosmic lab.
