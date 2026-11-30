@@ -37,10 +37,15 @@ class TestSafety(unittest.TestCase):
             if 40 <= k < 50:
                 self.assertEqual(it.state, "PAUSED"); self.assertIsNone(sink.held)
 
-    def test_start_at_a_rope_pauses_with_a_clear_reason(self):
+    def test_start_at_a_rope_steps_clear_and_calibrates(self):
+        """was a permanent pause ('start on open ground'); since the start-up step (roadmap step 3) the bot walks to the
+        nearest spot where the unchanged calibration can sample, then localizes."""
         g = S.SimGame("104030001", 1, start=(0, 91.5))                   # 1.1 px from rope 3
-        _, _, sink, out, _ = S.run("104030001", 1, 10, game=g)
-        self.assertIn("start on open ground", out[-1].reason); self.assertFalse([e for e in sink.log if e[0] == "send"])
+        _, ctl, sink, out, _ = S.run("104030001", 1, 10, game=g)
+        k = next(i for i, it in enumerate(out) if it.recovered == "startup step")
+        self.assertEqual(out[k].action, "right" if 91.5 >= [q for q in ctl.loc.g["ropes"] if q["i"] == 3][0]["x"] else "left")
+        self.assertEqual({it.state for it in out[:k]}, {"PAUSED"})       # nothing before the start-up step
+        self.assertIsNotNone(ctl.loc.height()); self.assertEqual(ctl.platform, 0)
 
     def test_s4_unsanctioned_level_change_latches(self):
         def teleport(k, g):
@@ -153,10 +158,16 @@ class TestParts(unittest.TestCase):
         o, off, _ = g.observe(); x = loc.locate(o.marker, off, prefer=0)
         self.assertEqual((x.status, x.platform), ("PLATFORM", 0))
 
-    def test_calibration_cannot_start_under_a_tiny_floor_piece_and_stays_paused(self):
-        g = S.SimGame("104040001", 1, start=(0, 25.75))                   # documented start limitation
+    def test_a_start_under_a_tiny_floor_piece_steps_out_and_calibrates(self):
+        """was a documented start limitation (permanent pause): the calibration uses the nearest floor, here a piece at
+        the marker's height; the start-up step walks to the nearest spot where it can sample."""
+        g = S.SimGame("104040001", 1, start=(0, 25.75))
         _, ctl, sink, out, _ = S.run("104040001", 1, 10, game=g)
-        self.assertEqual(out[-1].state, "PAUSED"); self.assertFalse([e for e in sink.log if e[0] == "send"])
+        steps = [it for it in out if it.recovered == "startup step"]
+        self.assertEqual(len(steps), 1)
+        k = out.index(steps[0])
+        self.assertEqual({it.state for it in out[:k]}, {"PAUSED"})
+        self.assertIsNotNone(ctl.loc.height()); self.assertEqual(ctl.platform, 0)
 
     def test_monster_sources_share_one_interface(self):
         from rb8.diagnostics import Result

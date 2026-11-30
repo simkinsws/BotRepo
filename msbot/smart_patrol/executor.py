@@ -127,7 +127,7 @@ class SmartPatrolSession:
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
         self.progress_ref = None; self.last_progress = clock()   # watchdog: last marker / level change / attack
-        self.events = {"abandoned": 0, "displaced": 0, "late grab": 0, "edge": 0, "step back": 0}
+        self.events = {"abandoned": 0, "displaced": 0, "late grab": 0, "edge": 0, "step back": 0, "startup step": 0}
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
 

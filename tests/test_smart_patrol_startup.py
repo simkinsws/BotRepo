@@ -1,0 +1,166 @@
+"""Arbitrary-position start-up (roadmap step 3, user-approved 2026-11-30; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STARTUP_PROPOSAL.md).
+
+Real evidence: 22 recorded open-ground starts calibrate in ~2 s (unchanged). Starts where the unchanged height
+calibration can never sample stayed paused for good: a platform EDGE (run 8 start 1, FSoE: the marker 1.1 px beyond
+platform 15's stored end), NEXT TO a rope / ladder (O3 run B2, Ant Tunnel I: ladder 3 at 2.1 px), ON a rope, a floor
+piece at the marker's height (mock Land of Wild Boar seed 2). Rule (Controller._startup_step): after startup_wait_s
+without a sample (fresh frames, registration CONFIRMED, marker still) ONE bounded step, at most startup_steps per
+session: on a known rope with NOTHING to stand on within the calibration range -> climb down (no-movement is never taken
+as evidence of hanging); otherwise walk toward the nearest spot where the unchanged calibration rule would sample.
+Replays check decisions only (open loop); the physical start needs supervised validation."""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import smart_patrol_sim as S  # noqa: E402
+import test_smart_patrol_stage2 as T  # noqa: E402
+from msbot import geometry_catalog as GC  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, VitalObs  # noqa: E402
+from msbot.smart_patrol import geograph  # noqa: E402
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
+from msbot.smart_patrol.localize import H_MAX, H_MIN  # noqa: E402
+from test_smart_patrol_edge_recovery import OUT, replay  # noqa: E402
+
+CFG = SmartPatrolConfig(enabled=True, movement_only=True)
+EDGE = OUT / "run8_start1_calibration_session_20261130-222151"          # FSoE, platform 15's left end
+NEAR_LADDER = OUT / "o3_runB2_session_20261130-130958"                   # Ant Tunnel I, ladder 3 at 2.1 px
+OPEN = OUT / "m3g_run6_product_session_20261130-213947"                  # FSoE, the usual open-ground start
+cat = GC.Catalog(GC.ROOT)
+
+
+def start_at(mid, marker, dx, dy, fe=0.9, seconds=4.0, cfg=CFG, move=False):
+    """a fresh controller fed the same (or a moving) frame: the first start-up step, calibration or nothing."""
+    c = Controller(geograph.load(GC.ROOT / cat.maps[mid]["json"]), FarmConfig(), cfg)
+    for k in range(int(seconds / 0.1)):
+        mk = (marker[0] + (k % 2) if move else marker[0], marker[1])
+        o = Observation(frame_id=k, t=0.1 * k, capture=CaptureStatus.OK, foreground=True,
+                        player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                        marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
+        it = c.tick(o, (dx, dy, fe), None, 0.1 * k)
+        if it.recovered == "startup step" or c.platform is not None:
+            return c, it
+    return c, it
+
+
+def steps(out):
+    return [(round(r["t"], 2), it.action) for r, it, _ in out if it.recovered == "startup step"]
+
+
+@unittest.skipUnless(EDGE.exists() and NEAR_LADDER.exists() and OPEN.exists(), "session logs not available")
+class TestRecordedStarts(unittest.TestCase):
+    def test_platform_edge_start_walks_onto_the_platform(self):
+        _, out = replay(EDGE, validate=False)                    # live: 8.9 s 'calibrating' until the operator stopped
+        st = steps(out)
+        self.assertTrue(st and st[0][0] >= CFG.startup_wait_s and st[0][1] == "right", st)   # platform 15 is right
+        self.assertLessEqual(len(st), CFG.startup_steps)          # open loop: the frames never change -> bounded
+
+    def test_start_next_to_a_ladder_walks_away_from_it(self):
+        _, out = replay(NEAR_LADDER, map_id="105050000", validate=False)   # live: never localized
+        st = steps(out)
+        self.assertTrue(st and st[0][1] == "right", st)           # ladder 3 is 2.1 px to the left
+        self.assertNotIn("down", {a for _, a in st})              # a floor is in range: never a climb
+
+    def test_open_ground_start_is_unchanged(self):
+        ctl, out = replay(OPEN, validate=False)
+        self.assertFalse(steps(out))
+        first = next(r["t"] for r, it, l in out if ctl is not None and it.state not in ("PAUSED",))
+        self.assertLess(first, 2.5)
+
+
+class TestRules(unittest.TestCase):
+    EDGE_MK = ("100040000", (70.5, 53.5), 1, -44)                # run 8 start 1
+
+    def test_nothing_without_a_confirmed_registration_or_in_strict_validation_or_while_moving(self):
+        mid, mk, dx, dy = self.EDGE_MK
+        self.assertEqual(start_at(mid, mk, dx, dy)[1].recovered, "startup step")           # the positive control
+        self.assertIsNone(start_at(mid, mk, dx, dy, fe=0.75)[1].recovered)                 # carried / unconfirmed
+        strict = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
+        self.assertIsNone(start_at(mid, mk, dx, dy, cfg=strict)[1].recovered)
+        self.assertIsNone(start_at(mid, mk, dx, dy, move=True)[1].recovered)             # marker not still
+
+    def test_at_most_startup_steps_per_session_and_a_wait_before_each(self):
+        mid, mk, dx, dy = self.EDGE_MK
+        c, it = start_at(mid, mk, dx, dy, seconds=20.0)
+        n = 0; t_prev = None
+        for k in range(200):                                    # keep feeding the unchanged frame
+            o = Observation(frame_id=k, t=4.0 + 0.1 * k, capture=CaptureStatus.OK, foreground=True,
+                            player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                            marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
+            it = c.tick(o, (dx, dy, 0.9), None, 4.0 + 0.1 * k)
+            if it.recovered == "startup step":
+                n += 1
+                if t_prev is not None:
+                    self.assertGreaterEqual(4.0 + 0.1 * k - t_prev, CFG.startup_wait_s)
+                t_prev = 4.0 + 0.1 * k
+        self.assertEqual(c._startup_n, CFG.startup_steps)
+        self.assertEqual(it.state, "PAUSED")
+
+    def test_interruptions_restart_the_wait(self):
+        mid, mk, dx, dy = self.EDGE_MK
+        c = Controller(geograph.load(GC.ROOT / cat.maps[mid]["json"]), FarmConfig(), CFG)
+        for k in range(60):                                      # a character-missing frame every 1.5 s
+            if k % 15 == 14:
+                c.interrupt_observation(); continue
+            o = Observation(frame_id=k, t=0.1 * k, capture=CaptureStatus.OK, foreground=True,
+                            player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                            marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
+            self.assertIsNone(c.tick(o, (dx, dy, 0.9), None, 0.1 * k).recovered)
+
+
+class TestEveryRecordedPositionAsAStart(unittest.TestCase):
+    """every 3rd distinct recorded position (supervised session logs + read-only observation recordings; FSoE and Ant
+    Tunnel I) used as a start, with the position its own calibrated localizer established there."""
+
+    def test_never_a_climb_where_the_character_stood_and_a_climb_only_with_nothing_to_stand_on(self):
+        starts = {}
+        for d in sorted(OUT.iterdir()):
+            if (d / "session.jsonl").exists() and (d / "summary.json").exists():
+                mid = json.loads((d / "summary.json").read_text()).get("map")
+                for r in map(json.loads, (d / "session.jsonl").read_text(encoding="utf8").splitlines()):
+                    loc = r.get("loc")
+                    if r.get("marker") and r.get("offset") and loc and loc[0] in ("PLATFORM", "ROPE") and not loc[5]:
+                        starts.setdefault((mid, tuple(r["marker"]), r["offset"][0], r["offset"][1]), loc[0])
+            elif (d / "observations.jsonl").exists():
+                for r in map(json.loads, (d / "observations.jsonl").read_text(encoding="utf8").splitlines()):
+                    reg = r.get("registration")
+                    if r.get("marker") and reg and reg[2] >= 0.8 and r.get("status") in ("PLATFORM", "ROPE") and not r.get("reason"):
+                        starts.setdefault((r.get("map"), tuple(r["marker"]), reg[0], reg[1]), r["status"])
+        keys = sorted(k for k in starts if k[0] in cat.maps)[::3]
+        if len(keys) < 100:
+            self.skipTest("recordings not available")
+        climbs = moves = 0
+        for mid, mk, dx, dy in keys:
+            c, it = start_at(mid, mk, dx, dy)
+            if it.recovered != "startup step":
+                continue
+            moves += 1
+            if it.action == "down":
+                climbs += 1
+                self.assertEqual(starts[(mid, mk, dx, dy)], "ROPE", (mid, mk))            # never where it stood
+                self.assertFalse([g for g, _ in c.loc.floors_below(mk[0] - dx, mk[1] - dy) if H_MIN <= g <= H_MAX])
+        self.assertGreater(moves, 20); self.assertGreater(climbs, 3)
+
+
+class TestClosedLoopMock(unittest.TestCase):
+    """the two mock starts that never calibrated (ladder_hang_mock_check settings) now localize and navigate."""
+
+    def test_formerly_stuck_mock_starts_navigate(self):
+        for mid, seed in (("101040001", 2), ("105050300", 2)):
+            g = S.SimGame(mid, seed, quantize=True, grab_px=0.15)
+            o0 = g.observe
+            g.observe = lambda o0=o0: (lambda o, off, mv: (o, (off[0] + 1, off[1], off[2]), mv))(*o0())
+            _, ctl, ses, _, _, recs = T.run_keys(mid, seed, 60, SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True),
+                                                game=g, limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None))
+            self.assertEqual(ses.events["startup step"], 1, mid)
+            self.assertIsNotNone(ctl.platform, mid)
+            self.assertTrue({"SEARCH", "TRAVEL"} & {r["state"] for r in recs}, mid)
+            self.assertIsNone(ses.early, mid)
+            self.assertFalse([r for r in recs if r["state"] == "PAUSED" and r["held"]], mid)
+
+
+if __name__ == "__main__":
+    unittest.main()

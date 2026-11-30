@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
-from .localize import CARRY_S, H_MAX, H_MIN, ROPE_X, Localizer
+from .localize import CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
@@ -83,6 +83,8 @@ class SmartPatrolConfig:
     validate_transitions: bool = False  # Stage 2 requires screen alignment and observed travel along the planned rope
     step_after_s: float = 1.0         # a navigation pause this long (fresh frames, no key) -> ONE bounded step back (D70)
     step_s: float = 1.0               # longest walking step back (a rope step: that rope's own climb limit)
+    startup_wait_s: float = 2.0       # start-up: no calibration sample possible for this long -> one bounded start-up step
+    startup_steps: int = 3            # at most this many start-up steps per session (then paused as before)
     turn_stop_s: float = 0.35         # the character keeps moving this long after a turn decision (one frame + the game's
                                       # stop; runs 6 / 7: 0-1 px at 7-9 px/s, 2-3 px at 11.5 px/s with Haste): the patrol
                                       # turns max(edge_lookahead_px, measured walking speed x this) before a platform end
@@ -96,7 +98,7 @@ class Intent:
     platform: int = None
     leg: object = None
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
-    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end) | "step back" (bounded step out of a navigation pause)
+    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end) | "step back" (bounded step out of a navigation pause) | "startup step" (bounded step to a spot where the height can be calibrated)
     verified: bool = None             # an accepted climb with the strict evidence: observed climbing + arrival at the rope's x
 
 
@@ -130,6 +132,8 @@ class Controller:
         self._stepped = False; self._last_walk = None      # the episode's step is used; (side, t) of the last walk key
         self.mxs = []                                      # raw marker x of the last frames (with self.ys: marker still)
         self.walk_speed = 0.0                              # measured walking speed (minimap px/s), never assumed
+        self._cal_n = 0; self._cal_t = None                # calibration samples seen; when they last grew (start-up)
+        self._startup_n = 0; self._step_gaps = None        # start-up steps used; samples when the current step began
         self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
 
     # ------------------------------------------------------------------ helpers
@@ -151,6 +155,7 @@ class Controller:
         self.ys = []; self.gys = []; self.gxs = []; self.mxs = []
         self._pause_t = None; self._step = None             # a step needs consecutive fresh frames
         self._run = []                                      # walking speed: consecutive frames only
+        self._cal_t = None                                  # a start-up step needs consecutive fresh frames
         if keep_s > 0 and self.climb_advanced:
             self._gap_keep = keep_s if self._gap_keep is None else min(self._gap_keep, keep_s)
         else:
@@ -320,9 +325,11 @@ class Controller:
             rec = self._step_back(obs, offset, loc, now)
             if rec is not None:
                 return rec
+            rec = self._startup_step(obs, offset, loc, now)
+            if rec is not None:
+                return rec
             if loc.status == "ROPE" and loc.height is None:
-                return self._pause("calibrating marker height: the character is at a rope - start on open ground "
-                                   "(>= 3 minimap px from any rope)")
+                return self._pause("calibrating marker height: the character is at a rope")
             return self._pause(f"position {loc.status.lower()}" + (f": {loc.reason}" if loc.reason else "") +
                                ("" if loc.status != "PLATFORM" else " (confirming platform)"))
         if self.mode == "TRAVEL":
@@ -379,15 +386,7 @@ class Controller:
             return None
         mk = obs.marker if obs is not None else None
         if self._step is not None:                                                    # a step in progress
-            act, t0, limit, ref, tref = self._step
-            if mk is not None and abs(mk[0] - ref[0]) + abs(mk[1] - ref[1]) >= 0.5:
-                ref, tref = mk, now
-            if (mk is None or offset is None or loc.status in ("PLATFORM", "MISSING") or now - t0 > limit
-                    or now - tref > self.cfg.climb_no_move_s):
-                self._step = None
-                return None                                        # done: the normal rules decide from here
-            self._step = (act, t0, limit, ref, tref)
-            return Intent("RECOVER", act, f"step back {act} ({now - t0:.1f} s, bounded)", self.platform)
+            return self._continue_step(mk, offset, loc, now, "step back")
         if (self._stepped or self._pause_t is None or now - self._pause_t < self.cfg.step_after_s
                 or mk is None or offset is None or not self._marker_still()):
             return None
@@ -420,6 +419,85 @@ class Controller:
         self._stepped = True
         self._step = (act, now, limit, mk, now)
         return Intent("RECOVER", act, why, self.platform, recovered="step back")
+
+    def _continue_step(self, mk, offset, loc, now, name):
+        """a bounded step in progress: keep its key until a platform reads, the marker stops moving (climb_no_move_s) or
+        its limit expires; then the normal rules decide."""
+        act, t0, limit, ref, tref = self._step
+        if mk is not None and abs(mk[0] - ref[0]) + abs(mk[1] - ref[1]) >= 0.5:
+            ref, tref = mk, now
+        if (mk is None or offset is None or loc.status in ("PLATFORM", "MISSING") or now - t0 > limit
+                or now - tref > self.cfg.climb_no_move_s):
+            self._step = None
+            return None
+        self._step = (act, t0, limit, ref, tref)
+        return Intent("RECOVER", act, f"{name} {act} ({now - t0:.1f} s, bounded)", self.platform)
+
+    def _calibratable(self, gx, gy):
+        """the UNCHANGED calibration rule (Localizer.locate) would accept a standing sample at this map position: the
+        nearest floor below lies within H_MIN..H_MAX and no rope reaches this height within ROPE_X."""
+        b = self.loc.floor_below(gx, gy)
+        return b is not None and H_MIN <= b[0] <= H_MAX and not self.loc.near_rope(gx, gy)
+
+    def _startup_step(self, obs, offset, loc, now):
+        """Arbitrary-position start-up (roadmap step 3; poc_readiness/STARTUP_PROPOSAL.md). The marker height is
+        calibrated from standing samples (unchanged). At some start spots the calibration can never take one, and the
+        bot stayed paused for good: a platform EDGE (run 8 start 1: the marker 1.1 px beyond the stored end), NEXT TO a
+        rope or ladder (O3 run B2), ON a rope, a floor piece at the marker's height (mock Land of Wild Boar). After
+        startup_wait_s without a new sample on consecutive fresh frames, the registration CONFIRMED on this frame (not
+        carried) and the marker still, ONE bounded step (at most startup_steps per session, each after a new wait):
+          - nothing to stand on within the calibration range below the marker, the localizer's ROPE reading of a
+            VERIFIED link and the marker still (not falling): the character is on that known rope -> climb DOWN to its
+            bottom platform (bounded by the rope's climb limit). Walking that does not move is NOT taken as evidence.
+          - otherwise walk toward the nearest spot (<= 6 px) where the unchanged calibration rule accepts a sample,
+            judged from the stored geometry at the marker's height (at most step_s; on a tie away from a nearby rope).
+        A step ends when a calibration sample is taken, a platform reads, the marker stops moving or its limit expires.
+        Never in strict validation; nothing counted as a transition; all safety guards unchanged."""
+        if (self.cfg.validate_transitions or not self.cfg.recovery or self.platform is not None
+                or self.loc.height() is not None):
+            return None
+        mk = obs.marker if obs is not None else None
+        n = len(self.loc.gaps)
+        if self._cal_t is None or n != self._cal_n:                  # first frame, or a sample was taken
+            self._cal_n, self._cal_t = n, now
+        if self._step is not None:
+            if n > self._step_gaps:                                  # calibration can sample here: stand still
+                self._step = None
+                return None
+            return self._continue_step(mk, offset, loc, now, "start-up step")
+        if (self._startup_n >= self.cfg.startup_steps or now - self._cal_t < self.cfg.startup_wait_s or mk is None
+                or offset is None or offset[2] < FLOOR_OK or not self._marker_still()):
+            return None
+        gx, gy = mk[0] - offset[0], mk[1] - offset[1]
+        if (loc.status == "ROPE" and loc.verified_link and loc.rope in self.world.links
+                and not [g for g, _ in self.loc.floors_below(gx, gy) if H_MIN <= g <= H_MAX]):
+            r = self.world.links[loc.rope]
+            act = "down"
+            limit = self.cfg.climb_timeout_s + (r["bottom"] - r["top"]) / self.cfg.climb_min_px_s
+            why = (f"start-up: on rope {loc.rope} (nothing to stand on within the calibration range, marker still): "
+                   f"climbing down to platform {r['bottom_platform']}")
+        else:
+            act = None
+            for k in range(1, 13):                                   # the nearest calibratable spot within 6 px
+                d = 0.5 * k
+                lft, rgt = self._calibratable(gx - d, gy), self._calibratable(gx + d, gy)
+                if lft or rgt:
+                    if lft and rgt:
+                        rope = min(self.loc.g["ropes"], key=lambda q: abs(q["x"] - gx), default=None)
+                        act = "right" if rope is None or gx >= rope["x"] else "left"
+                    else:
+                        act = "left" if lft else "right"
+                    break
+            if act is None:
+                return None                                          # no such spot nearby: stay paused
+            limit = self.cfg.step_s
+            why = (f"start-up: no calibration sample possible here ({loc.reason or loc.status.lower()}); walking "
+                   f"{act} to the nearest spot where one is ({d:.1f} px)")
+        self._startup_n += 1
+        self._cal_t = now                                            # the next step only after another wait
+        self._step_gaps = n
+        self._step = (act, now, limit, mk, now)
+        return Intent("RECOVER", act, why, None, recovered="startup step")
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
