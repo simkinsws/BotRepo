@@ -299,7 +299,20 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Two reasons: a relative 85th-percentile threshold on a translucent minimap (background raised it 110 -> 123; score 0.85 -> 0.73, alignment unchanged), and a one-row bias toward the first grass row.
     - The cyan overlay (GeometryLayer) and Smart Patrol (RegistrationOffset) use different searches over the same primitives. On FSoE the overlay cannot reach -53.
     - Art separates right from wrong maps: peak margin 0.25-0.36 vs <= 0.057. Same dy as today on Ant Tunnel I (586/589); one row higher on Mushroom Garden.
-  - Next: awaiting the user's approval of the recommended direction. One registration for overlay + Smart Patrol: edge-search candidate, art peak in both axes, art-peak distinctness as the confirmation; localizer unchanged.
+  - Art-peak registration for the navigation engine (user-approved; OFFLINE-verified; tag `registration-art-offline` = 9d6a0ad). Overlay (GeometryLayer) deferred and unchanged.
+    - `RegistrationOffset` takes the colour-art peak within +-1 x / +-2 y of the edge-search candidate.
+    - It confirms by the peak's margin over its 4 neighbours, `ART_MARGIN_OK` 0.15 (PROVISIONAL).
+    - The localizer contract is unchanged.
+    - 1,503 recorded frames (Ant Tunnel I, Mushroom Garden, FSoE):
+      - confirmed 1,390 -> 1,503;
+      - Ant Tunnel I unchanged;
+      - Mushroom Garden one row higher, constant;
+      - FSoE always (1,-53);
+      - localization agrees on 1,314/1,315 (the one difference matches the live log); 28 frames newly localized, none lost;
+      - wrong maps never confirmed;
+      - cost 4-9 ms static, ~51-57 ms scrolling Ant Tunnel I, ~7 ms FSoE.
+    - Targeted regression 178 OK; `TestForestGround` fails on the old code. Live: unverified.
+  - Next: one supervised PRODUCT-mode run on The Forest South of Ellinia from the usual start. It validates the recovery milestone with the new registration. Needs authorization; ask the operator's availability.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
