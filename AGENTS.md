@@ -54,7 +54,67 @@ Rules:
   - pausing on an unplanned known rope until the watchdog;
   - repetitive traversal while a leg cools down;
   - calibration requires a start >= 3 minimap px from a rope;
-  - validation-mode latches on knock-backs at arrival.
+  - validation-mode latches on knock-backs at arrival;
+  - strict mode stops when a rope passes another platform's height (mock, Henesys Hunting Ground I; seen after 032c069);
+  - more abandons in the mock after 032c069 (55 -> 70): the bot keeps trying instead of pausing. Documented, not fixed.
+
+## Development methodology (D69, 2026-11-30, user; mandatory for every session and coding agent)
+
+1. **Incremental development, one milestone at a time.**
+   - Work on one clearly defined functional milestone at a time.
+   - Before implementing, define its scope, acceptance criteria and stopping criteria.
+   - Preserve successful functionality.
+   - Create clear Git checkpoints (commits, tags) after meaningful functional milestones.
+   - Keep changes small, understandable and reversible.
+   - Do not modify several complex subsystems at once.
+   - If a fix starts a chain of regressions, stop and reassess the approach instead of adding conditions.
+   - Do not start the next milestone without sufficient evidence of functionality for the current one.
+2. **Risk-based testing.** Do not run the whole regression after every minor change.
+
+   | Change | Verification |
+   |---|---|
+   | Documentation, wording, simple logging | basic verification only |
+   | Small isolated change | targeted tests |
+   | Localization, calibration, navigation or interconnected logic | the relevant regression |
+   | Complex architecture, input infrastructure, safety-critical | broader regression |
+   | Milestone completion | appropriate verification and a stable checkpoint |
+
+   - When a simulation regression appears, first decide whether it reflects a real product problem, an existing latent issue or a simulator limitation, before changing production code.
+   - Passing hundreds of tests is not a substitute for demonstrated functionality.
+3. **Functionality over perfection (D66).**
+   - 100% success is not the goal. Occasional missed ropes, ladders and monsters, unreached platforms, unsuccessful attempts, minor inaccuracies and delays are acceptable when they do not prevent meaningful functionality.
+   - Once a capability is sufficiently reliable for the POC, stop optimizing it and move on.
+   - No marginal improvements, unnecessary threshold tuning or theoretical edge cases without demonstrated functional impact.
+4. **Autonomous recovery (D68).**
+   - Ordinary disturbances are recoverable events, not automatic reasons to end a session.
+   - Measure overall session functionality.
+   - Keep genuine safety guarantees and emergency controls.
+   - Never count an unverified transition as successful.
+   - Strict milestone validation and product recovery serve different purposes; strict validation alone cannot demonstrate product reliability.
+5. **Generalization.**
+   - A generic system, not an Ant Tunnel I solution.
+   - None of these, ever: manual per-map calibration, predefined routes, required start positions as a final product limitation, map-specific detection heuristics or thresholds.
+   - Meaningful coverage is sufficient.
+   - Validate on existing evidence and on appropriately chosen different maps; do not keep optimizing one test map.
+6. **Operator availability.**
+   - Ask whether the operator is available before any supervised practical session.
+   - While available, prefer short supervised observations that give meaningful evidence.
+   - While away, use the existing recordings: offline analysis, replay and regression.
+   - Request new recordings only for a specific missing observation that blocks a meaningful decision.
+   - No unsupervised game input.
+7. **Reuse existing capabilities.** Before implementing a feature, check whether the project already has an equivalent.
+   - Recorded gap: map identification already exists (`msbot/maplib.identify`, `msbot/title_check`, `msbot/map_titles`, the start-up identity in `maps_app`), with map-to-monster association. Smart Patrol's supervised tool still needs a manual `--map` id.
+   - Do not implement or redesign map recognition now; review the existing integration at roadmap step 6.
+8. **Ordered roadmap.** Not an authorization to implement all steps now:
+   1. Complete and checkpoint the height-calibration fix. DONE: 032c069, tag `m2-height-fix-offline`, offline-verified only.
+   2. Validate rope and ladder navigation generalization on The Forest South of Ellinia. NEXT (M3-G); plan in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_FSOE_GENERALIZATION_PLAN.md`.
+   3. Startup localization from arbitrary positions, including near ropes.
+   4. Validate and address autonomous recovery from ordinary disturbances.
+   5. Repetitive traversal and blocked-route navigation.
+   6. Review the integration with the existing automatic map recognition.
+   7. Evaluate integrated system functionality in the authorized private lab (separate approval).
+   8. Validate overall stability.
+   9. Only then: dashboard, UI, packaging and non-blocking performance work.
 
 ## Delivery priorities (D62, 2026-11-30, user; Claude and Codex)
 
@@ -132,7 +192,13 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Then a validation latch: the first frame on the rope read ladder 3, which is stacked at the leg's START platform.
     - Fix 37023d3: the M1 stacked-rope ambiguity rule now applies to both junctions. Test: `tests/test_smart_patrol_stacked_start.py`, with the M2-V replay and 4 real O1 descents.
     - Mock 32/32 identical; full regression 779 = base.
-  - Next: an M2-V re-run from the same start (needs authorization). Then generalization on the second map.
+  - M2-V run 2 (user-authorized; `poc_out/m2v_run2_session_20261130-153513`). Operator CONFIRMED that the ladder-1 descent ended on the bottom platform: the first bot ladder descent.
+    - Rope 5 down accepted; the climb offset was learned.
+    - Knock-back recovered autonomously.
+    - Ladder 1 down from the calibrated estimate, without visual recognition.
+    - The bot's own acceptance failed: the knock-back had corrupted the marker height (4.16 -> 2.62).
+    - Fix 032c069 (tag `m2-height-fix-offline`), OFFLINE-verified only: the established height is protected, and standing still on the current platform is recognized. Tests: `tests/test_smart_patrol_height.py`; full regression 784 = base.
+  - Next: roadmap step 2 (D69), M3-G generalization on The Forest South of Ellinia. Plan only; ask the operator's availability before any session.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
