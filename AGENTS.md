@@ -279,7 +279,17 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Never on a low-confidence match alone, stale or missing observations, an unknown rope or direction, `--validate` or start-up.
     - Tests: `tests/test_smart_patrol_recovery_unified.py`. Targeted regression 178 OK (1 expected failure). Mock: strict runs identical, product 0 wrong. 19 recorded sessions: only the intended product replays change.
     - The physical effect is unverified live.
-  - Next: one supervised PRODUCT-mode run on The Forest South of Ellinia from the same start (no permanent freeze; ordinary failures recovered). Needs authorization; ask the operator's availability. Explanation of arbitrary starts (no implementation): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ARBITRARY_START_EXPLANATION.md`.
+  - Explanation of arbitrary starts (no implementation): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ARBITRARY_START_EXPLANATION.md`.
+  - M3-G run 5, supervised PRODUCT-mode validation (user-authorized; `poc_out/m3g_run5_product_session_20261130-204916`; code 113ecf1 unchanged). Ended by F12 at 69 s:
+    - Verified climb 14 -> 8. The fall from platform 8's left end was recovered (`displaced`, second time live).
+    - The STEP BACK fired live for the first time, exactly as designed: one 1 s step left at x ~165, keys released.
+    - It still froze 27 s until F12: 'registration not confirmed' at ground x 155-165.
+    - Root cause (measured; run 4, the dry-run start and run 5): a vertical registration ambiguity on the FSoE ground. Tracking confirms (1,-52) up to x ~161.5. Once lost, the full search returns (1,-53) at 0.72-0.76 even where -52 had just confirmed, so moving back cannot restore the localization.
+    - A dry-run start at that spot was refused by the start-up gate (no keys).
+    - Recovery milestone NOT practically validated. No fix implemented (report first).
+    - Proposed (not implemented): a focused registration change, which the freeze rule allows now that a measured downstream failure points at it. When the confirmed offset is lost, re-check it and its +-1 px neighbours with the existing floor check before the full search. Verify offline on recorded minimap frames first.
+  - User direction: once the recovery milestone is practically validated, arbitrary-start support (including starts near ropes and ladders) is the next priority (roadmap step 3).
+  - Next: awaiting the user's decision on the registration option.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
