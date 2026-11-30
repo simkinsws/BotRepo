@@ -258,7 +258,7 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Runs 3b/3c replays now continue past the bridge.
     - 18 sessions: change 2 alters only the three 5.65-start sessions; change 3 alters two frames of O3 run A.
     - Targeted regression 162 OK; mock 32/32 identical.
-  - NEXT RECOVERY ITEM (documented, not implemented): in product mode three climb failures still latch:
+  - NEXT RECOVERY ITEM (documented here; since implemented, see "Unified recovery" below): in product mode three climb failures still latch:
     - the climb timeout;
     - 'stuck on rope: no progress while climbing';
     - the wrong rope.
@@ -271,7 +271,15 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - NEW FREEZE (38.99-62.1 s): standing on the ground at x ~164, the registration's vertical offset flipped (1,-52) -> (1,-53) with score 0.62-0.77 (< 0.80). The last confirmation at that offset was 14 s earlier, so no carry-over. It stood still with no keys until F12.
     - Not a safety failure: no key was sent while paused, and F12 worked.
     - This is the documented "a pause without action is permanent" class. NOT fixed; report first.
-  - Next (awaiting the user's decision): the recovery item. A generic bounded "no permanent pause" behaviour, together with the three product-mode climb latches. Registration stays frozen.
+  - Unified recovery (user-approved plan with clarifications; OFFLINE-verified; tag `recovery-unified-offline` = 113ecf1). Plan: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RECOVERY_UNIFIED_PLAN.md`.
+    - 240dfb3: the three product-mode climb latches (timeout, no progress, wrong rope) abandon the leg through the existing mechanism; `--validate` still latches. A rope abandoned twice in product mode is avoided for the rest of the session.
+    - 113ecf1: ONE bounded step back per navigation-pause episode (`Controller._step_back`, state RECOVER, event 'step back'). Trigger: 1 s of pause on fresh frames with the raw marker still in both axes. Two forms:
+      - on a known rope within CARRY_S of an abandoned climb: the reverse of that climb;
+      - otherwise only within CARRY_S of a genuine platform confirmation, with the marker on that floor: the reverse of the bot's own walk (at most 1 s). The spot becomes the scan's turn point.
+    - Never on a low-confidence match alone, stale or missing observations, an unknown rope or direction, `--validate` or start-up.
+    - Tests: `tests/test_smart_patrol_recovery_unified.py`. Targeted regression 178 OK (1 expected failure). Mock: strict runs identical, product 0 wrong. 19 recorded sessions: only the intended product replays change.
+    - The physical effect is unverified live.
+  - Next: one supervised PRODUCT-mode run on The Forest South of Ellinia from the same start (no permanent freeze; ordinary failures recovered). Needs authorization; ask the operator's availability. Explanation of arbitrary starts (no implementation): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ARBITRARY_START_EXPLANATION.md`.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
