@@ -198,7 +198,8 @@ class Controller:
         self.gxs = (self.gxs + [loc.x])[-10:] if loc.x is not None else []
         self._still = still and len(self.gxs) >= n and max(self.gxs[-n:]) - min(self.gxs[-n:]) < 0.25
         if (loc.status == "UNCERTAIN" and self.platform is not None and loc.x is not None and loc.y is not None
-                and still and not any(abs(loc.x - q["x"]) <= ROPE_X for q in self.loc.g["ropes"])):
+                and still and not self.loc.near_rope(loc.x, loc.y)):
+            # (a rope at this height only: M3-G runs 3b/3c - rope 1 hangs ~44 px higher on another level at the same x)
             # STANDING STILL over the current platform where the frozen floor is a little off (M2-V run 2: 1.5 px at
             # the right end of Ant Tunnel I platform 3 after a knock-back; the mock's platform 0 near x 36: 1.6 px).
             # The established marker height stays (Localizer); a map-space height that does not change is neither a

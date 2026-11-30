@@ -118,5 +118,40 @@ class TestRecordedLadderDescentIsAccepted(unittest.TestCase):
             self.assertEqual(last.accepted_level_change, (3, 5), (validate, last.reason))   # live: 'stuck on rope 1'
 
 
+class TestStandingRuleChecksRopesAtThisHeight(unittest.TestCase):
+    """The 'standing still on the current platform' rule refuses positions near a rope - only a rope that reaches the
+    character's height (Localizer.near_rope, the localizer's own rope-end test). M3-G runs 3b/3c (The Forest South of
+    Ellinia): standing on the rope bridge at x 75.5, platform 14 below at a valid gap, but rope 1 at x 74.7 hangs ~44
+    minimap px higher on another level; the x-only check blocked the rule and the pause never ended."""
+
+    def setUp(self):
+        self.ctl = Controller(geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps["100040000"]["json"]), FarmConfig(),
+                              SmartPatrolConfig(enabled=True, movement_only=True))
+        start = self.ctl.loc.floor_below(83.5 - 1, 85.5 + 53)[0]  # the run-3b/3c start spot: 5.6538 (the live value)
+        self.ctl.loc.gaps.extend([start] * 30)               # that wrong start height, already locked
+        self.ctl.platform = 14; self.ctl.nav.arrive(14)
+
+    def tick(self, marker, k):
+        o = Observation(frame_id=k, t=k * 0.1, capture=CaptureStatus.OK, foreground=True,
+                        player=PlayerObs(400.0, 450.0, (393, 390, 408, 405), 1.0, "left"), player_status=Status.OK,
+                        marker=marker, marker_status=Status.OK, hp=VitalObs(100.0))
+        return self.ctl.tick(o, (1, -53, 0.9), None, k * 0.1, None)
+
+    def test_a_rope_on_another_level_does_not_block_it(self):
+        rope1 = next(q for q in self.ctl.loc.g["ropes"] if abs(q["x"] - 74.7) < 0.05)
+        self.assertGreater(143.5 - rope1["bottom"], 40)           # far below rope 1's bottom
+        self.assertFalse(self.ctl.loc.near_rope(75.5, 143.5))
+        self.assertEqual(self.ctl.loc.locate((76.5, 90.5), (1, -53, 0.9)).status, "UNCERTAIN")   # 'between surfaces'
+        for k in range(5):                                        # standing still at the run-3b/3c spot
+            self.tick((76.5, 90.5), k)
+        self.assertEqual((self.ctl.last_loc.status, self.ctl.last_loc.platform), ("PLATFORM", 14))
+
+    def test_a_rope_at_this_height_still_blocks_it(self):
+        rope1 = next(q for q in self.ctl.loc.g["ropes"] if abs(q["x"] - 74.7) < 0.05)
+        self.assertTrue(self.ctl.loc.near_rope(75.5, rope1["bottom"]))
+        self.assertTrue(self.ctl.loc.near_rope(75.5, rope1["bottom"] + 0.5))
+        self.assertFalse(self.ctl.loc.near_rope(75.5, rope1["bottom"] + 1.0))
+
+
 if __name__ == "__main__":
     unittest.main()

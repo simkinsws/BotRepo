@@ -126,6 +126,11 @@ class Localizer:
         f = self.floors_below(gx, gy)
         return f[0] if f else None
 
+    def near_rope(self, gx, gy):
+        """a rope within ROPE_X whose span reaches this height (half a marker pixel beyond its bottom, 6.5 above its
+        top: a quantized marker can fall just outside a rope end)"""
+        return any(abs(gx - q["x"]) <= ROPE_X and q["top"] - 6.5 <= gy <= q["bottom"] + 0.5 for q in self.g["ropes"])
+
     def locate(self, marker, offset, prefer=None, now=None):
         """prefer: the platform the character is on now - kept when several floors are at marker height
         (overlapping floor chains, e.g. FSoE); otherwise the longest of them. now: monotonic s; only with it can a
@@ -150,7 +155,7 @@ class Localizer:
         rope = [q for q in nearby if q["top"] - 6 <= gy <= q["bottom"]]
         # A quantized marker can fall just outside a rope end. Such a frame cannot
         # teach us the standing marker height, even when it cannot establish a grab.
-        near_rope_end = any(q["top"] - 6.5 <= gy <= q["bottom"] + 0.5 for q in nearby)
+        near_rope_end = self.near_rope(gx, gy)
         h0 = self.height()
         # Once the height is established, only samples inside its own estimator tolerance (the 0.5 px 'inside' of
         # height()) may refine it. M2-V run 2 (Ant Tunnel I): 4 s standing where the frozen floor is 1.5 px off, after a
