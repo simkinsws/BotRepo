@@ -132,11 +132,13 @@ Rules:
    4. Validate and address autonomous recovery from ordinary disturbances. Status:
       - the freezes did not recur in run 6;
       - UNVERIFIED LIVE: the climb-failure abandon path (240dfb3) and the bounded step back (113ecf1).
-   5. Repetitive traversal and blocked-route navigation.
-   6. Review the integration with the existing automatic map recognition.
-   7. Evaluate integrated system functionality in the authorized private lab (separate approval).
-   8. Validate overall stability.
-   9. Only then: dashboard, UI, packaging and non-blocking performance work.
+   5. Repetitive traversal and blocked-route navigation, including one-way falls into areas without verified links (run 7: the FSoE ground is a dead end).
+   6. ELEVATED ROPE JUMP-AND-GRAB (D72; must not be forgotten): ropes and ladders whose bottom is above the reach of 'up'. The existing `jump_grab` prototype is OFF by default (live 0/5 at Ant Tunnel I rope 5 in O3).
+   7. ADDITIONAL PLATFORM TRANSITIONS (D72; must not be forgotten): planned, verified transitions beyond ropes and ladders. These are intentional drop-down through a platform, jumps across gaps and up to nearby higher platforms, and controlled walk-off drops. None is ever counted as successful without verification.
+   8. Review the integration with the existing automatic map recognition.
+   9. Evaluate integrated system functionality in the authorized private lab (separate approval).
+   10. Validate overall stability.
+   11. Only then: dashboard, UI, packaging and non-blocking performance work.
 
 ## Delivery priorities (D62, 2026-11-30, user; Claude and Codex)
 
@@ -336,7 +338,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
       - L1: turn overshoot at open platform ends causes falls (4 of 6; run 6 turns 0-1 px; cause not established).
       - L2: falls are one-way. A platform without verified links (the FSoE ground) is a dead end, so coverage collapses there (roadmap step 5).
     - The abandon and step-back paths are still UNVERIFIED LIVE.
-  - Next: the user's review of run 7.
+  - D72 (user): falling at 4 of 6 open platform-end turns is not acceptable as normal navigation. Prevent systematic, navigation-caused falls (zero falls not required); preserve recovery and registration.
+    - Investigation (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/PLATFORM_END_OVERSHOOT.md`; read-only) ruled out key switching, a marker/geometry offset at the ends, and registration.
+    - Measured cause: the patrol turns at a FIXED 3 px before the end (`FarmConfig.edge_lookahead_px`). The travel after the turn decision grows with walking speed: 0-1 px at 7-9 px/s (all earlier sessions), 2-3 px at 11.1-11.7 px/s (run 7).
+    - Proposed, NOT implemented: a speed-aware margin in the Smart Patrol controller only, `max(edge_lookahead_px, speed x ~0.35 s)`. It is unchanged at <= 8.6 px/s. The farm planner and Classic stay unchanged.
+  - Next: awaiting the user's approval of the overshoot correction.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
