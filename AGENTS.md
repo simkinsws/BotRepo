@@ -352,7 +352,15 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Run-7 replay: the platform 2 / 5 / 21 fall turns come one frame earlier (3.1-3.7 px before the end, live 1.7-2.5). The platform-38 turn is unchanged at 2.8 px.
     - Run 6 is identical; of 23 recorded sessions only run 7 changes. Mock: 3 minor differences (sim 10 px/s), 0 wrong.
     - Tests: `tests/test_smart_patrol_turn_margin.py`. Targeted regression 186 OK. Live: unverified.
-  - Next: a supervised PRODUCT-mode run with Haste active from a start the operator chooses. Needs authorization; the operator says when ready.
+  - Run 8, supervised PRODUCT-mode run WITH HASTE from operator-chosen starts (user-authorized; code 9443ce8 unchanged; `poc_out/run8_haste_session_20261130-222218` and `run8_start1_calibration_session_20261130-222151`):
+    - Start 1: no localization in 8.9 s. The marker read 1.1 px beyond platform 15's stored left end, so there is no floor within the 1-10 px calibration range. GENUINE START-UP LIMITATION at platform edges (roadmap step 3).
+    - Start 2 (tiny platform 18), 64 s until the operator's F12. 2 falls on the 8 px platforms 18 and 19:
+      - a one-frame marker jump at 10 px/s;
+      - a low speed estimate because each short walk starts from rest.
+      Both falls were recovered.
+    - On long platform 5: ~55 s of patrol, 10 turns at both ends, 0 FALLS (run 7, same platform, fell at its first right-end turn).
+    - 0 registration failures. No rope or ladder used. The abandon and step-back paths are still UNVERIFIED LIVE.
+  - Next: the user's review of run 8.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
