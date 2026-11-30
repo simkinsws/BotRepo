@@ -346,7 +346,13 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - REQUIREMENT: support different movement speeds (buffs, classes, equipment). Never assume a fixed speed.
     - No Haste-specific or map-specific logic.
     - Other possibly speed-dependent assumptions are recorded, not changed: alignment taps, the walk-through grab.
-  - Next: awaiting the user's approval of the speed-aware turn margin.
+  - Speed-aware patrol turn margin (user-approved; OFFLINE-verified; tag `turn-margin-offline` = 9443ce8).
+    - Margin = `max(edge_lookahead_px 3, measured walking speed x turn_stop_s 0.35 s)`, set in the controller's per-platform planner config. The farm planner, Classic, rope alignment and grabbing are unchanged.
+    - Speed comes only from valid walking frames (`Controller._track_speed`): same confirmed platform, unchanged horizontal offset, plain walk, motion in the walk direction. Falls, jumps and knock-backs end a run. Logged as `walk_speed`.
+    - Run-7 replay: the platform 2 / 5 / 21 fall turns come one frame earlier (3.1-3.7 px before the end, live 1.7-2.5). The platform-38 turn is unchanged at 2.8 px.
+    - Run 6 is identical; of 23 recorded sessions only run 7 changes. Mock: 3 minor differences (sim 10 px/s), 0 wrong.
+    - Tests: `tests/test_smart_patrol_turn_margin.py`. Targeted regression 186 OK. Live: unverified.
+  - Next: a supervised PRODUCT-mode run with Haste active from a start the operator chooses. Needs authorization; the operator says when ready.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
