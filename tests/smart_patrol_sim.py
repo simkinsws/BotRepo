@@ -95,6 +95,9 @@ class SimGame:
 
     def apply(self, act):
         prev = self.s
+        if act and "+" in act:                                         # concurrent keys (D65)
+            act = self._compound(act)                                  # None: handled here; else the single action
+            prev = self.s if act is None else prev
         if act in ("left", "right"):
             self.s = self.w.step(self.s, "WALK_L" if act == "left" else "WALK_R"); self.facing = act
             wx = self.walls.get((self.s.platform, act))
@@ -141,6 +144,37 @@ class SimGame:
             self.dead.remove(d); self.mons.append(self._spawn(d[1]))
         self.hist.append([list(m) for m in self.mons]); self.hist = self.hist[-(self.delay + 1):]
         self.t = round(self.t + TICK, 3); self.fid += 1
+
+    def _compound(self, act):
+        """CONCURRENT keys (D65): 'right+up', 'left+up+jump', ... Walking with up held grabs a reachable rope if the path
+        walked DURING this tick passes it (the game is continuous; this loop samples at 10 Hz). Same grab tolerance and
+        reach rules as the single actions; no new constant. Every other combination is the equivalent single action."""
+        toks = set(act.split("+")); side = "right" if "right" in toks else "left" if "left" in toks else None
+        if self.s.rope is not None:
+            return "up" if "up" in toks else "down" if "down" in toks else None
+        if side is None:
+            return "jump_up" if {"up", "jump"} <= toks else "up" if "up" in toks else "down" if "down" in toks else None
+        if "up" not in toks or self.s.platform is None or self.refuse_climb:
+            return side
+        x0 = self.s.x; walked = self.w.step(self.s, "WALK_R" if side == "right" else "WALK_L")
+        jump = "jump" in toks; reach = self.jump_truth if jump else self.grab_truth
+        tol = self.grab_px if self.grab_px is not None else 0.5                  # 0.5 = AT_ROPE of the single 'up'
+        lo, hi = min(x0, walked.x) - tol, max(x0, walked.x) + tol
+        if jump:
+            self.jumps += 1
+        for r in self.w.links.values():
+            if r["bottom_platform"] == self.s.platform and lo <= r["x"] <= hi and (r.get("bottom_gap") or 0.0) <= reach:
+                at = State(platform=self.s.platform, x=r["x"])
+                self.s = self.w.step(at, "CLIMB_UP"); self.grabs["jump_up" if jump else "up"] += 1
+                v = self.w.violations(at, self.s, "CLIMB_UP")
+                if v:
+                    self.violations.append((self.t, act, v))
+                return None
+        prev = self.s; self.s = walked; self.facing = side
+        v = self.w.violations(prev, self.s, "WALK_R" if side == "right" else "WALK_L")
+        if v:
+            self.violations.append((self.t, act, v))
+        return None
 
 
 def run(mid, seed, seconds, cfg=None, game=None, hook=None):

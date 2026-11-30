@@ -125,13 +125,20 @@ def replay(learn=True, hide_after=None, validate=True):
     return out
 
 
+def direction(o):
+    """walking / entry direction of a decision ('left' / 'right'), or None."""
+    return next((t for t in (o["action"] or "").split("+") if t in ("left", "right")), None)
+
+
 @unittest.skipUnless(LOG.exists(), "recorded Ant Tunnel I input session not available")
 class TestRecordedRopeFiveConflict(unittest.TestCase):
+    """Real session 085923 replayed open loop. Since M1-prep (D63 / D65) an up entry walks to the rope with up held
+    (no taps); the property under test is unchanged: after the anchor, every decision follows the SCREEN."""
+
     def test_without_the_anchor_the_recorded_conflict_reappears(self):
         out = replay(learn=False)
-        against = [o for o in out if o["action"] == "tap_right" and o["screen"] < 0]
-        self.assertTrue(against, "the coarse path should tap right while the screen shows the rope on the left")
-        self.assertTrue(any("minimap px" in o["reason"] for o in out))
+        against = [o for o in out if direction(o) == "right" and o["screen"] < 0 and o["asked"] is None]
+        self.assertTrue(against, "the coarse estimate should send the character right while the rope is on the left")
 
     def test_the_anchor_is_the_measured_bias_and_the_screen_decides_afterwards(self):
         out = replay()
@@ -139,10 +146,12 @@ class TestRecordedRopeFiveConflict(unittest.TestCase):
         self.assertTrue(anchored)
         self.assertAlmostEqual(anchored[0]["anchor"], 0.71, delta=0.12)         # = independent climb anchor +0.7
         for o in anchored:
-            self.assertNotIn("minimap px", o["reason"], o)                       # never the coarse path again
-            if o["action"] in ("tap_left", "tap_right"):
-                self.assertEqual(o["action"] == "tap_right", o["screen"] > 0, o)  # direction = what the screen shows
+            self.assertIsNotNone(o["asked"], o)                                  # the screen is consulted every frame
+            self.assertEqual(direction(o) == "right", o["screen"] > 0, o)        # and the direction follows it
         self.assertFalse([o for o in out if o["state"] == "WAIT"])               # not abandoned
+        entry = [o for o in anchored if o["state"] == "CLIMB"]
+        self.assertTrue(entry and entry[0]["action"].endswith("+up+jump"), entry)  # jump-grab while walking, no taps
+        self.assertFalse([o for o in out if (o["action"] or "").startswith("tap_")])
 
     def test_corrected_window_contains_the_rope_where_the_raw_one_did_not(self):
         late = [o for o in replay() if o["anchor"] is not None and o["marker"] == 100.5]
@@ -155,14 +164,18 @@ class TestRecordedRopeFiveConflict(unittest.TestCase):
             self.assertGreater(abs(o["raw"] - o["screen"]), 24, o)                # the uncorrected centre misses it
 
     def test_hidden_rope_does_not_bring_the_oscillation_back(self):
-        """recovery mode (a miss is not fatal): after the anchor, the rope is hidden on every second frame. The
-        corrected coarse estimate decides those frames; no tap may go against what the screen last showed."""
+        """recovery mode (a miss is not fatal): after the anchor the rope is hidden on every second frame. Near the
+        rope only the screen may turn the character: no step goes against what the screen last showed."""
         out = replay(hide_after=13.9, validate=False)
         anchored = [o for o in out if o["anchor"] is not None]
         self.assertTrue(anchored)
-        self.assertFalse([o for o in anchored if o["action"] in ("tap_left", "tap_right")
-                          and (o["action"] == "tap_right") != (o["screen"] > 0)], anchored)
-        self.assertFalse([o for o in out if "cannot line up" in o["reason"]])
+        last = None
+        for o in out:
+            if o["state"] == "TRAVEL" and last is not None and o["anchor"] is not None:
+                self.assertEqual(direction(o) == "right", last > 0, o)
+            last = o["screen"]                    # where the rope really was on this frame (recorded)
+        self.assertFalse([o for o in out if o["state"] == "WAIT"])
+        self.assertTrue([o for o in out if o["state"] == "CLIMB" and o["action"].endswith("+up+jump")])
 
 
 def closed_loop(mid, seed, bias, learn=True, seconds=120):

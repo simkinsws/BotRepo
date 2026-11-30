@@ -72,7 +72,9 @@ def run_keys(mid, seed, seconds, cfg=None, exec_cfg=ExecConfig(), limits=Session
         new = kb.events[n_ev:]; n_ev = len(kb.events)
         pulsed = {k_ for e, k_ in new if e == "down"}
         held = kb.down_keys
-        act = ("jump_up" if exec_cfg.key_jump in pulsed and exec_cfg.key_up in held else
+        toks = [a for a in ("left", "right", "up", "down") if a in held] + (["jump"] if exec_cfg.key_jump in pulsed else [])
+        act = ("+".join(toks) if len(toks) > 1 and toks != ["up", "jump"] else       # concurrent keys (D65)
+               "jump_up" if toks == ["up", "jump"] else
                next((a for a, key in (("left", "left"), ("right", "right"), ("up", "up"), ("down", "down")) if key in held), None)
                or next((("tap_" + key) for key in ("left", "right") if key in pulsed), None)
                or ("attack" if exec_cfg.key_attack in pulsed else None))

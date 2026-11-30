@@ -105,6 +105,7 @@ class Controller:
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.climb_advanced = False; self.end_t = None
         self.anchor, self._anchor_key, self._anchor_bs = None, None, []   # screen anchor of the current leg
+        self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
@@ -200,6 +201,11 @@ class Controller:
             return self._displaced(stable, f"unsanctioned level change: platform {self.platform} -> {stable}")
         if stable is not None and self.platform is None:
             self.platform = stable; self.nav.arrive(stable)
+        if (self.mode == "TRAVEL" and self.leg is not None and self.leg.direction == "up" and loc.status == "ROPE"
+                and loc.rope == self.leg.rope and loc.verified_link):
+            # natural entry: up is held during the final approach, so the game can grab THE LEG'S rope before the
+            # "reached" decision - that is the climb (an unplanned rope stays unhandled here: recovery milestone)
+            self.mode, self.mode_t, self.progress = "CLIMB", now, None
         if self.mode == "CLIMB":
             return self._climb(obs, loc, now)
         if self.platform is None or stable is None:                                             # S2
@@ -298,6 +304,9 @@ class Controller:
             self._learn_anchor(obs, loc, leg, rx)
         if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None:
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
+        if leg.direction == "up":
+            return self._travel_up(obs, loc, now, leg, dx, rx)
+        # DOWN entries (unchanged): stationary lining up on the rope top, then down
         if rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
             d = rx + self.cfg.fine_offset_px - obs.player.x
@@ -335,6 +344,44 @@ class Controller:
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
                       self.platform, leg)
 
+    def _travel_up(self, obs, loc, now, leg, dx, rx):
+        """NATURAL up entry (D63 / D65; real O1 play: 5/6 rope-5 grabs during natural movement, 29/30 up presses made
+        while walking grabbed - the game snaps the character onto the rope). Walk toward the rope without stopping;
+        once the leg's rope is in front (the existing 1-minimap-px gate, screen-measured and identity-checked) up is
+        held while walking, and a jump-up rope also gets the jump when the rope is REACHED: the screen distance changed
+        sign, is not larger than the last step (measured online), or is inside fine_align_px. No stationary alignment,
+        no taps, no launch constant. Up is not held over the whole way: that grabs the first rope passed."""
+        scale = self.farm_cfg.screen_px_per_minimap_px
+        d = (rx + self.cfg.fine_offset_px - obs.player.x) if rx is not None else dx * scale      # screen px to the rope
+        src = rx is not None                       # compare like with like: screen with screen, coarse with coarse
+        near = abs(dx) <= 1.0
+        seen = self._nd is not None and self._nd[0] == leg and self._nd[2]
+        if near and not src and seen:
+            # rope briefly hidden next to the character: the coarse estimate (+-half a marker pixel = +-8 px) may not
+            # turn the character; keep walking toward where the screen last saw the rope
+            d = self._nd[1]
+        prev = self._nd[1] if self._nd is not None and self._nd[0] == leg and self._nd[2] == src else None
+        if src or not seen or not near:
+            self._nd = (leg, d, src)
+        side = "right" if d > 0 else "left"
+        reached = near and (abs(d) <= self.cfg.fine_align_px
+                            or (prev is not None and prev != 0 and (prev > 0) != (d > 0))
+                            or (prev is not None and abs(d) < abs(prev) and abs(d) <= abs(d - prev)))
+        if reached:
+            self.mode, self.mode_t, self.progress = "CLIMB", now, None
+            return Intent("CLIMB", self._entry(leg, side, jump=True), f"reached rope {leg.rope} walking ({d:+.0f} px): "
+                          f"{leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
+        if self._walked(side, loc.x, now) >= self.cfg.travel_stuck_s:
+            return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
+        return Intent("TRAVEL", self._entry(leg, side, jump=False) if near else side,
+                      f"walking to rope {leg.rope} ({d:+.0f} px), then {leg.entry or leg.direction} to {leg.to}",
+                      self.platform, leg)
+
+    @staticmethod
+    def _entry(leg, side, jump):
+        """concurrent action of an up entry: keep walking `side` with up held (+ the jump of a jump-up rope)."""
+        return f"{side}+up" + ("+jump" if jump and leg.entry == "jump_up" else "")
+
     def _learn_anchor(self, obs, loc, leg, rx):
         ok, b, _ = rope_identity(self.loc.g["ropes"], leg, rx, obs.player.x, obs.marker, loc.offset, loc.height,
                                  self.farm_cfg.screen_px_per_minimap_px)
@@ -358,12 +405,26 @@ class Controller:
                 return self._latch(f"stuck on rope {leg.rope}: no progress while climbing")     # genuine
             return Intent("CLIMB", leg.direction, f"climbing {leg.direction} rope {leg.rope}", self.platform, leg)
         if loc.status == "ROPE":                                                                # S3 / S4
+            # STACKED ropes (real O1 climbs of Ant Tunnel I rope 5: the last frames before platform 4 read rope 3,
+            # which starts on platform 4 right above): a rope that meets the leg's rope at the leg's end platform,
+            # within ROPE_X, is AMBIGUOUS - not progress, not arrival, not a wrong rope. Keep the climb key (bounded by
+            # the climb timeout); the arrival is accepted only by the platform rules below. Any other rope latches.
+            other = next((r for r in self.loc.g["ropes"] if r["i"] == loc.rope), None)
+            mine = self.world.links[leg.rope]
+            if (other is not None and abs(other["x"] - mine["x"]) <= ROPE_X
+                    and (other["bottom_platform"] if leg.direction == "up" else other["top_platform"]) == leg.to):
+                return Intent("CLIMB", leg.direction, f"junction of rope {leg.rope} and stacked rope {loc.rope} "
+                              f"(ambiguous: not progress, not arrival)", self.platform, leg)
             return self._latch(f"on rope {loc.rope} instead of rope {leg.rope}")
         if loc.status == "PLATFORM" and loc.platform == leg.start:
             started = self.progress[1] if self.progress else self.mode_t
             window = self.cfg.grab_window_s if leg.entry == "jump_up" else self.cfg.climb_no_move_s
             if now - started > window:
                 return self._failed(f"did not get onto rope {leg.rope}" + (" (jump-grab)" if leg.entry == "jump_up" else ""), now)
+            if leg.direction == "up":                    # natural entry: keep walking through with up (+ jump)
+                side = "right" if self._nd is not None and self._nd[1] > 0 else "left"
+                return Intent("CLIMB", self._entry(leg, side, jump=True), f"grabbing rope {leg.rope} walking",
+                              self.platform, leg)
             return Intent("CLIMB", leg.entry or leg.direction, f"grabbing rope {leg.rope}", self.platform, leg)
         if loc.status == "PLATFORM" and loc.platform == leg.to:
             if self.cfg.validate_transitions and (not self.climb_advanced or abs(loc.x - leg.x) > ROPE_X):
@@ -388,6 +449,10 @@ class Controller:
         """a grab did not work (failed LOCAL operation). Knocked away by more than a marker pixel -> line up once
         more (a disturbance, not a counted retry); otherwise the leg is abandoned (recovery) or latched (strict)."""
         self.progress = None; self.flips, self.last_tap = 0, None
+        if self.leg is not None and self.leg.direction == "up" and self.attempts == 0:
+            # natural entry missed the rope while walking through: turn and walk through once more (recoverable)
+            self.attempts = 1; self.mode, self.mode_t, self._nd = "TRAVEL", now, None
+            return Intent("TRAVEL", None, f"{why} - walking through once more", self.platform, self.leg)
         loc = self.last_loc
         dx = None if loc is None or loc.x is None else self.leg.x - loc.x
         if self.attempts == 0 and dx is not None and abs(dx) > 1.0:

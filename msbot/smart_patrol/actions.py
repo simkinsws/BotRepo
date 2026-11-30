@@ -24,7 +24,8 @@ class MockActionSink(ActionSink):
             if intent.state == "LATCHED":
                 self.latched = True
             return None
-        self.held = intent.action if intent.action in ("left", "right", "up", "down", "jump_up") else None
+        known = {"left", "right", "up", "down", "jump_up", "jump"}
+        self.held = intent.action if set(intent.action.split("+")) <= known else None      # compound actions (D65)
         self.log.append(("send", intent.action))
         return intent.action
 
