@@ -83,6 +83,9 @@ class SmartPatrolConfig:
     validate_transitions: bool = False  # Stage 2 requires screen alignment and observed travel along the planned rope
     step_after_s: float = 1.0         # a navigation pause this long (fresh frames, no key) -> ONE bounded step back (D70)
     step_s: float = 1.0               # longest walking step back (a rope step: that rope's own climb limit)
+    turn_stop_s: float = 0.35         # the character keeps moving this long after a turn decision (one frame + the game's
+                                      # stop; runs 6 / 7: 0-1 px at 7-9 px/s, 2-3 px at 11.5 px/s with Haste): the patrol
+                                      # turns max(edge_lookahead_px, measured walking speed x this) before a platform end
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,8 @@ class Controller:
         self._pause_t = None; self._step = None            # start of the current navigation pause; a step in progress
         self._stepped = False; self._last_walk = None      # the episode's step is used; (side, t) of the last walk key
         self.mxs = []                                      # raw marker x of the last frames (with self.ys: marker still)
+        self.walk_speed = 0.0                              # measured walking speed (minimap px/s), never assumed
+        self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -145,6 +150,7 @@ class Controller:
         self.cand = (None, 0)
         self.ys = []; self.gys = []; self.gxs = []; self.mxs = []
         self._pause_t = None; self._step = None             # a step needs consecutive fresh frames
+        self._run = []                                      # walking speed: consecutive frames only
         if keep_s > 0 and self.climb_advanced:
             self._gap_keep = keep_s if self._gap_keep is None else min(self._gap_keep, keep_s)
         else:
@@ -178,11 +184,34 @@ class Controller:
             self.walk = (act, x, now); return 0.0
         return now - w[2]
 
+    def _track_speed(self, loc, stable, now):
+        """Walking speed (minimap px/s) from VALID walking frames only (run 7: with Haste the character walked
+        11.1-11.7 px/s, before 7-9 px/s; a fixed turn margin let it run over open platform ends). A run continues only on
+        consecutive frames on the same confirmed platform, with an unchanged HORIZONTAL registration offset (a horizontal
+        scroll or re-registration cannot fake movement; a vertical scroll - run 7 platform 2: dy -35 -> -40 while walking -
+        does not affect x), the previous decision a plain walk the same way and the marker moving that way - a fall, jump
+        or knock-back breaks the run. Speed = distance / time over the run's last 0.4-1.0 s; it is kept until the next
+        valid run, so buffs, classes and equipment are measured, never assumed."""
+        if not (loc.status == "PLATFORM" and stable is not None and stable == self.platform and loc.x is not None
+                and loc.offset is not None and self._prev_walk in ("left", "right")):
+            self._run = []
+            return
+        if self._run:
+            _, x0, dx0, side0 = self._run[-1]
+            d = loc.x - x0
+            if dx0 != loc.offset[0] or side0 != self._prev_walk or (d < -0.5 if side0 == "right" else d > 0.5):
+                self._run = []
+        self._run = [s for s in self._run if now - s[0] <= 1.0] + [(now, loc.x, loc.offset[0], self._prev_walk)]
+        t0, x0 = self._run[0][:2]
+        if now - t0 >= 0.4:
+            self.walk_speed = abs(loc.x - x0) / (now - t0)
+
     def _planner_cfg(self, p, gx, off):
         a, b = self._span(p, gx)
         ya, yb = self.world.surface_y(p, a), self.world.surface_y(p, b)
+        la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)    # speed-aware turn margin
         return replace(self.farm_cfg, left_bound=a + off[0], right_bound=b + off[0],
-                       left_bound_y=ya + off[1], right_bound_y=yb + off[1])
+                       left_bound_y=ya + off[1], right_bound_y=yb + off[1], edge_lookahead_px=la)
 
     # ------------------------------------------------------------------ main
     def tick(self, obs, offset, monsters, now, fine=None):
@@ -199,6 +228,7 @@ class Controller:
         side = "left" if "left" in toks else "right" if "right" in toks else None
         if side is not None:
             self._last_walk = (side, now)                     # the bot's own last walk (the way it came)
+        self._prev_walk = it.action if it.action in ("left", "right") else None   # plain walk (speed measurement)
         return it
 
     def _tick(self, obs, offset, monsters, now, fine=None):
@@ -252,6 +282,7 @@ class Controller:
             # still climbing, not a level change
             loc = replace(loc, status="ROPE", rope=self.leg.rope, y=obs.marker[1] - loc.offset[1], verified_link=True)
         stable = self._confirm(loc)
+        self._track_speed(loc, stable, now)
         if loc.status == "PLATFORM" and self.platform is not None and loc.platform == self.platform:
             self._last_plat = (self.platform, loc.x, now)
         if stable is not None and self.platform is not None and stable != self.platform:      # S4

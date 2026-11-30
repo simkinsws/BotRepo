@@ -229,7 +229,8 @@ class SmartPatrolSession:
                "anchor": None if it is None or it.leg is None or getattr(self.ctl, "anchor", None) is None
                else round(self.ctl.anchor, 3),                                   # screen anchor of the active leg
                "climb_offset": None if getattr(self.ctl, "climb_offset", None) is None or self.ctl.climb_offset() is None
-               else round(self.ctl.climb_offset(), 2)}                            # this session's learned x offset
+               else round(self.ctl.climb_offset(), 2),                            # this session's learned x offset
+               "walk_speed": round(getattr(self.ctl, "walk_speed", 0.0), 2)}     # measured walking speed (px/s)
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
