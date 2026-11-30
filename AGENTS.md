@@ -24,7 +24,7 @@ Milestone-oriented product delivery on the current architecture (checkpoint c47b
 5. Integrated behaviour.
 6. Long-term stability.
 
-Current milestone M1: Ant Tunnel I rope 5. Acceptance criteria, evidence and required observations are in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_ROPE5_ACCEPTANCE.md`.
+Current milestone M1: Ant Tunnel I rope 5. O1 (2026-11-30, watch-only) measured that rope entries from below do not need stationary pixel alignment: 5/6 natural jump-grabs without taps, and taps move 10-30 px against an 8 px window. A natural walk-through entry is proposed and pending the user's decision; O2 is unauthorized. Acceptance criteria, evidence and required observations are in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_ROPE5_ACCEPTANCE.md`.
 - Deferred: Dashboard, UI, optional features and non-blocking performance work.
 - Do not start architecture investigations, broad simulation campaigns or technology comparisons.
 - No production change without a demonstrated need. No change of physics assumptions or acceptance thresholds to make tests pass.
