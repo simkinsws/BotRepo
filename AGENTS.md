@@ -198,7 +198,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Ladder 1 down from the calibrated estimate, without visual recognition.
     - The bot's own acceptance failed: the knock-back had corrupted the marker height (4.16 -> 2.62).
     - Fix 032c069 (tag `m2-height-fix-offline`), OFFLINE-verified only: the established height is protected, and standing still on the current platform is recognized. Tests: `tests/test_smart_patrol_height.py`; full regression 784 = base.
-  - Next: roadmap step 2 (D69), M3-G generalization on The Forest South of Ellinia. Plan only; ask the operator's availability before any session.
+  - M3-G run 1 (user-authorized; `poc_out/m3g_run1_session_20261130-161148`): blocked before any climb.
+    - At the rope bridge's left end, the registration confidence dipped to 0.75-0.79 with the offset unchanged; the pause froze the session (116 frames).
+    - Fix 02e8657 (tag `m3g-registration-continuity-offline`), OFFLINE-verified: bounded registration continuity (same offset, score >= 0.70, at most 5 s since the last genuine confirmation; carried frames do not refine the height).
+    - Test: `tests/test_smart_patrol_registration_continuity.py`. Targeted regression 136 OK.
+  - Next: M3-G run 2 from the SAME start (do not bypass the problem by moving the start). Ask the operator's availability; needs authorization.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
