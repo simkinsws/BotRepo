@@ -101,7 +101,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
       - a successful transition still requires observed climbing and confirmed platform arrival (the "unverified arrival" latch in `Controller.tick`);
       - every genuine safety guarantee stays unchanged.
     - Live: unverified.
-  - Next milestone (not authorized yet): one bounded supervised descent validation (M2-V); see the top of HANDOFF.md.
+  - M2-V run 1 (user-authorized; `poc_out/m2v_run1_session_20261130-151324`):
+    - The rope-5 descent alignment worked (down at +0 px).
+    - Then a validation latch: the first frame on the rope read ladder 3, which is stacked at the leg's START platform.
+    - Fix 37023d3: the M1 stacked-rope ambiguity rule now applies to both junctions. Test: `tests/test_smart_patrol_stacked_start.py`, with the M2-V replay and 4 real O1 descents.
+    - Mock 32/32 identical; full regression 779 = base.
+  - Next: an M2-V re-run from the same start (needs authorization). Then generalization on the second map.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
