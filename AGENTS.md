@@ -264,7 +264,14 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - the wrong rope.
     - Under D70, abandon the leg through the existing mechanism and continue; keep the latch in `--validate`.
     - Prefer one generic 'no permanent pause' behaviour over more special cases.
-  - Next: one supervised PRODUCT-mode run on The Forest South of Ellinia from the same start (the platform-edge stall and continued functioning; ladder descent secondary). Needs authorization; ask the operator's availability.
+  - M3-G run 4, first supervised PRODUCT-mode run (user-authorized; `poc_out/m3g_run4_product_session_20261130-193829`; code 19c5263 unchanged). Ended by F12 at 62 s:
+    - Good start (height 4.65), so the provisional-start correction was not exercised. The bridge was scanned both ways with no stall. One missing-character frame was recovered.
+    - Ladder/rope 2 UP 14 -> 8 accepted, verified=True; climb offset -1.35 again.
+    - At platform 8's far left end: the known genuine registration mismatch (dy -54) released the keys, then the character fell to the ground. `displaced, re-planning from platform 0` worked live (D70: a fall recognized, then continued). The run-2 edge stall did not recur; edge recovery is still unverified live.
+    - NEW FREEZE (38.99-62.1 s): standing on the ground at x ~164, the registration's vertical offset flipped (1,-52) -> (1,-53) with score 0.62-0.77 (< 0.80). The last confirmation at that offset was 14 s earlier, so no carry-over. It stood still with no keys until F12.
+    - Not a safety failure: no key was sent while paused, and F12 worked.
+    - This is the documented "a pause without action is permanent" class. NOT fixed; report first.
+  - Next (awaiting the user's decision): the recovery item. A generic bounded "no permanent pause" behaviour, together with the three product-mode climb latches. Registration stays frozen.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
