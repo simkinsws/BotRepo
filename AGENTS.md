@@ -71,6 +71,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Stop adding Ant Tunnel I recognition heuristics. Treat screen hits as hints, and enter by game feedback with bounded retries (a descent probe; standing jump-grab).
     - Validate on a second map next (read-only first; new maps need user direction).
     - `ladder_top_hit` is a candidate for removal.
+  - O5 (read-only, The Forest South of Ellinia, `poc_out/movement_100040000_20261130_142419`, `o5_fsoe_analysis.json`):
+    - Up-while-walking 4/4.
+    - Down-grab windows match Ant Tunnel I (one ladder sprite).
+    - Top entry: rope 6/6, ladder 0/5 (the neighbouring rope or tree-bark pairs).
+    - The coarse estimate is ~+1 minimap px right on both maps (29/29 climbs).
+    - Proposed, not implemented: per-session climb-offset self-calibration, a narrow screen window, removal of `ladder_top_hit`.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
