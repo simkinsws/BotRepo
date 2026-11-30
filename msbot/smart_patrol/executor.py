@@ -49,6 +49,8 @@ class Executor:
             return "-"
         now = self.clock()
         keys = {"left": c.key_left, "right": c.key_right, "up": c.key_up, "down": c.key_down}
+        if "+" in a:
+            return self._compound(a, keys, now)
         if a in keys:
             r = self.e.hold(keys[a], c.lease_s); return f"hold {keys[a]}: {r.reason}"
         if a in ("tap_left", "tap_right"):
@@ -74,11 +76,39 @@ class Executor:
         self.e.release_all()
         return f"unknown action {a!r}: released"
 
+    def _compound(self, a, keys, now):
+        """CONCURRENT actions (D65): tokens joined by '+', e.g. 'right+up' or 'right+up+jump'. Held tokens (left, right,
+        up, down) form ONE desired key set (InputEngine.hold_set: conflicting keys are refused fail-closed); 'jump' is a
+        rate-limited pulse as in 'jump_up'; 'attack' stays suppressed unless authorised. Unknown tokens release all."""
+        c = self.cfg; tokens = a.split("+")
+        unknown = [t for t in tokens if t not in keys and t not in ("jump", "attack")]
+        if unknown:
+            self.e.release_all(); return f"unknown action {a!r}: released"
+        held = {keys[t] for t in tokens if t in keys}
+        r = self.e.hold_set(held, c.lease_s)
+        if not r.sent:
+            return f"hold {'+'.join(sorted(held))}: {r.reason}"
+        out = [f"hold {'+'.join(sorted(held))}"]
+        if "jump" in tokens:
+            if now - self.last_jump >= c.jump_every_s:
+                self.last_jump = now; out.append(f"jump: {self.e.pulse(c.key_jump, c.jump_pulse_s).reason}")
+            else:
+                out.append("jump rate-limited")
+        if "attack" in tokens:
+            if not c.allow_attack:
+                out.append("attack suppressed (not authorised in this stage)")
+            elif now - self.last_attack >= c.attack_interval_s:
+                self.last_attack = now; out.append(f"attack: {self.e.pulse(c.key_attack, c.attack_burst_s).reason}")
+        return "; ".join(out)
+
 
 @dataclass(frozen=True)
 class SessionLimits:
     max_seconds: float = 300.0
-    max_climb_attempts: int = 10
+    max_climb_attempts: int = 10       # SUPERVISED TEST sessions only (bounded Stage 2 validation); None = product
+                                       # behaviour (D64/D65): no session-wide cap - a failed leg is abandoned (per-rope
+                                       # cooldown) and re-planned; climb timeouts, no-movement / no-progress watchdogs,
+                                       # HP, lost-character, stale-data guards and the E-stop stay in force
     lost_stop_s: float = 3.0
     min_hp_pct: float = 30.0
     hp_unreadable_s: float = 1.0
@@ -172,7 +202,7 @@ class SmartPatrolSession:
                 self._leg = None  # a new approach to the same rope is another attempt
             if it.leg is not None and it.leg != self._leg and it.state == "CLIMB":
                 self._leg = it.leg; self.attempts += 1
-                if self.attempts > self.lim.max_climb_attempts:
+                if self.lim.max_climb_attempts is not None and self.attempts > self.lim.max_climb_attempts:
                     return self._w(now, it, self._stop(f"climb attempt limit {self.lim.max_climb_attempts}"))
             if it.state == "LATCHED":
                 self.engine.release_all(); self.stopped = self.stopped or it.reason

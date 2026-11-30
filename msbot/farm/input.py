@@ -2,7 +2,13 @@
 
 Safety properties (all unit-tested with a fake keyboard):
   * every key-down is preceded by a foreground check of the game window; nothing is sent otherwise
-  * only short pulses: a key is never held across decisions; key-up is sent in `finally`, even on errors
+  * pulses: key-up is sent in `finally`, even on errors; a pulse holds a lease for its own duration, so the lease
+    watchdog never cuts it short (before 2026-11-30 an 80 ms jump pulse was released after ~30 ms while the watchdog ran)
+  * held keys (hold / hold_set) are only kept under a short lease renewed by fresh decisions; the watchdog releases a
+    key when its lease ends, when the game leaves the foreground or when the emergency stop latches
+  * CONCURRENT ACTIONS (D65, 2026-11-30): several NON-conflicting keys may be held together (hold_set: movement + up,
+    plus pulses such as jump); conflicting keys (left+right, up+down) are refused fail-closed (everything released);
+    a pulse of a key that is held or conflicts with a held key is refused
   * release_all() on stop / error / emergency stop / program exit (atexit)
   * emergency stop is LATCHED (stays on until reset by the user), triggered by the UI or a global hotkey (F12,
     polled with GetAsyncKeyState so it works while the game has focus); it interrupts a running pulse at once
@@ -189,10 +195,18 @@ class PulseResult:
     t_up: float = None
 
 
+CONFLICTS = (frozenset({"left", "right"}), frozenset({"up", "down"}))
+
+
+def conflicting(keys):
+    """the first conflicting key pair contained in `keys`, else None."""
+    return next((c for c in CONFLICTS if c <= set(keys)), None)
+
+
 class InputEngine:
     def __init__(self, keyboard, is_foreground, estop, clock=time.monotonic):
         self.kb, self.is_foreground, self.estop, self.clock = keyboard, is_foreground, estop, clock
-        self._held = set(); self._lock = threading.Lock()
+        self._held = set(); self._lock = threading.Lock(); self._pulsing = set()
         self._lease = {}; self._wd = None; self._wd_stop = threading.Event()
         estop.on_trigger(self.release_all)
         atexit.register(self.release_all)
@@ -211,9 +225,16 @@ class InputEngine:
         if not self.is_foreground():
             return PulseResult(False, "game window is not in front - nothing sent", key)
         seconds = max(0.0, min(float(seconds), MAX_PULSE_S))
+        with self._lock:
+            if key in self._held:
+                return PulseResult(False, f"{key!r} is already held - pulse refused", key)
+            if conflicting(self._held | {key}):
+                return PulseResult(False, f"{key!r} conflicts with held keys {sorted(self._held)} - pulse refused", key)
         t_down = None; pressed = False
         try:
             with self._lock:
+                self._lease[key] = self.clock() + seconds + 0.05     # the lease watchdog leaves the pulse alone
+                self._pulsing.add(key)
                 self.kb.down(key); self._held.add(key); pressed = True
             t_down = self.clock()
             self.estop.wait(seconds)                             # interrupted at once by the emergency stop
@@ -223,6 +244,8 @@ class InputEngine:
         finally:
             if pressed:
                 self._release(key)
+            with self._lock:
+                self._pulsing.discard(key); self._lease.pop(key, None)
         t_up = self.clock()
         if self.estop.latched:
             return PulseResult(True, "interrupted by emergency stop", key, t_down, t_up)
@@ -231,36 +254,52 @@ class InputEngine:
     # ---- held movement with a lease (smooth walking) -------------------------------------------------------
     def hold(self, key, lease_s):
         """Keep `key` pressed for at most `lease_s` more seconds; every call renews the lease. Pressing a key releases
-        any OTHER held key first. The watchdog (start_watchdog) releases a key as soon as its lease expires, the game
-        leaves the foreground or the emergency stop latches - so a key is only ever held while fresh decisions keep
-        asking for it."""
+        any OTHER held key first (= hold_set({key})). The watchdog (start_watchdog) releases a key as soon as its lease
+        expires, the game leaves the foreground or the emergency stop latches - so a key is only ever held while fresh
+        decisions keep asking for it."""
+        return self.hold_set({key}, lease_s)
+
+    def hold_set(self, keys, lease_s):
+        """The DESIRED set of held keys for this decision (D65 concurrent actions): keys outside the set are released,
+        new keys are pressed (foreground + S1 gate on every key-down), every key's lease is renewed. A set with
+        conflicting keys is refused fail-closed: everything is released and nothing is pressed."""
+        keys = set(keys); name = "+".join(sorted(keys))
         if self.estop.latched:
             self.release_all()
-            return PulseResult(False, f"emergency stop latched ({self.estop.reason})", key)
-        if key not in SCAN:
-            return PulseResult(False, f"unknown key {key!r}", key)
+            return PulseResult(False, f"emergency stop latched ({self.estop.reason})", name)
+        unknown = sorted(k for k in keys if k not in SCAN)
+        if unknown:
+            self.release_all()
+            return PulseResult(False, f"unknown key {unknown[0]!r}", name)
+        with self._lock:
+            pulsing = set(self._pulsing)
+        c = conflicting(keys | pulsing)
+        if c:
+            self.release_all()
+            return PulseResult(False, f"conflicting keys {sorted(c)} refused - all keys released", name)
         if not self.is_foreground():
             self.release_all()
-            return PulseResult(False, "game window is not in front - nothing sent", key)
+            return PulseResult(False, "game window is not in front - nothing sent", name)
         lease_s = max(0.05, min(float(lease_s), MAX_PULSE_S * 2))
-        for other in self.held - {key}:
+        for other in self.held - keys - pulsing:
             self.release(other)
-        refused = None
+        refused, new = None, []
         with self._lock:
-            new = key not in self._held
-            if new:
-                try:
-                    self.kb.down(key); self._held.add(key)
-                except InputRefused as e:                        # S1 gate: nothing pressed
-                    refused = e
+            for k in sorted(keys):
+                if k not in self._held:
+                    try:
+                        self.kb.down(k); self._held.add(k); new.append(k)
+                    except InputRefused as e:                    # S1 gate: nothing pressed
+                        refused = e; break
             if refused is None:
-                self._lease[key] = self.clock() + lease_s
+                for k in keys:
+                    self._lease[k] = self.clock() + lease_s
         if refused is not None:
             log.warning("%s", refused)
             self.release_all()
-            return PulseResult(False, str(refused), key)
+            return PulseResult(False, str(refused), name)
         t = self.clock()
-        return PulseResult(True, "holding (key-down sent)" if new else "holding (lease renewed)", key,
+        return PulseResult(True, "holding (key-down sent)" if new else "holding (lease renewed)", name,
                            t if new else None, None)
 
     def release(self, key):
