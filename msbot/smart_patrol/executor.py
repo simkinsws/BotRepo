@@ -177,8 +177,8 @@ class SmartPatrolSession:
             if now - obs.t > self.lim.stale_s:
                 self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
-            if obs.player is None:
-                self.ctl.interrupt_observation()
+            if obs.player is None:          # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
+                self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
                 self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
             walking = bool(self.engine.held & {self.ex.cfg.key_left, self.ex.cfg.key_right})
             if walking and obs.marker is not None:                       # backstop (existing farm-loop guarantee)

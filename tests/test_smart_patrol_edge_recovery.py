@@ -18,6 +18,7 @@ from msbot.farm.config import FarmConfig
 from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, VitalObs
 from msbot.smart_patrol import geograph
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
+from msbot.smart_patrol.executor import SessionLimits
 from msbot.smart_patrol.localize import CARRY_MIN_FE, CARRY_S, FLOOR_OK
 
 OUT = Path(r"C:\GIT\MAPLE_BOT_CONTEXT\poc_readiness\poc_out")
@@ -57,7 +58,7 @@ def replay(d, until=None, mutate=None, map_id=FSOE, validate=True):
         if mutate:
             mutate(ctl, r)
         if not r.get("offset"):                                   # the executor's guard: no controller tick
-            ctl.interrupt_observation(); continue
+            ctl.interrupt_observation(keep_s=SessionLimits().stale_s); continue   # (as the executor, character missing)
         o = Observation(frame_id=k, t=r["t"], capture=CaptureStatus.OK, foreground=True,
                         player=PlayerObs(r["player_x"], 450.0, (int(r["player_x"]) - 7, 390, int(r["player_x"]) + 8, 405), 1.0, "left"),
                         player_status=Status.OK, marker=tuple(r["marker"]), marker_status=Status.OK, hp=VitalObs(100.0))

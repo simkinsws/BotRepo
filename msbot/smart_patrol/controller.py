@@ -114,6 +114,7 @@ class Controller:
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
         self._still = False; self._last_plat = None        # (platform, geometry x, time) of the last reading on it
         self.gxs = []
+        self._seen_t = None; self._gap_keep = None          # last localized frame; climb evidence pending a short gap
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
@@ -124,12 +125,19 @@ class Controller:
     def _pause(self, why):
         return Intent("PAUSED", None, why, self.platform, self.leg)
 
-    def interrupt_observation(self):
-        """A sample gap breaks consecutive platform and arrival confirmations."""
+    def interrupt_observation(self, keep_s=0.0):
+        """A sample gap breaks consecutive platform and arrival confirmations. The observed-climb evidence
+        (climb_advanced) survives only if the next localized frame follows the last one within keep_s (the executor
+        passes its stale-observation limit for a missed character; every other caller clears it at once). M3-G run 3:
+        a 0.3 s character-detection gap at the ladder top discarded a climb observed for 1.9 s, so the correct arrival
+        latched as unverified. The arrival itself is still confirmed afterwards by the unchanged platform rules."""
         self.last_loc = None
         self.cand = (None, 0)
         self.ys = []; self.gys = []; self.gxs = []
-        self.climb_advanced = False
+        if keep_s > 0 and self.climb_advanced:
+            self._gap_keep = keep_s if self._gap_keep is None else min(self._gap_keep, keep_s)
+        else:
+            self.climb_advanced = False; self._gap_keep = None
 
     def _settled(self, obs):
         """the marker y has not moved over the last confirm_frames frames (key held): off the rope."""
@@ -174,6 +182,11 @@ class Controller:
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform, now=now)
+        if self._gap_keep is not None:                       # after a detection gap: was it short enough?
+            if self._seen_t is None or now - self._seen_t > self._gap_keep:
+                self.climb_advanced = False
+            self._gap_keep = None
+        self._seen_t = now
         self.ys = (self.ys + [obs.marker[1]])[-10:] if obs is not None and obs.marker is not None else []
         # map-space marker height: the minimap scrolls to follow the character, so the marker alone can stand still
         # while the character moves (M2-V run 2: marker y 52.5 through a whole ladder descent)
