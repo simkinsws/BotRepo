@@ -132,10 +132,11 @@ class TestRecordedRopeApproach(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch("msbot.smart_patrol.controller.Controller", side_effect=approach), \
                 mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
-            rc = T.main(["--jump-grab"], source=types.SimpleNamespace(grab=grab), runs_dir=Path(tmp))
+            rc = T.main(["--jump-grab", "--validate"], source=types.SimpleNamespace(grab=grab), runs_dir=Path(tmp))
             self.assertEqual(rc, 0)
             run, = Path(tmp).glob("session_*")
             self.assertFalse(json.loads((run / "summary.json").read_text())["live"])
+            self.assertEqual(json.loads((run / "summary.json").read_text())["mode"], "validate")
             rows = [json.loads(line) for line in (run / "session.jsonl").read_text().splitlines()]
             checked = [r for r in rows if r.get("screen_rope")]
             # rope 4 hangs visibly at screen x ~406 in this frame (inspected: registration_visual/MG_ev00049_rope4_zoom.png).
@@ -147,6 +148,35 @@ class TestRecordedRopeApproach(unittest.TestCase):
             self.assertEqual(checked[0]["loc"][:2], ["PLATFORM", 0])
             self.assertNotEqual(checked[0]["recovered"], "abandoned")
             self.assertIsNone(checked[0]["level_change"])
+
+    def test_product_mode_is_the_default_and_strict_validation_is_optional(self):
+        """D70: supervised product testing runs in recovery (product) mode; --validate is an optional technical test."""
+        from msbot.capture import Frame
+        from msbot.observation import CaptureStatus
+        from msbot.smart_patrol.controller import Controller
+
+        img = cv2.imread(str(MG / "ev_00049.jpg"))
+        for argv, strict in (([], False), (["--validate"], True)):
+            made = []
+            def build(*args):
+                made.append(Controller(*args)); return made[-1]
+            seq = iter(range(10))
+            def grab():
+                i = next(seq, None)
+                if i is None:
+                    raise KeyboardInterrupt
+                return Frame(img, CaptureStatus.OK, "", time.monotonic(), i, True, "recording")
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch("msbot.smart_patrol.controller.Controller", side_effect=build), \
+                    mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+                self.assertEqual(T.main(argv, source=types.SimpleNamespace(grab=grab), runs_dir=Path(tmp)), 0)
+                run, = Path(tmp).glob("session_*")
+                summary = json.loads((run / "summary.json").read_text())
+            self.assertEqual(made[0].cfg.validate_transitions, strict)
+            self.assertTrue(made[0].cfg.recovery)
+            self.assertEqual(summary["mode"], "validate" if strict else "product")
+            self.assertFalse(summary["live"])                                 # DRY: no --input, no key sent
+            self.assertIn("events", summary)
 
 
 if __name__ == "__main__":

@@ -91,6 +91,7 @@ class Intent:
     leg: object = None
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
     recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end)
+    verified: bool = None             # an accepted climb with the strict evidence: observed climbing + arrival at the rope's x
 
 
 class Controller:
@@ -233,11 +234,13 @@ class Controller:
                 return Intent("CLIMB", self.leg.direction, f"near platform {stable}: still moving, keep climbing",
                               self.platform, self.leg)
             if self.mode == "CLIMB" and stable == self.leg.to:
+                ok = self.climb_advanced and abs(loc.x - self.leg.x) <= ROPE_X     # product mode: recorded, not required
                 self.abandoned = None
                 frm, self.platform = self.platform, stable
                 self.mode, self.leg, self.attempts = "FARM", None, 0
                 self.planner.reset(); self.nav.arrive(stable)
-                return Intent("WAIT", None, f"climb done: platform {frm} -> {stable}", stable, accepted_level_change=(frm, stable))
+                return Intent("WAIT", None, f"climb done: platform {frm} -> {stable}", stable, accepted_level_change=(frm, stable),
+                              verified=ok)
             return self._displaced(stable, f"unsanctioned level change: platform {self.platform} -> {stable}")
         if stable is not None and self.platform is None:
             self.platform = stable; self.nav.arrive(stable)

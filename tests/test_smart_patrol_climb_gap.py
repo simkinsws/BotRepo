@@ -50,6 +50,27 @@ class TestRecordedGap(unittest.TestCase):
         self.assertTrue([it for r, it, _ in out if r["t"] > GAP[1] and it.state in ("PAUSED", "LATCHED")])
 
 
+@unittest.skipUnless(RUN3.exists(), "M3-G run 3 session log not available")
+class TestProductModeMark(unittest.TestCase):
+    """D70: product mode does not latch on an arrival, but every accepted climb records whether the strict evidence
+    (observed climbing + arrival at the rope's x) was present, so an unverified one is never counted as a success."""
+
+    def accepted(self, mutate=None):
+        _, out = replay(RUN3, validate=False, mutate=mutate)
+        return [it for _, it, _ in out if it.accepted_level_change]
+
+    def test_an_accepted_climb_with_the_evidence_is_marked_verified(self):
+        acc = self.accepted()
+        self.assertEqual([(it.accepted_level_change, it.verified) for it in acc], [((14, 8), True)])
+
+    def test_without_the_evidence_product_mode_continues_but_marks_it_unverified(self):
+        def forget(ctl, r):
+            if r["t"] > GAP[1]:
+                ctl.climb_advanced = False
+        acc = self.accepted(forget)
+        self.assertEqual([(it.accepted_level_change, it.verified) for it in acc], [((14, 8), False)])
+
+
 class TestRule(unittest.TestCase):
     def setUp(self):
         from msbot import geometry_catalog as GC

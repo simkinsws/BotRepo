@@ -221,6 +221,7 @@ class SmartPatrolSession:
                "action": None if it is None else it.action, "reason": None if it is None else it.reason,
                "sent": sent, "held": sorted(self.engine.held), "platform": None if it is None else it.platform,
                "level_change": None if it is None else it.accepted_level_change,
+               "verified": None if it is None else it.verified,     # accepted climb: strict evidence present?
                "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered,
                "player_x": None if o is None or o.player is None else round(o.player.x, 1),
                "offset": None if L is None or L.offset is None else list(L.offset),

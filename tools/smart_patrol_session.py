@@ -4,6 +4,10 @@
   INPUT (operator present, F12 ready): add --input  (asks for a typed confirmation; every gate must pass)
   options: --map 104030001 (catalog id, default Mushroom Garden)  --jump-grab (rope entry by jump + up)
            --estop-test (input: walk only, waits for F12 and measures the key release)  --seconds <= 300
+           --validate (strict validation: an optional technical test mode that latches on unverified transitions)
+PRODUCT (recovery) mode is the default (D70): ordinary gameplay failures re-plan instead of ending the session; every
+accepted climb is logged as verified / unverified ('verified' field) and an unverified one never counts as a success.
+The genuine safety guards are the same in both modes.
 Movement-only (monsters ignored, attack key never used): stage 3 combat is NOT available in this tool version.
 
 Gates for --input (all must pass, fail closed): S1 Cosmic lab environment + the Cosmic client window (existing
@@ -56,6 +60,7 @@ def parse(argv=None):
     ap.add_argument("--input", action="store_true")
     ap.add_argument("--jump-grab", action="store_true")
     ap.add_argument("--estop-test", action="store_true")
+    ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)
     a = ap.parse_args(argv)
     a.seconds = min(a.seconds, MAX_SECONDS)
@@ -115,7 +120,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     offset_ok = sum(1 for x in offs if x and x[2] >= FLOOR_OK) >= 5
     hwnd = getattr(src, "hwnd", None)
     why = gate_input(args, hwnd, offset_ok, confirm or (lambda: input(
-        f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {args.seconds:.0f} s, F12 = stop)? Type YES: ").strip()))
+        f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {'validate' if args.validate else 'product'} mode, "
+        f"{args.seconds:.0f} s, F12 = stop)? Type YES: ").strip()))
     live = why is None
     estop = EmergencyStop(); trig = {}
     estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
@@ -127,10 +133,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
         fg = lambda: True                                                     # noqa: E731
         kb = TimedKeyboard(RecordingKeyboard())
     engine = InputEngine(kb, fg, estop); engine.start_watchdog()
-    print(("INPUT ACTIVE" if live else f"DRY RUN ({why})") + f" -> {out}")
+    print(("INPUT ACTIVE" if live else f"DRY RUN ({why})") + f" [{'VALIDATE' if args.validate else 'PRODUCT'} mode] -> {out}")
     ctl = Controller(GG.load(GC.ROOT / e["json"]), FarmConfig(),
                      SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=args.jump_grab,
-                                       validate_transitions=True))
+                                       validate_transitions=args.validate))
     ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=False),
                              SessionLimits(max_seconds=args.seconds))
     t0, cpu0, rams = time.monotonic(), time.process_time(), []
@@ -164,8 +170,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
         if estop_t is not None:
             ups = [t for k, t in kb.ups if t >= estop_t]                   # key-ups caused by the E-stop
             release_ms = round((max(ups) - estop_t) * 1000, 1) if ups else None
-        summary = dict(live=live, gate=why, map=args.map, jump_grab=args.jump_grab, seconds=round(time.monotonic() - t0, 1),
-                       end=reason, counts=ses.counts, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
+        summary = dict(live=live, gate=why, map=args.map, mode="validate" if args.validate else "product",
+                       jump_grab=args.jump_grab, seconds=round(time.monotonic() - t0, 1),
+                       end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
                        keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None)
         (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
