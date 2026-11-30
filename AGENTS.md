@@ -40,6 +40,9 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
 - Distinguish bounded test-session limits (the climb cap) from product behaviour.
 - Never count ambiguous localization (stacked ropes) as a successful transition.
 - Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/CONCURRENT_ACTIONS_REPORT.md`.
+- IMPLEMENTED in M1-prep (d1cb7c3 input layer, 4b616b0 controller; reversible via tag `checkpoint-pre-m1-prep`): `InputEngine.hold_set`, pulse leases, compound executor actions, the natural walk-through up entry (down legs unchanged), the stacked-rope ambiguity rule, and `SessionLimits(max_climb_attempts=None)` for product behaviour (the supervised tool keeps 10). E-stop release is <= 0.46 ms, the same as before.
+- Recovery milestone item: on an unplanned known rope outside climb mode the controller pauses until the no-progress watchdog.
+- O2 at Ant Tunnel I rope 5 is READY but needs separate user authorization.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
