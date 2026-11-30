@@ -39,7 +39,10 @@ def rows(d):
     # A 'not confirmed' frame at an unchanged offset with a carry-able score proves that the live localizer had no
     # genuine confirmation in the CARRY_S before it: frames at that offset in that window were carried, not confirmed
     # (run 2: the 'between surfaces' frames 23.5-25.5 s, followed by 'not confirmed' at 25.72 s).
-    for r in out:
+    # Only for sessions recorded WITH the carry-over (02e8657+: the log shows carried frames); before it (run 1) a
+    # 'not confirmed' frame proves nothing about the frames before it.
+    live_carry = any(r.get("loc") and len(r["loc"]) > 5 and r["loc"][5] == "registration carried over" for r in out)
+    for r in out if live_carry else ():
         if r.get("offset") and "registration not confirmed" in (r.get("reason") or "") and r["fe"] >= CARRY_MIN_FE:
             for q in out:
                 if (q.get("offset") == r["offset"] and r["t"] - CARRY_S < q["t"] < r["t"]

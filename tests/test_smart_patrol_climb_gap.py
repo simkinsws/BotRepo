@@ -21,10 +21,20 @@ RUN3 = OUT / "m3g_run3_session_20261130-165012"
 GAP = (14.15, 14.25)                                       # the two 'character missing' frames at the ladder top
 
 
+def replay3(validate=True, mutate=None):
+    """Run 3 as it happened live: its start height (5.65, the provisional-start case) is kept as recorded, so the
+    replay follows the live frames to the ladder top; the start-height rule has its own tests."""
+    def m(ctl, r):
+        ctl.loc._start = None
+        if mutate:
+            mutate(ctl, r)
+    return replay(RUN3, validate=validate, mutate=m)
+
+
 @unittest.skipUnless(RUN3.exists(), "M3-G run 3 session log not available")
 class TestRecordedGap(unittest.TestCase):
     def test_identical_until_the_gap_then_the_arrival_is_accepted(self):
-        _, out = replay(RUN3)
+        _, out = replay3()
         for r, it, _ in out:
             if r["t"] < GAP[0] and fresh(r):
                 self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
@@ -37,7 +47,7 @@ class TestRecordedGap(unittest.TestCase):
         def late(ctl, r):                                   # the same frames, the observation resumes after > stale_s
             if r["t"] > GAP[1]:
                 r["t"] += SessionLimits().stale_s
-        _, out = replay(RUN3, mutate=late)
+        _, out = replay3(mutate=late)
         self.assertEqual(out[-1][1].state, "LATCHED")
         self.assertIn("unverified arrival on platform 8", out[-1][1].reason)
 
@@ -45,7 +55,7 @@ class TestRecordedGap(unittest.TestCase):
         def away(ctl, r):                                   # after the gap, platform 8 but away from the ladder's x
             if r["t"] > GAP[1]:
                 r["marker"] = [r["marker"][0] + ROPE_X + 1.5, r["marker"][1]]
-        _, out = replay(RUN3, mutate=away)
+        _, out = replay3(mutate=away)
         self.assertFalse([it for _, it, _ in out if it.accepted_level_change])
         self.assertTrue([it for r, it, _ in out if r["t"] > GAP[1] and it.state in ("PAUSED", "LATCHED")])
 
@@ -56,7 +66,7 @@ class TestProductModeMark(unittest.TestCase):
     (observed climbing + arrival at the rope's x) was present, so an unverified one is never counted as a success."""
 
     def accepted(self, mutate=None):
-        _, out = replay(RUN3, validate=False, mutate=mutate)
+        _, out = replay3(validate=False, mutate=mutate)
         return [it for _, it, _ in out if it.accepted_level_change]
 
     def test_an_accepted_climb_with_the_evidence_is_marked_verified(self):

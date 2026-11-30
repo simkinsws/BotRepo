@@ -6,6 +6,7 @@ Localizer.locate(marker, offset) -> Loc:
 registration, offline from RegistrationOffset (existing msbot.geometry.register / floor_on_edge, vote).
 Marker height: estimated per session (mode of floor gaps of samples not near a rope, a-priori range 1-10 px);
 UNCERTAIN ("calibrating") until established - never forced. Constants are the frozen accepted values."""
+import statistics
 from collections import Counter, deque
 from dataclasses import dataclass
 
@@ -15,6 +16,7 @@ FLOOR_OK = 0.80                       # = msbot.geometry.FLOOR_OK (registration 
 BAND, ROPE_X = 1.5, 2.5
 H_MIN, H_MAX = 1.0, 10.0
 HIST, MIN_N, MODE_SHARE = 300, 20, 0.3
+CONFIRM_POSITIONS = 3                 # other positions that confirm a start height (= the controller's confirm_frames)
 VOTES = 5
 # REGISTRATION CONTINUITY (M3-G run 1, The Forest South of Ellinia, 2026-11-30): at some character positions the
 # confirmation score dips just below FLOOR_OK while the registration is unchanged; the pause then froze the character
@@ -95,6 +97,7 @@ class Localizer:
         self.links = {r["i"] for r in self.g["ropes"] if r["top_state"] == r["bottom_state"] == "attached"}
         self.gaps = deque(maxlen=HIST)
         self._confirmed = None                # (dx, dy, t) of the last registration confirmed with floor-on-edge >= FLOOR_OK
+        self._start = None                    # PROVISIONAL height: (start position, {other position: gap}) - see locate
 
     def height(self):
         if len(self.gaps) < MIN_N:
@@ -155,9 +158,27 @@ class Localizer:
         # read 'stuck on the ladder'); on The Forest South of Ellinia floors 1 px off made it wander 4.61 -> 5.65.
         # Unexplained or off-floor observations must not corrupt an established calibration; they are still
         # classified with BAND as before.
-        if (best is not None and not near_rope_end and not carried and H_MIN <= best[0] <= H_MAX
-                and (h0 is None or abs(best[0] - h0) <= 0.5)):
+        ok = best is not None and not near_rope_end and not carried and H_MIN <= best[0] <= H_MAX
+        pos = (int(gx // 1), int(gy // 1))
+        if ok and (h0 is None or abs(best[0] - h0) <= 0.5):
             self.gaps.append(best[0])
+            if h0 is None:
+                self._start = (pos, {})
+        # PROVISIONAL START HEIGHT (M3-G runs 3/3b/3c, The Forest South of Ellinia): the height is established standing
+        # at the start - one spot sampled MIN_N times is ONE measurement, and a whole-pixel marker on a slope makes it
+        # +-1 px (5.65 vs 4.65 at the same start). Protected as above, a wrong start value could never be corrected and
+        # the lower rope bridge read 'between surfaces'. Until CONFIRM_POSITIONS other positions on a floor within BAND
+        # (the platform-reading tolerance) have been seen, the median of the start and those positions decides; if it
+        # differs by more than the estimator's 0.5 px, the height is re-established there. Then the protection applies.
+        if ok and h0 is not None and self._start is not None:
+            start, seen = self._start
+            if pos != start and abs(best[0] - h0) <= BAND:
+                seen[pos] = best[0]
+                if len(seen) >= CONFIRM_POSITIONS:
+                    m = statistics.median([h0] + list(seen.values()))
+                    if abs(m - h0) > 0.5:
+                        self.gaps = deque([m] * MIN_N, maxlen=HIST)
+                    self._start = None
         h = self.height()
         kw = dict(offset=(dx, dy), height=None if h is None else round(h, 2))
         on = {f[1] for f in below if abs(f[0] - h) <= BAND} if h is not None else set()
