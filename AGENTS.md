@@ -14,6 +14,22 @@ Current authorization covers offline work and one supervised, read-only observat
 
 Final-POC requirement (user, 2026-11-30): ordinary knock-backs and falls onto a known platform must be recovered (re-plan from the landing platform, recovery mode), not a permanent stop; Stage 2 validation mode keeps latching for supervised acceptance. Real evidence: Mushroom Garden run 1 (tests/test_smart_patrol_knockback.py) and Ant Tunnel I (tests/test_smart_patrol_knockback_at1.py). Keep physical grab tolerance independent of controller settings. Pixel repeatability, a detector hit and an accepted mock landing each answer different questions. Retain negative cases for occlusion, stale registration and unexpected landings. Avoid map-specific exceptions, threshold relaxation, research restarts, UI work and model training.
 
+## Mandatory product principles (D66, 2026-11-30, user): WE ARE NOT AIMING FOR PERFECTION
+
+- We do not require 100% rope or ladder recognition.
+- We do not require 100% successful movement attempts.
+- We do not require access to every platform.
+- We do not require detection of every monster in every frame.
+- Occasional recognition failures, missed climbs and ordinary disturbances are acceptable.
+- Meaningful platform coverage, generalization and recovery are essential.
+- Manual per-map calibration and predefined routes are unacceptable as product requirements.
+- Do not pursue marginal improvements once a capability is sufficiently functional for the POC.
+- Do not confuse passing regression tests with demonstrated product functionality.
+- Do not spend hours solving theoretical problems that do not meaningfully affect functionality.
+- Distinguish genuine safety failures from ordinary recoverable functional failures.
+
+The primary objective is a functional, sufficiently reliable, generic POC in the authorized private Cosmic lab. Preserve the existing architecture unless evidence demonstrates a fundamental problem. Rope and ladder navigation has already received considerable investment: no endless optimization cycles.
+
 ## Delivery priorities (D62, 2026-11-30, user; Claude and Codex)
 
 Milestone-oriented product delivery on the current architecture (checkpoint c47b99e; D61 approved, the BRBXP / technology comparison is closed). Priorities, strictly in order:
@@ -81,8 +97,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - The climb offset is consistent within a map but differs between maps, so it is learned per session.
     - Down legs use the corrected estimate and a +-1 minimap px window; the ladder rule is removed; one closer retry after a failed down press.
     - Ropes 12/12, ladders 10/12 on held-out frames; mock 117 -> 234 climbs, 0 wrong. Full regression 775 = base.
-    - Validation mode may descend from the calibrated estimate without a screen hit. This validation-policy change needs the user's approval.
+    - Validation mode may descend from the calibrated estimate without a screen hit. APPROVED by the user (D67), on two conditions:
+      - a successful transition still requires observed climbing and confirmed platform arrival (the "unverified arrival" latch in `Controller.tick`);
+      - every genuine safety guarantee stays unchanged.
     - Live: unverified.
+  - Next milestone (not authorized yet): one bounded supervised descent validation (M2-V); see the top of HANDOFF.md.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
