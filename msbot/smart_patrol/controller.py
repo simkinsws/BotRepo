@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
-from .localize import H_MAX, H_MIN, ROPE_X, Localizer
+from .localize import CARRY_S, H_MAX, H_MIN, ROPE_X, Localizer
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
@@ -90,7 +90,7 @@ class Intent:
     platform: int = None
     leg: object = None
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
-    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position)
+    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end)
 
 
 class Controller:
@@ -112,6 +112,8 @@ class Controller:
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
         self._down_d = None                                # |screen distance| at which the last down press was made
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
+        self._still = False; self._last_plat = None        # (platform, geometry x, time) of the last reading on it
+        self.gxs = []
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
     # ------------------------------------------------------------------ helpers
@@ -126,7 +128,7 @@ class Controller:
         """A sample gap breaks consecutive platform and arrival confirmations."""
         self.last_loc = None
         self.cand = (None, 0)
-        self.ys = []; self.gys = []
+        self.ys = []; self.gys = []; self.gxs = []
         self.climb_advanced = False
 
     def _settled(self, obs):
@@ -178,6 +180,9 @@ class Controller:
         self.gys = (self.gys + [loc.y])[-10:] if loc.y is not None else []
         still = (len(self.gys) >= self.cfg.confirm_frames
                  and max(self.gys[-self.cfg.confirm_frames:]) - min(self.gys[-self.cfg.confirm_frames:]) < 0.25)
+        n = self.cfg.confirm_frames             # standing still in BOTH axes (a jump-grab can keep the height, O3 run A)
+        self.gxs = (self.gxs + [loc.x])[-10:] if loc.x is not None else []
+        self._still = still and len(self.gxs) >= n and max(self.gxs[-n:]) - min(self.gxs[-n:]) < 0.25
         if (loc.status == "UNCERTAIN" and self.platform is not None and loc.x is not None and loc.y is not None
                 and still and not any(abs(loc.x - q["x"]) <= ROPE_X for q in self.loc.g["ropes"])):
             # STANDING STILL over the current platform where the frozen floor is a little off (M2-V run 2: 1.5 px at
@@ -203,6 +208,8 @@ class Controller:
             # still climbing, not a level change
             loc = replace(loc, status="ROPE", rope=self.leg.rope, y=obs.marker[1] - loc.offset[1], verified_link=True)
         stable = self._confirm(loc)
+        if loc.status == "PLATFORM" and self.platform is not None and loc.platform == self.platform:
+            self._last_plat = (self.platform, loc.x, now)
         if stable is not None and self.platform is not None and stable != self.platform:      # S4
             if (self.cfg.validate_transitions and self.mode == "CLIMB" and stable == self.leg.to
                     and (not self.climb_advanced or abs(loc.x - self.leg.x) > ROPE_X)):
@@ -229,6 +236,9 @@ class Controller:
         if self.mode == "CLIMB":
             return self._climb(obs, loc, now)
         if self.platform is None or stable is None:                                             # S2
+            rec = self._edge_recovery(loc, now)
+            if rec is not None:
+                return rec
             if loc.status == "ROPE" and loc.height is None:
                 return self._pause("calibrating marker height: the character is at a rope - start on open ground "
                                    "(>= 3 minimap px from any rope)")
@@ -237,6 +247,29 @@ class Controller:
         if self.mode == "TRAVEL":
             return self._travel(obs, loc, now, fine)
         return self._farm(obs, loc, monsters, now, fine)
+
+    def _edge_recovery(self, loc, now):
+        """D68 bounded recovery (M3-G run 2, The Forest South of Ellinia): scanning to the far end of a platform, the
+        character stood where the coarse position falls just beyond the platform's stored end ('between surfaces');
+        the pause then froze it (no keys -> no new evidence). Only a TEMPORARY platform ambiguity qualifies: the
+        registration is confirmed or carried (a lost registration reads 'registration not confirmed' and still pauses),
+        the map-space position is still in both axes (not a jump, fall or knock-back), the position lies beyond the
+        stored end of the platform the character was last read on (not a gap inside it), patrol mode, and that last
+        reading is at most CARRY_S old (never stale information). The end is recorded as a physical edge at that last
+        position - the existing edge mechanism, so the scan does not walk there again - and the character steps back."""
+        lp = self._last_plat
+        if (self.mode != "FARM" or lp is None or lp[0] != self.platform or loc.status != "UNCERTAIN"
+                or not loc.reason.startswith("between surfaces") or loc.x is None or not self._still
+                or now - lp[2] > CARRY_S):
+            return None
+        a, b = self.world.span_at(self.platform, lp[1]) or self.world.spans[self.platform][0]
+        if a <= loc.x <= b:
+            return None
+        side = "left" if loc.x < a else "right"
+        back = "right" if side == "left" else "left"
+        self.edges[(self.platform, side)] = lp[1]; self.walk = None
+        return Intent("SEARCH", back, f"position unexplained just beyond the {side} end of platform {self.platform} "
+                      f"(standing still): edge recorded at {lp[1]:.1f}, stepping back", self.platform, recovered="edge")
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
