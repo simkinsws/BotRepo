@@ -48,9 +48,42 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
   - Fix in `controller._travel_up` (b56ca5e): a walking stall at the leg's rope after up was held = hanging, so climb. Conditions: up-only entry, within ROPE_X, once per leg. Test: `tests/test_smart_patrol_ladder.py`.
   - Not adopted: a ladder-centre detector rule (it moved real rope hits). The rope detector stays frozen.
   - Recorded, not changed: the rail target / anchor bias, and the top-entry ladder miss (rung overhangs break rail continuity; no live descent yet).
-  - Next: O3 = one short supervised input run at Ant Tunnel I ladder 3, with a live F12 check. Needs the user's authorization.
+  - O3 EXECUTED (user-authorized, supervised; evidence `poc_out/o3_run*`):
+    - F12 PASSED (operator-confirmed).
+    - Ladder up 1/1 via the hanging rule (about 2 s slower than a direct climb).
+    - Ladder down 0/3 (top entry not seen).
+    - Rope 2: up 8/8, down 7/7.
+    - Rope 5: jump-grab 0/5 (it jumps at the rope at full walking speed); descent 0/1 (coarse/screen tap oscillation).
+  - O4 (manual, read-only): down grabs only near the centre. Ladder: yes at +7.5 px, no at +14.5 px. Rope: yes at -1.7 px, no at +7 px. A rail is outside the ladder's window.
+  - Descent fix (d93ffcc), tested by `tests/test_smart_patrol_descent.py`:
+    - `rope_screen.ladder_top_hit` returns the ladder centre, only when the frozen rope criteria find nothing;
+    - down legs keep asking the screen once the rope was seen.
+    - A live ladder descent is still unverified, so M2 is NOT complete.
+  - Open blockers, documented:
+    - jump-grab timing;
+    - descent tap size;
+    - repetitive traversal while another route is blocked;
+    - calibration needs a start >= 3 minimap px from a rope.
+  - Next: a supervised input re-run at Ant Tunnel I (ladder 3 down, rope 5 down). Needs the user's authorization.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
+
+Development cycle (user, 2026-11-30, after O2/O3):
+1. Practical supervised validation.
+2. Identify the actual functional blockers.
+3. Analyse the recorded evidence.
+4. Implement a focused fix.
+5. Run targeted offline regression.
+6. Validate practically again, subject to explicit authorization.
+
+Avoid lengthy speculative investigations and simulation campaigns when direct observation can answer the question.
+
+Product expectations:
+- Functional progress over perfection; occasional misses are acceptable.
+- Disturbances should be recoverable rather than ending the session.
+- A slower climb is fine if it completes reliably.
+- Do not fix minor inaccuracies unless they block function.
+- Predefined start positions are acceptable for milestone validation only. The final navigation must generalize across start positions and maps without manual routes.
 
 When the user is at the computer, prioritize short, supervised, read-only gameplay observations in the authorized private Cosmic lab.
 - Plan 1-3 minute cycles: one short, simple instruction at a time.
