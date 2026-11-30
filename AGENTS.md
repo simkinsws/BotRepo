@@ -312,7 +312,15 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
       - wrong maps never confirmed;
       - cost 4-9 ms static, ~51-57 ms scrolling Ant Tunnel I, ~7 ms FSoE.
     - Targeted regression 178 OK; `TestForestGround` fails on the old code. Live: unverified.
-  - Next: one supervised PRODUCT-mode run on The Forest South of Ellinia from the usual start. It validates the recovery milestone with the new registration. Needs authorization; ask the operator's availability.
+  - M3-G run 6, supervised PRODUCT-mode run with the art-peak registration (user-authorized; `poc_out/m3g_run6_product_session_20261130-213947`; code 9d6a0ad unchanged).
+    - 118 s of continuous navigation, ended by the supervised TEST cap 'climb attempt limit 10' (not a freeze, latch or safety stop).
+    - 7 accepted ladder climbs (rope 2), all verified: 4 up, and the first live FSoE ladder descents (3/3; two after one closer retry).
+    - Registration: 1,158/1,158 frames confirmed at one offset (1,-53).
+    - Platform 8 was scanned to its far left end repeatedly without the old mismatch or a fall.
+    - The ground freeze spot was not visited. A read-only observation before the run confirmed it at 1.0.
+    - Abandon and step-back paths were not exercised live. Coverage: platforms 14 <-> 8 only (repetitive traversal, roadmap step 5).
+  - WZ geometry comparison for 100040000 (read-only; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/WZ_GEOMETRY_COMPARISON_100040000.md`): geometry accurate. The ladder flag `l` and the prev/next links are lost in conversion. Do not change the geometry before the user reviews it.
+  - Next: the user's review of run 6. The user's stated next priority after the recovery milestone is arbitrary-start support, including starts near ropes and ladders (roadmap step 3).
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
