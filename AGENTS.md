@@ -202,7 +202,20 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - At the rope bridge's left end, the registration confidence dipped to 0.75-0.79 with the offset unchanged; the pause froze the session (116 frames).
     - Fix 02e8657 (tag `m3g-registration-continuity-offline`), OFFLINE-verified: bounded registration continuity (same offset, score >= 0.70, at most 5 s since the last genuine confirmation; carried frames do not refine the height).
     - Test: `tests/test_smart_patrol_registration_continuity.py`. Targeted regression 136 OK.
-  - Next: M3-G run 2 from the SAME start (do not bypass the problem by moving the start). Ask the operator's availability; needs authorization.
+  - M3-G run 2 (user-authorized; `poc_out/m3g_run2_session_20261130-162159`):
+    - The run-1 stall is gone (registration dips carried over live).
+    - Ladder UP 14 -> 8 accepted (natural entry, observed climbing, arrival); climb offset learned -1.35, with no map-specific change.
+    - New stall: standing still at platform 8's far left end, the uncorrected coarse x fell 0.6 px beyond the platform's stored end, so the bot read 'between surfaces' and paused with no keys until F12. Ladder down not reached.
+    - Fix ab53f16 (tag `m3g-edge-recovery-offline`), OFFLINE-verified: bounded edge recovery (D68, `Controller._edge_recovery`). All of these are required:
+      - the reading is 'between surfaces', with the registration confirmed or carried;
+      - the character stands still in both axes;
+      - the position is beyond the stored end of the platform last read;
+      - patrol mode;
+      - that reading is at most CARRY_S old.
+    - Effect: the end is recorded as a physical edge at the last on-platform position and the bot steps back. 'Registration not confirmed' still pauses.
+    - The learned climb offset is NOT applied globally (still descent-only).
+    - Test: `tests/test_smart_patrol_edge_recovery.py` (run-2 replay, negatives, Ant Tunnel I jump-grab near-miss). Targeted regression 144 OK (1 expected failure, the known top-entry case; = previous 136 + 8 new; poc_out/edge_targeted_regression.log). Mock (ladder_hang_mock_check, 8 maps x 2 seeds x strict/product): 32/32 runs identical to the last baseline (253 accepted, 0 wrong, 70 abandoned, 0 keys while paused; poc_out/ladder_hang_mock_edge.json).
+  - Next: M3-G run 3 from the SAME start. Report first; ask the operator's availability; needs authorization.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
