@@ -107,6 +107,7 @@ class Controller:
         self.anchor, self._anchor_key, self._anchor_bs = None, None, []   # screen anchor of the current leg
         self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
         self._up_leg = None                                # the up leg for which up was held in the final approach
+        self._down_seen = None                             # the down leg whose rope top the screen has measured
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.last_loc = None
         self.edges = {}; self.walk = None; self.flips = 0; self.last_tap = None; self.abandoned = None            # physical edges found by walking (platform, side) -> geometry x
 
@@ -251,7 +252,7 @@ class Controller:
             leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
-                self._anchor_key, self._up_leg = None, None                                     # learn afresh
+                self._anchor_key, self._up_leg, self._down_seen = None, None, None              # learn afresh
                 self.flips, self.last_tap = 0, None
                 return self._travel(obs, loc, now, fine)
         return Intent(d.state.value, d.action, d.reason, p)
@@ -300,7 +301,15 @@ class Controller:
         b = self.anchor or 0.0
         dx = (leg.x + off[0]) - obs.marker[0] - b
         probe = replace(leg, x=leg.x - b) if b else leg
-        rx = fine(probe) if fine is not None and abs(dx) <= 1.0 and obs.player is not None else None
+        # DOWN entries (real O3 run C, Ant Tunnel I rope 5): once the screen has measured the leg's rope top, keep asking
+        # it while the coarse distance is inside the top-entry detector's own window. The coarse estimate (registration
+        # bias +1.4 px, whole-pixel marker) otherwise took over one pixel away and tapped AWAY from the rope the screen
+        # had just shown (screen -8 px, coarse +1.4 px), 8 direction changes -> "cannot line up". First look unchanged.
+        look = abs(dx) <= 1.0 or (leg.direction == "down" and self._down_seen == leg
+                                   and abs(dx) <= TOP_COARSE_UNCERTAINTY_MINIMAP_PX)
+        rx = fine(probe) if fine is not None and look and obs.player is not None else None
+        if rx is not None and leg.direction == "down":
+            self._down_seen = leg
         if rx is not None and self.anchor is None:
             self._learn_anchor(obs, loc, leg, rx)
         if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None:
