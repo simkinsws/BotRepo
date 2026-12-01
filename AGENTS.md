@@ -401,6 +401,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Started hanging on ladder 2: the descent attempt got a downward response and calibrated; active at 8.75 s. First live validation of the hanging start (rope starts still unvalidated live).
     - 3 verified climbs, 0 falls; automatic stop at 60 s; key release verified; continuous MP4.
     - Any further input session needs new user approval.
+  - Autonomous development and validation cycle, 2026-12-01 (one user-approved grant: 5 movement-only sessions <= 120 s; 3 used). Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/AUTONOMOUS_CYCLE_REPORT.md`.
+    - Remote stop during real movement: PASS (STOP file -> "stop request" in 0.05 s, no key held).
+    - Reproducible bug, seen live twice (sessions 2-3): standing on the FSoE ground under floor piece 9, the start-up calibration took the nearer piece (1.2-1.6 px) as the floor, so the patrol stayed inside the piece's 8 px all session. Offline: 27 of 1,071 recorded starts.
+    - Fix cycle 1 STOPPED by the D69 stop rule (chain of conditions; the review found a blocker for the hanging start). Preserved on branch `wip-ambiguous-start-cycle1` (4359948), NOT integrated. smart-patrol-v1 code unchanged.
+    - Next: the user chooses fix cycle 2: walk-probe past the piece end with a margin plus a time-based Localizer fallback (recommended), or accept as a known limitation.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
