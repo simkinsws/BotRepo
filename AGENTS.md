@@ -99,6 +99,10 @@ Rules:
 
    - When a simulation regression appears, first decide whether it reflects a real product problem, an existing latent issue or a simulator limitation, before changing production code.
    - Passing hundreds of tests is not a substitute for demonstrated functionality.
+   - Rule (user, 2026-12-01), for every session and agent:
+     - Never run the full regression after every prompt or minor change. Run the targeted tests of the components the change affects.
+     - Reserve the full regression for significant core changes, integration checkpoints and milestone completion.
+     - Prioritize practical validation over repeated regression runs.
 3. **Functionality over perfection (D66).**
    - 100% success is not the goal. Occasional missed ropes, ladders and monsters, unreached platforms, unsuccessful attempts, minor inaccuracies and delays are acceptable when they do not prevent meaningful functionality.
    - Once a capability is sufficiently reliable for the POC, stop optimizing it and move on.
