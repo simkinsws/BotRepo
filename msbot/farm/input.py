@@ -87,7 +87,15 @@ def authorized_foreground(hwnd=None, foreground=None, process_name=None):
 SCAN = {"left": (0x4B, True), "right": (0x4D, True), "up": (0x48, True), "down": (0x50, True),
         "ctrl": (0x1D, False), "alt": (0x38, False), "shift": (0x2A, False), "space": (0x39, False),
         "z": (0x2C, False), "x": (0x2D, False), "c": (0x2E, False), "a": (0x1E, False), "s": (0x1F, False),
-        "d": (0x20, False)}
+        "d": (0x20, False),
+        # H1 (2026-12-01; reused from the `potions` branch): potion hotkeys (MapleStory quick slots). Scan codes only -
+        # every key-down still passes the input owner and the S1 gate (Win32Keyboard.down); no gate is changed.
+        "1": (0x02, False), "2": (0x03, False), "3": (0x04, False), "4": (0x05, False), "5": (0x06, False),
+        "6": (0x07, False), "7": (0x08, False), "8": (0x09, False), "9": (0x0A, False), "0": (0x0B, False),
+        "insert": (0x52, True), "delete": (0x53, True), "home": (0x47, True), "end": (0x4F, True),
+        "pageup": (0x49, True), "pagedown": (0x51, True),
+        "q": (0x10, False), "w": (0x11, False), "e": (0x12, False), "r": (0x13, False), "f": (0x21, False),
+        "g": (0x22, False), "v": (0x2F, False), "b": (0x30, False)}
 
 
 class InputOwnedElsewhere(InputRefused):

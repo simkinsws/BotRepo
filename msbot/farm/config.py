@@ -10,6 +10,10 @@ log = logging.getLogger("msbot.farm")
 
 MODES = ("off", "dry_run", "movement_only", "attack")   # "attack" = movement + basic attacks (Gate C)
 KEY_NAMES = ("left", "right", "ctrl", "alt", "shift", "space", "z", "x", "c", "a", "s", "d")
+# H1 (2026-12-01; reused from the `potions` branch 7ff7ece/aa560ed, unchanged): keys a potion may be bound to
+POTION_KEY_NAMES = ("insert", "delete", "home", "end", "pageup", "pagedown", "1", "2", "3", "4", "5", "6", "7",
+                    "8", "9", "0", "shift", "space", "z", "x", "c", "a", "s", "d", "q", "w", "e", "r", "f", "g", "v",
+                    "b")
 
 
 @dataclass(frozen=True)
@@ -39,7 +43,17 @@ class FarmConfig:
     move_pulse_s: float = 0.12         # shortest movement pulse (key held this long, then released)
     max_move_pulse_s: float = 0.45     # longest pulse (far targets): smoother walking, still re-decided after it
     walk_speed_px_s: float = 125.0     # estimated walking speed used to size pulses (screen px per second)
-    min_hp_pct: float = 30.0           # HP below this (when read) -> latched stop (no potions yet)
+    min_hp_pct: float = 30.0           # HP below this (when read) -> latched stop (the last safety net; unchanged)
+    hp_potion_key: str = ""            # H1: "" = HP potions off (default: nothing is pressed until a key is chosen)
+    hp_potion_pct: float = 50.0        # HP below this -> one HP potion (must be above min_hp_pct)
+    mp_potion_key: str = ""            # "" = MP potions off
+    mp_potion_pct: float = 20.0        # MP below this -> one MP potion
+    potion_tap_s: float = 0.08         # potion key held this long
+    potion_check_s: float = 1.5        # a potion counts as soon as a LATER frame shows the bar risen; no rise
+                                       # within this long = no effect. ASSUMPTION (H1): not validated on live gameplay
+    potion_rise_pct: float = 2.0       # the bar must rise at least this much for a potion to count as taken (ASSUMPTION)
+    potion_max_tries: int = 3          # potions in a row without the bar rising -> HP: latched stop, MP: MP potions
+                                       # off for this run (out of potions? wrong key?)
     attack_burst_s: float = 0.10       # Gate C: attack key held this long per burst
     attack_interval_s: float = 0.6     # at least this long between bursts (basic attack animation)
     turn_tap_s: float = 0.08           # direction tap that turns the character (live 09:53: two 0.04 s taps did not)
@@ -83,6 +97,22 @@ class FarmConfig:
             raise ValueError("follow distance must be between 0 and 200 px")
         if self.max_bursts_per_target < 1 or self.max_turn_attempts < 1:
             raise ValueError("attack limits must be >= 1")
+        for name, key, pct in (("HP", self.hp_potion_key, self.hp_potion_pct),
+                               ("MP", self.mp_potion_key, self.mp_potion_pct)):
+            if key and key not in POTION_KEY_NAMES:
+                raise ValueError(f"unsupported {name} potion key {key!r}; use one of {POTION_KEY_NAMES}")
+            if key and key in (self.key_left, self.key_right, self.key_attack):
+                raise ValueError(f"the {name} potion key must differ from the movement and attack keys")
+            if not (1 <= pct <= 95):
+                raise ValueError(f"{name} potion level must be between 1 and 95 %")
+        if self.hp_potion_key and self.hp_potion_key == self.mp_potion_key:
+            raise ValueError("HP and MP potions need different keys")
+        if self.hp_potion_key and self.hp_potion_pct <= self.min_hp_pct:
+            raise ValueError(f"the HP potion level ({self.hp_potion_pct:.0f} %) must be above the safety stop "
+                             f"({self.min_hp_pct:.0f} %), otherwise the bot stops before drinking")
+        if (not (0.03 <= self.potion_tap_s <= 0.3) or not (0.5 <= self.potion_check_s <= 10)
+                or self.potion_max_tries < 1):
+            raise ValueError("potion timing: tap 0.03-0.3 s, check 0.5-10 s, tries >= 1")
         if self.key_attack in (self.key_left, self.key_right):
             raise ValueError("the attack key must differ from the movement keys")
         for k in (self.key_left, self.key_right, self.key_attack):
@@ -98,7 +128,16 @@ def load_farm(profile_dir):
     try:
         d = json.loads(f.read_text(encoding="utf-8"))
         names = {x.name for x in fields(FarmConfig)}
-        return FarmConfig(**{k: v for k, v in d.items() if k in names}).validate()
+        kw = {k: v for k, v in d.items() if k in names}
+        try:
+            return FarmConfig(**kw).validate()
+        except (ValueError, TypeError) as e:                 # bad potion values must not wipe edges / keys too
+            rest = {k: v for k, v in kw.items() if "potion" not in k}
+            if rest == kw:
+                raise
+            cfg = FarmConfig(**rest).validate()
+            log.error("farm.json potion settings invalid (%s); potions OFF, other settings kept", e)
+            return cfg
     except (OSError, ValueError, TypeError) as e:
         log.error("farm.json unreadable (%s); using defaults", e)
         return FarmConfig()

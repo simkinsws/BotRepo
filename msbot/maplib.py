@@ -34,7 +34,8 @@ TITLE_ROI = (0, 0, 430, 420)          # where the minimap window can be (same as
 MAP_FARM_KEYS = ("left_bound", "right_bound", "left_bound_y", "right_bound_y",
                  "screen_px_per_minimap_px", "scale_samples")
 USER_FARM_KEYS = ("attack_range_px", "platform_tol_px", "attack_dy_px", "min_hp_pct", "key_left", "key_right",
-                  "key_attack", "attack_burst_s", "attack_interval_s", "turn_tap_s", "estop_vk")
+                  "key_attack", "attack_burst_s", "attack_interval_s", "turn_tap_s", "estop_vk",
+                  "hp_potion_key", "hp_potion_pct", "mp_potion_key", "mp_potion_pct")   # H1: the character's own keys
 
 
 LAB_TITLES = PROJECT_DIR / "lab_titles"   # Cosmic (v83) lab only: minimap titles of the local test client
