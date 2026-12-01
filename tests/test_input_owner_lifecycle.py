@@ -1,0 +1,164 @@
+"""I2 (2026-12-01): input-ownership LIFECYCLE through the real input path of the session tool and the farm loop.
+Every OS effect is mocked - nothing is ever sent: the real Win32Keyboard class with SendInput replaced by a recorder and
+an input-owner name of its own (never the session-wide one); the tool's gates mocked open (S1, typed confirmation, F12
+hotkey); a replayed real frame as the source. Checked: the tool holds input ownership from its gate on, and releases it
+- and every key - after a normal end, an E-stop, an exception inside the session and an exception in the tool's loop;
+the farm loop releases it on stop (a latched loop keeps it until Stop - the accepted fail-closed behaviour)."""
+import json
+import os
+import sys
+import tempfile
+import time
+import types
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+import cv2
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from msbot import capture as C  # noqa: E402
+from msbot.farm import input as I  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.farm.input import EmergencyStop, InputEngine, InputOwner, Win32Keyboard  # noqa: E402
+
+FIX = Path(__file__).parent / "fixtures" / "real" / "marker_reference"
+
+
+def owner_free(name):
+    """True when nobody holds the owner `name` (probe: acquire and release at once)."""
+    p = InputOwner(name)
+    if p.acquire():
+        p.release(); return True
+    return False
+
+
+class Recorder:
+    def __init__(self):
+        self.events = []
+
+    def __call__(self, key, up):
+        self.events.append(("up" if up else "down", key))
+
+    def left_down(self):
+        down = set()
+        for ev, k in self.events:
+            (down.add if ev == "down" else down.discard)(k)
+        return down
+
+
+@unittest.skipUnless(sys.platform == "win32" and (FIX / "labels.json").exists(), "Win32 + fixture")
+class TestToolOwnershipLifecycle(unittest.TestCase):
+    def run_tool(self, seconds=8.0, event=None):
+        """event: None | 'estop' | 'tick_error' | 'loop_error' - fired at the first moment a key is HELD (so the stop
+        path really has a key to release); fired = whether that moment came."""
+        from tools import smart_patrol_session as T
+        name = "Local\\MSFarmBot.I2Lifecycle." + uuid.uuid4().hex
+        rec = Recorder(); made = []; stops = []
+        img = cv2.imread(str(FIX / json.loads((FIX / "labels.json").read_text())["stall_frame"]["file"]))
+        n = [0]; during = []; fired = []
+
+        def keyboard(*a, **k):                                   # the REAL class; SendInput replaced; own owner name
+            kb = Win32Keyboard(authorize=lambda: True, owner=InputOwner(name)); kb._send = rec; made.append(kb)
+            return kb
+
+        class Stop(EmergencyStop):
+            def __init__(self):
+                super().__init__(); stops.append(self)
+
+            def start_hotkey(self, *a, **k):                     # no OS hotkey in a test
+                pass
+
+            def stop_hotkey(self, *a, **k):
+                pass
+
+        def grab():
+            n[0] += 1
+            if n[0] > 8:                                         # after the tool's 8 registration frames (its gate)
+                during.append(not owner_free(name))
+            if event in ("loop_error", "estop") and not fired and rec.left_down():
+                fired.append(sorted(rec.left_down()))
+                if event == "loop_error":
+                    raise RuntimeError("capture failed (test)")
+                stops[-1].trigger("I2 test E-stop")
+            s0, d0 = C.check_image(img)
+            return C.Frame(img, s0, d0, time.monotonic(), n[0], True, "replay")
+        src = types.SimpleNamespace(grab=grab, hwnd=1, api=types.SimpleNamespace(is_foreground=lambda h: True))
+        from msbot.smart_patrol import controller as CTL
+        real_tick, calls = CTL.Controller.tick, [0]
+
+        def tick(self_, *a, **k):
+            calls[0] += 1
+            if event == "tick_error" and (fired or rec.left_down()):
+                fired.append(sorted(rec.left_down())) if not fired else None
+                raise ValueError("controller failure (test)")
+            return real_tick(self_, *a, **k)
+        env = {k: v for k, v in os.environ.items() if k != "MSBOT_LAB_BATCH"}
+        err = None
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(I, "Win32Keyboard", keyboard), mock.patch.object(I, "EmergencyStop", Stop), \
+                mock.patch.object(I, "authorized_foreground", lambda h: True), \
+                mock.patch.object(T, "gate_input", lambda *a, **k: None), \
+                mock.patch.object(CTL.Controller, "tick", tick):
+            try:
+                T.main(["--map", "104040001", "--seconds", str(seconds), "--runs-dir", tmp], source=src,
+                       confirm=lambda: self.fail("the gate is mocked"))
+            except Exception as e:                               # the loop's own exception propagates after finally
+                err = e
+            summ = [json.loads(p.read_text()) for p in Path(tmp).glob("session_*/summary.json")]
+        self.assertEqual(len(made), 1)                           # one real keyboard, created at the gate
+        return dict(name=name, rec=rec, during=during, err=err, summary=summ[0] if summ else None, fired=fired)
+
+    def check_released(self, r):
+        self.assertTrue(r["during"], "no ownership probe during the run")
+        self.assertTrue(all(r["during"]), "input ownership was not held during the run")   # owned from the gate on
+        self.assertTrue(owner_free(r["name"]), "input ownership still held after the tool ended")
+        self.assertEqual(r["rec"].left_down(), set(), "a key was left down")
+
+    def test_normal_end_releases_ownership_and_keys(self):
+        r = self.run_tool(seconds=4.0)
+        self.assertIsNone(r["err"]); self.check_released(r)
+        self.assertTrue(r["summary"]["live"])                    # the input path really ran (mocked OS)
+
+    def test_estop_with_a_key_held_releases_ownership_and_keys(self):
+        r = self.run_tool(event="estop")
+        self.assertTrue(r["fired"], "no key was ever held"); self.assertIsNone(r["err"]); self.check_released(r)
+        self.assertIn("emergency stop", r["summary"]["end"])
+
+    def test_exception_inside_the_session_with_a_key_held_releases_ownership_and_keys(self):
+        r = self.run_tool(event="tick_error")
+        self.assertTrue(r["fired"], "no key was ever held"); self.assertIsNone(r["err"]); self.check_released(r)
+        self.assertIn("error: ValueError", r["summary"]["end"])
+
+    def test_exception_in_the_tool_loop_with_a_key_held_releases_ownership_and_keys(self):
+        r = self.run_tool(event="loop_error")
+        self.assertTrue(r["fired"], "no key was ever held"); self.assertIsInstance(r["err"], RuntimeError)
+        self.check_released(r)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Win32 mutex")
+class TestFarmLoopOwnershipLifecycle(unittest.TestCase):
+    def loop(self):
+        from msbot.farm.loop import FarmLoop
+        name = "Local\\MSFarmBot.I2Farm." + uuid.uuid4().hex; rec = Recorder()
+        kb = Win32Keyboard(authorize=lambda: True, owner=InputOwner(name)); kb._send = rec
+        es = EmergencyStop(); eng = InputEngine(kb, lambda: True, es)
+        return name, rec, eng, FarmLoop(lambda: None, FarmConfig(), engine=eng, estop=es)
+
+    def test_stop_releases_ownership(self):
+        name, rec, eng, loop = self.loop()
+        self.assertTrue(eng.pulse("left", 0.01).sent); self.assertFalse(owner_free(name))
+        loop.stop("test"); self.assertTrue(owner_free(name)); self.assertEqual(rec.left_down(), set())
+
+    def test_a_latched_loop_keeps_ownership_until_stop(self):
+        name, rec, eng, loop = self.loop()
+        self.assertTrue(eng.hold("right", 0.5).sent)
+        loop._latch("test latch")                                  # keys released, ownership kept (fail closed)
+        self.assertEqual(rec.left_down(), set()); self.assertFalse(owner_free(name))
+        loop.stop("test"); self.assertTrue(owner_free(name))
+
+
+if __name__ == "__main__":
+    unittest.main()
