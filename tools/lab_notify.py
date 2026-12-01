@@ -1,7 +1,9 @@
 """Phone notifications for the agent lab workflow - SEND ONLY - through the user's EXISTING ntfy channel (msbot.notify).
 
 Kinds (user, 2026-12-01):
-  approval   your approval or intervention is required (e.g. a permission prompt in Claude Code, a lab grant)
+  approval   your approval or intervention is required - sent BEFORE the request (a permission prompt in Claude Code,
+             a lab grant)
+  test       only when the user asks for a test message
   milestone  a milestone is completed and its report is ready
   blocker    a blocker or a safety stop requires attention (lab_batch sends this itself on an abnormal batch end)
 Privacy: the channel name is read from the bot's own config (data_lab, data_maps, data: the first valid 'ntfy_topic')
@@ -23,7 +25,8 @@ STATE = ROOT / "data_lab" / "lab_notify_state.json"
 LOG = ROOT / "data_lab" / "lab_notify.log"
 KINDS = {"approval": ("MS lab: your approval is needed", "high"),
          "milestone": ("MS lab: milestone report ready", "default"),
-         "blocker": ("MS lab: blocker / safety stop", "urgent")}
+         "blocker": ("MS lab: blocker / safety stop", "urgent"),
+         "test": ("MS lab: test notification", "default")}
 REPEAT_S, MAX_PER_HOUR, MAX_LEN = 1800.0, 6, 200
 
 

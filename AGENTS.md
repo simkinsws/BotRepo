@@ -410,7 +410,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
 Send only, through the user's EXISTING ntfy channel (`msbot/notify.py`; the topic is read from the bot's config and never printed, logged, committed or put on a command line). No remote commands: nothing subscribes to the channel or acts on replies.
-- When: (1) the user's approval or intervention is required (a permission prompt that blocks the work, a lab grant or its renewal); (2) a milestone is completed and its report is ready; (3) a blocker or safety stop requires attention.
+- When (every session and agent, user 2026-12-01):
+  1. BEFORE requesting the user's approval: notify first, then run the command that raises the permission prompt (a lab grant or its renewal, `lab_video --mark`, a merge).
+  2. When the user's intervention is required.
+  3. When a milestone is completed and its report is ready.
+  4. When a blocker or safety stop requires attention.
+- A test message (`test` kind) only when the user asks for one.
 - How: `python -m tools.lab_notify approval|milestone|blocker "<short text>"`. Agent-started lab batches pass `--notify`, so `tools/lab_batch.py` sends a path-free blocker message by itself on an abnormal end (safety / unexpected stop, refused gate, killed or failed session, key release failure, authorization ended). The agent's or operator's STOP file and normal ends send nothing.
 - No spam: one message per event. The same text is not repeated within 30 min, and at most 6 messages per hour are sent (the rest are logged as suppressed). No progress or routine messages. Log: `data_lab/lab_notify.log`.
 - Messages: short plain text, no personal data, paths or channel name.
