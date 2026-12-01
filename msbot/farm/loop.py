@@ -50,6 +50,9 @@ class FarmStatus:
     attacks: int = 0                # attack bursts sent (Gate C)
     turns: int = 0                  # turn taps sent
     target_bursts: int = 0          # bursts on the current target
+    potion: str = "-"               # H1: last potion decision (status text)
+    hp_potions: int = 0             # potion taps sent
+    mp_potions: int = 0
 
 
 class FarmLoop:
@@ -69,7 +72,12 @@ class FarmLoop:
         self._background = False        # B2: last frame had the game NOT in front (unavailable information)
         self._hp_unread_since = None    # D47: start of the current run of unreadable-HP foreground frames
         self.ground = GroundTracker(cfg.slope_max, cfg.fall_tol_px, cfg.slope_step_px)
-        self._reset_attack()
+        self._reset_attack(); self._reset_potions()
+
+    def _reset_potions(self):
+        self._pot = {"hp": None, "mp": None}          # pending potion: [sent clock time, bar % before, peak since]
+        self._pot_fails = {"hp": 0, "mp": 0}          # potions in a row that did not raise the bar
+        self._pot_off = set()                         # kinds switched off for this run (MP out of potions)
 
     def _reset_attack(self):
         self._atk_x = None              # screen x of the target being attacked (same target = within TARGET_TRACK_PX)
@@ -89,6 +97,7 @@ class FarmLoop:
             raise ValueError(f"{mode} needs an input engine")
         self.stop("restart")
         self.planner.reset(); self._move_run = None; self._last_seen = self.clock(); self._reset_attack()
+        self._reset_potions()
         self._background = False; self._hp_unread_since = None
         self.ground.reset()
         with self._lock:
@@ -118,7 +127,7 @@ class FarmLoop:
             s = self.status
             return FarmStatus(s.mode, s.running, s.state, s.reason, s.target, s.attempted, s.stopped_reason, s.pulses,
                               s.confirmed, s.unconfirmed_streak, deque(s.latency_ms), s.attacks, s.turns,
-                              s.target_bursts)
+                              s.target_bursts, s.potion, s.hp_potions, s.mp_potions)
 
     # ---- loop (farm thread)
     def _latch(self, why):
@@ -216,6 +225,10 @@ class FarmLoop:
         if available and o.hp is not None and o.hp.percent < self.cfg.min_hp_pct:
             self._latch(f"HP {o.hp.percent:.0f}% is below {self.cfg.min_hp_pct:.0f}% - stopped (potions come later)")
             return d
+        if available:                                            # H1: background frames carry no valid bar (B2)
+            self._potions(o, mode, now)
+            if not self.status.running:                          # a potion check may have latched a stop
+                return d
         if available and mode != "dry_run" and o.marker is not None:
             # live 08:58 / 09:xx: a FIXED platform height stopped on normal downhill slopes; the ground reference now
             # follows slopes and only a drop steeper than any measured slope stops (no climbing yet: never continue
@@ -265,6 +278,69 @@ class FarmLoop:
             s.state, s.reason, s.attempted = d.state.value, d.reason, attempted
             s.target = (f"{d.target.name} dx {d.dx:+.0f} px ({d.direction})" if d.target is not None else "-")
         return d
+
+    def _potions(self, o, mode, now):
+        """H1 (2026-12-01; reused from the `potions` branch 7ff7ece/aa560ed, logic unchanged): at most one potion tap
+        per frame (HP first); each is judged on LATER frames. Off until a key is chosen (FarmConfig.hp_potion_key /
+        mp_potion_key in farm.json). HP below hp_potion_pct / MP below mp_potion_pct -> ONE tap of that key on a
+        usable frame (character visible, capture OK, observation <= max_obs_age_s old); then nothing more for that bar
+        until it is judged: it counts as soon as a frame captured AFTER the tap reads the bar >= potion_rise_pct above
+        its value at the tap (the peak since the tap); no such frame within potion_check_s = no effect. An unreadable
+        bar keeps it waiting (never counted). potion_max_tries in a row without effect -> HP: latched stop (out of
+        potions? wrong key?), MP: MP potions off for this run + one notice. The HP safety stop (min_hp_pct) is checked
+        before and is unchanged. ASSUMPTIONS (not validated on live gameplay): the 2 % / 1.5 s confirmation."""
+        from ..observation import CaptureStatus
+        c, notes, sent_now = self.cfg, [], False
+        usable = (o.player is not None and getattr(o, "capture", CaptureStatus.OK) == CaptureStatus.OK
+                  and now - o.t <= c.max_obs_age_s)
+        for kind, key, level in (("hp", c.hp_potion_key, c.hp_potion_pct), ("mp", c.mp_potion_key, c.mp_potion_pct)):
+            if not key or kind in self._pot_off:
+                continue
+            v = o.hp if kind == "hp" else o.mp
+            pct = v.percent if v is not None else None
+            name, pend = kind.upper(), self._pot[kind]
+            if pend is not None:
+                sent_t, before, peak = pend
+                if pct is not None and o.t > sent_t:              # only frames captured AFTER the tap count
+                    peak = pend[2] = max(peak, pct)
+                if peak >= before + c.potion_rise_pct:
+                    self._pot[kind] = None; self._pot_fails[kind] = 0
+                    log.info("%s potion worked: %.0f%% -> %.0f%%", name, before, peak)
+                elif o.t < sent_t + c.potion_check_s or pct is None:
+                    notes.append(f"{name} potion sent - waiting for the bar"); continue
+                else:
+                    self._pot[kind] = None; self._pot_fails[kind] += 1
+                    n = self._pot_fails[kind]
+                    log.warning("%s potion had no visible effect within %.1fs (%.0f%% -> %.0f%%), %d in a row", name,
+                                c.potion_check_s, before, peak, n)
+                    if n >= c.potion_max_tries:
+                        why = (f"{n} {name} potions in a row did not raise {name} ({pct:.0f}%) - out of potions or "
+                               f"wrong key '{key}'?")
+                        if kind == "hp":
+                            self._latch(why + " - stopped"); return
+                        self._pot_off.add(kind); self.notify(why + " - MP potions off until the next start")
+                        notes.append("MP potions off (no effect)"); continue
+            if pct is None or pct >= level or not usable:
+                continue
+            if sent_now:
+                notes.append(f"{name} potion next (one key per frame)"); continue
+            if mode == "dry_run":
+                notes.append(f"(dry run) would drink {name} potion ({key}) at {pct:.0f}%"); sent_now = True; continue
+            r = self.engine.pulse(key, c.potion_tap_s)
+            if r.sent:
+                sent_now = True
+                self._pot[kind] = [self.clock(), pct, pct]
+                with self._lock:
+                    if kind == "hp":
+                        self.status.hp_potions += 1
+                    else:
+                        self.status.mp_potions += 1
+                log.info("%s potion: key %s sent at %.0f%% (below %.0f%%)", name, key, pct, level)
+                notes.append(f"{name} potion ({key}) at {pct:.0f}%")
+            else:
+                notes.append(f"{name} potion not sent: {r.reason}")
+        with self._lock:
+            self.status.potion = "; ".join(notes) if notes else "-"
 
     def _facing(self, o):
         """Facing used for targeting: the last burst's direction while the swing pose lasts (it misreads), else
