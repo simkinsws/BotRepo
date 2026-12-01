@@ -121,6 +121,17 @@ def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, input_needed=F
     return None
 
 
+def check_warp(map_id, now=None):
+    """None if a valid grant covering game input for this map ALSO covers relocation (`warp: true`), else why not."""
+    why = check(map_id, 1, 0.0, 0.0, True, now, count_usage=False)
+    if why:
+        return why
+    try:
+        return None if json.loads(GRANT_FILE.read_text()).get("warp") is True else             "the lab grant does not cover relocation (warp)"
+    except Exception as e:
+        return f"unreadable lab grant ({e!r})"
+
+
 def consume_session(map_id, max_seconds, input_needed):
     """spend ONE of the grant's sessions (just before a session starts). None if done, else why not."""
     why = check(map_id, 1, max_seconds, 0.0, input_needed)
@@ -145,6 +156,8 @@ def main(argv=None):
     ap.add_argument("--map", action="append"); ap.add_argument("--sessions", type=int, default=10)
     ap.add_argument("--max-seconds", type=float, default=90.0); ap.add_argument("--total-minutes", type=float, default=30.0)
     ap.add_argument("--input", action="store_true", help="the grant covers game input (default: DRY capture only)")
+    ap.add_argument("--warp", action="store_true", help="the grant also covers relocation with the GM warp command "
+                    "to its maps (tools/lab_warp.py; needs --input)")
     ap.add_argument("--show", action="store_true"); ap.add_argument("--revoke", action="store_true")
     a = ap.parse_args(argv)
     if a.show:
@@ -158,6 +171,7 @@ def main(argv=None):
         print("--quote (the user's approval, verbatim) and --map are required"); return 2
     now, hours = time.time(), max(0.0, min(a.hours, MAX_HOURS))
     g = dict(quote=a.quote.strip(), granted_at=now, expires_at=now + hours * 3600, maps=a.map, input=bool(a.input),
+             warp=bool(a.warp and a.input),
              max_sessions=max(1, min(a.sessions, MAX_SESSIONS)), max_session_s=min(a.max_seconds, MAX_SESSION_S),
              max_total_min=min(a.total_minutes, MAX_TOTAL_MIN), mode="product, movement only",
              expires=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now + hours * 3600)))
