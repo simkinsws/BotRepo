@@ -6,7 +6,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\" || exit 2"
+            "shell": "bash",
+            "onFailure": "block",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py\" || exit 2"
           }
         ]
       }
