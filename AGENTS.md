@@ -406,6 +406,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Reproducible bug, seen live twice (sessions 2-3): standing on the FSoE ground under floor piece 9, the start-up calibration took the nearer piece (1.2-1.6 px) as the floor, so the patrol stayed inside the piece's 8 px all session. Offline: 27 of 1,071 recorded starts.
     - Fix cycle 1 STOPPED by the D69 stop rule (chain of conditions; the review found a blocker for the hanging start). Preserved on branch `wip-ambiguous-start-cycle1` (4359948), NOT integrated. smart-patrol-v1 code unchanged.
     - Next: the user chooses fix cycle 2: walk-probe past the piece end with a margin plus a time-based Localizer fallback (recommended), or accept as a known limitation.
+  - Final fix cycle (option A, user-approved), 2026-12-01: STOPPED on new regressions (report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/FINAL_FIX_CYCLE_REPORT.md`).
+    - Version: a ±1.5 px ambiguity margin plus a 60-frame strict window. Offline: wrong-platform starts 27 -> 12, hanging start preserved, targeted 214 OK.
+    - The review found systematic start-up walk-offs (HHG I 74/570, HHG II 61/547, FSoE 78/1444; against D72), a remaining permanent-pause path and new wrong heights.
+    - Preserved on `wip-ambiguous-start-cycle2` (ae3fee2); not integrated; no game input.
+    - Proposed: keep the floor-piece start-up calibration as a documented limitation; revisit it at roadmap step 7, where verified controlled walk-off drops can serve as the probe.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
