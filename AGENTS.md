@@ -411,6 +411,7 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - The review found systematic start-up walk-offs (HHG I 74/570, HHG II 61/547, FSoE 78/1444; against D72), a remaining permanent-pause path and new wrong heights.
     - Preserved on `wip-ambiguous-start-cycle2` (ae3fee2); not integrated; no game input.
     - Proposed: keep the floor-piece start-up calibration as a documented limitation; revisit it at roadmap step 7, where verified controlled walk-off drops can serve as the probe.
+  - ACCEPTED LIMITATION (user, 2026-12-01): the floor-piece start-up calibration. Standing on a floor under a small piece, with both inside the calibration range, the start can calibrate on the piece and confine the patrol to it (about 2.5 % of recorded starts). No further fix cycles for it now. The milestone is CLOSED; the unused lab grant was revoked (12:27).
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
