@@ -143,6 +143,9 @@ class Controller:
         self._stepped = False; self._last_walk = None      # the episode's step is used; (side, t) of the last walk key
         self.mxs = []                                      # raw marker x of the last frames (with self.ys: marker still)
         self.walk_speed = 0.0                              # measured walking speed (minimap px/s), never assumed
+        self._steady = []; self.walk_speed_steady = 0.0     # T1: median of FULL-window (>= 0.9 s) measurements - short
+                                                           # walks from rest read low (live HHG II 4.6 vs 10.3), single
+                                                           # quantized readings high (model 12.9 vs 11.5)
         self._cal_n = 0; self._cal_t = None                # calibration samples seen; when they last grew (start-up)
         self._startup_n = 0; self._step_gaps = None        # start-up steps used; samples when the current step began
         self._walk_rope = None; self._descent_cand = None  # (rope, gx, gy) of a start-up walk on a known rope / one that never moved
@@ -228,6 +231,10 @@ class Controller:
         t0, x0 = self._run[0][:2]
         if now - t0 >= 0.4:
             self.walk_speed = abs(loc.x - x0) / (now - t0)
+            if now - t0 >= 0.9:
+                self._steady = (self._steady + [self.walk_speed])[-60:]
+                if len(self._steady) >= 3:
+                    self.walk_speed_steady = statistics.median(self._steady)
 
     def _planner_cfg(self, p, gx, off):
         a, b = self._span(p, gx)
@@ -378,15 +385,20 @@ class Controller:
         if (not self.cfg.jump_up or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
                 or p in self.rope_platforms or not self.jump_edges):
             return None
-        e = JM.escape(p, self.jump_edges, self.rope_platforms, frozenset(self.jump_blocked))
+        v = self.walk_speed_steady
+
+        def side_x(e):
+            if v < 3.0:
+                return None
+            return JM.takeoff(e, v, self.jump_px, self._span(e.start, (self.world.spans[e.start][0][0]
+                                                                      + self.world.spans[e.start][-1][1]) / 2))
+        e = JM.escape(p, self.jump_edges, self.rope_platforms, frozenset(self.jump_blocked),
+                      feasible=lambda e: e.kind == "stand" or side_x(e) is not None)
         if e is None or e.start != p:
             return None
-        if e.kind == "stand":
-            tx = e.x
-        else:
-            tx = JM.takeoff(e, self.walk_speed, self.jump_px) if self.walk_speed >= 3.0 else None
-            if tx is None:
-                return None                                     # no landing at this walking speed: stay (re-checked)
+        tx = e.x if e.kind == "stand" else side_x(e)
+        if tx is None:
+            return None                                         # no landing at this walking speed: stay (re-checked)
         a, b = self._span(p, loc.x)
         if not a + 0.3 <= tx <= b - 0.3:
             return None                                         # not at this speed (re-checked later, never blocked)
@@ -412,15 +424,18 @@ class Controller:
             if e.kind == "stand":
                 m = min(1.0, max(0.0, (e.hi - e.lo) / 2 - 0.5))      # >= 1 px inside: coarse x bias, glide
                 if not e.lo + m <= loc.x <= e.hi - m:
-                    return Intent("JUMP", "left" if loc.x > tx else "right",
-                                  f"jump leg: to the take-off interval {e.lo + m:.1f}..{e.hi - m:.1f}", self.platform)
+                    near = abs(loc.x - tx) <= self.cfg.tap_px                  # close: short taps (rope alignment's
+                    act = ("tap_" if near else "") + ("left" if loc.x > tx else "right")   # action; live HHG II: held
+                    return Intent("JUMP", act, f"jump leg: to the take-off interval {e.lo + m:.1f}..{e.hi - m:.1f}",
+                                  self.platform)                          # walks overshot a 1 px window for 12 s)
                 if not self._marker_still():
                     return Intent("JUMP", None, "jump leg: standing still at the take-off point", self.platform)
                 self.jphase, self.jt = "fly", now
                 return Intent("JUMP", "jump", f"jump: standing jump {e.start} -> {e.to}", self.platform)
             s = 1 if e.direction == "right" else -1
             a, b = self._span(e.start, loc.x)
-            rx = min(max(tx - s * self.cfg.jump_runup_px, a + 0.3), b - 0.3)     # run-up start, on the platform
+            m = max(0.3, max(self.walk_speed, self.walk_speed_steady) * self.cfg.turn_stop_s)   # stopping distance
+            rx = min(max(tx - s * self.cfg.jump_runup_px, a + m), b - m)         # run-up start, safely on the platform
             if ph == "approach":                       # any spot behind the take-off point within the run-up will do
                 behind = -(loc.x - tx) * s
                 if not 0.5 <= behind <= self.cfg.jump_runup_px + 1.5:
@@ -431,7 +446,7 @@ class Controller:
                 self.jphase = "approach"
                 return Intent("JUMP", None, f"jump leg: past the take-off point x {tx:.1f} - running up again",
                               self.platform)
-            if (loc.x - tx) * s >= -self.walk_speed * 0.1:                       # one frame of latency
+            if (loc.x - tx) * s >= -self.walk_speed_steady * 0.1:                # one frame of latency
                 self.jphase, self.jt = "fly", now
                 return Intent("JUMP", f"{e.direction}+jump", f"jump: side jump {e.start} -> {e.to} at x {loc.x:.1f}",
                               self.platform)
@@ -462,7 +477,7 @@ class Controller:
                 self.planner.reset(); self.nav.arrive(stable)
                 return Intent("WAIT", None, f"jump done: platform {frm} -> {stable}", stable,
                               accepted_level_change=(frm, stable), verified=True)
-        if self.jt is not None and stable != e.to:          # after take-off, any other landing is a FAILED attempt
+        if stable != e.to:                                  # during the leg any other landing is a FAILED attempt
             n = self.jump_fail[(e.start, e.to)] = self.jump_fail.get((e.start, e.to), 0) + 1
             if n >= self.cfg.jump_tries:                    # (review: a missed side jump fell to the ground and the
                 self.jump_blocked.add((e.start, e.to))      #  same path was jumped again forever)

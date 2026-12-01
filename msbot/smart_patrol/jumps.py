@@ -85,32 +85,43 @@ def edges(world, usable):
     return out
 
 
-def takeoff(edge, speed, jump):
+GAP_S = 0.15              # s: a late frame may come this much after the take-off decision (live: 0.1-0.38 s gaps)
+
+
+def takeoff(edge, speed, jump, span=None):
     """side jump: the take-off x on the start platform for walking speed `speed` (minimap px/s) and jump rise `jump`
     (minimap px), or None if no take-off lands on q. The feet must be >= rise + CLEAR above p's surface when crossing
     q's edge: y(t) = jump * (1 - (1 - t / APEX_S) ** 2) >= need for t in [t1, t2]; take off in the middle of that window
-    and land (2 * APEX_S after take-off) before q's far end."""
+    and land (2 * APEX_S after take-off) before q's far end. span = p's walkable (lo, hi): the take-off must stay
+    >= 0.3 + speed * GAP_S inside p's end in the jump direction (live HHG II: a take-off 0.3 px from the end was walked
+    past in one late frame) - farther back within the window if needed, otherwise None (not at this speed)."""
     need = edge.rise + CLEAR
     if speed <= 0 or need >= jump:
         return None
     h = (1 - need / jump) ** 0.5
     t1, t2 = APEX_S * (1 - h), APEX_S * (1 + h)
     d = speed * (t1 + t2) / 2
+    if span is not None:
+        m = 0.3 + speed * GAP_S
+        d = max(d, (edge.x - span[1] + m) if edge.direction == "right" else (span[0] + m - edge.x))
+        if d > speed * t2:
+            return None
     if speed * 2 * APEX_S - d > edge.room - 0.5:                       # would overshoot q's far end
         return None
     return edge.x - d if edge.direction == "right" else edge.x + d
 
 
-def escape(p, jump_edges, targets, blocked=frozenset()):
+def escape(p, jump_edges, targets, blocked=frozenset(), feasible=None):
     """first JumpEdge of the fewest-jumps path from rope-less p to any target platform (a platform with a verified
-    rope link), or None. Only rope-less platforms are crossed on the way."""
+    rope link), or None. Only rope-less platforms are crossed on the way; `feasible(edge)` (e.g. a side jump's take-off
+    at the current walking speed) excludes edges the character cannot do now."""
     if p in targets:
         return None
     prev, dq, seen = {}, deque([p]), {p}
     while dq:
         u = dq.popleft()
         for e in sorted(jump_edges.get(u, ()), key=lambda e: (e.rise, e.to)):
-            if (e.start, e.to) in blocked or e.to in seen:
+            if (e.start, e.to) in blocked or e.to in seen or (feasible is not None and not feasible(e)):
                 continue
             prev[e.to] = e; seen.add(e.to)
             if e.to in targets:

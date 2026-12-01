@@ -52,7 +52,8 @@ class Body:
         self.y = min(fy for fy, p in floors_at(x) if p == plat); self.air = None; self.jumps = 0
 
     def step(self, keys, jumped):
-        vx = -self.v if "left" in keys else self.v if "right" in keys else 0.0
+        vx = (-self.v if "left" in keys else self.v if "right" in keys else
+              -0.6 * self.v if "tap_left" in keys else 0.6 * self.v if "tap_right" in keys else 0.0)
         if self.glide and vx == 0.0:
             vx = self.vc * 0.5 if abs(self.vc) > 0.1 else 0.0
         self.vc = vx
@@ -93,7 +94,9 @@ def run(body, seconds, cfg=CFG, until=None, latency=False):
         rec = ses.tick(o, (OFF[0], OFF[1], 0.9), None); rec["body"] = body.plat; recs.append(rec)
         eng.check_leases()
         new = kb.events[n:]; n = len(kb.events)
-        now_keys = (set(kb.down_keys), "alt" in {key for e, key in new if e == "down"})
+        pressed = {key for e, key in new if e == "down"}
+        taps = {k for k in ("left", "right") if k in pressed and k not in kb.down_keys}   # a 60 ms tap inside the tick
+        now_keys = (set(kb.down_keys) | {"tap_" + k for k in taps}, "alt" in pressed)
         keys, pending = (pending, now_keys) if latency else (now_keys, now_keys)    # one tick of input latency
         body.step(*keys)
         if ses.stopped or (until and until(body, c)):
@@ -189,3 +192,27 @@ class TestVerification(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCrossMapFixes(unittest.TestCase):
+    """live Henesys Hunting Ground II session 1 (2026-12-01): a 1 px standing window oscillated with held walks; a side
+    take-off computed with a low speed estimate (4.6 vs 10.3 px/s) sat 0.3 px from the platform's end."""
+
+    def test_side_take_off_keeps_a_speed_margin_from_the_platform_end_or_is_infeasible(self):
+        c = ctl()
+        e = next(e for e in c.jump_edges[9] if e.to == 13)
+        span = c._span(9, 53.0)
+        for v in (7.0, 10.3, 11.7):
+            tx = JM.takeoff(e, v, c.jump_px, span)
+            self.assertLessEqual(tx, span[1] - (0.3 + v * JM.GAP_S) + 1e-9, v)
+        self.assertIsNone(JM.takeoff(e, 10.3, c.jump_px, (span[0], e.x - 5.0)))   # no room at this speed
+
+    def test_close_to_a_narrow_standing_window_it_taps(self):
+        c = ctl(); c.platform = 0; c.height_trusted = True
+        e = JM.JumpEdge(0, 9, "stand", 52.0, None, 2.8, lo=51.0, hi=53.0)
+        c.mode, c.jleg, c.jphase, c.jt0, c.jx = "JUMP", e, "approach", 0.0, 52.0
+        from msbot.smart_patrol.localize import Loc
+        it = c._jump(None, Loc("PLATFORM", platform=0, x=53.3), None, 1.0)
+        self.assertEqual(it.action, "tap_left")
+        it = c._jump(None, Loc("PLATFORM", platform=0, x=56.0), None, 1.0)
+        self.assertEqual(it.action, "left")
