@@ -395,6 +395,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Mock: hanging starts calibrated 27 -> 145 of 159, standing starts unchanged (214/224). Replays: only 10b/10c (and the open-loop O3 run B2 artefact) change. Targeted regression 199 OK.
     - Review GIF: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/gifs_hanging_start/`. Physical effect: UNVERIFIED LIVE.
   - Next: supervised ladder and rope hanging starts (operator-chosen; needs authorization). Stop rule: two live failures -> stop and reassess. Branch `test-isolation-fixes` (b259984) stays unmerged until the start-up milestone is validated.
+  - Lab automation INTEGRATED 2026-12-01 (user-approved; e4433d5 + 53f8265): `tools/lab_batch.py`, `tools/lab_grant.py`, `tools/lab_video.py`, `.claude/` (guard hook, settings, roles, milestone-cycle skill). Runbook: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/LAB_AUTOMATION_RUNBOOK.md`.
+    - Agent-started input needs a lab grant written only through the canonical command that Claude Code asks the user to approve; the batch `STOP` file is the remote emergency stop.
+  - First agent-run lab input test, 2026-12-01 (user-approved; 60 s, movement only, FSoE): PASS (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/FIRST_AGENT_INPUT_TEST_REPORT.md`).
+    - Started hanging on ladder 2: the descent attempt got a downward response and calibrated; active at 8.75 s. First live validation of the hanging start (rope starts still unvalidated live).
+    - 3 verified climbs, 0 falls; automatic stop at 60 s; key release verified; continuous MP4.
+    - Any further input session needs new user approval.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
