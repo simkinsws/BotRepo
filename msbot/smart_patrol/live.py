@@ -18,7 +18,7 @@ from pathlib import Path
 from ..farm.config import FarmConfig
 from .controller import Controller, SmartPatrolConfig
 from .localize import RegistrationOffset, reference_marker
-from .monster_source import from_rb8
+from .monster_source import NO_PICTURE_T, from_rb8
 
 log = logging.getLogger("msbot.smart_patrol")
 RESET_AFTER_S = 3.0
@@ -123,6 +123,7 @@ class DryRun:
         obs = reference_marker(r.obs, r.image, self.reg, off)            # map art left out (confirmed reference only)
         mv = from_rb8(rb8_result) if rb8_result is not None and rb8_result.map_id == map_id else None
         it = self.ctl.tick(obs, off, mv, now)
+        aged = mv is not None and mv.picture_t > NO_PICTURE_T           # unknown capture time: no age (I1, statistics)
         L = self.ctl.last_loc if it.state != "LATCHED" else None
         if L is not None:
             st["loc"][L.status] = st["loc"].get(L.status, 0) + 1
@@ -133,9 +134,9 @@ class DryRun:
                    level_change=it.accepted_level_change, marker=obs.marker,
                    offset=None if off is None else [off[0], off[1], round(off[2], 3)],
                    height=self.ctl.loc.height(), monsters=None if mv is None else len(mv.monsters),
-                   monster_age_ms=None if mv is None else round(mv.age(now) * 1000),
+                   monster_age_ms=None if not aged else round(mv.age(now) * 1000),
                    obs_age_ms=round((now - r.obs.t) * 1000))
-        if mv is not None:
+        if aged:
             st["ages"].append(mv.age(now))
         if it.state == "LATCHED" and self.latched_t is None:
             self.latched_t = now; st["latches"].append(it.reason)

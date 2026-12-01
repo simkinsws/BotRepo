@@ -24,7 +24,9 @@ VOTES = 5
 # confirmation score dips just below FLOOR_OK while the registration is unchanged; the pause then froze the character
 # and the score forever (116 frames). Measured on the recordings: every temporary dip kept the SAME offset as the last
 # confirmed one, scored 0.765-0.80 and lasted <= 2.9 s while moving; genuine failures change the offset (old FSoE
-# recording: 0.55-0.62) or come from another map (best 0.20-0.79, but not at the same offset). A frame is carried over
+# recording: 0.55-0.62) or come from another map (best 0.20-0.79 with the floor-on-edge share, but not at the same
+# offset; with the art-peak confirmation below, wrong maps score <= FLOOR_OK * 0.057 / ART_MARGIN_OK ~= 0.30 and every
+# frame of two lab videos registered against another map scored < CARRY_MIN_FE, I1 2026-12-01). A frame is carried over
 # only if its offset equals the last CONFIRMED one, its score is >= CARRY_MIN_FE and the last genuine confirmation is at
 # most CARRY_S old - never indefinitely. Carried frames do not refine the marker height. Generic, no map values.
 CARRY_S, CARRY_MIN_FE = 5.0, 0.70
