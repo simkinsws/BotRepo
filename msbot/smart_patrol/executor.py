@@ -6,6 +6,7 @@ released by the watchdog, latched F12 emergency stop that interrupts pulses, rel
 
 Intent -> keys:  left / right / up / down -> hold(key, lease)   tap_left / tap_right -> pulse(key, tap_s)
                  jump_up -> hold(up) + one jump pulse at most every jump_every_s     attack -> pulse(attack key)
+                 jump -> release_all + one jump pulse (rate-limited; a standing jump)
                  only if allow_attack (stage 3); otherwise released and logged   PAUSED / LATCHED / WAIT / None -> release_all
 Session guards (SmartPatrolSession, mirroring the farm loop's latched stops): E-stop, character lost >= lost_stop_s,
 HP < min_hp_pct, HP unreadable > 1 s, stale observation -> pause, session time / climb-attempt limits, any exception
@@ -65,6 +66,12 @@ class Executor:
                 j = self.e.pulse(c.key_jump, c.jump_pulse_s)       # the up key stays held (pulse is another key)
                 return f"hold {c.key_up} + jump: {j.reason}"
             return f"hold {c.key_up} (jump rate-limited)"
+        if a == "jump":                                             # a STANDING jump: nothing else held, one pulse
+            self.e.release_all()
+            if now - self.last_jump < c.jump_every_s:
+                return "jump rate-limited"
+            self.last_jump = now
+            return f"jump: {self.e.pulse(c.key_jump, c.jump_pulse_s).reason}"
         if a == "attack":
             self.e.release_all()
             if not c.allow_attack:
@@ -224,6 +231,7 @@ class SmartPatrolSession:
                "verified": None if it is None else it.verified,     # accepted climb: strict evidence present?
                "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered,
                "player_x": None if o is None or o.player is None else round(o.player.x, 1),
+               "player_y": None if o is None or o.player is None else round(o.player.feet_y, 1),   # screen feet y
                "offset": None if L is None or L.offset is None else list(L.offset),
                "leg": None if it is None or it.leg is None else [it.leg.rope, it.leg.direction, it.leg.entry, round(it.leg.x, 1)],
                "anchor": None if it is None or it.leg is None or getattr(self.ctl, "anchor", None) is None

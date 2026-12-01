@@ -72,6 +72,8 @@ def parse(argv=None):
     ap.add_argument("--parent-pid", type=int, default=None, help="lab batch runner: end the session if it is gone")
     ap.add_argument("--runs-dir", default=None, help="directory for session_<ts>/ (default data_lab/smart_patrol_runs)")
     ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
+    ap.add_argument("--probe", choices=["jumps"], default=None,
+                    help="EXPERIMENT instead of Smart Patrol: tools/jump_probe.py (bounded jumps on a safe spot; same gates)")
     a = ap.parse_args(argv)
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
@@ -212,6 +214,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
         kb = TimedKeyboard(RecordingKeyboard())
     engine = InputEngine(kb, fg, estop); engine.start_watchdog()
     print(("INPUT ACTIVE" if live else f"DRY RUN ({why})") + f" [{'VALIDATE' if args.validate else 'PRODUCT'} mode] -> {out}")
+    if args.probe == "jumps":
+        from tools.jump_probe import JumpProbe as Controller                  # noqa: F811 - same interface, same gates
     ctl = Controller(GG.load(GC.ROOT / e["json"]), FarmConfig(),
                      SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=args.jump_grab,
                                        validate_transitions=args.validate))
@@ -264,6 +268,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
                        keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None)
+        if args.probe:                                                       # the experiment's own measurements
+            summary["probe"] = dict(kind=args.probe, stand=getattr(ctl, "stand_j", None), walk=getattr(ctl, "walk_j", None),
+                                    notes=getattr(ctl, "notes", None))
         (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
         print(json.dumps(summary, indent=1, default=str))
     return 0

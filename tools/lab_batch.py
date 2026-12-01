@@ -55,11 +55,15 @@ def parse(argv=None):
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default=None, help="batch parent folder (default data_lab/lab_batches)")
     ap.add_argument("--video", action="store_true", help="one continuous MP4 of the game window (tools/lab_video.py)")
+    ap.add_argument("--probe", choices=["jumps"], default=None,
+                    help="run the session tool's bounded EXPERIMENT (tools/jump_probe.py) instead of Smart Patrol")
     ap.add_argument("--notify", action="store_true",
                     help="phone notification (tools/lab_notify.py, send only) when the batch ends on a blocker / safety stop")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
+    if a.probe:                                   # an experiment: ONE session, no hang share (review: grant scope)
+        a.sessions, a.hang_share = 1, 0.0
     a.sessions = max(1, min(a.sessions, MAX_SESSIONS)); a.total_minutes = min(a.total_minutes, MAX_TOTAL_MIN)
     a.max_seconds = min(a.max_seconds, MAX_SECONDS); a.min_seconds = min(a.min_seconds, a.max_seconds)
     a.hang_share = max(0.0, min(1.0, a.hang_share))
@@ -322,6 +326,7 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             cmd = child + ["--map", a.map, "--seconds", f"{length:.1f}", "--runs-dir", str(sdir), "--stop-file", str(stopf),
                            "--stop-file", str(bdir / "STOP"), "--parent-pid", str(os.getpid())]
             cmd += ([] if a.no_frames else ["--frames"]) + (["--input"] if a.input else [])
+            cmd += ["--probe", a.probe] if a.probe else []
             lo = min(3.0, length / 3)
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None
