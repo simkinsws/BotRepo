@@ -19,7 +19,8 @@ from dataclasses import dataclass, replace
 from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
-from .localize import CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
+from . import jumps as JM
+from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
@@ -88,6 +89,11 @@ class SmartPatrolConfig:
     turn_stop_s: float = 0.35         # the character keeps moving this long after a turn decision (one frame + the game's
                                       # stop; runs 6 / 7: 0-1 px at 7-9 px/s, 2-3 px at 11.5 px/s with Haste): the patrol
                                       # turns max(edge_lookahead_px, measured walking speed x this) before a platform end
+    jump_up: bool = True              # T1: verified jump-up from platforms NO rope reaches (msbot/smart_patrol/jumps.py);
+                                      # product / recovery mode only - never in strict validation
+    jump_tries: int = 2               # failed attempts per jump edge before it is avoided for the session
+    jump_runup_px: float = 2.5        # side jump: run-up behind the take-off point (shortened to fit the platform)
+    jump_leg_s: float = 12.0          # a whole jump leg (approach + jump + landing) - then abandoned
 
 
 @dataclass(frozen=True)
@@ -107,6 +113,11 @@ class Controller:
         self.cfg, self.farm_cfg = cfg, farm_cfg
         self.world = World(geojson); self.loc = Localizer(geojson)
         self.nav = Navigator(self.world, cfg.grab_reach_px, cfg.jump_reach_px, cfg.jump_grab)
+        self.jump_px = JM.rise_px(farm_cfg.screen_px_per_minimap_px)       # measured physics (Step 0), map scale
+        self.jump_edges = JM.edges(self.world, self.jump_px - JM.MARGIN) if cfg.jump_up else {}
+        # platforms with an ACCESSIBLE rope leg (the navigator's own rule; review: a rope whose bottom is out of reach
+        # is no way out) - jump legs start only elsewhere and lead only here
+        self.rope_platforms = {p for p in self.world.spans if any(True for _ in self.nav._edges(p))}
         self.planner = Planner(farm_cfg)
         self.reset()
 
@@ -137,6 +148,11 @@ class Controller:
         self._walk_rope = None; self._descent_cand = None  # (rope, gx, gy) of a start-up walk on a known rope / one that never moved
         self._descent_tried = False; self._descending = False; self._descent_seen = False   # the ONE descent attempt
         self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
+        self.height_trusted = False                        # T1: height confirmed at a spot with ONE floor height in range
+        self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
+        self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
+        self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
+                                                           # left at once (no scan - tiny pieces are where turns fall)
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -289,10 +305,16 @@ class Controller:
             # still climbing, not a level change
             loc = replace(loc, status="ROPE", rope=self.leg.rope, y=obs.marker[1] - loc.offset[1], verified_link=True)
         stable = self._confirm(loc)
+        if (stable is not None and not self.height_trusted and loc.status == "PLATFORM" and not loc.reason
+                and obs is not None and obs.marker is not None
+                and self._single_floor(loc.x, obs.marker[1] - loc.offset[1])):
+            self.height_trusted = True       # T1 dependency: never a jump leg on a height that is only ambiguous
         self._track_speed(loc, stable, now)
         if loc.status == "PLATFORM" and self.platform is not None and loc.platform == self.platform:
             self._last_plat = (self.platform, loc.x, now)
         if stable is not None and self.platform is not None and stable != self.platform:      # S4
+            if self.mode == "JUMP":
+                return self._jump_landed(stable, loc, obs, now)
             if (self.cfg.validate_transitions and self.mode == "CLIMB" and stable == self.leg.to
                     and (not self.climb_advanced or abs(loc.x - self.leg.x) > ROPE_X)):
                 return self._latch(f"unverified arrival on platform {stable} via rope {self.leg.rope}")
@@ -319,6 +341,8 @@ class Controller:
             self.mode, self.mode_t, self.progress = "CLIMB", now, None
         if self.mode == "CLIMB":
             return self._climb(obs, loc, now)
+        if self.mode == "JUMP":
+            return self._jump(obs, loc, stable, now)
         if self.platform is None or stable is None:                                             # S2
             rec = self._edge_recovery(loc, now)
             if rec is not None:
@@ -337,6 +361,135 @@ class Controller:
         if self.mode == "TRAVEL":
             return self._travel(obs, loc, now, fine)
         return self._farm(obs, loc, monsters, now, fine)
+
+    # --- T1 jump-up legs (msbot/smart_patrol/jumps.py) ------------------------------------------------------------
+    def _single_floor(self, gx, gy):
+        """ONE floor height below this map position up to H_MAX (every floor the localizer lists, also those closer
+        than H_MIN: a piece 0.9 px below the marker must not hide), and it explains the established height."""
+        g = [d for d, _ in self.loc.floors_below(gx, gy) if d <= H_MAX]
+        h = self.loc.height()
+        return bool(g) and max(g) - min(g) <= BAND and h is not None and abs(g[0] - h) <= BAND
+
+    def _start_jump(self, p, loc, now):
+        """T1: from a platform NO verified rope reaches, the first jump of the fewest-jumps path to a platform with a
+        rope link. Only with a trusted height (confirmed at a spot with one floor height in range: the accepted
+        floor-piece start-up limitation never leads to a jump), never in strict validation, and a side jump only with
+        a measured walking speed."""
+        if (not self.cfg.jump_up or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
+                or p in self.rope_platforms or not self.jump_edges):
+            return None
+        e = JM.escape(p, self.jump_edges, self.rope_platforms, frozenset(self.jump_blocked))
+        if e is None or e.start != p:
+            return None
+        if e.kind == "stand":
+            tx = e.x
+        else:
+            tx = JM.takeoff(e, self.walk_speed, self.jump_px) if self.walk_speed >= 3.0 else None
+            if tx is None:
+                return None                                     # no landing at this walking speed: stay (re-checked)
+        a, b = self._span(p, loc.x)
+        if not a + 0.3 <= tx <= b - 0.3:
+            return None                                         # not at this speed (re-checked later, never blocked)
+        self.mode, self.jleg, self.jphase, self.jt0, self.jt, self.jx = "JUMP", e, "approach", now, None, tx
+        # the leg's time budget includes the walk to the take-off point (review: from the far end of a long platform
+        # the walk alone took 14-22 s and a timeout was counted as a failed jump)
+        self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)
+        return Intent("JUMP", None, f"jump leg: platform {p} -> {e.to} ({e.kind} jump, rise {e.rise:.1f} of "
+                      f"{self.jump_px:.1f} px, take-off x {tx:.1f})", p)
+
+    def _jump(self, obs, loc, stable, now):
+        """the jump leg in progress: walk to the take-off point (a side jump: from a short run-up behind it), jump,
+        hold the direction through the air (side jump), then wait for a SETTLED landing (_jump_landed decides)."""
+        e, ph, air = self.jleg, self.jphase, 2 * JM.APEX_S
+        if now - self.jt0 > self.cfg.jump_leg_s:                     # (budget starts after the walk) one failed attempt
+            return self._jump_attempt_failed(f"jump leg {e.start} -> {e.to} did not finish within "
+                                             f"{self.cfg.jump_leg_s:.0f} s", now, retry=False)
+        if ph in ("approach", "run"):
+            if loc.status != "PLATFORM" or loc.platform != e.start:
+                return Intent("JUMP", None, "jump leg: waiting for a confirmed position on the start platform",
+                              self.platform)
+            tx = self.jx
+            if e.kind == "stand":
+                m = min(1.0, max(0.0, (e.hi - e.lo) / 2 - 0.5))      # >= 1 px inside: coarse x bias, glide
+                if not e.lo + m <= loc.x <= e.hi - m:
+                    return Intent("JUMP", "left" if loc.x > tx else "right",
+                                  f"jump leg: to the take-off interval {e.lo + m:.1f}..{e.hi - m:.1f}", self.platform)
+                if not self._marker_still():
+                    return Intent("JUMP", None, "jump leg: standing still at the take-off point", self.platform)
+                self.jphase, self.jt = "fly", now
+                return Intent("JUMP", "jump", f"jump: standing jump {e.start} -> {e.to}", self.platform)
+            s = 1 if e.direction == "right" else -1
+            a, b = self._span(e.start, loc.x)
+            rx = min(max(tx - s * self.cfg.jump_runup_px, a + 0.3), b - 0.3)     # run-up start, on the platform
+            if ph == "approach":                       # any spot behind the take-off point within the run-up will do
+                behind = -(loc.x - tx) * s
+                if not 0.5 <= behind <= self.cfg.jump_runup_px + 1.5:
+                    return Intent("JUMP", "left" if loc.x > rx else "right",
+                                  f"jump leg: to the run-up start x {rx:.1f}", self.platform)
+                self.jphase = "run"
+            if (loc.x - tx) * s > 1.0:                                           # past the window: run up again
+                self.jphase = "approach"
+                return Intent("JUMP", None, f"jump leg: past the take-off point x {tx:.1f} - running up again",
+                              self.platform)
+            if (loc.x - tx) * s >= -self.walk_speed * 0.1:                       # one frame of latency
+                self.jphase, self.jt = "fly", now
+                return Intent("JUMP", f"{e.direction}+jump", f"jump: side jump {e.start} -> {e.to} at x {loc.x:.1f}",
+                              self.platform)
+            return Intent("JUMP", e.direction, f"jump leg: run-up toward x {tx:.1f}", self.platform)
+        if ph == "fly" and now - self.jt < air + 0.05:
+            return Intent("JUMP", e.direction if e.kind == "side" else None, "jump: in the air", self.platform)
+        self.jphase = "land"
+        if (stable == e.start and now - self.jt >= air + 0.3 and self._marker_still()
+                and loc.status == "PLATFORM" and loc.platform == e.start):
+            return self._jump_attempt_failed(f"jump {e.start} -> {e.to}: landed back on platform {e.start}", now)
+        if now - self.jt > air + 2.0:                                            # unexplained: leave JUMP mode now
+            return self._jump_attempt_failed(f"jump {e.start} -> {e.to}: no settled landing", now, retry=False)
+        return Intent("JUMP", None, "jump: landing", self.platform)
+
+    def _jump_landed(self, stable, loc, obs, now):
+        """S4 during a jump leg: VERIFIED only on the target platform, after the airtime, with the character still and
+        the target the ONLY floor at the established height there (mid-air readings never count, Step 0 saw two)."""
+        e = self.jleg
+        if stable == e.to and self.jt is not None:
+            if now - self.jt < 2 * JM.APEX_S + 0.15 or not self._marker_still():   # airtime + input latency
+                return Intent("JUMP", None, f"jump: on platform {stable}? confirming the landing", self.platform)
+            h = self.loc.height(); gy = obs.marker[1] - loc.offset[1]
+            on = {q for d, q in self.loc.floors_below(loc.x, gy) if h is not None and abs(d - h) <= BAND}
+            if on == {e.to}:
+                frm, self.platform = self.platform, stable
+                self.mode, self.jleg, self.jphase = "FARM", None, None
+                self.jump_chain = stable not in self.rope_platforms
+                self.planner.reset(); self.nav.arrive(stable)
+                return Intent("WAIT", None, f"jump done: platform {frm} -> {stable}", stable,
+                              accepted_level_change=(frm, stable), verified=True)
+        if self.jt is not None and stable != e.to:          # after take-off, any other landing is a FAILED attempt
+            n = self.jump_fail[(e.start, e.to)] = self.jump_fail.get((e.start, e.to), 0) + 1
+            if n >= self.cfg.jump_tries:                    # (review: a missed side jump fell to the ground and the
+                self.jump_blocked.add((e.start, e.to))      #  same path was jumped again forever)
+        self.mode, self.jleg, self.jphase = "FARM", None, None
+        return self._displaced(stable, f"jump leg: landed on platform {stable}, not verified as platform {e.to}")
+
+    def _jump_attempt_failed(self, why, now, retry=True):
+        e = self.jleg
+        n = self.jump_fail[(e.start, e.to)] = self.jump_fail.get((e.start, e.to), 0) + 1
+        if n >= self.cfg.jump_tries or not retry:
+            if n < self.cfg.jump_tries:                     # leave JUMP mode, the edge may be tried again later
+                self.mode, self.jleg, self.jphase, self.walk = "FARM", None, None, None
+                return Intent("WAIT", None, f"{why} - attempt {n} of {self.cfg.jump_tries}, jump leg ended",
+                              self.platform, recovered="abandoned")
+            return self._jump_failed(why, now)
+        self.jphase, self.jt, self.jt0 = "approach", None, now
+        return Intent("JUMP", None, f"{why} - attempt {n} of {self.cfg.jump_tries}, trying again", self.platform)
+
+    def _jump_failed(self, why, now):
+        """an ordinary failed operation (D70): the edge is avoided for the rest of the session, patrol continues."""
+        e = self.jleg
+        if e is not None:
+            self.jump_blocked.add((e.start, e.to))
+        self.mode, self.jleg, self.jphase, self.walk = "FARM", None, None, None
+        self.nav.reached = set(); self.jump_chain = False
+        return Intent("WAIT", None, f"{why} - jump leg abandoned (edge avoided this session)", self.platform,
+                      recovered="abandoned")
 
     def _edge_recovery(self, loc, now):
         """D68 bounded recovery (M3-G run 2, The Forest South of Ellinia): scanning to the far end of a platform, the
@@ -584,6 +737,10 @@ class Controller:
         if d.state == State.ATTACK:
             self.last_attack_t = now
         idle = d.state == State.SEARCH or (d.state == State.WAIT and d.reason.startswith("no monster"))
+        if idle and self.jump_chain and p not in self.rope_platforms:                         # T1: keep escaping
+            it = self._start_jump(p, loc, now)
+            if it is not None:
+                return it
         if idle and self.nav.scanned:
             leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
@@ -591,6 +748,9 @@ class Controller:
                 self._anchor_key, self._up_leg, self._down_seen = None, None, None              # learn afresh
                 self.flips, self.last_tap = 0, None
                 return self._travel(obs, loc, now, fine)
+            it = self._start_jump(p, loc, now)                                                  # T1: no rope out
+            if it is not None:
+                return it
         return Intent(d.state.value, d.action, d.reason, p)
 
     def _on_platform(self, obs, loc, mv):
@@ -885,7 +1045,7 @@ class Controller:
         if self.cfg.validate_transitions or not self.cfg.recovery:
             return self._latch(why)
         self.platform, self.mode, self.leg, self.attempts, self.walk = new, "FARM", None, 0, None
-        self.abandoned = None
+        self.abandoned = None; self.jump_chain = False
         self.planner.reset(); self.nav.arrive(new)
         return Intent("WAIT", None, f"{why} - displaced, re-planning from platform {new}", new, recovered="displaced")
 

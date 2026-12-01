@@ -1,0 +1,191 @@
+"""T1 jump-up transitions (msbot/smart_patrol/jumps.py + Controller JUMP legs), offline.
+
+Closed loop: the real SmartPatrolSession + executor + InputEngine (fake keyboard) and a small physical model of The
+Forest South of Ellinia with the Step 0 jump (rise 4.94 minimap px, apex 0.28 s, one-way platforms landed on while
+descending, walk-off falls). The FSoE ground - a dead end for rope navigation (run 7, agent lab sessions 2-3) - must be
+left by jumps 0 -> 9 -> 13 -> 14, each counted only when verified. Nothing here sends a real key."""
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_smart_patrol_stage2 as T  # noqa: E402
+from msbot import geometry_catalog as GC  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, VitalObs  # noqa: E402
+from msbot.smart_patrol import geograph, jumps as JM  # noqa: E402
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
+
+FSOE = "100040000"
+GEO = geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[FSOE]["json"])
+OFF = (1, -53)
+H = 3.9
+TICK = 0.1
+CFG = SmartPatrolConfig(enabled=True, movement_only=True)
+
+
+def ctl(cfg=CFG):
+    return Controller(GEO, FarmConfig(), cfg)
+
+
+PLAT = ctl().loc.g["platform_of"]
+
+
+def floors_at(x):
+    return [(b + (d - b) * (x - a) / (c - a), PLAT[i]) for i, (a, b, c, d) in enumerate(GEO["floors"])
+            if a != c and min(a, c) <= x <= max(a, c)]
+
+
+class Body:
+    """feet on a platform; walking `speed` px / tick; a jump keeps the horizontal motion of the held key, rises J on a
+    parabola (apex ta) and lands on a floor crossed while DESCENDING (one-way platforms); off an end -> falls.
+    Harsher options (review): `glide` - without a key the speed halves each tick (2-3 px at Haste speed, measured);
+    `bias` - the marker reads this many px right of the truth (coarse registration bias, measured 1-1.35);
+    `unlandable` - platforms the character passes through (an unreachable target)."""
+
+    def __init__(self, plat, x, J=JM.rise_px(16.0), ta=JM.APEX_S, speed=0.8, glide=False, bias=0.0, unlandable=()):
+        self.plat, self.x, self.J, self.ta, self.v = plat, x, J, ta, speed
+        self.glide, self.bias, self.unlandable, self.vc = glide, bias, set(unlandable), 0.0
+        self.y = min(fy for fy, p in floors_at(x) if p == plat); self.air = None; self.jumps = 0
+
+    def step(self, keys, jumped):
+        vx = -self.v if "left" in keys else self.v if "right" in keys else 0.0
+        if self.glide and vx == 0.0:
+            vx = self.vc * 0.5 if abs(self.vc) > 0.1 else 0.0
+        self.vc = vx
+        if jumped and self.air is None:
+            self.air = (0.0, self.y); self.jumps += 1
+        self.x += vx
+        if self.air is not None:
+            t, y0 = self.air[0] + TICK, self.air[1]
+            y = y0 - self.J * (1 - ((t - self.ta) / self.ta) ** 2)
+            if t > self.ta:
+                below = [(fy, p) for fy, p in floors_at(self.x) if min(self.y, y) - 0.01 <= fy <= y + 0.01
+                         and p not in self.unlandable]
+                if below:
+                    self.y, self.plat = min(below); self.air = None; return
+            self.y, self.air = y, (t, y0)
+            return
+        on = [fy for fy, p in floors_at(self.x) if p == self.plat and abs(fy - self.y) < 2.0]
+        if on:
+            self.y = on[0]
+        else:                                                         # walked off the end: fall
+            self.y, self.plat = min((fy, p) for fy, p in floors_at(self.x) if fy > self.y)
+
+    def marker(self):
+        return (math.floor(self.x + self.bias + OFF[0]) + 0.5, math.floor(self.y - H + OFF[1]) + 0.5)
+
+
+def run(body, seconds, cfg=CFG, until=None, latency=False):
+    kb, es, clk, eng = T.rig(True)
+    c = ctl(cfg)
+    ses = SmartPatrolSession(c, eng, es, tempfile.mkdtemp(), ExecConfig(allow_attack=False),
+                             SessionLimits(max_seconds=1e9, max_climb_attempts=None), clock=clk)
+    recs, n, pending = [], 0, (set(), False)
+    for k in range(int(seconds / TICK)):
+        clk.t = k * TICK
+        o = Observation(frame_id=k, t=clk.t, capture=CaptureStatus.OK, foreground=True,
+                        player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                        marker=body.marker(), marker_status=Status.OK, hp=VitalObs(100.0))
+        rec = ses.tick(o, (OFF[0], OFF[1], 0.9), None); rec["body"] = body.plat; recs.append(rec)
+        eng.check_leases()
+        new = kb.events[n:]; n = len(kb.events)
+        now_keys = (set(kb.down_keys), "alt" in {key for e, key in new if e == "down"})
+        keys, pending = (pending, now_keys) if latency else (now_keys, now_keys)    # one tick of input latency
+        body.step(*keys)
+        if ses.stopped or (until and until(body, c)):
+            break
+    ses.stop("test end")
+    return c, recs, kb
+
+
+def changes(recs):
+    return [(r["level_change"], r["verified"]) for r in recs if r["level_change"]]
+
+
+class TestEdges(unittest.TestCase):
+    def test_fsoe_ground_escape_path_and_gating(self):
+        c = ctl()
+        e0 = JM.escape(0, c.jump_edges, c.rope_platforms)
+        self.assertEqual((e0.start, e0.to, e0.kind), (0, 9, "stand"))
+        p, path = 0, []
+        while p not in c.rope_platforms:
+            e = JM.escape(p, c.jump_edges, c.rope_platforms); path.append(e.to); p = e.to
+        self.assertEqual(path, [9, 13, 14])
+        self.assertIsNone(JM.escape(14, c.jump_edges, c.rope_platforms))      # rope platforms: ropes only
+        self.assertTrue(all(e.rise >= JM.MIN_RISE for es in c.jump_edges.values() for e in es))
+        self.assertTrue(all(e.rise <= c.jump_px - JM.MARGIN for es in c.jump_edges.values() for e in es))
+
+    def test_side_take_off_depends_on_the_walking_speed_and_refuses_an_overshoot(self):
+        c = ctl()
+        e = next(e for e in c.jump_edges[9] if e.to == 13)
+        slow, fast = JM.takeoff(e, 6.0, c.jump_px), JM.takeoff(e, 11.7, c.jump_px)
+        self.assertGreater(slow, fast)                            # faster -> take off farther from the edge
+        self.assertIsNone(JM.takeoff(e, 40.0, c.jump_px))        # would fly past the target's far end
+
+
+class TestClosedLoop(unittest.TestCase):
+    def test_the_fsoe_ground_is_left_by_verified_jumps(self):
+        b = Body(0, 40.0)
+        c, recs, kb = run(b, 150.0, until=lambda b, c: c.platform == 14)
+        ch = changes(recs)
+        self.assertEqual(c.platform, 14, ([r["reason"] for r in recs if (r["reason"] or "").startswith("jump")][-6:], ch))
+        self.assertEqual([tuple(x) for x, _ in ch], [(0, 9), (9, 13), (13, 14)], ch)
+        self.assertTrue(all(v for _, v in ch))
+
+    def test_too_low_a_jump_is_abandoned_and_never_counted(self):
+        b = Body(0, 40.0, J=1.5)                                  # physically cannot reach piece 9 (2.8 px)
+        c, recs, kb = run(b, 120.0)
+        self.assertFalse(changes(recs))
+        self.assertIn((0, 9), c.jump_blocked)
+        self.assertLessEqual(b.jumps, c.cfg.jump_tries)
+        tail = recs[-50:]                                          # still patrolling afterwards, not paused
+        self.assertTrue(any(r["held"] for r in tail), [r["reason"] for r in tail[-3:]])
+
+    def test_no_jump_leg_without_a_trusted_height(self):
+        b = Body(0, 53.5)                                         # under piece 9: calibrates on the piece (accepted
+        c, recs, kb = run(b, 60.0)                                 # limitation) - never trusted, never a jump
+        self.assertFalse(c.height_trusted)
+        self.assertEqual(b.jumps, 0)
+        self.assertFalse([r for r in recs if r["state"] == "JUMP"])
+
+    def test_strict_validation_never_jumps(self):
+        b = Body(0, 40.0)
+        c, recs, kb = run(b, 60.0, cfg=SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True))
+        self.assertEqual(b.jumps, 0)
+
+
+class TestHarsherPhysics(unittest.TestCase):
+    """the review's conditions: input latency, glide after release, coarse x bias, Haste speed, an unreachable target."""
+
+    def test_escape_with_latency_glide_bias_and_haste(self):
+        for v, bias in ((0.8, 1.0), (1.15, 0.0), (1.15, 1.0)):
+            b = Body(0, 40.0, speed=v, glide=True, bias=bias)
+            c, recs, kb = run(b, 200.0, until=lambda b, c: c.platform == 14, latency=True)
+            self.assertEqual(c.platform, 14, (v, bias, changes(recs), c.jump_fail, c.jump_blocked))
+            self.assertTrue(all(ok for _, ok in changes(recs)))
+
+    def test_an_unreachable_target_never_loops(self):
+        b = Body(0, 40.0, glide=True, unlandable={13})           # 9 -> 13 always falls back to the ground
+        c, recs, kb = run(b, 400.0, latency=True)
+        self.assertIn((9, 13), c.jump_blocked, (c.jump_fail, changes(recs)))
+        self.assertLessEqual(b.jumps, 2 * (c.cfg.jump_tries + 1), b.jumps)   # bounded, no endless jump-and-fall
+        self.assertFalse([x for x, ok in changes(recs) if tuple(x) == (9, 13)])
+
+
+class TestVerification(unittest.TestCase):
+    def test_a_mid_air_reading_of_the_target_is_never_accepted(self):
+        b = Body(0, 40.0)
+        c, recs, kb = run(b, 150.0, until=lambda b, c: c.platform == 14)
+        for r in recs:
+            if r["level_change"]:
+                i = recs.index(r)
+                jump_t = max(x["t"] for x in recs[:i] if x["action"] in ("jump", "left+jump", "right+jump"))
+                self.assertGreaterEqual(r["t"] - jump_t, 2 * JM.APEX_S, r["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
