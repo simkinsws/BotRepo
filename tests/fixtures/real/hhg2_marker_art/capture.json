@@ -1,0 +1,135 @@
+[
+ {
+  "name": "mm_037.93",
+  "video_t": 37.933,
+  "near": [
+   125.3,
+   91.7
+  ],
+  "reference": [
+   126.42,
+   91.48
+  ],
+  "reference_score": 0.894,
+  "template_frames": 511,
+  "expect": "ok",
+  "old": [
+   [
+    127.4,
+    91.8
+   ],
+   "OK",
+   "blob 10x6 by continuity ((122,62), (129,77), (127,92), (136,93))",
+   1.03
+  ],
+  "new": [
+   [
+    126.4,
+    91.5
+   ],
+   "OK",
+   "blob 7x6 with 9 static map-art blob(s) left out",
+   0.03
+  ],
+  "old_biased": true
+ },
+ {
+  "name": "mm_038.97",
+  "video_t": 38.967,
+  "near": [
+   131.4,
+   91.0
+  ],
+  "reference": [
+   131.6,
+   91.44
+  ],
+  "reference_score": 0.816,
+  "template_frames": 511,
+  "expect": "ok",
+  "old": [
+   [
+    133.8,
+    92.0
+   ],
+   "OK",
+   "blob 10x8 by continuity ((122,62), (129,77), (134,92))",
+   2.27
+  ],
+  "new": [
+   [
+    131.4,
+    91.0
+   ],
+   "OK",
+   "blob 6x5 with 9 static map-art blob(s) left out",
+   0.48
+  ],
+  "old_biased": true
+ },
+ {
+  "name": "mm_045.00",
+  "video_t": 45.0,
+  "near": [
+   131.4,
+   91.0
+  ],
+  "reference": [
+   131.61,
+   91.45
+  ],
+  "reference_score": 0.809,
+  "template_frames": 511,
+  "expect": "ok",
+  "old": [
+   [
+    133.8,
+    92.0
+   ],
+   "OK",
+   "blob 10x8 by continuity ((122,62), (129,77), (134,92))",
+   2.26
+  ],
+  "new": [
+   [
+    131.4,
+    91.0
+   ],
+   "OK",
+   "blob 6x5 with 8 static map-art blob(s) left out",
+   0.5
+  ],
+  "old_biased": true
+ },
+ {
+  "name": "mm_054.20",
+  "video_t": 54.2,
+  "near": [
+   131.4,
+   91.0
+  ],
+  "reference": [
+   136.4,
+   91.45
+  ],
+  "reference_score": 0.851,
+  "template_frames": 511,
+  "expect": "ambiguous",
+  "old": [
+   [
+    136.1,
+    91.8
+   ],
+   "OK",
+   "blob 7x8 by continuity ((122,62), (129,77), (136,92))",
+   0.46
+  ],
+  "new": [
+   null,
+   "AMBIGUOUS",
+   "marker blob 7x8 overlaps static map art: no reliable position",
+   null
+  ],
+  "old_biased": false
+ }
+]

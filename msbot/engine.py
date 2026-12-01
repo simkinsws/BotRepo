@@ -15,7 +15,7 @@ from collections import deque
 
 from .observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status
 from .perception.character import TRACK_R, detect_character
-from .perception.minimap import MinimapLock, find_marker
+from .perception.minimap import MinimapLock, StaticArt, find_marker
 from .perception.map_learn import BarHeightLearner, MapScaleMeter
 from .perception.monster_bar import find_bars
 from .perception.monsters import detect_monsters, merge_species
@@ -69,6 +69,7 @@ class PerceptionEngine:
         # recognition runs. Everything else (character, HP, minimap, guards) is unchanged. Default: on.
         self.monster_search = True
         self._mm_lock = MinimapLock(log)  # stable auto minimap rectangle (locked, verified every frame)
+        self._art = StaticArt()           # marker-coloured static minimap art, learned per rect (find_marker)
         self._pending = None            # profile handed over by the UI thread, applied at the start of a frame
         self._last_player = None        # (x, y, t) of the last FRESH character detection (search hint only)
         self._fresh = None              # same, but NOT cleared by a miss: tracking hint while the character blinks
@@ -98,7 +99,7 @@ class PerceptionEngine:
     def process(self, frame):
         if self._pending is not None:
             self._profile, self._pending = self._pending, None
-            self._mon = None; self._mm_lock.reset(); self._last_player = None; self._char_full_t = -1e9
+            self._mon = None; self._mm_lock.reset(); self._art.reset(); self._last_player = None; self._char_full_t = -1e9
             self._fresh = None
             self.scheduler.reset(); self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}
             self._name_dy = deque(maxlen=30); self._last_facing = None
@@ -390,9 +391,10 @@ class PerceptionEngine:
         lm = self._last_marker
         near = lm[0] if lm is not None and now - lm[1] <= MARKER_HINT_S else None
         style = "cosmic" if os.environ.get("MSBOT_LAB") == "1" else "classic"   # Cosmic marker looks different
-        pos, st, det = find_marker(img, mm.rect, cfg, near, style)
+        pos, st, det = find_marker(img, mm.rect, cfg, near, style, art=self._art)
         if pos is not None:
             self._last_marker = (pos, now)
+        self._art.update(img, mm.rect, cfg, pos, now)
         return dict(minimap=mm, minimap_status=Status.OK, minimap_detail=detail, marker=pos, marker_status=st,
                     marker_detail=det)
 
