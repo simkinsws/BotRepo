@@ -54,10 +54,12 @@ class TestNotify(Base):
         self.assertTrue(N.notify("approval", "grant renewal", now=1000 + N.REPEAT_S + 1, push=f)[0])
         self.assertEqual(len(f.calls), 2)
 
-    def test_at_most_six_per_hour(self):
+    def test_at_most_twelve_per_hour(self):
+        self.assertEqual(N.MAX_PER_HOUR, 12)                                       # user, 2026-12-01 (was 6)
         f = Fake()
-        res = [N.notify("milestone", f"m{k}", now=1000 + k, push=f)[0] for k in range(8)]
-        self.assertEqual(res, [True] * 6 + [False] * 2)
+        res = [N.notify("milestone", f"m{k}", now=1000 + k, push=f)[0] for k in range(14)]
+        self.assertEqual(res, [True] * 12 + [False] * 2)
+        self.assertEqual(N.notify("approval", "needs you", now=1000 + 20, push=f), (False, "hourly cap"))  # all kinds
         self.assertTrue(N.notify("milestone", "later", now=1000 + 3601, push=f)[0])
 
     def test_failed_sends_do_not_count_and_nothing_raises(self):

@@ -27,7 +27,7 @@ KINDS = {"approval": ("MS lab: your approval is needed", "high"),
          "milestone": ("MS lab: milestone report ready", "default"),
          "blocker": ("MS lab: blocker / safety stop", "urgent"),
          "test": ("MS lab: test notification", "default")}
-REPEAT_S, MAX_PER_HOUR, MAX_LEN = 1800.0, 6, 200
+REPEAT_S, MAX_PER_HOUR, MAX_LEN = 1800.0, 12, 200      # 12 / h: user, 2026-12-01 (was 6)
 
 
 def topic():

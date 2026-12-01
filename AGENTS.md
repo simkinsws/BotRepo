@@ -439,7 +439,7 @@ Send only, through the user's EXISTING ntfy channel (`msbot/notify.py`; the topi
   4. When a blocker or safety stop requires attention.
 - A test message (`test` kind) only when the user asks for one.
 - How: `python -m tools.lab_notify approval|milestone|blocker "<short text>"`. Agent-started lab batches pass `--notify`, so `tools/lab_batch.py` sends a path-free blocker message by itself on an abnormal end (safety / unexpected stop, refused gate, killed or failed session, key release failure, authorization ended). The agent's or operator's STOP file and normal ends send nothing.
-- No spam: one message per event. The same text is not repeated within 30 min, and at most 6 messages per hour are sent (the rest are logged as suppressed). No progress or routine messages. Log: `data_lab/lab_notify.log`.
+- No spam: one message per event. The same text is not repeated within 30 min, and at most 12 messages per hour are sent (raised from 6 by the user, 2026-12-01; the rest are logged as suppressed). No progress or routine messages. Log: `data_lab/lab_notify.log`.
 - Messages: short plain text, no personal data, paths or channel name.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
