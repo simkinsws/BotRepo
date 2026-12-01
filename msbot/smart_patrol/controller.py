@@ -106,6 +106,8 @@ class Intent:
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
     recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end) | "step back" (bounded step out of a navigation pause) | "startup step" (bounded step to a spot where the height can be calibrated)
     verified: bool = None             # an accepted climb with the strict evidence: observed climbing + arrival at the rope's x
+    decision: object = None           # ATTACK only (I1, 2026-12-01): the farm Planner's Decision (direction, target, dx) -
+                                      # the session's attack step turns toward the target first (farm loop rules)
 
 
 class Controller:
@@ -771,7 +773,7 @@ class Controller:
             it = self._start_jump(p, loc, now)                                                  # T1: no rope out
             if it is not None:
                 return it
-        return Intent(d.state.value, d.action, d.reason, p)
+        return Intent(d.state.value, d.action, d.reason, p, decision=d if d.state == State.ATTACK else None)
 
     def _on_platform(self, obs, loc, mv):
         """LOCAL geometry awareness (no global monster mapping): keep a monster only if its feet are where the current

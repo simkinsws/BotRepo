@@ -124,13 +124,31 @@ class SessionLimits:
     no_progress_s: float = 120.0       # GENUINE failure: no marker movement, no level change and no attack this long
 
 
+LD_CHECK_S = 0.5            # I1a: Lie Detector check period (as the farm panel's check, msbot/ui/farm_panel.py)
+MAP_UNCONFIRMED_STOP_S = 6.0  # I1a: map not confirmed this long -> stop (= the farm panel's MAP_UNSEEN_STOP_S)
+
+
 class SmartPatrolSession:
-    """controller + executor + guards for ONE supervised run. tick() per new observation; stop() always cleans up."""
+    """controller + executor + guards for ONE supervised run. tick() per new observation; stop() always cleans up.
+    I1a guard parity with the farm loop / panel (2026-12-01), all latched stops with every key released:
+      - Lie Detector on screen (msbot.perception.verification, checked every LD_CHECK_S on the frame given as `image`);
+      - map guard: no registration of THIS map's geometry, or a score below the localizer's CARRY_MIN_FE, for
+        MAP_UNCONFIRMED_STOP_S (a hidden minimap gives none; a wrong map scores <= ~0.3 - art margin <= 0.057 vs
+        ART_MARGIN_OK 0.15). Dips the localizer carries (>= CARRY_MIN_FE at an unchanged offset, seen live) never stop.
+        The session's own map evidence, instead of the panel's map-pack titles (HHG II / Ant Tunnel I have no lab title);
+      - attacks only through the farm loop's own attack rules (facing turn first, interval, max turn taps, max bursts
+        per target -> latched stop): `attack_gate`, by default a FarmLoop used ONLY for its _attack step;
+      - input owned by another controller (msbot.farm.input.InputOwner) -> stop."""
 
     def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
-                 clock=time.monotonic):
+                 clock=time.monotonic, attack_gate=None):
         self.ctl, self.engine, self.estop, self.lim, self.clock = controller, engine, estop, limits, clock
         self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
+        if exec_cfg.allow_attack and attack_gate is None:
+            from ..farm.loop import FarmLoop                 # the farm loop's attack rules, never started (no thread)
+            attack_gate = FarmLoop(lambda: None, controller.farm_cfg, engine=engine, estop=estop, clock=clock)
+        self.attack_gate = attack_gate
+        self._ld_t = None; self.map_unconfirmed_since = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
         self.progress_ref = None; self.last_progress = clock()   # watchdog: last marker / level change / attack
@@ -164,6 +182,11 @@ class SmartPatrolSession:
                 return self._w(now, None, self._stop(f"emergency stop: {self.estop.reason}"))
             if now - self.t0 > self.lim.max_seconds:
                 return self._w(now, None, self._stop(f"session time limit {self.lim.max_seconds:.0f} s"))
+            if image is not None and (self._ld_t is None or now - self._ld_t >= LD_CHECK_S):
+                self._ld_t = now
+                from ..perception.verification import lie_detector_on_screen
+                if lie_detector_on_screen(image):
+                    return self._w(now, None, self._stop("LIE DETECTOR on screen - stopped; pass it by hand in the game"))
             if obs.player is None:
                 if self.lost_since is None:
                     self.lost_since = now
@@ -184,6 +207,16 @@ class SmartPatrolSession:
             if now - obs.t > self.lim.stale_s:
                 self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+            from .localize import CARRY_MIN_FE
+            self._reg_score = None if offset is None else offset[2]
+            if offset is not None and offset[2] >= CARRY_MIN_FE:      # confirmed, or a dip the localizer carries
+                self.map_unconfirmed_since = None
+            else:
+                if self.map_unconfirmed_since is None:
+                    self.map_unconfirmed_since = now
+                if now - self.map_unconfirmed_since >= MAP_UNCONFIRMED_STOP_S:
+                    return self._w(now, None, self._stop(f"map not confirmed for {MAP_UNCONFIRMED_STOP_S:.0f} s (minimap "
+                                                         f"hidden or covered, or another map) - stopped"))
             if obs.player is None:          # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
                 self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
                 self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
@@ -200,7 +233,11 @@ class SmartPatrolSession:
                 self.progress_ref = obs.marker; self.last_progress = now
             if now - self.last_progress > self.lim.no_progress_s:
                 return self._w(now, None, self._stop(f"no progress for {self.lim.no_progress_s:.0f} s"))
-            it = self.ctl.tick(obs, offset, monsters, now, screen_x if image is not None else fine)
+            o_ctl = obs
+            if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
+                from dataclasses import replace as _replace                # (msbot/farm/loop.py _facing) for the planner
+                o_ctl = _replace(obs, player=_replace(obs.player, facing=self.attack_gate._facing(obs)))
+            it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:
                 self.events[it.recovered] += 1
             if it.state == "ATTACK" or it.accepted_level_change:
@@ -214,7 +251,24 @@ class SmartPatrolSession:
             if it.state == "LATCHED":
                 self.engine.release_all(); self.stopped = self.stopped or it.reason
                 return self._w(now, it, "latched: keys released")
-            return self._w(now, it, self.ex.apply(it))
+            if (it.action == "attack" and self.ex.cfg.allow_attack and self.attack_gate is not None
+                    and getattr(it, "decision", None) is not None):
+                self.engine.release_all()                                # no walking key during a turn tap / burst
+                if self._ld_t is None or now - self._ld_t > 2 * LD_CHECK_S:
+                    sent = "attack refused: no recent Lie Detector check (no frame) - fail closed (D53)"
+                else:
+                    sent = self.attack_gate._attack(obs, it.decision, "attack")
+                if self.attack_gate.status.stopped_reason:
+                    return self._w(now, it, self._stop(self.attack_gate.status.stopped_reason))
+            else:
+                sent = self.ex.apply(it)
+                g = self.attack_gate
+                if g is not None and ((it.action in ("left", "right") and "key-down sent" in str(sent))   # loop.py:248-249
+                                      or it.state in ("TRAVEL", "CLIMB", "JUMP", "RECOVER")):           # left the target
+                    g._atk_x = None; g._atk_bursts = g._atk_turns = 0; g._burst_dir = None
+            if getattr(self.engine, "owner_refused", None):             # another controller owns input (I1a)
+                return self._w(now, it, self._stop(self.engine.owner_refused))
+            return self._w(now, it, sent)
         except Exception as e:                                    # fail closed
             self.engine.release_all(); self.stopped = self.stopped or f"error: {type(e).__name__}: {e}"
             return self._w(now, None, "error: keys released")
@@ -238,7 +292,8 @@ class SmartPatrolSession:
                else round(self.ctl.anchor, 3),                                   # screen anchor of the active leg
                "climb_offset": None if getattr(self.ctl, "climb_offset", None) is None or self.ctl.climb_offset() is None
                else round(self.ctl.climb_offset(), 2),                            # this session's learned x offset
-               "walk_speed": round(getattr(self.ctl, "walk_speed", 0.0), 2)}     # measured walking speed (px/s)
+               "walk_speed": round(getattr(self.ctl, "walk_speed", 0.0), 2),     # measured walking speed (px/s)
+               "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
