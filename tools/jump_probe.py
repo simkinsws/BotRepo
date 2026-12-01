@@ -33,7 +33,7 @@ N_STAND, N_WALK = 4, 2
 # Spans sized for walking speeds up to ~12 px/s (Haste, runs 7/8: 11.7) incl. ~3 px glide after release (review):
 # a walking jump holds the key RUNUP_S + CARRY_S (+ tick rounding) -> <= ~17 px + glide < RUN_PX; a walk to the safe
 # spot can overshoot ~1.2 px per tick + glide < SIDE_PX.
-CLEAR_PX, SIDE_PX, SEARCH_PX, RUN_PX, STEP_DOWN_MAX = 10.0, 5.0, 15.0, 24.0, 3.0
+CLEAR_PX, SIDE_PX, SEARCH_PX, RUN_PX, STEP_DOWN_MAX = 10.0, 5.0, 25.0, 24.0, 3.0   # SEARCH 25: lab run 1 (13:29) found none within 15
 STILL_S, SETTLE_S, WALK_MAX_S, RUNUP_S, CARRY_S, GAP_S = 1.0, 2.0, 3.0, 0.6, 0.6, 0.25
 
 
