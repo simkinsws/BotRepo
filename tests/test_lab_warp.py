@@ -1,6 +1,7 @@
 """tools/lab_warp.py: ONE fixed GM command line, only with a grant that covers relocation. Fake keyboard and temporary
 grant files only - nothing is typed into any window."""
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -47,6 +48,9 @@ class TestStrokes(unittest.TestCase):
 
 class TestGates(unittest.TestCase):
     def setUp(self):
+        # W.main() sets the lab environment for its S1 start gate (as the session tool does); restore the whole
+        # process environment after every test, also when it fails, so later test modules never run in lab mode.
+        env = mock.patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
         self.tmp = tempfile.TemporaryDirectory(); d = Path(self.tmp.name)
         self.p = [mock.patch.object(G, "GRANT_FILE", d / "g.json"), mock.patch.object(W, "LOG", d / "w.log")]
         for p in self.p:
