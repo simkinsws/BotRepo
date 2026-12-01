@@ -1,7 +1,9 @@
 """tools/smart_patrol_session.py: input gates fail closed; a DRY session on recorded frames never creates a real
 keyboard and never sends anything."""
 import json
+import os
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -20,13 +22,64 @@ class TestGates(unittest.TestCase):
     def args(self, **kw):
         return types.SimpleNamespace(**dict(dict(input=True, map="104030001"), **kw))
 
+    def gate(self, confirm, blocked, env, interactive, batch_check=None, **kw):
+        return T.gate_input(self.args(seconds=60.0, **kw), 1, True, confirm, blocked, env, batch_check, interactive)
+
     def test_fail_closed(self):
         ok = lambda h: None                                            # noqa: E731
-        self.assertIn("dry run", T.gate_input(self.args(input=False), 1, True, lambda: "YES", ok))
-        self.assertEqual(T.gate_input(self.args(), 1, True, lambda: "YES", lambda h: "not the lab"), "not the lab")
-        self.assertIn("does not match", T.gate_input(self.args(), 1, False, lambda: "YES", ok))
-        self.assertIn("not confirmed", T.gate_input(self.args(), 1, True, lambda: "yes please", ok))
-        self.assertIsNone(T.gate_input(self.args(), 1, True, lambda: "YES", ok))
+        env = {}                                                       # the operator's own interactive terminal
+        self.assertIn("dry run", T.gate_input(self.args(input=False), 1, True, lambda: "YES", ok, env, None, True))
+        self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", env, True), "not the lab")
+        self.assertIn("does not match", T.gate_input(self.args(), 1, False, lambda: "YES", ok, env, None, True))
+        self.assertIn("not confirmed", self.gate(lambda: "yes please", ok, env, True))
+        self.assertIsNone(self.gate(lambda: "YES", ok, env, True))
+
+    def test_input_only_from_a_console_or_as_a_lab_batch_session_that_proves_its_batch(self):
+        """reviews 2026-12-01: an agent never has a console (and isatty lies for NUL); CLAUDECODE=1 outside a batch is
+        refused even when 'interactive'; a batch session ALWAYS proves its batch (the user's grant or a live operator-
+        confirmed runner = its parent), whatever CLAUDECODE says; every other gate still applies afterwards."""
+        ok = lambda h: None                                            # noqa: E731
+        no = lambda *a: self.fail("asked")                              # noqa: E731
+        self.assertIn("outside a lab batch", self.gate(no, ok, {"CLAUDECODE": "1"}, True))         # B1
+        self.assertIn("not an interactive console", self.gate(no, ok, {}, False))
+        for child in ({"MSBOT_LAB_BATCH": "1"}, {"MSBOT_LAB_BATCH": "1", "CLAUDECODE": "1"}):
+            self.assertIn("no proof", self.gate(no, ok, child, False, lambda *a: "no proof"))       # I-2
+            seen = []
+            self.assertIsNone(self.gate(lambda: "YES", ok, child, False, lambda *a: seen.append(a), parent_pid=4242))
+            self.assertEqual(seen[0], ("104030001", 60.0, 4242))          # map, session seconds, its parent (runner)
+            self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", child, False, lambda *a: None),
+                             "not the lab")                            # a proven batch never skips a gate
+
+    def test_a_running_batch_sessions_authorization_ends_with_revocation(self):
+        """the session re-checks batch_authorization every second while it runs (input): --revoke ends it."""
+        from tools import lab_grant as G
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        with mock.patch.object(G, "OPERATOR_FILE", Path(tmp.name) / "op.json"), \
+                mock.patch.object(G, "GRANT_FILE", Path(tmp.name) / "grant.json"):
+            G.write_operator_batch("104030001", 60.0, 5.0, os.getpid())
+            self.assertIsNone(T.batch_authorization("104030001", 60.0, os.getpid()))
+            G.main(["--revoke"])
+            self.assertIsNotNone(T.batch_authorization("104030001", 60.0, os.getpid()))
+            G.main(["--quote", "ok", "--map", "104030001", "--input"])
+            self.assertIsNone(T.batch_authorization("104030001", 60.0, None))
+            G.main(["--revoke"])
+            self.assertIsNotNone(T.batch_authorization("104030001", 60.0, None))
+
+    def test_operator_console_is_false_for_nul_and_pipes(self):
+        """isatty() is True for NUL on Windows (measured); the console check is not."""
+        import subprocess
+        import sys
+        code = "from tools.lab_grant import operator_console; print(operator_console())"
+        for kw in (dict(stdin=subprocess.DEVNULL), dict(input="YES\n")):          # NUL, a pipe
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(T.ROOT), **kw)
+            self.assertEqual(r.stdout.strip(), "False", (kw, r.stderr))
+
+    def test_process_alive(self):
+        import subprocess
+        import sys
+        self.assertTrue(T.process_alive(os.getpid()))
+        p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()
+        self.assertFalse(T.process_alive(p.pid))
 
     def test_seconds_are_capped(self):
         self.assertEqual(T.parse(["--seconds", "9999"]).seconds, T.MAX_SECONDS)
@@ -64,6 +117,51 @@ class TestDrySession(unittest.TestCase):
         self.assertGreater(sum(s["counts"].values()), 5)
         decided = sum(v for k, v in s["counts"].items() if k not in ("PAUSED", "LATCHED", "None", None))
         self.assertGreater(decided, 0)                                  # the controller got past calibration
+
+    def test_batch_options_stop_file_runs_dir_and_frames(self):
+        """lab batch runner hooks: --runs-dir, --frames (review JPEGs only) and --stop-file (a NORMAL end)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        runs, stop = Path(tmp.name) / "runs", Path(tmp.name) / "stop_request"
+        threading.Timer(3.0, stop.touch).start()
+        t = time.monotonic()
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            rc = T.main(["--map", "104040001", "--seconds", "20", "--runs-dir", str(runs), "--stop-file", str(stop),
+                         "--frames"], source=Replay(), confirm=lambda: self.fail("asked in a dry run"))
+        self.assertEqual(rc, 0)
+        self.assertLess(time.monotonic() - t, 15.0)                     # ended by the request, not the 20 s limit
+        d, = runs.glob("session_*")
+        s = json.loads((d / "summary.json").read_text())
+        self.assertEqual(s["end"], "stop request"); self.assertFalse(s["live"])
+        jpgs = sorted((d / "frames").glob("*.jpg"))
+        self.assertGreaterEqual(len(jpgs), 2)
+        self.assertEqual(cv2.imread(str(jpgs[0])).shape[1], 400)         # half of the 800 px client
+
+    def test_a_batch_session_ends_itself_when_the_runner_is_gone(self):
+        import subprocess
+        import sys
+        p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()          # a runner that no longer exists
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = time.monotonic()
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            T.main(["--map", "104040001", "--seconds", "20", "--runs-dir", tmp.name, "--parent-pid", str(p.pid)],
+                   source=Replay(), confirm=lambda: self.fail("asked in a dry run"))
+        self.assertLess(time.monotonic() - t, 15.0)
+        d, = Path(tmp.name).glob("session_*")
+        self.assertEqual(json.loads((d / "summary.json").read_text())["end"], "batch runner gone")
+
+    def test_frames_only_while_the_game_window_is_in_front(self):
+        """a covered client captures whatever lies on top (first DRY batch: a file manager): no frame is kept then."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        src = Replay(); src.hwnd = 1234
+        src.api = types.SimpleNamespace(is_foreground=lambda h: False)
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            T.main(["--map", "104040001", "--seconds", "3", "--runs-dir", tmp.name, "--frames"], source=src,
+                   confirm=lambda: self.fail("asked in a dry run"))
+        d, = Path(tmp.name).glob("session_*")
+        self.assertEqual(list((d / "frames").glob("*.jpg")), [])
 
 
 @unittest.skipUnless((MG / "ev_00049.jpg").exists(), "Mushroom Garden recording unavailable")

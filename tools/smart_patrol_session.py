@@ -5,6 +5,11 @@
   options: --map 104030001 (catalog id, default Mushroom Garden)  --jump-grab (rope entry by jump + up)
            --estop-test (input: walk only, waits for F12 and measures the key release)  --seconds <= 300
            --validate (strict validation: an optional technical test mode that latches on unverified transitions)
+           --stop-file <path> (repeatable: the session ends normally - keys released - once one exists; lab batch)
+           --parent-pid <pid> (lab batch: end normally if the runner is gone)
+Input from anything but the operator's interactive terminal: only as a lab batch session (tools/lab_batch.py; an
+agent-started batch also needs the user's lab grant, re-checked here).
+           --runs-dir <dir> (where session_<ts>/ is written)  --frames (a half-size JPEG every 0.5 s, for review GIFs)
 PRODUCT (recovery) mode is the default (D70): ordinary gameplay failures re-plan instead of ending the session; every
 accepted climb is logged as verified / unverified ('verified' field) and an unverified one never counts as a success.
 The genuine safety guards are the same in both modes.
@@ -62,15 +67,68 @@ def parse(argv=None):
     ap.add_argument("--estop-test", action="store_true")
     ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)
+    ap.add_argument("--stop-file", action="append", default=[], help="end the session normally once this file exists "
+                    "(repeatable: the batch STOP file reaches the session even without the runner)")
+    ap.add_argument("--parent-pid", type=int, default=None, help="lab batch runner: end the session if it is gone")
+    ap.add_argument("--runs-dir", default=None, help="directory for session_<ts>/ (default data_lab/smart_patrol_runs)")
+    ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
     a = ap.parse_args(argv)
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
 
 
-def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None):
-    """None if keys may be sent, else the reason (fail closed). blocked_reason injectable for tests."""
+def process_alive(pid):
+    """True while the process exists (Windows: SYNCHRONIZE handle not yet signalled). Never os.kill: on Windows that
+    terminates the process. Fail safe: any doubt counts as gone (the session then ends normally)."""
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0); return True
+        except OSError:
+            return False
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x00100000, False, int(pid))                            # SYNCHRONIZE
+    if not h:
+        return False
+    try:
+        return k.WaitForSingleObject(ctypes.c_void_p(h), 0) == 0x102          # WAIT_TIMEOUT: still running
+    finally:
+        k.CloseHandle(ctypes.c_void_p(h))
+
+
+AGENT_REFUSAL = ("game input only from the operator's interactive terminal, or as a tools/lab_batch.py session (an "
+                 "agent-started batch under a valid lab grant): ")
+
+
+def batch_authorization(map_id, seconds, parent_pid):
+    """None while a lab batch session is authorized (the user's grant covering input, or its live operator-confirmed
+    runner); checked at the start AND every second while it runs, so a revoked or expired grant stops it."""
+    from tools.lab_grant import check_batch_session
+    return check_batch_session(map_id, seconds, parent_pid, process_alive)
+
+
+def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, batch_check=None, interactive=None):
+    """None if keys may be sent, else the reason (fail closed). blocked_reason / env / batch_check / interactive
+    injectable for tests. The operator is recognized by a real CONSOLE on stdin (an agent's command never has one; not
+    isatty, which is True for NUL), never by the absence of an environment variable (reviews 2026-12-01).
+    A lab batch session (non-interactive) proves its authorization itself: the user's grant covering input, or a live
+    operator-confirmed batch whose runner is its parent process."""
     if not args.input:
         return "dry run: --input not given"
+    env = os.environ if env is None else env
+    if interactive is None:
+        from tools.lab_grant import operator_console
+        interactive = operator_console()
+    batch = env.get("MSBOT_LAB_BATCH") == "1"
+    if env.get("CLAUDECODE") == "1" and not batch:
+        return AGENT_REFUSAL + "started by a Claude Code agent outside a lab batch"
+    if not interactive and not batch:
+        return AGENT_REFUSAL + "not an interactive console and not a lab batch session"
+    if batch:                                                        # a batch session always proves its batch
+        why = (batch_check or batch_authorization)(args.map, args.seconds, getattr(args, "parent_pid", None))
+        if why:
+            return AGENT_REFUSAL + why
     if blocked_reason is None:
         from msbot.farm.input import input_blocked_reason as blocked_reason
     why = blocked_reason(hwnd)
@@ -106,8 +164,28 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     src = source or WindowSource(args.title or app.get("window_title") or "MapleStory")
     eng_p = PerceptionEngine(prof); eng_p.monster_search = False
     reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
-    runs = runs_dir if runs_dir is not None else ROOT / "data_lab" / "smart_patrol_runs"
+    runs = (runs_dir if runs_dir is not None else Path(args.runs_dir) if args.runs_dir
+            else ROOT / "data_lab" / "smart_patrol_runs")
     out = runs / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
+    stop_files = [Path(p) for p in args.stop_file]
+    parent_check = [time.monotonic()]
+    frames_dir = out / "frames" if args.frames else None
+    if frames_dir is not None:
+        frames_dir.mkdir()
+    last_frame = [None]
+
+    def save_frame(image, t):
+        """review evidence only: a half-size JPEG every 0.5 s (never used for any decision). Live, only while the game
+        window is the foreground window: a covered client captures whatever lies on top (found in the first DRY batch)."""
+        if frames_dir is None or image is None or (last_frame[0] is not None and t - last_frame[0] < 0.5):
+            return
+        h = getattr(src, "hwnd", None)
+        if h is not None and not src.api.is_foreground(h):
+            return
+        import cv2
+        last_frame[0] = t
+        small = cv2.resize(image, (image.shape[1] // 2, image.shape[0] // 2), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(frames_dir / f"frame_{t:07.2f}.jpg"), small, [cv2.IMWRITE_JPEG_QUALITY, 70])
 
     def frame():
         f = src.grab()
@@ -150,6 +228,16 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     try:
         while time.monotonic() - t0 < args.seconds and not ses.stopped:
             s = time.perf_counter()
+            if any(p.exists() for p in stop_files):                         # external stop request (batch runner)
+                ses.stop("stop request"); break
+            if time.monotonic() - parent_check[0] >= 1.0:                   # once a second
+                parent_check[0] = time.monotonic()
+                if args.parent_pid and not process_alive(args.parent_pid):  # the runner is gone: end normally
+                    ses.stop("batch runner gone"); break
+                if live and os.environ.get("MSBOT_LAB_BATCH") == "1":       # revoked / expired: stop NOW, not later
+                    lost = batch_authorization(args.map, args.seconds, args.parent_pid)
+                    if lost:
+                        ses.stop(f"lab authorization ended ({lost})"); break
             if args.estop_test:                                              # walk only, until F12
                 from msbot.smart_patrol.controller import Intent
                 ses.ex.apply(Intent("TRAVEL", "right" if int(time.monotonic() - t0) % 4 < 2 else "left"))
@@ -158,6 +246,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
             else:
                 f, o, off = frame()
                 ses.tick(o, off, None, image=f.image)
+                save_frame(f.image, time.monotonic() - t0)
             if int(time.monotonic() - t0) % 5 == 0:
                 rams.append(_process_ram_mb())
             time.sleep(max(0.0, 0.1 - (time.perf_counter() - s)))

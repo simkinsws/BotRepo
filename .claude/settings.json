@@ -1,0 +1,54 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "onFailure": "block",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py\" || exit 2"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git tag:*)",
+      "Bash(git worktree:*)",
+      "Bash(./.venv-ui/Scripts/python.exe -m unittest:*)",
+      "Bash(.venv-ui/Scripts/python.exe -m unittest:*)"
+    ],
+    "ask": [
+      "Bash(python -m tools.lab_grant:*)",
+      "Bash(git merge:*)",
+      "Bash(git rebase:*)",
+      "Bash(git cherry-pick:*)",
+      "Bash(python -m tools.lab_video --mark:*)"
+    ],
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git branch -D:*)",
+      "Bash(git tag -d:*)",
+      "Read(~/AppData/Local/MapleTracker/**)",
+      "Edit(./docs/phase3/**)",
+      "Edit(./research/**)",
+      "Edit(./.claude/settings.json)",
+      "Edit(./.claude/hooks/**)",
+      "Edit(./data_lab/lab_authorization.json)",
+      "Edit(./data_lab/lab_operator_batch.json)",
+      "Edit(./data_lab/lab_videos/**)"
+    ]
+  }
+}
