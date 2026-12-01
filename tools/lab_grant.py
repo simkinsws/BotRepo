@@ -72,8 +72,8 @@ def clear_operator_batch(pid):
 def check_batch_session(map_id, seconds, parent_pid, alive, now=None):
     """None if a lab batch SESSION (non-interactive) may send input: the user's grant covers input, or the batch is a
     live operator-confirmed one (its runner = the parent process, still alive, record unexpired, same map)."""
-    if check(map_id, 1, seconds, 0.0, True, now) is None:
-        return None
+    if check(map_id, 1, seconds, 0.0, True, now, count_usage=False) is None:     # validity only: the runner already
+        return None                                                              # counted this session
     now = time.time() if now is None else now
     try:
         r = json.loads(OPERATOR_FILE.read_text())
@@ -85,8 +85,9 @@ def check_batch_session(map_id, seconds, parent_pid, alive, now=None):
     return "neither a lab grant covering input nor a live operator-confirmed batch"
 
 
-def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, input_needed=False, now=None):
-    """None if a valid grant covers this request, else why not (fail closed)."""
+def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, input_needed=False, now=None, count_usage=True):
+    """None if a valid grant covers this request, else why not (fail closed). count_usage: the request must also fit
+    the grant's REMAINING sessions (max_sessions counts across all batches; consume_session() spends them)."""
     try:
         g = json.loads(GRANT_FILE.read_text())
     except FileNotFoundError:
@@ -112,8 +113,24 @@ def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, input_needed=F
         if sessions > int(g["max_sessions"]) or max_seconds > float(g["max_session_s"]) \
                 or total_minutes > float(g["max_total_min"]):
             return "request exceeds the lab grant's bounds"
+        used = int(g.get("used_sessions", 0))
+        if count_usage and sessions > int(g["max_sessions"]) - used:
+            return f"the lab grant's sessions are used up ({used} of {int(g['max_sessions'])} started)"
     except (KeyError, TypeError, ValueError) as e:
         return f"invalid lab grant ({e!r})"
+    return None
+
+
+def consume_session(map_id, max_seconds, input_needed):
+    """spend ONE of the grant's sessions (just before a session starts). None if done, else why not."""
+    why = check(map_id, 1, max_seconds, 0.0, input_needed)
+    if why:
+        return why
+    g = json.loads(GRANT_FILE.read_text())
+    g["used_sessions"] = int(g.get("used_sessions", 0)) + 1
+    tmp = GRANT_FILE.with_name(GRANT_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(g, indent=1)); os.replace(tmp, GRANT_FILE)
+    _log(f"SESSION {g['used_sessions']} of {g['max_sessions']} started")
     return None
 
 

@@ -285,8 +285,8 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     def authorization():
         """None while this batch may go on: the grant (agent batch) / its own operator record (operator batch).
         Checked before every session AND every second during it: a revocation stops the RUNNING session."""
-        if agent:
-            return check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
+        if agent:                                                      # validity (its sessions are counted on start)
+            return check(a.map, 1, a.max_seconds, a.total_minutes, a.input, count_usage=False)
         if operator and not LG.operator_batch_is(os.getpid()):
             return "operator batch record revoked"
         return None
@@ -310,6 +310,10 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             g = authorization()                                        # revoked or expired between sessions
             if g:
                 why = f"lab authorization no longer valid ({g})"; break
+            if agent:                                                  # spend one of the grant's sessions (all batches)
+                g = LG.consume_session(a.map, a.max_seconds, a.input)
+                if g:
+                    why = f"lab grant: {g}"; break
             sdir = bdir / f"s{k:02d}"; sdir.mkdir()
             stopf = sdir / "stop_request"
             cmd = child + ["--map", a.map, "--seconds", f"{length:.1f}", "--runs-dir", str(sdir), "--stop-file", str(stopf),

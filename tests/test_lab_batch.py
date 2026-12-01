@@ -270,6 +270,18 @@ class TestGrantedBatch(unittest.TestCase):
         rc, released, out = self.batch(self.grant(), ["--sessions", "1"])  # a DRY grant covers a DRY batch
         self.assertEqual((rc, released), (0, []))
 
+    def test_the_grants_session_budget_counts_across_batches(self):
+        """user 2026-12-01: 'one bounded approval covering up to 5 sessions' - max_sessions is a TOTAL, not per batch."""
+        grant = self.grant("--input", "--sessions", "2")
+        self.assertEqual(self.batch(grant, ["--input", "--sessions", "1"])[0], 0)
+        rc, _, out = self.batch(grant, ["--input", "--sessions", "2"])           # only 1 left: refused up front
+        self.assertEqual((rc, list(out.iterdir())), (4, []))
+        self.assertEqual(self.batch(grant, ["--input", "--sessions", "1"])[0], 0)
+        rc, _, out = self.batch(grant, ["--input", "--sessions", "1"])           # 2 of 2 used
+        self.assertEqual((rc, list(out.iterdir())), (4, []))
+        self.assertEqual(json.loads(grant.read_text())["used_sessions"], 2)
+        self.assertIn("SESSION 2 of 2 started", (grant.parent / "lab_grants.log").read_text())
+
     def test_revocation_stops_the_RUNNING_session(self):
         """user, 2026-12-01: revocation must stop an active session, not just the next one."""
         grant, out = self.grant("--input"), tmpdir(self)
