@@ -240,7 +240,11 @@ class TestPotionSettings(unittest.TestCase):
         from msbot.farm.config import POTION_KEY_NAMES
         from msbot.farm.input import SCAN
         self.assertFalse(set(POTION_KEY_NAMES) - set(SCAN))
-        self.assertEqual(len({v for v in SCAN.values()}), len(SCAN))           # no two names share a scan code
+        # no two keys the BOT sends share a scan code. (H1: the bot's own keys only - tools/lab_warp.make_keyboard adds its
+        # chat keys to the process-wide SCAN, which test_lab_warp does inside the shared test process.)
+        from msbot.farm.config import KEY_NAMES
+        ours = sorted(set(POTION_KEY_NAMES) | set(KEY_NAMES) | {"up", "down"})
+        self.assertEqual(len({SCAN[k] for k in ours}), len(ours))
 
 
 class TestPotionsOnRecordedHp(unittest.TestCase):
