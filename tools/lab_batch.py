@@ -55,6 +55,8 @@ def parse(argv=None):
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default=None, help="batch parent folder (default data_lab/lab_batches)")
     ap.add_argument("--video", action="store_true", help="one continuous MP4 of the game window (tools/lab_video.py)")
+    ap.add_argument("--notify", action="store_true",
+                    help="phone notification (tools/lab_notify.py, send only) when the batch ends on a blocker / safety stop")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
@@ -251,11 +253,12 @@ def report(bdir, a, results, why):
 
 
 def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child=None, kill_grace=KILL_GRACE_S,
-         poll_s=0.2):
+         poll_s=0.2, notify_push=None):
     a = parse(argv)
     rng = random.Random(a.seed)
     plan = [rng.uniform(a.min_seconds, a.max_seconds) for _ in range(a.sessions)]
     from tools import lab_grant as LG
+    from tools import lab_notify as LN
     from tools import lab_video as LV
     from tools.lab_grant import check
     # anything but the operator's interactive CONSOLE (not isatty: True for NUL) is an agent / script: needs the grant.
@@ -381,6 +384,9 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
         r["gif"] = str(g) if g else None
     report(bdir, a, results, why)
     print(f"batch end: {why or 'all sessions done'} -> {bdir / 'report.md'}")
+    msg = LN.batch_message(why) if a.notify else None                 # phone: a blocker / safety stop (send only)
+    if msg:
+        print("phone notification: " + LN.notify("blocker", msg, push=notify_push)[1])
     return 0 if why is None else 1
 
 

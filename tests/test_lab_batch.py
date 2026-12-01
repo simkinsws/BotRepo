@@ -106,6 +106,17 @@ class TestOperatorBatch(unittest.TestCase):
         r = Run(self, "climbcap", ["--sessions", "2"] + SHORT)
         self.assertEqual((len(r.batch["sessions"]), r.batch["stopped"]), (2, None))
 
+    def test_notify_flag_sends_one_path_free_blocker_message_on_a_safety_stop_only(self):
+        from tools import lab_notify as N
+        calls = []
+        push = lambda t, title, msg, priority="urgent", wait=False: calls.append((title, msg)) or (True, "HTTP 200")
+        with mock.patch.object(N, "STATE", tmpdir(self) / "s.json"), mock.patch.object(N, "LOG", tmpdir(self) / "n.log"),                 mock.patch.object(N, "topic", return_value="test-channel-0123456789"):
+            Run(self, "lost", ["--sessions", "2", "--notify"] + SHORT, notify_push=push)
+            Run(self, "normal", ["--sessions", "1", "--notify"] + SHORT, notify_push=push)     # normal end: nothing
+            Run(self, "lost", ["--sessions", "1"] + SHORT, notify_push=push)                  # no --notify: nothing
+        self.assertEqual(len(calls), 1)
+        self.assertIn("safety / unexpected stop", calls[0][1]); self.assertNotIn(":\\", calls[0][1])
+
     def test_a_refused_input_gate_ends_the_batch(self):
         r = Run(self, "refused", ["--sessions", "3", "--input"] + SHORT)
         self.assertEqual(len(r.batch["sessions"]), 1); self.assertIn("gate refused", r.batch["stopped"])

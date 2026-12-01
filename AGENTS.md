@@ -407,6 +407,14 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Fix cycle 1 STOPPED by the D69 stop rule (chain of conditions; the review found a blocker for the hanging start). Preserved on branch `wip-ambiguous-start-cycle1` (4359948), NOT integrated. smart-patrol-v1 code unchanged.
     - Next: the user chooses fix cycle 2: walk-probe past the piece end with a margin plus a time-based Localizer fallback (recommended), or accept as a known limitation.
 
+## Phone notifications (user, 2026-12-01; agent lab workflow)
+
+Send only, through the user's EXISTING ntfy channel (`msbot/notify.py`; the topic is read from the bot's config and never printed, logged, committed or put on a command line). No remote commands: nothing subscribes to the channel or acts on replies.
+- When: (1) the user's approval or intervention is required (a permission prompt that blocks the work, a lab grant or its renewal); (2) a milestone is completed and its report is ready; (3) a blocker or safety stop requires attention.
+- How: `python -m tools.lab_notify approval|milestone|blocker "<short text>"`. Agent-started lab batches pass `--notify`, so `tools/lab_batch.py` sends a path-free blocker message by itself on an abnormal end (safety / unexpected stop, refused gate, killed or failed session, key release failure, authorization ended). The agent's or operator's STOP file and normal ends send nothing.
+- No spam: one message per event. The same text is not repeated within 30 min, and at most 6 messages per hour are sent (the rest are logged as suppressed). No progress or routine messages. Log: `data_lab/lab_notify.log`.
+- Messages: short plain text, no personal data, paths or channel name.
+
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
 Development cycle (user, 2026-11-30, after O2/O3):
