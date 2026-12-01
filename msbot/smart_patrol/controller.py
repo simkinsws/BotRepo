@@ -153,6 +153,7 @@ class Controller:
         self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
         self.height_trusted = False                        # T1: height confirmed at a spot with ONE floor height in range
         self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
+        self.jrun = None                                   # marker x where the current side-jump run began
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
@@ -434,19 +435,23 @@ class Controller:
                 return Intent("JUMP", "jump", f"jump: standing jump {e.start} -> {e.to}", self.platform)
             s = 1 if e.direction == "right" else -1
             a, b = self._span(e.start, loc.x)
-            m = max(0.3, max(self.walk_speed, self.walk_speed_steady) * self.cfg.turn_stop_s)   # stopping distance
-            rx = min(max(tx - s * self.cfg.jump_runup_px, a + m), b - m)         # run-up start, safely on the platform
+            rx = min(max(tx - s * self.cfg.jump_runup_px, a + 0.3), b - 0.3)     # run-up start, on the platform
             if ph == "approach":                       # any spot behind the take-off point within the run-up will do
                 behind = -(loc.x - tx) * s
                 if not 0.5 <= behind <= self.cfg.jump_runup_px + 1.5:
                     return Intent("JUMP", "left" if loc.x > rx else "right",
                                   f"jump leg: to the run-up start x {rx:.1f}", self.platform)
-                self.jphase = "run"
+                self.jphase, self.jrun = "run", loc.x                            # the run starts HERE, this frame
+                return Intent("JUMP", e.direction, f"jump leg: run-up toward x {tx:.1f}", self.platform)
             if (loc.x - tx) * s > 1.0:                                           # past the window: run up again
                 self.jphase = "approach"
                 return Intent("JUMP", None, f"jump leg: past the take-off point x {tx:.1f} - running up again",
                               self.platform)
-            if (loc.x - tx) * s >= -self.walk_speed_steady * 0.1:                # one frame of latency
+            # fire only once the run is UNDER WAY toward the take-off (>= 0.5 px moved in the jump direction since it
+            # began): a frame read while still walking back to the run-up start could fire a reversed, early jump
+            # (model, 10.3 px/s + 1 px bias: 13 -> 14 started 2 px early and fell short)
+            if ((loc.x - tx) * s >= -self.walk_speed_steady * 0.1 and self.jrun is not None
+                    and (loc.x - self.jrun) * s >= 0.5):                         # one frame of latency
                 self.jphase, self.jt = "fly", now
                 return Intent("JUMP", f"{e.direction}+jump", f"jump: side jump {e.start} -> {e.to} at x {loc.x:.1f}",
                               self.platform)

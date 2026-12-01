@@ -216,3 +216,15 @@ class TestCrossMapFixes(unittest.TestCase):
         self.assertEqual(it.action, "tap_left")
         it = c._jump(None, Loc("PLATFORM", platform=0, x=56.0), None, 1.0)
         self.assertEqual(it.action, "left")
+
+    def test_regression_side_jump_never_fires_before_the_run_is_under_way(self):
+        # the model-sweep regression of fix 5 (10.3 px/s, +1 px marker bias, latency, glide): 13 -> 14 fired while the
+        # character still walked back to the run-up start, took off 2 px early and fell to the ground (twice -> blocked)
+        b = Body(0, 40.0, speed=1.03, glide=True, bias=1.0)
+        c, recs, kb = run(b, 240.0, until=lambda b, c: c.platform == 14, latency=True)
+        self.assertEqual(c.platform, 14, (changes(recs), c.jump_fail, c.jump_blocked))
+        self.assertTrue(all(ok for _, ok in changes(recs)))
+        for i, r in enumerate(recs):                     # every side jump directly follows a walk the same way
+            if r["action"] in ("left+jump", "right+jump"):
+                self.assertEqual(recs[i - 1]["action"], r["action"].split("+")[0],
+                                 [x["action"] for x in recs[max(0, i - 3):i + 1]])
