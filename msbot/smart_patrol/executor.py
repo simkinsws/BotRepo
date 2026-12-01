@@ -138,16 +138,27 @@ class SmartPatrolSession:
         The session's own map evidence, instead of the panel's map-pack titles (HHG II / Ant Tunnel I have no lab title);
       - attacks only through the farm loop's own attack rules (facing turn first, interval, max turn taps, max bursts
         per target -> latched stop): `attack_gate`, by default a FarmLoop used ONLY for its _attack step;
-      - input owned by another controller (msbot.farm.input.InputOwner) -> stop."""
+      - input owned by another controller (msbot.farm.input.InputOwner) -> stop.
+    H1 HP/MP recovery (2026-12-01): when farm.json chooses a potion key, the farm loop's own potion step
+    (FarmLoop._potions: one tap below the level, judged on later frames, 3 ineffective HP potions -> latched stop,
+    MP -> MP potions off) runs through the same never-started FarmLoop helper and the same InputEngine (one sender).
+    PLATFORM ONLY: a potion is sent only in FARM / TRAVEL with the position read on a platform; elsewhere the step
+    still judges a pending potion but sends nothing. Off by default (no key = nothing changes)."""
 
     def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
                  clock=time.monotonic, attack_gate=None):
         self.ctl, self.engine, self.estop, self.lim, self.clock = controller, engine, estop, limits, clock
         self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
-        if exec_cfg.allow_attack and attack_gate is None:
-            from ..farm.loop import FarmLoop                 # the farm loop's attack rules, never started (no thread)
-            attack_gate = FarmLoop(lambda: None, controller.farm_cfg, engine=engine, estop=estop, clock=clock)
-        self.attack_gate = attack_gate
+        fc = controller.farm_cfg
+        potions = bool(fc.hp_potion_key or fc.mp_potion_key)                  # H1: off unless a key is chosen
+        self.potion_notes = []
+        helper = attack_gate
+        if helper is None and (exec_cfg.allow_attack or potions):
+            from ..farm.loop import FarmLoop                 # the farm loop's own rules, never started (no thread)
+            helper = FarmLoop(lambda: None, fc, engine=engine, estop=estop, clock=clock,
+                              notify=self.potion_notes.append)
+        self.attack_gate = helper if (exec_cfg.allow_attack or attack_gate is not None) else None
+        self.potion_gate = helper if potions else None
         self._ld_t = None; self.map_unconfirmed_since = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
@@ -250,6 +261,14 @@ class SmartPatrolSession:
             if it.state == "LATCHED":
                 self.engine.release_all(); self.stopped = self.stopped or it.reason
                 return self._w(now, it, "latched: keys released")
+            if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
+                L = self.ctl.last_loc
+                on_platform = (self.ctl.mode in ("FARM", "TRAVEL") and L is not None and L.status == "PLATFORM"
+                               and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED"))
+                self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
+                                          if on_platform else "dry_run", now)      # not on a platform: judge, send nothing
+                if self.potion_gate.status.stopped_reason:
+                    return self._w(now, it, self._stop(self.potion_gate.status.stopped_reason))
             if (it.action == "attack" and self.ex.cfg.allow_attack and self.attack_gate is not None
                     and getattr(it, "decision", None) is not None):
                 self.engine.release_all()                                # no walking key during a turn tap / burst
@@ -303,6 +322,11 @@ class SmartPatrolSession:
                else round(self.ctl.climb_offset(), 2),                            # this session's learned x offset
                "walk_speed": round(getattr(self.ctl, "walk_speed", 0.0), 2),     # measured walking speed (px/s)
                "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
+        if getattr(self, "potion_gate", None) is not None:                # H1: only when potions are configured
+            g = self.potion_gate.status
+            rec.update(potion=g.potion, hp_potions=g.hp_potions, mp_potions=g.mp_potions,
+                       hp=None if o is None or o.hp is None else round(o.hp.percent, 1),
+                       mp=None if o is None or o.mp is None else round(o.mp.percent, 1))
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None:
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
