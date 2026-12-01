@@ -24,7 +24,54 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GRANT_FILE = ROOT / "data_lab" / "lab_authorization.json"          # fixed; tests patch this attribute
+OPERATOR_FILE = ROOT / "data_lab" / "lab_operator_batch.json"      # a live, operator-confirmed batch (see below)
 MAX_HOURS, MAX_SESSIONS, MAX_SESSION_S, MAX_TOTAL_MIN = 12.0, 20, 300.0, 60.0
+
+
+def operator_console():
+    """True only if stdin is a real interactive CONSOLE (the operator typing). Not isatty(): on Windows it is True for
+    the NUL device, which is what an agent's `< /dev/null` gives (verified 2026-12-01, re-review B1)."""
+    if sys.platform != "win32":
+        return sys.stdin is not None and sys.stdin.isatty()
+    try:
+        import ctypes
+        import msvcrt
+        mode = ctypes.c_uint32()
+        h = msvcrt.get_osfhandle(sys.stdin.fileno())
+        return bool(ctypes.WinDLL("kernel32").GetConsoleMode(ctypes.c_void_p(h), ctypes.byref(mode)))
+    except Exception:                                                # no stdin / not a console: not the operator
+        return False
+
+
+def write_operator_batch(map_id, max_session_s, total_minutes, pid):
+    """the runner, AFTER the operator typed YES at a console, records the live batch for its sessions to verify."""
+    OPERATOR_FILE.parent.mkdir(parents=True, exist_ok=True)
+    OPERATOR_FILE.write_text(json.dumps(dict(pid=int(pid), map=str(map_id), max_session_s=float(max_session_s),
+                                             expires_at=time.time() + total_minutes * 60 + 60)))
+
+
+def clear_operator_batch(pid):
+    try:
+        if json.loads(OPERATOR_FILE.read_text()).get("pid") == int(pid):
+            OPERATOR_FILE.unlink()
+    except Exception:
+        pass
+
+
+def check_batch_session(map_id, seconds, parent_pid, alive, now=None):
+    """None if a lab batch SESSION (non-interactive) may send input: the user's grant covers input, or the batch is a
+    live operator-confirmed one (its runner = the parent process, still alive, record unexpired, same map)."""
+    if check(map_id, 1, seconds, 0.0, True, now) is None:
+        return None
+    now = time.time() if now is None else now
+    try:
+        r = json.loads(OPERATOR_FILE.read_text())
+        if (parent_pid and int(r["pid"]) == int(parent_pid) and alive(int(parent_pid)) and now < float(r["expires_at"])
+                and str(r["map"]) == str(map_id) and seconds <= float(r["max_session_s"])):
+            return None
+    except Exception:
+        pass
+    return "neither a lab grant covering input nor a live operator-confirmed batch"
 
 
 def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, input_needed=False, now=None):

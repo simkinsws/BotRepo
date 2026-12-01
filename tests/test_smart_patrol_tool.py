@@ -22,8 +22,8 @@ class TestGates(unittest.TestCase):
     def args(self, **kw):
         return types.SimpleNamespace(**dict(dict(input=True, map="104030001"), **kw))
 
-    def gate(self, confirm, blocked, env, interactive, grant=None, **kw):
-        return T.gate_input(self.args(seconds=60.0, **kw), 1, True, confirm, blocked, env, grant, interactive)
+    def gate(self, confirm, blocked, env, interactive, batch_check=None, **kw):
+        return T.gate_input(self.args(seconds=60.0, **kw), 1, True, confirm, blocked, env, batch_check, interactive)
 
     def test_fail_closed(self):
         ok = lambda h: None                                            # noqa: E731
@@ -34,23 +34,30 @@ class TestGates(unittest.TestCase):
         self.assertIn("not confirmed", self.gate(lambda: "yes please", ok, env, True))
         self.assertIsNone(self.gate(lambda: "YES", ok, env, True))
 
-    def test_non_interactive_input_only_as_a_lab_batch_session_and_agent_batches_under_a_grant(self):
-        """an agent's command never has an interactive console: unsetting CLAUDECODE or piping YES does not open the
-        door (review 2026-12-01). A batch session of an agent-started batch re-checks the user's grant; every other
-        gate still applies afterwards."""
+    def test_input_only_from_a_console_or_as_a_lab_batch_session_that_proves_its_batch(self):
+        """reviews 2026-12-01: an agent never has a console (and isatty lies for NUL); CLAUDECODE=1 outside a batch is
+        refused even when 'interactive'; a batch session ALWAYS proves its batch (the user's grant or a live operator-
+        confirmed runner = its parent), whatever CLAUDECODE says; every other gate still applies afterwards."""
         ok = lambda h: None                                            # noqa: E731
         no = lambda *a: self.fail("asked")                              # noqa: E731
-        for env in ({}, {"CLAUDECODE": "1"}):
-            self.assertIn("not an interactive terminal", self.gate(no, ok, env, False))
-        agent_child = {"CLAUDECODE": "1", "MSBOT_LAB_BATCH": "1"}
-        self.assertIn("no lab grant", self.gate(no, ok, agent_child, False, lambda *a: "no lab grant"))
-        seen = []
-        self.assertIsNone(self.gate(lambda: "YES", ok, agent_child, False, lambda *a: seen.append(a)))
-        self.assertTrue(seen[0][4])                                    # the grant must cover INPUT
-        self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", agent_child, False, lambda *a: None),
-                         "not the lab")                                # a grant never skips a gate
-        operator_child = {"MSBOT_LAB_BATCH": "1"}                      # the operator's batch: checked by the runner
-        self.assertIsNone(self.gate(lambda: "YES", ok, operator_child, False, lambda *a: self.fail("grant")))
+        self.assertIn("outside a lab batch", self.gate(no, ok, {"CLAUDECODE": "1"}, True))         # B1
+        self.assertIn("not an interactive console", self.gate(no, ok, {}, False))
+        for child in ({"MSBOT_LAB_BATCH": "1"}, {"MSBOT_LAB_BATCH": "1", "CLAUDECODE": "1"}):
+            self.assertIn("no proof", self.gate(no, ok, child, False, lambda *a: "no proof"))       # I-2
+            seen = []
+            self.assertIsNone(self.gate(lambda: "YES", ok, child, False, lambda *a: seen.append(a), parent_pid=4242))
+            self.assertEqual(seen[0], ("104030001", 60.0, 4242))          # map, session seconds, its parent (runner)
+            self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", child, False, lambda *a: None),
+                             "not the lab")                            # a proven batch never skips a gate
+
+    def test_operator_console_is_false_for_nul_and_pipes(self):
+        """isatty() is True for NUL on Windows (measured); the console check is not."""
+        import subprocess
+        import sys
+        code = "from tools.lab_grant import operator_console; print(operator_console())"
+        for kw in (dict(stdin=subprocess.DEVNULL), dict(input="YES\n")):          # NUL, a pipe
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(T.ROOT), **kw)
+            self.assertEqual(r.stdout.strip(), "False", (kw, r.stderr))
 
     def test_process_alive(self):
         import subprocess

@@ -14,19 +14,23 @@ import time
 
 AUTH = "needs the user's explicit authorization (AGENTS.md)"
 # an interpreter TOKEN (py, python, python3.14, ...\python.exe; not the 'py' of a '.py' file name), then its arguments
-PY = r"(?i)(?:^|[\s;&|(\"'])(?:[^\s;&|\"']*[/\\])?py(?:thon[\w.]*)?(?=[\s\"']|$)[^\n|;&]*?"
+PY = r"(?i)(?:^|[\s;&|(\"'])(?:[^\s;&|\"']*[/\\])?py(?:thon[\w.]*)?(?=[\s\"']|$)[^\n]*?"
 
 
 def runs(*mods):
-    """execution forms of tools/<mod>.py: -m tools.X, a path to X.py, or an import of it (python -c ...)."""
+    """ANY mention of tools/<mod> on an interpreter's line: -m tools.X, a path to X.py, `from tools.X import ...`,
+    `from tools import X`, import_module, also after ';' inside python -c (re-review 2026-12-01). tests.test_X does
+    not count (the name must not follow a word character)."""
     m = "|".join(mods)
-    return PY + (rf"(?:-m\s+tools[./\\]+(?:{m})\b|\b(?:{m})\.py\b|from\s+tools\s+import\s+[^\n]*\b(?:{m})\b|"
-                 rf"import\s+tools[./\\]+(?:{m})\b|import_module\([^)]*(?:{m}))")
+    return PY + rf"(?:(?<![\w])tools[./\\]+(?:{m})\b|(?<![\w.])(?:{m})\b)"
 
 
 GIT = r"(?i)\bgit(?:\.exe)?(?:\s+(?:-[cC]\s+\S+|--?[\w.-]+(?:=\S+)?))*\s+"   # git + global options, then the subcommand
-GUARDED = r"(?:\.claude[/\\](?:settings[^\s'\"]*\.json|hooks)|lab_authorization\.json|lab_grants\.log)"
-CANONICAL_GRANT = re.compile(r"^python -m tools\.lab_grant(?: [^\n;&|<>`$]*)?$")   # what settings.json 'ask' matches
+GUARDED = (r"(?:\.claude[/\\](?:settings[^\s'\"]*\.json|hooks)|lab_authorization\.json|lab_grants\.log|"
+           r"lab_operator_batch\.json)")
+CANONICAL_GRANT = re.compile(r"^python -m tools\.lab_grant(?: [^\n;&|<>`$#]*)?$")  # what settings.json 'ask' matches
+GRANT_SHOW = re.compile(r"^python -m tools\.lab_grant --show$")
+CANONICAL_INTEGRATION = re.compile(r"^git (?:merge|rebase|cherry-pick)(?: [^\n;&|<>`$#]*)?$")   # settings.json 'ask'
 
 SUBAGENT_ONLY_RULES = [   # the lead may run these, only on the user's approval (AGENTS.md); subagents never
     (runs("lab_batch", "lab_grant"), "lab batches and lab grants are the lead's, under the user's approval"),
@@ -46,7 +50,8 @@ COMMAND_RULES = [
      r"\b(?:start|start-process|saps|cmd(?:\.exe)?\s+/c|invoke-item|ii)\s+[^\n;&|]*)"   # via a launcher
      r"(?:(?:maplestory|heavenms-localhost-window)\.exe|run_modern_lab)",
      "starting a game client or the lab launcher is the user's action (Classic stays disconnected, read-only)"),
-    (r"(?i)\b(echo|printf|Write-Output)\b[^|\n]*\bYES\b[^|\n]*\||<<<\s*['\"]?YES\b|<<-?\s*['\"]?\w+['\"]?[^\n]*\n\s*YES\s*$",
+    (r"(?i)MapleStory Classic|[/\\]Nexon[/\\]", "the Classic installation is disconnected, read-only and off limits"),
+    (r"(?im)\b(echo|printf|Write-Output)\b[^|\n]*\bYES\b[^|\n]*\||<<<\s*['\"]?YES\b|<<-?\s*['\"]?\w+['\"]?[^\n]*\n\s*YES\s*$",
      "piping a confirmation into a tool"),
     # Git: remote publication and history destruction are the user's
     (GIT + r"(push|clean|filter-branch|update-ref|stash\s+(drop|clear))\b", "this Git operation " + AUTH),
@@ -55,7 +60,8 @@ COMMAND_RULES = [
     (GIT + r"tag\b[^\n|;&]*\s(-d|--delete|-f|--force)\b", "deleting / moving tags " + AUTH),
     # evidence, the guard itself, the grant and the user's own files
     (r"(?i)\b(rm|rmdir|del|erase|rd|Remove-Item|ri|mv|move|Move-Item|Clear-Content)\b[^\n]*"
-     r"(poc_out|smart_patrol_runs|lab_batches|rb8_sessions|agent_guard|lab_authorization|lab_grants|docs[/\\]phase3|"
+     r"(poc_out|smart_patrol_runs|lab_batches|rb8_sessions|agent_guard|lab_authorization|lab_grants|lab_operator_batch|"
+     r"docs[/\\]phase3|"
      r"research[/\\]|sprite_to_template|wp4_validate|wp5_live)",
      "deleting or moving recordings, grants or the user's untracked files " + AUTH),
     (r"(?i)(\bsed\b[^\n]*\s-i|\btee\b|\bcp\b|\bcopy\b|\bmv\b|\bmove\b|\brm\b|\bdel\b|Remove-Item|Set-Content|Out-File|"
@@ -72,8 +78,8 @@ WRITE_PATH_RULES = [
      "the user's untracked files are not to be modified"),
     (r"(?i)(smart_patrol_runs|lab_batches|rb8_sessions|agent_guard)[/\\]|"
      r"poc_out[/\\][^/\\]*(session|movement|top_entry)[^/\\]*[/\\]", "recorded evidence is never modified"),
-    (r"(?i)([/\\]|^)\.claude[/\\](settings[^/\\]*\.json|hooks[/\\])|lab_authorization\.json$|lab_grants\.log$",
-     "the guard, its settings and the lab grant change only with the user"),
+    (r"(?i)([/\\]|^)\.claude[/\\](settings[^/\\]*\.json|hooks[/\\])|lab_authorization\.json$|lab_grants\.log$|"
+     r"lab_operator_batch\.json$", "the guard, its settings and the lab grant change only with the user"),
 ]
 BLOCKED_TOOLS = [
     (re.compile(r"(?i)^mcp__.*(computer|remote-devices)"), "desktop control (computer use) is not available to agents"),
@@ -95,9 +101,13 @@ def decide(event):
         for rx, why in (SUBAGENT_ONLY_RULES if sub else []) + COMMAND_RULES:
             if re.search(rx, cmd):
                 return True, why
-        if (not sub and re.search(runs("lab_grant"), cmd) and not re.search(r"--show\s*$", cmd.strip())
+        if (not sub and re.search(runs("lab_grant"), cmd) and not GRANT_SHOW.match(cmd.strip())
                 and (name != "Bash" or not CANONICAL_GRANT.match(cmd.strip()))):
             return True, ("write a lab grant only as `python -m tools.lab_grant ...` in Bash, alone: settings.json "
+                          "then asks the USER to approve it")
+        if (not sub and re.search(GIT + r"(merge|rebase|cherry-pick)\b", cmd)
+                and (name != "Bash" or not CANONICAL_INTEGRATION.match(cmd.strip()))):
+            return True, ("integrate only as plain `git merge|rebase|cherry-pick ...` in Bash, alone: settings.json "
                           "then asks the USER to approve it")
     paths = [ti.get(k) for k in ("file_path", "notebook_path", "path") if isinstance(ti.get(k), str)]
     for p in paths:

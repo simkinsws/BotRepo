@@ -101,21 +101,28 @@ AGENT_REFUSAL = ("game input only from the operator's interactive terminal, or a
                  "agent-started batch under a valid lab grant): ")
 
 
-def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, grant_check=None, interactive=None):
-    """None if keys may be sent, else the reason (fail closed). blocked_reason / env / grant_check / interactive
-    injectable for tests. The operator is recognized by an interactive console (an agent's command never has one), not
-    by the absence of an environment variable (review 2026-12-01: unsetting CLAUDECODE must not open the door)."""
+def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, batch_check=None, interactive=None):
+    """None if keys may be sent, else the reason (fail closed). blocked_reason / env / batch_check / interactive
+    injectable for tests. The operator is recognized by a real CONSOLE on stdin (an agent's command never has one; not
+    isatty, which is True for NUL), never by the absence of an environment variable (reviews 2026-12-01).
+    A lab batch session (non-interactive) proves its authorization itself: the user's grant covering input, or a live
+    operator-confirmed batch whose runner is its parent process."""
     if not args.input:
         return "dry run: --input not given"
     env = os.environ if env is None else env
-    interactive = sys.stdin.isatty() if interactive is None else interactive
+    if interactive is None:
+        from tools.lab_grant import operator_console
+        interactive = operator_console()
     batch = env.get("MSBOT_LAB_BATCH") == "1"
+    if env.get("CLAUDECODE") == "1" and not batch:
+        return AGENT_REFUSAL + "started by a Claude Code agent outside a lab batch"
     if not interactive and not batch:
-        return AGENT_REFUSAL + "not an interactive terminal and not a lab batch session"
-    if batch and env.get("CLAUDECODE") == "1":                       # an agent-started batch: the runner checked the
-        if grant_check is None:                                      # user's grant; it is re-checked here
-            from tools.lab_grant import check as grant_check
-        why = grant_check(args.map, 1, args.seconds, 0.0, True)
+        return AGENT_REFUSAL + "not an interactive console and not a lab batch session"
+    if batch:                                                        # a batch session always proves its batch
+        if batch_check is None:
+            from tools.lab_grant import check_batch_session
+            batch_check = lambda m, s, pp: check_batch_session(m, s, pp, process_alive)   # noqa: E731
+        why = batch_check(args.map, args.seconds, getattr(args, "parent_pid", None))
         if why:
             return AGENT_REFUSAL + why
     if blocked_reason is None:

@@ -32,6 +32,22 @@ def batch_of(out):
     return json.loads(next(Path(out).glob("batch_*/batch.json")).read_text())
 
 
+_TMP = tempfile.TemporaryDirectory()
+_PATCHES = [mock.patch.object(G, "OPERATOR_FILE", Path(_TMP.name) / "lab_operator_batch.json"),
+            mock.patch.object(G, "GRANT_FILE", Path(_TMP.name) / "lab_authorization.json")]
+
+
+def setUpModule():                                  # no test ever touches the real data_lab grant / operator record
+    for p in _PATCHES:
+        p.start()
+
+
+def tearDownModule():
+    for p in _PATCHES:
+        p.stop()
+    _TMP.cleanup()
+
+
 class Run:
     """the OPERATOR path: an interactive terminal, not started by an agent."""
 
@@ -150,6 +166,47 @@ class TestOperatorBatch(unittest.TestCase):
         from msbot.smart_patrol.executor import ExecConfig
         c = ExecConfig()
         self.assertTrue({c.key_left, c.key_right, c.key_up, c.key_down, c.key_jump, c.key_attack} <= set(B.bot_keys()))
+
+
+class TestBatchSessionProof(unittest.TestCase):
+    """a non-interactive lab batch SESSION sends input only with the user's grant (input) or a live operator-confirmed
+    batch whose runner is its parent (re-review 2026-12-01, I-2)."""
+
+    def test_operator_record_lifecycle_and_check(self):
+        seen = {}
+        def watch():
+            for _ in range(400):
+                if G.OPERATOR_FILE.exists():
+                    seen.update(json.loads(G.OPERATOR_FILE.read_text())); return
+                time.sleep(0.01)
+        threading.Thread(target=watch, daemon=True).start()
+        Run(self, "normal", ["--sessions", "2", "--input"] + SHORT)
+        self.assertEqual(seen.get("pid"), os.getpid())                     # the live runner, while it ran ...
+        self.assertFalse(G.OPERATOR_FILE.exists())                          # ... and gone afterwards
+        alive = lambda pid: pid == os.getpid()                              # noqa: E731
+        G.write_operator_batch("100040000", 60.0, 5.0, os.getpid())
+        try:
+            self.assertIsNone(G.check_batch_session("100040000", 60.0, os.getpid(), alive))
+            for m, s, pp, al in (("100040000", 60.0, 4242, alive),          # not its parent
+                                 ("100040000", 60.0, os.getpid(), lambda pid: False),   # runner gone
+                                 ("105050000", 60.0, os.getpid(), alive),    # another map
+                                 ("100040000", 61.0, os.getpid(), alive),    # longer session than the batch allows
+                                 ("100040000", 60.0, None, alive)):          # no parent given
+                self.assertIsNotNone(G.check_batch_session(m, s, pp, al), (m, s, pp))
+            self.assertIsNotNone(G.check_batch_session("100040000", 60.0, os.getpid(), alive, now=time.time() + 9999))
+        finally:
+            G.clear_operator_batch(os.getpid())
+        self.assertIsNotNone(G.check_batch_session("100040000", 60.0, os.getpid(), alive))    # no record, no grant
+
+    def test_a_grant_covering_input_is_proof_too_and_agent_batches_write_no_operator_record(self):
+        with mock.patch.object(G, "GRANT_FILE", tmpdir(self) / "g.json"):
+            G.main(["--quote", "ok", "--map", "100040000", "--input"])
+            self.assertIsNone(G.check_batch_session("100040000", 60.0, None, lambda pid: False))
+            out = tmpdir(self)
+            with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "STUB_MODE": "normal"}):
+                rc = B.main(["--map", "100040000", "--out", str(out), "--input", "--sessions", "1"] + SHORT, child=STUB,
+                            release_fn=lambda: None, kill_grace=1.0, poll_s=0.05, interactive=False)
+            self.assertEqual(rc, 0); self.assertFalse(G.OPERATOR_FILE.exists())
 
 
 class TestGrantedBatch(unittest.TestCase):

@@ -4,9 +4,10 @@ never a target (the session tool's gates refuse it).
 
   DRY (no key ever sent):  .venv-ui\\Scripts\\python.exe -m tools.lab_batch --map 100040000 --sessions 3
   INPUT: add --input.
-Who may start it: the operator in an INTERACTIVE terminal (input: ONE typed YES for the whole batch), or anything
-else (an agent, a script, piped stdin) only under a valid lab grant (tools/lab_grant.py: the user's approval, expiry,
-map, bounds; `input: true` for --input), checked before the batch and before every session. Every session still passes
+Who may start it: the operator at an interactive CONSOLE (input: ONE typed YES for the whole batch; the runner then
+records itself as a live operator-confirmed batch that its sessions verify), or anything else (an agent, a script,
+NUL / piped stdin) only under a valid lab grant (tools/lab_grant.py: the user's approval, expiry, map, bounds;
+`input: true` for --input), checked before the batch and before every session. Every session still passes
 every gate of tools/smart_patrol_session.py (lab environment + lab client in the foreground per key-down, map
 registration, leases, watchdog, F12, key release on exit).
 
@@ -141,7 +142,11 @@ class RopeWatch:
 def start_kind(rs):
     """classified from the session's own first decisions. Rows that only say 'calibrating marker height' (the usual
     first rows of every start until the height is known) are skipped (review 2026-12-01)."""
-    pre = [r for r in rs if r.get("state") not in ACTIVE]
+    pre = []
+    for r in rs:                                                     # only the decisions BEFORE the first active one
+        if r.get("state") in ACTIVE:
+            break
+        pre.append(r)
     if any("downward response observed" in (r.get("reason") or "") for r in pre):
         return "on a rope (descent attempt answered)"
     if any("descent attempt" in (r.get("reason") or "") for r in pre):
@@ -244,9 +249,10 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     a = parse(argv)
     rng = random.Random(a.seed)
     plan = [rng.uniform(a.min_seconds, a.max_seconds) for _ in range(a.sessions)]
-    interactive = sys.stdin.isatty() if interactive is None else interactive
-    agent = os.environ.get("CLAUDECODE") == "1" or not interactive  # anything but the operator's interactive terminal
+    from tools import lab_grant as LG
     from tools.lab_grant import check
+    interactive = LG.operator_console() if interactive is None else interactive   # a real console, not isatty (NUL)
+    agent = os.environ.get("CLAUDECODE") == "1" or not interactive  # anything but the operator's interactive console
     if agent:
         g = check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
         if g:
@@ -266,8 +272,11 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     print(f"batch -> {bdir}")
     if a.input:
         release_fn()                                                   # nothing left held from an earlier crash
+    operator = a.input and not agent
     p, stopf = None, None
     try:
+        if operator:                                                   # its sessions verify THIS live runner
+            LG.write_operator_batch(a.map, a.max_seconds, a.total_minutes, os.getpid())
         for k, length in enumerate(plan, 1):
             if (bdir / "STOP").exists():
                 why = "operator STOP file"; break
@@ -317,7 +326,12 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             if p.poll() is None:
                 p.kill(); p.wait()                                     # ... then the hard kill
             if a.input:
-                release_fn()
+                try:
+                    release_fn()
+                except Exception as e:                                 # never costs the report
+                    why = f"{why}; key release failed: {e!r}"
+        if operator:
+            LG.clear_operator_batch(os.getpid())
         report(bdir, a, results, why)                                  # evidence before anything that can fail
     for r in results:
         d = Path(r["folder"]) if r["folder"] else None

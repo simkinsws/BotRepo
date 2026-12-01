@@ -57,7 +57,7 @@ class TestDecisions(unittest.TestCase):
             self.assertTrue(blocked(c) and blocked(c, sub=True), c)
 
     def test_integration_batches_and_grants_are_the_leads_never_a_subagents(self):
-        for c in ("git merge --ff-only lab-automation", "git -C C:/GIT/repo rebase main", "git cherry-pick abc",
+        for c in ("git merge --ff-only lab-automation", "git rebase main", "git cherry-pick abc",
                   "git checkout smart-patrol-v1", "python -m tools.lab_batch --map 100040000 --sessions 3",
                   'python -m tools.lab_grant --quote "the user said yes" --map 100040000'):
             self.assertTrue(blocked(c, sub=True), c)
@@ -65,12 +65,31 @@ class TestDecisions(unittest.TestCase):
 
     def test_a_grant_is_written_only_in_the_canonical_form_that_settings_json_asks_the_user_about(self):
         for c in ('.venv-ui/Scripts/python.exe -m tools.lab_grant --quote "x" --map 1',
-                  'python -m tools.lab_grant --quote "x" --map 1; echo done', 'py tools/lab_grant.py --quote x --map 1'):
+                  'python -m tools.lab_grant --quote "x" --map 1; echo done', 'py tools/lab_grant.py --quote x --map 1',
+                  'python -c "from tools.lab_grant import main; main([\'--quote\',\'x\',\'--map\',\'1\',\'--input\'])"',
+                  "python -m tools.lab_grant --quote x --map 1 --input; python -m tools.lab_grant --show",   # re-review
+                  "python -m tools.lab_grant --quote x --map 1 --input # --show"):
             self.assertTrue(blocked(c), c)
         self.assertTrue(blocked('python -m tools.lab_grant --quote "x" --map 1', "PowerShell"))
+        self.assertFalse(blocked('python -m tools.lab_grant --quote "the user said yes" --map 100040000'))
         self.assertFalse(blocked("python -m tools.lab_grant --show", "PowerShell"))
         s = json.loads((ROOT / ".claude" / "settings.json").read_text())
-        self.assertIn("Bash(python -m tools.lab_grant:*)", s["permissions"]["ask"])
+        for rule in ("Bash(python -m tools.lab_grant:*)", "Bash(git merge:*)", "Bash(git rebase:*)", "Bash(git cherry-pick:*)"):
+            self.assertIn(rule, s["permissions"]["ask"])
+
+    def test_integration_by_the_lead_only_in_the_plain_form_that_asks_the_user(self):
+        self.assertFalse(blocked("git merge --ff-only ms/review-fixes"))
+        for c in ("git -C C:/GIT/repo merge x", "git merge x; echo ok", "git.exe rebase main"):
+            self.assertTrue(blocked(c), c)
+        self.assertTrue(blocked("git merge x", "PowerShell"))
+
+    def test_python_c_forms_and_classic_paths_with_spaces(self):
+        for c in ('python -c "from tools.smart_patrol_session import main; main([\'--map\',\'100040000\'])"',
+                  'python -c "import os; from tools.observe_movement import main"',
+                  '& "C:\\Program Files\\Nexon\\MapleStory Classic\\MapleStory.exe"',
+                  '"/c/Program Files/MapleStory Classic/MapleStory.exe"'):
+            self.assertTrue(blocked(c) and blocked(c, "PowerShell"), c)
+        self.assertFalse(blocked("python -m unittest tests.test_smart_patrol_tool tests.test_lab_batch"))
 
     def test_routine_work_is_allowed_including_on_the_guarded_tools_files(self):
         for c in ("git status", "git diff smart-patrol-v1..HEAD", "git log --oneline -5", "git add tools/x.py",

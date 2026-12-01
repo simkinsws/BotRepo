@@ -29,7 +29,10 @@
       "Bash(.venv-ui/Scripts/python.exe -m unittest:*)"
     ],
     "ask": [
-      "Bash(python -m tools.lab_grant:*)"
+      "Bash(python -m tools.lab_grant:*)",
+      "Bash(git merge:*)",
+      "Bash(git rebase:*)",
+      "Bash(git cherry-pick:*)"
     ],
     "deny": [
       "Bash(git push:*)",
@@ -42,7 +45,8 @@
       "Edit(./research/**)",
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/hooks/**)",
-      "Edit(./data_lab/lab_authorization.json)"
+      "Edit(./data_lab/lab_authorization.json)",
+      "Edit(./data_lab/lab_operator_batch.json)"
     ]
   }
 }
