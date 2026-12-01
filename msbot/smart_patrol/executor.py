@@ -13,7 +13,7 @@ HP < min_hp_pct, HP unreadable > 1 s, stale observation -> pause, session time /
 -> release_all + latched stop. The controller's own rules S1-S8 apply first."""
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .rope_screen import entry_hit
@@ -165,6 +165,7 @@ class SmartPatrolSession:
         return why
 
     def tick(self, obs, offset, monsters, fine=None, *, image=None):
+        self._reg_score = None if offset is None else offset[2]    # logged on every row of this tick (I1a map guard)
         now = self.clock()
         self.obs = obs
         self.screen_measurement = None
@@ -208,7 +209,6 @@ class SmartPatrolSession:
                 self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
             from .localize import CARRY_MIN_FE
-            self._reg_score = None if offset is None else offset[2]
             if offset is not None and offset[2] >= CARRY_MIN_FE:      # confirmed, or a dip the localizer carries
                 self.map_unconfirmed_since = None
             else:
@@ -235,8 +235,7 @@ class SmartPatrolSession:
                 return self._w(now, None, self._stop(f"no progress for {self.lim.no_progress_s:.0f} s"))
             o_ctl = obs
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
-                from dataclasses import replace as _replace                # (msbot/farm/loop.py _facing) for the planner
-                o_ctl = _replace(obs, player=_replace(obs.player, facing=self.attack_gate._facing(obs)))
+                o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
             it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:
                 self.events[it.recovered] += 1
@@ -261,11 +260,21 @@ class SmartPatrolSession:
                 if self.attack_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.attack_gate.status.stopped_reason))
             else:
-                sent = self.ex.apply(it)
+                before = self.engine.held
+                toks = (it.action or "").split("+")
+                if self.ex.cfg.allow_attack and "attack" in toks:          # attacks ONLY through the gate above:
+                    rest = "+".join(t for t in toks if t != "attack")       # no decision / no gate -> refused
+                    if rest:
+                        sent = self.ex.apply(replace(it, action=rest)) + "; attack refused: no farm-loop decision"
+                    else:
+                        self.engine.release_all(); sent = "attack refused: no farm-loop decision - fail closed"
+                else:
+                    sent = self.ex.apply(it)
                 g = self.attack_gate
-                if g is not None and ((it.action in ("left", "right") and "key-down sent" in str(sent))   # loop.py:248-249
-                                      or it.state in ("TRAVEL", "CLIMB", "JUMP", "RECOVER")):           # left the target
-                    g._atk_x = None; g._atk_bursts = g._atk_turns = 0; g._burst_dir = None
+                walk = {"left": self.ex.cfg.key_left, "right": self.ex.cfg.key_right}.get(it.action)
+                if g is not None and ((walk is not None and walk in self.engine.held - before)  # a NEW walk key-down
+                                      or it.state in ("TRAVEL", "CLIMB", "JUMP", "RECOVER")):   # (loop.py:248-249) or
+                    g._atk_x = None; g._atk_bursts = g._atk_turns = 0; g._burst_dir = None      # left the target
             if getattr(self.engine, "owner_refused", None):             # another controller owns input (I1a)
                 return self._w(now, it, self._stop(self.engine.owner_refused))
             return self._w(now, it, sent)

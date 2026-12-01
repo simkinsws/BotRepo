@@ -2,6 +2,7 @@
 no real key is ever sent. The session stops on another input owner, on the Lie Detector, on an unconfirmed map (6 s);
 attacks go only through the farm loop's own rules (turn first, max turn taps, max bursts per target) and need a recent
 Lie Detector check; every stop path releases every key; the live tool stays movement-only without attacks."""
+import json
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import smart_patrol_sim as S  # noqa: E402
 from test_input_owner import engine, owner_name  # noqa: E402
+from test_minimap_reference import FIX, GEO  # noqa: E402
 from test_smart_patrol_stage2 import run_keys  # noqa: E402
 
 from msbot.farm.config import FarmConfig  # noqa: E402
@@ -23,6 +25,7 @@ from msbot.observation import CaptureStatus, MinimapObs, MonsterObs, Observation
 from msbot.perception.verification import TEMPLATE  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import MAP_UNCONFIRMED_STOP_S, ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
+from msbot.smart_patrol.localize import CARRY_MIN_FE, FLOOR_OK, RegistrationOffset  # noqa: E402
 
 
 def mon(x, feet=450.0, name="mock"):
@@ -151,6 +154,43 @@ class TestSessionGuards(unittest.TestCase):
         clk.t += 0.1
         rec = ses.tick(obs_at(clk.t - 1.0), (2, 1, 0.9), None)                     # a 1 s old observation
         self.assertIn("stale", rec["sent"]); self.assertEqual(kb.down_keys, set()); self.assertIsNone(ses.stopped)
+
+    def test_an_attack_without_a_farm_loop_decision_is_refused(self):
+        bare = Intent("ATTACK", "attack", "in range", 3)                           # no decision: not through the gate
+        kb, es, clk, eng, ses = self.session([bare, Intent("SEARCH", "right+attack", "x", 3)] * 3)
+        recs = self.run_ticks(ses, clk, 6)
+        self.assertNotIn("ctrl", [k for e, k in kb.events])                       # no burst without LD / facing / limits
+        self.assertIn("attack refused", recs[0]["sent"]); self.assertIn("attack refused", recs[1]["sent"])
+        self.assertIn("right", [k for e, k in kb.events if e == "down"])         # the walk part of the compound runs
+
+    def test_gate_counters_reset_on_a_new_walk_key_down_only(self):
+        walk = Intent("SEARCH", "right", "searching", 3)
+        kb, es, clk, eng, ses = self.session([self.attack(430.0, "right")] * 4 + [walk] * 2)
+        self.run_ticks(ses, clk, 4)
+        self.assertGreater(ses.attack_gate._atk_bursts, 0)
+        self.run_ticks(ses, clk, 1)                                                # a NEW walk key-down: other target
+        self.assertEqual(ses.attack_gate._atk_bursts, 0); self.assertIn("right", kb.down_keys)
+        ses.attack_gate._atk_bursts = 5
+        self.run_ticks(ses, clk, 1)                                                # the key stays held: no new key-down
+        self.assertEqual(ses.attack_gate._atk_bursts, 5)
+
+    @unittest.skipUnless((FIX / "labels.json").exists(), "marker reference fixture missing")
+    def test_real_minimaps_registered_against_another_map_stop_the_session(self):
+        labels = json.loads((FIX / "labels.json").read_text(encoding="utf-8"))["labels"]
+        regs = {m: RegistrationOffset(str(GEO[m]) + ".json", str(GEO[m]) + ".png") for m in GEO}
+        other = {"104040001": "100040000", "100040000": "104040001"}
+        wrong_offsets = []
+        for name, s in labels.items():
+            crop = cv2.imread(str(FIX / f"{name}.png"))
+            right, wrong = regs[s["map"]](crop), regs[other[s["map"]]](crop)
+            with self.subTest(sample=name, right=right, wrong=wrong):
+                self.assertGreaterEqual(right[2], FLOOR_OK)                        # its own map: confirmed
+                self.assertTrue(wrong is None or wrong[2] < CARRY_MIN_FE)         # another map: never resets the guard
+            wrong_offsets.append(wrong)
+        kb, es, clk, eng, ses = self.session([Intent("WAIT", None, "waiting", 3)] * 200)
+        for k in range(int(MAP_UNCONFIRMED_STOP_S * 10) + 2):                      # the real wrong-map results, in turn
+            self.run_ticks(ses, clk, 1, offset=wrong_offsets[k % len(wrong_offsets)])
+        self.assertIn("map not confirmed", ses.stopped)
 
 
 class TestClosedLoopCombat(unittest.TestCase):
