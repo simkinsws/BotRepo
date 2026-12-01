@@ -100,6 +100,18 @@ class TestDrySession(unittest.TestCase):
         self.assertGreaterEqual(len(jpgs), 2)
         self.assertEqual(cv2.imread(str(jpgs[0])).shape[1], 400)         # half of the 800 px client
 
+    def test_frames_only_while_the_game_window_is_in_front(self):
+        """a covered client captures whatever lies on top (first DRY batch: a file manager): no frame is kept then."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        src = Replay(); src.hwnd = 1234
+        src.api = types.SimpleNamespace(is_foreground=lambda h: False)
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            T.main(["--map", "104040001", "--seconds", "3", "--runs-dir", tmp.name, "--frames"], source=src,
+                   confirm=lambda: self.fail("asked in a dry run"))
+        d, = Path(tmp.name).glob("session_*")
+        self.assertEqual(list((d / "frames").glob("*.jpg")), [])
+
 
 @unittest.skipUnless((MG / "ev_00049.jpg").exists(), "Mushroom Garden recording unavailable")
 class TestRecordedRopeApproach(unittest.TestCase):

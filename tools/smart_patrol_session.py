@@ -134,8 +134,12 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     last_frame = [None]
 
     def save_frame(image, t):
-        """review evidence only: a half-size JPEG every 0.5 s (never used for any decision)."""
+        """review evidence only: a half-size JPEG every 0.5 s (never used for any decision). Live, only while the game
+        window is the foreground window: a covered client captures whatever lies on top (found in the first DRY batch)."""
         if frames_dir is None or image is None or (last_frame[0] is not None and t - last_frame[0] < 0.5):
+            return
+        h = getattr(src, "hwnd", None)
+        if h is not None and not src.api.is_foreground(h):
             return
         import cv2
         last_frame[0] = t
