@@ -207,8 +207,12 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     estop = EmergencyStop(); trig = {}
     estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
     if live:
+        real = Win32Keyboard()
+        if not real.owner.acquire():                                   # I1a: one input owner - a conflict is a refused gate
+            why, live = "refused: game input is owned by another controller (another bot loop, session or tool)", False
+    if live:
         fg = lambda: hwnd is not None and src.api.is_foreground(hwnd) and authorized_foreground(hwnd)   # noqa: E731
-        kb = TimedKeyboard(Win32Keyboard())
+        kb = TimedKeyboard(real)
         estop.start_hotkey(FarmConfig().estop_vk)
     else:
         fg = lambda: True                                                     # noqa: E731

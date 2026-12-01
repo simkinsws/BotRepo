@@ -90,6 +90,54 @@ SCAN = {"left": (0x4B, True), "right": (0x4D, True), "up": (0x48, True), "down":
         "d": (0x20, False)}
 
 
+class InputOwnedElsewhere(InputRefused):
+    """I1a (2026-12-01): another controller owns game input."""
+
+
+class InputOwner:
+    """SINGLE INPUT OWNER (I1a, 2026-12-01): at most one controller sends keys to the game at a time - across processes
+    (the app's farm loop, a lab session, lab_warp) and within one process. A named Windows mutex in the user's session
+    (the msbot/single_instance.py pattern, existence-based: no thread affinity): the owner holds the only handle until it
+    releases it or its process ends - the OS then closes the handle, so a crash never leaves input owned. Opening it
+    while another handle exists - another process OR another keyboard in this process - is refused, and so is ANY
+    failure to verify (fail closed, unlike single_instance's "do not block startup"). Key-ups are never gated."""
+    NAME = "Local\\MSFarmBot.InputOwner"
+    ERROR_ALREADY_EXISTS = 183
+
+    def __init__(self, name=None):
+        self.name = name or self.NAME
+        self._h = None
+
+    @property
+    def held(self):
+        return self._h is not None
+
+    def acquire(self):
+        if self._h is not None:
+            return True
+        if sys.platform != "win32":                              # pragma: no cover - the lab runs on Windows
+            return False
+        try:
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.CreateMutexW.restype = ctypes.c_void_p
+            h = k.CreateMutexW(None, False, self.name)
+            err = ctypes.get_last_error()
+        except Exception:                                        # cannot verify -> not the owner
+            return False
+        if not h:
+            return False
+        if err == self.ERROR_ALREADY_EXISTS:
+            k.CloseHandle(ctypes.c_void_p(h))
+            return False
+        self._h = h
+        return True
+
+    def release(self):
+        h, self._h = self._h, None
+        if h is not None and sys.platform == "win32":
+            ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(h))
+
+
 class Win32Keyboard:
     """SendInput with scan codes (games reading DirectInput/raw scan codes receive these)."""
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x1, 0x2, 0x8
@@ -106,12 +154,14 @@ class Win32Keyboard:
         _anonymous_ = ("u",)
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
-    def __init__(self, authorize=None):
+    def __init__(self, authorize=None, owner=None):
         """authorize: called before EVERY key-down; default = authorized_foreground (S1 gate, Cosmic lab client
-        only). Only tests that send keys into their own test window pass their own check."""
+        only). Only tests that send keys into their own test window pass their own check.
+        owner (I1a): the InputOwner every key-down must hold first (default: the session-wide one)."""
         if sys.platform != "win32":
             raise RuntimeError("keyboard input needs Windows")
         self.authorize = authorize or authorized_foreground
+        self.owner = owner or InputOwner()
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
         self.user32.SendInput.restype = wintypes.UINT
@@ -127,7 +177,13 @@ class Win32Keyboard:
             raise OSError(f"SendInput failed (error {ctypes.get_last_error()}): blocked by UIPI? Run elevated if the "
                           f"game runs as administrator")
 
+    def release_owner(self):
+        self.owner.release()
+
     def down(self, key):
+        if not self.owner.acquire():                             # I1a: one input owner at a time, fail closed
+            raise InputOwnedElsewhere(f"game input is owned by another controller (another bot loop, session or "
+                                      f"tool) - key-down '{key}' refused")
         if not self.authorize():                                 # S1: re-verified on every key-down, fail closed
             raise InputRefused(f"key-down '{key}' refused: the foreground window is not the authorized Cosmic lab "
                                f"client (or the environment is not the Cosmic lab)")
@@ -204,12 +260,39 @@ def conflicting(keys):
 
 
 class InputEngine:
-    def __init__(self, keyboard, is_foreground, estop, clock=time.monotonic):
+    def __init__(self, keyboard, is_foreground, estop, clock=time.monotonic, owner=None):
+        """owner (I1a): an optional EXTRA InputOwner checked before every key-down (simulation / tests with fake
+        keyboards). Real input needs no argument: Win32Keyboard holds the session-wide InputOwner itself. Invariant: ONE
+        caller per engine (the engine cannot tell two callers apart; hold_set by one releases the other's keys)."""
         self.kb, self.is_foreground, self.estop, self.clock = keyboard, is_foreground, estop, clock
         self._held = set(); self._lock = threading.Lock(); self._pulsing = set()
         self._lease = {}; self._wd = None; self._wd_stop = threading.Event()
+        self.owner = owner
+        self.owner_refused = None                                # reason, once a key-down was refused for ownership
         estop.on_trigger(self.release_all)
         atexit.register(self.release_all)
+
+    def _key_down(self, key):
+        """every key-down: ownership first (I1a, fail closed), then the keyboard's own gates (S1 in Win32Keyboard)."""
+        try:
+            if self.owner is not None and not self.owner.acquire():
+                raise InputOwnedElsewhere("game input is owned by another controller (another bot loop, session or "
+                                          f"tool) - key-down '{key}' refused")
+            self.kb.down(key)
+        except InputOwnedElsewhere as e:
+            self.owner_refused = str(e)
+            raise
+
+    def release_owner(self):
+        """give up input ownership (after release_all; also done by stop_watchdog): the extra owner and the real
+        keyboard's (also behind wrappers that keep it as `.kb`, e.g. the session tool's TimedKeyboard)."""
+        if self.owner is not None:
+            self.owner.release()
+        k, n = self.kb, 0
+        while k is not None and n < 5:
+            if callable(getattr(type(k), "release_owner", None)):
+                k.release_owner(); break
+            k, n = getattr(k, "kb", None), n + 1
 
     @property
     def held(self):
@@ -235,7 +318,7 @@ class InputEngine:
             with self._lock:
                 self._lease[key] = self.clock() + seconds + 0.05     # the lease watchdog leaves the pulse alone
                 self._pulsing.add(key)
-                self.kb.down(key); self._held.add(key); pressed = True
+                self._key_down(key); self._held.add(key); pressed = True
             t_down = self.clock()
             self.estop.wait(seconds)                             # interrupted at once by the emergency stop
         except InputRefused as e:                                # S1 gate: nothing was pressed, nothing to release
@@ -288,8 +371,8 @@ class InputEngine:
             for k in sorted(keys):
                 if k not in self._held:
                     try:
-                        self.kb.down(k); self._held.add(k); new.append(k)
-                    except InputRefused as e:                    # S1 gate: nothing pressed
+                        self._key_down(k); self._held.add(k); new.append(k)
+                    except InputRefused as e:                    # S1 gate / input owner: nothing pressed
                         refused = e; break
             if refused is None:
                 for k in keys:
@@ -330,7 +413,7 @@ class InputEngine:
         self._wd = threading.Thread(target=run, name="input-watchdog", daemon=True); self._wd.start()
 
     def stop_watchdog(self):
-        self._wd_stop.set(); self.release_all()
+        self._wd_stop.set(); self.release_all(); self.release_owner()
 
     def _release(self, key):
         with self._lock:
