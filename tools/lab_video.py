@@ -2,16 +2,18 @@
 
 Recording: the lab client window is captured read-only (the existing capture; no key is ever sent) at 30 FPS, at
 its native size (at most 1280x720; the 800x600 test client stays 800x600), H.264 MP4 ('avc1', falling back to
-'mp4v'), only while the game window is in front (a covered client would show other windows). Xbox Game Bar is not
-triggered by the bot: its record shortcut (Win+Alt+R) includes Alt, the game's jump key. Game Bar recordings made by
-the user are never touched here.
+'mp4v'). A frame is kept only while the LAB CLIENT itself is in front (process check, as for input), so a covered
+client, Classic or a browser tab with a similar title is never recorded. Xbox Game Bar is not triggered by the bot:
+its record shortcut (Win+Alt+R) includes Alt, the game's jump key. Game Bar recordings are never touched here.
 
-Retention (manifest data_lab/lab_videos/manifest.json, agent-generated videos only):
-  - at most 5 GB of test videos, and at least 15 GB free disk space;
-  - when needed, the OLDEST videos of APPROVED milestones are deleted first, and only those;
-  - 'unreviewed' (the default) and 'failure' (open-failure evidence) videos are never deleted; logs, reports and
-    session folders are not videos and are never touched;
-  - if the limits cannot be met that way, no new video is recorded (the batch runs without one, and says so).
+Retention (data_lab/lab_videos/; manifest.json lists the agent-generated videos and their milestone status):
+  - at most 5 GB of test videos (EVERY .mp4 in the folder counts, listed or not) and at least 15 GB free disk;
+  - when needed, the OLDEST videos of APPROVED milestones are deleted, and only those: plain .mp4 file names inside
+    the video folder, never anything else;
+  - 'unreviewed' (the default), 'failure' (open-failure evidence) and unlisted videos are never deleted; logs, reports
+    and session folders are not videos and are never touched; approving a milestone never touches its failure videos;
+  - if the limits cannot be met that way, nothing is deleted and no new video is recorded (the batch runs without
+    one, and says so). A manifest that cannot be read is set aside (never overwritten); then nothing is deletable.
 A milestone's videos become 'approved' only through `python -m tools.lab_video --mark <milestone> approved`, which
 the project settings make Claude Code ask the USER to approve.
 
@@ -19,6 +21,7 @@ the project settings make Claude Code ask the USER to approve.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,15 +32,24 @@ ROOT = Path(__file__).resolve().parent.parent
 VIDEO_DIR = ROOT / "data_lab" / "lab_videos"
 MAX_TOTAL_BYTES, MIN_FREE_BYTES = 5 * 1024 ** 3, 15 * 1024 ** 3
 FPS, MAX_W, MAX_H = 30, 1280, 720
-EST_BYTES_PER_MIN = 30 * 1024 ** 2           # budget estimate before recording (H.264 800x600: well below this)
+EST_BYTES_PER_MIN = 100 * 1024 ** 2          # budget estimate before recording (measured live 2026-12-01: 7.5 MB / 5 s
+#                                               at 800x600 H.264 = ~90 MB/min, so 5 GB ~ 55 minutes of footage)
 STATUSES = ("unreviewed", "approved", "failure")
+MILESTONE = re.compile(r"^[\w.-]{1,64}$")
 
 
 def _manifest():
     p = VIDEO_DIR / "manifest.json"
+    if not p.exists():
+        return {"videos": []}
     try:
-        return json.loads(p.read_text())
-    except Exception:
+        m = json.loads(p.read_text())
+        if isinstance(m, dict) and isinstance(m.get("videos"), list):
+            return m
+        raise ValueError("unexpected manifest structure")
+    except Exception as e:                       # set aside, never overwritten; nothing listed -> nothing deletable
+        aside = VIDEO_DIR / f"manifest.unreadable.{time.strftime('%Y%m%d-%H%M%S')}.json"
+        os.replace(p, aside); _log(f"MANIFEST UNREADABLE ({e!r}): set aside as {aside.name}")
         return {"videos": []}
 
 
@@ -53,40 +65,55 @@ def _log(line):
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
 
 
+def _video_file(name):
+    """the file a manifest entry may delete: a plain .mp4 name directly inside VIDEO_DIR, else None."""
+    if not isinstance(name, str) or Path(name).name != name or not name.lower().endswith(".mp4"):
+        return None
+    f = (VIDEO_DIR / name).resolve()
+    return f if f.parent == VIDEO_DIR.resolve() else None
+
+
 def usage(disk_free=None):
-    m = _manifest()
-    total = sum((VIDEO_DIR / v["file"]).stat().st_size for v in m["videos"] if (VIDEO_DIR / v["file"]).exists())
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    total = sum(f.stat().st_size for f in VIDEO_DIR.glob("*.mp4"))    # every video counts, listed or not
     free = (disk_free or (lambda: shutil.disk_usage(VIDEO_DIR).free))()
     return total, free
 
 
 def prune(expected_bytes=0, disk_free=None):
     """delete the oldest APPROVED agent videos until the total (+ expected) <= 5 GB and free (- expected) >= 15 GB.
-    Returns (ok, deleted file names)."""
-    m, deleted = _manifest(), []
+    Deletes nothing if even deleting every approved video would not meet the limits. Returns (ok, deleted names)."""
+    m = _manifest()
     total, free = usage(disk_free)
-    for v in sorted((v for v in m["videos"] if v.get("status") == "approved"), key=lambda v: v["created"]):
-        if total + expected_bytes <= MAX_TOTAL_BYTES and free - expected_bytes >= MIN_FREE_BYTES:
+    fits = lambda t, f: t + expected_bytes <= MAX_TOTAL_BYTES and f - expected_bytes >= MIN_FREE_BYTES   # noqa: E731
+    if fits(total, free):
+        return True, []
+    approved = [(v, _video_file(v.get("file"))) for v in m["videos"] if v.get("status") == "approved" and v.get("agent")]
+    approved = sorted(((v, f) for v, f in approved if f is not None and f.exists()), key=lambda vf: vf[0]["created"])
+    deletable = sum(f.stat().st_size for _, f in approved)
+    if not fits(total - deletable, free + deletable):
+        _log(f"NOT PRUNED: limits unreachable even without the approved videos (total {total} B, free {free} B)")
+        return False, []
+    deleted = []
+    for v, f in approved:
+        if fits(total, free):
             break
-        f = VIDEO_DIR / v["file"]
-        size = f.stat().st_size if f.exists() else 0
-        if f.exists():
-            f.unlink()
-        m["videos"].remove(v); deleted.append(v["file"])
+        size = f.stat().st_size
+        f.unlink(); m["videos"].remove(v); deleted.append(v["file"])
         total -= size; free += size
         _log(f"DELETED {v['file']} ({size} B, milestone {v['milestone']}, approved)")
-    if deleted:
-        _save(m)
-    return total + expected_bytes <= MAX_TOTAL_BYTES and free - expected_bytes >= MIN_FREE_BYTES, deleted
+    _save(m)
+    return fits(total, free), deleted
 
 
 def mark(milestone, status):
-    if status not in STATUSES:
-        raise ValueError(status)
+    """approved: only the milestone's UNREVIEWED videos (failure evidence stays); failure: all of them;
+    unreviewed: all of them back to unreviewed."""
+    if status not in STATUSES or not MILESTONE.match(milestone or ""):
+        raise ValueError((milestone, status))
     m = _manifest(); n = 0
     for v in m["videos"]:
-        if v["milestone"] == milestone:
+        if v.get("milestone") == milestone and (status != "approved" or v.get("status") == "unreviewed"):
             v["status"] = status; n += 1
     _save(m); _log(f"MARK {milestone} -> {status} ({n} videos)")
     return n
@@ -100,8 +127,9 @@ def register(path, milestone):
 
 
 def record(source, out, stop, foreground=lambda: True, max_seconds=3600.0, budget=lambda written: True, fps=FPS):
-    """write an MP4 from source.grab() frames at `fps` until stop() / max_seconds / budget(bytes) fails. Frames are
-    taken only while foreground() is True. Returns (frames written, frames skipped)."""
+    """write an MP4 from source.grab() frames at `fps` until stop() / max_seconds / budget(bytes) fails. Each frame is
+    grabbed first (the capture finds its window on the first grab) and KEPT only if foreground() is True right after.
+    Returns (frames written, frames skipped)."""
     import cv2
     w = None; n = skipped = 0; t0 = time.monotonic(); next_t = t0; last_budget = t0
     try:
@@ -110,11 +138,10 @@ def record(source, out, stop, foreground=lambda: True, max_seconds=3600.0, budge
             if now < next_t:
                 time.sleep(min(0.005, next_t - now)); continue
             next_t += 1.0 / fps
-            if not foreground():
-                skipped += 1; continue
-            img = source.grab().image
-            if img is None:
-                skipped += 1; continue
+            frame = source.grab()
+            img = getattr(frame, "image", None)
+            if img is None or not foreground():
+                skipped += 1; continue                                  # never written: not the lab client in front
             h, wd = img.shape[:2]
             s = min(1.0, MAX_W / wd, MAX_H / h)
             if s < 1.0:
@@ -139,6 +166,8 @@ def record(source, out, stop, foreground=lambda: True, max_seconds=3600.0, budge
 
 def start(batch_dir, milestone, total_minutes, parent_pid):
     """start the recorder child for a lab batch; returns a handle, or a str saying why there is no video."""
+    if not MILESTONE.match(milestone or ""):
+        return f"invalid milestone name {milestone!r}"
     ok, _ = prune(int(EST_BYTES_PER_MIN * total_minutes))
     if not ok:
         return "retention limits (5 GB of videos / 15 GB free) cannot be met without deleting unreviewed or failure videos"
@@ -162,18 +191,19 @@ def stop(handle, timeout=10.0):
     if handle["out"].exists():
         register(handle["out"], handle["milestone"])
         return None
-    return "no frames recorded (the game window was never in front?)"
+    return "no frames recorded (the lab client was never in front)"
 
 
 def _record_main(a):
     os.environ.setdefault("MSBOT_LAB", "1"); os.environ.setdefault("MSBOT_TEST_800X600", "1")
-    from msbot.capture import WindowSource
+    from msbot.capture import WindowSource, enable_dpi_awareness
     from msbot.config import ConfigStore
+    from msbot.farm.input import authorized_foreground
     from tools.smart_patrol_session import process_alive
+    enable_dpi_awareness()                                               # the same crop as the session's capture
     app = ConfigStore(ROOT / "data_lab").load_app()
     src = WindowSource(app.get("window_title") or "MapleStory")
-    hwnd = getattr(src, "hwnd", None)
-    fg = (lambda: hwnd is not None and src.api.is_foreground(hwnd)) if hwnd is not None else (lambda: False)
+    fg = lambda: getattr(src, "hwnd", None) is not None and authorized_foreground(src.hwnd)   # noqa: E731 - lab client only
     stopf, t = Path(a.stop_file), [0.0]
 
     def stopping():
@@ -186,10 +216,10 @@ def _record_main(a):
 
     def budget(written):
         total, free = usage()
-        return total + written <= MAX_TOTAL_BYTES and free >= MIN_FREE_BYTES
+        return total <= MAX_TOTAL_BYTES and free >= MIN_FREE_BYTES
 
     n, skipped = record(src, a.record, stopping, fg, a.max_seconds, budget)
-    print(json.dumps(dict(frames=n, skipped_not_in_front=skipped, out=a.record)))
+    print(json.dumps(dict(frames=n, skipped_not_lab_client_in_front=skipped, out=a.record)))
     return 0
 
 
@@ -208,7 +238,7 @@ def main(argv=None):
         ok, deleted = prune()
         print(json.dumps(dict(ok=ok, deleted=deleted)))
     total, free = usage()
-    print(json.dumps(dict(videos=len(_manifest()["videos"]), total_gb=round(total / 1024 ** 3, 2),
+    print(json.dumps(dict(videos=len(list(VIDEO_DIR.glob('*.mp4'))), total_gb=round(total / 1024 ** 3, 2),
                           free_gb=round(free / 1024 ** 3, 1), limits="<= 5 GB videos, >= 15 GB free")))
     return 0
 

@@ -27,6 +27,7 @@ import io
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -54,7 +55,8 @@ def parse(argv=None):
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default=None, help="batch parent folder (default data_lab/lab_batches)")
     ap.add_argument("--video", action="store_true", help="one continuous MP4 of the game window (tools/lab_video.py)")
-    ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to")
+    ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
+                    type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
     a.sessions = max(1, min(a.sessions, MAX_SESSIONS)); a.total_minutes = min(a.total_minutes, MAX_TOTAL_MIN)
     a.max_seconds = min(a.max_seconds, MAX_SECONDS); a.min_seconds = min(a.min_seconds, a.max_seconds)
@@ -185,6 +187,8 @@ def stop_reason(res, input_mode, unlocalized_in_a_row):
         return f"session {res['session']}: no summary (child failed, return code {res['returncode']})"
     if input_mode and not res["live"]:
         return f"session {res['session']}: input gate refused ({res['gate']})"
+    if str(res["end"]).startswith("lab authorization ended"):         # revoked / expired, noticed by the session
+        return f"lab authorization ended during session {res['session']} (reported by the session)"
     if not str(res["end"]).startswith(NORMAL_ENDS):
         return f"session {res['session']}: safety / unexpected stop: {res['end']}"
     if res["returncode"] not in (0, None):
@@ -292,7 +296,10 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
         if operator:                                                   # its sessions verify THIS live runner
             LG.write_operator_batch(a.map, a.max_seconds, a.total_minutes, os.getpid())
         if a.video:                                                    # one continuous MP4 for the whole batch
-            video = LV.start(bdir, a.milestone, a.total_minutes, os.getpid())
+            try:
+                video = LV.start(bdir, a.milestone, a.total_minutes, os.getpid())
+            except Exception as e:                                     # a video never costs the batch
+                video = f"video start failed: {e!r}"
             if isinstance(video, str):
                 print(f"no video: {video}"); video = None
         for k, length in enumerate(plan, 1):

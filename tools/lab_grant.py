@@ -20,6 +20,7 @@ Every write / revoke is appended to data_lab/lab_grants.log.
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -144,7 +145,8 @@ def main(argv=None):
              max_total_min=min(a.total_minutes, MAX_TOTAL_MIN), mode="product, movement only",
              expires=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now + hours * 3600)))
     GRANT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    GRANT_FILE.write_text(json.dumps(g, indent=1))
+    tmp = GRANT_FILE.with_name(GRANT_FILE.name + ".tmp")              # atomic: a running batch never reads half a grant
+    tmp.write_text(json.dumps(g, indent=1)); os.replace(tmp, GRANT_FILE)
     _log("GRANTED " + json.dumps(g))
     print(json.dumps(g, indent=1)); return 0
 

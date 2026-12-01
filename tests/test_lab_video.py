@@ -86,6 +86,44 @@ class TestRetention(unittest.TestCase):
         self.assertTrue(ok); self.assertEqual(deleted, ["v0.mp4", "v2.mp4", "v4.mp4"][:len(deleted)])
         self.assertGreaterEqual(len(deleted), 1)
 
+    def test_review_round3_deletion_safety(self):
+        """I2: only plain .mp4 names inside the folder; I3: approving never touches failure evidence; I4: unlisted
+        videos count and are never deleted; an unreadable manifest is set aside; unreachable limits delete nothing."""
+        m = json.loads((self.dir / "manifest.json").read_text())
+        outside = self.dir.parent / f"outside_{self.dir.name}.mp4"; outside.write_bytes(b"o" * 10)
+        for bad in ("../" + outside.name, str(outside), "report.md", "manifest.json", "sub/v9.mp4"):
+            m["videos"].append(dict(file=bad, milestone="mx", status="approved", agent=True, created=1, bytes=10))
+        (self.dir / "manifest.json").write_text(json.dumps(m))
+        (self.dir / "unlisted.mp4").write_bytes(b"u" * 300)                   # e.g. after a hard-killed runner
+        self.assertEqual(V.usage(lambda: 10_000)[0], 1800)                     # 5 x 300 listed + 300 unlisted
+        ok, deleted = V.prune(disk_free=lambda: 10_000)
+        self.assertTrue(set(deleted) <= {"v0.mp4", "v2.mp4", "v4.mp4"}, deleted)
+        for keep in (outside, self.dir / "report.md", self.dir / "unlisted.mp4", self.dir / "v1.mp4", self.dir / "v3.mp4"):
+            self.assertTrue(keep.exists(), keep)
+        outside.unlink()
+        V.mark("m3", "failure"); V.mark("m3", "approved")                       # m3 is failure evidence
+        self.assertEqual([v["status"] for v in json.loads((self.dir / "manifest.json").read_text())["videos"]
+                          if v["milestone"] == "m3"], ["failure"])
+        (self.dir / "manifest.json").write_text("{not json")
+        self.assertEqual(V.prune(disk_free=lambda: 0), (False, []))             # nothing deletable
+        self.assertTrue(list(self.dir.glob("manifest.unreadable.*.json")))     # set aside, not overwritten
+        with self.assertRaises(ValueError):
+            V.mark("../x", "approved")
+        self.assertIsInstance(V.start(self.dir, "a/b", 1.0, 1), str)
+
+    def test_unreachable_limits_delete_nothing(self):
+        V.mark("m0", "unreviewed")                                             # left approved: v2, v4 (600 B)
+        ok, deleted = V.prune(disk_free=lambda: 10_000, expected_bytes=1_000)  # 1500 - 600 + 1000 > 1000: hopeless
+        self.assertEqual((ok, deleted), (False, []))
+        self.assertEqual(len(list(self.dir.glob("*.mp4"))), 5)
+
+    def test_frames_are_grabbed_first_and_kept_only_while_the_lab_client_is_in_front(self):
+        """review B1: the live capture finds its window on the first grab, so grab() must run before the check."""
+        src, fronts, t0 = Src(), iter([False] * 5 + [True] * 10_000), time.monotonic()
+        out = self.dir / "b1.mp4"
+        n, skipped = V.record(src, out, lambda: time.monotonic() - t0 > 0.6, foreground=lambda: next(fronts))
+        self.assertGreater(src.i, n); self.assertEqual(skipped, 5); self.assertGreater(n, 5)
+
     def test_mark_and_register(self):
         self.assertEqual(V.mark("m1", "approved"), 1)
         with self.assertRaises(ValueError):

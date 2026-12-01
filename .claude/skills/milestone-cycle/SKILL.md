@@ -8,9 +8,13 @@ Binding: AGENTS.md (D62, D66, D68, D69, D70, D72). The project guard (`.claude/h
 lead and every subagent: single live sessions / observations, game clients, piped confirmations, push and history
 destruction, evidence deletion, the user's untracked files, the guard / settings / grant, Classic / MapleTracker
 paths, desktop control and typing into the user's terminal; merges, lab batches and grants are the lead's only.
-In code: game input only from the operator's interactive terminal or as a lab batch session; an agent-started batch
-(DRY or input) only under the user's lab grant, which the lead writes only through the canonical command that
-settings.json makes the harness ASK the user about. A guardrail, not a security boundary: the physical gates stay.
+In code: game input only from the operator's interactive console or as a lab batch session; an agent-started batch
+(DRY or input) only under the user's lab grant. The lead writes a grant only through the canonical command that
+settings.json makes Claude Code ASK the user about - never any other way. Honest limits (no Windows account / UAC
+changes, by the user's choice): a deliberately written script running as the same Windows user could still forge a
+grant; what stops that is following these rules, Claude Code's permission prompts and the physical gates (lab client
+in front at every key-down, leases, watchdog, F12, key release). A guardrail for a private lab, not a security
+boundary.
 
 0. **Input**: a proposal the user approved: scope, acceptance criteria, stop criteria. Nothing else is in scope.
 1. **Branch**: `git worktree add -b ms/<milestone> <scratch>/<milestone> smart-patrol-v1` (+ copy `data_lab` /

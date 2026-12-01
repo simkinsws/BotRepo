@@ -14,8 +14,35 @@ import time
 
 AUTH = "needs the user's explicit authorization (AGENTS.md)"
 # an interpreter TOKEN (py, python, python3.14, ...\python.exe; not the 'py' of a '.py' file name), then its arguments
-PY = r"(?i)(?:^|[\s;&|(\"'])(?:[^\s;&|\"']*[/\\])?py(?:thon[\w.]*)?(?=[\s\"']|$)[^\n|&]*?"   # ';' ok (python -c),
-# but '&&', '||' and '|' end the interpreter's command (final review N3: `unittest ... && git add tools/X.py`)
+# Interpreter rules are checked per command SEGMENT (see segments()): inside one segment the arguments may span
+# anything, including the quoted body of python -c or a heredoc.
+PY = r"(?i)(?:^|[\s(\"'])(?:[^\s;&|\"']*[/\\])?py(?:thon[\w.]*)?(?=[\s\"']|$)[\s\S]*?"
+
+
+def segments(cmd):
+    """the command split at UNQUOTED '&&', '||', '|', ';', '&' and newlines. Quotes keep `python -c "a; b | c"` in one
+    segment (review round 3, I1: a quoted '|' must not end the interpreter's command), while `unittest ... && git add
+    tools/X.py` (N3) and PowerShell's `...; git add ...` become separate segments. With a heredoc (<<) newlines stay
+    inside: the body belongs to its interpreter."""
+    out, cur, q, i, heredoc = [], [], None, 0, "<<" in cmd
+    while i < len(cmd):
+        c = cmd[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and q == '"' and i + 1 < len(cmd):
+                cur.append(cmd[i + 1]); i += 2; continue
+            if c == q:
+                q = None
+            i += 1; continue
+        if c in "'\"":
+            q = c; cur.append(c); i += 1; continue
+        if cmd.startswith(("&&", "||"), i):
+            out.append("".join(cur)); cur = []; i += 2; continue
+        if c in "|;&" or (c == "\n" and not heredoc):
+            out.append("".join(cur)); cur = []; i += 1; continue
+        cur.append(c); i += 1
+    out.append("".join(cur))
+    return [s for s in out if s.strip()]
 
 
 def runs(*mods):
@@ -35,16 +62,19 @@ CANONICAL_INTEGRATION = re.compile(r"^git (?:merge|rebase|cherry-pick)(?: [^\n;&
 CANONICAL_VIDEO_MARK = re.compile(r"^python -m tools\.lab_video --mark [\w.-]+ (?:approved|failure|unreviewed)$")
 INTEGRATE = r"(merge|rebase|cherry-pick)(?![\w-])"                    # not merge-base / merge-tree / merge-file (N5)
 
-SUBAGENT_ONLY_RULES = [   # the lead may run these, only on the user's approval (AGENTS.md); subagents never
+SUBAGENT_SEGMENT_RULES = [   # per segment; the lead may run these, only on the user's approval; subagents never
     (runs("lab_batch", "lab_grant"), "lab batches and lab grants are the lead's, under the user's approval"),
-    (runs("lab_video") + r"[^\n]*--mark", "marking videos (which allows their deletion) is the lead's, on approval"),
+    (runs("lab_video") + r"[\s\S]*--mark", "marking videos (which allows their deletion) is the lead's, on approval"),
+]
+SUBAGENT_ONLY_RULES = [   # whole command; the lead may run these, only on the user's approval; subagents never
     (GIT + INTEGRATE, "integration is the lead's, only after the user's approval"),
     (GIT + r"(checkout|switch)\b[^\n|;&]*\bsmart-patrol-v1\b", "switching to the working branch is the lead's"),
 ]
-COMMAND_RULES = [
-    # single live sessions / observations: operator-only (batches go through tools/lab_batch.py and its grant)
+SEGMENT_RULES = [   # per segment, everyone: single live sessions / observations are operator-only
     (runs("smart_patrol_session", "observe_movement", "observe_top_entry"),
      "single live game sessions and observations are started only by the operator"),
+]
+COMMAND_RULES = [
     (r"(?i)MSBOT_OS_INPUT_TEST\s*=\s*['\"]?1|SetEnvironmentVariable", "real OS input tests are disabled"),
     # the variables the code gates read are not to be changed by an agent
     (r"(?i)\b(CLAUDECODE|MSBOT_LAB(?:_BATCH)?)\s*=|\bunset\b[^\n;&|]*\b(CLAUDECODE|MSBOT_LAB)|\benv\s+(-u|--unset|-i)\b|"
@@ -54,11 +84,11 @@ COMMAND_RULES = [
      r"\b(?:start|start-process|saps|cmd(?:\.exe)?\s+/c|invoke-item|ii)\s+[^\n;&|]*)"   # via a launcher
      r"(?:(?:maplestory|heavenms-localhost-window)\.exe|run_modern_lab)",
      "starting a game client or the lab launcher is the user's action (Classic stays disconnected, read-only)"),
-    (r"(?i)[/\\]\s*MapleStory(?:\\ | )Classic(?:[/\\'\"]|$)|[/\\]Nexon(?:[/\\'\"]|$)",       # as a PATH, not prose (N6)
+    (r"(?i)[/\\]\s*MapleStory(?:\\ | )Classic(?:[/\\'\";\s]|$)|[/\\]Nexon(?:[/\\'\";\s]|$)",   # as a PATH, not prose
      "the Classic installation is disconnected, read-only and off limits"),
-    # the grant files are written only by tools/lab_grant.py (and its own canonical, user-approved command)
-    (r"(?i)lab_authorization|lab_operator_batch|lab_grants\.log",
-     "the lab grant files are written only by `python -m tools.lab_grant` (approved by the user)"),
+    # the grant files and the video manifest are written only by their tools (canonical, user-approved commands)
+    (r"(?i)lab_authorization|lab_operator_batch|lab_grants\.log|lab_videos[/\\]+(?:manifest|retention)",
+     "the lab grant files and the video manifest are written only by tools/lab_grant.py / tools/lab_video.py"),
     (r"(?im)\b(echo|printf|Write-Output)\b[^|\n]*\bYES\b[^|\n]*\||<<<\s*['\"]?YES\b|<<-?\s*['\"]?\w+['\"]?[^\n]*\n\s*YES\s*$",
      "piping a confirmation into a tool"),
     # Git: remote publication and history destruction are the user's
@@ -106,10 +136,15 @@ def decide(event):
     cmd = ti.get("command") if isinstance(ti.get("command"), str) else None
     sub = bool(event.get("agent_id") or event.get("agent_type"))      # a subagent's tool call (not the lead's)
     if cmd is not None:
+        segs = segments(cmd)
+        in_seg = lambda rx: any(re.search(rx, s) for s in segs)                       # noqa: E731
+        for rx, why in (SUBAGENT_SEGMENT_RULES if sub else []) + SEGMENT_RULES:
+            if in_seg(rx):
+                return True, why
         for rx, why in (SUBAGENT_ONLY_RULES if sub else []) + COMMAND_RULES:
             if re.search(rx, cmd):
                 return True, why
-        if (not sub and re.search(runs("lab_grant"), cmd) and not GRANT_SHOW.match(cmd.strip())
+        if (not sub and in_seg(runs("lab_grant")) and not GRANT_SHOW.match(cmd.strip())
                 and (name != "Bash" or not CANONICAL_GRANT.match(cmd.strip()))):
             return True, ("write a lab grant only as `python -m tools.lab_grant ...` in Bash, alone: settings.json "
                           "then asks the USER to approve it")
@@ -117,7 +152,7 @@ def decide(event):
                 and (name != "Bash" or not CANONICAL_INTEGRATION.match(cmd.strip()))):
             return True, ("integrate only as plain `git merge|rebase|cherry-pick ...` in Bash, alone: settings.json "
                           "then asks the USER to approve it")
-        if (not sub and re.search(runs("lab_video") + r"[^\n]*--mark", cmd)
+        if (not sub and in_seg(runs("lab_video") + r"[\s\S]*--mark")
                 and (name != "Bash" or not CANONICAL_VIDEO_MARK.match(cmd.strip()))):
             return True, ("mark videos only as `python -m tools.lab_video --mark <milestone> <status>` in Bash, alone: "
                           "settings.json then asks the USER to approve it")

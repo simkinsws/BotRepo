@@ -83,6 +83,19 @@ class TestDecisions(unittest.TestCase):
             self.assertTrue(blocked(c), c)
         self.assertTrue(blocked("git merge x", "PowerShell"))
 
+    def test_review_round3_quoted_separators_do_not_end_the_interpreter(self):
+        """I1: a '|' or '&' INSIDE a quoted python -c (or a heredoc body) is part of the same command."""
+        for c in ('python -c "1|1; from tools import lab_grant as g; g.main([\'--quote\',\'x\',\'--map\',\'1\',\'--input\'])"',
+                  "python -c 'x = 1 & 1; import tools.smart_patrol_session'",
+                  "python - <<'EOF'\nimport os\nfrom tools import lab_grant\nlab_grant.main(['--quote', 'x'])\nEOF",
+                  'python -c "print(\\"a|b\\"); from tools.observe_movement import main"'):
+            self.assertTrue(blocked(c), c)
+        self.assertEqual(G.segments('python -c "a; b|c" && git add x; echo y | grep z'),
+                         ['python -c "a; b|c" ', ' git add x', ' echo y ', ' grep z'])
+        self.assertFalse(blocked("python -m unittest tests.test_smart_patrol_tool; git add tools/smart_patrol_session.py",
+                                 "PowerShell"))                         # PowerShell 5.1 chains with ';'
+        self.assertTrue(blocked("cat data_lab/lab_videos/manifest.json") and blocked("python -c \"open('data_lab/lab_videos/manifest.json','w')\""))
+
     def test_final_review_false_blocks_are_gone(self):
         """N3: '&&' / '||' / '|' end the interpreter's command; N5: read-only merge-base; N6: Classic only as a path."""
         for c in (".venv-ui/Scripts/python.exe -m unittest tests.test_smart_patrol_tool && git add tools/smart_patrol_session.py",

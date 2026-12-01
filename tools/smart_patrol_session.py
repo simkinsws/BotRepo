@@ -230,9 +230,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
             s = time.perf_counter()
             if any(p.exists() for p in stop_files):                         # external stop request (batch runner)
                 ses.stop("stop request"); break
-            if args.parent_pid and time.monotonic() - parent_check[0] >= 1.0:
+            if time.monotonic() - parent_check[0] >= 1.0:                   # once a second
                 parent_check[0] = time.monotonic()
-                if not process_alive(args.parent_pid):                      # the runner is gone: end normally
+                if args.parent_pid and not process_alive(args.parent_pid):  # the runner is gone: end normally
                     ses.stop("batch runner gone"); break
                 if live and os.environ.get("MSBOT_LAB_BATCH") == "1":       # revoked / expired: stop NOW, not later
                     lost = batch_authorization(args.map, args.seconds, args.parent_pid)
