@@ -16,8 +16,13 @@ class MonsterView:
         return now - self.picture_t
 
 
+NO_PICTURE_T = -1e9            # I1 (2026-12-01): unknown capture time -> never fresh (S6 fails closed)
+
+
 def from_rb8(result):
-    t = result.frame_t if result.frame_t is not None else result.t
+    """the result's detection time is NOT the picture's age: without a frame_t (Diagnostics.start with a 2-tuple
+    get_frame) the age would be understated by the detection time (0.2-0.35 s, I0) - so it counts as not fresh."""
+    t = result.frame_t if result.frame_t is not None else NO_PICTURE_T
     return MonsterView("rb8", result.status in ("ok", "partial"), tuple(result.monsters), t, result.frame_id)
 
 
