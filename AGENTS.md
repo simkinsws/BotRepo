@@ -423,7 +423,11 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Guards: a trusted-height gate (the floor-piece limitation never jumps), settled-landing verification, 2 failures -> the edge is avoided.
     - Tests: test_smart_patrol_jumps 9 OK; targeted 225 OK; replays 30/32 identical (the 2 on rope-less platforms); mock 32/32 identical.
     - Independent review: 2 blockers fixed; re-check found no blocker. FSoE ground escape 0 -> 9 -> 13 -> 14 in the model.
-    - Live: UNVERIFIED. One bounded live validation is proposed, awaiting the user's approval.
+    - LIVE VALIDATION PASS, 2026-12-01 (user-approved; agent-run, 1 of 2 granted sessions; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/T1_LIVE_VALIDATION_REPORT.md`; evidence `poc_out/t1_live/`).
+      - FSoE ground -> 9 -> 13 -> 14 by 3 verified jumps, all first try; take-offs within 0.2 px of the computed points.
+      - Then rope navigation resumed: 14 -> 8 verified.
+      - 0 unverified transitions, no safety stop, keys released.
+      - First live exercise of the product-mode climb abandon (wrong rope 3 vs 2) and the bounded step back on a rope: both worked.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
