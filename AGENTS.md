@@ -412,6 +412,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Preserved on `wip-ambiguous-start-cycle2` (ae3fee2); not integrated; no game input.
     - Proposed: keep the floor-piece start-up calibration as a documented limitation; revisit it at roadmap step 7, where verified controlled walk-off drops can serve as the probe.
   - ACCEPTED LIMITATION (user, 2026-12-01): the floor-piece start-up calibration. Standing on a floor under a small piece, with both inside the calibration range, the start can calibrate on the piece and confine the patrol to it (about 2.5 % of recorded starts). No further fix cycles for it now. The milestone is CLOSED; the unused lab grant was revoked (12:27).
+  - STEP 0 jump measurement, 2026-12-01 (user-approved; agent-run, two one-session grants; tools/jump_probe.py behind `--probe jumps`; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STEP0_JUMP_MEASUREMENT_REPORT.md`).
+    - FSoE: J = 79 screen px = 4.94 minimap px (sprite; 16 screen px per minimap px); the marker shows 5 px at 30 FPS but 4-5 at the live rate. Airtime about 0.55-0.6 s. A walking jump travels at walking speed.
+    - Live airborne detection 15/17: a miss releases the walk key mid-jump (existing guard, kept).
+    - Margin corrected: J_use = J - measurement (0.2 sprite / 1.0 marker) - 0.5 landing, gate on J_use (4.24 >= the FSoE escape's 3.1).
+    - T1 localization dependency: jump legs only after the height has been confirmed at a locally unambiguous spot.
+    - Recommendation: T1 offline (rev 3). Awaiting the user's approval; T1 not started.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
