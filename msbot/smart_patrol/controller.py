@@ -134,6 +134,8 @@ class Controller:
         self.walk_speed = 0.0                              # measured walking speed (minimap px/s), never assumed
         self._cal_n = 0; self._cal_t = None                # calibration samples seen; when they last grew (start-up)
         self._startup_n = 0; self._step_gaps = None        # start-up steps used; samples when the current step began
+        self._walk_rope = None; self._descent_cand = None  # (rope, gx, gy) of a start-up walk on a known rope / one that never moved
+        self._descent_tried = False; self._descending = False; self._descent_seen = False   # the ONE descent attempt
         self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
 
     # ------------------------------------------------------------------ helpers
@@ -433,6 +435,35 @@ class Controller:
         self._step = (act, t0, limit, ref, tref)
         return Intent("RECOVER", act, f"{name} {act} ({now - t0:.1f} s, bounded)", self.platform)
 
+    def _note_walk_end(self, st, mk, offset, loc, now):
+        """a start-up WALK begun on a verified rope's ROPE reading ended: if the marker never moved in either axis and
+        the reading is still that rope, ONE descent attempt may follow (the missing movement itself proves nothing)."""
+        act, t0, _, ref, tref = st
+        w, self._walk_rope = self._walk_rope, None
+        if (w is not None and act in ("left", "right") and tref == t0 and mk is not None and offset is not None
+                and abs(mk[0] - ref[0]) + abs(mk[1] - ref[1]) < 0.5 and now - t0 > self.cfg.climb_no_move_s
+                and loc.status == "ROPE" and loc.verified_link and loc.rope == w[0]):
+            self._descent_cand = w
+
+    def _continue_descent(self, mk, offset, loc, now):
+        """the descent attempt in progress: 'down' stays held only while the MAP position moves down (+0.5 px within
+        climb_no_move_s) next to that rope; it ends on a platform reading, a missing marker, leaving the rope's x, no
+        downward progress or the rope's climb limit. Then the unchanged calibration decides."""
+        act, t0, limit, ref, tref = self._step
+        r = self.world.links[self._descent_cand[0]]
+        off = True
+        if mk is not None and offset is not None:
+            gx, gy = mk[0] - offset[0], mk[1] - offset[1]
+            off = abs(gx - r["x"]) > ROPE_X
+            if not off and gy >= ref[1] + 0.5:
+                ref, tref, self._descent_seen = (gx, gy), now, True
+        if off or loc.status in ("PLATFORM", "MISSING") or now - t0 > limit or now - tref > self.cfg.climb_no_move_s:
+            self._step = None; self._descending = False
+            return None
+        self._step = (act, t0, limit, ref, tref)
+        seen = "downward response observed" if self._descent_seen else "no response yet"
+        return Intent("RECOVER", act, f"start-up descent attempt ({now - t0:.1f} s, bounded; {seen})", self.platform)
+
     def _calibratable(self, gx, gy):
         """the UNCHANGED calibration rule (Localizer.locate) would accept a standing sample at this map position: the
         nearest floor below lies within H_MIN..H_MAX and no rope reaches this height within ROPE_X."""
@@ -452,6 +483,13 @@ class Controller:
           - otherwise walk toward the nearest spot (<= 6 px) where the unchanged calibration rule accepts a sample,
             judged from the stored geometry at the marker's height (at most step_s; on a tie away from a nearby rope).
         A step ends when a calibration sample is taken, a platform reads, the marker stops moving or its limit expires.
+          - ONE descent attempt per session (HANGING_START_PROPOSAL.md, run 10b/10c: hanging low on a short rope, the
+            floor below lies inside the calibration range, so the walk branch ran and left/right do nothing on a rope).
+            Allowed only after a start-up WALK on the localizer's ROPE reading of a VERIFIED link ended without ANY
+            marker movement, at the same spot and rope. The missing movement establishes nothing; 'down' is held only
+            while the map position answers by moving DOWN (+0.5 px within climb_no_move_s, x within ROPE_X of that
+            rope), up to that rope's climb limit; otherwise the key is released and nothing is concluded. A downward
+            response confirms a response to the attempt, not that the character was hanging.
         Never in strict validation; nothing counted as a transition; all safety guards unchanged."""
         if (self.cfg.validate_transitions or not self.cfg.recovery or self.platform is not None
                 or self.loc.height() is not None):
@@ -464,11 +502,28 @@ class Controller:
             if n > self._step_gaps:                                  # calibration can sample here: stand still
                 self._step = None
                 return None
-            return self._continue_step(mk, offset, loc, now, "start-up step")
+            if self._descending:
+                return self._continue_descent(mk, offset, loc, now)
+            st = self._step
+            it = self._continue_step(mk, offset, loc, now, "start-up step")
+            if it is None:
+                self._note_walk_end(st, mk, offset, loc, now)
+            return it
         if (self._startup_n >= self.cfg.startup_steps or now - self._cal_t < self.cfg.startup_wait_s or mk is None
                 or offset is None or offset[2] < FLOOR_OK or not self._marker_still()):
             return None
         gx, gy = mk[0] - offset[0], mk[1] - offset[1]
+        self._descending = False; self._walk_rope = None
+        dc = self._descent_cand
+        if (dc is not None and not self._descent_tried and loc.status == "ROPE" and loc.verified_link
+                and loc.rope == dc[0] and loc.rope in self.world.links and abs(gx - dc[1]) < 0.5 and abs(gy - dc[2]) < 0.5):
+            r = self.world.links[loc.rope]
+            self._descent_tried = self._descending = True; self._descent_seen = False
+            limit = self.cfg.climb_timeout_s + (r["bottom"] - r["top"]) / self.cfg.climb_min_px_s
+            self._startup_n += 1; self._cal_t = now; self._step_gaps = n
+            self._step = ("down", now, limit, (gx, gy), now)          # ref/progress in MAP coordinates (minimap scrolls)
+            return Intent("RECOVER", "down", f"start-up: descent attempt on rope {loc.rope} (the walk step did not move; "
+                          f"'down' is held only while the position answers by moving down)", None, recovered="startup step")
         if (loc.status == "ROPE" and loc.verified_link and loc.rope in self.world.links
                 and not [g for g, _ in self.loc.floors_below(gx, gy) if H_MIN <= g <= H_MAX]):
             r = self.world.links[loc.rope]
@@ -491,6 +546,8 @@ class Controller:
             if act is None:
                 return None                                          # no such spot nearby: stay paused
             limit = self.cfg.step_s
+            if loc.status == "ROPE" and loc.verified_link and loc.rope in self.world.links:
+                self._walk_rope = (loc.rope, gx, gy)                 # its end decides whether ONE descent attempt may follow
             why = (f"start-up: no calibration sample possible here ({loc.reason or loc.status.lower()}); walking "
                    f"{act} to the nearest spot where one is ({d:.1f} px)")
         self._startup_n += 1

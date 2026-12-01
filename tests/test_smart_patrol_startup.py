@@ -62,7 +62,12 @@ class TestRecordedStarts(unittest.TestCase):
         _, out = replay(NEAR_LADDER, map_id="105050000", validate=False)   # live: never localized
         st = steps(out)
         self.assertTrue(st and st[0][1] == "right", st)           # ladder 3 is 2.1 px to the left
-        self.assertNotIn("down", {a for _, a in st})              # a floor is in range: never a climb
+        # a floor is in range: never a climb-down. OPEN LOOP the recorded frames cannot move, so the walk 'does not
+        # move' and the ONE bounded descent attempt follows (HANGING_START_PROPOSAL.md; live the walk moves a standing
+        # character, as in run 9): at most one 'down', never first, only right after a walk.
+        downs = [k for k, (_, a) in enumerate(st) if a == "down"]
+        self.assertLessEqual(len(downs), 1, st)
+        self.assertTrue(all(k > 0 and st[k - 1][1] in ("left", "right") for k in downs), st)
 
     def test_open_ground_start_is_unchanged(self):
         ctl, out = replay(OPEN, validate=False)
@@ -160,6 +165,111 @@ class TestClosedLoopMock(unittest.TestCase):
             self.assertTrue({"SEARCH", "TRAVEL"} & {r["state"] for r in recs}, mid)
             self.assertIsNone(ses.early, mid)
             self.assertFalse([r for r in recs if r["state"] == "PAUSED" and r["held"]], mid)
+
+
+LADDER_HANG = OUT / "run10b_ladder_hang_start_session_20261201-063926"     # FSoE, hanging low on ladder (rope) 2
+ROPE_HANG = OUT / "run10c_rope_hang_start_session_20261201-064020"         # FSoE, hanging low on rope 3
+HANG_MK, HANG_OFF = (87.5, 80.5), (1, -53)                                  # run 10b's start frame
+
+
+def feed(c, t0, seconds, marker=lambda t: HANG_MK, fe=0.9, stop=None):
+    """feed frames from t0 for seconds (or until stop(intent)); marker(t) gives the raw marker. Returns [(t, intent)]."""
+    out = []
+    for k in range(int(round(seconds / 0.1))):
+        t = round(t0 + 0.1 * k, 3)
+        o = Observation(frame_id=k, t=t, capture=CaptureStatus.OK, foreground=True,
+                        player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                        marker=marker(t), marker_status=Status.OK, hp=VitalObs(100.0))
+        out.append((t, c.tick(o, (HANG_OFF[0], HANG_OFF[1], fe), None, t)))
+        if stop is not None and stop(out[-1][1]):
+            break
+    return out
+
+
+def fsoe(cfg=CFG):
+    return Controller(geograph.load(GC.ROOT / cat.maps["100040000"]["json"]), FarmConfig(), cfg)
+
+
+class TestDescentAttempt(unittest.TestCase):
+    """Hanging start (HANGING_START_PROPOSAL.md, user-approved 2026-12-01). Live run 10b/10c: hanging low on FSoE's
+    short ladder 2 / rope 3 the floor below lay inside the calibration range, the walk branch ran, left/right did nothing
+    on the rope, and the bot stayed paused. ONE bounded descent attempt may follow a start-up walk on a verified rope's
+    ROPE reading that did not move at all; 'down' stays held only while the map position answers by moving down. The
+    missing movement establishes nothing; a downward response confirms a response to the attempt, not that the
+    character was hanging."""
+
+    @unittest.skipUnless(LADDER_HANG.exists() and ROPE_HANG.exists(), "run 10 session logs not available")
+    def test_recorded_hanging_starts_get_one_bounded_attempt_after_the_walk(self):
+        for d, rope in ((LADDER_HANG, 2), (ROPE_HANG, 3)):
+            _, out = replay(d, validate=False)
+            st = steps(out)
+            self.assertEqual([a for _, a in st], [st[0][1], "down", st[0][1]], (d.name, st))   # walk, attempt, walk
+            self.assertIn(st[0][1], ("left", "right"))
+            att = [(r["t"], it) for r, it, _ in out if it.state == "RECOVER" and it.action == "down"]
+            self.assertIn(f"descent attempt on rope {rope}", att[0][1].reason)
+            # open loop: no response -> released within climb_no_move_s (+ one frame)
+            self.assertLessEqual(att[-1][0] - att[0][0], CFG.climb_no_move_s + 0.15, d.name)
+            self.assertFalse([it for _, it in att if "response observed" in it.reason])
+
+    @unittest.skipUnless(LADDER_HANG.exists(), "run 10 session logs not available")
+    def test_never_on_a_rope_that_is_not_a_verified_link(self):
+        def unlink(ctl, r):
+            ctl.world.links.pop(2, None)
+        _, out = replay(LADDER_HANG, validate=False, mutate=unlink)
+        self.assertNotIn("down", [a for _, a in steps(out)])
+
+    def test_a_downward_response_keeps_the_key_until_it_stops(self):
+        c = fsoe()
+        pre = feed(c, 0.0, 8.0, stop=lambda it: it.action == "down")
+        self.assertEqual(pre[-1][1].action, "down")              # walk (no movement) -> the attempt at ~4.1 s
+        t0 = pre[-1][0]
+        y = lambda t: HANG_MK[1] + max(0.0, round((t - t0 - 0.2) * 5.0 * 2) / 2)      # ~5 px/s down (live 4.1-6.2)
+        out = feed(c, round(t0 + 0.1, 3), 1.6, marker=lambda t: (HANG_MK[0], y(t)))
+        self.assertTrue(all(it.action == "down" for _, it in out), [(t, it.action, it.reason) for t, it in out])
+        self.assertIn("downward response observed", out[-1][1].reason)
+        t1 = round(t0 + 1.7, 3)
+        stop = feed(c, t1, 1.5, marker=lambda t: (HANG_MK[0], y(t1 - 0.1)))           # the response stops
+        self.assertNotEqual(stop[-1][1].action, "down")
+        self.assertLessEqual(next(t for t, it in stop if it.action != "down") - t1, CFG.climb_no_move_s + 0.15)
+
+    def test_no_attempt_without_a_motionless_walk_carried_registration_strict_mode_or_twice(self):
+        # the first walk MOVED (one marker pixel): no attempt after it; the next step is a walk again
+        c = fsoe()
+        moved = lambda t: (HANG_MK[0] - (1.0 if 2.4 <= t < 4.0 else 0.0), HANG_MK[1])
+        st = [it.action for _, it in feed(c, 0.0, 6.0, marker=moved) if it.recovered == "startup step"]
+        self.assertEqual(st[:2], ["left", "left"], st)
+        # registration carried / unconfirmed at the decision: no step at all
+        self.assertFalse([it for _, it in feed(fsoe(), 0.0, 8.0, fe=0.75) if it.action])
+        # strict validation: never
+        strict = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
+        self.assertFalse([it for _, it in feed(fsoe(strict), 0.0, 8.0) if it.action])
+        # at most once per session, within the existing start-up step budget
+        c = fsoe(); out = feed(c, 0.0, 20.0)
+        starts = [it.action for _, it in out if it.recovered == "startup step"]
+        self.assertEqual(starts.count("down"), 1, starts)
+        self.assertEqual(len(starts), CFG.startup_steps, starts)
+        self.assertEqual(out[-1][1].state, "PAUSED")
+
+    def test_closed_loop_mock_hanging_low_descends_and_calibrates_standing_beside_is_unchanged(self):
+        g0 = S.SimGame("100040000", 1)
+        for rope in (2, 3):
+            r = g0.w.links[rope]
+            for d in (2.0, 5.0, 8.0):                            # inside the calibration range of the bottom floor
+                g = S.SimGame("100040000", 1, quantize=True, grab_px=0.15, start_rope=(rope, r["bottom"] - d))
+                _, ctl, ses, _, _, recs = T.run_keys("100040000", 1, 20, CFG, game=g,
+                                                    limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None))
+                why = [x.get("reason") or "" for x in recs]
+                self.assertTrue([w for w in why if w.startswith("start-up: descent attempt")], (rope, d))
+                self.assertTrue([w for w in why if "downward response observed" in w], (rope, d))
+                self.assertIsNotNone(ctl.platform, (rope, d))
+                self.assertFalse(g.violations, (rope, d))
+                self.assertFalse([x for x in recs if x["state"] == "PAUSED" and x["held"]], (rope, d))
+            for dx in (-2.0, 2.0):                               # STANDING beside the bottom: the walk moves, no attempt
+                g = S.SimGame("100040000", 1, quantize=True, grab_px=0.15, start=(r["bottom_platform"], r["x"] + dx))
+                _, ctl, ses, _, _, recs = T.run_keys("100040000", 1, 20, CFG, game=g,
+                                                    limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None))
+                self.assertFalse([x for x in recs if (x.get("reason") or "").startswith("start-up: descent")], (rope, dx))
+                self.assertIsNotNone(ctl.platform, (rope, dx))
 
 
 if __name__ == "__main__":

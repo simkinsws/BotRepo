@@ -27,7 +27,7 @@ def geojson(mid):
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
                  refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None,
-                 quantize=False, grab_px=None, rope_visible=1.0):
+                 quantize=False, grab_px=None, rope_visible=1.0, start_rope=None):
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -38,6 +38,8 @@ class SimGame:
                 if all(abs(x / 4 - r["x"]) >= 3 for r in self.w.g["ropes"])]          # start on open ground (calibration)
         p, x0 = self.rng.choice(free) if start is None else start
         self.s = State(platform=p, x=x0)
+        if start_rope is not None:                                     # (rope, y): start HANGING on that link
+            self.s = State(rope=start_rope[0], y=start_rope[1])
         self.t, self.fid, self.facing = 0.0, 0, "right"
         spans = [(q, a, b) for q in sorted(self.region) for a, b in self.w.spans[q] if b - a >= 4]
         self.spans = spans; self.mons = [self._spawn(k) for k in range(n_monsters)]; self.dead = []
