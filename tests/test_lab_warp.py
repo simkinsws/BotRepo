@@ -80,12 +80,21 @@ class TestGates(unittest.TestCase):
         self.grant(warp=True)
         calls = []
         with mock.patch.object(W, "english_layout", return_value=True), \
+                mock.patch("msbot.farm.input.input_blocked_reason", return_value=None), \
                 mock.patch.object(W, "make_keyboard", return_value="kb"), \
                 mock.patch.object(W, "type_command", lambda kb, m: calls.append(("type", m))), \
                 mock.patch("tools.lab_batch.release_keys", lambda: calls.append(("release",))), \
                 mock.patch.object(W, "verify", return_value=(True, 8)), mock.patch.object(W.time, "sleep"):
             self.assertEqual(W.main(["104040001"]), 0)
         self.assertEqual(calls, [("release",), ("type", "104040001"), ("release",)])
+
+    def test_refused_when_the_s1_start_gate_refuses(self):
+        self.grant(warp=True); typed = []
+        with mock.patch.object(W, "english_layout", return_value=True), \
+                mock.patch("msbot.farm.input.input_blocked_reason", return_value="not the Cosmic lab client"), \
+                mock.patch.object(W, "type_command", lambda *a, **k: typed.append(a)):
+            self.assertEqual(W.main(["104040001"]), 1)
+        self.assertEqual(typed, [])
 
     def test_grant_cli_sets_warp_only_with_input(self):
         G.main(["--quote", "q", "--map", "104040001", "--warp"])
