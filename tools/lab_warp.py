@@ -101,6 +101,11 @@ def main(argv=None):
         why = f"map {map_id} is not in the geometry catalog"
     if why is None and not english_layout():
         why = "the lab client's keyboard layout is not English (the chat text would be wrong)"
+    if why is None:                                     # the S1 start gate, exactly as the session tool applies it
+        import os
+        os.environ.setdefault("MSBOT_LAB", "1"); os.environ.setdefault("MSBOT_TEST_800X600", "1")
+        from msbot.farm.input import _foreground_hwnd, input_blocked_reason
+        why = input_blocked_reason(_foreground_hwnd())
     if why:
         print("warp refused: " + why); _log(f"REFUSED {map_id}: {why}"); return 1
     release_keys()
