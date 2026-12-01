@@ -4,12 +4,14 @@ decide (find_marker_ref / reference_marker). Without a confirmed reference the o
 Synthetic minimaps with a known true centre, real labelled HHG II / FSoE crops, and one end-to-end dry session of the
 real session tool on a recorded HHG II stall frame."""
 import json
+import os
 import tempfile
 import time
 import types
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -209,6 +211,11 @@ class TestRealLabelled(unittest.TestCase):
 class TestSessionToolEndToEnd(unittest.TestCase):
     """the REAL session tool (dry run, no keyboard) on a recorded HHG II stall frame: the logged marker is the
     reference marker, where the engine alone has no position or a wrong one."""
+
+    def setUp(self):
+        # the session tool sets the lab environment for its start gate; restore the whole process environment after
+        # every test, also when it fails, so later test modules never run in lab mode (as tests/test_lab_warp.py)
+        env = mock.patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
 
     def test_dry_session_logs_the_reference_marker(self):
         from msbot import capture as C
