@@ -418,6 +418,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Margin corrected: J_use = J - measurement (0.2 sprite / 1.0 marker) - 0.5 landing, gate on J_use (4.24 >= the FSoE escape's 3.1).
     - T1 localization dependency: jump legs only after the height has been confirmed at a locally unambiguous spot.
     - Recommendation: T1 offline (rev 3). Awaiting the user's approval; T1 not started.
+  - T1 jump-up IMPLEMENTED (user-approved minimal offline implementation; checkpoint 632c75a, tag `t1-jump-up-offline`; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/T1_JUMP_UP_REPORT.md`).
+    - What: verified jump-up legs from platforms WITHOUT an accessible rope leg toward the nearest platform WITH one (msbot/smart_patrol/jumps.py). Physics fixed from Step 0 (79 world px / map scale), no per-session calibration.
+    - Guards: a trusted-height gate (the floor-piece limitation never jumps), settled-landing verification, 2 failures -> the edge is avoided.
+    - Tests: test_smart_patrol_jumps 9 OK; targeted 225 OK; replays 30/32 identical (the 2 on rope-less platforms); mock 32/32 identical.
+    - Independent review: 2 blockers fixed; re-check found no blocker. FSoE ground escape 0 -> 9 -> 13 -> 14 in the model.
+    - Live: UNVERIFIED. One bounded live validation is proposed, awaiting the user's approval.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
