@@ -119,9 +119,9 @@ class TestRetention(unittest.TestCase):
 
     def test_frames_are_grabbed_first_and_kept_only_while_the_lab_client_is_in_front(self):
         """review B1: the live capture finds its window on the first grab, so grab() must run before the check."""
-        src, fronts, t0 = Src(), iter([False] * 5 + [True] * 10_000), time.monotonic()
-        out = self.dir / "b1.mp4"
-        n, skipped = V.record(src, out, lambda: time.monotonic() - t0 > 0.6, foreground=lambda: next(fronts))
+        src, fronts = Src(), iter([False] * 5 + [True] * 10_000)
+        out = self.dir / "b1.mp4"                                   # stop by frames, not time: opening the H.264
+        n, skipped = V.record(src, out, lambda: src.i >= 20, foreground=lambda: next(fronts))   # encoder takes ~0.6 s
         self.assertGreater(src.i, n); self.assertEqual(skipped, 5); self.assertGreater(n, 5)
 
     def test_mark_and_register(self):
