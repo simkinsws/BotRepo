@@ -6,11 +6,12 @@ the UI mode, at START and on every key-down."""
 import os
 import sys
 import unittest
+import uuid
 from unittest import mock
 
 from msbot.farm import input as inp
-from msbot.farm.input import (CLASSIC_GAME_EXE, LAB_GAME_EXE, EmergencyStop, InputEngine, InputRefused,
-                              authorized_foreground, environment_blocked_reason, input_blocked_reason,
+from msbot.farm.input import (CLASSIC_GAME_EXE, LAB_GAME_EXE, EmergencyStop, InputEngine, InputOwnedElsewhere,
+                              InputOwner, InputRefused, authorized_foreground, environment_blocked_reason, input_blocked_reason,
                               target_blocked_reason)
 
 UNRELATED = ("calculator.exe", "calc.exe", "notepad.exe", "explorer.exe", "python.exe", "msedge.exe", "chrome.exe",
@@ -117,7 +118,10 @@ class TestPerKeyGate(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "win32", "Win32Keyboard needs Windows")
 class TestKeyboardRefusesKeyDowns(unittest.TestCase):
     def kb(self, authorize=None):
-        k = inp.Win32Keyboard(authorize=authorize)
+        # I1a: an input owner of its own per keyboard (never the session-wide one: a test must not hold real input,
+        # and one keyboard's ownership must not make the next keyboard's S1 refusals pass for the wrong reason)
+        k = inp.Win32Keyboard(authorize=authorize, owner=InputOwner("Local\\MSFarmBot.S1Test." + uuid.uuid4().hex))
+        self.addCleanup(k.release_owner)
         k.user32 = mock.Mock(); k.user32.SendInput.return_value = 1     # never the real SendInput
         return k
 
@@ -125,8 +129,9 @@ class TestKeyboardRefusesKeyDowns(unittest.TestCase):
         with lab(False):
             k = self.kb()
             self.assertIs(k.authorize, authorized_foreground)
-            with self.assertRaises(InputRefused):
+            with self.assertRaises(InputRefused) as cm:
                 k.down("right")
+            self.assertNotIsInstance(cm.exception, InputOwnedElsewhere)       # refused by S1, not by ownership
             k.user32.SendInput.assert_not_called()
 
     def test_classic_or_unrelated_foreground_never_gets_a_key_down(self):
@@ -134,8 +139,9 @@ class TestKeyboardRefusesKeyDowns(unittest.TestCase):
             with lab(True), mock.patch.object(inp, "_foreground_hwnd", return_value=5), \
                     mock.patch("msbot.capture.window_process_name", return_value=name):
                 k = self.kb()
-                with self.assertRaises(InputRefused):
+                with self.assertRaises(InputRefused) as cm:
                     k.down("left")
+                self.assertNotIsInstance(cm.exception, InputOwnedElsewhere, name)   # refused by S1, not by ownership
                 k.user32.SendInput.assert_not_called()
 
     def test_lab_client_in_front_gets_the_key(self):

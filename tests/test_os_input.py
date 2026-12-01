@@ -42,6 +42,7 @@ class TestRealSendInput(unittest.TestCase):
             w.close(); self.skipTest("Windows did not bring the test window to the front: nothing was sent")
         # our OWN test window (not a game): its own foreground check replaces the S1 lab-client gate for this test only
         eng = InputEngine(Win32Keyboard(authorize=is_fg), is_fg, EmergencyStop())
+        self.addCleanup(eng.release_owner)       # I1a: real keys -> the real input owner, released after the test
         lat = []
         for key, qt_key in (("right", Qt.Key.Key_Right), ("left", Qt.Key.Key_Left)) * 3:
             n = len(got)
