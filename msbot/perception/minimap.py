@@ -204,3 +204,28 @@ def find_marker(frame, rect, cfg, near=None, style="classic"):
         return None, Status.AMBIGUOUS, f"{len(comps)} marker-coloured blobs: {where}"
     cx, cy = comps[0][:2]
     return (round(cx, 1), round(cy, 1)), Status.OK, f"blob {comps[0][2]}x{comps[0][3]}"
+
+
+REF_MATCH = 50.0    # BGR distance: a marker-coloured pixel this close to the map's own art at that spot IS that art.
+# Measured on HHG II / FSoE recordings (MARKER_ALTERNATIVES_REPORT.md, 2026-12-01): static art p99 58 (MP4), marker
+# pixels lying over marker-coloured art >= 72; the labelled results were identical for 40-65.
+
+
+def find_marker_ref(crop, art, offset, cfg, near=None, style="classic"):
+    """find_marker on one minimap crop with the map's OWN art left out (stateless). art: the map's catalog minimap
+    image (black background, no player marker); offset: (dx, dy) of a CONFIRMED registration of that image on this
+    crop. Only marker-coloured pixels whose colour matches the art at the same spot are left out, so a marker drawn over
+    marker-coloured map art (HHG II hay bales, 2026-12-01) keeps its own pixels; then the unchanged rules decide.
+    Returns find_marker's (pos, status, detail), or None when the art does not overlap the crop (no reference)."""
+    h, w = crop.shape[:2]; ah, aw = art.shape[:2]; dx, dy = (int(v) for v in offset[:2])
+    y1, y2, x1, x2 = max(0, dy), min(h, dy + ah), max(0, dx), min(w, dx + aw)
+    if y2 <= y1 or x2 <= x1 or art.ndim != 3 or crop.ndim != 3:
+        return None
+    ref = np.zeros_like(crop); ref[y1:y2, x1:x2] = art[y1 - dy:y2 - dy, x1 - dx:x2 - dx, :3]
+    lo, hi = np.array(cfg.marker_hsv_lower, np.uint8), np.array(cfg.marker_hsv_upper, np.uint8)
+    same = ((cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV), lo, hi) > 0)
+            & (cv2.inRange(cv2.cvtColor(ref, cv2.COLOR_BGR2HSV), lo, hi) > 0)
+            & (np.linalg.norm(crop.astype(np.float32) - ref.astype(np.float32), axis=2) <= REF_MATCH))
+    clean = crop.copy(); clean[same] = 0
+    pos, st, det = find_marker(clean, (0, 0, w, h), cfg, near, style)
+    return pos, st, f"{det} [map art left out: {int(same.sum())} px]"

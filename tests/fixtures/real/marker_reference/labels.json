@@ -1,0 +1,113 @@
+{
+ "_source": "visual labels, C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/marker_gt/ground_truth.json (MARKER_ALTERNATIVES_REPORT.md); engine_marker = the unchanged rule's result on that frame (cosmic style, 1 s hint)",
+ "labels": {
+  "s2_0039.50": {
+   "map": "104040001",
+   "gt": [
+    131.5,
+    91.5
+   ],
+   "case": "stall: stationary, partly on bale (pale centre visible)",
+   "engine_marker": null,
+   "engine_status": "AMBIGUOUS"
+  },
+  "s2_0054.20": {
+   "map": "104040001",
+   "gt": [
+    136.5,
+    91.5
+   ],
+   "case": "after knock-back: on bale (window edge)",
+   "engine_marker": null,
+   "engine_status": "AMBIGUOUS"
+  },
+  "s2_0072.50": {
+   "map": "104040001",
+   "gt": [
+    131.5,
+    91.5
+   ],
+   "case": "after 2nd knock-back: back at stall spot (pale centre)",
+   "engine_marker": null,
+   "engine_status": "AMBIGUOUS"
+  },
+  "s1_0016.40": {
+   "map": "104040001",
+   "gt": [
+    20.5,
+    102.5
+   ],
+   "case": "covering most of bale",
+   "engine_marker": [
+    20.8,
+    102.7
+   ],
+   "engine_status": "OK"
+  },
+  "s1_0057.20": {
+   "map": "104040001",
+   "gt": [
+    18.5,
+    102.5
+   ],
+   "case": "11 s gap start: overlapping bale's left column",
+   "engine_marker": [
+    19.3,
+    102.4
+   ],
+   "engine_status": "OK"
+  },
+  "s1_0060.00": {
+   "map": "104040001",
+   "gt": [
+    29.5,
+    102.5
+   ],
+   "case": "11 s gap: clean, moving",
+   "engine_marker": [
+    29.5,
+    102.6
+   ],
+   "engine_status": "OK"
+  },
+  "s1_0012.00": {
+   "map": "104040001",
+   "gt": [
+    55.5,
+    102.5
+   ],
+   "case": "clean",
+   "engine_marker": [
+    55.5,
+    102.5
+   ],
+   "engine_status": "OK"
+  },
+  "fs_0025.03": {
+   "map": "100040000",
+   "gt": [
+    24.5,
+    100.5
+   ],
+   "case": "FSoE clean, stationary",
+   "engine_marker": [
+    24.5,
+    100.5
+   ],
+   "engine_status": "OK"
+  }
+ },
+ "stall_frame": {
+  "file": "hhg2_stall_frame_45.00.png",
+  "map": "104040001",
+  "gt": [
+   131.5,
+   91.5
+  ],
+  "gt_frame": [
+   134.5,
+   158.5
+  ],
+  "_note": "gt is local to the replay's minimap rect (3, 67, 202, 201); gt_frame is in frame pixels"
+ }
+}

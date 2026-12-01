@@ -155,7 +155,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     from msbot.smart_patrol import geograph as GG
     from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
     from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession
-    from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset
+    from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset, reference_marker
 
     cat = GC.Catalog(GC.ROOT)
     if not cat.has(args.map):
@@ -194,6 +194,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
         o = eng_p.process(f); off = None
         if o.minimap is not None:
             x1, y1, x2, y2 = (int(v) for v in o.minimap.rect); off = reg(f.image[y1:y2, x1:x2])
+            o = reference_marker(o, f.image, reg, off, prof.minimap)    # map art left out (confirmed reference only)
         return f, o, off
 
     offs = [frame()[2] for _ in range(8)]                                 # registration check (read-only)

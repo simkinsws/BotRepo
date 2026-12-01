@@ -52,6 +52,7 @@ class MinimapObs:
     rect: tuple              # (x1, y1, x2, y2) of the minimap content area in frame pixels
     source: str              # "auto" (detected in this frame) | "manual" (calibrated) | "previous" (last good auto)
     age_s: float = 0.0       # for source="previous": seconds since it was last detected
+    marker_style: str = "classic"   # marker look find_marker used on this frame ("cosmic" in the lab client)
 
 
 @dataclass(frozen=True)

@@ -393,8 +393,8 @@ class PerceptionEngine:
         pos, st, det = find_marker(img, mm.rect, cfg, near, style)
         if pos is not None:
             self._last_marker = (pos, now)
-        return dict(minimap=mm, minimap_status=Status.OK, minimap_detail=detail, marker=pos, marker_status=st,
-                    marker_detail=det)
+        return dict(minimap=replace(mm, marker_style=style), minimap_status=Status.OK, minimap_detail=detail,
+                    marker=pos, marker_status=st, marker_detail=det)
 
 def _split(r, key):
     if isinstance(r, Exception):

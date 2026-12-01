@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..farm.config import FarmConfig
 from .controller import Controller, SmartPatrolConfig
-from .localize import RegistrationOffset
+from .localize import RegistrationOffset, reference_marker
 from .monster_source import from_rb8
 
 log = logging.getLogger("msbot.smart_patrol")
@@ -120,8 +120,9 @@ class DryRun:
         if mm is not None and r.image is not None:
             x1, y1, x2, y2 = (int(v) for v in mm.rect); crop = r.image[y1:y2, x1:x2]
         off = self.reg(crop) if crop is not None else None
+        obs = reference_marker(r.obs, r.image, self.reg, off)            # map art left out (confirmed reference only)
         mv = from_rb8(rb8_result) if rb8_result is not None and rb8_result.map_id == map_id else None
-        it = self.ctl.tick(r.obs, off, mv, now)
+        it = self.ctl.tick(obs, off, mv, now)
         L = self.ctl.last_loc if it.state != "LATCHED" else None
         if L is not None:
             st["loc"][L.status] = st["loc"].get(L.status, 0) + 1
@@ -129,7 +130,7 @@ class DryRun:
                    state=it.state, action=it.action, reason=it.reason, platform=it.platform,
                    would_send=it.action if it.state not in ("PAUSED", "LATCHED") else None,
                    leg=None if it.leg is None else [it.leg.rope, it.leg.direction, it.leg.to],
-                   level_change=it.accepted_level_change, marker=r.obs.marker,
+                   level_change=it.accepted_level_change, marker=obs.marker,
                    offset=None if off is None else [off[0], off[1], round(off[2], 3)],
                    height=self.ctl.loc.height(), monsters=None if mv is None else len(mv.monsters),
                    monster_age_ms=None if mv is None else round(mv.age(now) * 1000),

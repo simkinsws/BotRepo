@@ -8,8 +8,10 @@ Marker height: estimated per session (mode of floor gaps of samples not near a r
 UNCERTAIN ("calibrating") until established - never forced. Constants are the frozen accepted values."""
 import statistics
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from ..config import MinimapConfig
+from ..perception.minimap import find_marker_ref
 from . import geograph as GG
 
 FLOOR_OK = 0.80                       # = msbot.geometry.FLOOR_OK (registration confirmed)
@@ -117,6 +119,26 @@ class RegistrationOffset:
             self.last = None
         _, dx, dy = self._reg(crop, self.geo, sized=True, step=self.STEP, art_x=self.ART_X); self.registrations += 1
         return self._confirmed(crop, dx, dy)
+
+
+def reference_marker(obs, image, reg, off, cfg=None):
+    """Smart Patrol's marker on one frame (2026-12-01, MARKER_ALTERNATIVES_REPORT.md). With a CONFIRMED registration
+    (off[2] >= FLOOR_OK) of the map's catalog art on this frame's minimap, the marker comes from find_marker_ref: the
+    map's own art left out, the unchanged rules, the engine's marker of the same frame as the continuity hint and the
+    engine's marker style. That result is authoritative, also when it finds no marker (the engine may have taken map
+    art for it). Without a confirmed reference (no registration, below FLOOR_OK, no minimap, no overlap) the
+    observation is returned UNCHANGED. Stateless. reg: the RegistrationOffset that produced `off`; cfg: the profile's
+    MinimapConfig (default values if None)."""
+    if obs is None or off is None or off[2] < FLOOR_OK or obs.minimap is None or image is None:
+        return obs
+    x1, y1, x2, y2 = (int(v) for v in obs.minimap.rect)
+    crop = image[y1:y2, x1:x2]
+    if crop.size == 0:
+        return obs
+    r = find_marker_ref(crop, reg.geo["art"], off[:2], cfg or MinimapConfig(), obs.marker, obs.minimap.marker_style)
+    if r is None:
+        return obs
+    return replace(obs, marker=r[0], marker_status=r[1], marker_detail=r[2])
 
 
 class Localizer:
