@@ -5,6 +5,8 @@
   options: --map 104030001 (catalog id, default Mushroom Garden)  --jump-grab (rope entry by jump + up)
            --estop-test (input: walk only, waits for F12 and measures the key release)  --seconds <= 300
            --validate (strict validation: an optional technical test mode that latches on unverified transitions)
+           --stop-file <path> (the session ends normally - keys released - once that file exists; lab batch runner)
+           --runs-dir <dir> (where session_<ts>/ is written)  --frames (a half-size JPEG every 0.5 s, for review GIFs)
 PRODUCT (recovery) mode is the default (D70): ordinary gameplay failures re-plan instead of ending the session; every
 accepted climb is logged as verified / unverified ('verified' field) and an unverified one never counts as a success.
 The genuine safety guards are the same in both modes.
@@ -62,6 +64,9 @@ def parse(argv=None):
     ap.add_argument("--estop-test", action="store_true")
     ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)
+    ap.add_argument("--stop-file", default=None, help="end the session normally once this file exists")
+    ap.add_argument("--runs-dir", default=None, help="directory for session_<ts>/ (default data_lab/smart_patrol_runs)")
+    ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
     a = ap.parse_args(argv)
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
@@ -106,8 +111,23 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     src = source or WindowSource(args.title or app.get("window_title") or "MapleStory")
     eng_p = PerceptionEngine(prof); eng_p.monster_search = False
     reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
-    runs = runs_dir if runs_dir is not None else ROOT / "data_lab" / "smart_patrol_runs"
+    runs = (runs_dir if runs_dir is not None else Path(args.runs_dir) if args.runs_dir
+            else ROOT / "data_lab" / "smart_patrol_runs")
     out = runs / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
+    stop_file = Path(args.stop_file) if args.stop_file else None
+    frames_dir = out / "frames" if args.frames else None
+    if frames_dir is not None:
+        frames_dir.mkdir()
+    last_frame = [None]
+
+    def save_frame(image, t):
+        """review evidence only: a half-size JPEG every 0.5 s (never used for any decision)."""
+        if frames_dir is None or image is None or (last_frame[0] is not None and t - last_frame[0] < 0.5):
+            return
+        import cv2
+        last_frame[0] = t
+        small = cv2.resize(image, (image.shape[1] // 2, image.shape[0] // 2), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(frames_dir / f"frame_{t:07.2f}.jpg"), small, [cv2.IMWRITE_JPEG_QUALITY, 70])
 
     def frame():
         f = src.grab()
@@ -150,6 +170,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     try:
         while time.monotonic() - t0 < args.seconds and not ses.stopped:
             s = time.perf_counter()
+            if stop_file is not None and stop_file.exists():               # external stop request (batch runner)
+                ses.stop("stop request"); break
             if args.estop_test:                                              # walk only, until F12
                 from msbot.smart_patrol.controller import Intent
                 ses.ex.apply(Intent("TRAVEL", "right" if int(time.monotonic() - t0) % 4 < 2 else "left"))
@@ -158,6 +180,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
             else:
                 f, o, off = frame()
                 ses.tick(o, off, None, image=f.image)
+                save_frame(f.image, time.monotonic() - t0)
             if int(time.monotonic() - t0) % 5 == 0:
                 rams.append(_process_ram_mb())
             time.sleep(max(0.0, 0.1 - (time.perf_counter() - s)))

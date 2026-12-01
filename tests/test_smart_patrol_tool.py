@@ -2,6 +2,7 @@
 keyboard and never sends anything."""
 import json
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -64,6 +65,25 @@ class TestDrySession(unittest.TestCase):
         self.assertGreater(sum(s["counts"].values()), 5)
         decided = sum(v for k, v in s["counts"].items() if k not in ("PAUSED", "LATCHED", "None", None))
         self.assertGreater(decided, 0)                                  # the controller got past calibration
+
+    def test_batch_options_stop_file_runs_dir_and_frames(self):
+        """lab batch runner hooks: --runs-dir, --frames (review JPEGs only) and --stop-file (a NORMAL end)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        runs, stop = Path(tmp.name) / "runs", Path(tmp.name) / "stop_request"
+        threading.Timer(3.0, stop.touch).start()
+        t = time.monotonic()
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            rc = T.main(["--map", "104040001", "--seconds", "20", "--runs-dir", str(runs), "--stop-file", str(stop),
+                         "--frames"], source=Replay(), confirm=lambda: self.fail("asked in a dry run"))
+        self.assertEqual(rc, 0)
+        self.assertLess(time.monotonic() - t, 15.0)                     # ended by the request, not the 20 s limit
+        d, = runs.glob("session_*")
+        s = json.loads((d / "summary.json").read_text())
+        self.assertEqual(s["end"], "stop request"); self.assertFalse(s["live"])
+        jpgs = sorted((d / "frames").glob("*.jpg"))
+        self.assertGreaterEqual(len(jpgs), 2)
+        self.assertEqual(cv2.imread(str(jpgs[0])).shape[1], 400)         # half of the 800 px client
 
 
 @unittest.skipUnless((MG / "ev_00049.jpg").exists(), "Mushroom Garden recording unavailable")

@@ -1,0 +1,128 @@
+"""tools/lab_batch.py OFFLINE: real child processes of a STUB session (tests/lab_batch_stub.py; no game, no keys) and a
+fake key release. Checks the independent supervisor: hard kill, key release after every session (crash and kill
+included), the batch stop rules, the one typed YES, the hang-start stop request, caps, report and GIFs."""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tools import lab_batch as B
+
+STUB = [sys.executable, str(Path(__file__).resolve().parent / "lab_batch_stub.py")]
+
+
+class Run:
+    def __init__(self, tc, mode, argv, confirm=lambda: "YES", **kw):
+        tmp = tempfile.TemporaryDirectory(); tc.addCleanup(tmp.cleanup)
+        self.released = []
+        with mock.patch.dict(os.environ, {"STUB_MODE": mode}):
+            self.rc = B.main(["--map", "100040000", "--out", tmp.name, "--seed", "1"] + argv, child=STUB,
+                             release_fn=lambda: self.released.append(time.monotonic()), confirm=confirm,
+                             kill_grace=1.0, poll_s=0.05, **kw)
+        self.bdir = next(Path(tmp.name).glob("batch_*"))
+        self.batch = json.loads((self.bdir / "batch.json").read_text())
+        self.report = (self.bdir / "report.md").read_text(encoding="utf-8")
+
+
+SHORT = ["--min-seconds", "0.8", "--max-seconds", "1.0", "--hang-share", "0"]
+
+
+class TestBatch(unittest.TestCase):
+    def test_dry_batch_runs_all_sessions_and_never_releases_or_asks(self):
+        r = Run(self, "normal", ["--sessions", "3"] + SHORT, confirm=lambda: self.fail("asked in a dry batch"))
+        self.assertEqual(r.rc, 0)
+        self.assertEqual(len(r.batch["sessions"]), 3); self.assertIsNone(r.batch["stopped"])
+        self.assertEqual(r.released, [])                                  # DRY: no keys -> nothing to release
+        self.assertTrue(all(s["end"].startswith("session time limit") for s in r.batch["sessions"]))
+        self.assertTrue(all(s["gif"] and Path(s["gif"]).exists() for s in r.batch["sessions"]))   # REAL-frame GIFs
+        self.assertIn("| 1 | open ground |", r.report)
+
+    def test_input_needs_one_typed_yes_for_the_whole_batch(self):
+        r = Run(self, "normal", ["--sessions", "2", "--input"] + SHORT)
+        sessions = r.batch["sessions"]
+        self.assertEqual(len(sessions), 2)
+        for s in sessions:                                                  # the YES was passed on to every session
+            self.assertEqual(json.loads((Path(s["folder"]) / "summary.json").read_text())["stub_stdin"], "YES")
+        self.assertEqual(len(r.released), 2)                                # a release after EVERY session
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)  # not confirmed: nothing starts
+        spawned = []
+        rc = B.main(["--map", "100040000", "--out", tmp.name, "--input"] + SHORT, confirm=lambda: "yes",
+                    spawn_fn=lambda cmd, yes: spawned.append(cmd), release_fn=lambda: None)
+        self.assertEqual((rc, spawned, list(Path(tmp.name).iterdir())), (3, [], []))
+
+    def test_hard_kill_and_release_when_the_child_hangs(self):
+        t = time.monotonic()
+        r = Run(self, "hang", ["--sessions", "3", "--input"] + SHORT)
+        self.assertLess(time.monotonic() - t, 8.0)
+        self.assertEqual(len(r.batch["sessions"]), 1)
+        self.assertTrue(r.batch["sessions"][0]["killed"])
+        self.assertIn("killed at the hard limit", r.batch["stopped"])
+        self.assertEqual(len(r.released), 1)
+
+    def test_crash_stops_the_batch_after_a_release(self):
+        r = Run(self, "crash", ["--sessions", "3", "--input"] + SHORT)
+        self.assertEqual(len(r.batch["sessions"]), 1); self.assertIn("no summary", r.batch["stopped"])
+        self.assertEqual(len(r.released), 1)
+
+    def test_a_safety_stop_ends_the_batch(self):
+        r = Run(self, "lost", ["--sessions", "3"] + SHORT)
+        self.assertEqual(len(r.batch["sessions"]), 1); self.assertIn("character lost", r.batch["stopped"])
+
+    def test_a_refused_input_gate_ends_the_batch(self):
+        r = Run(self, "refused", ["--sessions", "3", "--input"] + SHORT)
+        self.assertEqual(len(r.batch["sessions"]), 1); self.assertIn("gate refused", r.batch["stopped"])
+
+    def test_two_sessions_in_a_row_without_localization_end_the_batch(self):
+        r = Run(self, "unlocalized", ["--sessions", "5"] + SHORT)
+        self.assertEqual(len(r.batch["sessions"]), 2)
+        self.assertEqual(r.batch["stopped"], "two sessions in a row without localization")
+
+    def test_stop_file_ends_the_running_session_normally_and_the_batch(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        def drop():
+            for _ in range(100):
+                b = list(Path(tmp.name).glob("batch_*"))
+                if b and list(b[0].glob("s01")):
+                    (b[0] / "STOP").touch(); return
+                time.sleep(0.02)
+        threading.Thread(target=drop, daemon=True).start()
+        with mock.patch.dict(os.environ, {"STUB_MODE": "normal"}):
+            B.main(["--map", "100040000", "--out", tmp.name, "--sessions", "3", "--min-seconds", "5", "--max-seconds",
+                    "5", "--hang-share", "0"], child=STUB, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+        batch = json.loads(next(Path(tmp.name).glob("batch_*/batch.json")).read_text())
+        self.assertEqual(len(batch["sessions"]), 1)
+        self.assertEqual(batch["sessions"][0]["end"], "stop request")
+        self.assertEqual(batch["stopped"], "operator STOP file")
+
+    def test_hang_share_ends_a_session_while_on_the_rope(self):
+        r = Run(self, "climb", ["--sessions", "1", "--min-seconds", "3", "--max-seconds", "3", "--hang-share", "1"])
+        s = r.batch["sessions"][0]
+        self.assertEqual(s["end"], "stop request"); self.assertTrue(s["hang_requested"])
+
+    def test_caps(self):
+        a = B.parse(["--map", "1", "--sessions", "99", "--max-seconds", "999", "--total-minutes", "999"])
+        self.assertEqual((a.sessions, a.max_seconds, a.total_minutes), (B.MAX_SESSIONS, B.MAX_SECONDS, B.MAX_TOTAL_MIN))
+
+    def test_total_time_cap(self):
+        r = Run(self, "normal", ["--sessions", "5", "--total-minutes", "0.04"] + SHORT)    # 2.4 s
+        self.assertEqual(r.batch["stopped"], "total time cap")
+        self.assertLess(len(r.batch["sessions"]), 5)
+
+
+class TestStartKind(unittest.TestCase):
+    def test_classification_from_the_first_decisions(self):
+        mk = lambda st, kind, why="": dict(t=0.1, state=st, loc=[kind, None, None, None, None, ""], reason=why)   # noqa: E731
+        self.assertEqual(B.start_kind([mk("SEARCH", "PLATFORM")]), "open ground")
+        self.assertEqual(B.start_kind([mk("PAUSED", "UNCERTAIN"), mk("SEARCH", "PLATFORM")]), "edge / between surfaces")
+        self.assertEqual(B.start_kind([mk("PAUSED", "ROPE"), mk("RECOVER", "ROPE", "start-up descent attempt (1.0 s, "
+                                       "bounded; downward response observed)")]), "on a rope (descent attempt answered)")
+        self.assertEqual(B.start_kind([]), "not localized")
+
+
+if __name__ == "__main__":
+    unittest.main()
