@@ -44,4 +44,4 @@ log.close()
 live = a.input and mode != "refused"
 (out / "summary.json").write_text(json.dumps(dict(live=live, gate=None if live else ("refused by stub" if a.input else "dry run"),
                                                   map=a.map, end=end, events={"displaced": 0, "startup step": 0},
-                                                  stub_stdin=answer)))
+                                                  stub_stdin=answer, lab_batch_env=os.environ.get("MSBOT_LAB_BATCH"))))

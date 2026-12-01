@@ -23,11 +23,26 @@ class TestGates(unittest.TestCase):
 
     def test_fail_closed(self):
         ok = lambda h: None                                            # noqa: E731
-        self.assertIn("dry run", T.gate_input(self.args(input=False), 1, True, lambda: "YES", ok))
-        self.assertEqual(T.gate_input(self.args(), 1, True, lambda: "YES", lambda h: "not the lab"), "not the lab")
-        self.assertIn("does not match", T.gate_input(self.args(), 1, False, lambda: "YES", ok))
-        self.assertIn("not confirmed", T.gate_input(self.args(), 1, True, lambda: "yes please", ok))
-        self.assertIsNone(T.gate_input(self.args(), 1, True, lambda: "YES", ok))
+        env = {}                                                       # the operator's own terminal
+        self.assertIn("dry run", T.gate_input(self.args(input=False), 1, True, lambda: "YES", ok, env))
+        self.assertEqual(T.gate_input(self.args(), 1, True, lambda: "YES", lambda h: "not the lab", env), "not the lab")
+        self.assertIn("does not match", T.gate_input(self.args(), 1, False, lambda: "YES", ok, env))
+        self.assertIn("not confirmed", T.gate_input(self.args(), 1, True, lambda: "yes please", ok, env))
+        self.assertIsNone(T.gate_input(self.args(), 1, True, lambda: "YES", ok, env))
+
+    def test_from_a_claude_code_agent_only_inside_the_batch_runner_under_a_lab_grant(self):
+        """agents' commands carry CLAUDECODE=1: input only as a lab_batch child (MSBOT_LAB_BATCH=1) under a valid grant,
+        re-checked here; every other gate still applies afterwards."""
+        ok = lambda h: None                                            # noqa: E731
+        no = lambda *a: self.fail("asked")                              # noqa: E731
+        agent = {"CLAUDECODE": "1"}
+        self.assertIn("not started by the batch runner", T.gate_input(self.args(), 1, True, no, ok, agent))
+        child = dict(agent, MSBOT_LAB_BATCH="1")
+        self.assertIn("no lab grant", T.gate_input(self.args(seconds=60.0), 1, True, no, ok, child,
+                                                    lambda *a: "no lab grant"))
+        self.assertEqual(T.gate_input(self.args(seconds=60.0), 1, True, lambda: "YES", lambda h: "not the lab", child,
+                                      lambda *a: None), "not the lab")             # a grant never skips a gate
+        self.assertIsNone(T.gate_input(self.args(seconds=60.0), 1, True, lambda: "YES", ok, child, lambda *a: None))
 
     def test_seconds_are_capped(self):
         self.assertEqual(T.parse(["--seconds", "9999"]).seconds, T.MAX_SECONDS)

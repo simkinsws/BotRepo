@@ -72,10 +72,23 @@ def parse(argv=None):
     return a
 
 
-def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None):
-    """None if keys may be sent, else the reason (fail closed). blocked_reason injectable for tests."""
+AGENT_REFUSAL = ("game input from a Claude Code agent (CLAUDECODE=1) only inside tools/lab_batch.py under a valid "
+                 "lab grant (the user's approval): ")
+
+
+def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, grant_check=None):
+    """None if keys may be sent, else the reason (fail closed). blocked_reason / env / grant_check injectable."""
     if not args.input:
         return "dry run: --input not given"
+    env = os.environ if env is None else env
+    if env.get("CLAUDECODE") == "1":                                 # started by an agent (user 2026-12-01)
+        if env.get("MSBOT_LAB_BATCH") != "1":
+            return AGENT_REFUSAL + "not started by the batch runner"
+        if grant_check is None:
+            from tools.lab_grant import check as grant_check
+        why = grant_check(args.map, 1, args.seconds, 0.0)
+        if why:
+            return AGENT_REFUSAL + why
     if blocked_reason is None:
         from msbot.farm.input import input_blocked_reason as blocked_reason
     why = blocked_reason(hwnd)

@@ -1,10 +1,12 @@
-"""Lab batch runner - authorised private Cosmic lab ONLY. OFFLINE-validated; using it with --input needs the user's
-separate approval after a SUPERVISED validation of this runner (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/
-UNATTENDED_LAB_ASSESSMENT.md). Classic is never a target (the session tool's gates refuse it).
+"""Lab batch runner - authorised private Cosmic lab ONLY. Unattended input needs the user's separate approval after a
+SUPERVISED validation of this runner (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/UNATTENDED_LAB_ASSESSMENT.md). Classic is
+never a target (the session tool's gates refuse it).
 
   DRY (default, no key ever sent):  .venv-ui\\Scripts\\python.exe -m tools.lab_batch --map 100040000 --sessions 3
-  INPUT: add --input  -> ONE typed YES for the whole batch; every session still passes every gate of
-         tools/smart_patrol_session.py (lab environment + lab client, map registration, leases, watchdog, F12, ...)
+  INPUT: add --input. From the operator's terminal: ONE typed YES for the whole batch. From a Claude Code agent
+         (CLAUDECODE=1): only under a valid lab grant (tools/lab_grant.py: the user's approval, expiry, map, bounds),
+         re-checked by every session. Every session still passes every gate of tools/smart_patrol_session.py (lab
+         environment + lab client in the foreground, map registration, leases, watchdog, F12, ...).
 
 Runs the UNCHANGED session tool back to back as child processes; each session starts where the previous one ended.
   - lengths vary between --min-seconds and --max-seconds; with probability --hang-share a session is ended (the
@@ -17,6 +19,7 @@ Evidence: data_lab/lab_batches/batch_<ts>/ - s01.../session_<ts>/ (session.jsonl
 batch.json, report.md, review GIFs (REAL frames, --frames)."""
 import argparse
 import json
+import os
 import random
 import subprocess
 import sys
@@ -61,8 +64,9 @@ def release_keys():
 
 
 def spawn(cmd, yes):
+    env = dict(os.environ, MSBOT_LAB_BATCH="1")                      # the session tool re-checks the grant itself
     p = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                         text=True)
+                         text=True, env=env)
     try:
         p.stdin.write("YES\n" if yes else "\n"); p.stdin.close()     # the batch's ONE typed YES, passed on
     except OSError:
@@ -170,6 +174,13 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     a = parse(argv)
     rng = random.Random(a.seed)
     plan = [rng.uniform(a.min_seconds, a.max_seconds) for _ in range(a.sessions)]
+    agent = os.environ.get("CLAUDECODE") == "1"
+    if a.input and agent:                       # started by a Claude Code agent: only under the USER's lab grant
+        from tools.lab_grant import check
+        why = check(a.map, a.sessions, a.max_seconds, a.total_minutes)
+        if why:
+            print(f"input refused: {why}"); return 4
+        confirm = lambda: "YES"                 # noqa: E731 - the grant is the user's approval (quoted in it)
     if a.input:
         ask = confirm or (lambda: input(
             f"\nLAB BATCH: SEND KEYS in {a.sessions} sessions of {a.min_seconds:.0f}-{a.max_seconds:.0f} s on map "

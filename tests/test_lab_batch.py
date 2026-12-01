@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import lab_batch as B
+from tools import lab_grant as G
 
 STUB = [sys.executable, str(Path(__file__).resolve().parent / "lab_batch_stub.py")]
 
@@ -20,7 +21,7 @@ class Run:
     def __init__(self, tc, mode, argv, confirm=lambda: "YES", **kw):
         tmp = tempfile.TemporaryDirectory(); tc.addCleanup(tmp.cleanup)
         self.released = []
-        with mock.patch.dict(os.environ, {"STUB_MODE": mode}):
+        with mock.patch.dict(os.environ, {"STUB_MODE": mode, "CLAUDECODE": ""}):     # the operator's own terminal
             self.rc = B.main(["--map", "100040000", "--out", tmp.name, "--seed", "1"] + argv, child=STUB,
                              release_fn=lambda: self.released.append(time.monotonic()), confirm=confirm,
                              kill_grace=1.0, poll_s=0.05, **kw)
@@ -51,8 +52,9 @@ class TestBatch(unittest.TestCase):
         self.assertEqual(len(r.released), 2)                                # a release after EVERY session
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)  # not confirmed: nothing starts
         spawned = []
-        rc = B.main(["--map", "100040000", "--out", tmp.name, "--input"] + SHORT, confirm=lambda: "yes",
-                    spawn_fn=lambda cmd, yes: spawned.append(cmd), release_fn=lambda: None)
+        with mock.patch.dict(os.environ, {"CLAUDECODE": ""}):              # the operator's terminal
+            rc = B.main(["--map", "100040000", "--out", tmp.name, "--input"] + SHORT, confirm=lambda: "yes", child=STUB,
+                        spawn_fn=lambda cmd, yes: spawned.append(cmd), release_fn=lambda: None)
         self.assertEqual((rc, spawned, list(Path(tmp.name).iterdir())), (3, [], []))
 
     def test_hard_kill_and_release_when_the_child_hangs(self):
@@ -91,7 +93,7 @@ class TestBatch(unittest.TestCase):
                     (b[0] / "STOP").touch(); return
                 time.sleep(0.02)
         threading.Thread(target=drop, daemon=True).start()
-        with mock.patch.dict(os.environ, {"STUB_MODE": "normal"}):
+        with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}):
             B.main(["--map", "100040000", "--out", tmp.name, "--sessions", "3", "--min-seconds", "5", "--max-seconds",
                     "5", "--hang-share", "0"], child=STUB, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
         batch = json.loads(next(Path(tmp.name).glob("batch_*/batch.json")).read_text())
@@ -103,6 +105,37 @@ class TestBatch(unittest.TestCase):
         r = Run(self, "climb", ["--sessions", "1", "--min-seconds", "3", "--max-seconds", "3", "--hang-share", "1"])
         s = r.batch["sessions"][0]
         self.assertEqual(s["end"], "stop request"); self.assertTrue(s["hang_requested"])
+
+    def grant(self, **kw):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        p = Path(tmp.name) / "grant.json"
+        with mock.patch.dict(os.environ, {"MSBOT_LAB_GRANT_FILE": str(p)}):
+            G.main(["--quote", "test approval", "--map", "100040000"] + kw.get("argv", []))
+        if "edit" in kw:
+            g = json.loads(p.read_text()); g.update(kw["edit"]); p.write_text(json.dumps(g))
+        return p
+
+    def agent_batch(self, grant_file, argv=("--sessions", "2")):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        spawned = []
+        env = {"CLAUDECODE": "1", "STUB_MODE": "normal", "MSBOT_LAB_GRANT_FILE": str(grant_file)}
+        with mock.patch.dict(os.environ, env):
+            rc = B.main(["--map", "100040000", "--out", tmp.name, "--input", *argv] + SHORT, child=STUB,
+                        confirm=lambda: self.fail("an agent batch never asks: the grant is the approval"),
+                        release_fn=lambda: spawned.append("release"), kill_grace=1.0, poll_s=0.05)
+        return rc, spawned, tmp.name
+
+    def test_agent_started_input_needs_a_valid_lab_grant(self):
+        missing = Path(tempfile.gettempdir()) / "no_such_grant_xyz.json"
+        for bad in (missing, self.grant(edit={"expires_at": 0}), self.grant(edit={"maps": ["105050000"]}),
+                    self.grant(edit={"quote": ""}), self.grant(argv=["--sessions", "1"])):     # 2 sessions > 1 granted
+            rc, spawned, out = self.agent_batch(bad)
+            self.assertEqual((rc, spawned, list(Path(out).iterdir())), (4, [], []), bad)
+        rc, released, out = self.agent_batch(self.grant())                 # a valid grant: runs, no question asked
+        batch = json.loads(next(Path(out).glob("batch_*/batch.json")).read_text())
+        self.assertEqual((rc, len(batch["sessions"]), released), (0, 2, ["release", "release"]))
+        for s in batch["sessions"]:                                         # children know they run under the batch
+            self.assertEqual(json.loads((Path(s["folder"]) / "summary.json").read_text())["lab_batch_env"], "1")
 
     def test_caps(self):
         a = B.parse(["--map", "1", "--sessions", "99", "--max-seconds", "999", "--total-minutes", "999"])
