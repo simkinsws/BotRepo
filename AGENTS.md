@@ -379,7 +379,18 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Do NOT pursue the remaining start-up edge cases before practical validation: dense rope clusters, small overlapping floor pieces, hanging low on a rope.
     - Known limitations are listed at the top of `C:/GIT/MAPLE_BOT_CONTEXT/HANDOFF.md`.
     - Provide labelled review GIFs (real vs simulated, lightweight) for meaningful milestones (user). Script: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/startup_gifs.py`.
-  - Next (planned for the next day): supervised start tests from operator-chosen positions (platform edge, next to a rope or ladder, on a rope or ladder). Needs the operator and authorization. No implementation or game input before then.
+  - Supervised PRODUCT-mode start tests, 2026-12-01 (user-authorized, operator-chosen; code 61a2d64; evidence `poc_out/run9_*`, `run10a_*`, `run10b_*`, `run10c_*`):
+    - Next to a rope (run 9, 60 s): PASS. Calibrated after one start-up step, then patrolled without a freeze.
+      - The walk overshot a ~1.6 px calibratable window on tiny platform 15 and fell onto the bridge (recovered). ACCEPTED (user) as a known limitation.
+    - Platform edge (run 10a, 30 s): PASS. Calibrated directly; rope 0 descended (verified).
+    - Hanging on ladder 2 / rope 3 (runs 10b/10c): FAIL 0/2. On these short ropes the floor below lay inside the calibration range, so the walk branch ran; left/right do nothing on a rope, so it stayed paused (safe). The user did NOT accept this as a permanent limitation.
+    - Do not investigate platform-end falls again (user).
+  - Hanging-start descent attempt IMPLEMENTED (user-approved; OFFLINE-verified; tag `hanging-start-offline`). Proposal: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/HANGING_START_PROPOSAL.md`.
+    - ONE bounded 'down' attempt per session. It is allowed only after a start-up walk on a verified rope's ROPE reading ended without ANY movement.
+    - The key stays held only while the map position moves down. A downward response confirms a response to the attempt, not that the character was hanging; no movement alone establishes nothing.
+    - Mock: hanging starts calibrated 27 -> 145 of 159, standing starts unchanged (214/224). Replays: only 10b/10c (and the open-loop O3 run B2 artefact) change. Targeted regression 199 OK.
+    - Review GIF: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/gifs_hanging_start/`. Physical effect: UNVERIFIED LIVE.
+  - Next: supervised ladder and rope hanging starts (operator-chosen; needs authorization). Stop rule: two live failures -> stop and reassess. Branch `test-isolation-fixes` (b259984) stays unmerged until the start-up milestone is validated.
 
 ## Validation workflow (user preference D59, 2026-11-30; Claude and Codex)
 
