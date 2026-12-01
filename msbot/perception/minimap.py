@@ -7,9 +7,7 @@ ACQUIRE_FRAMES consecutive frames, then re-verified every frame from its own fou
 silently: a lock is released only after verification failed for longer than the grace time, and every lock/release
 is logged.
 Mode "manual" uses the calibrated rectangle. The marker position is returned only when EXACTLY ONE component of the
-marker colour and size lies inside the rectangle (zero = not visible, several = ambiguous): never guessed.
-Marker-coloured static map art learned in the session (StaticArt) is never returned as, or merged into, the marker
-position (find_marker)."""
+marker colour and size lies inside the rectangle (zero = not visible, several = ambiguous): never guessed."""
 import cv2
 import numpy as np
 
@@ -19,13 +17,10 @@ MIN_W, MIN_H = 60, 40
 SIDE_MIN, MEAN_MIN = 0.7, 0.85      # edge support per side / on average for a box to count as a frame rectangle
 
 
-def marker_components(image, cfg, exclude=None):
-    """[(cx, cy, w, h, area)] of marker-coloured blobs with plausible size, in `image` coordinates. exclude: a boolean
-    mask of pixels to leave out first (learned static map art, see StaticArt)."""
+def marker_components(image, cfg):
+    """[(cx, cy, w, h, area)] of marker-coloured blobs with plausible size, in `image` coordinates."""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, np.array(cfg.marker_hsv_lower, np.uint8), np.array(cfg.marker_hsv_upper, np.uint8))
-    if exclude is not None and exclude.shape == mask.shape:
-        mask[exclude] = 0
     n, _, st, cen = cv2.connectedComponentsWithStats(mask, connectivity=8)
     out = []
     for i in range(1, n):
@@ -178,148 +173,7 @@ def cosmic_dot_like(c, hsv, mask):
     return int(pale.sum()) >= 2 and rim.size > 0 and float(rim[:, 1].mean()) >= COSMIC_RIM_S
 
 
-ART_S, ART_MOVE_PX, ART_TOL, ART_KEEP, ART_MISS_S, ART_MIN_AREA = 3.0, 3.0, 0.75, 0.7, 0.5, 3
-
-
-class StaticArt:
-    """Marker-coloured MAP ART (live HHG II session 2, 2026-12-01: hay bales on the minimap) learned per minimap rect.
-    The player marker merged with a bale; neither a 6x6 dot nor 10 px from the other bale blobs -> AMBIGUOUS for good.
-    A marker-coloured blob (also one too small to be a marker) is learned as art ONLY if it stays at one spot
-    (ART_TOL) for ART_S while the ACCEPTED marker is >= 2 x MARKER_NEAR_R away from it the whole time AND that marker
-    moves >= ART_MOVE_PX meanwhile along a continuous path (a jump of the accepted marker > MARKER_NEAR_R restarts all
-    candidates: its identity is not established). The moving blob is the player, the fixed one is not - so a
-    stationary player marker is never learned (nothing is learned while the marker stands still, and the accepted
-    marker itself is never a candidate). Its pixels are the union over its observations. Art that is not at its spot
-    for ART_MISS_S (minimap scrolled or changed) is dropped. Used only by find_marker."""
-
-    def __init__(self):
-        self.reset()
-
-    def reset(self, rect=None):
-        self.rect, self.cands, self.art, self.prev = rect, [], [], None
-
-    def mask(self, shape):
-        if not self.art or self.art[0]["pix"].shape != shape:
-            return None
-        m = np.zeros(shape, bool)
-        for a in self.art:
-            m |= a["pix"]
-        return m
-
-    def update(self, frame, rect, cfg, marker, now):
-        if rect != self.rect:
-            self.reset(rect)
-        x1, y1, x2, y2 = (int(v) for v in rect)
-        hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-        mask = cv2.inRange(hsv, np.array(cfg.marker_hsv_lower, np.uint8), np.array(cfg.marker_hsv_upper, np.uint8)) > 0
-        keep = []
-        for a in self.art:                                   # still there? (also when the marker overlaps it)
-            if (mask & a["pix"]).sum() >= ART_KEEP * a["pix"].sum():
-                a["seen"] = now
-            if now - a["seen"] <= ART_MISS_S:
-                keep.append(a)
-        self.art = keep
-        if marker is None:                                   # learn only next to an ACCEPTED marker
-            self.cands = [c for c in self.cands if now - c["seen"] <= ART_MISS_S]
-            return
-        if self.prev is not None and ((marker[0] - self.prev[0]) ** 2 + (marker[1] - self.prev[1]) ** 2) ** 0.5 > MARKER_NEAR_R:
-            self.cands = []                                  # the accepted marker jumped: no continuous player path
-        self.prev = marker
-        n, lab, st, cen = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-        far = 2 * MARKER_NEAR_R
-        for i in range(1, n):
-            x, y, w, h, area = st[i]
-            if not (w <= cfg.marker_max_size and h <= cfg.marker_max_size and area >= ART_MIN_AREA):
-                continue
-            cx, cy = float(cen[i][0]), float(cen[i][1])
-            if ((cx - marker[0]) ** 2 + (cy - marker[1]) ** 2) ** 0.5 < far:
-                continue                                     # the marker itself, or too close to tell apart
-            if any(abs(cx - a["c"][0]) <= ART_TOL and abs(cy - a["c"][1]) <= ART_TOL for a in self.art):
-                continue
-            c = next((c for c in self.cands if abs(cx - c["c"][0]) <= ART_TOL and abs(cy - c["c"][1]) <= ART_TOL), None)
-            if c is None:
-                self.cands.append(dict(c=(cx, cy), t0=now, seen=now, lo=list(marker), hi=list(marker), pix=lab == i))
-                continue
-            c["seen"], c["pix"] = now, c["pix"] | (lab == i)    # the union over its observations
-            c["lo"] = [min(c["lo"][0], marker[0]), min(c["lo"][1], marker[1])]
-            c["hi"] = [max(c["hi"][0], marker[0]), max(c["hi"][1], marker[1])]
-        moved = lambda c: max(c["hi"][0] - c["lo"][0], c["hi"][1] - c["lo"][1]) >= ART_MOVE_PX   # noqa: E731
-        for c in [c for c in self.cands if now - c["seen"] <= 0.0 and now - c["t0"] >= ART_S and moved(c)]:
-            self.art.append(dict(c=c["c"], pix=c["pix"], seen=now)); self.cands.remove(c)
-        self.cands = [c for c in self.cands if now - c["seen"] <= ART_MISS_S]
-        # a candidate that came within 2 x MARKER_NEAR_R of the marker restarts (it is not clearly separate)
-        self.cands = [c for c in self.cands
-                      if ((c["c"][0] - marker[0]) ** 2 + (c["c"][1] - marker[1]) ** 2) ** 0.5 >= far]
-
-
-def _whole_dot(c):
-    """a marker-sized, nearly square blob: the marker is complete, so its centroid is not pulled by missing pixels."""
-    return 5 <= c[2] <= 7 and 5 <= c[3] <= 7 and abs(c[2] - c[3]) <= 1
-
-
-def _blob_on_art(local, cfg, pos, ex):
-    """(w, h) of the marker-coloured blob at `pos` if any of ITS pixels is learned static art (merged with art, or the
-    art itself), else None."""
-    hsv = cv2.cvtColor(local, cv2.COLOR_BGR2HSV)
-    m = cv2.inRange(hsv, np.array(cfg.marker_hsv_lower, np.uint8), np.array(cfg.marker_hsv_upper, np.uint8))
-    n, lab, st, cen = cv2.connectedComponentsWithStats(m, connectivity=8)
-    if n <= 1:
-        return None
-    i = 1 + int(np.argmin(((cen[1:, 0] - pos[0]) ** 2 + (cen[1:, 1] - pos[1]) ** 2)))
-    return (int(st[i][2]), int(st[i][3])) if bool(((lab == i) & ex).any()) else None
-
-
-def _art_remnant(local, cfg, ex, ref):
-    """the continuity rule on the marker mask WITHOUT learned static art: exactly one blob within MARKER_NEAR_R of
-    `ref`, every other blob >= 2 x MARKER_NEAR_R away, and that blob still a whole dot (_whole_dot) - a marker partly
-    hidden under art, or with unlearned art attached, is not (its centroid would be biased): None, never a guess.
-    (Placing a partly hidden marker from its free edge was measured and rejected: in recordings the free tip is often
-    washed out, 0.9-1.0 px errors.)"""
-    comps = marker_components(local, cfg, exclude=ex)
-    d = [((c[0] - ref[0]) ** 2 + (c[1] - ref[1]) ** 2) ** 0.5 for c in comps]
-    close = [i for i, v in enumerate(d) if v <= MARKER_NEAR_R]
-    if len(close) != 1 or any(v < 2 * MARKER_NEAR_R for i, v in enumerate(d) if i != close[0]):
-        return None
-    c = comps[close[0]]
-    if not _whole_dot(c):
-        return None
-    return (round(c[0], 1), round(c[1], 1)), c
-
-
-def find_marker(frame, rect, cfg, near=None, style="classic", art=None):
-    """((x, y) local to rect | None, status, detail). The unchanged rules (_find_marker) decide, EXCEPT where `art`
-    (StaticArt) has learned marker-coloured map art (live HHG II session 2, 2026-12-01: a hay bale):
-      - a result whose blob touches that art (merged with it, or the art itself) is never returned at that blob's
-        centroid: the position comes from the art-free remnant if that is a whole dot (_art_remnant), else
-        AMBIGUOUS;
-      - with no result and a recent `near`, the same remnant rule is tried around `near`.
-    Correct identity and position over detection rate: nothing is returned that the remnant does not support."""
-    pos, st, det = _find_marker(frame, rect, cfg, near, style)
-    if art is None or not art.art or st not in (Status.OK, Status.AMBIGUOUS, Status.NOT_FOUND):
-        return pos, st, det
-    x1, y1, x2, y2 = (int(v) for v in rect)
-    ex = art.mask((y2 - y1, x2 - x1))
-    if ex is None:
-        return pos, st, det
-    local = frame[y1:y2, x1:x2]
-    if pos is not None:
-        wh = _blob_on_art(local, cfg, pos, ex)
-        if wh is None:
-            return pos, st, det                                          # unchanged
-        r = _art_remnant(local, cfg, ex, near if near is not None else pos)
-        if r is None:
-            return None, Status.AMBIGUOUS, f"marker blob {wh[0]}x{wh[1]} overlaps static map art: no reliable position"
-        p, c2 = r
-        return p, Status.OK, f"blob {c2[2]}x{c2[3]} with {len(art.art)} static map-art blob(s) left out"
-    if near is not None:
-        r = _art_remnant(local, cfg, ex, near)
-        if r is not None:
-            p, c = r
-            return p, Status.OK, f"blob {c[2]}x{c[3]} by continuity, {len(art.art)} static map-art blob(s) left out"
-    return pos, st, det
-
-
-def _find_marker(frame, rect, cfg, near=None, style="classic"):
+def find_marker(frame, rect, cfg, near=None, style="classic"):
     """((x, y) local to rect | None, status, detail). near: the last accepted marker position (recent) - with several
     yellow blobs (live 2026-11-22, Forest of Wisdom: yellow-green bits of the minimap art) the one within
     MARKER_NEAR_R of it is taken when every other blob is far away; otherwise AMBIGUOUS as before."""
