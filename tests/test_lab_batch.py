@@ -3,6 +3,7 @@ fake key release. Checks the independent supervisor: hard kill, key release afte
 included), the batch stop rules, the one typed YES, the hang-start stop request, caps, report and GIFs."""
 import json
 import os
+import random
 import sys
 import tempfile
 import threading
@@ -10,6 +11,8 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from PIL import Image, ImageDraw
 
 from tools import lab_batch as B
 from tools import lab_grant as G
@@ -145,6 +148,43 @@ class TestBatch(unittest.TestCase):
         r = Run(self, "normal", ["--sessions", "5", "--total-minutes", "0.04"] + SHORT)    # 2.4 s
         self.assertEqual(r.batch["stopped"], "total time cap")
         self.assertLess(len(r.batch["sessions"]), 5)
+
+
+class TestReviewGif(unittest.TestCase):
+    """make_gif on SYNTHETIC frames (no recording needed): phone-sized (<= 1.5 MB) and the label on every frame."""
+
+    def session(self, n, noise):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name); (d / "frames").mkdir()
+        rng = random.Random(7)
+        for i in range(n):
+            if noise:                                   # worst case: every pixel changes in every frame
+                im = Image.frombytes("RGB", (400, 300), rng.randbytes(400 * 300 * 3))
+            else:                                       # a still scene with one moving 'character'
+                im = Image.linear_gradient("L").resize((400, 300)).convert("RGB")
+                ImageDraw.Draw(im).rectangle([10 + 8 * i, 150, 40 + 8 * i, 200], fill=(200, 40, 40))
+            im.save(d / "frames" / f"frame_{0.11 + 0.55 * i:07.2f}.jpg", quality=90)
+        return d
+
+    def test_size_bound_and_label_on_every_frame(self):
+        self.assertLessEqual(B.GIF_MAX_BYTES, 1_500_000)
+        for n, noise in ((40, False), (30, True)):
+            d = self.session(n, noise)
+            out = B.make_gif(d, d / "review.gif", "s01 test")
+            self.assertLessEqual(out.stat().st_size, 1_500_000, (n, noise))
+            with Image.open(out) as g:
+                if noise:                               # thinned until it fits, never empty
+                    self.assertTrue(1 <= g.n_frames < n)
+                else:                                   # only the changes are stored: every frame kept
+                    self.assertEqual(g.n_frames, n)
+                bands = []
+                for i in range(g.n_frames):
+                    g.seek(i); band = g.convert("RGB").crop((0, 0, g.width, 15))
+                    self.assertIn(B.LABEL_FG, {c for _, c in band.getcolors(g.width * 15)}, (noise, i))
+                    bands.append(band.tobytes())
+            if len(bands) > 1:
+                self.assertNotEqual(bands[0], bands[-1])     # each frame's own session time
+        self.assertIsNone(B.make_gif(Path(tempfile.gettempdir()) / "no_such_session_xyz", None, "x"))
 
 
 class TestStartKind(unittest.TestCase):

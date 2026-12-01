@@ -18,6 +18,7 @@ Runs the UNCHANGED session tool back to back as child processes; each session st
 Evidence: data_lab/lab_batches/batch_<ts>/ - s01.../session_<ts>/ (session.jsonl, summary.json, frames/),
 batch.json, report.md, review GIFs (REAL frames, --frames)."""
 import argparse
+import io
 import json
 import os
 import random
@@ -31,6 +32,8 @@ MAX_SESSIONS, MAX_TOTAL_MIN, MAX_SECONDS, KILL_GRACE_S = 20, 60.0, 300.0, 15.0
 NORMAL_ENDS = ("session time limit", "stop request", "session ended")
 ACTIVE = ("SEARCH", "TRAVEL", "WAIT", "CLIMB")
 BOT_KEYS = ("left", "right", "up", "down", "alt", "ctrl")
+GIF_MAX_BYTES, GIF_COLOURS, GIF_FRAME_MS = 1_400_000, 128, 250      # review GIFs: phone-friendly (<= 1.5 MB)
+LABEL_BG, LABEL_FG = (0, 0, 0), (255, 160, 60)
 
 
 def parse(argv=None):
@@ -141,6 +144,10 @@ def stop_reason(res, input_mode, unlocalized_in_a_row):
 
 
 def make_gif(d, out, label):
+    """phone-sized REAL review GIF (<= GIF_MAX_BYTES). ONE palette for all frames (taken from 5 frames across the
+    session, the label colours exact, no dithering), so an unchanged background stays identical between frames and
+    the GIF stores only the changes. Still too large (e.g. a scrolling view): keep every k-th frame, each shown k
+    times longer, with k growing until it fits (one 400x300 frame always does)."""
     from PIL import Image, ImageDraw
     fr = sorted((d / "frames").glob("*.jpg")) if d is not None and (d / "frames").exists() else []
     if not fr:
@@ -148,10 +155,25 @@ def make_gif(d, out, label):
     ims = []
     for p in fr[:: max(1, len(fr) // 120)]:
         im = Image.open(p).convert("RGB"); im.thumbnail((400, 300))
-        dr = ImageDraw.Draw(im); dr.rectangle([0, 0, im.width, 14], fill=(0, 0, 0))
-        dr.text((3, 2), f"REAL (lab batch) {label} t={p.stem.split('_')[-1]}s", fill=(255, 160, 60))
+        dr = ImageDraw.Draw(im); dr.rectangle([0, 0, im.width, 14], fill=LABEL_BG)
+        dr.text((3, 2), f"REAL (lab batch) {label} t={p.stem.split('_')[-1]}s", fill=LABEL_FG)
         ims.append(im)
-    ims[0].save(out, save_all=True, append_images=ims[1:], duration=250, loop=0, optimize=True)
+    sample = [ims[i * (len(ims) - 1) // 4] for i in range(5)]
+    strip, x = Image.new("RGB", (sum(im.width for im in sample), max(im.height for im in sample))), 0
+    for im in sample:
+        strip.paste(im, (x, 0)); x += im.width
+    pal = strip.quantize(GIF_COLOURS - 2, dither=Image.Dither.NONE)
+    pal.putpalette(pal.getpalette()[: 3 * (GIF_COLOURS - 2)] + [*LABEL_BG, *LABEL_FG])
+    ims = [im.quantize(palette=pal, dither=Image.Dither.NONE) for im in ims]
+    k = 1
+    while True:
+        buf, sel = io.BytesIO(), ims[::k]
+        sel[0].save(buf, format="GIF", save_all=True, append_images=sel[1:], duration=GIF_FRAME_MS * k, loop=0,
+                    optimize=True)
+        if buf.tell() <= GIF_MAX_BYTES or len(sel) == 1:
+            break
+        k = max(k + 1, -(-k * buf.tell() // GIF_MAX_BYTES))
+    Path(out).write_bytes(buf.getvalue())
     return out
 
 
