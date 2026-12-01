@@ -4,9 +4,13 @@ description: The Smart Patrol development cycle with sp-developer, sp-qa and sp-
 ---
 # Milestone cycle (lead procedure)
 
-Binding: AGENTS.md (D62, D66, D68, D69, D70, D72). The project guard (`.claude/hooks/guard.py`) blocks game
-input, live capture, integration Git operations, evidence deletion, the user's untracked files and Classic /
-MapleTracker paths for the lead and every subagent; the session tool also refuses input under `CLAUDECODE=1`.
+Binding: AGENTS.md (D62, D66, D68, D69, D70, D72). The project guard (`.claude/hooks/guard.py`) blocks, for the
+lead and every subagent: single live sessions / observations, game clients, piped confirmations, push and history
+destruction, evidence deletion, the user's untracked files, the guard / settings / grant, Classic / MapleTracker
+paths, desktop control and typing into the user's terminal; merges, lab batches and grants are the lead's only.
+In code: game input only from the operator's interactive terminal or as a lab batch session; an agent-started batch
+(DRY or input) only under the user's lab grant, which the lead writes only through the canonical command that
+settings.json makes the harness ASK the user about. A guardrail, not a security boundary: the physical gates stay.
 
 0. **Input**: a proposal the user approved: scope, acceptance criteria, stop criteria. Nothing else is in scope.
 1. **Branch**: `git worktree add -b ms/<milestone> <scratch>/<milestone> smart-patrol-v1` (+ copy `data_lab` /

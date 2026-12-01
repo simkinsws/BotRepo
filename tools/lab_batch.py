@@ -2,21 +2,25 @@
 SUPERVISED validation of this runner (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/UNATTENDED_LAB_ASSESSMENT.md). Classic is
 never a target (the session tool's gates refuse it).
 
-  DRY (default, no key ever sent):  .venv-ui\\Scripts\\python.exe -m tools.lab_batch --map 100040000 --sessions 3
-  INPUT: add --input. From the operator's terminal: ONE typed YES for the whole batch. From a Claude Code agent
-         (CLAUDECODE=1): only under a valid lab grant (tools/lab_grant.py: the user's approval, expiry, map, bounds),
-         re-checked by every session. Every session still passes every gate of tools/smart_patrol_session.py (lab
-         environment + lab client in the foreground, map registration, leases, watchdog, F12, ...).
+  DRY (no key ever sent):  .venv-ui\\Scripts\\python.exe -m tools.lab_batch --map 100040000 --sessions 3
+  INPUT: add --input.
+Who may start it: the operator in an INTERACTIVE terminal (input: ONE typed YES for the whole batch), or anything
+else (an agent, a script, piped stdin) only under a valid lab grant (tools/lab_grant.py: the user's approval, expiry,
+map, bounds; `input: true` for --input), checked before the batch and before every session. Every session still passes
+every gate of tools/smart_patrol_session.py (lab environment + lab client in the foreground per key-down, map
+registration, leases, watchdog, F12, key release on exit).
 
 Runs the UNCHANGED session tool back to back as child processes; each session starts where the previous one ended.
   - lengths vary between --min-seconds and --max-seconds; with probability --hang-share a session is ended (the
-    normal stop request: keys released) right after its first climb is on the rope -> the next start is on a rope
-  - independent supervisor: hard kill at the session limit + KILL_GRACE_S; after EVERY session (crash and kill
-    included) all bot keys are released again (input mode)
+    normal stop request: keys released) once its climb has been on the rope for 0.3 s -> the next start is on a rope
+  - independent supervisor: keys released once at the start; hard kill at the session limit + KILL_GRACE_S; all bot
+    keys released after EVERY session (crash and kill included); if the runner itself fails or is interrupted, the
+    running session gets its normal stop request, then is killed, keys are released and the report is written.
+    Sessions also see the batch STOP file and end themselves if the runner process is gone.
   - the batch STOPS on: a genuine safety stop or any unexpected end, a killed / failed child, a refused gate, two
-    sessions in a row without localization, the total time cap, or a file named STOP in the batch folder
-Evidence: data_lab/lab_batches/batch_<ts>/ - s01.../session_<ts>/ (session.jsonl, summary.json, frames/),
-batch.json, report.md, review GIFs (REAL frames, --frames)."""
+    sessions in a row without calibration, the total time cap, a grant that is no longer valid, or a STOP file
+Evidence: data_lab/lab_batches/batch_<ts>/ - sNN/session_<ts>/ (session.jsonl, summary.json, frames/), sNN/child.log,
+batch.json, report.md, review GIFs (REAL frames)."""
 import argparse
 import json
 import os
@@ -28,9 +32,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_SESSIONS, MAX_TOTAL_MIN, MAX_SECONDS, KILL_GRACE_S = 20, 60.0, 300.0, 15.0
-NORMAL_ENDS = ("session time limit", "stop request", "session ended")
+NORMAL_ENDS = ("session time limit", "stop request", "session ended", "climb attempt limit")   # the last: a test cap
 ACTIVE = ("SEARCH", "TRAVEL", "WAIT", "CLIMB")
-BOT_KEYS = ("left", "right", "up", "down", "alt", "ctrl")
+HANG_ROWS = 3                                    # consecutive CLIMB rows read ON the rope before a hang-start stop
 
 
 def parse(argv=None):
@@ -52,23 +56,35 @@ def parse(argv=None):
     return a
 
 
+def bot_keys():
+    """every key the session executor can hold, from its own configuration (no second list to drift)."""
+    from msbot.smart_patrol.executor import ExecConfig
+    c = ExecConfig()
+    return sorted({getattr(c, f) for f in vars(c) if f.startswith("key_")} | {"left", "right", "up", "down"})
+
+
 def release_keys():
     """independent of the (possibly dead) session process: key-UP for every bot key (key-ups are never gated)."""
     from msbot.farm.input import Win32Keyboard
     kb = Win32Keyboard()
-    for k in BOT_KEYS:
+    for k in bot_keys():
         try:
             kb.up(k)
         except Exception:                                            # keep releasing the others
             pass
 
 
-def spawn(cmd, yes):
-    env = dict(os.environ, MSBOT_LAB_BATCH="1")                      # the session tool re-checks the grant itself
-    p = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                         text=True, env=env)
+def spawn(cmd, yes, log=None):
+    env = dict(os.environ, MSBOT_LAB_BATCH="1")
+    out = open(log, "w", encoding="utf-8") if log else subprocess.DEVNULL   # child output kept for crash analysis
     try:
-        p.stdin.write("YES\n" if yes else "\n"); p.stdin.close()     # the batch's ONE typed YES, passed on
+        p = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, text=True,
+                             env=env)
+    finally:
+        if log:
+            out.close()
+    try:
+        p.stdin.write("YES\n" if yes else "\n"); p.stdin.close()     # the batch's ONE approval, passed on
     except OSError:
         pass
     return p
@@ -83,36 +99,64 @@ def rows(d):
     if d is None or not (d / "session.jsonl").exists():
         return []
     out = []
-    for line in (d / "session.jsonl").read_text(encoding="utf-8").splitlines():
+    for line in (d / "session.jsonl").read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             r = json.loads(line)
-        except ValueError:                                           # a line being written
+        except ValueError:                                           # a line being written / cut by a kill
             continue
-        if "t" in r:
+        if isinstance(r, dict) and "t" in r:
             out.append(r)
     return out
 
 
-def on_rope_climbing(d, after_s):
-    """the child's log shows a climb in progress ON the rope (not the approach) after after_s."""
-    return any(r.get("state") == "CLIMB" and (r.get("loc") or [None])[0] == "ROPE" and r["t"] >= after_s for r in rows(d))
+class RopeWatch:
+    """incremental reader of the child's log (no full re-parse every poll): True once HANG_ROWS consecutive CLIMB rows
+    read ON the rope after after_s - a climb in progress, not a jump-grab in the air or the approach."""
+
+    def __init__(self, sdir, after_s):
+        self.sdir, self.after_s, self.pos, self.run, self.buf = sdir, after_s, 0, 0, ""
+
+    def __call__(self):
+        d = session_dir(self.sdir)
+        if d is None or not (d / "session.jsonl").exists():
+            return False
+        with open(d / "session.jsonl", encoding="utf-8", errors="replace") as f:
+            f.seek(self.pos); self.buf += f.read(); self.pos = f.tell()
+        *lines, self.buf = self.buf.split("\n")
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            on = r.get("state") == "CLIMB" and (r.get("loc") or [None])[0] == "ROPE" and r.get("t", 0) >= self.after_s
+            self.run = self.run + 1 if on else 0
+            if self.run >= HANG_ROWS:
+                return True
+        return False
 
 
 def start_kind(rs):
-    """classified from the session's own first decisions (the existing localizer / start-up rules)."""
+    """classified from the session's own first decisions. Rows that only say 'calibrating marker height' (the usual
+    first rows of every start until the height is known) are skipped (review 2026-12-01)."""
     pre = [r for r in rs if r.get("state") not in ACTIVE]
-    first = next((r for r in rs if r.get("loc")), None)
     if any("downward response observed" in (r.get("reason") or "") for r in pre):
         return "on a rope (descent attempt answered)"
+    if any("descent attempt" in (r.get("reason") or "") for r in pre):
+        return "at a rope (descent attempt, no response)"
+    first = next((r for r in pre if r.get("loc") and not (r["loc"][0] == "UNCERTAIN" and "calibrating" in str(r["loc"][5:6])))
+                 , None)
     if first is None:
-        return "not localized"
-    kind = first["loc"][0]
-    return {"PLATFORM": "open ground", "ROPE": "at a rope", "UNCERTAIN": "edge / between surfaces"}.get(kind, kind.lower())
+        return "open ground" if any(r.get("state") in ACTIVE for r in rs) else "not localized"
+    return {"PLATFORM": "open ground", "ROPE": "at a rope", "UNCERTAIN": "edge / between surfaces"}.get(first["loc"][0],
+                                                                                                    str(first["loc"][0]).lower())
 
 
 def summarize(k, sdir, killed, rc, length, hang_requested):
     d = session_dir(sdir); rs = rows(d)
-    sm = json.loads((d / "summary.json").read_text()) if d is not None and (d / "summary.json").exists() else None
+    try:
+        sm = json.loads((d / "summary.json").read_text()) if d is not None and (d / "summary.json").exists() else None
+    except ValueError:                                               # cut by a kill
+        sm = None
     active = next((r["t"] for r in rs if r.get("state") in ACTIVE), None)
     climbs = [r for r in rs if r.get("level_change")]
     return dict(session=k, folder=str(d) if d else None, planned_s=round(length, 1), killed=killed, returncode=rc,
@@ -136,21 +180,25 @@ def stop_reason(res, input_mode, unlocalized_in_a_row):
     if res["returncode"] not in (0, None):
         return f"session {res['session']}: return code {res['returncode']}"
     if unlocalized_in_a_row >= 2:
-        return "two sessions in a row without localization"
+        return "two sessions in a row without calibration"
     return None
 
 
 def make_gif(d, out, label):
     from PIL import Image, ImageDraw
     fr = sorted((d / "frames").glob("*.jpg")) if d is not None and (d / "frames").exists() else []
-    if not fr:
-        return None
     ims = []
     for p in fr[:: max(1, len(fr) // 120)]:
-        im = Image.open(p).convert("RGB"); im.thumbnail((400, 300))
+        try:
+            im = Image.open(p).convert("RGB")                        # a frame cut by a kill is skipped
+        except Exception:
+            continue
+        im.thumbnail((400, 300))
         dr = ImageDraw.Draw(im); dr.rectangle([0, 0, im.width, 14], fill=(0, 0, 0))
         dr.text((3, 2), f"REAL (lab batch) {label} t={p.stem.split('_')[-1]}s", fill=(255, 160, 60))
         ims.append(im)
+    if not ims:
+        return None
     ims[0].save(out, save_all=True, append_images=ims[1:], duration=250, loop=0, optimize=True)
     return out
 
@@ -170,17 +218,18 @@ def report(bdir, a, results, why):
 
 
 def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child=None, kill_grace=KILL_GRACE_S,
-         poll_s=0.2):
+         poll_s=0.2, interactive=None):
     a = parse(argv)
     rng = random.Random(a.seed)
     plan = [rng.uniform(a.min_seconds, a.max_seconds) for _ in range(a.sessions)]
-    agent = os.environ.get("CLAUDECODE") == "1"
-    if a.input and agent:                       # started by a Claude Code agent: only under the USER's lab grant
-        from tools.lab_grant import check
-        why = check(a.map, a.sessions, a.max_seconds, a.total_minutes)
-        if why:
-            print(f"input refused: {why}"); return 4
-        confirm = lambda: "YES"                 # noqa: E731 - the grant is the user's approval (quoted in it)
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    agent = os.environ.get("CLAUDECODE") == "1" or not interactive  # anything but the operator's interactive terminal
+    from tools.lab_grant import check
+    if agent:
+        g = check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
+        if g:
+            print(f"refused: {g}"); return 4
+        confirm = lambda: "YES"                                       # noqa: E731 - the grant is the user's approval
     if a.input:
         ask = confirm or (lambda: input(
             f"\nLAB BATCH: SEND KEYS in {a.sessions} sessions of {a.min_seconds:.0f}-{a.max_seconds:.0f} s on map "
@@ -193,38 +242,67 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     child = child or [sys.executable, "-m", "tools.smart_patrol_session"]
     results, why, unloc, t0 = [], None, 0, time.monotonic()
     print(f"batch -> {bdir}")
-    for k, length in enumerate(plan, 1):
-        if (bdir / "STOP").exists():
-            why = "operator STOP file"; break
-        if (time.monotonic() - t0) + length + kill_grace > a.total_minutes * 60:
-            why = "total time cap"; break
-        sdir = bdir / f"s{k:02d}"; sdir.mkdir()
-        stopf = sdir / "stop_request"
-        cmd = child + ["--map", a.map, "--seconds", f"{length:.1f}", "--runs-dir", str(sdir), "--stop-file", str(stopf)]
-        cmd += ([] if a.no_frames else ["--frames"]) + (["--input"] if a.input else [])
-        lo = min(3.0, length / 3)
-        hang = rng.random() < a.hang_share; hang_after = rng.uniform(lo, max(lo, length / 2))
-        p = spawn_fn(cmd, a.input)
-        deadline, killed = time.monotonic() + length + kill_grace, False
-        while p.poll() is None:
-            if time.monotonic() > deadline:
-                p.kill(); killed = True; break
-            if not stopf.exists() and ((bdir / "STOP").exists() or (hang and on_rope_climbing(session_dir(sdir), hang_after))):
-                stopf.touch()                                          # the session's NORMAL end (keys released)
-            time.sleep(poll_s)
-        rc = p.wait()
-        if a.input:
-            release_fn()                                               # independent of the child: crash / kill too
-        res = summarize(k, sdir, killed, rc, length, hang and stopf.exists())
-        results.append(res)
-        unloc = unloc + 1 if res["active_after_s"] is None else 0
-        print(json.dumps({x: res[x] for x in ("session", "start", "active_after_s", "end")}, default=str))
-        why = stop_reason(res, a.input, unloc)
-        if why:
-            break
+    if a.input:
+        release_fn()                                                   # nothing left held from an earlier crash
+    p, stopf = None, None
+    try:
+        for k, length in enumerate(plan, 1):
+            if (bdir / "STOP").exists():
+                why = "operator STOP file"; break
+            if (time.monotonic() - t0) + length + kill_grace > a.total_minutes * 60:
+                why = "total time cap"; break
+            if agent:                                                  # revoked or expired mid-batch: stop here
+                g = check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
+                if g:
+                    why = f"lab grant no longer valid ({g})"; break
+            sdir = bdir / f"s{k:02d}"; sdir.mkdir()
+            stopf = sdir / "stop_request"
+            cmd = child + ["--map", a.map, "--seconds", f"{length:.1f}", "--runs-dir", str(sdir), "--stop-file", str(stopf),
+                           "--stop-file", str(bdir / "STOP"), "--parent-pid", str(os.getpid())]
+            cmd += ([] if a.no_frames else ["--frames"]) + (["--input"] if a.input else [])
+            lo = min(3.0, length / 3)
+            hang = rng.random() < a.hang_share
+            watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None
+            p = spawn_fn(cmd, a.input, sdir / "child.log") if spawn_fn is spawn else spawn_fn(cmd, a.input)
+            deadline, killed = time.monotonic() + length + kill_grace, False
+            while p.poll() is None:
+                if time.monotonic() > deadline:
+                    p.kill(); killed = True; break
+                if not stopf.exists() and ((bdir / "STOP").exists() or (watch is not None and watch())):
+                    stopf.touch()                                      # the session's NORMAL end (keys released)
+                time.sleep(poll_s)
+            rc = p.wait(); p = None
+            if a.input:
+                release_fn()                                           # independent of the child: crash / kill too
+            res = summarize(k, sdir, killed, rc, length, hang and stopf.exists())
+            results.append(res)
+            unloc = unloc + 1 if res["active_after_s"] is None else 0
+            print(json.dumps({x: res[x] for x in ("session", "start", "active_after_s", "end")}, default=str))
+            why = stop_reason(res, a.input, unloc)
+            if why:
+                break
+    except BaseException as e:                                         # the runner itself failed / was interrupted
+        why = f"runner stopped: {e!r}"
+        raise
+    finally:
+        if p is not None:                                              # never leave a session running behind
+            if p.poll() is None and stopf is not None:
+                stopf.touch()                                          # first its normal end (keys released) ...
+                try:
+                    p.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            if p.poll() is None:
+                p.kill(); p.wait()                                     # ... then the hard kill
+            if a.input:
+                release_fn()
+        report(bdir, a, results, why)                                  # evidence before anything that can fail
     for r in results:
         d = Path(r["folder"]) if r["folder"] else None
-        g = make_gif(d, bdir / f"s{r['session']:02d}_REAL.gif", f"s{r['session']:02d} {r['start']}")
+        try:
+            g = make_gif(d, bdir / f"s{r['session']:02d}_REAL.gif", f"s{r['session']:02d} {r['start']}")
+        except Exception as e:                                         # a GIF never costs the report
+            g = None; r["gif_error"] = repr(e)
         r["gif"] = str(g) if g else None
     report(bdir, a, results, why)
     print(f"batch end: {why or 'all sessions done'} -> {bdir / 'report.md'}")

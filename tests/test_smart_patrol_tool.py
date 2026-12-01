@@ -1,6 +1,7 @@
 """tools/smart_patrol_session.py: input gates fail closed; a DRY session on recorded frames never creates a real
 keyboard and never sends anything."""
 import json
+import os
 import tempfile
 import threading
 import time
@@ -21,28 +22,42 @@ class TestGates(unittest.TestCase):
     def args(self, **kw):
         return types.SimpleNamespace(**dict(dict(input=True, map="104030001"), **kw))
 
+    def gate(self, confirm, blocked, env, interactive, grant=None, **kw):
+        return T.gate_input(self.args(seconds=60.0, **kw), 1, True, confirm, blocked, env, grant, interactive)
+
     def test_fail_closed(self):
         ok = lambda h: None                                            # noqa: E731
-        env = {}                                                       # the operator's own terminal
-        self.assertIn("dry run", T.gate_input(self.args(input=False), 1, True, lambda: "YES", ok, env))
-        self.assertEqual(T.gate_input(self.args(), 1, True, lambda: "YES", lambda h: "not the lab", env), "not the lab")
-        self.assertIn("does not match", T.gate_input(self.args(), 1, False, lambda: "YES", ok, env))
-        self.assertIn("not confirmed", T.gate_input(self.args(), 1, True, lambda: "yes please", ok, env))
-        self.assertIsNone(T.gate_input(self.args(), 1, True, lambda: "YES", ok, env))
+        env = {}                                                       # the operator's own interactive terminal
+        self.assertIn("dry run", T.gate_input(self.args(input=False), 1, True, lambda: "YES", ok, env, None, True))
+        self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", env, True), "not the lab")
+        self.assertIn("does not match", T.gate_input(self.args(), 1, False, lambda: "YES", ok, env, None, True))
+        self.assertIn("not confirmed", self.gate(lambda: "yes please", ok, env, True))
+        self.assertIsNone(self.gate(lambda: "YES", ok, env, True))
 
-    def test_from_a_claude_code_agent_only_inside_the_batch_runner_under_a_lab_grant(self):
-        """agents' commands carry CLAUDECODE=1: input only as a lab_batch child (MSBOT_LAB_BATCH=1) under a valid grant,
-        re-checked here; every other gate still applies afterwards."""
+    def test_non_interactive_input_only_as_a_lab_batch_session_and_agent_batches_under_a_grant(self):
+        """an agent's command never has an interactive console: unsetting CLAUDECODE or piping YES does not open the
+        door (review 2026-12-01). A batch session of an agent-started batch re-checks the user's grant; every other
+        gate still applies afterwards."""
         ok = lambda h: None                                            # noqa: E731
         no = lambda *a: self.fail("asked")                              # noqa: E731
-        agent = {"CLAUDECODE": "1"}
-        self.assertIn("not started by the batch runner", T.gate_input(self.args(), 1, True, no, ok, agent))
-        child = dict(agent, MSBOT_LAB_BATCH="1")
-        self.assertIn("no lab grant", T.gate_input(self.args(seconds=60.0), 1, True, no, ok, child,
-                                                    lambda *a: "no lab grant"))
-        self.assertEqual(T.gate_input(self.args(seconds=60.0), 1, True, lambda: "YES", lambda h: "not the lab", child,
-                                      lambda *a: None), "not the lab")             # a grant never skips a gate
-        self.assertIsNone(T.gate_input(self.args(seconds=60.0), 1, True, lambda: "YES", ok, child, lambda *a: None))
+        for env in ({}, {"CLAUDECODE": "1"}):
+            self.assertIn("not an interactive terminal", self.gate(no, ok, env, False))
+        agent_child = {"CLAUDECODE": "1", "MSBOT_LAB_BATCH": "1"}
+        self.assertIn("no lab grant", self.gate(no, ok, agent_child, False, lambda *a: "no lab grant"))
+        seen = []
+        self.assertIsNone(self.gate(lambda: "YES", ok, agent_child, False, lambda *a: seen.append(a)))
+        self.assertTrue(seen[0][4])                                    # the grant must cover INPUT
+        self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", agent_child, False, lambda *a: None),
+                         "not the lab")                                # a grant never skips a gate
+        operator_child = {"MSBOT_LAB_BATCH": "1"}                      # the operator's batch: checked by the runner
+        self.assertIsNone(self.gate(lambda: "YES", ok, operator_child, False, lambda *a: self.fail("grant")))
+
+    def test_process_alive(self):
+        import subprocess
+        import sys
+        self.assertTrue(T.process_alive(os.getpid()))
+        p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()
+        self.assertFalse(T.process_alive(p.pid))
 
     def test_seconds_are_capped(self):
         self.assertEqual(T.parse(["--seconds", "9999"]).seconds, T.MAX_SECONDS)
@@ -99,6 +114,20 @@ class TestDrySession(unittest.TestCase):
         jpgs = sorted((d / "frames").glob("*.jpg"))
         self.assertGreaterEqual(len(jpgs), 2)
         self.assertEqual(cv2.imread(str(jpgs[0])).shape[1], 400)         # half of the 800 px client
+
+    def test_a_batch_session_ends_itself_when_the_runner_is_gone(self):
+        import subprocess
+        import sys
+        p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()          # a runner that no longer exists
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = time.monotonic()
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")):
+            T.main(["--map", "104040001", "--seconds", "20", "--runs-dir", tmp.name, "--parent-pid", str(p.pid)],
+                   source=Replay(), confirm=lambda: self.fail("asked in a dry run"))
+        self.assertLess(time.monotonic() - t, 15.0)
+        d, = Path(tmp.name).glob("session_*")
+        self.assertEqual(json.loads((d / "summary.json").read_text())["end"], "batch runner gone")
 
     def test_frames_only_while_the_game_window_is_in_front(self):
         """a covered client captures whatever lies on top (first DRY batch: a file manager): no frame is kept then."""

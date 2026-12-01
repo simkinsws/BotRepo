@@ -1,46 +1,56 @@
-"""Lab GRANT: the machine-checkable record of the USER's approval for agent-started (unattended) lab input.
+"""Lab GRANT: the bounded record of the USER's approval for agent-started lab batches (DRY capture, or --input).
 
-Without a valid, unexpired grant that covers the requested map and bounds, game input is REFUSED whenever it is
-started from a Claude Code agent (CLAUDECODE=1) - by tools/lab_batch.py and again by tools/smart_patrol_session.py.
-From the operator's own terminal nothing changes (typed YES). The lead session writes a grant only when the user
-approves in chat (the user's words are quoted); subagents can never write one (the project guard blocks it), and no
-agent edits the file directly. Every write / revoke is appended to data_lab/lab_grants.log.
+A lab batch that is not started by the operator in an interactive terminal (an agent, a script, piped stdin) needs a
+valid, unexpired grant that covers its map and bounds - and `input: true` for --input. tools/lab_batch.py checks it
+before the batch and before every session; agent-started sessions re-check it. From the operator's own interactive
+terminal nothing changes (typed YES).
+
+Who writes it: the user, in their own terminal; or the lead session through the canonical command below, which the
+project settings mark 'ask' - Claude Code then asks the USER to approve that exact command (remote approval). The
+project guard blocks every other way of writing or editing the grant, and blocks it for subagents. This is a
+guardrail against unapproved or accidental use, not a security boundary against a deliberately adversarial process;
+the physical gates (lab client in front per key-down, leases, watchdog, F12, key release) stay the safety.
+Every write / revoke is appended to data_lab/lab_grants.log.
 
   python -m tools.lab_grant --quote "<the user's approval, verbatim>" --hours 8 --map 100040000 --sessions 10 \
-         --max-seconds 90 --total-minutes 30
+         --max-seconds 90 --total-minutes 30 [--input]
   python -m tools.lab_grant --show        python -m tools.lab_grant --revoke"""
 import argparse
 import json
-import os
+import math
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+GRANT_FILE = ROOT / "data_lab" / "lab_authorization.json"          # fixed; tests patch this attribute
 MAX_HOURS, MAX_SESSIONS, MAX_SESSION_S, MAX_TOTAL_MIN = 12.0, 20, 300.0, 60.0
 
 
-def path():
-    return Path(os.environ.get("MSBOT_LAB_GRANT_FILE") or ROOT / "data_lab" / "lab_authorization.json")
-
-
-def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, now=None):
+def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, input_needed=False, now=None):
     """None if a valid grant covers this request, else why not (fail closed)."""
-    p = path()
     try:
-        g = json.loads(p.read_text())
+        g = json.loads(GRANT_FILE.read_text())
     except FileNotFoundError:
-        return "no lab grant: unattended input needs the user's approval (tools/lab_grant.py)"
+        return "no lab grant: an agent-started lab batch needs the user's approval (tools/lab_grant.py)"
     except Exception as e:
         return f"unreadable lab grant ({e!r})"
     now = time.time() if now is None else now
     try:
-        if not g.get("quote"):
+        nums = [float(g[k]) for k in ("granted_at", "expires_at", "max_session_s", "max_total_min")] + [int(g["max_sessions"])]
+        if not all(math.isfinite(x) for x in nums):
+            return "invalid lab grant (non-finite value)"
+        granted, expires = float(g["granted_at"]), float(g["expires_at"])
+        if not str(g.get("quote") or "").strip():
             return "lab grant without the user's approval text"
-        if now >= float(g["expires_at"]) or float(g["expires_at"]) - float(g["granted_at"]) > MAX_HOURS * 3600:
+        if granted > now + 60:
+            return "lab grant dated in the future"
+        if now >= expires or expires - granted > MAX_HOURS * 3600:
             return "lab grant expired (or longer than the maximum)"
         if str(map_id) not in [str(m) for m in g["maps"]]:
             return f"lab grant does not cover map {map_id}"
+        if input_needed and g.get("input") is not True:
+            return "lab grant does not cover game input (DRY only)"
         if sessions > int(g["max_sessions"]) or max_seconds > float(g["max_session_s"]) \
                 or total_minutes > float(g["max_total_min"]):
             return "request exceeds the lab grant's bounds"
@@ -50,7 +60,7 @@ def check(map_id, sessions=1, max_seconds=0.0, total_minutes=0.0, now=None):
 
 
 def _log(line):
-    with (path().parent / "lab_grants.log").open("a", encoding="utf-8") as f:
+    with (GRANT_FILE.parent / "lab_grants.log").open("a", encoding="utf-8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
 
 
@@ -59,24 +69,24 @@ def main(argv=None):
     ap.add_argument("--quote"); ap.add_argument("--hours", type=float, default=8.0)
     ap.add_argument("--map", action="append"); ap.add_argument("--sessions", type=int, default=10)
     ap.add_argument("--max-seconds", type=float, default=90.0); ap.add_argument("--total-minutes", type=float, default=30.0)
+    ap.add_argument("--input", action="store_true", help="the grant covers game input (default: DRY capture only)")
     ap.add_argument("--show", action="store_true"); ap.add_argument("--revoke", action="store_true")
     a = ap.parse_args(argv)
-    p = path()
     if a.show:
-        print(p.read_text() if p.exists() else "no lab grant"); return 0
+        print(GRANT_FILE.read_text() if GRANT_FILE.exists() else "no lab grant"); return 0
     if a.revoke:
-        if p.exists():
-            p.unlink(); _log("REVOKED")
+        if GRANT_FILE.exists():
+            GRANT_FILE.unlink(); _log("REVOKED")
         print("lab grant revoked"); return 0
-    if not a.quote or not a.map:
+    if not a.quote or not a.quote.strip() or not a.map:
         print("--quote (the user's approval, verbatim) and --map are required"); return 2
-    now = time.time()
-    g = dict(quote=a.quote, granted_at=now, expires_at=now + min(a.hours, MAX_HOURS) * 3600, maps=a.map,
-             max_sessions=min(a.sessions, MAX_SESSIONS), max_session_s=min(a.max_seconds, MAX_SESSION_S),
+    now, hours = time.time(), max(0.0, min(a.hours, MAX_HOURS))
+    g = dict(quote=a.quote.strip(), granted_at=now, expires_at=now + hours * 3600, maps=a.map, input=bool(a.input),
+             max_sessions=max(1, min(a.sessions, MAX_SESSIONS)), max_session_s=min(a.max_seconds, MAX_SESSION_S),
              max_total_min=min(a.total_minutes, MAX_TOTAL_MIN), mode="product, movement only",
-             expires=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now + min(a.hours, MAX_HOURS) * 3600)))
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(g, indent=1))
+             expires=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now + hours * 3600)))
+    GRANT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    GRANT_FILE.write_text(json.dumps(g, indent=1))
     _log("GRANTED " + json.dumps(g))
     print(json.dumps(g, indent=1)); return 0
 

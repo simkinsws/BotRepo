@@ -1,7 +1,8 @@
 """TEST STUB for tools/lab_batch.py (no game, no keys): behaves like tools/smart_patrol_session.py on the command line
-(--map --seconds --runs-dir --stop-file --frames --input) and writes the same files. STUB_MODE selects the behaviour:
-normal | hang (ignores time and stop) | crash (exit 1, no summary) | lost (safety stop) | unlocalized | climb (on a
-rope from 0.3 s, ends only by the stop request or time) | refused (input gate refused)."""
+(--map --seconds --runs-dir --stop-file (repeatable) --parent-pid --frames --input) and writes the same files.
+STUB_MODE selects the behaviour: normal | hang (ignores time and stop) | crash (exit 1, no summary) | lost (safety
+stop) | unlocalized | climb (on a rope from 0.3 s, ends only by the stop request or time) | refused (input gate
+refused) | climbcap (the supervised test cap 'climb attempt limit 10')."""
 import argparse
 import json
 import os
@@ -10,8 +11,9 @@ import time
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
-for opt in ("--map", "--seconds", "--runs-dir", "--stop-file"):
+for opt in ("--map", "--seconds", "--runs-dir", "--parent-pid"):
     ap.add_argument(opt)
+ap.add_argument("--stop-file", action="append", default=[])
 ap.add_argument("--frames", action="store_true"); ap.add_argument("--input", action="store_true")
 a = ap.parse_args()
 mode = os.environ.get("STUB_MODE", "normal")
@@ -25,19 +27,28 @@ if a.frames:
 log = (out / "session.jsonl").open("w", encoding="utf-8")
 t0, end, seconds = time.monotonic(), None, float(a.seconds)
 if mode == "crash":
-    sys.exit(1)
+    sys.stderr.write("stub crash: simulated failure\n"); sys.exit(1)
+cal = ["UNCERTAIN", None, 50.0, None, None, "calibrating marker height"]       # the real first rows of every start
 while True:
     t = round(time.monotonic() - t0, 2)
     if mode == "hang":
         time.sleep(0.05); continue
-    if a.stop_file and Path(a.stop_file).exists():
+    if any(Path(p).exists() for p in a.stop_file):
         end = "stop request"; break
     if t >= seconds:
         end = f"session time limit {seconds:.0f} s"; break
     if mode == "lost" and t > 0.3:
         end = "character lost for 3.0 s"; break
-    state, loc = ("PAUSED", ["ROPE", None, None, 1, None, ""]) if mode == "unlocalized" else (
-        ("CLIMB", ["ROPE", None, None, 2, 3.4, ""]) if mode == "climb" and t > 0.3 else ("SEARCH", ["PLATFORM", 5, 50.0, None, 3.4, ""]))
+    if mode == "climbcap" and t > 0.3:
+        end = "climb attempt limit 10"; break
+    if mode == "unlocalized":
+        state, loc = "PAUSED", ["ROPE", None, None, 1, None, ""]
+    elif t < 0.2:
+        state, loc = "PAUSED", cal
+    elif mode == "climb" and t > 0.3:
+        state, loc = "CLIMB", ["ROPE", None, None, 2, 3.4, ""]
+    else:
+        state, loc = "SEARCH", ["PLATFORM", 5, 50.0, None, 3.4, ""]
     log.write(json.dumps(dict(t=t, state=state, loc=loc, reason="", level_change=None, verified=None)) + "\n"); log.flush()
     time.sleep(0.05)
 log.close()

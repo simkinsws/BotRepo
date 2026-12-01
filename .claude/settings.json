@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|mcp__.*",
+        "matcher": "Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|mcp__.*",
         "hooks": [
           {
             "type": "command",
@@ -28,10 +28,11 @@
       "Bash(./.venv-ui/Scripts/python.exe -m unittest:*)",
       "Bash(.venv-ui/Scripts/python.exe -m unittest:*)"
     ],
+    "ask": [
+      "Bash(python -m tools.lab_grant:*)"
+    ],
     "deny": [
       "Bash(git push:*)",
-      "Bash(git merge:*)",
-      "Bash(git rebase:*)",
       "Bash(git reset --hard:*)",
       "Bash(git clean:*)",
       "Bash(git branch -D:*)",
@@ -40,7 +41,8 @@
       "Edit(./docs/phase3/**)",
       "Edit(./research/**)",
       "Edit(./.claude/settings.json)",
-      "Edit(./.claude/hooks/**)"
+      "Edit(./.claude/hooks/**)",
+      "Edit(./data_lab/lab_authorization.json)"
     ]
   }
 }

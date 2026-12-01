@@ -5,7 +5,10 @@
   options: --map 104030001 (catalog id, default Mushroom Garden)  --jump-grab (rope entry by jump + up)
            --estop-test (input: walk only, waits for F12 and measures the key release)  --seconds <= 300
            --validate (strict validation: an optional technical test mode that latches on unverified transitions)
-           --stop-file <path> (the session ends normally - keys released - once that file exists; lab batch runner)
+           --stop-file <path> (repeatable: the session ends normally - keys released - once one exists; lab batch)
+           --parent-pid <pid> (lab batch: end normally if the runner is gone)
+Input from anything but the operator's interactive terminal: only as a lab batch session (tools/lab_batch.py; an
+agent-started batch also needs the user's lab grant, re-checked here).
            --runs-dir <dir> (where session_<ts>/ is written)  --frames (a half-size JPEG every 0.5 s, for review GIFs)
 PRODUCT (recovery) mode is the default (D70): ordinary gameplay failures re-plan instead of ending the session; every
 accepted climb is logged as verified / unverified ('verified' field) and an unverified one never counts as a success.
@@ -64,7 +67,9 @@ def parse(argv=None):
     ap.add_argument("--estop-test", action="store_true")
     ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)
-    ap.add_argument("--stop-file", default=None, help="end the session normally once this file exists")
+    ap.add_argument("--stop-file", action="append", default=[], help="end the session normally once this file exists "
+                    "(repeatable: the batch STOP file reaches the session even without the runner)")
+    ap.add_argument("--parent-pid", type=int, default=None, help="lab batch runner: end the session if it is gone")
     ap.add_argument("--runs-dir", default=None, help="directory for session_<ts>/ (default data_lab/smart_patrol_runs)")
     ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
     a = ap.parse_args(argv)
@@ -72,21 +77,45 @@ def parse(argv=None):
     return a
 
 
-AGENT_REFUSAL = ("game input from a Claude Code agent (CLAUDECODE=1) only inside tools/lab_batch.py under a valid "
-                 "lab grant (the user's approval): ")
+def process_alive(pid):
+    """True while the process exists (Windows: SYNCHRONIZE handle not yet signalled). Never os.kill: on Windows that
+    terminates the process. Fail safe: any doubt counts as gone (the session then ends normally)."""
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0); return True
+        except OSError:
+            return False
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x00100000, False, int(pid))                            # SYNCHRONIZE
+    if not h:
+        return False
+    try:
+        return k.WaitForSingleObject(ctypes.c_void_p(h), 0) == 0x102          # WAIT_TIMEOUT: still running
+    finally:
+        k.CloseHandle(ctypes.c_void_p(h))
 
 
-def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, grant_check=None):
-    """None if keys may be sent, else the reason (fail closed). blocked_reason / env / grant_check injectable."""
+AGENT_REFUSAL = ("game input only from the operator's interactive terminal, or as a tools/lab_batch.py session (an "
+                 "agent-started batch under a valid lab grant): ")
+
+
+def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, grant_check=None, interactive=None):
+    """None if keys may be sent, else the reason (fail closed). blocked_reason / env / grant_check / interactive
+    injectable for tests. The operator is recognized by an interactive console (an agent's command never has one), not
+    by the absence of an environment variable (review 2026-12-01: unsetting CLAUDECODE must not open the door)."""
     if not args.input:
         return "dry run: --input not given"
     env = os.environ if env is None else env
-    if env.get("CLAUDECODE") == "1":                                 # started by an agent (user 2026-12-01)
-        if env.get("MSBOT_LAB_BATCH") != "1":
-            return AGENT_REFUSAL + "not started by the batch runner"
-        if grant_check is None:
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    batch = env.get("MSBOT_LAB_BATCH") == "1"
+    if not interactive and not batch:
+        return AGENT_REFUSAL + "not an interactive terminal and not a lab batch session"
+    if batch and env.get("CLAUDECODE") == "1":                       # an agent-started batch: the runner checked the
+        if grant_check is None:                                      # user's grant; it is re-checked here
             from tools.lab_grant import check as grant_check
-        why = grant_check(args.map, 1, args.seconds, 0.0)
+        why = grant_check(args.map, 1, args.seconds, 0.0, True)
         if why:
             return AGENT_REFUSAL + why
     if blocked_reason is None:
@@ -127,7 +156,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     runs = (runs_dir if runs_dir is not None else Path(args.runs_dir) if args.runs_dir
             else ROOT / "data_lab" / "smart_patrol_runs")
     out = runs / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
-    stop_file = Path(args.stop_file) if args.stop_file else None
+    stop_files = [Path(p) for p in args.stop_file]
+    parent_check = [time.monotonic()]
     frames_dir = out / "frames" if args.frames else None
     if frames_dir is not None:
         frames_dir.mkdir()
@@ -187,8 +217,12 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
     try:
         while time.monotonic() - t0 < args.seconds and not ses.stopped:
             s = time.perf_counter()
-            if stop_file is not None and stop_file.exists():               # external stop request (batch runner)
+            if any(p.exists() for p in stop_files):                         # external stop request (batch runner)
                 ses.stop("stop request"); break
+            if args.parent_pid and time.monotonic() - parent_check[0] >= 1.0:
+                parent_check[0] = time.monotonic()
+                if not process_alive(args.parent_pid):                      # the runner is gone: end normally
+                    ses.stop("batch runner gone"); break
             if args.estop_test:                                              # walk only, until F12
                 from msbot.smart_patrol.controller import Intent
                 ses.ex.apply(Intent("TRAVEL", "right" if int(time.monotonic() - t0) % 4 < 2 else "left"))
