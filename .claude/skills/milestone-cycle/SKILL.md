@@ -31,3 +31,14 @@ settings.json makes the harness ASK the user about. A guardrail, not a security 
 Practical validation (live game) is never part of this cycle: it needs the user's separate authorization per
 session or batch (`tools/smart_patrol_session.py` / `tools/lab_batch.py`, started by the operator).
 Evidence: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/<milestone>/`; GIFs always labelled REAL or SIMULATED.
+
+**Proportion (user, 2026-12-01).** Use agents in proportion to the task: a small or isolated fix is done by the
+lead with its own tests; the full developer / QA / reviewer team is for milestones and safety-relevant changes
+(at least one independent reviewer for anything touching input, authorization or deletion).
+
+**Practical test videos (user, 2026-12-01).** Lab batches record one continuous MP4 (`--video --milestone <name>`,
+tools/lab_video.py: 30 FPS, native size <= 720p, only while the game is in front, no key ever sent; Xbox Game Bar is
+not triggered by the bot - its shortcut contains the game's jump key Alt). Retention: <= 5 GB of test videos and
+>= 15 GB free; only the oldest videos of APPROVED milestones are deleted; unreviewed and failure-evidence videos,
+logs and reports are kept. After the user approves a milestone: `python -m tools.lab_video --mark <milestone>
+approved` (Claude Code asks the user). GIFs stay for short summaries.

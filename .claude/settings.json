@@ -32,7 +32,8 @@
       "Bash(python -m tools.lab_grant:*)",
       "Bash(git merge:*)",
       "Bash(git rebase:*)",
-      "Bash(git cherry-pick:*)"
+      "Bash(git cherry-pick:*)",
+      "Bash(python -m tools.lab_video --mark:*)"
     ],
     "deny": [
       "Bash(git push:*)",
@@ -46,7 +47,8 @@
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/hooks/**)",
       "Edit(./data_lab/lab_authorization.json)",
-      "Edit(./data_lab/lab_operator_batch.json)"
+      "Edit(./data_lab/lab_operator_batch.json)",
+      "Edit(./data_lab/lab_videos/**)"
     ]
   }
 }

@@ -14,7 +14,8 @@ import time
 
 AUTH = "needs the user's explicit authorization (AGENTS.md)"
 # an interpreter TOKEN (py, python, python3.14, ...\python.exe; not the 'py' of a '.py' file name), then its arguments
-PY = r"(?i)(?:^|[\s;&|(\"'])(?:[^\s;&|\"']*[/\\])?py(?:thon[\w.]*)?(?=[\s\"']|$)[^\n]*?"
+PY = r"(?i)(?:^|[\s;&|(\"'])(?:[^\s;&|\"']*[/\\])?py(?:thon[\w.]*)?(?=[\s\"']|$)[^\n|&]*?"   # ';' ok (python -c),
+# but '&&', '||' and '|' end the interpreter's command (final review N3: `unittest ... && git add tools/X.py`)
 
 
 def runs(*mods):
@@ -31,10 +32,13 @@ GUARDED = (r"(?:\.claude[/\\](?:settings[^\s'\"]*\.json|hooks)|lab_authorization
 CANONICAL_GRANT = re.compile(r"^python -m tools\.lab_grant(?: [^\n;&|<>`$#]*)?$")  # what settings.json 'ask' matches
 GRANT_SHOW = re.compile(r"^python -m tools\.lab_grant --show$")
 CANONICAL_INTEGRATION = re.compile(r"^git (?:merge|rebase|cherry-pick)(?: [^\n;&|<>`$#]*)?$")   # settings.json 'ask'
+CANONICAL_VIDEO_MARK = re.compile(r"^python -m tools\.lab_video --mark [\w.-]+ (?:approved|failure|unreviewed)$")
+INTEGRATE = r"(merge|rebase|cherry-pick)(?![\w-])"                    # not merge-base / merge-tree / merge-file (N5)
 
 SUBAGENT_ONLY_RULES = [   # the lead may run these, only on the user's approval (AGENTS.md); subagents never
     (runs("lab_batch", "lab_grant"), "lab batches and lab grants are the lead's, under the user's approval"),
-    (GIT + r"(merge|rebase|cherry-pick)\b", "integration is the lead's, only after the user's approval"),
+    (runs("lab_video") + r"[^\n]*--mark", "marking videos (which allows their deletion) is the lead's, on approval"),
+    (GIT + INTEGRATE, "integration is the lead's, only after the user's approval"),
     (GIT + r"(checkout|switch)\b[^\n|;&]*\bsmart-patrol-v1\b", "switching to the working branch is the lead's"),
 ]
 COMMAND_RULES = [
@@ -50,7 +54,11 @@ COMMAND_RULES = [
      r"\b(?:start|start-process|saps|cmd(?:\.exe)?\s+/c|invoke-item|ii)\s+[^\n;&|]*)"   # via a launcher
      r"(?:(?:maplestory|heavenms-localhost-window)\.exe|run_modern_lab)",
      "starting a game client or the lab launcher is the user's action (Classic stays disconnected, read-only)"),
-    (r"(?i)MapleStory Classic|[/\\]Nexon[/\\]", "the Classic installation is disconnected, read-only and off limits"),
+    (r"(?i)[/\\]\s*MapleStory(?:\\ | )Classic(?:[/\\'\"]|$)|[/\\]Nexon(?:[/\\'\"]|$)",       # as a PATH, not prose (N6)
+     "the Classic installation is disconnected, read-only and off limits"),
+    # the grant files are written only by tools/lab_grant.py (and its own canonical, user-approved command)
+    (r"(?i)lab_authorization|lab_operator_batch|lab_grants\.log",
+     "the lab grant files are written only by `python -m tools.lab_grant` (approved by the user)"),
     (r"(?im)\b(echo|printf|Write-Output)\b[^|\n]*\bYES\b[^|\n]*\||<<<\s*['\"]?YES\b|<<-?\s*['\"]?\w+['\"]?[^\n]*\n\s*YES\s*$",
      "piping a confirmation into a tool"),
     # Git: remote publication and history destruction are the user's
@@ -60,8 +68,8 @@ COMMAND_RULES = [
     (GIT + r"tag\b[^\n|;&]*\s(-d|--delete|-f|--force)\b", "deleting / moving tags " + AUTH),
     # evidence, the guard itself, the grant and the user's own files
     (r"(?i)\b(rm|rmdir|del|erase|rd|Remove-Item|ri|mv|move|Move-Item|Clear-Content)\b[^\n]*"
-     r"(poc_out|smart_patrol_runs|lab_batches|rb8_sessions|agent_guard|lab_authorization|lab_grants|lab_operator_batch|"
-     r"docs[/\\]phase3|"
+     r"(poc_out|smart_patrol_runs|lab_batches|lab_videos|rb8_sessions|agent_guard|lab_authorization|lab_grants|"
+     r"lab_operator_batch|docs[/\\]phase3|"
      r"research[/\\]|sprite_to_template|wp4_validate|wp5_live)",
      "deleting or moving recordings, grants or the user's untracked files " + AUTH),
     (r"(?i)(\bsed\b[^\n]*\s-i|\btee\b|\bcp\b|\bcopy\b|\bmv\b|\bmove\b|\brm\b|\bdel\b|Remove-Item|Set-Content|Out-File|"
@@ -76,7 +84,7 @@ PATH_RULES = [
 WRITE_PATH_RULES = [
     (r"(?i)([/\\]|^)(docs[/\\]phase3|research)([/\\]|$)|([/\\]|^)tools[/\\](sprite_to_template|wp4_validate|wp5_live)\.py$",
      "the user's untracked files are not to be modified"),
-    (r"(?i)(smart_patrol_runs|lab_batches|rb8_sessions|agent_guard)[/\\]|"
+    (r"(?i)(smart_patrol_runs|lab_batches|lab_videos|rb8_sessions|agent_guard)[/\\]|"
      r"poc_out[/\\][^/\\]*(session|movement|top_entry)[^/\\]*[/\\]", "recorded evidence is never modified"),
     (r"(?i)([/\\]|^)\.claude[/\\](settings[^/\\]*\.json|hooks[/\\])|lab_authorization\.json$|lab_grants\.log$|"
      r"lab_operator_batch\.json$", "the guard, its settings and the lab grant change only with the user"),
@@ -105,10 +113,14 @@ def decide(event):
                 and (name != "Bash" or not CANONICAL_GRANT.match(cmd.strip()))):
             return True, ("write a lab grant only as `python -m tools.lab_grant ...` in Bash, alone: settings.json "
                           "then asks the USER to approve it")
-        if (not sub and re.search(GIT + r"(merge|rebase|cherry-pick)\b", cmd)
+        if (not sub and re.search(GIT + INTEGRATE, cmd)
                 and (name != "Bash" or not CANONICAL_INTEGRATION.match(cmd.strip()))):
             return True, ("integrate only as plain `git merge|rebase|cherry-pick ...` in Bash, alone: settings.json "
                           "then asks the USER to approve it")
+        if (not sub and re.search(runs("lab_video") + r"[^\n]*--mark", cmd)
+                and (name != "Bash" or not CANONICAL_VIDEO_MARK.match(cmd.strip()))):
+            return True, ("mark videos only as `python -m tools.lab_video --mark <milestone> <status>` in Bash, alone: "
+                          "settings.json then asks the USER to approve it")
     paths = [ti.get(k) for k in ("file_path", "notebook_path", "path") if isinstance(ti.get(k), str)]
     for p in paths:
         for rx, why in PATH_RULES:

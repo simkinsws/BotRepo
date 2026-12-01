@@ -101,6 +101,13 @@ AGENT_REFUSAL = ("game input only from the operator's interactive terminal, or a
                  "agent-started batch under a valid lab grant): ")
 
 
+def batch_authorization(map_id, seconds, parent_pid):
+    """None while a lab batch session is authorized (the user's grant covering input, or its live operator-confirmed
+    runner); checked at the start AND every second while it runs, so a revoked or expired grant stops it."""
+    from tools.lab_grant import check_batch_session
+    return check_batch_session(map_id, seconds, parent_pid, process_alive)
+
+
 def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, batch_check=None, interactive=None):
     """None if keys may be sent, else the reason (fail closed). blocked_reason / env / batch_check / interactive
     injectable for tests. The operator is recognized by a real CONSOLE on stdin (an agent's command never has one; not
@@ -119,10 +126,7 @@ def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, ba
     if not interactive and not batch:
         return AGENT_REFUSAL + "not an interactive console and not a lab batch session"
     if batch:                                                        # a batch session always proves its batch
-        if batch_check is None:
-            from tools.lab_grant import check_batch_session
-            batch_check = lambda m, s, pp: check_batch_session(m, s, pp, process_alive)   # noqa: E731
-        why = batch_check(args.map, args.seconds, getattr(args, "parent_pid", None))
+        why = (batch_check or batch_authorization)(args.map, args.seconds, getattr(args, "parent_pid", None))
         if why:
             return AGENT_REFUSAL + why
     if blocked_reason is None:
@@ -230,6 +234,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
                 parent_check[0] = time.monotonic()
                 if not process_alive(args.parent_pid):                      # the runner is gone: end normally
                     ses.stop("batch runner gone"); break
+                if live and os.environ.get("MSBOT_LAB_BATCH") == "1":       # revoked / expired: stop NOW, not later
+                    lost = batch_authorization(args.map, args.seconds, args.parent_pid)
+                    if lost:
+                        ses.stop(f"lab authorization ended ({lost})"); break
             if args.estop_test:                                              # walk only, until F12
                 from msbot.smart_patrol.controller import Intent
                 ses.ex.apply(Intent("TRAVEL", "right" if int(time.monotonic() - t0) % 4 < 2 else "left"))

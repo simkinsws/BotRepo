@@ -34,7 +34,9 @@ def batch_of(out):
 
 _TMP = tempfile.TemporaryDirectory()
 _PATCHES = [mock.patch.object(G, "OPERATOR_FILE", Path(_TMP.name) / "lab_operator_batch.json"),
-            mock.patch.object(G, "GRANT_FILE", Path(_TMP.name) / "lab_authorization.json")]
+            mock.patch.object(G, "GRANT_FILE", Path(_TMP.name) / "lab_authorization.json"),
+            mock.patch.object(G, "operator_console", return_value=True)]   # default: the operator's console;
+#                                                         granted (agent) batches below patch it to False
 
 
 def setUpModule():                                  # no test ever touches the real data_lab grant / operator record
@@ -57,7 +59,7 @@ class Run:
         with mock.patch.dict(os.environ, {"STUB_MODE": mode, "CLAUDECODE": ""}):
             self.rc = B.main(["--map", "100040000", "--out", str(out), "--seed", "1"] + argv, child=STUB,
                              release_fn=lambda: self.released.append(time.monotonic()), confirm=confirm,
-                             kill_grace=1.0, poll_s=0.05, interactive=True, **kw)
+                             kill_grace=1.0, poll_s=0.05, **kw)
         self.bdir = next(out.glob("batch_*"))
         self.batch = json.loads((self.bdir / "batch.json").read_text())
         self.report = (self.bdir / "report.md").read_text(encoding="utf-8")
@@ -81,7 +83,7 @@ class TestOperatorBatch(unittest.TestCase):
         out, spawned = tmpdir(self), []
         with mock.patch.dict(os.environ, {"CLAUDECODE": ""}):              # not confirmed: nothing starts
             rc = B.main(["--map", "100040000", "--out", str(out), "--input"] + SHORT, confirm=lambda: "yes", child=STUB,
-                        spawn_fn=lambda cmd, yes: spawned.append(cmd), release_fn=lambda: None, interactive=True)
+                        spawn_fn=lambda cmd, yes: spawned.append(cmd), release_fn=lambda: None)
         self.assertEqual((rc, spawned, list(out.iterdir())), (3, [], []))
 
     def test_hard_kill_and_release_when_the_child_hangs(self):
@@ -125,7 +127,7 @@ class TestOperatorBatch(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}):
             B.main(["--map", "100040000", "--out", str(out), "--sessions", "3", "--min-seconds", "5", "--max-seconds",
                     "5", "--hang-share", "0"], child=STUB, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05,
-                   interactive=True)
+                   )
         batch = batch_of(out)
         self.assertEqual(len(batch["sessions"]), 1)
         self.assertEqual(batch["sessions"][0]["end"], "stop request")
@@ -145,7 +147,7 @@ class TestOperatorBatch(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 B.main(["--map", "100040000", "--out", str(out), "--input", "--sessions", "2", "--min-seconds", "8",
                         "--max-seconds", "8", "--hang-share", "1"], child=STUB, spawn_fn=spawn, confirm=lambda: "YES",
-                       release_fn=lambda: released.append(1), kill_grace=1.0, poll_s=0.05, interactive=True)
+                       release_fn=lambda: released.append(1), kill_grace=1.0, poll_s=0.05)
         self.assertEqual(len(procs), 1); self.assertIsNotNone(procs[0].poll())      # not left running behind
         self.assertEqual(len(released), 2)                                  # start + the failure path
         batch = batch_of(out)
@@ -161,6 +163,18 @@ class TestOperatorBatch(unittest.TestCase):
         r = Run(self, "normal", ["--sessions", "5", "--total-minutes", "0.04"] + SHORT)    # 2.4 s
         self.assertEqual(r.batch["stopped"], "total time cap")
         self.assertLess(len(r.batch["sessions"]), 5)
+
+    def test_one_continuous_video_per_batch_with_its_milestone(self):
+        from tools import lab_video as LV
+        calls = []
+        with mock.patch.object(LV, "start", side_effect=lambda bdir, ms, tm, pid: calls.append(("start", ms, pid)) or {"h": 1}), \
+                mock.patch.object(LV, "stop", side_effect=lambda h: calls.append(("stop", h))):
+            r = Run(self, "normal", ["--sessions", "2", "--video", "--milestone", "m-test"] + SHORT)
+        self.assertEqual(r.rc, 0)
+        self.assertEqual(calls, [("start", "m-test", os.getpid()), ("stop", {"h": 1})])
+        with mock.patch.object(LV, "start", return_value="retention limits"), mock.patch.object(LV, "stop") as stop:
+            r = Run(self, "normal", ["--sessions", "1", "--video"] + SHORT)     # no video possible: the batch still runs
+        self.assertEqual(r.rc, 0); stop.assert_not_called()
 
     def test_released_keys_come_from_the_executor_configuration(self):
         from msbot.smart_patrol.executor import ExecConfig
@@ -205,7 +219,7 @@ class TestBatchSessionProof(unittest.TestCase):
             out = tmpdir(self)
             with mock.patch.dict(os.environ, {"CLAUDECODE": "1", "STUB_MODE": "normal"}):
                 rc = B.main(["--map", "100040000", "--out", str(out), "--input", "--sessions", "1"] + SHORT, child=STUB,
-                            release_fn=lambda: None, kill_grace=1.0, poll_s=0.05, interactive=False)
+                            release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
             self.assertEqual(rc, 0); self.assertFalse(G.OPERATOR_FILE.exists())
 
 
@@ -222,11 +236,12 @@ class TestGrantedBatch(unittest.TestCase):
 
     def batch(self, grant_file, argv, mode="normal", claudecode="1", out=None, **kw):
         out, released = out or tmpdir(self), []
+        short = kw.pop("short", SHORT)
         with mock.patch.dict(os.environ, {"CLAUDECODE": claudecode, "STUB_MODE": mode}), \
-                mock.patch.object(G, "GRANT_FILE", grant_file):
-            rc = B.main(["--map", "100040000", "--out", str(out), *argv] + SHORT, child=STUB,
+                mock.patch.object(G, "GRANT_FILE", grant_file), mock.patch.object(G, "operator_console", return_value=False):
+            rc = B.main(["--map", "100040000", "--out", str(out), *argv] + short, child=STUB,
                         confirm=lambda: self.fail("a granted batch never asks: the grant is the approval"),
-                        release_fn=lambda: released.append(1), kill_grace=1.0, poll_s=0.05, interactive=False, **kw)
+                        release_fn=lambda: released.append(1), kill_grace=1.0, poll_s=0.05, **kw)
         return rc, released, out
 
     def test_refused_without_a_valid_grant_covering_the_request(self):
@@ -255,26 +270,49 @@ class TestGrantedBatch(unittest.TestCase):
         rc, released, out = self.batch(self.grant(), ["--sessions", "1"])  # a DRY grant covers a DRY batch
         self.assertEqual((rc, released), (0, []))
 
-    def test_revocation_mid_batch_stops_before_the_next_session(self):
+    def test_revocation_stops_the_RUNNING_session(self):
+        """user, 2026-12-01: revocation must stop an active session, not just the next one."""
         grant, out = self.grant("--input"), tmpdir(self)
         def revoke():
             for _ in range(300):
                 if list(out.glob("batch_*/s01/session_*")):
-                    G.main(["--revoke"])                                    # G.GRANT_FILE is patched to `grant` below
+                    time.sleep(0.3); G.main(["--revoke"])                   # G.GRANT_FILE is patched to `grant` below
                     return
                 time.sleep(0.01)
         threading.Thread(target=revoke, daemon=True).start()
-        rc, _, out = self.batch(grant, ["--input", "--sessions", "3"], out=out)
+        t = time.monotonic()
+        rc, released, out = self.batch(grant, ["--input", "--sessions", "3"], out=out,
+                                       short=["--min-seconds", "8", "--max-seconds", "8", "--hang-share", "0"])
         batch = batch_of(out)
+        self.assertLess(time.monotonic() - t, 6.0)                         # far before the 8 s session limit
         self.assertEqual((rc, len(batch["sessions"])), (1, 1))
-        self.assertIn("lab grant no longer valid (no lab grant", batch["stopped"])
+        self.assertEqual(batch["sessions"][0]["end"], "stop request")      # its NORMAL end: keys released
+        self.assertIn("lab authorization ended during session 1 (no lab grant", batch["stopped"])
+        self.assertEqual(len(released), 2)                                  # start + after the session
         self.assertIn("REVOKED", (grant.parent / "lab_grants.log").read_text())
 
-    def test_expiry_mid_batch_stops_before_the_next_session(self):
-        rc, _, out = self.batch(self.grant("--input", edit={"expires_at": time.time() + 1.5}), ["--input", "--sessions", "4"])
+    def test_expiry_mid_batch_stops_the_running_session(self):
+        rc, _, out = self.batch(self.grant("--input", edit={"expires_at": time.time() + 1.5}), ["--input", "--sessions", "2"],
+                                short=["--min-seconds", "8", "--max-seconds", "8", "--hang-share", "0"])
         batch = batch_of(out)
-        self.assertEqual(rc, 1); self.assertLess(len(batch["sessions"]), 4)
-        self.assertIn("expired", batch["stopped"])
+        self.assertEqual((rc, len(batch["sessions"])), (1, 1))
+        self.assertIn("expired", batch["stopped"]); self.assertEqual(batch["sessions"][0]["end"], "stop request")
+
+    def test_revocation_also_stops_an_operator_batch(self):
+        out = tmpdir(self)
+        def revoke():
+            for _ in range(300):
+                if list(out.glob("batch_*/s01/session_*")) and G.OPERATOR_FILE.exists():
+                    time.sleep(0.3); G.main(["--revoke"]); return
+                time.sleep(0.01)
+        threading.Thread(target=revoke, daemon=True).start()
+        with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}):
+            rc = B.main(["--map", "100040000", "--out", str(out), "--input", "--sessions", "2", "--min-seconds", "8",
+                         "--max-seconds", "8", "--hang-share", "0"], child=STUB, confirm=lambda: "YES",
+                        release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+        batch = batch_of(out)
+        self.assertEqual((rc, len(batch["sessions"]), batch["sessions"][0]["end"]), (1, 1, "stop request"))
+        self.assertIn("operator batch record revoked", batch["stopped"])
 
 
 class TestReviewGif(unittest.TestCase):

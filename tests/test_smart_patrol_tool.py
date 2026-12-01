@@ -50,6 +50,21 @@ class TestGates(unittest.TestCase):
             self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", child, False, lambda *a: None),
                              "not the lab")                            # a proven batch never skips a gate
 
+    def test_a_running_batch_sessions_authorization_ends_with_revocation(self):
+        """the session re-checks batch_authorization every second while it runs (input): --revoke ends it."""
+        from tools import lab_grant as G
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        with mock.patch.object(G, "OPERATOR_FILE", Path(tmp.name) / "op.json"), \
+                mock.patch.object(G, "GRANT_FILE", Path(tmp.name) / "grant.json"):
+            G.write_operator_batch("104030001", 60.0, 5.0, os.getpid())
+            self.assertIsNone(T.batch_authorization("104030001", 60.0, os.getpid()))
+            G.main(["--revoke"])
+            self.assertIsNotNone(T.batch_authorization("104030001", 60.0, os.getpid()))
+            G.main(["--quote", "ok", "--map", "104030001", "--input"])
+            self.assertIsNone(T.batch_authorization("104030001", 60.0, None))
+            G.main(["--revoke"])
+            self.assertIsNotNone(T.batch_authorization("104030001", 60.0, None))
+
     def test_operator_console_is_false_for_nul_and_pipes(self):
         """isatty() is True for NUL on Windows (measured); the console check is not."""
         import subprocess

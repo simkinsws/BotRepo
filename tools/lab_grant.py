@@ -6,10 +6,12 @@ before the batch and before every session; agent-started sessions re-check it. F
 terminal nothing changes (typed YES).
 
 Who writes it: the user, in their own terminal; or the lead session through the canonical command below, which the
-project settings mark 'ask' - Claude Code then asks the USER to approve that exact command (remote approval). The
-project guard blocks every other way of writing or editing the grant, and blocks it for subagents. This is a
-guardrail against unapproved or accidental use, not a security boundary against a deliberately adversarial process;
-the physical gates (lab client in front per key-down, leases, watchdog, F12, key release) stay the safety.
+project settings mark 'ask' - Claude Code itself then asks the USER to approve that exact command (remote approval).
+Layers: that harness approval; harness deny rules for every file tool on the grant files; the project guard for
+shell commands; these code checks (sessions re-check every second, so --revoke stops a running batch session).
+A deliberately written script running as the same Windows user could still forge a grant - no check inside one
+account prevents that without Windows account / UAC changes, which the user has not chosen. The physical gates
+(lab client in front per key-down, leases, watchdog, F12, key release) stay the safety.
 Every write / revoke is appended to data_lab/lab_grants.log.
 
   python -m tools.lab_grant --quote "<the user's approval, verbatim>" --hours 8 --map 100040000 --sessions 10 \
@@ -48,6 +50,14 @@ def write_operator_batch(map_id, max_session_s, total_minutes, pid):
     OPERATOR_FILE.parent.mkdir(parents=True, exist_ok=True)
     OPERATOR_FILE.write_text(json.dumps(dict(pid=int(pid), map=str(map_id), max_session_s=float(max_session_s),
                                              expires_at=time.time() + total_minutes * 60 + 60)))
+
+
+def operator_batch_is(pid):
+    """the operator record still names this runner (False once revoked or replaced)."""
+    try:
+        return json.loads(OPERATOR_FILE.read_text()).get("pid") == int(pid)
+    except Exception:
+        return False
 
 
 def clear_operator_batch(pid):
@@ -121,10 +131,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.show:
         print(GRANT_FILE.read_text() if GRANT_FILE.exists() else "no lab grant"); return 0
-    if a.revoke:
-        if GRANT_FILE.exists():
-            GRANT_FILE.unlink(); _log("REVOKED")
-        print("lab grant revoked"); return 0
+    if a.revoke:                          # ends EVERYTHING: running batch sessions re-check every second and stop
+        for f in (GRANT_FILE, OPERATOR_FILE):
+            if f.exists():
+                f.unlink(); _log(f"REVOKED {f.name}")
+        print("lab grant revoked; running lab batch sessions stop within about a second"); return 0
     if not a.quote or not a.quote.strip() or not a.map:
         print("--quote (the user's approval, verbatim) and --map are required"); return 2
     now, hours = time.time(), max(0.0, min(a.hours, MAX_HOURS))

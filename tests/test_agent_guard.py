@@ -83,6 +83,30 @@ class TestDecisions(unittest.TestCase):
             self.assertTrue(blocked(c), c)
         self.assertTrue(blocked("git merge x", "PowerShell"))
 
+    def test_final_review_false_blocks_are_gone(self):
+        """N3: '&&' / '||' / '|' end the interpreter's command; N5: read-only merge-base; N6: Classic only as a path."""
+        for c in (".venv-ui/Scripts/python.exe -m unittest tests.test_smart_patrol_tool && git add tools/smart_patrol_session.py",
+                  "python -m unittest tests.test_agent_guard && git add tools/lab_grant.py tools/lab_batch.py",
+                  "python -m unittest tests.test_x | grep smart_patrol_session", "git merge-base HEAD smart-patrol-v1",
+                  "git merge-tree a b", 'grep -rn "MapleStory Classic" msbot/', 'git commit -m "Classic: MapleStory Classic stays read-only"'):
+            self.assertFalse(blocked(c), c)
+        self.assertFalse(blocked("python -m unittest x && git add tools/lab_batch.py", sub=True))
+        self.assertTrue(blocked("python -m unittest x; python -m tools.smart_patrol_session --input"))   # ';' still counts
+
+    def test_grant_files_only_through_the_tool_and_videos_only_through_their_approved_marking(self):
+        for c in ('python -c "import pathlib; pathlib.Path(\'data_lab/lab_authorization.json\').write_text(\'{}\')"',
+                  "[IO.File]::WriteAllText('data_lab\\lab_operator_batch.json', '{}')", "cat data_lab/lab_grants.log",
+                  "rm -rf data_lab/lab_videos", "Remove-Item data_lab\\lab_videos\\x.mp4"):
+            self.assertTrue(blocked(c) and blocked(c, "PowerShell"), c)
+        self.assertFalse(blocked("python -m tools.lab_video --mark m3-start approved"))           # canonical: settings asks
+        for c in ("python -m tools.lab_video --mark m3 approved; echo", ".venv-ui/Scripts/python.exe -m tools.lab_video --mark m3 approved"):
+            self.assertTrue(blocked(c), c)
+        self.assertTrue(blocked("python -m tools.lab_video --mark m3 approved", sub=True))
+        self.assertFalse(blocked("python -m tools.lab_video --status", sub=True))
+        self.assertTrue(write("C:/GIT/MapleStoryFarmingBot/data_lab/lab_videos/manifest.json"))
+        s = json.loads((ROOT / ".claude" / "settings.json").read_text())
+        self.assertIn("Bash(python -m tools.lab_video --mark:*)", s["permissions"]["ask"])
+
     def test_python_c_forms_and_classic_paths_with_spaces(self):
         for c in ('python -c "from tools.smart_patrol_session import main; main([\'--map\',\'100040000\'])"',
                   'python -c "import os; from tools.observe_movement import main"',

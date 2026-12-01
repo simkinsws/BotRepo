@@ -53,6 +53,8 @@ def parse(argv=None):
     ap.add_argument("--input", action="store_true")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default=None, help="batch parent folder (default data_lab/lab_batches)")
+    ap.add_argument("--video", action="store_true", help="one continuous MP4 of the game window (tools/lab_video.py)")
+    ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to")
     a = ap.parse_args(argv)
     a.sessions = max(1, min(a.sessions, MAX_SESSIONS)); a.total_minutes = min(a.total_minutes, MAX_TOTAL_MIN)
     a.max_seconds = min(a.max_seconds, MAX_SECONDS); a.min_seconds = min(a.min_seconds, a.max_seconds)
@@ -245,14 +247,16 @@ def report(bdir, a, results, why):
 
 
 def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child=None, kill_grace=KILL_GRACE_S,
-         poll_s=0.2, interactive=None):
+         poll_s=0.2):
     a = parse(argv)
     rng = random.Random(a.seed)
     plan = [rng.uniform(a.min_seconds, a.max_seconds) for _ in range(a.sessions)]
     from tools import lab_grant as LG
+    from tools import lab_video as LV
     from tools.lab_grant import check
-    interactive = LG.operator_console() if interactive is None else interactive   # a real console, not isatty (NUL)
-    agent = os.environ.get("CLAUDECODE") == "1" or not interactive  # anything but the operator's interactive console
+    # anything but the operator's interactive CONSOLE (not isatty: True for NUL) is an agent / script: needs the grant.
+    # No parameter overrides this (re-review N2); tests patch tools.lab_grant.operator_console.
+    agent = os.environ.get("CLAUDECODE") == "1" or not LG.operator_console()
     if agent:
         g = check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
         if g:
@@ -273,19 +277,32 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     if a.input:
         release_fn()                                                   # nothing left held from an earlier crash
     operator = a.input and not agent
-    p, stopf = None, None
+
+    def authorization():
+        """None while this batch may go on: the grant (agent batch) / its own operator record (operator batch).
+        Checked before every session AND every second during it: a revocation stops the RUNNING session."""
+        if agent:
+            return check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
+        if operator and not LG.operator_batch_is(os.getpid()):
+            return "operator batch record revoked"
+        return None
+
+    p, stopf, video, revoked = None, None, None, None
     try:
         if operator:                                                   # its sessions verify THIS live runner
             LG.write_operator_batch(a.map, a.max_seconds, a.total_minutes, os.getpid())
+        if a.video:                                                    # one continuous MP4 for the whole batch
+            video = LV.start(bdir, a.milestone, a.total_minutes, os.getpid())
+            if isinstance(video, str):
+                print(f"no video: {video}"); video = None
         for k, length in enumerate(plan, 1):
             if (bdir / "STOP").exists():
                 why = "operator STOP file"; break
             if (time.monotonic() - t0) + length + kill_grace > a.total_minutes * 60:
                 why = "total time cap"; break
-            if agent:                                                  # revoked or expired mid-batch: stop here
-                g = check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
-                if g:
-                    why = f"lab grant no longer valid ({g})"; break
+            g = authorization()                                        # revoked or expired between sessions
+            if g:
+                why = f"lab authorization no longer valid ({g})"; break
             sdir = bdir / f"s{k:02d}"; sdir.mkdir()
             stopf = sdir / "stop_request"
             cmd = child + ["--map", a.map, "--seconds", f"{length:.1f}", "--runs-dir", str(sdir), "--stop-file", str(stopf),
@@ -295,21 +312,25 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None
             p = spawn_fn(cmd, a.input, sdir / "child.log") if spawn_fn is spawn else spawn_fn(cmd, a.input)
-            deadline, killed = time.monotonic() + length + kill_grace, False
+            deadline, killed, next_auth = time.monotonic() + length + kill_grace, False, time.monotonic() + 1.0
             while p.poll() is None:
                 if time.monotonic() > deadline:
                     p.kill(); killed = True; break
-                if not stopf.exists() and ((bdir / "STOP").exists() or (watch is not None and watch())):
+                if not revoked and time.monotonic() >= next_auth:      # revocation stops the RUNNING session
+                    next_auth = time.monotonic() + 1.0
+                    revoked = authorization()
+                if not stopf.exists() and ((bdir / "STOP").exists() or revoked or (watch is not None and watch())):
                     stopf.touch()                                      # the session's NORMAL end (keys released)
                 time.sleep(poll_s)
             rc = p.wait(); p = None
             if a.input:
                 release_fn()                                           # independent of the child: crash / kill too
-            res = summarize(k, sdir, killed, rc, length, hang and stopf.exists())
+            res = summarize(k, sdir, killed, rc, length, hang and stopf.exists() and not revoked)
             results.append(res)
             unloc = unloc + 1 if res["active_after_s"] is None else 0
             print(json.dumps({x: res[x] for x in ("session", "start", "active_after_s", "end")}, default=str))
-            why = stop_reason(res, a.input, unloc)
+            why = (f"lab authorization ended during session {k} ({revoked})" if revoked
+                   else stop_reason(res, a.input, unloc))
             if why:
                 break
     except BaseException as e:                                         # the runner itself failed / was interrupted
@@ -332,6 +353,13 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
                     why = f"{why}; key release failed: {e!r}"
         if operator:
             LG.clear_operator_batch(os.getpid())
+        if video is not None:
+            try:
+                why_v = LV.stop(video)                                 # registered as 'unreviewed' (never pruned)
+                if why_v:
+                    print(f"video: {why_v}")
+            except Exception as e:                                     # a video never costs the report
+                print(f"video stop failed: {e!r}")
         report(bdir, a, results, why)                                  # evidence before anything that can fail
     for r in results:
         d = Path(r["folder"]) if r["folder"] else None
