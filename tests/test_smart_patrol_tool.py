@@ -164,6 +164,115 @@ class TestDrySession(unittest.TestCase):
         self.assertEqual(list((d / "frames").glob("*.jpg")), [])
 
 
+class FakeRb8:
+    """an R-B8 Diagnostics stand-in that always 'sees' two monsters (0.3 s old pictures)."""
+
+    def __init__(self, fail=None):
+        self.fail, self.calls, self.shown, self.get_frame, self._thread = fail, [], 0, None, None
+
+    def start(self, get_frame, get_map_id, interval_s=0.2, record_dir=None, evidence_every_s=None):
+        if self.fail == "start":
+            raise RuntimeError("catalog broken")
+        self.calls.append("start"); self.get_frame, self.map_id = get_frame, get_map_id()
+
+    def latest(self):
+        from rb8.diagnostics import Result
+        got = self.get_frame()
+        if got is None:
+            return None
+        return Result(got[1], time.monotonic(), self.map_id, "ok", 27, ("slime", "pig"), {}, 280.0,
+                      frame_t=time.monotonic() - 0.3)
+
+    def presented(self, result, now=None):
+        self.shown += 1
+
+    def stop(self):
+        self.calls.append("stop")
+        if self.fail == "stop":
+            raise RuntimeError("thread would not stop")
+
+
+@unittest.skipUnless(REC.exists(), "HHG II recording not available")
+class TestRb8LogOnly(unittest.TestCase):
+    """--rb8-log (2026-12-02): R-B8 runs beside the session and is LOGGED; its results never reach the session."""
+
+    def run_tool(self, argv, fake):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        seen = []
+        real_tick = T_session().SmartPatrolSession.tick
+
+        def tick(ses, obs, offset, monsters, fine=None, *, image=None):
+            seen.append((monsters, ses.ctl.cfg.movement_only, ses.ex.cfg.allow_attack))
+            return real_tick(ses, obs, offset, monsters, fine, image=image)
+        with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")), \
+                mock.patch.object(T_session().SmartPatrolSession, "tick", tick):
+            rc = T.main(["--map", "104040001", "--seconds", "3", "--runs-dir", tmp.name] + argv, source=Replay(),
+                        confirm=lambda: self.fail("asked in a dry run"), rb8_diag=fake)
+        d, = Path(tmp.name).glob("session_*")
+        return rc, json.loads((d / "summary.json").read_text()), d, seen
+
+    def test_results_are_logged_and_never_passed_to_the_session(self):
+        fake = FakeRb8()
+        rc, s, d, seen = self.run_tool(["--rb8-log"], fake)
+        self.assertEqual(rc, 0)
+        self.assertGreater(len(seen), 5)
+        self.assertEqual({m for m, _, _ in seen}, {None})                # the monster source stays None on every tick
+        self.assertEqual({(mo, atk) for _, mo, atk in seen}, {(True, False)})   # movement only, attacks off (D58)
+        self.assertEqual(fake.calls, ["start", "stop"]); self.assertEqual(fake.map_id, "104040001")
+        r = s["rb8_log"]
+        self.assertTrue(r["started"]); self.assertIsNone(r["error"]); self.assertFalse(r["thread_alive_after_stop"])
+        self.assertEqual(r["logged"], r["ticks"]); self.assertEqual(r["logged"], len(seen))
+        self.assertEqual(fake.shown, r["with_picture"])
+        self.assertTrue(250 <= r["picture_age_ms"]["median"] <= 400)      # the fake's 0.3 s
+        self.assertEqual((r["over_limit_share"], r["unusable_share"], r["limit_ms"]), (0.0, 0.0, 800))
+        rows = [json.loads(x) for x in (d / "rb8_log.jsonl").read_text().splitlines()]
+        self.assertEqual(len(rows), r["logged"]); self.assertEqual({x["boxes"] for x in rows}, {2})
+
+    def test_off_by_default(self):
+        fake = FakeRb8()
+        rc, s, d, seen = self.run_tool([], fake)
+        self.assertEqual(fake.calls, []); self.assertNotIn("rb8_log", s)
+        self.assertFalse((d / "rb8_log.jsonl").exists())
+
+    def test_a_failing_diagnostic_never_changes_or_stops_the_session(self):
+        for fail in ("start", "stop"):
+            fake = FakeRb8(fail)
+            rc, s, d, seen = self.run_tool(["--rb8-log"], fake)
+            self.assertEqual(rc, 0, fail)
+            self.assertGreater(len(seen), 5, fail)                           # the session ran to its normal end
+            self.assertEqual(s["end"], "session ended", fail)
+            self.assertIn(fail if fail == "stop" else "not started", s["rb8_log"]["error"], fail)
+            self.assertEqual(s["rb8_log"]["started"], fail == "stop", fail)
+
+    def test_statistics(self):
+        rows = [(0.3, "ok", 200.0)] * 90 + [(0.9, "ok", 300.0)] * 6 + [(None, None, None)] * 2 + [(0.2, "no map", 0.0)] * 2
+        r = T.rb8_stats(rows, 0.8, 100)
+        self.assertEqual((r["logged"], r["with_picture"]), (100, 98))
+        self.assertEqual(r["over_limit_share"], 0.06)                        # older than the S6 limit
+        self.assertEqual(r["unusable_share"], 0.10)                          # too old, no result, or not an ok status
+        self.assertEqual(r["picture_age_ms"]["median"], 300.0)
+
+    def test_the_real_thread_starts_logs_and_stops(self):
+        from rb8.diagnostics import DEFAULT_CATALOG
+        if not Path(DEFAULT_CATALOG).exists():
+            self.skipTest("R-B8 catalog not available")
+        rc, s, d, seen = self.run_tool(["--rb8-log"], None)                  # the real rb8.diagnostics.Diagnostics
+        r = s["rb8_log"]
+        self.assertTrue(r["started"], r); self.assertIsNone(r["error"]); self.assertFalse(r["thread_alive_after_stop"])
+        self.assertEqual({m for m, _, _ in seen}, {None})
+        self.assertGreater(r["with_picture"], 0)
+        self.assertFalse([t for t in threading.enumerate() if t.name == "rb8-diagnostics"])   # really gone
+        m, = (d / "rb8").glob("*/metrics.jsonl")
+        self.assertTrue(any('"k": "det"' in x for x in m.read_text().splitlines()))
+        self.assertTrue((m.parent / "summary.json").exists())               # the Recorder was closed
+
+
+def T_session():
+    from msbot.smart_patrol import executor
+    return executor
+
+
 @unittest.skipUnless((MG / "ev_00049.jpg").exists(), "Mushroom Garden recording unavailable")
 class TestRecordedRopeApproach(unittest.TestCase):
     def test_visible_rope_matches_its_column_in_the_recorded_image(self):

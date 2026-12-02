@@ -170,6 +170,20 @@ class TestOperatorBatch(unittest.TestCase):
         a = B.parse(["--map", "1", "--sessions", "99", "--max-seconds", "999", "--total-minutes", "999"])
         self.assertEqual((a.sessions, a.max_seconds, a.total_minutes), (B.MAX_SESSIONS, B.MAX_SECONDS, B.MAX_TOTAL_MIN))
 
+    def test_rb8_log_is_off_by_default_and_passed_to_every_session(self):
+        """--rb8-log (2026-12-02): the log-only R-B8 diagnostic of the session tool; nothing else changes."""
+        for argv, want in (([], False), (["--rb8-log"], True)):
+            out, cmds = tmpdir(self), []
+            def spawn(cmd, yes):
+                cmds.append(list(cmd))
+                return B.spawn([c for c in cmd if c != "--rb8-log"], yes)      # the stub session has no such option
+            with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}):
+                B.main(["--map", "100040000", "--out", str(out), "--sessions", "2"] + SHORT + argv, child=STUB,
+                       spawn_fn=spawn, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+            self.assertEqual(len(cmds), 2)
+            self.assertEqual([("--rb8-log" in c) for c in cmds], [want, want])
+            self.assertNotIn("--input", cmds[0])                                # a dry batch stays dry
+
     def test_total_time_cap(self):
         r = Run(self, "normal", ["--sessions", "5", "--total-minutes", "0.04"] + SHORT)    # 2.4 s
         self.assertEqual(r.batch["stopped"], "total time cap")
