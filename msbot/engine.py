@@ -33,6 +33,7 @@ TRACK_GROW_PX_S = 60.0         # tracking radius grows by this per second of hin
 TRACK_R_MAX = 100.0
 CHAR_FULL_EVERY_S = 0.5        # lost character: full-frame search at most this often (live cost ~96 ms) ...
 CHAR_FULL_MAX_S = 1.0          # ... skipped on monster-search frames, but never postponed longer than this
+PARTIAL_MAX_S = 5.0            # L1: partial-occlusion head tracking only this long after the last DIRECT head match
 MAX_CACHE_S = 0.5              # hard upper bound on the age of a cached monster list
 NAME_WIN_X, NAME_WIN_UP, NAME_WIN_DOWN = 120, 30, 60   # name search window under a directly matched head
 NAME_AGREE_PX = 40           # name-derived and tracked head positions further apart than this: trust the name
@@ -74,6 +75,7 @@ class PerceptionEngine:
         self._fresh = None              # same, but NOT cleared by a miss: tracking hint while the character blinks
         self._last_marker = None        # (pos, t) of the last accepted minimap marker (continuity between blobs)
         self._char_full_t = -1e9        # time of the last full-frame character search (throttled while lost)
+        self._head_t = -1e9             # L1: time of the last DIRECT head match (partial-occlusion tracking is bounded)
         self.coarse_ok = True           # fast monster search allowed until a check shows it missed something
         self._mon_runs = 0
         self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
@@ -99,7 +101,7 @@ class PerceptionEngine:
         if self._pending is not None:
             self._profile, self._pending = self._pending, None
             self._mon = None; self._mm_lock.reset(); self._last_player = None; self._char_full_t = -1e9
-            self._fresh = None
+            self._fresh = None; self._head_t = -1e9
             self.scheduler.reset(); self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}
             self._name_dy = deque(maxlen=30); self._last_facing = None
             self.coarse_ok, self._mon_runs = True, 0
@@ -133,12 +135,16 @@ class PerceptionEngine:
         near = fr[:2] if fr and age <= TRACK_HINT_S else None
         track_r = min(TRACK_R + TRACK_GROW_PX_S * age, TRACK_R_MAX) if near is not None else TRACK_R
         since_full = frame.t - self._char_full_t
+        # L1: a partly covered head (a map object drawn in front of it) may be tracked by one template half, near the
+        # last position, for at most PARTIAL_MAX_S after the last DIRECT head match - never indefinitely
+        partial = near is not None and frame.t - self._head_t <= PARTIAL_MAX_S
         mon_due = self.monster_search and (self._mon is None or frame.t - self._mon[1] >= p.monster_interval_s)
         lost = self._last_player is None                 # throttle only when the LAST search failed, not merely
         throttled = lost and (since_full < CHAR_FULL_EVERY_S or (mon_due and since_full < CHAR_FULL_MAX_S))
         if throttled and near is not None:
             # full search throttled, but a recent position exists: cheap local search + tracking only
-            r = run("character", lambda: detect_character(img, p, near, allow_full=False, track_r=track_r))
+            r = run("character", lambda: detect_character(img, p, near, allow_full=False, track_r=track_r,
+                                                          partial=partial))
             out.update(_split(r, "player"))
         elif throttled:                                                                               # old hint
             # character lost: the expensive full-frame search runs at most once per interval (live: ~96 ms each);
@@ -150,7 +156,7 @@ class PerceptionEngine:
         else:
             if near is None:
                 self._char_full_t = frame.t
-            r = run("character", lambda: detect_character(img, p, near, track_r=track_r))
+            r = run("character", lambda: detect_character(img, p, near, track_r=track_r, partial=partial))
             out.update(_split(r, "player"))
             if out["player"] is None and near is not None:
                 self._char_full_t = frame.t              # the local miss already fell back to a full search
@@ -161,6 +167,8 @@ class PerceptionEngine:
         else:
             out["player_source"] = self._source(out)
         pl = out.get("player")
+        if pl is not None and out.get("player_source") == "head":
+            self._head_t = frame.t                       # a DIRECT head match (not tracked, not from the name tag)
         self._last_player = (pl.x, (pl.box[1] + pl.box[3]) / 2, frame.t) if pl is not None else None
         if pl is not None:
             self._fresh = self._last_player

@@ -10,6 +10,7 @@ import math
 from dataclasses import replace
 
 import cv2
+import numpy as np
 
 from ..config import character_key
 from ..observation import PlayerObs, Status
@@ -17,18 +18,26 @@ from .matching import best_score, merge_close, peaks, score_map, split_mask
 
 TRACK_R = 40                         # px: continuity radius around the last fresh head position
 TRACK_THRESHOLD = 0.75               # accepted ONLY inside TRACK_R (hit flash measured live ~0.78-0.82)
+PARTIAL_THRESHOLD = 0.98             # L1 (2026-12-02): one HALF of the head template, ONLY inside the tracking radius.
+                                     # Measured on the 14 lab videos (2,214 frames with an unambiguous head): a clean
+                                     # half scores median 0.9986 at the true head; the best half score anywhere else
+                                     # within +-100 px never exceeded 0.965. Live T2 (FSoE platform 14): a ladder rail
+                                     # drawn IN FRONT of the head dropped the full template to ~0.6 while the uncovered
+                                     # half still scored 0.994-0.999.
 LOCAL_W, LOCAL_H = 220, 170           # half-size of the local search window around the last detection
 METHODS = {"ccoeff_color": (cv2.TM_CCOEFF_NORMED, False), "ccorr_gray": (cv2.TM_CCORR_NORMED, True)}
 
 
-def detect_character(frame, profile, near=None, allow_full=True, track_r=None):
+def detect_character(frame, profile, near=None, allow_full=True, track_r=None, partial=False):
     """near: head centre (x, y) of the last FRESH detection (<= 0.5 s old). The search first runs in a window around
     it (the camera follows the player); if nothing passes there, the whole frame (or search_rect) is searched on this
     same frame. Continuity (live defects, Perion 21:31): with a recent position, (a) an AMBIGUOUS result is resolved
     when exactly one candidate lies within TRACK_R of it and all others are far away (an identical-looking player
     walking past), and (b) a NOT_FOUND result accepts a match >= TRACK_THRESHOLD inside that small radius (the
     character flashes when hit: ~0.78). Both are labelled in the detail; nothing is accepted far from the last
-    position."""
+    position. partial=True (the engine allows it for a bounded time since the last DIRECT head match) adds (c): a head
+    partly covered by a map object drawn in front of it (a ladder rail, live T2) is accepted when ONE half of a head
+    template matches >= PARTIAL_THRESHOLD inside the same tracking radius - labelled 'tracked' as well."""
     if near is not None:
         x, y = near
         h, w = frame.shape[:2]
@@ -41,6 +50,10 @@ def detect_character(frame, profile, near=None, allow_full=True, track_r=None):
         t = _track_low(frame, profile, near, TRACK_R if track_r is None else track_r)
         if t is not None:
             return t
+        if partial:
+            t = _track_partial(frame, profile, near, TRACK_R if track_r is None else track_r)
+            if t is not None:
+                return t
         if not allow_full:
             return None, Status.NOT_FOUND, f"{det} (local search + tracking only; full-frame search throttled)"
     p, st, det, c = _detect(frame, profile, profile.character.search_rect, with_cands=True)
@@ -73,6 +86,49 @@ def _track_low(frame, profile, near, track_r=TRACK_R):
     if st == Status.OK and math.dist(_centre(p), near) <= track_r:
         return p, Status.OK, f"{p.facing} {p.confidence:.4f} tracked near the last position (hit flash / effect?)"
     return None
+
+
+def _halves(h, w):
+    """(name, rows, cols) of the four overlapping template halves (15 px: 0-7 / 7-14)."""
+    a, b = (w + 1) // 2, w // 2
+    c, d = (h + 1) // 2, h // 2
+    return (("left", slice(0, h), slice(0, a)), ("right", slice(0, h), slice(b, w)),
+            ("top", slice(0, c), slice(0, w)), ("bottom", slice(d, h), slice(0, w)))
+
+
+def _track_partial(frame, profile, near, track_r=TRACK_R):
+    """L1: the best single template HALF >= PARTIAL_THRESHOLD inside the tracking radius -> the full head box it
+    implies, or None. Same method as the full template (colour CCOEFF by default; masks sliced alike)."""
+    x, y = near
+    h, w = frame.shape[:2]
+    pad = int(track_r) + 15
+    x1, y1 = max(0, int(x - pad)), max(0, int(y - pad))
+    img = frame[y1:min(h, int(y + pad)), x1:min(w, int(x + pad))]
+    cfg = profile.character
+    method, gray = METHODS[cfg.method]
+    best = None
+    for facing in ("left", "right"):
+        t = profile.template(character_key(facing))
+        if t is None:
+            continue
+        bgr, mask = split_mask(t)
+        th, tw = bgr.shape[:2]
+        for name, ys, xs in _halves(th, tw):
+            part = np.ascontiguousarray(bgr[ys, xs])
+            s = score_map(img, part, method, gray=gray, mask=None if mask is None else np.ascontiguousarray(mask[ys, xs]))
+            if s is None or s.size == 0:
+                continue
+            _, mx, _, (px, py) = cv2.minMaxLoc(s)
+            if mx >= PARTIAL_THRESHOLD and (best is None or mx > best[0]):
+                best = (mx, facing, name, x1 + px - xs.start, y1 + py - ys.start, tw, th)
+    if best is None:
+        return None
+    mx, facing, name, hx, hy, tw, th = best
+    if math.dist((hx + tw / 2, hy + th / 2), near) > track_r:
+        return None
+    p = PlayerObs(x=hx + tw / 2.0, feet_y=float(hy + cfg.feet_offset), box=(hx, hy, hx + tw, hy + th),
+                  confidence=round(float(mx), 4), facing=facing)
+    return p, Status.OK, f"{facing} {mx:.4f} ({name} half): partly covered head tracked near the last position"
 
 
 def _detect(frame, profile, rect, with_cands=False):
