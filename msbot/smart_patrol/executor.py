@@ -122,6 +122,9 @@ class SessionLimits:
     stale_s: float = 0.8
     no_move_s: float = 3.0             # backstop: a walk key held this long without marker movement -> stop
     no_progress_s: float = 120.0       # GENUINE failure: no marker movement, no level change and no attack this long
+    perception_stall_s: float = 30.0   # C1: a REQUIRED perception component delivers nothing usable this long (fresh
+                                       # observations; in combat sessions also monster pictures) -> latched stop + one
+                                       # blocker notice, never an endless pause (ASSUMPTION: the I1 recommendation)
 
 
 LD_CHECK_S = 0.5            # I1a: Lie Detector check period (as the farm panel's check, msbot/ui/farm_panel.py)
@@ -143,11 +146,21 @@ class SmartPatrolSession:
     (FarmLoop._potions: one tap below the level, judged on later frames, 3 ineffective HP potions -> latched stop,
     MP -> MP potions off) runs through the same never-started FarmLoop helper and the same InputEngine (one sender).
     PLATFORM ONLY: a potion is sent only in FARM / TRAVEL with the position read on a platform; elsewhere the step
-    still judges a pending potion but sends nothing. Off by default (no key = nothing changes)."""
+    still judges a pending potion but sends nothing. Off by default (no key = nothing changes).
+    C1 combat-path integration (2026-12-02):
+      - perception failures end in a CONTROLLED stop with a blocker record (`blocker`, the log's end row) and ONE call of
+        the optional `notify(text)`: character lost, HP unreadable, map not confirmed (texts unchanged), observations
+        stale for perception_stall_s, and - combat sessions only - no usable monster picture (monster_source.usable)
+        for perception_stall_s. Never an endless pause, never continuing without the component;
+      - a controller WAIT with keep_walking keeps exactly that held walk key on its lease (farm loop parity);
+      - S7 counts from a SENT burst: the controller's ATTACK mark is withdrawn when the gate sent none;
+      - the gate's target tracking also resets on a displacement or an accepted level change."""
 
     def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
-                 clock=time.monotonic, attack_gate=None):
+                 clock=time.monotonic, attack_gate=None, notify=None):
         self.ctl, self.engine, self.estop, self.lim, self.clock = controller, engine, estop, limits, clock
+        self.notify, self.blocker = notify, None                 # C1: perception-failure stop record + one notice
+        self._stale_since = None; self._mv_ok_t = clock()        # C1: perception-stall timers
         self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
         fc = controller.farm_cfg
         potions = bool(fc.hp_potion_key or fc.mp_potion_key)                  # H1: off unless a key is chosen
@@ -167,9 +180,18 @@ class SmartPatrolSession:
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
 
-    def _stop(self, why):
+    def _stop(self, why, component=None):
+        """latched stop, every key released. component: the REQUIRED perception component that failed (C1) - recorded
+        once as the session's blocker and announced once through notify (its failure never stops the stop)."""
         if self.stopped is None:
             self.stopped = why
+            if component is not None and self.blocker is None:
+                self.blocker = {"component": component, "reason": why, "t": round(self.clock() - self.t0, 3)}
+                if self.notify is not None:
+                    try:
+                        self.notify(f"Smart Patrol stopped: {component} failed - {why}")
+                    except Exception:
+                        pass
         self.engine.release_all()
         if not self.ctl.latched:
             self.ctl._latch(why)
@@ -203,7 +225,7 @@ class SmartPatrolSession:
                 if self.lost_since is None:
                     self.lost_since = now
                 if now - self.lost_since >= self.lim.lost_stop_s:
-                    return self._w(now, None, self._stop("character lost"))
+                    return self._w(now, None, self._stop("character lost", "character detection"))
             else:
                 self.lost_since = None
             if obs.foreground is not False:
@@ -213,12 +235,18 @@ class SmartPatrolSession:
                     if self.hp_bad_since is None:
                         self.hp_bad_since = now
                     if now - self.hp_bad_since > self.lim.hp_unreadable_s:
-                        return self._w(now, None, self._stop("HP unreadable"))
+                        return self._w(now, None, self._stop("HP unreadable", "HP bar reading"))
                 else:
                     self.hp_bad_since = None
             if now - obs.t > self.lim.stale_s:
+                if self._stale_since is None:
+                    self._stale_since = now
+                if now - self._stale_since >= self.lim.perception_stall_s:            # C1: never an endless pause
+                    return self._w(now, None, self._stop(f"no fresh observation for {self.lim.perception_stall_s:.0f} s "
+                                                         f"(capture stalled) - stopped", "capture"))
                 self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+            self._stale_since = None
             from .localize import CARRY_MIN_FE
             if offset is not None and offset[2] >= CARRY_MIN_FE:      # confirmed, or a dip the localizer carries
                 self.map_unconfirmed_since = None
@@ -227,7 +255,16 @@ class SmartPatrolSession:
                     self.map_unconfirmed_since = now
                 if now - self.map_unconfirmed_since >= MAP_UNCONFIRMED_STOP_S:
                     return self._w(now, None, self._stop(f"map not confirmed for {MAP_UNCONFIRMED_STOP_S:.0f} s (minimap "
-                                                         f"hidden or covered, or another map) - stopped"))
+                                                         f"hidden or covered, or another map) - stopped",
+                                                         "map registration"))
+            if not self.ctl.cfg.movement_only:            # C1: combat needs the monster source (S6 freshness, one rule)
+                from .monster_source import usable
+                if usable(monsters, now, self.ctl.cfg.max_monster_age_s):
+                    self._mv_ok_t = now
+                elif now - self._mv_ok_t >= self.lim.perception_stall_s:
+                    return self._w(now, None, self._stop(f"no usable monster picture for {self.lim.perception_stall_s:.0f}"
+                                                         f" s (recognition stalled, failed or too slow) - stopped",
+                                                         "monster recognition"))
             if obs.player is None:          # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
                 self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
                 self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
@@ -272,16 +309,22 @@ class SmartPatrolSession:
             if (it.action == "attack" and self.ex.cfg.allow_attack and self.attack_gate is not None
                     and getattr(it, "decision", None) is not None):
                 self.engine.release_all()                                # no walking key during a turn tap / burst
+                bursts = self.attack_gate.status.attacks
                 if self._ld_t is None or now - self._ld_t > 2 * LD_CHECK_S:
                     sent = "attack refused: no recent Lie Detector check (no frame) - fail closed (D53)"
                 else:
                     sent = self.attack_gate._attack(obs, it.decision, "attack")
+                if self.attack_gate.status.attacks == bursts:          # C1: S7 counts from a SENT burst only
+                    self.ctl.no_burst()
                 if self.attack_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.attack_gate.status.stopped_reason))
             else:
                 before = self.engine.held
                 toks = (it.action or "").split("+")
-                if self.ex.cfg.allow_attack and "attack" in toks:          # attacks ONLY through the gate above:
+                kw = {"left": self.ex.cfg.key_left, "right": self.ex.cfg.key_right}.get(it.keep_walking)
+                if kw is not None and it.action is None and before == {kw}:  # C1: exactly that walk runs on its lease
+                    sent = "still walking (no new information: the lease runs on, not renewed)"
+                elif self.ex.cfg.allow_attack and "attack" in toks:        # attacks ONLY through the gate above:
                     rest = "+".join(t for t in toks if t != "attack")       # no decision / no gate -> refused
                     if rest:
                         sent = self.ex.apply(replace(it, action=rest)) + "; attack refused: no farm-loop decision"
@@ -292,7 +335,8 @@ class SmartPatrolSession:
                 g = self.attack_gate
                 walk = {"left": self.ex.cfg.key_left, "right": self.ex.cfg.key_right}.get(it.action)
                 if g is not None and ((walk is not None and walk in self.engine.held - before)  # a NEW walk key-down
-                                      or it.state in ("TRAVEL", "CLIMB", "JUMP", "RECOVER")):   # (loop.py:248-249) or
+                                      or it.state in ("TRAVEL", "CLIMB", "JUMP", "RECOVER")   # (loop.py:248-249) or
+                                      or it.recovered or it.accepted_level_change):          # (C1) another position
                     g._atk_x = None; g._atk_bursts = g._atk_turns = 0; g._burst_dir = None      # left the target
             if getattr(self.engine, "owner_refused", None):             # another controller owns input (I1a)
                 return self._w(now, it, self._stop(self.engine.owner_refused))
@@ -335,6 +379,7 @@ class SmartPatrolSession:
     def stop(self, why="stopped by the operator"):
         self._stop(why) if self.stopped is None else self.engine.release_all()
         if self.log is not None and not self.log.closed:
-            self.log.write(json.dumps({"end": self.stopped, "counts": self.counts, "events": self.events}) + "\n")
+            self.log.write(json.dumps({"end": self.stopped, "counts": self.counts, "events": self.events,
+                                       "blocker": self.blocker}) + "\n")
             self.log.close()
         return self.stopped
