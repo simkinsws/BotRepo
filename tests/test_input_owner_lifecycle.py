@@ -51,10 +51,11 @@ class Recorder:
 
 @unittest.skipUnless(sys.platform == "win32" and (FIX / "labels.json").exists(), "Win32 + fixture")
 class TestToolOwnershipLifecycle(unittest.TestCase):
-    def run_tool(self, seconds=8.0, event=None, guard_starts=True, guard_dies=False):
+    def run_tool(self, seconds=8.0, event=None, guard_starts=True, guard_dies=False, real_guard=None):
         """event: None | 'estop' | 'tick_error' | 'loop_error' - fired at the first moment a key is HELD (so the stop
         path really has a key to release); fired = whether that moment came.
-        guard_starts / guard_dies: the recorded key-release guard refuses to start / disappears while a key is held."""
+        guard_starts / guard_dies: the recorded key-release guard refuses to start / disappears while a key is held.
+        real_guard: a factory (keys, log) used instead of the recorded stand-in."""
         from tools import smart_patrol_session as T
         name = "Local\\MSFarmBot.I2Lifecycle." + uuid.uuid4().hex
         rec = Recorder(); made = []; stops = []; guards = []
@@ -120,7 +121,7 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
                 mock.patch.object(I, "Win32Keyboard", keyboard), mock.patch.object(I, "EmergencyStop", Stop), \
                 mock.patch.object(I, "authorized_foreground", lambda h: True), \
                 mock.patch.object(T, "gate_input", lambda *a, **k: None), \
-                mock.patch.object(T, "release_guard", Guard), \
+                mock.patch.object(T, "release_guard", real_guard or Guard), \
                 mock.patch.object(CTL.Controller, "tick", tick):
             try:
                 T.main(["--map", "104040001", "--seconds", str(seconds), "--runs-dir", tmp], source=src,
@@ -178,6 +179,28 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertIn("key-release guard is not running", r["summary"]["gate"])
         self.assertEqual(r["rec"].events, []); self.assertTrue(owner_free(r["name"]))
         self.assertEqual([c[0] for c in r["guards"][0].calls], ["start", "disarm"])
+
+    def test_the_real_guard_process_is_armed_and_disarmed_by_a_session(self):
+        """The REAL guard process (record-only: it can send nothing) around the mocked-live session: it is started by
+        the tool, watches this process, and leaves on the clean stop without releasing anything."""
+        from msbot.farm import release_guard as RG
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        rec, made = Path(tmp.name) / "released.jsonl", []
+
+        def factory(keys, log):
+            g = RG.ReleaseGuard(keys, log=Path(tmp.name) / "guard.jsonl", record=str(rec)); made.append(g)
+            return g
+
+        r = self.run_tool(seconds=3.0, real_guard=factory)
+        self.assertIsNone(r["err"]); self.assertTrue(r["summary"]["live"])
+        self.assertEqual(r["rec"].left_down(), set()); self.assertTrue(owner_free(r["name"]))
+        g, = made
+        self.assertEqual((g.state, g.pid, g.alive()), ("disarmed", os.getpid(), False))
+        self.assertEqual(r["summary"]["release_guard"]["state"], "disarmed")
+        self.assertIsNotNone(r["summary"]["release_guard"]["guard_pid"])
+        self.assertFalse(rec.exists())                           # a clean stop: the guard released nothing
+        events = [json.loads(x)["event"] for x in (Path(tmp.name) / "guard.jsonl").read_text().splitlines()]
+        self.assertEqual(events, ["armed", "disarmed"])
 
     def test_a_lost_guard_ends_the_session_with_every_key_released(self):
         r = self.run_tool(guard_dies=True)
