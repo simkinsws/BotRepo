@@ -2,7 +2,8 @@
 (--map --seconds --runs-dir --stop-file (repeatable) --parent-pid --frames --input) and writes the same files.
 STUB_MODE selects the behaviour: normal | hang (ignores time and stop) | crash (exit 1, no summary) | lost (safety
 stop) | unlocalized | climb (on a rope from 0.3 s, ends only by the stop request or time) | refused (input gate
-refused) | climbcap (the supervised test cap 'climb attempt limit 10')."""
+refused) | climbcap (the supervised test cap 'climb attempt limit 10') | nativefault (the safe stop after a fault in
+native code: its end reason and exit code 5)."""
 import argparse
 import json
 import os
@@ -41,6 +42,8 @@ while True:
         end = "character lost for 3.0 s"; break
     if mode == "climbcap" and t > 0.3:
         end = "climb attempt limit 10"; break
+    if mode == "nativefault" and t > 0.3:                       # the session tool's safe stop after a native fault
+        end = "R-B8 native fault: session stopped"; break
     if mode == "unlocalized":
         state, loc = "PAUSED", ["ROPE", None, None, 1, None, ""]
     elif t < 0.2:
@@ -56,3 +59,5 @@ live = a.input and mode != "refused"
 (out / "summary.json").write_text(json.dumps(dict(live=live, gate=None if live else ("refused by stub" if a.input else "dry run"),
                                                   map=a.map, end=end, events={"displaced": 0, "startup step": 0},
                                                   stub_stdin=answer, lab_batch_env=os.environ.get("MSBOT_LAB_BATCH"))))
+if mode == "nativefault":
+    sys.exit(5)                                                 # the session tool's NATIVE_FAULT_EXIT

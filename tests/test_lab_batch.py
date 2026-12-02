@@ -184,6 +184,31 @@ class TestOperatorBatch(unittest.TestCase):
             self.assertEqual([("--rb8-log" in c) for c in cmds], [want, want])
             self.assertNotIn("--input", cmds[0])                                # a dry batch stays dry
 
+    def test_rb8_native_is_off_by_default_needs_the_log_and_is_passed_to_every_session(self):
+        """--rb8-native (2026-12-02): only a pass-through; the session tool decides (and refuses it on the real game
+        window until the native path is approved there)."""
+        self.assertFalse(B.parse(["--map", "1"]).rb8_native); self.assertFalse(B.parse(["--map", "1", "--rb8-log"]).rb8_native)
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            B.parse(["--map", "1", "--rb8-native"])                         # never without the log-only diagnostic
+        for argv, want in ((["--rb8-log"], False), (["--rb8-log", "--rb8-native"], True)):
+            out, cmds = tmpdir(self), []
+            def spawn(cmd, yes):
+                cmds.append(list(cmd))
+                return B.spawn([c for c in cmd if c not in ("--rb8-log", "--rb8-native")], yes)   # the stub has neither
+            with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}):
+                B.main(["--map", "100040000", "--out", str(out), "--sessions", "2"] + SHORT + argv, child=STUB,
+                       spawn_fn=spawn, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+            self.assertEqual([("--rb8-native" in c, "--rb8-log" in c) for c in cmds], [(want, True), (want, True)])
+            self.assertNotIn("--input", cmds[0])
+
+    def test_a_native_fault_stop_ends_the_batch_and_the_keys_are_released(self):
+        """An unrecoverable native fault is never followed by another session."""
+        r = Run(self, "nativefault", ["--sessions", "3", "--input"] + SHORT)
+        self.assertEqual(r.rc, 1); self.assertEqual(len(r.batch["sessions"]), 1)
+        self.assertIn("safety / unexpected stop: R-B8 native fault", r.batch["stopped"])
+        self.assertEqual(r.batch["sessions"][0]["returncode"], 5)
+        self.assertEqual(len(r.released), 2)                                 # at the start and after that session
+
     def test_total_time_cap(self):
         r = Run(self, "normal", ["--sessions", "5", "--total-minutes", "0.04"] + SHORT)    # 2.4 s
         self.assertEqual(r.batch["stopped"], "total time cap")

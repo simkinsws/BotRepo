@@ -61,9 +61,14 @@ def parse(argv=None):
                     help="phone notification (tools/lab_notify.py, send only) when the batch ends on a blocker / safety stop")
     ap.add_argument("--rb8-log", action="store_true",
                     help="DIAGNOSTIC, log only: every session also logs R-B8 picture age / boxes (never used for decisions)")
+    ap.add_argument("--rb8-native", action="store_true",
+                    help="with --rb8-log: passed to every session. OFF by default; the session tool itself ignores it on "
+                         "the real game window until the native path is approved there")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
+    if a.rb8_native and not a.rb8_log:
+        ap.error("--rb8-native needs --rb8-log")
     if a.probe:                                   # an experiment: ONE session, no hang share (review: grant scope)
         a.sessions, a.hang_share = 1, 0.0
     a.sessions = max(1, min(a.sessions, MAX_SESSIONS)); a.total_minutes = min(a.total_minutes, MAX_TOTAL_MIN)
@@ -330,6 +335,7 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             cmd += ([] if a.no_frames else ["--frames"]) + (["--input"] if a.input else [])
             cmd += ["--probe", a.probe] if a.probe else []
             cmd += ["--rb8-log"] if a.rb8_log else []
+            cmd += ["--rb8-native"] if a.rb8_native else []
             lo = min(3.0, length / 3)
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None
