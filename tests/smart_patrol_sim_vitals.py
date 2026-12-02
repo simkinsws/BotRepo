@@ -105,15 +105,71 @@ class VitalsGame(S.SimGame):
         self.min_hp = min(self.min_hp, self.v["hp"])
 
 
+class CombatGame(VitalsGame):
+    """C1 (2026-12-02): VitalsGame + R-B8-like ASYNCHRONOUS monster pictures - SIMULATOR ASSUMPTIONS, labelled (the
+    timing model of the I0 harness, poc_readiness/i0/i0_closed_loop.py, ported test-side):
+      rb8_lat       a new result shows a picture taken U(lat) s earlier (camera AND monsters of that moment)
+      rb8_interval  the next result comes U(interval) s later
+      outages       [(t0, t1)]: no new result inside (the last one stays and ages); (t, 1e9) = a permanent stall
+      rb8_bad       [(t0, t1)]: the source reports a failure (ok False) inside
+      facing_real   a burst hits only a monster in front of the TRUE facing (or overlapping within OVERLAP_PX)
+    Nominal = the I0 default (0.15-0.35 / 0.2-0.4); measured = I0 slow_rb8 (0.35-0.55 / 0.3-0.5; picture age at
+    decisions median ~0.6 s, p95 ~0.8 s, as the I1 pipeline measured on HHG II)."""
+    NOMINAL = dict(rb8_lat=(0.15, 0.35), rb8_interval=(0.2, 0.4))
+    MEASURED = dict(rb8_lat=(0.35, 0.55), rb8_interval=(0.3, 0.5))
+
+    def __init__(self, mid, seed, rb8_lat=(0.15, 0.35), rb8_interval=(0.2, 0.4), outages=(), rb8_bad=(),
+                 facing_real=True, **kw):
+        super().__init__(mid, seed, delay_ticks=0, **kw)
+        self.lat, self.interval, self.outages, self.bad = rb8_lat, rb8_interval, list(outages), list(rb8_bad)
+        self.facing_real = facing_real
+        self.r8 = random.Random(seed * 7919 + 1); self.snaps = []; self.cur = None; self.next_res = 0.0
+        self.results = 0
+
+    def observe(self):
+        o, off, _ = VitalsGame.observe(self)
+        gx, gy = self.geo_pos()
+        self.snaps.append((self.t, gx, gy, [list(m) for m in self.mons])); self.snaps = self.snaps[-40:]
+        if self.t >= self.next_res and not any(a <= self.t < b for a, b in self.outages):
+            want = self.t - self.r8.uniform(*self.lat)
+            snap = min(self.snaps, key=lambda s: abs(s[0] - want))
+            self.cur = (snap[0], snap[1], snap[2], snap[3], self.fid); self.results += 1
+            self.next_res = self.t + self.r8.uniform(*self.interval)
+        if self.cur is None:
+            return o, off, None
+        pt, px, py, mons, fid = self.cur
+        out = []
+        for k, q, x, _, _ in mons:                                       # the camera of the PICTURE
+            sx = S.SCREEN_X + (x - px) * self.scale
+            feet = S.SCREEN_FEET + (self.w.surface_y(q, x) - py) * self.scale
+            if 0 <= sx <= 800 and 0 <= feet <= 600:
+                out.append(S.MonsterObs("mock", sx, feet, (int(sx) - 20, int(feet) - 40, int(sx) + 20, int(feet)), 0.95, "left"))
+        ok = not any(a <= self.t < b for a, b in self.bad)
+        return o, off, S.MonsterView("rb8", ok, tuple(out) if ok else (), pt, fid)
+
+    def apply(self, act):
+        if act == "attack" and self.facing_real and self.s.platform is not None:
+            from msbot.farm.planner import OVERLAP_PX
+            f = 1 if self.facing == "right" else -1
+            near = [m for m in self.mons if m[1] == self.s.platform and abs(m[2] - self.s.x) <= 70 / self.scale
+                    and (abs(m[2] - self.s.x) * self.scale <= OVERLAP_PX or (m[2] - self.s.x) * f > 0)]
+            if near:
+                m = min(near, key=lambda m: abs(m[2] - self.s.x)); m[4] -= 1
+                if m[4] <= 0:
+                    self.mons.remove(m); self.dead.append((self.t + 5.0, m[0])); self.kills += 1
+            act = None                                                   # resolved here: time, monsters, damage only
+        VitalsGame.apply(self, act)
+
+
 def run_vitals(mid, seed, seconds, farm_cfg=FarmConfig(), cfg=None, exec_cfg=ExecConfig(), game=None,
-               limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None), hook=None):
+               limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None), hook=None, notify=None):
     """closed loop with mock HP / MP: mock game -> controller -> session (potion step included) -> real InputEngine
     (FakeKeyboard) -> keys -> mock game. Returns (game, ctl, ses, kb, recs, truth)."""
     g = game or VitalsGame(mid, seed)
     kb, es, clk, eng = rig(True)
     ctl = Controller(g.j, farm_cfg, cfg or SmartPatrolConfig(enabled=True))
     tmp = Path(tempfile.mkdtemp())
-    ses = SmartPatrolSession(ctl, eng, es, tmp, exec_cfg, limits, clock=clk)
+    ses = SmartPatrolSession(ctl, eng, es, tmp, exec_cfg, limits, clock=clk, notify=notify)
     recs, truth, n_ev, after_stop = [], [], 0, 0
     pkeys = {farm_cfg.hp_potion_key: "hp", farm_cfg.mp_potion_key: "mp"}; pkeys.pop("", None)
     for k in range(int(seconds / S.TICK)):
@@ -139,7 +195,9 @@ def run_vitals(mid, seed, seconds, farm_cfg=FarmConfig(), cfg=None, exec_cfg=Exe
                or next((("tap_" + key) for key in ("left", "right") if key in pulsed), None)
                or ("attack" if exec_cfg.key_attack in pulsed else None))
         g.apply(act)
-        rec.update(game_platform=g.s.platform, game_rope=g.s.rope)
+        rec.update(game_platform=g.s.platform, game_rope=g.s.rope, game_x=None if g.s.platform is None else round(g.s.x, 2),
+                   mv_t=None if mv is None else mv.picture_t, mv_ok=None if mv is None else mv.ok,
+                   burst=exec_cfg.key_attack in pulsed)
         recs.append(rec); truth.append((g.t, g.v["hp"], g.v["mp"], g.s.platform is not None))
     ses.early = ses.stopped
     ses.stop(); shutil.rmtree(tmp, True)
