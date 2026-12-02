@@ -1,0 +1,124 @@
+{
+ "t236_9.png": {
+  "video_t": 236.9,
+  "frame": 7107,
+  "kind": "direct",
+  "head_box_xy": [
+   194,
+   89
+  ],
+  "name_box": [
+   179,
+   155,
+   211,
+   164
+  ],
+  "name_score": 0.735,
+  "source": "batch_20261202-115438_l1-recognition.mp4 (REAL, FSoE platform 14 beside ladder rope 2; L1 live session 1, 7th pass)"
+ },
+ "t237_0.png": {
+  "video_t": 237.0,
+  "frame": 7110,
+  "kind": "direct",
+  "head_box_xy": [
+   196,
+   92
+  ],
+  "name_box": [
+   181,
+   158,
+   213,
+   167
+  ],
+  "name_score": 0.799,
+  "source": "batch_20261202-115438_l1-recognition.mp4 (REAL, FSoE platform 14 beside ladder rope 2; L1 live session 1, 7th pass)"
+ },
+ "t237_6.png": {
+  "video_t": 237.6,
+  "frame": 7128,
+  "kind": "covered",
+  "head_box_xy": [
+   164,
+   115
+  ],
+  "name_box": [
+   149,
+   182,
+   181,
+   191
+  ],
+  "name_score": 0.77,
+  "source": "batch_20261202-115438_l1-recognition.mp4 (REAL, FSoE platform 14 beside ladder rope 2; L1 live session 1, 7th pass)"
+ },
+ "t238_5.png": {
+  "video_t": 238.5,
+  "frame": 7155,
+  "kind": "covered",
+  "head_box_xy": [
+   139,
+   132
+  ],
+  "name_box": [
+   124,
+   199,
+   156,
+   208
+  ],
+  "name_score": 0.77,
+  "source": "batch_20261202-115438_l1-recognition.mp4 (REAL, FSoE platform 14 beside ladder rope 2; L1 live session 1, 7th pass)"
+ },
+ "t240_3.png": {
+  "video_t": 240.3,
+  "frame": 7209,
+  "kind": "covered",
+  "head_box_xy": [
+   125,
+   140
+  ],
+  "name_box": [
+   110,
+   207,
+   142,
+   216
+  ],
+  "name_score": 0.769,
+  "source": "batch_20261202-115438_l1-recognition.mp4 (REAL, FSoE platform 14 beside ladder rope 2; L1 live session 1, 7th pass)"
+ },
+ "t242_0.png": {
+  "video_t": 242.0,
+  "frame": 7260,
+  "kind": "startup",
+  "head_box_xy": [
+   125,
+   140
+  ],
+  "name_box": [
+   110,
+   207,
+   142,
+   216
+  ],
+  "name_score": 0.77,
+  "source": "batch_20261202-115438_l1-recognition.mp4 (REAL, FSoE platform 14 beside ladder rope 2; L1 live session 2 start)"
+ },
+ "minimap_impostor_2865.png": {
+  "frame": 2865,
+  "kind": "impostor",
+  "impostor_box_xy": [
+   166,
+   72
+  ],
+  "impostor_facing": "right",
+  "source": "batch_20261201-153523_t1-generalization.mp4 (REAL; the strongest head-like spots measured, inside the minimap overlay; the character is elsewhere on screen)"
+ },
+ "minimap_impostor_3045.png": {
+  "frame": 3045,
+  "kind": "impostor",
+  "impostor_box_xy": [
+   13,
+   74
+  ],
+  "impostor_facing": "left",
+  "source": "batch_20261201-153523_t1-generalization.mp4 (REAL; the strongest head-like spots measured, inside the minimap overlay; the character is elsewhere on screen)"
+ }
+}

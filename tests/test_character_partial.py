@@ -100,7 +100,7 @@ class TestEngineBound(unittest.TestCase):
         eng = E.PerceptionEngine(lab_profile()); eng.monster_search = False
         seen = []
 
-        def fake(img, p, near=None, allow_full=True, track_r=None, partial=False):
+        def fake(img, p, near=None, allow_full=True, track_r=None, partial=False, name_off=None):
             seen.append(partial)
             pl = PlayerObs(400.0, 450.0, (393, 390, 408, 405), 0.99, "right")
             if not seen[:-1]:
