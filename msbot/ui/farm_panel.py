@@ -16,12 +16,22 @@ from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detect
 
 from ..capture import WindowSource
 from ..farm.config import KEY_NAMES, load_farm, save_farm
-from ..farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground, input_blocked_reason
+from ..farm.input import (SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground,
+                          input_blocked_reason)
 from ..farm.loop import FarmLoop
 from ..farm.recorder import FarmRecorder
+from ..farm.release_guard import ReleaseGuard
 
 log = logging.getLogger("msbot.ui")
 STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED": "#b35900", "-": "#555"}
+GUARD_LOG_MAX = 256_000         # bytes of the key-release guard's own log before it is rotated (one older file kept)
+
+
+def guard_keys(cfg):
+    """Every key the farm loop can press with this configuration, read from the configuration itself (no second list
+    to drift): what the key-release guard sends key-UP for if the application dies while a key is down."""
+    names = {getattr(cfg, f) for f in vars(cfg) if f.startswith("key_") or f.endswith("_key")}
+    return sorted(k for k in names if k in SCAN)
 
 
 from ..confirmations import RequestBroker
@@ -36,6 +46,8 @@ class FarmPanel(QGroupBox):
         self.main = main
         self.estop = EmergencyStop(); self.estop.on_trigger(self._on_estop)
         self.loop = None; self._note = None
+        self.guard = None                               # key-release guard of an input mode (a separate process)
+        self.release_guard = lambda keys, log_file: ReleaseGuard(keys, log=log_file)     # replaceable in tests
         self.cfg = load_farm(self._profile_dir())
         self._saved_bounds = self._bounds_key(self.cfg)
         # phase 4: decisions / notices go through a UI-independent broker (fail closed); Qt shows the same dialogs
@@ -193,6 +205,25 @@ class FarmPanel(QGroupBox):
         """May a NEW recording start now? Customer / release configuration: only while the recordings already stored
         are below the storage budget - the program never deletes one. Development / lab: always."""
         return release.recording_room(self.main.store.root)[0]
+
+    # ---- key-release guard (msbot.farm.release_guard): a separate process that sends key-UP for the loop's keys if
+    # the application dies while one is down. It is armed before an input mode may send a key - no guard, no input -
+    # and told to go, without sending anything, once the loop has stopped and released its own keys.
+    def _guard_log(self):
+        """The guard's own small log: after the application died it is the only witness of a release. Bounded."""
+        f = self.main.store.root / "logs" / "release_guard.jsonl"
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            if f.exists() and f.stat().st_size > GUARD_LOG_MAX:
+                f.replace(f.with_name(f.name + ".1"))
+        except OSError:
+            pass
+        return f
+
+    def _disarm_guard(self):
+        g, self.guard = self.guard, None
+        if g is not None and g.alive() and not g.disarm(2.0):
+            log.warning("key-release guard did not confirm the clean stop (%s)", g.status()["state"])
 
     # ---- map guard: the profile must belong to the map the game shows (map-library profiles only)
     MAP_CHECK_S = 2.0           # how often the minimap title is read while farming
@@ -417,6 +448,7 @@ class FarmPanel(QGroupBox):
         if self.loop is not None:                        # never two loops (bug seen live: both sent pulses)
             self.loop.stop("restarted")
             self.loop = None
+        self._disarm_guard()                             # the previous loop has released its keys
         mode = self.settings_model.mode
         w = self.main.worker
         if w is None or not w.running:
@@ -445,6 +477,15 @@ class FarmPanel(QGroupBox):
                 self.warn("Tick 'I am watching the game' first."); return
             if self.estop.latched:
                 self.warn(f"Emergency stop is latched ({self.estop.reason}). Reset it first."); return
+            # No guard, no input: armed here, before the confirmation, so that everything after the user's Yes is
+            # exactly as before (the confirmation dialog keeps the UI-side safety checks running; arming takes ~0.2 s).
+            guard = self.release_guard(guard_keys(self.cfg), self._guard_log())
+            if not guard.start():
+                log.error("START FARM refused: key-release guard %s", guard.status()["state"])
+                self.warn("The key-release guard could not be started, so no keys are sent. (It is the separate "
+                          "process that releases the keys if this program stops unexpectedly.) Practice mode still "
+                          "works. Try Start again; if it keeps failing, restart the program."); return
+            self.guard = guard
             text = ("This holds LEFT/RIGHT keys in MapleStory (walking) while it is in front, released after every "
                     "decision that stops walking. No attacks.")
             if mode == "attack":
@@ -454,6 +495,9 @@ class FarmPanel(QGroupBox):
                         f"faces it. Check that '{self.cfg.key_attack}' IS your attack key in the game.")
             if not self.confirm("Movement + attacks" if mode == "attack" else "Movement only",
                                 text + " F12 or the red button stops it at once." + chr(10) + chr(10) + "Start?"):
+                self._disarm_guard(); return
+            if self.guard is not guard or not guard.alive():        # lost (or replaced) while the question was open
+                self._disarm_guard(); self.warn("The key-release guard stopped. No keys are sent. Press Start again.")
                 return
             src = w.source
             # S1: "in front" for input = the game window is in front AND it is still the authorized Cosmic lab client
@@ -463,7 +507,7 @@ class FarmPanel(QGroupBox):
             try:
                 engine = InputEngine(Win32Keyboard(), fg, self.estop)
             except RuntimeError as e:
-                self.warn(str(e)); return
+                self._disarm_guard(); self.warn(str(e)); return
             self.estop.start_hotkey(self.cfg.estop_vk)
         hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
         self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify, safety_age=hb)
@@ -478,6 +522,7 @@ class FarmPanel(QGroupBox):
     def stop_farm(self, reason="stopped by user"):
         if self.loop is not None:
             self.loop.stop(reason)
+        self._disarm_guard()                             # after the loop released its keys: the guard sends nothing
         self.recorder.stop()
         self.estop.stop_hotkey()
         self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
@@ -576,6 +621,10 @@ class FarmPanel(QGroupBox):
         if self.loop is None:
             return
         s = self.loop.snapshot()
+        if self.guard is not None and s.running and not self.guard.alive():     # no guard, no input
+            msg = "KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue."
+            self.stop_farm(msg); self._note = msg
+            s = self.loop.snapshot()
         if self.recorder.active:
             if s.running and self.recording_consent():           # consent withdrawn mid-run: the recording ends
                 w = self.main.worker; r = w.latest() if w is not None else None

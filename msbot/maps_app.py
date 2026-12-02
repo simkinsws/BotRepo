@@ -272,6 +272,8 @@ class MapSession:
 
 
 def main(argv=None):
+    from .farm import release_guard
+    release_guard.dispatch()                      # a frozen single-EXE build runs its key-release guard as this EXE
     os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))   # before anything reads the data folder
     from .capture import WindowSource, enable_dpi_awareness
     from .diagnostics import setup_logging

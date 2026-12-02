@@ -20,6 +20,28 @@ from tests.test_ui import Loop, pump  # noqa: E402
 app = QApplication.instance() or QApplication([])
 
 
+class FakeGuard:
+    """Stands in for the key-release guard (msbot.farm.release_guard.ReleaseGuard): no process, nothing is ever sent.
+    The real guard is a separate process that sends REAL key-ups when its host dies - no UI test may arm one."""
+
+    def __init__(self, keys, log=None, ok=True):
+        self.keys, self.log, self.ok, self.running, self.events = list(keys), log, ok, False, []
+
+    def start(self, timeout=8.0):
+        self.events.append("start"); self.running = self.ok
+        return self.ok
+
+    def alive(self):
+        return self.running
+
+    def disarm(self, timeout=5.0):
+        self.events.append("disarm"); self.running = False
+        return True
+
+    def status(self):
+        return dict(state="armed" if self.running else "not running", guard_pid=None, keys=len(self.keys))
+
+
 class _Base(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
@@ -30,6 +52,8 @@ class _Base(unittest.TestCase):
         w = MainWindow(self.store, source_factory=factory)
         w.farm.warn = self.warned = mock.Mock(); w.farm.confirm = mock.Mock(return_value=True)
         w.farm.input_blocked = lambda hwnd: None
+        guards = self.guards = []                            # every guard this window's farm panel asked for
+        w.farm.release_guard = lambda keys, log: (guards.append(FakeGuard(keys, log)), guards[-1])[1]
         self.addCleanup(lambda: (w.close(), w.deleteLater(), app.processEvents()))
         return w
 

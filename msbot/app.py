@@ -7,6 +7,8 @@ from .diagnostics import setup_logging
 
 
 def main(argv=None):
+    from .farm import release_guard
+    release_guard.dispatch()                      # a frozen single-EXE build runs its key-release guard as this EXE
     enable_dpi_awareness()                        # before any window exists, so capture uses real pixels
     store = ConfigStore()
     setup_logging(store.root / "logs")
