@@ -17,6 +17,14 @@ from . import geograph as GG
 FLOOR_OK = 0.80                       # = msbot.geometry.FLOOR_OK (registration confirmed)
 BAND, ROPE_X = 1.5, 2.5
 H_MIN, H_MAX = 1.0, 10.0
+# L2 (2026-12-02) CALIBRATION BAND: a standing calibration sample measures the NEAREST floor whose gap lies in the
+# measured marker-height band, not simply the nearest floor. The marker height is a property of the minimap marker and
+# its scale, not of the map: 44 recorded sessions on 4 maps established 3.93-5.65 minimap px (one whole-pixel sample
+# varies +-1 px on slopes); the only outliers were the two floor-piece sessions (1.2), where a small floor piece
+# 0.4-1.6 px under the marker was taken for the floor the character stood on (the patrol was then confined to it).
+# 1,426 recorded positions as starts: wrong start platforms 27 -> 0 (the remaining 14 'differences' are positions whose
+# recorded label came from that faulty calibration; the band calibrates them on the ground, heights 3.76-4.95).
+CAL_MIN, CAL_MAX = 2.5, 6.5
 HIST, MIN_N, MODE_SHARE = 300, 20, 0.3
 CONFIRM_POSITIONS = 3                 # other positions that confirm a start height (= the controller's confirm_frames)
 VOTES = 5
@@ -178,6 +186,26 @@ class Localizer:
         f = self.floors_below(gx, gy)
         return f[0] if f else None
 
+    def calibration_floor(self, gx, gy):
+        """L2: the floor a standing calibration sample measures here - the NEAREST floor below whose gap lies in the
+        measured marker-height band CAL_MIN..CAL_MAX (a floor piece just under the marker is not what it stands on),
+        or None. One rule for the calibration (locate) and the start-up step (Controller._calibratable)."""
+        return next((f for f in self.floors_below(gx, gy) if CAL_MIN <= f[0] <= CAL_MAX), None)
+
+    def floors_at_height(self, gx, gy, h):
+        """L2: {platform: smallest |gap - h|} over the marker pixel's x extent [gx - 0.5, gx + 0.5]. The marker is drawn
+        on whole minimap pixels, so the true position lies anywhere in that pixel; on a steep slope (FSoE platform 14
+        beside ladder rope 2: ~45 degrees) the floor height changes by up to 0.5 px across it, which pushed a STANDING
+        character's gap 1.51 px from the height - just outside BAND - for one frame ('between surfaces': the bot paused
+        exactly where the ladder covers the character's head, T2 and L1 live). On level floors this equals the centre."""
+        best = {}
+        for x in (gx - 0.5, gx, gx + 0.5):
+            for g, p in self.floors_below(x, gy):
+                d = abs(g - h)
+                if p not in best or d < best[p]:
+                    best[p] = d
+        return best
+
     def near_rope(self, gx, gy):
         """a rope within ROPE_X whose span reaches this height (half a marker pixel beyond its bottom, 6.5 above its
         top: a quantized marker can fall just outside a rope end)"""
@@ -215,10 +243,11 @@ class Localizer:
         # read 'stuck on the ladder'); on The Forest South of Ellinia floors 1 px off made it wander 4.61 -> 5.65.
         # Unexplained or off-floor observations must not corrupt an established calibration; they are still
         # classified with BAND as before.
-        ok = best is not None and not near_rope_end and not carried and H_MIN <= best[0] <= H_MAX
+        cal = self.calibration_floor(gx, gy)                 # L2: the floor a standing sample measures (band)
+        ok = cal is not None and not near_rope_end and not carried
         pos = (int(gx // 1), int(gy // 1))
-        if ok and (h0 is None or abs(best[0] - h0) <= 0.5):
-            self.gaps.append(best[0])
+        if ok and (h0 is None or abs(cal[0] - h0) <= 0.5):
+            self.gaps.append(cal[0])
             if h0 is None:
                 self._start = (pos, {})
         # PROVISIONAL START HEIGHT (M3-G runs 3/3b/3c, The Forest South of Ellinia): the height is established standing
@@ -229,8 +258,8 @@ class Localizer:
         # differs by more than the estimator's 0.5 px, the height is re-established there. Then the protection applies.
         if ok and h0 is not None and self._start is not None:
             start, seen = self._start
-            if pos != start and abs(best[0] - h0) <= BAND:
-                seen[pos] = best[0]
+            if pos != start and abs(cal[0] - h0) <= BAND:
+                seen[pos] = cal[0]
                 if len(seen) >= CONFIRM_POSITIONS:
                     m = statistics.median([h0] + list(seen.values()))
                     if abs(m - h0) > 0.5:
@@ -238,7 +267,8 @@ class Localizer:
                     self._start = None
         h = self.height()
         kw = dict(offset=(dx, dy), height=None if h is None else round(h, 2))
-        on = {f[1] for f in below if abs(f[0] - h) <= BAND} if h is not None else set()
+        on = ({p for p, d in self.floors_at_height(gx, gy, h).items() if d <= BAND}   # L2: the marker pixel's x extent
+              if h is not None else set())
         if on:          # floors at marker height (a tiny floor piece just above it - HHG II boxes - is skipped)
             p = prefer if prefer in on else max(on, key=lambda q: (self.g["platform_len"][q], -q))
             return Loc("PLATFORM", platform=p, x=gx, reason="registration carried over" if carried else "", **kw)

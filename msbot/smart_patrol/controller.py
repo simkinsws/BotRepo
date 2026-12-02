@@ -769,8 +769,10 @@ class Controller:
         return Intent("RECOVER", act, f"start-up descent attempt ({now - t0:.1f} s, bounded; {seen})", self.platform)
 
     def _calibratable(self, gx, gy):
-        """the UNCHANGED calibration rule (Localizer.locate) would accept a standing sample at this map position: the
-        nearest floor below lies within H_MIN..H_MAX and no rope reaches this height within ROPE_X."""
+        """the start-up WALK TARGET: the nearest floor below lies within the a-priori range H_MIN..H_MAX and no rope
+        reaches this height within ROPE_X. L2: deliberately the broad range, not the calibration band - this search also
+        drives the hanging start (a walk on a rope that does not move -> one bounded descent attempt); with the band, a
+        character hanging 7-9 px above a floor found no target and stayed paused (66 recorded rope starts)."""
         b = self.loc.floor_below(gx, gy)
         return b is not None and H_MIN <= b[0] <= H_MAX and not self.loc.near_rope(gx, gy)
 
