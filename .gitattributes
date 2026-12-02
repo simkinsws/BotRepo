@@ -5,3 +5,8 @@
 library/** binary
 geometry_catalog/** binary
 rb8/catalog.py -text
+# Native component: the binary and its source are identified by hash - keep their bytes exactly as committed.
+msbot/native/rb8_norm2.dll binary
+msbot/native/rb8_norm2.c -text
+msbot/native/test_native.c -text
+msbot/native/build.cmd text eol=crlf
