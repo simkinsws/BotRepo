@@ -91,6 +91,10 @@ class Navigator:
         if x >= b - SCAN_EDGE_PX:
             self.reached.add("right")
 
+    def has_unvisited(self, p):
+        """T2: does the rope round still have an unvisited platform reachable over accessible legs from p?"""
+        return any(q not in self.visited and self.plan(p, q) for q in self.region_platforms(p) if q != p)
+
     @property
     def scanned(self):
         return self.reached == {"left", "right"}

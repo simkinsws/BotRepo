@@ -40,6 +40,7 @@ class JumpEdge:
     room: float = 0.0         # side: q's walkable length beyond its edge in the jump direction
     lo: float = None          # stand: every take-off x in [lo, hi] lands on q (review: aim at the centre, accept the
     hi: float = None          #        interval - a 1 px target oscillated with key latency and the coarse x bias)
+    drop: float = 0.0         # T2 drop / off: height fallen onto q (minimap px)
 
 
 def rise_px(scale):
@@ -83,6 +84,117 @@ def edges(world, usable):
             if best is not None:
                 out.setdefault(p, []).append(best)
     return out
+
+
+# --- T2 planned drops (roadmap 7; 2026-12-02) ---------------------------------------------------------------------
+# Two kinds, both one-way DOWN onto the first floor below (one-way platforms are landed on while descending):
+#   drop  drop-through: standing still over the take-off interval, 'down' held + one jump pulse (the game's down-jump)
+#         falls through p onto q directly below (no horizontal motion assumed)
+#   off   walk-off: walking off p's open end; the landing range covers the drift of the fastest assumed walk
+# ASSUMPTIONS (not measured live): the down-jump drops through any floor that has a floor below it; a fall starts at
+# rest and accelerates with the gravity implied by the measured jump (2 x rise / apex^2); the horizontal speed keeps at
+# most the walking speed. Real walk-off falls ARE recorded (run 7: 2 -> 5 -> 21 -> 38 -> ground, all recovered).
+DROP_MIN = MIN_RISE       # minimap px: a smaller drop is not distinguishable by the localizer
+EDGE_CLEAR = 1.0          # minimap px: a landing stays this far inside q's ends
+ROPE_CLEAR = 2.0          # minimap px: no drop-through take-off this close to a rope top on p ('down' grabs the rope)
+OFF_SPEED = 12.0          # minimap px/s: fastest walk a walk-off landing range covers (measured 11.1-11.7 with Haste)
+
+
+def fall_s(h, jump, apex=APEX_S):
+    """free-fall time from rest over h minimap px with the gravity of the measured jump (2 x rise / apex^2)."""
+    return (2 * max(h, 0.0) / (2 * jump / apex ** 2)) ** 0.5
+
+
+def _first_below(world, p, x, y):
+    """(gap, q) of the first floor of ANOTHER platform under height y at x, or None; also None when another floor lies
+    within DROP_MIN below or slightly above (a step the character would walk onto / an indistinguishable landing)."""
+    near, below = False, []
+    for q, segs in world.segs.items():
+        if q == p:
+            continue
+        yq = _surface(world, q, x)
+        if yq is None:
+            continue
+        if y - 2.0 <= yq < y + DROP_MIN:
+            near = True
+        elif yq >= y + DROP_MIN:
+            below.append((yq - y, q))
+    return None if near or not below else min(below)
+
+
+def _inside(world, q, x, m):
+    s = world.span_at(q, x)
+    return s is not None and s[0] + m <= x <= s[1] - m
+
+
+def drop_edges(world, jump):
+    """{p: [JumpEdge kind 'drop' | 'off', ...]} - planned drops onto the first floor below (geometry + physics only)."""
+    out = {}
+    tops = [r for r in world.g["ropes"]]
+    for p, spans in world.spans.items():
+        for a, b in spans:                                                 # drop-through: one interval per target
+            runs, x = [], a + INSIDE
+            while x <= b - INSIDE:
+                y = _surface(world, p, x)
+                f = _first_below(world, p, x, y) if y is not None else None
+                near_top = any(abs(r["x"] - x) <= ROPE_CLEAR and abs(r["top"] - y) <= 2.0 for r in tops)
+                q = f[1] if f is not None and not near_top and _inside(world, f[1], x, EDGE_CLEAR) else None
+                if q is not None and runs and runs[-1][0] == q and abs(runs[-1][2] - (x - 0.5)) < 1e-6:
+                    runs[-1][2] = x; runs[-1][3] = max(runs[-1][3], f[0])
+                elif q is not None:
+                    runs.append([q, x, x, f[0]])
+                x += 0.5
+            best = {}
+            for q, lo, hi, h in runs:
+                if hi - lo >= 1.0 and (q not in best or hi - lo > best[q][1] - best[q][0]):
+                    best[q] = (lo, hi, h)
+            for q, (lo, hi, h) in sorted(best.items()):
+                out.setdefault(p, []).append(JumpEdge(p, q, "drop", round((lo + hi) / 2, 2), None, 0.0, 0.0,
+                                                      lo=round(lo, 2), hi=round(hi, 2), drop=round(h, 2)))
+            for end, d, s in ((b, "right", 1), (a, "left", -1)):           # walk-off at an open end
+                y = _surface(world, p, end)
+                f = _first_below(world, p, end + s * 0.1, y) if y is not None else None
+                if f is None or world.span_at(p, end + s * 0.6) is not None:      # p continues: not an end
+                    continue
+                gap, q = f
+                reach = OFF_SPEED * fall_s(gap, jump) + 0.5
+                xs = [end + s * k * 0.25 for k in range(1, int(reach / 0.25) + 2)]
+                if all((g := _first_below(world, p, x, y)) is not None and g[1] == q for x in xs) and \
+                        _inside(world, q, end + s * (reach + 0.25), EDGE_CLEAR - 0.5):
+                    out.setdefault(p, []).append(JumpEdge(p, q, "off", end, d, 0.0, 0.0,
+                                                          lo=round(min(end, end + s * reach), 2),
+                                                          hi=round(max(end, end + s * reach), 2), drop=round(gap, 2)))
+    return out
+
+
+def scc(nodes, edges):
+    """{node: component id} - strongly connected components of the directed graph {u: [v, ...]} (iterative Tarjan)."""
+    index, low, on, st, comp, n, c = {}, {}, set(), [], {}, [0], [0]
+    for root in nodes:
+        if root in index:
+            continue
+        work = [(root, iter(edges.get(root, ())))]
+        index[root] = low[root] = n[0]; n[0] += 1; st.append(root); on.add(root)
+        while work:
+            v, it = work[-1]
+            w = next(it, None)
+            if w is not None:
+                if w not in index:
+                    index[w] = low[w] = n[0]; n[0] += 1; st.append(w); on.add(w)
+                    work.append((w, iter(edges.get(w, ()))))
+                elif w in on:
+                    low[v] = min(low[v], index[w])
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[v])
+            if low[v] == index[v]:
+                while True:
+                    w = st.pop(); on.discard(w); comp[w] = c[0]
+                    if w == v:
+                        break
+                c[0] += 1
+    return comp
 
 
 GAP_S = 0.15              # s: a late frame may come this much after the take-off decision (live: 0.1-0.38 s gaps)

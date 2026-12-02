@@ -95,6 +95,9 @@ class SmartPatrolConfig:
     jump_tries: int = 2               # failed attempts per jump edge before it is avoided for the session
     jump_runup_px: float = 2.5        # side jump: run-up behind the take-off point (shortened to fit the platform)
     jump_leg_s: float = 12.0          # a whole jump leg (approach + jump + landing) - then abandoned
+    drops: bool = True                # T2: planned drops (drop-through, walk-off; msbot/smart_patrol/jumps.py) - only into
+                                      # the same no-dead-end component, only when the rope round has nothing new left;
+                                      # product / recovery mode only - never in strict validation
 
 
 @dataclass(frozen=True)
@@ -123,6 +126,22 @@ class Controller:
         # platforms with an ACCESSIBLE rope leg (the navigator's own rule; review: a rope whose bottom is out of reach
         # is no way out) - jump legs start only elsewhere and lead only here
         self.rope_platforms = {p for p in self.world.spans if any(True for _ in self.nav._edges(p))}
+        # T2: planned drops, kept only inside a strongly connected component of the EXECUTABLE transitions (rope legs,
+        # T1 jumps from rope-less platforms, drops): a drop never leads where the bot cannot come back from
+        self.drop_edges = {}
+        if cfg.drops:
+            de = JM.drop_edges(self.world, self.jump_px - JM.MARGIN)
+            g = {p: [q for q, _, _ in self.nav._edges(p)] for p in self.world.spans}
+            for p, es in self.jump_edges.items():
+                if p not in self.rope_platforms:
+                    g.setdefault(p, []).extend(e.to for e in es)
+            for p, es in de.items():
+                g.setdefault(p, []).extend(e.to for e in es)
+            comp = JM.scc(list(self.world.spans), g)
+            for p, es in de.items():
+                keep = [e for e in es if comp.get(p) == comp.get(e.to)]
+                if keep:
+                    self.drop_edges[p] = keep
         self.planner = Planner(farm_cfg)
         self.reset()
 
@@ -138,6 +157,8 @@ class Controller:
         self._down_d = None                                # |screen distance| at which the last down press was made
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
         self._s7_prev = None                               # S7 mark before the last ATTACK decision (no_burst restores it)
+        self.drop_seen = set()                             # T2: platforms arrived on in this coverage round
+        self.jy0 = None; self.jleft = None                 # T2 walk-off: start height; last frame on the start platform
         self._kw_side = None                               # side of the bot's own running FARM walk (keep_walking)
         self._still = False; self._last_plat = None        # (platform, geometry x, time) of the last reading on it
         self.gxs = []
@@ -270,6 +291,8 @@ class Controller:
         self._prev_walk = it.action if it.action in ("left", "right") else None   # plain walk (speed measurement)
         if it.keep_walking is None:                          # C1: the side of the bot's own running FARM walk
             self._kw_side = it.action if it.state in ("APPROACH", "SEARCH") and it.action in ("left", "right") else None
+        if self.platform is not None:
+            self.drop_seen.add(self.platform)                # T2 coverage round
         return it
 
     def no_burst(self):
@@ -445,19 +468,82 @@ class Controller:
         return Intent("JUMP", None, f"jump leg: platform {p} -> {e.to} ({e.kind} jump, rise {e.rise:.1f} of "
                       f"{self.jump_px:.1f} px, take-off x {tx:.1f})", p)
 
+    def _start_drop(self, p, loc, obs, now):
+        """T2: a planned drop from the scanned platform p, only when the rope round has nothing new left from here and
+        (on a rope-less platform) no T1 escape exists; only into the no-dead-end component (drop_edges), only onto a
+        platform not seen in this coverage round (the round restarts when no unseen target is left anywhere seen).
+        Preference: a drop-through before a walk-off (no drift), then the longer target, then the lower id. Same trust,
+        validation and recovery gates as T1; a walk-off only at a walking speed its landing range covers and never where
+        walking found a physical edge before the end."""
+        if (not self.drop_edges or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
+                or p not in self.drop_edges or self.nav.has_unvisited(p)):
+            return None
+        if p not in self.rope_platforms and JM.escape(p, self.jump_edges, self.rope_platforms,
+                                                      frozenset(self.jump_blocked)) is not None:
+            return None                                          # T1 leads home from here
+        ok = lambda e: self._ekey(e) not in self.jump_blocked and (e.kind == "drop" or (              # noqa: E731
+            self.walk_speed_steady <= JM.OFF_SPEED and (e.start, e.direction) not in self.edges))
+        cand = [e for e in self.drop_edges[p] if ok(e) and e.to not in self.drop_seen]
+        if not cand:
+            if not any(ok(e) and e.to not in self.drop_seen for s in self.drop_seen for e in self.drop_edges.get(s, ())):
+                self.drop_seen = {p}                             # nothing unseen is reachable by a drop: a new round,
+            return None                                          # and the rope round goes first (no drop this time)
+        length = lambda q: sum(b - a for a, b in self.world.spans[q])                                    # noqa: E731
+        e = min(cand, key=lambda e: (e.kind != "drop", -length(e.to), e.to))
+        tx = e.x
+        a, b = self._span(p, loc.x)
+        if e.kind == "drop" and not a + 0.3 <= tx <= b - 0.3:
+            return None
+        self.mode, self.jleg, self.jphase, self.jt, self.jx = "JUMP", e, "approach", None, tx
+        self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)  # the budget starts after the walk (as T1)
+        self.jy0, self.jleft, self.walk = None, None, None
+        how = "drop-through" if e.kind == "drop" else f"walk-off at the {e.direction} end"
+        return Intent("JUMP", None, f"drop leg: platform {p} -> {e.to} ({how}, {e.drop:.1f} px down, x {tx:.1f})", p)
+
+    @staticmethod
+    def _ekey(e):
+        """failure / avoidance key of a jump leg: T1 jumps per (start, to) as before; T2 drops per (start, to, kind) -
+        a down-jump the game ignores must not also block the walk-off between the same platforms."""
+        return (e.start, e.to) if e.kind in ("stand", "side") else (e.start, e.to, e.kind)
+
+    @staticmethod
+    def _what(e):
+        return "drop" if e.kind in ("drop", "off") else "jump"
+
+    def _air(self, e):
+        """expected airtime of a jump leg: a jump's 2 x apex, a drop's free fall over its height."""
+        return JM.fall_s(e.drop, self.jump_px) if e.kind in ("drop", "off") else 2 * JM.APEX_S
+
     def _jump(self, obs, loc, stable, now):
         """the jump leg in progress: walk to the take-off point (a side jump: from a short run-up behind it), jump,
         hold the direction through the air (side jump), then wait for a SETTLED landing (_jump_landed decides)."""
-        e, ph, air = self.jleg, self.jphase, 2 * JM.APEX_S
+        e, ph, air = self.jleg, self.jphase, self._air(self.jleg)
         if now - self.jt0 > self.cfg.jump_leg_s:                     # (budget starts after the walk) one failed attempt
             return self._jump_attempt_failed(f"jump leg {e.start} -> {e.to} did not finish within "
                                              f"{self.cfg.jump_leg_s:.0f} s", now, retry=False)
+        if e.kind == "off" and ph == "approach":                    # T2 walk-off: walk until the fall SHOWS
+            if loc.status == "PLATFORM" and loc.platform == e.start:
+                self.jleft = now                                     # still on the start platform (take-off time)
+                if self.jy0 is None and loc.y is not None:
+                    self.jy0 = loc.y                                 # map-space height on the start platform
+            if self.jy0 is not None and loc.y is not None and loc.y >= self.jy0 + 1.0:
+                self.jphase, self.jt = "fly", now                    # falling: release (the drift range covers it)
+                return Intent("JUMP", None, f"walk-off {e.start} -> {e.to}: falling", self.platform)
+            if loc.x is None:                                        # no position this frame: keep the walk (bounded
+                return Intent("JUMP", e.direction, "walk-off leg: position missing - walking on", self.platform)
+            if self._walked(e.direction, loc.x, now) >= self.cfg.edge_stuck_s:   # by the leg budget and the backstop)
+                if loc.status == "PLATFORM" and loc.platform == e.start:
+                    self.edges[(e.start, e.direction)] = loc.x       # a physical edge before the end: no walk-off here
+                return self._jump_attempt_failed(f"walk-off {e.start} -> {e.to}: walking {e.direction} does not "
+                                                 f"move", now, retry=False)
+            return Intent("JUMP", e.direction, f"walk-off leg: walking off the {e.direction} end of platform {e.start} "
+                          f"(x {e.x:.1f})", self.platform)
         if ph in ("approach", "run"):
             if loc.status != "PLATFORM" or loc.platform != e.start:
                 return Intent("JUMP", None, "jump leg: waiting for a confirmed position on the start platform",
                               self.platform)
             tx = self.jx
-            if e.kind == "stand":
+            if e.kind in ("stand", "drop"):                                       # T2 drop-through: the same approach
                 m = min(1.0, max(0.0, (e.hi - e.lo) / 2 - 0.5))      # >= 1 px inside: coarse x bias, glide
                 if not e.lo + m <= loc.x <= e.hi - m:
                     near = abs(loc.x - tx) <= self.cfg.tap_px                  # close: short taps (rope alignment's
@@ -467,6 +553,8 @@ class Controller:
                 if not self._marker_still():
                     return Intent("JUMP", None, "jump leg: standing still at the take-off point", self.platform)
                 self.jphase, self.jt = "fly", now
+                if e.kind == "drop":                                              # 'down' held + one jump pulse
+                    return Intent("JUMP", "down+jump", f"drop: drop-through {e.start} -> {e.to}", self.platform)
                 return Intent("JUMP", "jump", f"jump: standing jump {e.start} -> {e.to}", self.platform)
             s = 1 if e.direction == "right" else -1
             a, b = self._span(e.start, loc.x)
@@ -496,37 +584,45 @@ class Controller:
         self.jphase = "land"
         if (stable == e.start and now - self.jt >= air + 0.3 and self._marker_still()
                 and loc.status == "PLATFORM" and loc.platform == e.start):
-            return self._jump_attempt_failed(f"jump {e.start} -> {e.to}: landed back on platform {e.start}", now)
+            return self._jump_attempt_failed(f"{self._what(e)} {e.start} -> {e.to}: landed back on platform {e.start}",
+                                             now)
         if now - self.jt > air + 2.0:                                            # unexplained: leave JUMP mode now
-            return self._jump_attempt_failed(f"jump {e.start} -> {e.to}: no settled landing", now, retry=False)
+            return self._jump_attempt_failed(f"{self._what(e)} {e.start} -> {e.to}: no settled landing", now,
+                                             retry=False)
         return Intent("JUMP", None, "jump: landing", self.platform)
 
     def _jump_landed(self, stable, loc, obs, now):
         """S4 during a jump leg: VERIFIED only on the target platform, after the airtime, with the character still and
         the target the ONLY floor at the established height there (mid-air readings never count, Step 0 saw two)."""
         e = self.jleg
+        if self.jt is None and e.kind == "off" and self.jleft is not None:
+            self.jt = self.jleft                             # a short walk-off landed before its fall showed
         if stable == e.to and self.jt is not None:
-            if now - self.jt < 2 * JM.APEX_S + 0.15 or not self._marker_still():   # airtime + input latency
+            if now - self.jt < self._air(e) + 0.15 or not self._marker_still():   # airtime + input latency
                 return Intent("JUMP", None, f"jump: on platform {stable}? confirming the landing", self.platform)
             h = self.loc.height(); gy = obs.marker[1] - loc.offset[1]
             on = {q for d, q in self.loc.floors_below(loc.x, gy) if h is not None and abs(d - h) <= BAND}
             if on == {e.to}:
                 frm, self.platform = self.platform, stable
                 self.mode, self.jleg, self.jphase = "FARM", None, None
-                self.jump_chain = stable not in self.rope_platforms
-                self.planner.reset(); self.nav.arrive(stable)
-                return Intent("WAIT", None, f"jump done: platform {frm} -> {stable}", stable,
+                self.jump_chain = stable not in self.rope_platforms and e.kind in ("stand", "side")   # a drop target
+                self.planner.reset(); self.nav.arrive(stable)                                   # is patrolled (T2)
+                return Intent("WAIT", None, f"{'drop' if e.kind in ('drop', 'off') else 'jump'} done: platform {frm} "
+                              f"-> {stable}", stable,
                               accepted_level_change=(frm, stable), verified=True)
         if stable != e.to:                                  # during the leg any other landing is a FAILED attempt
-            n = self.jump_fail[(e.start, e.to)] = self.jump_fail.get((e.start, e.to), 0) + 1
+            k = self._ekey(e)
+            n = self.jump_fail[k] = self.jump_fail.get(k, 0) + 1
             if n >= self.cfg.jump_tries:                    # (review: a missed side jump fell to the ground and the
-                self.jump_blocked.add((e.start, e.to))      #  same path was jumped again forever)
+                self.jump_blocked.add(k)                    #  same path was jumped again forever)
         self.mode, self.jleg, self.jphase = "FARM", None, None
-        return self._displaced(stable, f"jump leg: landed on platform {stable}, not verified as platform {e.to}")
+        return self._displaced(stable, f"{self._what(e)} leg: landed on platform {stable}, not verified as platform "
+                                       f"{e.to}")
 
     def _jump_attempt_failed(self, why, now, retry=True):
         e = self.jleg
-        n = self.jump_fail[(e.start, e.to)] = self.jump_fail.get((e.start, e.to), 0) + 1
+        k = self._ekey(e)
+        n = self.jump_fail[k] = self.jump_fail.get(k, 0) + 1
         if n >= self.cfg.jump_tries or not retry:
             if n < self.cfg.jump_tries:                     # leave JUMP mode, the edge may be tried again later
                 self.mode, self.jleg, self.jphase, self.walk = "FARM", None, None, None
@@ -540,7 +636,7 @@ class Controller:
         """an ordinary failed operation (D70): the edge is avoided for the rest of the session, patrol continues."""
         e = self.jleg
         if e is not None:
-            self.jump_blocked.add((e.start, e.to))
+            self.jump_blocked.add(self._ekey(e))
         self.mode, self.jleg, self.jphase, self.walk = "FARM", None, None, None
         self.nav.reached = set(); self.jump_chain = False
         return Intent("WAIT", None, f"{why} - jump leg abandoned (edge avoided this session)", self.platform,
@@ -799,6 +895,9 @@ class Controller:
             if it is not None:
                 return it
         if idle and self.nav.scanned:
+            it = self._start_drop(p, loc, obs, now)                                             # T2: planned drop
+            if it is not None:
+                return it
             leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
