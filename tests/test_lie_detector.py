@@ -79,11 +79,13 @@ class TestPanelStops(_Base):
         img[500:500 + win.shape[0], 900:900 + win.shape[1]] = win
         return img
 
-    def run_panel(self, topic):
+    def run_panel(self, topic, recording=None):
         img = self.scene_with_window()
         w = self.window(lambda: Loop(S.scene(char=(640, 400, "left"))))
         w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
         w.farm.alert_topic.setText(topic)
+        if recording is not None:                                            # None: the configuration's own default
+            w.settings_model.set("diagnostic_recording", recording)
         w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None and w.worker.latest().obs.player is not None))
         w.farm.mode.setCurrentIndex(0); w.farm.start_farm()
         self.assertTrue(pump(lambda: w.farm.loop.snapshot().running, 5))
@@ -94,12 +96,20 @@ class TestPanelStops(_Base):
         return w
 
     def test_farm_stops_alarm_push_and_screenshot(self):
-        w = self.run_panel("msbot-abcdef123456")
+        w = self.run_panel("msbot-abcdef123456")                             # development / lab: unchanged
         self.assertIn("LIE DETECTOR", w.farm.loop.snapshot().stopped_reason)
         w.farm.alarm.assert_called_once()
         topic, title, msg = w.farm.push.call_args[0]
         self.assertEqual(topic, "msbot-abcdef123456"); self.assertIn("Lie Detector", title)
         self.assertEqual(len(list((self.store.root / "alerts").glob("lie_detector_*.png"))), 1)
+        pump(lambda: "LIE DETECTOR" in w.farm.labels["Stopped"].text(), 3)
+        self.assertIn("LIE DETECTOR", w.farm.labels["Stopped"].text())
+
+    def test_without_recording_consent_the_stop_and_alerts_are_the_same_but_no_screenshot_is_kept(self):
+        w = self.run_panel("msbot-abcdef123456", recording=False)            # as a release build without consent
+        self.assertIn("LIE DETECTOR", w.farm.loop.snapshot().stopped_reason)
+        w.farm.alarm.assert_called_once(); w.farm.push.assert_called_once()
+        self.assertFalse((self.store.root / "alerts").exists())              # nothing was written
         pump(lambda: "LIE DETECTOR" in w.farm.labels["Stopped"].text(), 3)
         self.assertIn("LIE DETECTOR", w.farm.labels["Stopped"].text())
 

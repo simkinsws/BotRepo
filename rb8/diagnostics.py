@@ -9,6 +9,7 @@ Adapter around the frozen `rb8.catalog` (unchanged) and the production `detect_m
 - one background thread takes the bot's latest captured frame (no second capture), at most every `interval_s`.
 Results stay in this object. They are never written into the engine Observation and are never read by the farm loop,
 targeting, map guard, HP / emergency stop or any other engine decision."""
+import collections
 import ctypes
 import json
 import logging
@@ -76,22 +77,35 @@ class Recorder:
     optional evidence: every `evidence_every_s` one JPEG of the analysed frame (boxes are in the "det" line);
     summary.json on stop (median / p95 per measure, CPU / RAM over time, per-map counts)."""
 
-    def __init__(self, root, evidence_every_s=None):
+    def __init__(self, root, evidence_every_s=None, limits=None):
+        """limits (optional): {"series": samples kept in RAM per measure, "lines": lines of metrics.jsonl,
+        "evidence": evidence frames} - the bounds of this ONE recording. The release configuration passes them
+        (msbot.release.recording_limits); None = unlimited, as lab recordings always were."""
+        lim = limits or {}
+        self.series_max, self.lines_max, self.evidence_max = lim.get("series"), lim.get("lines"), lim.get("evidence")
         self.dir = Path(root) / time.strftime("%Y%m%d-%H%M%S"); self.dir.mkdir(parents=True, exist_ok=True)
         self.f = open(self.dir / "metrics.jsonl", "a", encoding="utf-8"); self.lock = threading.Lock()
         self.ev_every, self.ev_last, self.ev_n = evidence_every_s, -1e9, 0
         if evidence_every_s:
             (self.dir / "evidence").mkdir(exist_ok=True)
         self.t0, self.cpu0 = time.monotonic(), time.process_time(); self.last_res = (self.t0, self.cpu0)
-        self.cap, self.det, self.age_pic, self.age_res, self.cpu, self.ram, self.maps = [], [], [], [], [], [], {}
+        self.cap, self.det, self.age_pic, self.age_res, self.cpu, self.ram = (
+            collections.deque(maxlen=self.series_max) for _ in range(6))      # maxlen None: every sample, as before
+        self.maps, self.n_det, self.lines = {}, 0, 0
 
     def _w(self, d):
         with self.lock:
+            if self.f.closed or (self.lines_max is not None and self.lines > self.lines_max):
+                return
+            self.lines += 1
+            if self.lines_max is not None and self.lines > self.lines_max:    # once: say that it stopped growing
+                d = {"k": "truncated", "reason": f"line limit {self.lines_max} reached"}
             self.f.write(json.dumps(d) + "\n")
 
     def detection(self, r, capture_ms, image):
         ev = None
-        if self.ev_every and r.t - self.ev_last >= self.ev_every and image is not None:
+        if (self.ev_every and r.t - self.ev_last >= self.ev_every and image is not None
+                and (self.evidence_max is None or self.ev_n < self.evidence_max)):
             ev = f"ev_{self.ev_n:05d}.jpg"
             cv2.imwrite(str(self.dir / "evidence" / ev), image, [cv2.IMWRITE_JPEG_QUALITY, 90])
             self.ev_last, self.ev_n = r.t, self.ev_n + 1
@@ -99,7 +113,7 @@ class Recorder:
             if capture_ms is not None:
                 self.cap.append(capture_ms)
             if r.ms:
-                self.det.append(r.ms)
+                self.det.append(r.ms); self.n_det += 1
             m = self.maps.setdefault(r.map_id or "-", {"detections": 0, "with_box": 0, "boxes": 0, "status": r.status,
                                                        "refs": r.refs})
             m["detections"] += 1; m["boxes"] += len(r.monsters); m["with_box"] += bool(r.monsters)
@@ -136,7 +150,7 @@ class Recorder:
             xs = sorted(xs)
             return round(xs[min(len(xs) - 1, int(p * len(xs)))], 1) if xs else None
         with self.lock:
-            out = {"seconds": round(time.monotonic() - self.t0, 1), "detections": len(self.det),
+            out = {"seconds": round(time.monotonic() - self.t0, 1), "detections": self.n_det,
                    "capture_ms": {"median": q(self.cap, .5), "p95": q(self.cap, .95)},
                    "detection_ms": {"median": q(self.det, .5), "p95": q(self.det, .95)},
                    "picture_age_at_presentation_ms": {"median": q(self.age_pic, .5), "p95": q(self.age_pic, .95),
@@ -275,14 +289,15 @@ class Diagnostics:
         return Result(frame_id, time.monotonic(), map_id, status, nrefs, mons, heights, ms, frame_t)
 
     # ------------------------------------------------------------------ background thread
-    def start(self, get_frame, get_map_id, interval_s=0.2, record_dir=None, evidence_every_s=None):
+    def start(self, get_frame, get_map_id, interval_s=0.2, record_dir=None, evidence_every_s=None, record_limits=None):
         """get_frame() -> (image, frame_id, capture time, capture ms) or None (no new frame); get_map_id() -> map id
-        or None. record_dir: session measurements (Recorder) go there; evidence_every_s: also save frames."""
+        or None. record_dir: session measurements (Recorder) go there - None: nothing is written; evidence_every_s:
+        also save frames; record_limits: bounds of this recording (None = unlimited, see Recorder)."""
         if self._thread is not None:
             return
         from msbot.perception.native_match import NativeFault
         self._stop.clear()
-        self.recorder = Recorder(record_dir, evidence_every_s) if record_dir else None
+        self.recorder = Recorder(record_dir, evidence_every_s, record_limits) if record_dir else None
 
         def loop():
             last_id = None

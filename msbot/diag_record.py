@@ -15,10 +15,14 @@ import cv2
 
 log = logging.getLogger("msbot.diag")
 ENV = "MSBOT_DIAG_RECORD"
+MAX_ENV = "MSBOT_DIAG_RECORD_MAX"    # optional frame limit of one recording (any configuration)
 
 
 class DiagRecorder:
-    def __init__(self, folder, jpeg_quality=85):
+    def __init__(self, folder, jpeg_quality=85, max_frames=None):
+        """max_frames: the recording stops there. None = unlimited, as lab recordings always were; the release
+        configuration always has a limit (msbot.release.RECORDING_LIMITS)."""
+        self.max_frames = None if max_frames is None else max(1, int(max_frames))
         self.dir = Path(folder); (self.dir / "frames").mkdir(parents=True, exist_ok=True)
         self.log = open(self.dir / "session.jsonl", "a", encoding="utf-8")
         self.q, self.n, self.t0, self.ok = int(jpeg_quality), 0, time.monotonic(), True
@@ -33,11 +37,22 @@ class DiagRecorder:
     @classmethod
     def from_env(cls):
         d = os.environ.get(ENV)
-        return cls(d) if d else None
+        if not d:
+            return None
+        from . import release
+        n = (release.recording_limits() or {}).get("diag_frames")     # release: bounded; development / lab: as before
+        try:
+            n = int(os.environ[MAX_ENV]) if os.environ.get(MAX_ENV) else n
+        except ValueError:
+            pass
+        return cls(d, max_frames=n)
 
     def write(self, frame, obs):
         if not self.ok or frame.image is None:
             return
+        if self.max_frames is not None and self.n >= self.max_frames:   # a forgotten recording cannot fill the disk
+            log.warning("diagnostic recording stopped at its limit of %d frames (%s)", self.max_frames, self.dir)
+            self.ok = False; self.close(); return
         try:
             name = f"s{self.session}_{self.n:06d}.jpg"; self.n += 1
             cv2.imwrite(str(self.dir / "frames" / name), frame.image, [cv2.IMWRITE_JPEG_QUALITY, self.q])

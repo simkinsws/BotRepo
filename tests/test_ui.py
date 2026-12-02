@@ -127,10 +127,16 @@ class TestMainWindow(unittest.TestCase):
         w = self.w; w.start()
         self.assertTrue(pump(lambda: w.table.item(5, 1) is not None and w.table.item(5, 1).text() == "OK"))
         with mock.patch.object(QMessageBox, "information") as info:
-            checks = w.diagnostics()
+            checks = w.diagnostics()                                         # development / lab: unchanged
         self.assertTrue(all(p in (True, None) for _, p, _ in checks), checks)
-        self.assertIn("PASS", info.call_args[0][2])
-        self.assertTrue(list((self.d / "diagnostics").glob("*/frame.png")))
+        self.assertIn("PASS", info.call_args[0][2]); self.assertIn("Snapshot saved to", info.call_args[0][2])
+        self.assertEqual(len(list((self.d / "diagnostics").glob("*/frame.png"))), 1)
+        w.settings_model.set("diagnostic_recording", False)                  # as a release build without consent
+        with mock.patch.object(QMessageBox, "information") as info:
+            again = w.diagnostics()
+        self.assertEqual(len(again), len(checks))                            # the checks still run and are shown ...
+        self.assertIn("PASS", info.call_args[0][2]); self.assertIn("No snapshot was saved", info.call_args[0][2])
+        self.assertEqual(len(list((self.d / "diagnostics").glob("*/frame.png"))), 1)   # ... nothing more on disk
 
     def test_missing_window_is_reported_not_crashing(self):
         from msbot.capture import WindowSource

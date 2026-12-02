@@ -48,6 +48,11 @@ SPEC = {
     "attack_range_px": (_int_in(5, 600), 120),
     "platform_tol_px": (_int_in(0, 100), 12),
     "alert_topic": (lambda v: isinstance(v, str), ""),
+    # May this session write diagnostic recordings to disk (screenshots, frame crops, session measurements)?
+    # Never saved to a file. Its start value comes from msbot.release.recording_default(): True in the development /
+    # lab configuration (recordings as before), False in the customer / release configuration (the user's consent in
+    # this session is needed). The bare default here is the privacy-preserving one.
+    "diagnostic_recording": (_is_bool, False),
 }
 
 

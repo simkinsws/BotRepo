@@ -19,6 +19,7 @@ from ..observation import CaptureStatus, Status
 from ..overlay import draw_observation
 from .calibration import CalibrationDialog
 from .farm_panel import FarmPanel
+from .. import release
 from ..settings_model import SettingsModel
 from .settings_binding import bind
 from .game_overlay import GameOverlay, heights_for
@@ -35,7 +36,8 @@ class MainWindow(QMainWindow):
         self.store = store or ConfigStore()
         self.settings = self.store.load_app()
         self.source_factory = source_factory          # tests inject a source; None = real window/file
-        self.settings_model = SettingsModel()           # phase 3: the UI settings, read by the controller (widgets bound)
+        self.settings_model = SettingsModel(            # phase 3: the UI settings, read by the controller (widgets bound)
+            diagnostic_recording=release.recording_default())   # development / lab: as before; release: needs consent
         self.worker = None; self.engine = None; self._shown_id = None; self._last = None
         self.setWindowTitle("MS Farm Bot - recognition + farming (input only in Movement mode, F12 = stop)")
         self.resize(540, 1000)            # narrow: 1366 (game) + 540 fits a 1920 px screen
@@ -332,9 +334,14 @@ class MainWindow(QMainWindow):
                 w = self.worker; r = w.latest() if w is not None else None
                 return None if r is None or r.image is None else (r.image, r.obs.frame_id, r.obs.t,
                                                                   getattr(r, "capture_ms", None))
-            ev = os.environ.get("MSBOT_RB8_EVIDENCE") == "1"           # validation launcher: evidence frames
+            # Session measurements and evidence frames are written only when the session may record
+            # (settings_model.diagnostic_recording: as before in development / lab; the user's consent in a release
+            # build, where one recording is also bounded). Otherwise R-B8 works in RAM and writes nothing.
+            rec = bool(self.settings_model.diagnostic_recording)
+            ev = rec and os.environ.get("MSBOT_RB8_EVIDENCE") == "1"   # validation launcher: evidence frames
             self.rb8.start(frame, lambda: self._rb8_map, interval_s=self.profile.monster_interval_s,
-                           record_dir=self.store.root / "rb8_sessions", evidence_every_s=2.0 if ev else None)
+                           record_dir=self.store.root / "rb8_sessions" if rec else None,
+                           evidence_every_s=2.0 if ev else None, record_limits=release.recording_limits())
         elif not on and self.rb8 is not None and self.rb8.running:
             self.rb8.stop()
 
@@ -546,11 +553,15 @@ class MainWindow(QMainWindow):
         if r is None:
             QMessageBox.information(self, "Startup checks", "Connect to the game first (Connect on the Dashboard)."); return None
         checks = startup_checks(r.obs)
-        folder = save_snapshot(self.store.root / "diagnostics", r.image, r.obs, checks)
         mark = {True: "PASS", False: "FAIL", None: "n/a "}
         text = "\n".join(f"[{mark[p]}] {n}: {d}" for n, p, d in checks)
-        log.info("diagnostics snapshot saved to %s", folder)
-        QMessageBox.information(self, "Startup checks", f"{text}\n\nSnapshot saved to:\n{folder}")
+        if self.settings_model.diagnostic_recording:           # a screenshot goes to disk only with recording consent
+            folder = save_snapshot(self.store.root / "diagnostics", r.image, r.obs, checks)
+            log.info("diagnostics snapshot saved to %s", folder)
+            text += f"\n\nSnapshot saved to:\n{folder}"
+        else:
+            text += "\n\nNo snapshot was saved (diagnostic recording is off)."
+        QMessageBox.information(self, "Startup checks", text)
         return checks
 
     # ------------------------------------------------------------------ live update (UI thread, ~30 Hz)

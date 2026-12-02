@@ -105,6 +105,34 @@ class TestDiagRecorder(unittest.TestCase):
         self.assertEqual(row["frame"], f"s{rec.session}_000000.jpg"); self.assertTrue((d / "frames" / row["frame"]).exists())
         self.assertEqual(row["monsters"][0][0], "monster"); self.assertTrue(row["fresh"]); self.assertEqual(row["session"], rec.session)
 
+    def test_a_recording_is_bounded(self):
+        """Development / lab: unlimited, as before. Release configuration: one recording stops at its frame limit, so a
+        forgotten recording cannot fill the disk. MSBOT_DIAG_RECORD_MAX sets a limit in either configuration."""
+        import shutil, tempfile
+        from pathlib import Path
+        import numpy as np
+        from msbot import release
+        from msbot.diag_record import DiagRecorder, ENV, MAX_ENV
+        from msbot.capture import CaptureStatus, Frame
+        from msbot.observation import Observation, Status
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.dict(os.environ, {ENV: str(d / "a")}):
+            os.environ.pop(MAX_ENV, None); os.environ.pop(release.RELEASE_ENV, None)
+            lab = DiagRecorder.from_env(); self.assertIsNone(lab.max_frames); lab.close()
+        with mock.patch.dict(os.environ, {ENV: str(d / "r"), release.RELEASE_ENV: "1"}):
+            os.environ.pop(MAX_ENV, None)
+            rel = DiagRecorder.from_env(); self.assertEqual(rel.max_frames, release.RECORDING_LIMITS["diag_frames"]); rel.close()
+        with mock.patch.dict(os.environ, {ENV: str(d / "b"), MAX_ENV: "3"}):
+            rec = DiagRecorder.from_env()
+        self.assertEqual(rec.max_frames, 3)
+        with self.assertLogs("msbot.diag", "WARNING") as logs:
+            for i in range(7):
+                fr = Frame(image=np.zeros((60, 80, 3), np.uint8), status=CaptureStatus.OK, detail="", t=rec.t0 + i, frame_id=i)
+                rec.write(fr, Observation(frame_id=i, t=fr.t, capture=CaptureStatus.OK, monsters_status=Status.OK))
+        self.assertEqual(len(list((d / "b" / "frames").glob("*.jpg"))), 3)      # not 7
+        self.assertEqual(len(logs.output), 1); self.assertIn("limit of 3 frames", logs.output[0])
+        self.assertEqual(len((d / "b" / "session.jsonl").read_text().splitlines()), 4)   # the start line + 3 rows
+
     def test_a_second_session_in_the_same_folder_never_overwrites_the_first(self):
         import json, shutil, tempfile
         from pathlib import Path

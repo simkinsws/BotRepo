@@ -25,6 +25,7 @@ STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED
 
 
 from ..confirmations import RequestBroker
+from .. import release
 from ..settings_model import SettingsModel
 from .qt_requests import qt_answerer
 from .settings_binding import bind
@@ -103,7 +104,8 @@ class FarmPanel(QGroupBox):
             self.labels[k] = lab
         g.setRowStretch(18, 1)                 # keep the status rows compact at the top
         # phase 3: the controller reads these settings from the UI-independent model; the widgets stay the editors
-        self.settings_model = getattr(main, "settings_model", None) or SettingsModel()
+        self.settings_model = getattr(main, "settings_model", None) or SettingsModel(
+            diagnostic_recording=release.recording_default())
         for name, w, kind in (("mode", self.mode, "combo_data"), ("watching", self.watching, "check"),
                               ("attack_key", self.attack_key, "combo_data"), ("attack_range_px", self.range, "spin"),
                               ("platform_tol_px", self.tol, "spin"), ("alert_topic", self.alert_topic, "text")):
@@ -171,14 +173,21 @@ class FarmPanel(QGroupBox):
             self.push(t, "MapleStory: Lie Detector!", "Lie Detector on screen - bot stopped. Pass it by hand now.")
         else:
             log.warning("no phone alert channel set - only the PC alarm sounded")
-        try:
-            import cv2
-            d = self.main.store.root / "alerts"; d.mkdir(parents=True, exist_ok=True)
-            f = d / f"lie_detector_{time.strftime('%Y%m%d-%H%M%S')}.png"
-            cv2.imwrite(str(f), image); log.info("screenshot kept: %s", f)
-        except Exception as e:                                       # evidence only: never block the stop
-            log.warning("screenshot not saved: %s", e)
+        if self.recording_consent():                                 # a screenshot goes to disk only with consent
+            try:
+                import cv2
+                d = self.main.store.root / "alerts"; d.mkdir(parents=True, exist_ok=True)
+                f = d / f"lie_detector_{time.strftime('%Y%m%d-%H%M%S')}.png"
+                cv2.imwrite(str(f), image); log.info("screenshot kept: %s", f)
+            except Exception as e:                                   # evidence only: never block the stop
+                log.warning("screenshot not saved: %s", e)
         self._ld_alerted = self.clock()
+
+    def recording_consent(self):
+        """May this session write diagnostic recordings to disk (settings_model.diagnostic_recording)? Development /
+        lab configuration: yes, as always. Customer / release configuration: only with the user's consent in this
+        session (msbot.release) - without it frames are processed in RAM and nothing of them is persisted."""
+        return bool(self.settings_model.diagnostic_recording)
 
     # ---- map guard: the profile must belong to the map the game shows (map-library profiles only)
     MAP_CHECK_S = 2.0           # how often the minimap title is read while farming
@@ -454,7 +463,7 @@ class FarmPanel(QGroupBox):
         hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
         self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify, safety_age=hb)
         self.loop.start(mode)
-        if mode in ("movement_only", "attack"):
+        if mode in ("movement_only", "attack") and self.recording_consent():   # release: only with consent
             try:
                 self.recorder.start()
             except OSError as e:
@@ -563,7 +572,7 @@ class FarmPanel(QGroupBox):
             return
         s = self.loop.snapshot()
         if self.recorder.active:
-            if s.running:
+            if s.running and self.recording_consent():           # consent withdrawn mid-run: the recording ends
                 w = self.main.worker; r = w.latest() if w is not None else None
                 if r is not None:
                     try:

@@ -89,6 +89,7 @@ class TestWindow(_Dyn):
         c._sync_rb8()
         self.assertTrue(c.engine.monster_search)                   # setting off: engine recognition as before
         self.assertIsNone(c.rb8)
+        self.assertTrue(c.settings_model.diagnostic_recording)     # development / lab: session measurements as before
         c.settings_model.set("rb8_diagnostics", True)
         c._sync_rb8()
         self.assertFalse(c.engine.monster_search)                  # exclusive: engine monster search off
@@ -116,6 +117,25 @@ class TestWindow(_Dyn):
             self.assertIn(k, summ)
         self.assertGreaterEqual(summ["picture_age_at_presentation_ms"]["n"], 1)
         self.assertIs(c._overlay_monsters(r)[0], r.obs)
+
+    def test_without_recording_consent_nothing_is_written(self):
+        """As a release build without the user's consent: R-B8 works in RAM. No session folder, no measurements, no
+        evidence frame on disk."""
+        w, c, svc, pd, st = self.window()
+        c.geometry.catalog = WithMG(c.geometry.catalog.root)
+        img = frame(MG, MG_TITLE)
+        self.connected(c, img); self.see(c, img)
+        c.settings_model.set("diagnostic_recording", False)
+        with mock.patch.dict(os.environ, {"MSBOT_RB8_EVIDENCE": "1"}):     # even the evidence launcher needs consent
+            c.settings_model.set("rb8_diagnostics", True); c._sync_rb8()
+        self.assertTrue(c.rb8.running); self.assertIsNone(c.rb8.recorder)
+        for _ in range(800):
+            if c.rb8.latest() is not None:
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(c.rb8.latest())                       # recognition itself works as before
+        c.settings_model.set("rb8_diagnostics", False); c._sync_rb8()
+        self.assertFalse(c.rb8.running); self.assertFalse((st.root / "rb8_sessions").exists())
 
     def test_paused_while_a_walk_mode_runs(self):
         w, c, svc, pd, st = self.window()
