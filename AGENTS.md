@@ -119,11 +119,12 @@ Rules:
    - Meaningful coverage is sufficient.
    - Validate on existing evidence and on appropriately chosen different maps; do not keep optimizing one test map.
 6. **Operator availability.**
-   - Ask whether the operator is available before any supervised practical session.
+   - Ask for a bounded grant (notify first); operator presence is needed only for the items under "What still needs the user" (D73).
    - While available, prefer short supervised observations that give meaningful evidence.
    - While away, use the existing recordings: offline analysis, replay and regression.
    - Request new recordings only for a specific missing observation that blocks a meaningful decision.
-   - No unsupervised game input.
+   - No game input outside D73 (grant-bounded, recorded, remotely stoppable lab batches).
+
 7. **Reuse existing capabilities.** Before implementing a feature, check whether the project already has an equivalent.
    - Recorded gap: map identification already exists (`msbot/maplib.identify`, `msbot/title_check`, `msbot/map_titles`, the start-up identity in `maps_app`), with map-to-monster association. Smart Patrol's supervised tool still needs a manual `--map` id.
    - Do not implement or redesign map recognition now; review the existing integration at roadmap step 6.
@@ -143,6 +144,40 @@ Rules:
    9. Evaluate integrated system functionality in the authorized private lab (separate approval).
    10. Validate overall stability.
    11. Only then: dashboard, UI, packaging and non-blocking performance work.
+
+## Unattended grant-bounded lab testing (D73, 2026-12-02, user; clarifies D69.6)
+
+In the authorized private Cosmic lab, an input-enabled test counts as **supervised** when ALL of these hold:
+1. It runs as an agent-started `tools.lab_batch` under a valid lab grant that the user approved for that test's purpose (remote approval is fine). The grant states the maps and bounds, and `--input` / `--warp` only if the user's approval covers them.
+2. It runs with `--video` and `--notify`, and its evidence (report, logs, video or GIFs) is delivered for the user's review.
+3. Every existing protection stays in force: the gates, the remote stop (STOP / revoke), and the batch's stop on any safety or abnormal end.
+
+Live watching is not required. The user supervises by approving the bounded grant, receiving notifications, being able to stop remotely at any time, and reviewing the recorded evidence. Milestone acceptance stays with the user, on that evidence.
+
+Limits (unchanged):
+- **Classic:** never a target of automated testing.
+- **Inputs:** movement, jumps, drops and GM warps only. No combat or attacks (D58; the session tool stays movement-only). Potion keys and combat each still need their own approval.
+- **Grant discipline:**
+  - one grant per stated purpose;
+  - notify the user's phone BEFORE each grant prompt;
+  - no session outside a valid grant;
+  - no retries beyond the grant's bounds;
+  - an expired or revoked grant ends everything.
+- **The agent never:**
+  - writes the grant or video files directly;
+  - changes the guard, settings, environment variables or Windows security;
+  - starts the game client or the bot application;
+  - controls the desktop;
+  - types into the user's terminal.
+- **Stop rules (D69):** two live failures of the same capability → stop and report. Any blocker → stop, notify, wait.
+
+What still needs the user:
+- Approving each grant, merge and video deletion (remote).
+- Keeping the PC on and unlocked with the Cosmic client running and logged in, with no other use of that desktop during an approved window.
+- Starting the client, logging in, reconnecting after a crash, solving a Lie Detector.
+- Reviewing the evidence and accepting milestones.
+
+Proposal and rationale: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/D73_UNATTENDED_LAB_TESTING_PROPOSAL.md`.
 
 ## Delivery priorities (D62, 2026-11-30, user; Claude and Codex)
 
