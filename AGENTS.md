@@ -504,6 +504,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - Open before live use of the native path: the user's approval (`NATIVE_LIVE_APPROVED`), a run on a second machine, live validation under its own grant.
 - Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RB8_FAILURE_CONTAINMENT_REPORT.md`, `RB8_NATIVE_INTEGRATION_REPORT.md`, `RB8_NATIVE_READINESS_REVIEW.md`, `RB8_NATIVE_ROBUSTNESS_REPORT.md`.
 
+## End-to-end integration rehearsal (2026-12-02; OFFLINE only)
+
+- **Harness:** `tests/integration_rehearsal.py`. A recorded lab video is played in real time through the production perception, registration and marker code and the production R-B8 thread, into the Smart Patrol session in its combat + potion configuration, on the real InputEngine with a keyboard that only records.
+  - It does not import the lab session tool, opens no game window and needs no grant: it cannot send input.
+  - Open loop: the recorded character does not follow the keys. It shows that the components run together and obey the safety rules, not that navigation or combat succeed.
+  - Run: `.venv-ui\Scripts\python.exe -m tests.integration_rehearsal --map <id> --seconds 300 --out <result.json>`; `--scenario <name>` injects one failure; `--video <mp4>` replays a given recording.
+  - Tests: `tests/test_integration_rehearsal.py` (8; skipped without the lab recordings and the R-B8 catalog).
+- **Result (offline, lab desktop):** three 300 s rehearsals (FSoE, HHG II, HHG II with the native path) with 0 safety-rule violations and clean shutdowns; six injected failures ended in the designed stop with the real limits.
+- **Verdict (report below):** READY for ONE five-minute integrated lab validation on FSoE in this form:
+  1. live, 300 s: the existing session tool with movement input and `--rb8-log` (a normal D73 movement grant; no new capability);
+  2. offline: that session's video replayed through the harness for the simulated combat and potion decisions.
+- **NOT ready:** combat or potions executed live (D58 and the potion-key approval come first), and HHG II on the approved recognition path (it needs `NATIVE_LIVE_APPROVED`).
+- **Acceptance criteria are PROPOSED, not approved** (report section 6): stability, registration and character coverage, R-B8 picture age (p95 <= 750 ms, <= 5 % over 800 ms: unchanged), tick period (p95 <= 200 ms, <= 1 % over 350 ms: replaces the 150 ms criterion that failed as written), CPU and RAM bounds for the lab desktop only. No CPU budget is approved.
+  - Evaluator for a recorded session folder: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/e2e_evaluate.py`.
+- **Recordings rule:** never name the lab video manifest or a lab grant file in any command, even to read it (the guard blocks it). Take video lengths from the MP4 files and a batch's map from its session summaries.
+- **Session lifecycle fix:** a tick after `SmartPatrolSession.stop()` reports "stopped" instead of raising from the closed log.
+- Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_INTEGRATION_READINESS_REPORT.md`.
+
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
 Send only, through the user's EXISTING ntfy channel (`msbot/notify.py`; the topic is read from the bot's config and never printed, logged, committed or put on a command line). No remote commands: nothing subscribes to the channel or acts on replies.
