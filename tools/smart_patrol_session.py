@@ -74,9 +74,26 @@ def parse(argv=None):
     ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
     ap.add_argument("--probe", choices=["jumps"], default=None,
                     help="EXPERIMENT instead of Smart Patrol: tools/jump_probe.py (bounded jumps on a safe spot; same gates)")
+    ap.add_argument("--rb8-log", action="store_true",
+                    help="DIAGNOSTIC, log only: R-B8 monster recognition runs beside the session and its picture age / "
+                         "boxes are logged (rb8_log.jsonl, rb8/). Its results are NEVER passed to the session or controller")
     a = ap.parse_args(argv)
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
+
+
+def rb8_stats(rows, limit_s, ticks):
+    """--rb8-log summary. rows: (picture age s or None, R-B8 status or None, detection ms or None) per decision tick."""
+    ages = sorted(a * 1000 for a, _, _ in rows if a is not None)
+    det = sorted(d for _, _, d in rows if d)
+    q = lambda v, p: round(v[min(len(v) - 1, int(p * len(v)))], 1) if v else None                    # noqa: E731
+    over = sum(1 for a, _, _ in rows if a is not None and a > limit_s)
+    unusable = sum(1 for a, s, _ in rows if a is None or s not in ("ok", "partial") or a > limit_s)
+    n = max(1, len(rows))
+    return dict(ticks=ticks, logged=len(rows), with_picture=len(ages), limit_ms=round(limit_s * 1000),
+                picture_age_ms=dict(median=q(ages, .5), p95=q(ages, .95), max=q(ages, 1.0)),
+                over_limit_share=round(over / n, 4), unusable_share=round(unusable / n, 4),
+                detection_ms=dict(median=q(det, .5), p95=q(det, .95)))
 
 
 def process_alive(pid):
@@ -143,7 +160,8 @@ def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, ba
     return None
 
 
-def main(argv=None, source=None, confirm=None, runs_dir=None):
+def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
+    """rb8_diag: an injectable R-B8 Diagnostics-like object for --rb8-log (tests); default: rb8.diagnostics.Diagnostics."""
     args = parse(argv)
     os.environ.setdefault("MSBOT_LAB", "1"); os.environ.setdefault("MSBOT_TEST_800X600", "1")
     from msbot import geometry_catalog as GC
@@ -189,8 +207,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
         small = cv2.resize(image, (image.shape[1] // 2, image.shape[0] // 2), interpolation=cv2.INTER_AREA)
         cv2.imwrite(str(frames_dir / f"frame_{t:07.2f}.jpg"), small, [cv2.IMWRITE_JPEG_QUALITY, 70])
 
+    rb8_frame = [None]              # --rb8-log: the newest captured frame, read by the R-B8 thread (no second capture)
+
     def frame():
+        s = time.monotonic()
         f = src.grab()
+        if args.rb8_log and f.image is not None:
+            rb8_frame[0] = (f.image, f.frame_id, f.t, (time.monotonic() - s) * 1000)
         o = eng_p.process(f); off = None
         if o.minimap is not None:
             x1, y1, x2, y2 = (int(v) for v in o.minimap.rect); off = reg(f.image[y1:y2, x1:x2])
@@ -226,8 +249,44 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
                                        validate_transitions=args.validate))
     ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=False),
                              SessionLimits(max_seconds=args.seconds))
+    # --rb8-log (DIAGNOSTIC, log only; D58 unchanged): the existing R-B8 thread analyses the frames this loop captures.
+    # Its results are read ONLY to log their age at each decision tick; they are never given to ses.tick (the monster
+    # source stays None) nor to the controller. A failure of the diagnostic never changes or stops the session.
+    diag, rb8_rows, rb8_err, rb8_fh = None, [], None, None
+    if args.rb8_log:
+        try:
+            if rb8_diag is None:
+                from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
+                rb8_diag = Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)),
+                                       ROOT / "data_lab" / "rb8_cache")
+                if rb8_diag.load() is None:                                # catalog + references before the clock starts
+                    raise RuntimeError(rb8_diag.error or "R-B8 catalog unavailable")
+                rb8_diag.map_profile(args.map)
+            rb8_fh = open(out / "rb8_log.jsonl", "w", encoding="utf-8")
+            rb8_diag.start(lambda: rb8_frame[0], lambda: args.map, interval_s=prof.monster_interval_s,
+                           record_dir=out / "rb8")
+            diag = rb8_diag
+        except Exception as e:
+            rb8_err = f"not started: {type(e).__name__}: {e}"
+    age_limit = SmartPatrolConfig().max_monster_age_s                         # the controller's S6 freshness limit
+
+    def rb8_note(r, now, t0):
+        """one row per decision tick: what a decision at `now` could have seen (never used for one)."""
+        nonlocal rb8_err
+        try:
+            age = None if r is None or r.frame_t is None else now - r.frame_t
+            rb8_rows.append((age, None if r is None else r.status, None if r is None else r.ms))
+            if r is not None:
+                diag.presented(r, now)                                       # the Recorder's own picture-age measure
+            rb8_fh.write(json.dumps({"t": round(now - t0, 3), "age_ms": None if age is None else round(age * 1000, 1),
+                                     "status": None if r is None else r.status, "frame": None if r is None else r.frame_id,
+                                     "det_ms": None if r is None else round(r.ms, 1),
+                                     "boxes": None if r is None else len(r.monsters)}) + "\n")
+        except Exception as e:
+            rb8_err = rb8_err or f"log: {type(e).__name__}: {e}"
+
     t0, cpu0, rams = time.monotonic(), time.process_time(), []
-    estop_t = None
+    estop_t = None; ticks = 0
     if args.estop_test and not live:
         print("E-stop test needs --input (keys must actually be held to measure their release)")
     try:
@@ -254,7 +313,11 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
                     estop_t = trig.get("t", time.monotonic()); ses.stop("E-stop test"); break
             else:
                 f, o, off = frame()
-                ses.tick(o, off, None, image=f.image)
+                r8 = diag.latest() if diag is not None else None       # --rb8-log: read for the log only
+                t_dec = time.monotonic(); ticks += 1
+                ses.tick(o, off, None, image=f.image)                   # monster source: None (R-B8 never reaches it)
+                if diag is not None:
+                    rb8_note(r8, t_dec, t0)
                 save_frame(f.image, time.monotonic() - t0)
             if int(time.monotonic() - t0) % 5 == 0:
                 rams.append(_process_ram_mb())
@@ -276,6 +339,19 @@ def main(argv=None, source=None, confirm=None, runs_dir=None):
         if args.probe:                                                       # the experiment's own measurements
             summary["probe"] = dict(kind=args.probe, stand=getattr(ctl, "stand_j", None), walk=getattr(ctl, "walk_j", None),
                                     notes=getattr(ctl, "notes", None))
+        if args.rb8_log:                                     # AFTER every key is released and input ownership is given up
+            alive = None
+            if diag is not None:
+                th = getattr(diag, "_thread", None)
+                try:
+                    diag.stop()
+                    alive = bool(th is not None and th.is_alive())
+                except Exception as e:
+                    rb8_err = rb8_err or f"stop: {type(e).__name__}: {e}"
+            if rb8_fh is not None:
+                rb8_fh.close()
+            summary["rb8_log"] = dict(rb8_stats(rb8_rows, age_limit, ticks), started=diag is not None,
+                                      thread_alive_after_stop=alive, error=rb8_err)
         (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
         print(json.dumps(summary, indent=1, default=str))
     return 0
