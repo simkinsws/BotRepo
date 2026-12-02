@@ -44,13 +44,18 @@ Python side: `msbot/perception/native_match.py`. Tests: `tests/test_native_match
 - **Abrupt death of an input session** (a crash in any native library, fail-fast, a kill). Before the session tool may send a key it starts a separate guard process, `msbot/farm/release_guard.py`. The guard holds a handle to the session process. If that process ends without having reported a clean stop, the guard sends key-up for the session's keys, with the same ungated primitive the batch supervisor uses. It never presses a key.
   - No guard, no input: if the guard does not start, the session runs dry. If it disappears, the session stops.
   - This also covers the case the batch supervisor cannot: supervisor and session dying together.
+- **Abrupt death of the application while its farm loop holds a key** (Walk only, Walk + attack). The application starts the same guard, with the keys of its own farm configuration, before an input mode may send a key (`FarmPanel.start_farm`).
+  - No guard, no input: a start without it is refused before the user is asked. A guard lost while the loop runs stops the loop.
+  - The guard is told to go, and then sends nothing, only after the loop has stopped and released its keys: on Stop, on a new Start and when the window closes. After a latched stop it stays armed until then, which is harmless.
+  - Verified offline only, with a mocked keyboard: fake guards, and the real guard process in record-only mode.
 
 **Not covered**
 
 - **Silent memory corruption.** A native error that writes into valid memory raises nothing. The tests found none (AddressSanitizer, boundary guards, argument checks), but tests cannot prove absence.
 - **The guard dying together with its host.** A job object that kills the whole process tree, or a machine shutdown, takes the guard too. It is started outside the host's console and, where allowed, outside its job.
-- **The application.** Only the session tool starts the guard. The application's farm loop is not wired; that touches the application's input lifecycle and needs its own approval.
-- **Frozen single-EXE builds** have no `python -m`: the EXE's entry point must call `release_guard.dispatch()` first. This is prepared and unit-tested, not exercised in a real build.
+  - Until the next key-up for that key, it stays down at system level. The application's input layer sends key-ups only for keys it pressed itself, so it does not clear such a key at its next start. Changing that rule needs the lead's decision.
+- **The guard's real key-up has never run.** Offline it only records what it would release.
+- **Frozen single-EXE builds** have no `python -m`: the guard is the same EXE started with a flag. The three application entry points call `release_guard.dispatch()` first. Unit-tested, not exercised in a real build.
 
 ## The binary
 

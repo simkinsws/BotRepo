@@ -478,11 +478,17 @@ V1 resource and privacy requirements (user, 2026-12-02):
 - No unbounded accumulation of frames in RAM. Bounded log storage; temporary files cleaned up.
 - **Two configurations, one rule (`msbot/release.py`):**
   - **Development / lab** = a checkout run from source (every launcher, tool and test today). The authorized recording and diagnostic capabilities and the lab's mandatory evidence stay exactly as they are. **Never remove, disable or limit them.**
-  - **Customer / release** = a frozen (installed) build, or `MSBOT_RELEASE=1` to exercise it from source. Nothing of the frames is written to disk unless the session setting `diagnostic_recording` is on. That setting starts off, is never saved and cannot be set from the page. One consented recording is bounded (`RECORDING_LIMITS`).
-  - The installer must be a frozen build, so it gets the release configuration by construction. `MSBOT_DIAGNOSTIC_RECORDING=1` / `=0` is the launcher's explicit choice in either configuration.
-- This rule never touches safety mechanisms, gates, authorization or the lab tools' evidence.
-- Open for the release build (not started): a consent control in the UI; a retention policy for consented recordings; a per-user data folder (today `data/` beside the program); the application's farm loop is not wired to the key-release guard.
-- Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/APP_RESOURCE_LIFECYCLE_REVIEW.md`.
+  - **Customer / release** = a frozen (installed) build, or `MSBOT_RELEASE=1` to exercise it from source. Nothing of the frames is written to disk unless the session setting `diagnostic_recording` is on. That setting starts off and is never saved.
+    - **Only the user's consent switches it on:** `SettingsModel` accepts `True` only with `source=release.USER_CONSENT`, the token the consent control passes after asking the user. No start value, saved file, page command or widget binding can do it.
+    - **No environment variable can cause a recording.** `MSBOT_DIAGNOSTIC_RECORDING`, `MSBOT_DIAG_RECORD` and `MSBOT_SMART_PATROL_DRY` are ignored. `MSBOT_RB8_EVIDENCE` only adds evidence frames to a consented recording. `MSBOT_RELEASE=0` does not turn a frozen build into a development one.
+    - **No consent control exists yet,** so a release build cannot record at all (`test_no_code_path_gives_consent_yet`). Adding the control is a UI decision for the user.
+    - **Bounds:** one consented recording is bounded (`RECORDING_LIMITS`). All of them together have a storage budget (`RECORDING_BUDGET_BYTES`, 1 GiB, PROVISIONAL), checked before a new recording starts.
+    - **The program never deletes a recording.** A full budget refuses new ones until the user removes old ones.
+  - The installer must be a frozen build, so it gets the release configuration by construction. In development / lab, `MSBOT_DIAGNOSTIC_RECORDING=0` switches the recordings off for one run.
+- This rule never touches safety mechanisms, gates, authorization or the lab tools' evidence. Lab recordings have no budget.
+- Open for the release build (not started): a consent control in the UI; the user's decision on automatic retention; a per-user data folder (today beside the program).
+- Distribution concerns, documented and not acted on: the modern UI uses PySide6-Fluent-Widgets (GPLv3 for non-commercial use, commercial licence sold by its author); developer-specific paths. Both are listed in the safety and privacy report.
+- Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/APP_RESOURCE_LIFECYCLE_REVIEW.md`, `APP_SAFETY_PRIVACY_REPORT.md`.
 
 Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native/README.md`):
 - What: `msbot/perception/native_match.py` + the tested binary `msbot/native/rb8_norm2.dll` (pinned by SHA-256). Same bits as OpenCV; measured offline 1.7-1.9x faster per detection on the lab desktop.
@@ -491,7 +497,10 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - **Status:** integrated OFFLINE and OFF by default (`Diagnostics(native=True)` / `detect_monsters(native=...)` opt-in). **Do not enable it in any live session before the user's separate approval.**
 - **Host wiring (offline, 2026-12-02):** the session tool and the batch runner have `--rb8-native` (needs `--rb8-log`, off by default). On the REAL game window the session tool ignores it and says so while `NATIVE_LIVE_APPROVED` is False; that constant is the one switch and changes only by a reviewed commit. A native fault in R-B8 stops the session safely (keys released, exit code 5) and stops a batch.
 - **Key-release guard (`msbot/farm/release_guard.py`, 2026-12-02):** every input session of the session tool starts a separate guard process BEFORE it may send a key. If the session process ends without reporting a clean stop (crash, kill, fail-fast), the guard sends key-up for the session's keys through the same ungated primitive the batch supervisor uses. It never presses a key. No guard, no input; a lost guard stops the session. Do not weaken or bypass it.
-  - Not covered: the application's farm loop (not wired; needs its own approval), and a guard killed together with its host.
+  - **The application's farm loop starts the same guard** (`FarmPanel.start_farm`, Walk only and Walk + attack) with the keys of its farm configuration. A start without a guard is refused; a lost guard stops the loop. The guard goes only after the loop has stopped and released its keys. OFFLINE-verified only (mocked keyboard; the real guard process in record-only mode).
+  - UI tests use a fake guard (`tests/test_farm_ui.FakeGuard`). No test may arm a real guard: it would send real key-ups if the test process died.
+  - Not covered: a guard killed together with its host ("End process tree", a job object). The key then stays down until its next key-up. The application's input layer releases only keys it pressed itself; changing that needs the user's decision.
+  - The guard's real key-up has never run (record-only offline).
 - Open before live use of the native path: the user's approval (`NATIVE_LIVE_APPROVED`), a run on a second machine, live validation under its own grant.
 - Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RB8_FAILURE_CONTAINMENT_REPORT.md`, `RB8_NATIVE_INTEGRATION_REPORT.md`, `RB8_NATIVE_READINESS_REVIEW.md`, `RB8_NATIVE_ROBUSTNESS_REPORT.md`.
 
