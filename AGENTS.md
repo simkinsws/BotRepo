@@ -464,6 +464,22 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
       - 0 unverified transitions, no safety stop, keys released.
       - First live exercise of the product-mode climb abandon (wrong rope 3 vs 2) and the bounded step back on a rope: both worked.
 
+## Mandatory product requirements: CPU-only recognition and single-EXE distribution (user, 2026-12-02)
+
+- **CPU-only.** No GPU acceleration and no dedicated-GPU requirement. Recognition must run efficiently on mainstream x64 consumer CPUs of roughly the last five years, including laptops without dedicated graphics.
+- **Distribution.** The eventual Windows installer is ONE EXE that installs everything. Customers never install Python, OpenCV, NumPy, Visual Studio, compilers, runtime libraries or DLL files by hand. Account for this in every design; packaging itself is not a milestone yet.
+- **Recognition invariants.** Full-frame recognition, every reference image, image quality and the recognition thresholds stay unchanged. No ROI, no reference removal, no recognition redesign.
+- **Closed (do not reopen without the user):** the R-B8 optimisation, alternative-architecture and standalone research milestones. Forgotten Hollow is deferred.
+- **Not approved:** a CPU budget, any change to freshness semantics, any acceptable discovery delay. Laptop performance is unmeasured.
+
+Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native/README.md`):
+- What: `msbot/perception/native_match.py` + the tested binary `msbot/native/rb8_norm2.dll` (pinned by SHA-256). Same bits as OpenCV; measured offline 1.7-1.9x faster per detection on the lab desktop.
+- **Mutually exclusive execution (user, CRITICAL):** native is the preferred path when available and compatible; the original OpenCV match is a fallback ONLY. Never both: no shadow run, no continuous or periodic comparison, no duplicate processing of a frame. Allowed: the one-time start-up self-test and isolated offline equivalence tests.
+- **Failures:** a recoverable native failure disables the native path for the rest of the process and the original runs. An unrecoverable one (a fault inside native code) is NEVER treated as safe to continue: `NativeFault`, recognition stops.
+- **Status:** integrated OFFLINE and OFF by default (`Diagnostics(native=True)` / `detect_monsters(native=...)` opt-in). No host passes it. **Do not enable it in any live session before the user's review.**
+- Open before live use: host wiring (session-tool switch, stop on `on_fatal`, batch pass-through), key release on abrupt process death outside the lab runner, a run on a second machine, live validation under its own grant.
+- Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RB8_NATIVE_INTEGRATION_REPORT.md`, `RB8_NATIVE_READINESS_REVIEW.md`, `RB8_NATIVE_ROBUSTNESS_REPORT.md`.
+
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
 Send only, through the user's EXISTING ntfy channel (`msbot/notify.py`; the topic is read from the bot's config and never printed, logged, committed or put on a command line). No remote commands: nothing subscribes to the channel or acts on replies.
