@@ -1,0 +1,30 @@
+{
+ "component": "rb8_norm2",
+ "purpose": "normalisation step of TM_CCOEFF_NORMED for one-channel 8-bit images, bit-identical to OpenCV",
+ "file": "rb8_norm2.dll",
+ "sha256": "105c3bb2b1aa03da05b1d915a231e9b3d34b3e994d320d30fcdd5924e6b2d103",
+ "bytes": 107008,
+ "version": 2,
+ "exports": ["rb8n2_version", "rb8n2_positions", "rb8n2_prepare", "rb8n2_apply"],
+ "source": {"file": "rb8_norm2.c", "sha256": "9d5863aed82b7390030875237014c3936fb3aa237e14c4099a6778e9e92b95be"},
+ "build": {
+  "command": "cl /nologo /O2 /W4 /LD rb8_norm2.c /Fe:rb8_norm2.dll",
+  "visual_studio": "2022 17.14.37",
+  "msvc_toolset": "14.44.35207",
+  "compiler": "19.44.35228 x64",
+  "windows_sdk": "10.0.26100.0",
+  "floating_point": "precise (default); /fp:fast forbidden",
+  "instruction_set": "baseline x64 (SSE2); no /arch option",
+  "c_runtime": "static (default); depends on KERNEL32.dll only",
+  "built_on": "Windows 10 Pro 19045, 2026-12-02"
+ },
+ "platform": "Windows x64, 64-bit Python",
+ "tested": {
+  "date": "2026-12-02",
+  "machine": "one lab desktop only (Intel i5-10400F)",
+  "opencv": ["5.1.0 (IPP)", "4.13.0 (IPP)"],
+  "address_sanitizer": "37,512 cases, no report (unoptimised and optimised builds of this source)",
+  "robustness": "MAPLE_BOT_CONTEXT/poc_readiness/RB8_NATIVE_ROBUSTNESS_REPORT.md",
+  "readiness": "MAPLE_BOT_CONTEXT/poc_readiness/RB8_NATIVE_READINESS_REVIEW.md"
+ }
+}
