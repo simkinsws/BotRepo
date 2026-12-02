@@ -16,7 +16,8 @@ The genuine safety guards are the same in both modes.
 Movement-only (monsters ignored, attack key never used): stage 3 combat is NOT available in this tool version.
 
 Gates for --input (all must pass, fail closed): S1 Cosmic lab environment + the Cosmic client window (existing
-input_blocked_reason); the frozen geometry of --map registers on the live minimap (floor-on-edge >= 0.80); typed
+input_blocked_reason); the frozen geometry of --map registers on the live minimap (registration_gate: 5 of the 6
+frames after the minimap rectangle is locked score >= 0.80; every sampled frame is logged in summary.json); typed
 "YES". Keys go only through the existing InputEngine (foreground check per key-down, S1 gate in Win32Keyboard, 0.5 s
 leases + watchdog, latched F12 emergency stop, release_all on exit). Log: data_lab/smart_patrol_runs/session_<ts>/."""
 import argparse
@@ -30,6 +31,53 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 MAX_SECONDS = 300.0
+GATE_FRAMES, GATE_NEED = 6, 5      # start gate: registration frames examined after the minimap lock / confirmed ones needed
+GATE_LOCK_WAIT_S = 2.0             # start gate: longest wait for the minimap rectangle lock - then refused
+GATE_MAX_FRAMES = 120              # backstop: the sampling always ends (a clock that does not advance)
+
+
+def registration_gate(frame, floor_ok, clock=time.monotonic):
+    """START GATE sampling (read-only): does the frozen geometry of the session's map register on the live minimap?
+    frame() -> (capture frame, observation, registration (dx, dy, score) or None), as the session loop uses it.
+
+    Rule: of the GATE_FRAMES frames starting with the first one on which the perception engine reports a LOCKED minimap
+    rectangle, at least GATE_NEED must have a registration score >= floor_ok. That is the evidence and the count the
+    gate always required (8 start frames, >= 5 confirmed; the rectangle lock needs 3 identical detections, so at most 6
+    of the 8 could ever be confirmed: 5 of 6). What changed (2026-12-02, HHG2_START_GATE_INVESTIGATION.md): frames
+    taken while the rectangle is still being ACQUIRED are no longer counted as "the map does not match". On HHG II the
+    automatic rectangle alternates between candidates at start-up; the lock often came after 3-7 frames and the correct
+    map was refused about half the time (recorded starts: 121 of 205 passed).
+    Fail closed, as before: no lock within GATE_LOCK_WAIT_S -> refused; another map, a hidden minimap or a scene box
+    locked as the minimap never reach the score -> refused. ONE window, no retry; no threshold changed.
+
+    Returns (ok, record). The record is written to summary.json ('gate_check'): the decision, its reason, and for every
+    sampled frame the time, the rectangle (or why there is none), the offset, the score and whether it counted - a
+    refusal can be explained from the log alone."""
+    t0, rows, lock, ended = clock(), [], None, None
+    while ended is None:
+        _, o, off = frame()
+        t = clock() - t0
+        mm = getattr(o, "minimap", None)
+        ok = bool(mm is not None and off is not None and off[2] >= floor_ok)
+        rows.append(dict(t=round(t, 3), rect=None if mm is None else [int(v) for v in mm.rect],
+                         detail=None if mm is not None else (getattr(o, "minimap_detail", "") or "")[:100],
+                         offset=None if off is None else [int(off[0]), int(off[1])],
+                         score=None if off is None else round(float(off[2]), 4), confirmed=ok))
+        if lock is None and mm is not None:
+            lock = len(rows) - 1
+        if lock is not None:
+            if len(rows) - lock >= GATE_FRAMES:
+                ended = "sampled"
+        elif t >= GATE_LOCK_WAIT_S:
+            ended = f"no minimap rectangle locked within {GATE_LOCK_WAIT_S:.1f} s"
+        elif len(rows) >= GATE_MAX_FRAMES:
+            ended = f"no minimap rectangle locked within {GATE_MAX_FRAMES} frames"
+    n = sum(r["confirmed"] for r in rows[lock:]) if lock is not None else 0
+    passed = ended == "sampled" and n >= GATE_NEED
+    reason = (ended if ended != "sampled" else
+              f"registration confirmed on {n} of the {GATE_FRAMES} frames after the minimap lock (needs {GATE_NEED})")
+    return passed, dict(ok=passed, reason=reason, lock_frame=lock, confirmed=n, need=GATE_NEED, of=GATE_FRAMES,
+                        floor_ok=floor_ok, lock_wait_s=GATE_LOCK_WAIT_S, frames=rows)
 
 
 class RecordingKeyboard:
@@ -220,8 +268,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             o = reference_marker(o, f.image, reg, off, prof.minimap)    # map art left out (confirmed reference only)
         return f, o, off
 
-    offs = [frame()[2] for _ in range(8)]                                 # registration check (read-only)
-    offset_ok = sum(1 for x in offs if x and x[2] >= FLOOR_OK) >= 5
+    offset_ok, gate_check = registration_gate(frame, FLOOR_OK)            # registration check (read-only, logged)
     hwnd = getattr(src, "hwnd", None)
     why = gate_input(args, hwnd, offset_ok, confirm or (lambda: input(
         f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {'validate' if args.validate else 'product'} mode, "
@@ -242,6 +289,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         kb = TimedKeyboard(RecordingKeyboard())
     engine = InputEngine(kb, fg, estop); engine.start_watchdog()
     print(("INPUT ACTIVE" if live else f"DRY RUN ({why})") + f" [{'VALIDATE' if args.validate else 'PRODUCT'} mode] -> {out}")
+    if not offset_ok:
+        print(f"start gate: {gate_check['reason']} (every sampled frame: summary.json 'gate_check')")
     if args.probe == "jumps":
         from tools.jump_probe import JumpProbe as Controller                  # noqa: F811 - same interface, same gates
     ctl = Controller(GG.load(GC.ROOT / e["json"]), FarmConfig(),
@@ -331,7 +380,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         if estop_t is not None:
             ups = [t for k, t in kb.ups if t >= estop_t]                   # key-ups caused by the E-stop
             release_ms = round((max(ups) - estop_t) * 1000, 1) if ups else None
-        summary = dict(live=live, gate=why, map=args.map, mode="validate" if args.validate else "product",
+        summary = dict(live=live, gate=why, gate_check=gate_check, map=args.map,
+                       mode="validate" if args.validate else "product",
                        jump_grab=args.jump_grab, seconds=round(time.monotonic() - t0, 1),
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
