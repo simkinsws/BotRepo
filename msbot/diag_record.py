@@ -1,7 +1,8 @@
-"""Diagnostic session recorder (OFF by default; for supervised validation runs only).
+"""Diagnostic session recorder (OFF by default; for supervised validation runs only; DEVELOPMENT / LAB only).
 
-Enabled only when the environment variable MSBOT_DIAG_RECORD names a folder. The vision worker then saves, for EVERY
-processed frame, the clean source frame (JPEG, no markers - exactly what the engine saw) and one JSON line with what the
+Enabled only when the environment variable MSBOT_DIAG_RECORD names a folder - and never in the customer / release
+configuration, where an environment variable is not the user's consent (msbot.release). The vision worker then saves,
+for EVERY processed frame, the clean source frame (JPEG, no markers - exactly what the engine saw) and one JSON line with what the
 app shows for that frame: monster boxes (name, box, score), fresh/cached + age, character box, monster HP bars. With it a
 reviewer can rebuild the on-game overlay offline and check every box against the frame it came from (genuine false
 match vs stale display, D37). Recording never changes perception or decisions; a write error disables it."""
@@ -15,13 +16,12 @@ import cv2
 
 log = logging.getLogger("msbot.diag")
 ENV = "MSBOT_DIAG_RECORD"
-MAX_ENV = "MSBOT_DIAG_RECORD_MAX"    # optional frame limit of one recording (any configuration)
+MAX_ENV = "MSBOT_DIAG_RECORD_MAX"    # optional frame limit of one recording
 
 
 class DiagRecorder:
     def __init__(self, folder, jpeg_quality=85, max_frames=None):
-        """max_frames: the recording stops there. None = unlimited, as lab recordings always were; the release
-        configuration always has a limit (msbot.release.RECORDING_LIMITS)."""
+        """max_frames: the recording stops there. None = unlimited, as lab recordings always were."""
         self.max_frames = None if max_frames is None else max(1, int(max_frames))
         self.dir = Path(folder); (self.dir / "frames").mkdir(parents=True, exist_ok=True)
         self.log = open(self.dir / "session.jsonl", "a", encoding="utf-8")
@@ -40,11 +40,13 @@ class DiagRecorder:
         if not d:
             return None
         from . import release
-        n = (release.recording_limits() or {}).get("diag_frames")     # release: bounded; development / lab: as before
+        if not release.env_recorders_allowed():       # release: nothing is recorded because a variable says so
+            log.warning("%s is ignored in the release configuration: nothing is recorded", ENV)
+            return None
         try:
-            n = int(os.environ[MAX_ENV]) if os.environ.get(MAX_ENV) else n
+            n = int(os.environ[MAX_ENV]) if os.environ.get(MAX_ENV) else None
         except ValueError:
-            pass
+            n = None
         return cls(d, max_frames=n)
 
     def write(self, frame, obs):

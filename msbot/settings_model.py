@@ -50,8 +50,8 @@ SPEC = {
     "alert_topic": (lambda v: isinstance(v, str), ""),
     # May this session write diagnostic recordings to disk (screenshots, frame crops, session measurements)?
     # Never saved to a file. Its start value comes from msbot.release.recording_default(): True in the development /
-    # lab configuration (recordings as before), False in the customer / release configuration (the user's consent in
-    # this session is needed). The bare default here is the privacy-preserving one.
+    # lab configuration (recordings as before), False in the customer / release configuration, where only the user's
+    # consent in this session switches it on (see _check). The bare default here is the privacy-preserving one.
     "diagnostic_recording": (_is_bool, False),
 }
 
@@ -67,11 +67,18 @@ class SettingsModel:
             self._check(k, v); self._v[k] = v
 
     @staticmethod
-    def _check(name, value):
+    def _check(name, value, source=None):
         if name not in SPEC:
             raise KeyError(f"unknown setting {name!r}")
         if not SPEC[name][0](value):
             raise ValueError(f"invalid value for {name}: {value!r}")
+        if name == "diagnostic_recording" and value is True:
+            # Customer / release configuration: recording is switched on ONLY by the control that asked the user
+            # (source = msbot.release.USER_CONSENT). No start value, saved file, page command, widget binding or
+            # environment variable can do it. Development / lab: unrestricted, as before.
+            from . import release
+            if not release.may_enable_recording(source):
+                raise PermissionError("diagnostic recording needs the user's consent in this session")
 
     def get(self, name):
         with self._lock:
@@ -88,10 +95,11 @@ class SettingsModel:
             return dict(self._v)
 
     def set(self, name, value, source=None):
-        """Change one setting; returns True if it changed. Invalid values raise and change nothing."""
+        """Change one setting; returns True if it changed. Invalid values raise and change nothing.
+        'diagnostic_recording' = True in the release configuration needs source = msbot.release.USER_CONSENT."""
         if threading.get_ident() != self._owner:
             raise RuntimeError("SettingsModel.set must be called on the thread that created it (Qt main thread)")
-        self._check(name, value)
+        self._check(name, value, source)
         with self._lock:
             if self._v[name] == value and type(self._v[name]) is type(value):
                 return False

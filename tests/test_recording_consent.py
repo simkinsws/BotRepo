@@ -4,8 +4,10 @@ a mocked keyboard. No game, no input.
 - DEVELOPMENT / LAB (a checkout run from source - how every launcher and test runs today): the authorized recording
   and diagnostic capabilities are unchanged; recordings are not limited.
 - CUSTOMER / RELEASE (a frozen build, or MSBOT_RELEASE=1): nothing of the frames is persisted without the user's
-  consent in the session; a consented recording is bounded.
-- In both: consent is never saved and the page cannot switch it on; frames do not accumulate in RAM.
+  consent in the session. Consent is given only through the control that asked the user (release.USER_CONSENT): no
+  environment variable, saved file, start value or page command can switch recording on. A consented recording is
+  bounded, and all of them together have a storage budget; the program never deletes a recording.
+- In both: consent is never saved; frames do not accumulate in RAM.
 (The Lie Detector screenshot, the start-up-check snapshot, the R-B8 session measurements and the environment-controlled
 diagnostic recorder have their own tests next to their existing ones.)"""
 import gc
@@ -36,10 +38,18 @@ app = QApplication.instance() or QApplication([])
 R, REC = release.RELEASE_ENV, release.RECORDING_ENV
 
 
+RECORDERS = ("MSBOT_DIAG_RECORD", "MSBOT_DIAG_RECORD_MAX", "MSBOT_RB8_EVIDENCE", "MSBOT_SMART_PATROL_DRY")
+
+
 def configuration(**env):
     """The environment of one configuration: nothing set = development / lab; MSBOT_RELEASE='1' = release."""
-    clean = {k: v for k, v in os.environ.items() if k not in (R, REC)}
+    clean = {k: v for k, v in os.environ.items() if k not in (R, REC) + RECORDERS}
     return mock.patch.dict(os.environ, {**clean, **env}, clear=True)
+
+
+def every_recording_variable(folder):
+    """Every environment variable that has anything to do with recording, all asking for it at once."""
+    return {REC: "1", "MSBOT_DIAG_RECORD": str(folder), "MSBOT_RB8_EVIDENCE": "1", "MSBOT_SMART_PATROL_DRY": "1"}
 
 
 class TestConfiguration(unittest.TestCase):
@@ -53,17 +63,20 @@ class TestConfiguration(unittest.TestCase):
 
     def test_recording_default_per_configuration(self):
         for env, frozen, want in (({}, False, True),                         # development / lab: recordings as before
-                                  ({}, True, False),                         # release: nothing without consent
+                                  ({REC: "1"}, False, True),
+                                  ({REC: "0"}, False, False),                # the lab launcher may switch them off
+                                  ({REC: "yes"}, False, True), ({REC: ""}, False, True),
+                                  ({}, True, False),                         # release: nothing without consent ...
                                   ({R: "1"}, False, False),
-                                  ({REC: "1"}, True, True),                  # the launcher's explicit choice, either way
-                                  ({REC: "0"}, False, False),
-                                  ({REC: "yes"}, True, False), ({REC: ""}, True, False)):
+                                  ({REC: "1"}, True, False),                 # ... and no variable is consent
+                                  ({R: "1", REC: "1"}, False, False),
+                                  ({R: "0", REC: "1"}, True, False)):        # a frozen build cannot be talked out of it
             self.assertIs(release.recording_default(env, frozen), want, (env, frozen))
 
     def test_recordings_are_bounded_only_in_the_release_configuration(self):
         self.assertIsNone(release.recording_limits({}, frozen=False))        # lab evidence is not limited here
         lim = release.recording_limits({}, frozen=True)
-        self.assertEqual(set(lim), {"series", "lines", "evidence", "diag_frames"})
+        self.assertEqual(set(lim), {"series", "lines", "evidence"})
         self.assertTrue(all(isinstance(v, int) and v > 0 for v in lim.values()))
 
     def test_the_bare_setting_is_the_privacy_preserving_one(self):
@@ -83,23 +96,21 @@ class TestWindowConfiguration(_Base):
         with configuration(**{R: "1"}):
             w = self.make()
             self.assertFalse(w.settings_model.diagnostic_recording); self.assertFalse(w.farm.recording_consent())
-            w.settings_model.set("diagnostic_recording", True)             # the user consents in this session ...
+            w.settings_model.set("diagnostic_recording", True, source=release.USER_CONSENT)   # the user consents ...
             self.assertTrue(w.farm.recording_consent())
             w.close(); app.processEvents()
             self.assertNotIn("diagnostic_recording", json.dumps(self.store.load_app()))   # ... it is written nowhere
             self.assertFalse(self.make().settings_model.diagnostic_recording)             # the next start: none again
 
-    def test_the_page_cannot_switch_recording_on(self):
-        from msbot.ui.command_bridge import CommandBridge
-        self.assertNotIn("diagnostic_recording", CommandBridge.SETTINGS)
-
 
 class TestWalkRun(_Base):
     """A Walk run with a mocked keyboard (no key is ever sent)."""
 
-    def walk(self, **env):
-        with configuration(**env):
-            w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+    def walk(self, consent=False, **env):
+        c = configuration(**env); c.start(); self.addCleanup(c.stop)        # the configuration of the WHOLE run
+        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+        if consent:
+            w.settings_model.set("diagnostic_recording", True, source=release.USER_CONSENT)
         w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
         w.farm.mode.setCurrentIndex(1); w.farm.watching.setChecked(True)
         p = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); p.start(); self.addCleanup(p.stop)
@@ -126,21 +137,140 @@ class TestWalkRun(_Base):
             self.assertFalse((self.d / folder).exists(), folder)            # no folder, no trace, no frame
 
     def test_release_with_consent_records_and_withdrawing_consent_ends_the_recording(self):
-        with configuration(**{R: "1"}):
-            w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
-        w.settings_model.set("diagnostic_recording", True)                  # the user's consent in this session
-        w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
-        w.farm.mode.setCurrentIndex(1); w.farm.watching.setChecked(True)
-        with mock.patch("msbot.ui.farm_panel.Win32Keyboard"):
-            w.farm.start_farm()
-            self.assertTrue(w.farm.recorder.active)
-            self.assertTrue(pump(lambda: len(self.frames()) >= 2, 10))
-            w.settings_model.set("diagnostic_recording", False)             # consent withdrawn while it runs
-            self.assertTrue(pump(lambda: not w.farm.recorder.active, 5))
-            n = len(self.frames()); pump(lambda: False, 0.8)
-            self.assertEqual(len(self.frames()), n)                         # nothing more is written
+        w = self.walk(consent=True, **{R: "1"})                             # the user's consent in this session
+        self.assertTrue(w.farm.recorder.active)
+        self.assertTrue(pump(lambda: len(self.frames()) >= 2, 10))
+        w.settings_model.set("diagnostic_recording", False)                 # consent withdrawn while it runs
+        self.assertTrue(pump(lambda: not w.farm.recorder.active, 5))
+        n = len(self.frames()); pump(lambda: False, 0.8)
+        self.assertEqual(len(self.frames()), n)                             # nothing more is written
+        self.assertTrue(w.farm.loop.snapshot().running)                     # the run itself is not affected
+        w.stop()
+
+    def test_release_with_every_recording_variable_set_still_writes_nothing(self):
+        """An environment variable is not the user's consent: all of them together, no consent -> nothing on disk."""
+        from msbot.ui.main_window import MainWindow
+        diag = self.d / "diag_by_variable"
+        w = self.walk(**{R: "1", **every_recording_variable(diag)})
+        self.assertFalse(w.settings_model.diagnostic_recording); self.assertFalse(w.farm.recorder.active)
+        self.assertIsNone(w.worker._diag)                                   # the every-frame recorder did not start
+        MainWindow._sync_smart_patrol_dry(w); self.assertIsNone(w.sp_dry)   # the decision log did not start
+        with mock.patch("msbot.ui.main_window.QMessageBox"):
+            self.assertIsNotNone(w.diagnostics())                           # the start-up checks run; no snapshot
+        w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
+        w.farm.on_lie_detector(w.worker.latest().image, 0.99, (10, 10))     # the stop and the alarm; no screenshot
+        w.farm.alarm.assert_called_once(); self.assertFalse(w.farm.loop.snapshot().running)
+        pump(lambda: False, 0.5)
+        w.stop()
+        self.assertFalse(diag.exists())
+        for folder in release.RECORDING_FOLDERS + ("smart_patrol_runs",):
+            self.assertFalse((self.d / folder).exists(), folder)
+
+    def test_a_full_recording_budget_starts_no_new_recording_and_deletes_nothing(self):
+        old = self.d / "farm_runs" / "farm_old" / "frames"; old.mkdir(parents=True)
+        (old / "000001.jpg").write_bytes(b"x" * 5000)
+        with mock.patch.object(release, "RECORDING_BUDGET_BYTES", 4000):
+            with self.assertLogs("msbot.release", "WARNING") as logs:
+                w = self.walk(consent=True, **{R: "1"})
+            self.assertIn("recording storage is full", logs.output[0])
+            self.assertFalse(w.farm.recorder.active); pump(lambda: False, 0.8)
             self.assertTrue(w.farm.loop.snapshot().running)                 # the run itself is not affected
             w.stop()
+        self.assertEqual([f.name for f in (self.d / "farm_runs").iterdir()], ["farm_old"])     # no new recording
+        self.assertEqual((old / "000001.jpg").read_bytes(), b"x" * 5000)                         # nothing deleted
+
+    def test_development_and_lab_have_no_recording_budget(self):
+        old = self.d / "farm_runs" / "farm_old" / "frames"; old.mkdir(parents=True)
+        (old / "000001.jpg").write_bytes(b"x" * 5000)
+        with mock.patch.object(release, "RECORDING_BUDGET_BYTES", 4000):
+            w = self.walk()
+            self.assertTrue(w.farm.recorder.active)                         # lab evidence is never limited
+            self.assertTrue(pump(lambda: len(self.frames()) >= 2, 10))
+            w.stop()
+        self.assertTrue((old / "000001.jpg").exists())
+
+
+class TestConsentCannotBeForged(_Base):
+    """Customer / release: recording is switched on ONLY with release.USER_CONSENT, which the consent control passes
+    after asking the user. Nothing else can do it."""
+
+    def test_only_the_consent_token_switches_recording_on(self):
+        with configuration(**{R: "1"}):
+            with self.assertRaises(PermissionError):
+                SettingsModel(diagnostic_recording=True)                    # not as a start value
+            m = SettingsModel(diagnostic_recording=release.recording_default())
+            for source in (None, "page", object(), True):                   # not a caller, a widget or a truthy value
+                with self.assertRaises(PermissionError):
+                    m.set("diagnostic_recording", True, source=source)
+                self.assertFalse(m.diagnostic_recording)
+            self.assertTrue(m.set("diagnostic_recording", True, source=release.USER_CONSENT))
+            self.assertTrue(m.diagnostic_recording)
+            self.assertTrue(m.set("diagnostic_recording", False))           # withdrawing needs no token
+            self.assertFalse(m.diagnostic_recording)
+        with configuration():                                               # development / lab: unrestricted, as before
+            m = SettingsModel(diagnostic_recording=True); m.set("diagnostic_recording", False)
+            self.assertTrue(m.set("diagnostic_recording", True)); self.assertTrue(m.diagnostic_recording)
+
+    def test_a_frozen_build_is_release_whatever_the_environment_says(self):
+        env = {R: "0", **every_recording_variable(self.d / "x")}
+        self.assertTrue(release.is_release(env, frozen=True))
+        self.assertFalse(release.recording_default(env, frozen=True))
+        self.assertFalse(release.env_recorders_allowed(env, frozen=True))
+        self.assertFalse(release.may_enable_recording(None, env, frozen=True))
+        self.assertTrue(release.may_enable_recording(release.USER_CONSENT, env, frozen=True))
+        self.assertTrue(release.env_recorders_allowed({}, frozen=False))    # development / lab keeps its recorders
+        self.assertTrue(release.may_enable_recording(None, {}, frozen=False))
+
+    def test_a_saved_file_cannot_switch_recording_on(self):
+        app_settings = self.store.load_app(); app_settings["diagnostic_recording"] = True
+        self.store.save_app(app_settings)                                   # as if someone had edited the file
+        with configuration(**{R: "1"}):
+            w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+            self.assertFalse(w.settings_model.diagnostic_recording); self.assertFalse(w.farm.recording_consent())
+
+    def test_the_page_cannot_switch_recording_on(self):
+        from msbot.ui.command_bridge import CommandBridge
+        self.assertNotIn("diagnostic_recording", CommandBridge.SETTINGS)
+
+    def test_no_code_path_gives_consent_yet(self):
+        """Until a consent control exists (not built: a UI decision), nothing in the program passes the token - so a
+        release build cannot record at all. Adding the control must change this test on purpose."""
+        root = Path(release.__file__).resolve().parents[1]
+        users = sorted(str(f.relative_to(root)).replace(os.sep, "/")
+                       for folder in ("msbot", "rb8") for f in (root / folder).rglob("*.py")
+                       if "USER_CONSENT" in f.read_text(encoding="utf-8"))
+        self.assertEqual(users, ["msbot/release.py", "msbot/settings_model.py"])    # its definition and its check
+
+
+class TestRecordingBudget(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
+
+    def put(self, rel, n):
+        f = self.d / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x" * n)
+
+    def test_only_recordings_count(self):
+        self.assertEqual(release.recorded_bytes(self.d), 0)                 # no folder yet
+        self.put("farm_runs/run1/frames/a.jpg", 1000); self.put("farm_runs/run1/trace.jsonl", 10)
+        self.put("alerts/lie_detector.png", 200); self.put("diagnostics/d1/frame.png", 30)
+        self.put("rb8_sessions/s1/evidence/e.jpg", 4)
+        self.put("logs/msbot.log", 9999); self.put("config.json", 9999); self.put("profiles/p/template.png", 9999)
+        self.assertEqual(release.recorded_bytes(self.d), 1244)              # settings, logs and templates do not
+
+    def test_the_budget_applies_to_the_release_configuration_only(self):
+        self.put("farm_runs/run1/frames/a.jpg", 5000)
+        with mock.patch.object(release, "RECORDING_BUDGET_BYTES", 4000):
+            self.assertEqual(release.recording_room(self.d, {}, frozen=False), (True, ""))       # lab: never limited
+            with self.assertLogs("msbot.release", "WARNING"):
+                room, why = release.recording_room(self.d, {}, frozen=True)
+            self.assertFalse(room); self.assertIn("remove old recordings", why)
+        with mock.patch.object(release, "RECORDING_BUDGET_BYTES", 6000):
+            self.assertEqual(release.recording_room(self.d, {}, frozen=True), (True, ""))
+        self.assertEqual((self.d / "farm_runs/run1/frames/a.jpg").stat().st_size, 5000)          # never deleted
+
+    def test_the_budget_holds_several_full_recordings(self):
+        self.assertGreaterEqual(release.RECORDING_BUDGET_BYTES, 500 * 2 ** 20)
+        self.assertEqual(set(release.RECORDING_FOLDERS), {"farm_runs", "alerts", "diagnostics", "rb8_sessions"})
 
 
 class TestRecorderLimits(unittest.TestCase):

@@ -106,8 +106,9 @@ class TestDiagRecorder(unittest.TestCase):
         self.assertEqual(row["monsters"][0][0], "monster"); self.assertTrue(row["fresh"]); self.assertEqual(row["session"], rec.session)
 
     def test_a_recording_is_bounded(self):
-        """Development / lab: unlimited, as before. Release configuration: one recording stops at its frame limit, so a
-        forgotten recording cannot fill the disk. MSBOT_DIAG_RECORD_MAX sets a limit in either configuration."""
+        """Development / lab: unlimited, as before; MSBOT_DIAG_RECORD_MAX sets a limit, so a forgotten recording cannot
+        fill the disk. Release configuration: the variable is ignored - an environment variable is not the user's
+        consent - and nothing is recorded."""
         import shutil, tempfile
         from pathlib import Path
         import numpy as np
@@ -119,9 +120,11 @@ class TestDiagRecorder(unittest.TestCase):
         with mock.patch.dict(os.environ, {ENV: str(d / "a")}):
             os.environ.pop(MAX_ENV, None); os.environ.pop(release.RELEASE_ENV, None)
             lab = DiagRecorder.from_env(); self.assertIsNone(lab.max_frames); lab.close()
-        with mock.patch.dict(os.environ, {ENV: str(d / "r"), release.RELEASE_ENV: "1"}):
-            os.environ.pop(MAX_ENV, None)
-            rel = DiagRecorder.from_env(); self.assertEqual(rel.max_frames, release.RECORDING_LIMITS["diag_frames"]); rel.close()
+        with mock.patch.dict(os.environ, {ENV: str(d / "r"), MAX_ENV: "3", release.RELEASE_ENV: "1"}):
+            with self.assertLogs("msbot.diag", "WARNING") as ignored:
+                self.assertIsNone(DiagRecorder.from_env())
+            self.assertIn("ignored in the release configuration", ignored.output[0])
+            self.assertFalse((d / "r").exists())                                 # not even the folder
         with mock.patch.dict(os.environ, {ENV: str(d / "b"), MAX_ENV: "3"}):
             rec = DiagRecorder.from_env()
         self.assertEqual(rec.max_frames, 3)

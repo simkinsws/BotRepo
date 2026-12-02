@@ -118,12 +118,15 @@ class TestMainWindowSwitch(unittest.TestCase):
 
     def test_switch(self):
         import os
+        from unittest import mock
         from msbot.ui.main_window import MainWindow
         ns = self._ns(True)
         os.environ.pop("MSBOT_SMART_PATROL_DRY", None)
         MainWindow._sync_smart_patrol_dry(ns); self.assertIsNone(ns.sp_dry)                       # off by default
         os.environ["MSBOT_SMART_PATROL_DRY"] = "1"
         try:
+            with mock.patch.dict(os.environ, {"MSBOT_RELEASE": "1"}):                             # a release build:
+                MainWindow._sync_smart_patrol_dry(ns); self.assertIsNone(ns.sp_dry)               # never by a variable
             MainWindow._sync_smart_patrol_dry(ns); self.assertTrue(ns.sp_dry.running)
             ns.rb8.running = False
             MainWindow._sync_smart_patrol_dry(ns); self.assertFalse(ns.sp_dry.running)            # R-B8 off -> stops

@@ -173,7 +173,7 @@ class FarmPanel(QGroupBox):
             self.push(t, "MapleStory: Lie Detector!", "Lie Detector on screen - bot stopped. Pass it by hand now.")
         else:
             log.warning("no phone alert channel set - only the PC alarm sounded")
-        if self.recording_consent():                                 # a screenshot goes to disk only with consent
+        if self.recording_consent() and self.recording_room():       # a screenshot goes to disk only with consent
             try:
                 import cv2
                 d = self.main.store.root / "alerts"; d.mkdir(parents=True, exist_ok=True)
@@ -188,6 +188,11 @@ class FarmPanel(QGroupBox):
         lab configuration: yes, as always. Customer / release configuration: only with the user's consent in this
         session (msbot.release) - without it frames are processed in RAM and nothing of them is persisted."""
         return bool(self.settings_model.diagnostic_recording)
+
+    def recording_room(self):
+        """May a NEW recording start now? Customer / release configuration: only while the recordings already stored
+        are below the storage budget - the program never deletes one. Development / lab: always."""
+        return release.recording_room(self.main.store.root)[0]
 
     # ---- map guard: the profile must belong to the map the game shows (map-library profiles only)
     MAP_CHECK_S = 2.0           # how often the minimap title is read while farming
@@ -463,8 +468,8 @@ class FarmPanel(QGroupBox):
         hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
         self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify, safety_age=hb)
         self.loop.start(mode)
-        if mode in ("movement_only", "attack") and self.recording_consent():   # release: only with consent
-            try:
+        if mode in ("movement_only", "attack") and self.recording_consent() and self.recording_room():
+            try:                                                    # release: only with consent and room to store it
                 self.recorder.start()
             except OSError as e:
                 log.warning("farm recorder not started: %s", e)

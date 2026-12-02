@@ -336,8 +336,9 @@ class MainWindow(QMainWindow):
                                                                   getattr(r, "capture_ms", None))
             # Session measurements and evidence frames are written only when the session may record
             # (settings_model.diagnostic_recording: as before in development / lab; the user's consent in a release
-            # build, where one recording is also bounded). Otherwise R-B8 works in RAM and writes nothing.
-            rec = bool(self.settings_model.diagnostic_recording)
+            # build, where one recording is bounded and all of them share a storage budget). Otherwise R-B8 works in
+            # RAM and writes nothing.
+            rec = bool(self.settings_model.diagnostic_recording) and release.recording_room(self.store.root)[0]
             ev = rec and os.environ.get("MSBOT_RB8_EVIDENCE") == "1"   # validation launcher: evidence frames
             self.rb8.start(frame, lambda: self._rb8_map, interval_s=self.profile.monster_interval_s,
                            record_dir=self.store.root / "rb8_sessions" if rec else None,
@@ -348,10 +349,11 @@ class MainWindow(QMainWindow):
     def _sync_smart_patrol_dry(self):
         """Smart Patrol stage 1 (lab, READ-ONLY): with MSBOT_SMART_PATROL_DRY=1 and R-B8 diagnostics running, the
         controller runs on the live stream in its own thread and only LOGS its decisions (data/smart_patrol_runs/);
-        nothing is sent, the farm loop and the overlay are not touched. Idempotent."""
+        nothing is sent, the farm loop and the overlay are not touched. Idempotent.
+        Development / lab only: a release build never starts a recorder because a variable says so."""
         import os
-        on = (os.environ.get("MSBOT_SMART_PATROL_DRY") == "1" and self.geometry is not None
-              and self.rb8 is not None and self.rb8.running)
+        on = (os.environ.get("MSBOT_SMART_PATROL_DRY") == "1" and release.env_recorders_allowed()
+              and self.geometry is not None and self.rb8 is not None and self.rb8.running)
         if on and self.sp_dry is None:
             from ..smart_patrol.live import DryRun
             self.sp_dry = DryRun(self.geometry.catalog, self.store.root / "smart_patrol_runs")
@@ -555,12 +557,13 @@ class MainWindow(QMainWindow):
         checks = startup_checks(r.obs)
         mark = {True: "PASS", False: "FAIL", None: "n/a "}
         text = "\n".join(f"[{mark[p]}] {n}: {d}" for n, p, d in checks)
-        if self.settings_model.diagnostic_recording:           # a screenshot goes to disk only with recording consent
+        room, full = release.recording_room(self.store.root) if self.settings_model.diagnostic_recording else (False, "")
+        if room:                                               # a screenshot goes to disk only with recording consent
             folder = save_snapshot(self.store.root / "diagnostics", r.image, r.obs, checks)
             log.info("diagnostics snapshot saved to %s", folder)
             text += f"\n\nSnapshot saved to:\n{folder}"
         else:
-            text += "\n\nNo snapshot was saved (diagnostic recording is off)."
+            text += f"\n\nNo snapshot was saved ({full or 'diagnostic recording is off'})."
         QMessageBox.information(self, "Startup checks", text)
         return checks
 
