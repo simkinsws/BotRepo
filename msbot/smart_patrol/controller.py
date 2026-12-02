@@ -21,6 +21,7 @@ from ..observation import Status
 from . import geograph as GG
 from . import jumps as JM
 from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
+from .monster_source import usable
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 from .navigator import Navigator
@@ -108,6 +109,8 @@ class Intent:
     verified: bool = None             # an accepted climb with the strict evidence: observed climbing + arrival at the rope's x
     decision: object = None           # ATTACK only (I1, 2026-12-01): the farm Planner's Decision (direction, target, dx) -
                                       # the session's attack step turns toward the target first (farm loop rules)
+    keep_walking: str = None          # C1 (2026-12-02): WAIT with no new information - the bot's own running walk this way
+                                      # ("left" / "right") may continue on its lease, NOT renewed (farm loop parity)
 
 
 class Controller:
@@ -134,6 +137,8 @@ class Controller:
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
         self._down_d = None                                # |screen distance| at which the last down press was made
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
+        self._s7_prev = None                               # S7 mark before the last ATTACK decision (no_burst restores it)
+        self._kw_side = None                               # side of the bot's own running FARM walk (keep_walking)
         self._still = False; self._last_plat = None        # (platform, geometry x, time) of the last reading on it
         self.gxs = []
         self._seen_t = None; self._gap_keep = None          # last localized frame; climb evidence pending a short gap
@@ -180,6 +185,7 @@ class Controller:
         self._pause_t = None; self._step = None             # a step needs consecutive fresh frames
         self._run = []                                      # walking speed: consecutive frames only
         self._cal_t = None                                  # a start-up step needs consecutive fresh frames
+        self._kw_side = None                                # the session released the keys: no walk runs on
         if keep_s > 0 and self.climb_advanced:
             self._gap_keep = keep_s if self._gap_keep is None else min(self._gap_keep, keep_s)
         else:
@@ -262,7 +268,34 @@ class Controller:
         if side is not None:
             self._last_walk = (side, now)                     # the bot's own last walk (the way it came)
         self._prev_walk = it.action if it.action in ("left", "right") else None   # plain walk (speed measurement)
+        if it.keep_walking is None:                          # C1: the side of the bot's own running FARM walk
+            self._kw_side = it.action if it.state in ("APPROACH", "SEARCH") and it.action in ("left", "right") else None
         return it
+
+    def no_burst(self):
+        """C1 (S7 semantics, 2026-12-02): the session sent NO attack burst for the last ATTACK decision (the farm-loop
+        gate only turned, waited for the interval / swing / a newer frame, or refused). S7 counts from a SENT burst:
+        the decision's mark is withdrawn, so the next attack does not wait for a picture that nothing has changed.
+        S6 and the picture-after-the-last-burst rule are unchanged."""
+        if self._s7_prev is not None:
+            self.last_attack_t, self._s7_prev = self._s7_prev, None
+
+    def _keep_walk(self, d, obs, now):
+        """C1 keep_walking parity (the farm loop's 'still walking', loop.py): a planner WAIT that carries no new
+        information (cached monster picture, search delay) lets the bot's OWN running FARM walk continue on its lease -
+        the session keeps exactly that key, never renews it. Combat sessions only (movement-only is unchanged); only on
+        a FRESH frame (an old frame's marker is not trusted near an end); never within 2 x the speed-aware turn margin
+        of the platform end in that direction (the farm loop's _near_edge). Returns the side or None."""
+        side = self._kw_side
+        if (self.cfg.movement_only or side is None or d.state != State.WAIT or not d.keep_walking
+                or obs is None or obs.marker is None or now - obs.t > self.farm_cfg.max_obs_age_s):
+            return None
+        c = self.planner.cfg
+        mx, la = obs.marker[0], 2 * c.edge_lookahead_px
+        if (side == "right" and (c.right_bound is None or mx >= c.right_bound - la)) or \
+                (side == "left" and (c.left_bound is None or mx <= c.left_bound + la)):
+            return None
+        return side
 
     def _tick(self, obs, offset, monsters, now, fine=None):
         if not self.cfg.enabled:
@@ -741,7 +774,9 @@ class Controller:
         monsters = self._on_platform(obs, loc, monsters)
         d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
-        stuck = self._walked(d.action, loc.x, now) >= self.cfg.edge_stuck_s
+        kw = self._keep_walk(d, obs, now)                            # C1: the running walk may continue on its lease
+        # a continued walk keeps its stuck tracking (the next real walk decision measures it), nothing else changes
+        stuck = False if kw else self._walked(d.action, loc.x, now) >= self.cfg.edge_stuck_s
         if (stuck and not self.cfg.validate_transitions and self.abandoned is not None
                 and abs(loc.x - self.abandoned.x) <= ROPE_X):
             # walking does not move right where a climb was just abandoned: the grab DID happen late - the character
@@ -757,7 +792,7 @@ class Controller:
                           f"{obs.marker[0]:.1f}) - turning there", p)
         self.nav.observe(p, loc.x, engaged, span=self._span(p, loc.x))
         if d.state == State.ATTACK:
-            self.last_attack_t = now
+            self._s7_prev, self.last_attack_t = self.last_attack_t, now   # S7 mark (no_burst() withdraws it)
         idle = d.state == State.SEARCH or (d.state == State.WAIT and d.reason.startswith("no monster"))
         if idle and self.jump_chain and p not in self.rope_platforms:                         # T1: keep escaping
             it = self._start_jump(p, loc, now)
@@ -773,7 +808,8 @@ class Controller:
             it = self._start_jump(p, loc, now)                                                  # T1: no rope out
             if it is not None:
                 return it
-        return Intent(d.state.value, d.action, d.reason, p, decision=d if d.state == State.ATTACK else None)
+        return Intent(d.state.value, d.action, d.reason, p, decision=d if d.state == State.ATTACK else None,
+                      keep_walking=kw)
 
     def _on_platform(self, obs, loc, mv):
         """LOCAL geometry awareness (no global monster mapping): keep a monster only if its feet are where the current
@@ -797,7 +833,8 @@ class Controller:
         """the engine observation with the R-B8 list; 'fresh' = young enough (S6) and captured after the last attack (S7)."""
         if mv is None:
             return replace(obs, monsters=(), monsters_status=Status.SKIPPED, monsters_detail="no monster source yet")
-        fresh = mv.ok and mv.age(now) <= self.cfg.max_monster_age_s and mv.picture_t > self.last_attack_t
+        fresh = usable(mv, now, self.cfg.max_monster_age_s) and mv.picture_t > self.last_attack_t   # S6 (C1: one
+        # definition with the session's stall guard; a picture dated in the future is invalid) and S7
         return replace(obs, monsters=mv.monsters, monsters_status=Status.OK if mv.ok else Status.ERROR,
                        monsters_detail=f"{mv.source} picture {mv.age(now) * 1000:.0f} ms old", monsters_fresh=fresh,
                        monsters_age_s=round(mv.age(now), 3), monsters_frame_id=mv.frame_id)

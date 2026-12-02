@@ -17,6 +17,14 @@ class MonsterView:
 
 
 NO_PICTURE_T = -1e9            # I1 (2026-12-01): unknown capture time -> never fresh (S6 fails closed)
+FUTURE_TOL_S = 0.05            # C1: a picture dated later than now (beyond rounding) comes from another clock: invalid
+
+
+def usable(mv, now, max_age_s):
+    """C1 (2026-12-02): ONE definition of a usable monster picture, shared by the controller's S6 and the session's
+    perception-stall guard: the source produced a list, the picture is at most max_age_s old and not dated in the
+    future (a capture time from another clock would otherwise pass S6 for ever)."""
+    return mv is not None and mv.ok and -FUTURE_TOL_S <= mv.age(now) <= max_age_s
 
 
 def from_rb8(result):
