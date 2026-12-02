@@ -476,9 +476,12 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - What: `msbot/perception/native_match.py` + the tested binary `msbot/native/rb8_norm2.dll` (pinned by SHA-256). Same bits as OpenCV; measured offline 1.7-1.9x faster per detection on the lab desktop.
 - **Mutually exclusive execution (user, CRITICAL):** native is the preferred path when available and compatible; the original OpenCV match is a fallback ONLY. Never both: no shadow run, no continuous or periodic comparison, no duplicate processing of a frame. Allowed: the one-time start-up self-test and isolated offline equivalence tests.
 - **Failures:** a recoverable native failure disables the native path for the rest of the process and the original runs. An unrecoverable one (a fault inside native code) is NEVER treated as safe to continue: `NativeFault`, recognition stops.
-- **Status:** integrated OFFLINE and OFF by default (`Diagnostics(native=True)` / `detect_monsters(native=...)` opt-in). No host passes it. **Do not enable it in any live session before the user's review.**
-- Open before live use: host wiring (session-tool switch, stop on `on_fatal`, batch pass-through), key release on abrupt process death outside the lab runner, a run on a second machine, live validation under its own grant.
-- Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RB8_NATIVE_INTEGRATION_REPORT.md`, `RB8_NATIVE_READINESS_REVIEW.md`, `RB8_NATIVE_ROBUSTNESS_REPORT.md`.
+- **Status:** integrated OFFLINE and OFF by default (`Diagnostics(native=True)` / `detect_monsters(native=...)` opt-in). **Do not enable it in any live session before the user's separate approval.**
+- **Host wiring (offline, 2026-12-02):** the session tool and the batch runner have `--rb8-native` (needs `--rb8-log`, off by default). On the REAL game window the session tool ignores it and says so while `NATIVE_LIVE_APPROVED` is False; that constant is the one switch and changes only by a reviewed commit. A native fault in R-B8 stops the session safely (keys released, exit code 5) and stops a batch.
+- **Key-release guard (`msbot/farm/release_guard.py`, 2026-12-02):** every input session of the session tool starts a separate guard process BEFORE it may send a key. If the session process ends without reporting a clean stop (crash, kill, fail-fast), the guard sends key-up for the session's keys through the same ungated primitive the batch supervisor uses. It never presses a key. No guard, no input; a lost guard stops the session. Do not weaken or bypass it.
+  - Not covered: the application's farm loop (not wired; needs its own approval), and a guard killed together with its host.
+- Open before live use of the native path: the user's approval (`NATIVE_LIVE_APPROVED`), a run on a second machine, live validation under its own grant.
+- Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RB8_FAILURE_CONTAINMENT_REPORT.md`, `RB8_NATIVE_INTEGRATION_REPORT.md`, `RB8_NATIVE_READINESS_REVIEW.md`, `RB8_NATIVE_ROBUSTNESS_REPORT.md`.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 

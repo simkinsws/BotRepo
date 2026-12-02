@@ -13,7 +13,9 @@ Python side: `msbot/perception/native_match.py`. Tests: `tests/test_native_match
 ## Status: off by default
 
 - Nothing uses it unless a caller asks: `detect_monsters(..., native=<matcher>)`, or `rb8.diagnostics.Diagnostics(..., native=True)`.
-- No host (session tool, application) passes it today. Enabling it in any live session needs the lead's review first.
+- The session tool and the batch runner have a switch, `--rb8-native` (with `--rb8-log`), off by default.
+- **On the real game window the switch has no effect.** The session tool ignores it there and says so, until `NATIVE_LIVE_APPROVED` in the session tool is set by a reviewed change. It works only on injected frames (offline tests and replays).
+- The application does not pass it. Enabling it in any live session needs the lead's separate approval.
 
 ## One path per template
 
@@ -34,14 +36,21 @@ Python side: `msbot/perception/native_match.py`. Tests: `tests/test_native_match
 - A fallback restores correctness, not speed. Heavy maps then miss the freshness limit as they do today; the freshness rule itself is unchanged and still rejects stale pictures.
 - `Diagnostics.native_status()` and the R-B8 session record (`summary.json`, `metrics.jsonl`) say which path ran and why.
 
-## Unresolved process-level risks
+## Process-level failures
 
-These are not solved by this component and cannot be solved inside one process.
+**Covered**
+
+- **A fault the process survives.** The session tool checks R-B8 every tick. After a native fault it stops the session through its normal stop path: keys released, input ownership given up, exit code 5. A batch stops there; no further session starts.
+- **Abrupt death of an input session** (a crash in any native library, fail-fast, a kill). Before the session tool may send a key it starts a separate guard process, `msbot/farm/release_guard.py`. The guard holds a handle to the session process. If that process ends without having reported a clean stop, the guard sends key-up for the session's keys, with the same ungated primitive the batch supervisor uses. It never presses a key.
+  - No guard, no input: if the guard does not start, the session runs dry. If it disappears, the session stops.
+  - This also covers the case the batch supervisor cannot: supervisor and session dying together.
+
+**Not covered**
 
 - **Silent memory corruption.** A native error that writes into valid memory raises nothing. The tests found none (AddressSanitizer, boundary guards, argument checks), but tests cannot prove absence.
-- **Abrupt process death** (stack overflow, fail-fast, a crash in any native library). No state can be reported and no fallback runs.
-- **Key release when the process dies.** In the lab, the separate batch supervisor releases the keys after every session, crashes included. Outside the lab runner nothing does. This gap exists today for all native code in the process (OpenCV, NumPy, Qt); it needs a decision before our own native code runs in the product application.
-- **A host must act on a fault.** `NativeFault` stops R-B8, but the host has to stop its own session. No host is wired to `on_fatal` yet.
+- **The guard dying together with its host.** A job object that kills the whole process tree, or a machine shutdown, takes the guard too. It is started outside the host's console and, where allowed, outside its job.
+- **The application.** Only the session tool starts the guard. The application's farm loop is not wired; that touches the application's input lifecycle and needs its own approval.
+- **Frozen single-EXE builds** have no `python -m`: the EXE's entry point must call `release_guard.dispatch()` first. This is prepared and unit-tested, not exercised in a real build.
 
 ## The binary
 
