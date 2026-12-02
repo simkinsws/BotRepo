@@ -31,6 +31,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 MAX_SECONDS = 300.0
+NATIVE_LIVE_APPROVED = False       # --rb8-native on the REAL game window: NOT approved yet (the lead's separate decision).
+                                   # While False the flag only takes effect on injected frames (offline tests / replays)
+NATIVE_FAULT_EXIT = 5              # exit code after an unrecoverable native fault: the session was stopped, keys released
 GATE_FRAMES, GATE_NEED = 6, 5      # start gate: registration frames examined after the minimap lock / confirmed ones needed
 GATE_LOCK_WAIT_S = 2.0             # start gate: longest wait for the minimap rectangle lock - then refused
 GATE_MAX_FRAMES = 120              # backstop: the sampling always ends (a clock that does not advance)
@@ -125,9 +128,30 @@ def parse(argv=None):
     ap.add_argument("--rb8-log", action="store_true",
                     help="DIAGNOSTIC, log only: R-B8 monster recognition runs beside the session and its picture age / "
                          "boxes are logged (rb8_log.jsonl, rb8/). Its results are NEVER passed to the session or controller")
+    ap.add_argument("--rb8-native", action="store_true",
+                    help="with --rb8-log: R-B8 uses the native pre-pass (msbot/native/README.md). OFF by default and "
+                         "NOT yet approved on the real game window, where it is ignored and reported")
     a = ap.parse_args(argv)
+    if a.rb8_native and not a.rb8_log:
+        ap.error("--rb8-native needs --rb8-log")
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
+
+
+def native_allowed(args, source):
+    """(use the native pre-pass?, note for the log). On the real game window (no injected frame source) it stays off
+    until NATIVE_LIVE_APPROVED is set by a reviewed change - whatever the command line says."""
+    if not getattr(args, "rb8_native", False):
+        return False, None
+    if source is None and not NATIVE_LIVE_APPROVED:
+        return False, "--rb8-native ignored: the native path is not approved for sessions on the real game window"
+    return True, None
+
+
+def release_guard(keys, log):
+    """The out-of-process key-release guard of an input session (msbot/farm/release_guard.py). Tests replace it."""
+    from msbot.farm.release_guard import ReleaseGuard
+    return ReleaseGuard(keys, log=log)
 
 
 def rb8_stats(rows, limit_s, ticks):
@@ -276,10 +300,18 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     live = why is None
     estop = EmergencyStop(); trig = {}
     estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
+    guard = None
+    if live:                                   # dead man's switch BEFORE any key can be sent: if this process dies abruptly
+        from tools.lab_batch import bot_keys   # (crash, kill), a separate process releases the keys. Fail closed.
+        guard = release_guard(bot_keys(), out / "release_guard.jsonl")
+        if not guard.start():
+            why, live = f"refused: the key-release guard is not running ({guard.status()['state']})", False
     if live:
         real = Win32Keyboard()
         if not real.owner.acquire():                                   # I1a: one input owner - a conflict is a refused gate
             why, live = "refused: game input is owned by another controller (another bot loop, session or tool)", False
+    if guard is not None and not live:                                 # no input after all: the guard goes, sending nothing
+        guard.disarm()
     if live:
         fg = lambda: hwnd is not None and src.api.is_foreground(hwnd) and authorized_foreground(hwnd)   # noqa: E731
         kb = TimedKeyboard(real)
@@ -300,14 +332,19 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                              SessionLimits(max_seconds=args.seconds))
     # --rb8-log (DIAGNOSTIC, log only; D58 unchanged): the existing R-B8 thread analyses the frames this loop captures.
     # Its results are read ONLY to log their age at each decision tick; they are never given to ses.tick (the monster
-    # source stays None) nor to the controller. A failure of the diagnostic never changes or stops the session.
+    # source stays None) nor to the controller. A failure of the diagnostic never changes or stops the session - with
+    # ONE exception: an unrecoverable fault inside native code (--rb8-native) ends the session safely (keys released,
+    # exit code NATIVE_FAULT_EXIT), because the process memory can no longer be trusted.
     diag, rb8_rows, rb8_err, rb8_fh = None, [], None, None
+    use_native, native_note = native_allowed(args, source)                   # off unless asked AND allowed for this host
+    if native_note:
+        print(native_note)
     if args.rb8_log:
         try:
             if rb8_diag is None:
                 from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
                 rb8_diag = Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)),
-                                       ROOT / "data_lab" / "rb8_cache")
+                                       ROOT / "data_lab" / "rb8_cache", native=use_native)
                 if rb8_diag.load() is None:                                # catalog + references before the clock starts
                     raise RuntimeError(rb8_diag.error or "R-B8 catalog unavailable")
                 rb8_diag.map_profile(args.map)
@@ -335,7 +372,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             rb8_err = rb8_err or f"log: {type(e).__name__}: {e}"
 
     t0, cpu0, rams = time.monotonic(), time.process_time(), []
-    estop_t = None; ticks = 0
+    estop_t = None; ticks = 0; native_fault = None
     if args.estop_test and not live:
         print("E-stop test needs --input (keys must actually be held to measure their release)")
     try:
@@ -355,6 +392,11 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                     lost = batch_authorization(args.map, args.seconds, args.parent_pid)
                     if lost:
                         ses.stop(f"lab authorization ended ({lost})"); break
+                if live and guard is not None and not guard.alive():        # no dead man's switch any more: no input
+                    ses.stop("key-release guard lost"); break
+            if diag is not None and getattr(diag, "fatal", None):           # an unrecoverable native fault in R-B8:
+                native_fault = str(diag.fatal)                              # memory can no longer be trusted - the
+                ses.stop("R-B8 native fault: session stopped"); break       # session ends safely, it does not go on
             if args.estop_test:                                              # walk only, until F12
                 from msbot.smart_patrol.controller import Intent
                 ses.ex.apply(Intent("TRAVEL", "right" if int(time.monotonic() - t0) % 4 < 2 else "left"))
@@ -376,6 +418,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     finally:
         reason = ses.stop(ses.stopped or "session ended")
         engine.stop_watchdog(); estop.stop_hotkey(); engine.release_all()
+        if diag is not None and native_fault is None and getattr(diag, "fatal", None):   # a fault in the very last tick
+            native_fault = str(diag.fatal)
+        if guard is not None and live:                                 # every key is released: the guard goes, sending
+            guard.disarm()                                             # nothing (after a crash it would release instead)
         release_ms = None
         if estop_t is not None:
             ups = [t for k, t in kb.ups if t >= estop_t]                   # key-ups caused by the E-stop
@@ -385,7 +431,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                        jump_grab=args.jump_grab, seconds=round(time.monotonic() - t0, 1),
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
-                       keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None)
+                       keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None,
+                       release_guard=None if guard is None else guard.status(), native_fault=native_fault)
         if args.probe:                                                       # the experiment's own measurements
             summary["probe"] = dict(kind=args.probe, stand=getattr(ctl, "stand_j", None), walk=getattr(ctl, "walk_j", None),
                                     notes=getattr(ctl, "notes", None))
@@ -400,11 +447,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                     rb8_err = rb8_err or f"stop: {type(e).__name__}: {e}"
             if rb8_fh is not None:
                 rb8_fh.close()
+            path = getattr(diag, "native_status", None)                    # which pre-pass path ran, and why
             summary["rb8_log"] = dict(rb8_stats(rb8_rows, age_limit, ticks), started=diag is not None,
-                                      thread_alive_after_stop=alive, error=rb8_err)
+                                      thread_alive_after_stop=alive, error=rb8_err, native_requested=args.rb8_native,
+                                      native_note=native_note, native=path() if callable(path) else None)
         (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
         print(json.dumps(summary, indent=1, default=str))
-    return 0
+    return NATIVE_FAULT_EXIT if native_fault else 0
 
 
 if __name__ == "__main__":

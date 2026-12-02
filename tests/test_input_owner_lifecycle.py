@@ -51,14 +51,33 @@ class Recorder:
 
 @unittest.skipUnless(sys.platform == "win32" and (FIX / "labels.json").exists(), "Win32 + fixture")
 class TestToolOwnershipLifecycle(unittest.TestCase):
-    def run_tool(self, seconds=8.0, event=None):
+    def run_tool(self, seconds=8.0, event=None, guard_starts=True, guard_dies=False):
         """event: None | 'estop' | 'tick_error' | 'loop_error' - fired at the first moment a key is HELD (so the stop
-        path really has a key to release); fired = whether that moment came."""
+        path really has a key to release); fired = whether that moment came.
+        guard_starts / guard_dies: the recorded key-release guard refuses to start / disappears while a key is held."""
         from tools import smart_patrol_session as T
         name = "Local\\MSFarmBot.I2Lifecycle." + uuid.uuid4().hex
-        rec = Recorder(); made = []; stops = []
+        rec = Recorder(); made = []; stops = []; guards = []
         img = cv2.imread(str(FIX / json.loads((FIX / "labels.json").read_text())["stall_frame"]["file"]))
         n = [0]; during = []; fired = []
+
+        class Guard:                                             # the key-release guard, recorded: no process is started
+            def __init__(self, keys, log):
+                self.keys, self.calls, self.gone = list(keys), [], guard_dies; guards.append(self)
+
+            def start(self):                                     # (event, key events so far, keys down, owner held)
+                self.calls.append(("start", len(rec.events), sorted(rec.left_down()), not owner_free(name)))
+                return guard_starts
+
+            def alive(self):
+                return not (self.gone and rec.left_down())       # 'dies' at the first moment a key is held
+
+            def disarm(self):
+                self.calls.append(("disarm", len(rec.events), sorted(rec.left_down()), not owner_free(name)))
+                return True
+
+            def status(self):
+                return {"state": "disarmed" if self.calls and self.calls[-1][0] == "disarm" else "armed"}
 
         def keyboard(*a, **k):                                   # the REAL class; SendInput replaced; own owner name
             kb = Win32Keyboard(authorize=lambda: True, owner=InputOwner(name)); kb._send = rec; made.append(kb)
@@ -101,6 +120,7 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
                 mock.patch.object(I, "Win32Keyboard", keyboard), mock.patch.object(I, "EmergencyStop", Stop), \
                 mock.patch.object(I, "authorized_foreground", lambda h: True), \
                 mock.patch.object(T, "gate_input", lambda *a, **k: None), \
+                mock.patch.object(T, "release_guard", Guard), \
                 mock.patch.object(CTL.Controller, "tick", tick):
             try:
                 T.main(["--map", "104040001", "--seconds", str(seconds), "--runs-dir", tmp], source=src,
@@ -108,14 +128,28 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
             except Exception as e:                               # the loop's own exception propagates after finally
                 err = e
             summ = [json.loads(p.read_text()) for p in Path(tmp).glob("session_*/summary.json")]
-        self.assertEqual(len(made), 1)                           # one real keyboard, created at the gate
-        return dict(name=name, rec=rec, during=during, err=err, summary=summ[0] if summ else None, fired=fired)
+        self.assertEqual(len(made), 1 if guard_starts else 0)    # one real keyboard, created at the gate
+        return dict(name=name, rec=rec, during=during, err=err, summary=summ[0] if summ else None, fired=fired,
+                    guards=guards)
 
     def check_released(self, r):
         self.assertTrue(r["during"], "no ownership probe during the run")
         self.assertTrue(all(r["during"]), "input ownership was not held during the run")   # owned from the gate on
         self.assertTrue(owner_free(r["name"]), "input ownership still held after the tool ended")
         self.assertEqual(r["rec"].left_down(), set(), "a key was left down")
+        self.check_guard(r)
+
+    def check_guard(self, r):
+        """ONE guard per input session: armed before any key event and before input ownership is taken; told the stop
+        was clean only after every key is up - on every way the session can end inside the process."""
+        from tools.lab_batch import bot_keys
+        self.assertEqual(len(r["guards"]), 1)
+        g = r["guards"][0]
+        self.assertEqual(g.keys, bot_keys())                     # the same key list the batch supervisor releases
+        self.assertEqual([c[0] for c in g.calls], ["start", "disarm"])
+        self.assertEqual(g.calls[0][1:], (0, [], False))         # started: no key event yet, nothing held, not yet owner
+        self.assertEqual(g.calls[1][2], [])                      # disarmed: nothing is down any more
+        self.assertGreater(g.calls[1][1], 0)                     # ... after keys really were pressed and released
 
     def test_normal_end_releases_ownership_and_keys(self):
         r = self.run_tool(seconds=4.0)
@@ -136,6 +170,21 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         r = self.run_tool(event="loop_error")
         self.assertTrue(r["fired"], "no key was ever held"); self.assertIsInstance(r["err"], RuntimeError)
         self.check_released(r)
+
+    def test_no_input_without_a_running_key_release_guard(self):
+        """Fail closed: a guard that does not start means a DRY run - no keyboard is created, no key event exists."""
+        r = self.run_tool(seconds=2.0, guard_starts=False)
+        self.assertIsNone(r["err"]); self.assertFalse(r["summary"]["live"])
+        self.assertIn("key-release guard is not running", r["summary"]["gate"])
+        self.assertEqual(r["rec"].events, []); self.assertTrue(owner_free(r["name"]))
+        self.assertEqual([c[0] for c in r["guards"][0].calls], ["start", "disarm"])
+
+    def test_a_lost_guard_ends_the_session_with_every_key_released(self):
+        r = self.run_tool(guard_dies=True)
+        self.assertIsNone(r["err"]); self.assertEqual(r["summary"]["end"], "key-release guard lost")
+        self.assertTrue(any(e == "down" for e, _ in r["rec"].events), "no key was ever held")
+        self.assertEqual(r["rec"].left_down(), set()); self.assertTrue(owner_free(r["name"]))
+        self.assertEqual(r["summary"]["release_guard"], {"state": "disarmed"})
 
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 mutex")

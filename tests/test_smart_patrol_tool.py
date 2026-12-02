@@ -445,6 +445,135 @@ class TestRb8LogOnly(unittest.TestCase):
         self.assertTrue((m.parent / "summary.json").exists())               # the Recorder was closed
 
 
+class NativeRb8(FakeRb8):
+    """FakeRb8 with the native-path reporting of the real Diagnostics; `fault_at`: the n-th result brings a fault."""
+
+    def __init__(self, state, reason="", fault_at=None):
+        super().__init__(); self.state, self.reason, self.fault_at, self.n, self.fatal = state, reason, fault_at, 0, None
+
+    def latest(self):
+        self.n += 1
+        if self.fault_at is not None and self.n >= self.fault_at:
+            self.fatal = "fault inside native code: exception: access violation reading 0x0000000000001000"
+            self.state = "fault"
+            return None                                                      # the real detector reports nothing any more
+        return super().latest()
+
+    def native_status(self):
+        return {"state": self.state, "reason": self.reason, "fatal": self.fatal}
+
+
+class TestRb8NativeSwitch(unittest.TestCase):
+    """--rb8-native: off by default, needs --rb8-log, and has NO effect on the real game window until approved."""
+
+    def test_off_by_default_and_only_with_the_log(self):
+        self.assertFalse(T.parse([]).rb8_native); self.assertFalse(T.parse(["--rb8-log"]).rb8_native)
+        self.assertTrue(T.parse(["--rb8-log", "--rb8-native"]).rb8_native)
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            T.parse(["--rb8-native"])
+
+    def test_the_real_game_window_never_gets_the_native_path_before_approval(self):
+        self.assertIs(T.NATIVE_LIVE_APPROVED, False)                         # the ONE switch; changed only by a reviewed commit
+        asked, plain, injected = T.parse(["--rb8-log", "--rb8-native"]), T.parse(["--rb8-log"]), object()
+        use, note = T.native_allowed(asked, None)                            # source None = the real game window
+        self.assertFalse(use); self.assertIn("not approved for sessions on the real game window", note)
+        self.assertEqual(T.native_allowed(asked, injected), (True, None))    # injected frames: offline tests / replays
+        self.assertEqual(T.native_allowed(plain, None), (False, None)); self.assertEqual(T.native_allowed(plain, injected), (False, None))
+        with mock.patch.object(T, "NATIVE_LIVE_APPROVED", True):
+            self.assertEqual(T.native_allowed(asked, None), (True, None))
+
+
+@unittest.skipUnless(REC.exists(), "HHG II recording not available")
+class TestRb8NativeLifecycle(TestRb8LogOnly):
+    """The session tool around the native path, OFFLINE on recorded frames with isolated stand-ins: which detector it
+    builds, a recoverable failure (the session goes on), an unrecoverable fault (the session stops safely)."""
+
+    test_results_are_logged_and_never_passed_to_the_session = test_off_by_default = None       # not repeated here
+    test_a_failing_diagnostic_never_changes_or_stops_the_session = test_statistics = None
+    test_the_real_thread_starts_logs_and_stops = None
+
+    def run_dry(self, argv, fake):
+        """as run_tool; a DRY session must never even build a key-release guard."""
+        with mock.patch.object(T, "release_guard", side_effect=AssertionError("guard built in a dry session")):
+            return self.run_tool(argv, fake)
+
+    def test_the_detector_is_built_with_native_only_when_asked(self):
+        for argv, want in ((["--rb8-log"], False), (["--rb8-log", "--rb8-native"], True)):
+            made = []
+
+            class Detector(NativeRb8):
+                def __init__(self, catalog, cache, native=False):
+                    super().__init__("active" if native else "not requested"); made.append(native); self.error = None
+
+                def load(self):
+                    return object()
+
+                def map_profile(self, map_id):
+                    return None
+
+            with mock.patch("rb8.diagnostics.Diagnostics", Detector):
+                rc, s, d, seen = self.run_dry(argv, None)
+            self.assertEqual((rc, made), (0, [want]))
+            r = s["rb8_log"]
+            self.assertEqual((r["native_requested"], r["native_note"], r["native"]["state"]),
+                             (want, None, "active" if want else "not requested"))
+            self.assertIsNone(s["native_fault"]); self.assertIsNone(s["release_guard"])
+
+    def test_a_recoverable_native_failure_never_stops_the_session(self):
+        fake = NativeRb8("disabled", "native routine refused a call (apply: buffer too small)")
+        rc, s, d, seen = self.run_dry(["--rb8-log", "--rb8-native"], fake)
+        self.assertEqual((rc, s["end"]), (0, "session ended")); self.assertGreater(len(seen), 5)
+        self.assertIsNone(s["native_fault"])
+        self.assertEqual(s["rb8_log"]["native"]["state"], "disabled")        # ... and the record says why
+        self.assertIn("refused a call", s["rb8_log"]["native"]["reason"])
+        self.assertEqual(s["rb8_log"]["unusable_share"], 0.0)                # results kept coming (original path)
+
+    def test_an_unrecoverable_native_fault_stops_the_session_safely(self):
+        from tools import lab_batch as B
+        fake = NativeRb8("active", fault_at=5)
+        rc, s, d, seen = self.run_dry(["--rb8-log", "--rb8-native"], fake)
+        self.assertEqual(rc, T.NATIVE_FAULT_EXIT)                             # not a normal exit
+        self.assertEqual(s["end"], "R-B8 native fault: session stopped")
+        self.assertIn("access violation", s["native_fault"]); self.assertEqual(s["rb8_log"]["native"]["state"], "fault")
+        self.assertEqual(len(seen), 5)                                        # no decision tick after the fault was known
+        self.assertLess(s["seconds"], 2.5)                                    # it did not run on to its 3 s limit
+        self.assertEqual(fake.calls, ["start", "stop"])                       # the detector was shut down
+        res = dict(session=1, killed=False, end=s["end"], live=False, gate=s["gate"], returncode=rc)
+        self.assertIn("safety / unexpected stop", B.stop_reason(res, False, 0))   # a batch would stop here, not go on
+
+    def test_real_detector_real_matcher_offline(self):
+        """End to end on recorded frames with the REAL Diagnostics and native matcher (no stand-in): the native path
+        runs; an injected recoverable failure keeps the session; an injected fault stops it."""
+        from rb8.diagnostics import DEFAULT_CATALOG
+        from msbot.perception import native_match as NM
+        from tests.test_native_match import HAVE, Lib, access_violation
+        if not (Path(DEFAULT_CATALOG).exists() and HAVE):
+            self.skipTest("R-B8 catalog / native binary not available")
+        from tools import lab_batch as B
+        good = NM.NativeNorm()
+        refusing = NM.NativeNorm(self_test=False); refusing.lib = Lib(refusing.lib, rb8n2_apply=lambda *a: 3)
+        faulty = NM.NativeNorm(self_test=False); faulty.lib = Lib(faulty.lib, rb8n2_apply=access_violation)
+        for matcher, rc_want, state in ((good, 0, "active"), (refusing, 0, "disabled"), (faulty, T.NATIVE_FAULT_EXIT, "fault")):
+            with self.subTest(state=state), mock.patch.object(NM, "_instance", matcher):
+                rc, s, d, seen = self.run_dry(["--rb8-log", "--rb8-native"], None)
+                r = s["rb8_log"]
+                self.assertEqual((rc, r["native"]["state"]), (rc_want, state))
+                if state == "fault":
+                    self.assertEqual(s["end"], "R-B8 native fault: session stopped")
+                else:                                                         # its time limit or the loop's end: a normal end
+                    self.assertTrue(s["end"].startswith(B.NORMAL_ENDS), s["end"])
+                self.assertTrue(r["started"]); self.assertFalse(r["thread_alive_after_stop"])
+                self.assertFalse([t for t in threading.enumerate() if t.name == "rb8-diagnostics"])
+                if state == "active":
+                    self.assertGreater(r["native"]["native_maps"], 0); self.assertGreater(r["with_picture"], 0)
+                if state == "disabled":
+                    self.assertGreater(r["with_picture"], 0)                  # the original path kept producing results
+                if state == "fault":
+                    self.assertIn("fault inside native code", s["native_fault"])
+                rec, = (d / "rb8").glob("*/summary.json")
+                self.assertEqual(json.loads(rec.read_text())["native"]["state"], state)
+
+
 def T_session():
     from msbot.smart_patrol import executor
     return executor
