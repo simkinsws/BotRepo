@@ -472,6 +472,18 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
 - **Closed (do not reopen without the user):** the R-B8 optimisation, alternative-architecture and standalone research milestones. Forgotten Hollow is deferred.
 - **Not approved:** a CPU budget, any change to freshness semantics, any acceptable discovery delay. Laptop performance is unmeasured.
 
+V1 resource and privacy requirements (user, 2026-12-02):
+- Normal operation processes frames in RAM and persists no screenshot, frame or recording to disk.
+- No automatic recording in customer-facing operation. Diagnostic recording requires the user's explicit consent.
+- No unbounded accumulation of frames in RAM. Bounded log storage; temporary files cleaned up.
+- **Two configurations, one rule (`msbot/release.py`):**
+  - **Development / lab** = a checkout run from source (every launcher, tool and test today). The authorized recording and diagnostic capabilities and the lab's mandatory evidence stay exactly as they are. **Never remove, disable or limit them.**
+  - **Customer / release** = a frozen (installed) build, or `MSBOT_RELEASE=1` to exercise it from source. Nothing of the frames is written to disk unless the session setting `diagnostic_recording` is on. That setting starts off, is never saved and cannot be set from the page. One consented recording is bounded (`RECORDING_LIMITS`).
+  - The installer must be a frozen build, so it gets the release configuration by construction. `MSBOT_DIAGNOSTIC_RECORDING=1` / `=0` is the launcher's explicit choice in either configuration.
+- This rule never touches safety mechanisms, gates, authorization or the lab tools' evidence.
+- Open for the release build (not started): a consent control in the UI; a retention policy for consented recordings; a per-user data folder (today `data/` beside the program); the application's farm loop is not wired to the key-release guard.
+- Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/APP_RESOURCE_LIFECYCLE_REVIEW.md`.
+
 Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native/README.md`):
 - What: `msbot/perception/native_match.py` + the tested binary `msbot/native/rb8_norm2.dll` (pinned by SHA-256). Same bits as OpenCV; measured offline 1.7-1.9x faster per detection on the lab desktop.
 - **Mutually exclusive execution (user, CRITICAL):** native is the preferred path when available and compatible; the original OpenCV match is a fallback ONLY. Never both: no shadow run, no continuous or periodic comparison, no duplicate processing of a frame. Allowed: the one-time start-up self-test and isolated offline equivalence tests.
