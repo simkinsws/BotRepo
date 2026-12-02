@@ -81,20 +81,25 @@ def _pool(n):
         return _POOL
 
 
-def _search(frame, gray, m, tpls):
+def _search(frame, gray, m, tpls, native=None, prepared=None):
     cands, size = [], {}
     for facing, t in tpls.items():
         bgr, mask = split_mask(t)
         size[facing] = bgr.shape[:2]
-        cands += find(frame, bgr, METHOD, m.threshold, mask=mask, gray=gray, facing=facing)
+        cands += find(frame, bgr, METHOD, m.threshold, mask=mask, gray=gray, facing=facing, native=native, prepared=prepared)
     return merge_close(cands, m.min_distance), size
 
 
-def detect_monsters(frame, profile, coarse=False):
+def detect_monsters(frame, profile, coarse=False, native=None):
     """coarse=True: grayscale pre-pass + colour re-scoring (~2x faster). Exact only if the pre-pass does not miss;
-    the engine verifies it against the full colour search (see engine.COARSE_CHECK_EVERY)."""
+    the engine verifies it against the full colour search (see engine.COARSE_CHECK_EVERY).
+    native (optional; only with coarse): a native_match.NativeNorm. The frame is then prepared ONCE for this
+    detection and every template's pre-pass score map comes from the native path instead of OpenCV's normalised
+    match (same bits, one path per template - see native_match). Without it, or when it is not active, nothing is
+    prepared and the search is exactly the original one. A native fault raises native_match.NativeFault."""
     found, notes, dropped, searched = [], [], [], 0
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if coarse else None
+    prepared = native.frame(gray) if (native is not None and gray is not None) else None
     jobs = []                                                    # (monster, its templates) in profile order
     for m in profile.monsters:
         if not m.enabled:
@@ -105,10 +110,10 @@ def detect_monsters(frame, profile, coarse=False):
     n = _workers()
     todo = [(m, t) for m, t in jobs if t]
     if n > 1 and len(todo) > 1:
-        futures = {id(m): _pool(n).submit(_search, frame, gray, m, t) for m, t in todo}
+        futures = {id(m): _pool(n).submit(_search, frame, gray, m, t, native, prepared) for m, t in todo}
         results = {k: f.result() for k, f in futures.items()}
     else:
-        results = {id(m): _search(frame, gray, m, t) for m, t in todo}
+        results = {id(m): _search(frame, gray, m, t, native, prepared) for m, t in todo}
     for m, tpls in jobs:
         if not tpls:
             notes.append(f"{m.name}: no template")

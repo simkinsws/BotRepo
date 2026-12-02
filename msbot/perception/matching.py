@@ -75,16 +75,22 @@ COARSE_MARGIN = 0.05      # gray pre-pass threshold = threshold - margin. Measur
 COARSE_MAX = 400          # more pre-pass candidates than this -> plain full colour search instead
 
 
-def find(image, template, method, threshold, mask=None, gray=None, facing=""):
+def find(image, template, method, threshold, mask=None, gray=None, facing="", native=None, prepared=None):
     """Candidates >= threshold of the COLOUR template. With `gray` (the image in grayscale, full resolution) a
     grayscale pre-pass (~2x cheaper) proposes spots; each is then re-scored in colour at the real threshold, so every
     reported score is the colour score. (A half-resolution pre-pass was tried first and missed sharp live sprites.)
-    Falls back to the full colour search with a mask or when the pre-pass is not selective."""
+    Falls back to the full colour search with a mask or when the pre-pass is not selective.
+    native / prepared (optional, both or neither): a native_match.NativeNorm and its Frame of `gray` for this
+    detection. The pre-pass score map then comes from the native path INSTEAD of OpenCV's normalised match - never
+    from both: OpenCV's match runs only for a template the native path returns None for (declined or not in use)."""
     th, tw = template.shape[:2]
     if gray is None or mask is not None:
         return peaks(score_map(image, template, method, mask=mask), threshold, facing)
     tg = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
-    pre = peaks(score_map(gray, tg, method), threshold - COARSE_MARGIN, limit=COARSE_MAX + 1)
+    s = native.score_map(prepared, tg) if (prepared is not None and method == cv2.TM_CCOEFF_NORMED) else None
+    if s is None:
+        s = score_map(gray, tg, method)
+    pre = peaks(s, threshold - COARSE_MARGIN, limit=COARSE_MAX + 1)
     if len(pre) > COARSE_MAX:
         return peaks(score_map(image, template, method, mask=mask), threshold, facing)
     H, W = image.shape[:2]
