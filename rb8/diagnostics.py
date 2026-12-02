@@ -127,7 +127,11 @@ class Recorder:
         self._w({"k": "res", "t": round(now - self.t0, 1), "cpu_cores": round(cores, 2),
                  "ram_mb": None if ram is None else round(ram, 1)})
 
-    def close(self):
+    def note(self, kind, data):
+        """One extra metrics line (e.g. which recognition path is in use)."""
+        self._w({"k": kind, "t": round(time.monotonic() - self.t0, 3), **data})
+
+    def close(self, native=None):
         def q(xs, p):
             xs = sorted(xs)
             return round(xs[min(len(xs) - 1, int(p * len(xs)))], 1) if xs else None
@@ -144,6 +148,8 @@ class Recorder:
                               "first": round(self.ram[0], 1) if self.ram else None,
                               "last": round(self.ram[-1], 1) if self.ram else None},
                    "maps": self.maps, "evidence_frames": self.ev_n}
+            if native is not None:
+                out["native"] = native                          # which pre-pass path ran, and why
             self.f.close()
         (self.dir / "summary.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
         log.info("R-B8 session saved: %s %s", self.dir, json.dumps(out)[:400])
@@ -151,12 +157,18 @@ class Recorder:
 
 
 class Diagnostics:
-    def __init__(self, catalog_dir, cache_dir, threshold=THRESHOLD):
+    def __init__(self, catalog_dir, cache_dir, threshold=THRESHOLD, native=False):
+        """native=True (opt-in; hosts leave it off until it is approved for them): the grayscale pre-pass uses the
+        native normalisation (msbot.perception.native_match) when it is available and compatible, and the original
+        OpenCV match otherwise - one path per template, never both."""
         self.catalog_dir, self.cache_dir, self.threshold = Path(catalog_dir), Path(cache_dir), threshold
         self.cat = None; self.error = None
         self._maps = {}                             # map id -> (status, refs, profile, names, heights)
         self._lock = threading.Lock(); self._latest = None
         self._thread = None; self._stop = threading.Event(); self.recorder = None
+        self._native_wanted, self.native, self._native_noted = bool(native), None, None
+        self.fatal = None                           # reason, once a native fault made continuing unsafe
+        self.on_fatal = None                        # optional host callback(reason): the host's own stop
 
     # ------------------------------------------------------------------ catalog / profiles
     def load(self):
@@ -168,7 +180,37 @@ class Diagnostics:
                          len(self.cat.refs), len(self.cat.by_map), len(self.cat.problems))
             except Exception as e:                  # missing / unreadable catalog: diagnostics simply show nothing
                 self.error = f"catalog unavailable: {e}"; log.warning("R-B8 %s", self.error)
+        if self._native_wanted and self.native is None:
+            from msbot.perception import native_match
+            self.native = native_match.get()        # created and self-tested once per process
+            log.info("R-B8 pre-pass path: %s (%s)", "NATIVE" if self.native.active else "original OpenCV match",
+                     self.native.reason)
+            if self.native.state == native_match.FAULT:
+                self._fatal(self.native.reason)
         return self.cat
+
+    # ------------------------------------------------------------------ native path: reporting and fail-stop
+    def native_status(self):
+        """Which pre-pass path is in use and why (diagnostic)."""
+        if not self._native_wanted:
+            return {"state": "not requested", "reason": "the host did not ask for the native path"}
+        if self.native is None:
+            return {"state": "not loaded yet", "reason": "the first detection loads it"}
+        return dict(self.native.status(), fatal=self.fatal)
+
+    def _fatal(self, reason):
+        """A native fault: results stop, the reason is kept, the host is told. Never a silent fallback."""
+        first = self.fatal is None
+        self.fatal = self.fatal or str(reason)
+        with self._lock:
+            self._latest = None
+        if first:
+            log.critical("R-B8 stopped: %s", self.fatal)
+            if self.on_fatal is not None:
+                try:
+                    self.on_fatal(self.fatal)
+                except Exception:
+                    log.exception("R-B8 on_fatal callback failed")
 
     def map_profile(self, map_id):
         """(status, refs, profile or None, {group: display name}, {display name: height})."""
@@ -213,13 +255,21 @@ class Diagnostics:
     # ------------------------------------------------------------------ one detection
     def detect(self, image, frame_id, map_id, frame_t=None):
         from msbot.perception.monsters import detect_monsters
+        from msbot.perception.native_match import NativeFault
+        if self.fatal is not None:                  # after a native fault nothing is recognised any more
+            raise NativeFault(self.fatal)
         if self.load() is None:
             return Result(frame_id, time.monotonic(), map_id, self.error or "catalog unavailable", 0, (), {}, 0.0)
+        if self.fatal is not None:
+            raise NativeFault(self.fatal)
         status, nrefs, prof, names, heights = self.map_profile(map_id)
         if prof is None:
             return Result(frame_id, time.monotonic(), map_id, status, nrefs, (), {}, 0.0)
         s = time.perf_counter()
-        found = detect_monsters(image, prof, coarse=True)[0]
+        try:                                        # native=None (the default) is exactly the original search
+            found = detect_monsters(image, prof, coarse=True, native=self.native)[0]
+        except NativeFault as e:
+            self._fatal(e); raise
         ms = (time.perf_counter() - s) * 1000
         mons = tuple(replace(o, name=names.get(o.name, o.name)) for o in found)
         return Result(frame_id, time.monotonic(), map_id, status, nrefs, mons, heights, ms, frame_t)
@@ -230,6 +280,7 @@ class Diagnostics:
         or None. record_dir: session measurements (Recorder) go there; evidence_every_s: also save frames."""
         if self._thread is not None:
             return
+        from msbot.perception.native_match import NativeFault
         self._stop.clear()
         self.recorder = Recorder(record_dir, evidence_every_s) if record_dir else None
 
@@ -246,13 +297,25 @@ class Diagnostics:
                             self._latest = r
                         if self.recorder is not None:
                             self.recorder.detection(r, got[3] if len(got) > 3 else None, got[0])
+                            self._note_native()
                     if self.recorder is not None:
                         self.recorder.sample()
+                except NativeFault:                  # unrecoverable: stop recognising, never fall back silently
+                    self._note_native()              # (self.fatal is set, the host was told through on_fatal)
+                    return
                 except Exception:                    # diagnostics never take the bot down
                     log.exception("R-B8 diagnostics failed on a frame")
                 self._stop.wait(max(0.02, interval_s - (time.monotonic() - t0)))
         self._thread = threading.Thread(target=loop, name="rb8-diagnostics", daemon=True); self._thread.start()
         log.info("R-B8 diagnostics started (every >= %.2f s, threshold %.2f)", interval_s, self.threshold)
+
+    def _note_native(self):
+        """Record the pre-pass path in the session's metrics whenever it changes (state and reason only)."""
+        st = self.native_status()
+        key = (st.get("state"), st.get("reason"), st.get("fatal"))
+        if self.recorder is not None and key != self._native_noted:
+            self._native_noted = key
+            self.recorder.note("native", {"state": key[0], "reason": key[1], "fatal": key[2], "binary": st.get("binary")})
 
     def stop(self):
         if self._thread is not None:
@@ -260,7 +323,7 @@ class Diagnostics:
             with self._lock:
                 self._latest = None
             if self.recorder is not None:
-                self.recorder.close(); self.recorder = None
+                self.recorder.close(native=self.native_status()); self.recorder = None
             log.info("R-B8 diagnostics stopped")
 
     @property
