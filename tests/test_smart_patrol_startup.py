@@ -154,17 +154,22 @@ class TestClosedLoopMock(unittest.TestCase):
     """the two mock starts that never calibrated (ladder_hang_mock_check settings) now localize and navigate."""
 
     def test_formerly_stuck_mock_starts_navigate(self):
+        """L2 (2026-12-02): the Land of Wild Boar start no longer needs the step (its calibration band skips the floor
+        piece and it calibrates in place); Ant Tunnel IV still takes one, so the step path stays exercised here."""
+        steps = {}
         for mid, seed in (("101040001", 2), ("105050300", 2)):
             g = S.SimGame(mid, seed, quantize=True, grab_px=0.15)
             o0 = g.observe
             g.observe = lambda o0=o0: (lambda o, off, mv: (o, (off[0] + 1, off[1], off[2]), mv))(*o0())
             _, ctl, ses, _, _, recs = T.run_keys(mid, seed, 60, SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True),
                                                 game=g, limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None))
-            self.assertEqual(ses.events["startup step"], 1, mid)
+            steps[mid] = ses.events["startup step"]
+            self.assertLessEqual(steps[mid], 1, mid)                       # bounded
             self.assertIsNotNone(ctl.platform, mid)
             self.assertTrue({"SEARCH", "TRAVEL"} & {r["state"] for r in recs}, mid)
             self.assertIsNone(ses.early, mid)
             self.assertFalse([r for r in recs if r["state"] == "PAUSED" and r["held"]], mid)
+        self.assertGreaterEqual(sum(steps.values()), 1, steps)            # the start-up step still runs closed-loop
 
 
 LADDER_HANG = OUT / "run10b_ladder_hang_start_session_20261201-063926"     # FSoE, hanging low on ladder (rope) 2

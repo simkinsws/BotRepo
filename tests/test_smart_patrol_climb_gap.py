@@ -14,7 +14,7 @@ from pathlib import Path
 from msbot.observation import CaptureStatus, Observation, Status, VitalObs
 from msbot.smart_patrol.controller import ROPE_X
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession
-from tests.test_smart_patrol_edge_recovery import OUT, fresh, replay
+from tests.test_smart_patrol_edge_recovery import OUT, live_differences, replay
 from tests.test_smart_patrol_stage2 import rig
 
 RUN3 = OUT / "m3g_run3_session_20261130-165012"
@@ -35,9 +35,7 @@ def replay3(validate=True, mutate=None):
 class TestRecordedGap(unittest.TestCase):
     def test_identical_until_the_gap_then_the_arrival_is_accepted(self):
         _, out = replay3()
-        for r, it, _ in out:
-            if r["t"] < GAP[0] and fresh(r):
-                self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
+        self.assertEqual(live_differences(out, GAP[0]), [])      # as live (L2: platform-14 standing frames excepted)
         after = [(r, it) for r, it, _ in out if r["t"] > GAP[1]]
         self.assertEqual([it.state for _, it in after], ["CLIMB", "CLIMB", "WAIT"])      # live: PAUSED, PAUSED, LATCHED
         self.assertEqual(after[-1][1].accepted_level_change, (14, 8))

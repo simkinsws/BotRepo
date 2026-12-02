@@ -28,7 +28,7 @@ from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
-from test_smart_patrol_edge_recovery import OUT, fresh, replay  # noqa: E402
+from test_smart_patrol_edge_recovery import OUT, live_differences, replay  # noqa: E402
 from test_smart_patrol_m1prep import CLIMBS, O1, replay_climb  # noqa: E402
 
 MAP, SEED = "105050000", 2
@@ -145,9 +145,8 @@ def steps(out):
 class TestRunFourFreeze(unittest.TestCase):
     def test_one_bounded_step_back_where_the_live_run_froze(self):
         ctl, out = replay(RUN4, validate=False)
-        for r, it, _ in out:
-            if r["t"] < FREEZE_T and fresh(r):       # bridge, climb 14 -> 8, the fall + 'displaced', the ground scan: as live
-                self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
+        # bridge, climb 14 -> 8, the fall + 'displaced', the ground scan: as live (L2: platform-8 slope frames excepted)
+        self.assertEqual(live_differences(out, FREEZE_T), [])
         st = steps(out)
         self.assertEqual(len(st), 1)                                    # one step per episode
         r, it = st[0]

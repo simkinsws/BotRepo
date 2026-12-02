@@ -7,13 +7,14 @@ turns ran over the open end. Rule (Controller._track_speed / _planner_cfg): the 
 walking speed x turn_stop_s). The speed comes from VALID walking frames only; nothing is assumed about class, buff or map.
 Replays check decisions; the physical result needs a supervised run with Haste."""
 import unittest
+from dataclasses import replace
 
 from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
 from msbot.smart_patrol import geograph
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
 from msbot.smart_patrol.localize import Loc
-from tests.test_smart_patrol_edge_recovery import OUT, replay
+from tests.test_smart_patrol_edge_recovery import OUT, live_differences, replay
 
 FSOE = "100040000"
 RUN6 = OUT / "m3g_run6_product_session_20261130-213947"
@@ -111,10 +112,23 @@ class TestRecordedTurns(unittest.TestCase):
             self.assertGreaterEqual(end - d[1], 3.0, (live_t, d))                  # was 1.7-2.5 px
 
     def test_run6_normal_speed_turns_are_unchanged(self):
+        """D71 (run 6, accepted live): at run 6's walking speed the speed-aware margin changes nothing.
+        1. Margin differential, code level: the same recorded frames with the speed-aware margin and with the fixed
+           3 px margin (turn_stop_s 0) give identical decisions. It checks the margin only - NOT live correctness.
+        2. Versus live: the replayed turns equal the live turns while the open-loop replay still follows the live run
+           (live_differences; L2's standing-frame pauses excepted). It leaves it at 26.4 s (a T2 drop leg where live
+           travelled to rope 2); after that the recorded frames no longer answer the replay's decisions - e.g. the L2
+           replay 'finds' a physical edge at x 71.5 at 46.1 s because live was paused there and sent no key - so no
+           later turn is compared or expected, neither live nor replayed. Live slope behaviour needs a live check."""
         _, out = replay(RUN6, validate=False)
+        _, fixed = replay(RUN6, validate=False, mutate=lambda c, r: setattr(c, "cfg", replace(c.cfg, turn_stop_s=0.0)))
+        self.assertEqual([(it.state, it.action) for _, it, _ in out], [(it.state, it.action) for _, it, _ in fixed])
+        diff = live_differences(out, float("inf"))
+        until = diff[0][0] if diff else float("inf")
         dec, live = turns(out)
-        self.assertEqual(len(live), 8)
-        self.assertEqual(dec[:8], live)
+        live = [x for x in live if x[0] < until]
+        self.assertGreaterEqual(len(live), 2)                      # 5.37 s and 19.63 s (platform 8's far left end)
+        self.assertEqual([x for x in dec if x[0] < until], live)
 
 
 if __name__ == "__main__":

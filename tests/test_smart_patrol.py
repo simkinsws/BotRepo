@@ -13,7 +13,7 @@ from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import CaptureStatus, MonsterObs, Observation, Status  # noqa: E402
 from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
-from msbot.smart_patrol.localize import Localizer, RegistrationOffset, VOTES  # noqa: E402
+from msbot.smart_patrol.localize import CAL_MAX, CAL_MIN, Localizer, RegistrationOffset, VOTES  # noqa: E402
 from msbot.smart_patrol.monster_source import MonsterView, from_engine, from_rb8  # noqa: E402
 from msbot.smart_patrol.world import State  # noqa: E402
 
@@ -158,16 +158,22 @@ class TestParts(unittest.TestCase):
         o, off, _ = g.observe(); x = loc.locate(o.marker, off, prefer=0)
         self.assertEqual((x.status, x.platform), ("PLATFORM", 0))
 
-    def test_a_start_under_a_tiny_floor_piece_steps_out_and_calibrates(self):
-        """was a documented start limitation (permanent pause): the calibration uses the nearest floor, here a piece at
-        the marker's height; the start-up step walks to the nearest spot where it can sample."""
+    def test_a_start_under_a_tiny_floor_piece_calibrates_on_its_platform(self):
+        """was a documented start limitation (permanent pause): the calibration used the nearest floor, here a piece at
+        the marker's height, and needed a start-up step out from under it. L2 (2026-12-02): the calibration measures
+        the nearest floor in the marker-height band, so it calibrates in place on the floor it stands on - the true
+        platform with the true marker height, and every patrol decision is made on the platform it is really on."""
         g = S.SimGame("104040001", 1, start=(0, 25.75))
-        _, ctl, sink, out, _ = S.run("104040001", 1, 10, game=g)
-        steps = [it for it in out if it.recovered == "startup step"]
-        self.assertEqual(len(steps), 1)
-        k = out.index(steps[0])
-        self.assertEqual({it.state for it in out[:k]}, {"PAUSED"})
-        self.assertIsNotNone(ctl.loc.height()); self.assertEqual(ctl.platform, 0)
+        truth = []
+        _, ctl, sink, out, _ = S.run("104040001", 1, 10, game=g,
+                                     hook=lambda k, g: truth.append(g.s.platform if g.s.rope is None else None))
+        self.assertFalse([it for it in out if it.recovered == "startup step"])
+        self.assertEqual(ctl.platform, 0)
+        self.assertTrue(CAL_MIN <= ctl.loc.height() <= CAL_MAX)
+        self.assertAlmostEqual(ctl.loc.height(), g.h, delta=0.5)                  # the true marker height, not a piece
+        active = [(it.platform, p) for it, p in zip(out, truth) if it.state in ("SEARCH", "TRAVEL")]
+        self.assertTrue(active)                                                   # it patrols
+        self.assertFalse([a for a in active if a[0] != a[1]])                     # never on a wrong platform
 
     def test_monster_sources_share_one_interface(self):
         from rb8.diagnostics import Result

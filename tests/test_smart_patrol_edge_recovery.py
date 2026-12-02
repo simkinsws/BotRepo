@@ -76,6 +76,30 @@ def fresh(r):
     return not (r.get("reason") or "").startswith("observation is")
 
 
+L2_STANDING_PAUSES = ("between surfaces", "position rope", "confirming platform")
+
+
+def live_differences(out, until):
+    """fresh frames before `until` where the replay does not decide as live did: [(t, live, replay)].
+    Excepted, and only these (L2, 2026-12-02): live PAUSED because its floor test missed a character who stood or walked
+    on a platform - 'between surfaces' on a slope or bridge, a one-frame 'position rope' beside a rope, and the
+    re-confirmation after it - while the replay reads PLATFORM on the platform live read (on that frame, else the last
+    one before it). Any other difference counts, so the replay still has to follow the live run to the event."""
+    bad, last = [], None
+    for r, it, loc in out:
+        if r["t"] >= until:
+            break
+        lv = r.get("loc") or ()
+        want = lv[1] if lv and lv[0] == "PLATFORM" else last
+        standing = (r["state"] == "PAUSED" and any(s in (r.get("reason") or "") for s in L2_STANDING_PAUSES)
+                    and loc is not None and loc.status == "PLATFORM" and loc.platform == want)
+        if fresh(r) and (it.state, it.action) != (r["state"], r["action"]) and not standing:
+            bad.append((r["t"], (r["state"], r["action"]), (it.state, it.action)))
+        if lv and lv[0] == "PLATFORM":
+            last = lv[1]
+    return bad
+
+
 def edge_frames(out):
     return [(r, it) for r, it, _ in out if it.recovered == "edge"]
 
@@ -85,9 +109,8 @@ class TestRecordedStall(unittest.TestCase):
     def test_identical_until_the_stall_then_a_bounded_step_back_and_an_edge(self):
         ctl, out = replay(RUN2)
         first_bs = next(i for i, (r, _, _) in enumerate(out) if r["t"] > 23.0 and "between surfaces" in (r.get("reason") or ""))
-        for r, it, _ in out[:first_bs]:              # calibration, the ladder climb 14 -> 8, the scan, the genuine mismatch
-            if fresh(r):
-                self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
+        # calibration, the ladder climb 14 -> 8, the scan, the genuine mismatch: as live (L2: one slope frame at 18.2 s)
+        self.assertEqual(live_differences(out, out[first_bs][0]["t"]), [])
         self.assertIn("climb done: platform 14 -> 8", [it.reason for _, it, _ in out[:first_bs]])
         rec = edge_frames(out)
         self.assertTrue(rec)

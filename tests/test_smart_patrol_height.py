@@ -15,7 +15,7 @@ from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
 from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, VitalObs
 from msbot.smart_patrol import geograph
-from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
+from msbot.smart_patrol.controller import ROPE_X, Controller, SmartPatrolConfig
 from msbot.smart_patrol.localize import Localizer
 from msbot.smart_patrol.navigator import Leg
 
@@ -51,12 +51,16 @@ class TestEstablishedHeightIsNotCorrupted(unittest.TestCase):
 
     def test_the_knock_back_spot_reads_standing_on_the_current_platform(self):
         """the controller (platform 3 known, the established height kept): standing still there is platform 3 after
-        the settle frames, instead of 4.4 s PAUSED that only ended by corrupting the height."""
+        the settle frames, instead of 4.4 s PAUSED that only ended by corrupting the height.
+        L2 (2026-12-02): the floor test spans the marker pixel, so the localizer alone already reads platform 3 at this
+        spot (before L2: UNCERTAIN, 1.54 px off at the pixel centre); it still keeps the established height."""
         L = Localizer(geo()); L.gaps.extend([4.16] * 60)
         spot = [r for r in rows() if 13.5 <= r["t"] <= 17.5]
         self.assertTrue(spot)
-        for r in spot:                                                          # the localizer alone cannot explain it
-            self.assertEqual(L.locate(tuple(r["marker"]), (r["offset"][0], r["offset"][1], 0.9), prefer=3).status, "UNCERTAIN")
+        for r in spot:
+            loc = L.locate(tuple(r["marker"]), (r["offset"][0], r["offset"][1], 0.9), prefer=3)
+            self.assertEqual((loc.status, loc.platform), ("PLATFORM", 3), r["t"])
+        self.assertAlmostEqual(L.height(), 4.16, delta=0.01)                   # not refined toward the 2.62 gap
         ctl = Controller(geo(), FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True,
                                                                 validate_transitions=True))
         ctl.platform, ctl.cand = 3, (3, 3); ctl.nav.arrive(3); ctl.loc.gaps.extend([4.16] * 60)
@@ -138,12 +142,16 @@ class TestStandingRuleChecksRopesAtThisHeight(unittest.TestCase):
         return self.ctl.tick(o, (1, -53, 0.9), None, k * 0.1, None)
 
     def test_a_rope_on_another_level_does_not_block_it(self):
+        """L2 (2026-12-02): the localizer alone now explains the former spot (76.5, 90.5); the runs' stall frame
+        (77.5, 90.5) - live 'between surfaces' until F12, 1.8 px from rope 1 in x - still needs the standing rule."""
         rope1 = next(q for q in self.ctl.loc.g["ropes"] if abs(q["x"] - 74.7) < 0.05)
         self.assertGreater(143.5 - rope1["bottom"], 40)           # far below rope 1's bottom
         self.assertFalse(self.ctl.loc.near_rope(75.5, 143.5))
-        self.assertEqual(self.ctl.loc.locate((76.5, 90.5), (1, -53, 0.9)).status, "UNCERTAIN")   # 'between surfaces'
-        for k in range(5):                                        # standing still at the run-3b/3c spot
-            self.tick((76.5, 90.5), k)
+        self.assertFalse(self.ctl.loc.near_rope(76.5, 143.5))
+        self.assertLess(abs(76.5 - rope1["x"]), ROPE_X)            # an x-only rope check would block the rule here
+        self.assertEqual(self.ctl.loc.locate((77.5, 90.5), (1, -53, 0.9)).status, "UNCERTAIN")   # 'between surfaces'
+        for k in range(5):                                        # standing still at the run-3b/3c stall frame
+            self.tick((77.5, 90.5), k)
         self.assertEqual((self.ctl.last_loc.status, self.ctl.last_loc.platform), ("PLATFORM", 14))
 
     def test_a_rope_at_this_height_still_blocks_it(self):

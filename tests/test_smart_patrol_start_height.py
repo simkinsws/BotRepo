@@ -13,7 +13,7 @@ import unittest
 from msbot import geometry_catalog as GC
 from msbot.smart_patrol import geograph
 from msbot.smart_patrol.localize import CONFIRM_POSITIONS, MIN_N, Localizer
-from tests.test_smart_patrol_edge_recovery import OUT, fresh, replay
+from tests.test_smart_patrol_edge_recovery import OUT, live_differences, replay
 
 RUNS_BAD = [OUT / "m3g_run3b_operator_session_20261130-165109", OUT / "m3g_run3c_operator_session_20261130-165138"]
 RUNS_GOOD = [OUT / "m3g_run1_session_20261130-161148", OUT / "m3g_run2_session_20261130-162159"]
@@ -35,9 +35,8 @@ class TestRecorded(unittest.TestCase):
     def test_the_bridge_stall_is_gone(self):
         for d in RUNS_BAD:
             ctl, out = replay(d, validate=False)
-            for r, it, _ in out:
-                if r["t"] < STALL_T and fresh(r):              # the walk down the bridge, as live
-                    self.assertEqual((it.state, it.action), (r["state"], r["action"]), (d.name, r["t"]))
+            # the walk down the bridge, as live (L2: the slope frames beside the ladder excepted)
+            self.assertEqual(live_differences(out, STALL_T), [], d.name)
             at = [(r, it, l) for r, it, l in out if r["t"] >= STALL_T]
             self.assertTrue(at)
             r, it, l = at[0]                                  # live: PAUSED 'between surfaces' from here to F12

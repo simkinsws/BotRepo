@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_smart_patrol_stage2 as T  # noqa: E402
@@ -18,6 +19,7 @@ from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, Vit
 from msbot.smart_patrol import geograph, jumps as JM  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
+from msbot.smart_patrol.localize import CAL_MIN, H_MAX, H_MIN, Localizer  # noqa: E402
 
 FSOE = "100040000"
 GEO = geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[FSOE]["json"])
@@ -149,11 +151,30 @@ class TestClosedLoop(unittest.TestCase):
         self.assertTrue(any(r["held"] for r in tail), [r["reason"] for r in tail[-3:]])
 
     def test_no_jump_leg_without_a_trusted_height(self):
-        b = Body(0, 53.5)                                         # under piece 9: calibrates on the piece (accepted
-        c, recs, kb = run(b, 60.0)                                 # limitation) - never trusted, never a jump
+        """the T1 gate: a height calibrated on floor piece 9 (the live lab-cycle sessions 2-3: 1.2 px) is never trusted,
+        so no jump leg. L2 no longer calibrates there (test below), so that wrong calibration is injected here: the
+        pre-L2 rule (the nearest floor in H_MIN..H_MAX) - as any future mis-calibration would present itself."""
+        def nearest_floor(L, gx, gy):
+            b = L.floor_below(gx, gy)
+            return b if b is not None and H_MIN <= b[0] <= H_MAX else None
+        b = Body(0, 53.5)                                         # under piece 9
+        with mock.patch.object(Localizer, "calibration_floor", nearest_floor):
+            c, recs, kb = run(b, 60.0)
+        self.assertLess(c.loc.height(), CAL_MIN)                   # the scenario: calibrated on the piece
         self.assertFalse(c.height_trusted)
         self.assertEqual(b.jumps, 0)
         self.assertFalse([r for r in recs if r["state"] == "JUMP"])
+
+    def test_a_start_under_piece_9_calibrates_on_the_ground_and_jumps(self):
+        """L2 (2026-12-02): the same start calibrates on the ground (the marker-height band skips the piece), earns a
+        trusted height at a single-floor spot and leaves the ground by the verified jumps of the T1 live route."""
+        b = Body(0, 53.5)
+        c, recs, kb = run(b, 150.0, until=lambda b, c: c.platform == 14)
+        self.assertAlmostEqual(c.loc.height(), H, delta=0.5)      # the true marker height, not the piece's
+        self.assertTrue(c.height_trusted)
+        ch = changes(recs)
+        self.assertEqual([tuple(x) for x, _ in ch], [(0, 9), (9, 13), (13, 14)], ch)
+        self.assertTrue(all(v for _, v in ch))
 
     def test_strict_validation_never_jumps(self):
         b = Body(0, 40.0)
