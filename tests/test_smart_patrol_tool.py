@@ -114,6 +114,11 @@ class TestDrySession(unittest.TestCase):
         d, = runs.glob("session_*")
         s = json.loads((d / "summary.json").read_text())
         self.assertFalse(s["live"]); self.assertIn("dry run", s["gate"])
+        g = s["gate_check"]                                             # the start gate's own frames are in the log
+        self.assertEqual(g["ok"], g["lock_frame"] is not None and g["confirmed"] >= g["need"])
+        self.assertEqual((g["need"], g["of"], g["floor_ok"]), (5, 6, 0.8))
+        self.assertTrue(g["reason"]); self.assertGreaterEqual(len(g["frames"]), 1)
+        self.assertEqual(set(g["frames"][0]), {"t", "rect", "detail", "offset", "score", "confirmed"})
         self.assertGreater(sum(s["counts"].values()), 5)
         decided = sum(v for k, v in s["counts"].items() if k not in ("PAUSED", "LATCHED", "None", None))
         self.assertGreater(decided, 0)                                  # the controller got past calibration
@@ -162,6 +167,178 @@ class TestDrySession(unittest.TestCase):
                    confirm=lambda: self.fail("asked in a dry run"))
         d, = Path(tmp.name).glob("session_*")
         self.assertEqual(list((d / "frames").glob("*.jpg")), [])
+
+
+def gate_frames(seq, dt=0.1):
+    """frame() and a clock for registration_gate from [(minimap locked?, registration score or None), ...]; the last
+    entry repeats. Each frame advances the clock by dt."""
+    st = {"i": 0, "t": 0.0}
+
+    def frame():
+        mm, score = seq[min(st["i"], len(seq) - 1)]
+        st["i"] += 1; st["t"] += dt
+        o = types.SimpleNamespace(minimap=types.SimpleNamespace(rect=(43, 72, 161, 196)) if mm else None,
+                                  minimap_detail="" if mm else "acquiring rectangle (43, 72, 161, 196) (1/3)")
+        return None, o, None if score is None else (1, 0, score)
+    return frame, (lambda: st["t"]), st
+
+
+def old_rule(rec):
+    """the gate before 2026-12-02 on the same frames: the first 8, >= 5 confirmed."""
+    return sum(r["confirmed"] for r in rec["frames"][:8]) >= 5
+
+
+NO, YES = (False, None), (True, 1.0)
+
+
+class TestRegistrationGate(unittest.TestCase):
+    """START GATE sampling (2026-12-02): frames taken while the minimap rectangle is still being acquired no longer
+    count as 'the map does not match'; the evidence, the count, the threshold and fail-closed are unchanged."""
+
+    def gate(self, seq, dt=0.1):
+        frame, clock, st = gate_frames(seq, dt)
+        ok, rec = T.registration_gate(frame, 0.80, clock)
+        self.assertEqual(ok, rec["ok"]); self.assertEqual(st["i"], len(rec["frames"]))   # every sampled frame is logged
+        return ok, rec
+
+    def test_the_usual_start_is_unchanged(self):
+        ok, rec = self.gate([NO, NO] + [YES] * 6)                         # the lock's own 2 frames, then 6 confirmed
+        self.assertTrue(ok); self.assertTrue(old_rule(rec))
+        self.assertEqual((rec["lock_frame"], rec["confirmed"], len(rec["frames"])), (2, 6, 8))
+
+    def test_a_late_minimap_lock_no_longer_refuses_the_correct_map(self):
+        ok, rec = self.gate([NO] * 7 + [YES] * 6)                         # HHG II: the rectangle alternated for 7 frames
+        self.assertFalse(old_rule(rec))                                   # before: 1 of the first 8 -> refused
+        self.assertTrue(ok); self.assertEqual((rec["lock_frame"], rec["confirmed"]), (7, 6))
+
+    def test_the_count_is_still_five_of_six(self):
+        low = (True, 0.30)
+        ok, rec = self.gate([NO, NO] + [YES] * 4 + [low] * 2)
+        self.assertFalse(ok); self.assertIn("confirmed on 4 of the 6", rec["reason"])
+        self.assertTrue(self.gate([NO, NO] + [YES] * 5 + [low])[0])
+
+    def test_the_threshold_is_exact(self):
+        self.assertFalse(self.gate([NO, NO] + [(True, 0.7996)] * 6)[0])   # logged rounded, judged exactly
+        self.assertTrue(self.gate([NO, NO] + [(True, 0.80)] * 5 + [(True, 0.10)])[0])
+
+    def test_another_map_is_refused(self):
+        ok, rec = self.gate([NO, NO] + [(True, 0.14)] * 6)                # the highest wrong-map score recorded
+        self.assertFalse(ok); self.assertEqual(rec["confirmed"], 0)
+        self.assertEqual([r["score"] for r in rec["frames"][2:]], [0.14] * 6)
+
+    def test_a_locked_rectangle_that_never_registers_is_refused(self):
+        ok, rec = self.gate([NO] * 3 + [(True, None)] * 6)                # e.g. a scene box locked as the minimap
+        self.assertFalse(ok); self.assertEqual((rec["lock_frame"], rec["confirmed"]), (3, 0))
+
+    def test_a_missing_minimap_is_refused_at_the_time_bound(self):
+        ok, rec = self.gate([NO])                                         # never a rectangle; 0.1 s per frame
+        self.assertFalse(ok); self.assertIsNone(rec["lock_frame"])
+        self.assertIn(f"no minimap rectangle locked within {T.GATE_LOCK_WAIT_S:.1f} s", rec["reason"])
+        self.assertEqual(len(rec["frames"]), 20)                          # ended at 2.0 s, not later
+        self.assertTrue(all(r["detail"].startswith("acquiring rectangle") and r["rect"] is None for r in rec["frames"]))
+
+    def test_a_lock_after_the_time_bound_does_not_count(self):
+        self.assertTrue(self.gate([NO] * 19 + [YES] * 6)[0])              # locked on the frame at 2.0 s
+        ok, rec = self.gate([NO] * 20 + [YES] * 6)                        # would lock one frame later: never sampled
+        self.assertFalse(ok); self.assertEqual(len(rec["frames"]), 20)
+
+    def test_the_sampling_always_ends(self):
+        ok, rec = self.gate([NO], dt=0.0)                                 # a clock that does not advance
+        self.assertFalse(ok); self.assertEqual(len(rec["frames"]), T.GATE_MAX_FRAMES)
+        self.assertIn(f"within {T.GATE_MAX_FRAMES} frames", rec["reason"])
+
+    def test_a_lock_lost_inside_the_window_counts_against_it(self):
+        ok, rec = self.gate([NO, NO, YES, YES, NO, NO, YES, YES])
+        self.assertFalse(ok); self.assertEqual(rec["confirmed"], 4)
+
+    def test_one_window_no_retry(self):
+        ok, rec = self.gate([NO, NO] + [(True, 0.10)] * 6 + [YES] * 30)   # perfect frames AFTER the failed window
+        self.assertFalse(ok); self.assertEqual(len(rec["frames"]), 2 + T.GATE_FRAMES)
+
+    def test_whatever_passed_before_still_passes(self):
+        """the earlier rule (>= 5 of the first 8 frames) implies the new one for every lock position the engine can
+        produce: its automatic rectangle lock needs ACQUIRE_FRAMES identical detections, so the first locked frame is
+        never before the third. (With a calibrated 'manual' rectangle the lock is immediate and the new rule - 5 of the
+        FIRST 6 - is stricter than the old 5 of 8, never weaker.)"""
+        import itertools
+        from msbot.perception.minimap import ACQUIRE_FRAMES
+        self.assertEqual(ACQUIRE_FRAMES, 3)
+        for lock in range(ACQUIRE_FRAMES - 1, 6):
+            for tail in itertools.product((YES, (True, 0.1)), repeat=8 - lock):
+                seq = [NO] * lock + list(tail) + [(True, 0.1)] * 6
+                frame, clock, _ = gate_frames(seq)
+                ok, rec = T.registration_gate(frame, 0.80, clock)
+                first8 = sum(1 for mm, s in seq[:8] if mm and s is not None and s >= 0.80) >= 5
+                if first8:
+                    self.assertTrue(ok, (lock, tail))
+
+
+LAB_V = T.ROOT / "data_lab" / "lab_videos"
+HHG2_REFUSED = LAB_V / "batch_20261202-164520_rb8-log-diagnostic.mp4"       # HHG II, the start gate refused live (16:45)
+FSOE_PASSED = LAB_V / "batch_20261202-170349_rb8-log-diagnostic.mp4"        # FSoE, the gate passed live (17:03)
+
+
+def recorded_gate(video, map_id, k0, hide=False):
+    """registration_gate with the REAL perception engine and registration on recorded frames (every 2nd video frame
+    from k0, 66 ms apart on the gate's clock; a fresh engine and registration, as a session start)."""
+    from msbot import capture as C
+    from msbot import geometry_catalog as GC
+    from msbot.config import ConfigStore
+    from msbot.engine import PerceptionEngine
+    from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset
+    store = ConfigStore(T.ROOT / "data_lab"); prof = store.load_profile(store.load_app()["active_profile"])[0]
+    e = GC.Catalog(GC.ROOT).maps[map_id]
+    eng = PerceptionEngine(prof); eng.monster_search = False
+    reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
+    cap = cv2.VideoCapture(str(video)); cap.set(cv2.CAP_PROP_POS_FRAMES, k0)
+    st = {"i": k0, "t": 0.0}
+
+    def frame():
+        ok, img = cap.read(); cap.read()                                   # every 2nd frame
+        if hide:
+            img = img.copy(); img[55:215, 0:240] = 0                       # the minimap window blacked out
+        f = C.Frame(img, *C.check_image(img, expect=(800, 600)), st["i"] / 30.0, st["i"], True, "replay")
+        st["i"] += 2; st["t"] += 0.066
+        o = eng.process(f); off = None
+        if o.minimap is not None:
+            x1, y1, x2, y2 = (int(v) for v in o.minimap.rect); off = reg(img[y1:y2, x1:x2])
+        return f, o, off
+    return T.registration_gate(frame, FLOOR_OK, lambda: st["t"])
+
+
+@unittest.skipUnless(HHG2_REFUSED.exists() and FSOE_PASSED.exists(), "lab videos of 2026-12-02 not available")
+class TestRegistrationGateOnRecordedStarts(unittest.TestCase):
+    """the real components on the recorded start frames (HHG2_START_GATE_INVESTIGATION.md)."""
+    STARTS = range(0, 121, 12)                                              # a start every 0.4 s over the first 4 s
+
+    def test_hhg2_starts_that_were_refused_now_pass_and_nothing_is_lost(self):
+        res = [recorded_gate(HHG2_REFUSED, "104040001", k) for k in self.STARTS]
+        new, old = sum(ok for ok, _ in res), sum(old_rule(rec) for _, rec in res)
+        self.assertTrue(all(ok for ok, rec in res if old_rule(rec)))        # whatever passed before still passes
+        self.assertGreaterEqual(new - old, 3, (new, old))                   # the late-lock starts are no longer refused
+        self.assertGreaterEqual(new, len(res) - 2, (new, old))
+        for ok, rec in res:                                                 # a refusal is explained by its record
+            if not ok:
+                self.assertTrue(rec["lock_frame"] is None or rec["confirmed"] < T.GATE_NEED, rec["reason"])
+
+    def test_fsoe_starts_are_unchanged(self):
+        for k in (0, 45, 90):
+            ok, rec = recorded_gate(FSOE_PASSED, "100040000", k)
+            self.assertTrue(ok); self.assertTrue(old_rule(rec)); self.assertEqual(rec["lock_frame"], 2)
+
+    def test_another_maps_geometry_is_refused_on_real_frames(self):
+        for video, wrong in ((HHG2_REFUSED, "100040000"), (HHG2_REFUSED, "105050000"), (FSOE_PASSED, "104040001")):
+            for k in (15, 60, 105):
+                ok, rec = recorded_gate(video, wrong, k)
+                self.assertFalse(ok, (video.name, wrong, k)); self.assertEqual(rec["confirmed"], 0)
+                self.assertLess(max([r["score"] or 0.0 for r in rec["frames"]]), 0.5)
+
+    def test_a_hidden_minimap_is_refused_on_real_frames(self):
+        for video, mid in ((HHG2_REFUSED, "104040001"), (FSOE_PASSED, "100040000")):
+            for k in (15, 75):
+                ok, rec = recorded_gate(video, mid, k, hide=True)
+                self.assertFalse(ok, (video.name, k))
+                self.assertTrue(rec["lock_frame"] is None or rec["confirmed"] == 0, rec["reason"])
 
 
 class FakeRb8:
