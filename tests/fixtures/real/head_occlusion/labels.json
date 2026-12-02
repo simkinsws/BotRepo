@@ -1,0 +1,47 @@
+{
+ "t205_7.png": {
+  "video_t": 205.7,
+  "head_box_xy": [
+   195,
+   129
+  ],
+  "occluded": false,
+  "source": "batch_20261202-094928_t2-drops.mp4 (REAL, FSoE platform 14 beside ladder rope 2)"
+ },
+ "t206_0.png": {
+  "video_t": 206.0,
+  "head_box_xy": [
+   183,
+   143
+  ],
+  "occluded": true,
+  "source": "batch_20261202-094928_t2-drops.mp4 (REAL, FSoE platform 14 beside ladder rope 2)"
+ },
+ "t206_5.png": {
+  "video_t": 206.5,
+  "head_box_xy": [
+   158,
+   158
+  ],
+  "occluded": true,
+  "source": "batch_20261202-094928_t2-drops.mp4 (REAL, FSoE platform 14 beside ladder rope 2)"
+ },
+ "t207_4.png": {
+  "video_t": 207.4,
+  "head_box_xy": [
+   136,
+   174
+  ],
+  "occluded": true,
+  "source": "batch_20261202-094928_t2-drops.mp4 (REAL, FSoE platform 14 beside ladder rope 2)"
+ },
+ "t208_5.png": {
+  "video_t": 208.5,
+  "head_box_xy": [
+   125,
+   180
+  ],
+  "occluded": true,
+  "source": "batch_20261202-094928_t2-drops.mp4 (REAL, FSoE platform 14 beside ladder rope 2)"
+ }
+}
