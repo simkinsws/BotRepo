@@ -239,7 +239,11 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
 
     def test_climbs_back_and_navigation_continues(self):
         ctl, ses, recs = self.go(both=False)                              # the rope blocks only the leg's direction
-        self.assertEqual((ses.events["abandoned"], ses.events["step back"]), (1, 1))
+        # climb abandons only: since T2 a planned walk-off may also be tried later in this run, and this base mock (no
+        # fall physics: platform ends are walls) ends it as an abandoned attempt - correct, but not this test's subject
+        climbs = sum(1 for r in recs if r.get("recovered") == "abandoned"
+                     and not (r.get("reason") or "").startswith(("walk-off", "drop")))
+        self.assertEqual((climbs, ses.events["step back"]), (1, 1))
         k = next(i for i, r in enumerate(recs) if r.get("recovered") == "step back")
         self.assertIn("climbing back down", recs[k]["reason"]); self.assertEqual(recs[k]["held"], ["down"])
         back = next(i for i in range(k, len(recs)) if recs[i]["game_rope"] is None)
