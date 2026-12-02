@@ -24,11 +24,19 @@ PARTIAL_THRESHOLD = 0.98             # L1 (2026-12-02): one HALF of the head tem
                                      # within +-100 px never exceeded 0.965. Live T2 (FSoE platform 14): a ladder rail
                                      # drawn IN FRONT of the head dropped the full template to ~0.6 while the uncovered
                                      # half still scored 0.994-0.999.
+COVER_TAU = 24                       # L1b (2026-12-02): colour tolerance per channel for a 'still visible' head pixel
+COVER_HEAD = 0.60                    # L1b: share of the head template's pixels still visible (inlier fraction) ...
+COVER_NAME = 0.60                    # ... AND the character's own name tag at that facing's LEARNED offset under it,
+COVER_WX, COVER_WY = 3, 4            # within +-3 / +-4 px. Measured (poc_readiness/l1b, 2,612 lab frames with a clear
+                                     # head, 16 videos, 3 maps): a head-like candidate elsewhere reached 0.76 alone (the
+                                     # minimap overlay), but never had the name tag beside it above 0.30; the covered
+                                     # heads (a ladder rung across the face, L1 live; a rail, T2) scored 0.68-0.86 with
+                                     # the name tag at 0.75-0.77. Only inside the tracking radius (no start-up use).
 LOCAL_W, LOCAL_H = 220, 170           # half-size of the local search window around the last detection
 METHODS = {"ccoeff_color": (cv2.TM_CCOEFF_NORMED, False), "ccorr_gray": (cv2.TM_CCORR_NORMED, True)}
 
 
-def detect_character(frame, profile, near=None, allow_full=True, track_r=None, partial=False):
+def detect_character(frame, profile, near=None, allow_full=True, track_r=None, partial=False, name_off=None):
     """near: head centre (x, y) of the last FRESH detection (<= 0.5 s old). The search first runs in a window around
     it (the camera follows the player); if nothing passes there, the whole frame (or search_rect) is searched on this
     same frame. Continuity (live defects, Perion 21:31): with a recent position, (a) an AMBIGUOUS result is resolved
@@ -37,7 +45,10 @@ def detect_character(frame, profile, near=None, allow_full=True, track_r=None, p
     character flashes when hit: ~0.78). Both are labelled in the detail; nothing is accepted far from the last
     position. partial=True (the engine allows it for a bounded time since the last DIRECT head match) adds (c): a head
     partly covered by a map object drawn in front of it (a ladder rail, live T2) is accepted when ONE half of a head
-    template matches >= PARTIAL_THRESHOLD inside the same tracking radius - labelled 'tracked' as well."""
+    template matches >= PARTIAL_THRESHOLD inside the same tracking radius - labelled 'tracked' as well. With partial
+    and name_off ({facing: (dx, dy)} name-tag offsets LEARNED this session from direct head matches) it adds (d): a
+    head covered across the face (L1b) is accepted when enough of it is still visible AND the character's own name tag
+    lies at that facing's learned offset under it, inside the same tracking radius - also labelled 'tracked'."""
     if near is not None:
         x, y = near
         h, w = frame.shape[:2]
@@ -54,6 +65,10 @@ def detect_character(frame, profile, near=None, allow_full=True, track_r=None, p
             t = _track_partial(frame, profile, near, TRACK_R if track_r is None else track_r)
             if t is not None:
                 return t
+            if name_off:
+                t = _track_covered(frame, profile, near, TRACK_R if track_r is None else track_r, name_off)
+                if t is not None:
+                    return t
         if not allow_full:
             return None, Status.NOT_FOUND, f"{det} (local search + tracking only; full-frame search throttled)"
     p, st, det, c = _detect(frame, profile, profile.character.search_rect, with_cands=True)
@@ -129,6 +144,75 @@ def _track_partial(frame, profile, near, track_r=TRACK_R):
     p = PlayerObs(x=hx + tw / 2.0, feet_y=float(hy + cfg.feet_offset), box=(hx, hy, hx + tw, hy + th),
                   confidence=round(float(mx), 4), facing=facing)
     return p, Status.OK, f"{facing} {mx:.4f} ({name} half): partly covered head tracked near the last position"
+
+
+def _inliers(img, t, tau=COVER_TAU):
+    """share of the template's pixels within tau of the image pixel on every channel, at every top-left position
+    (a pixel hidden by an object drawn in front of the head simply does not count)."""
+    th, tw = t.shape[:2]
+    H, W = img.shape[0] - th + 1, img.shape[1] - tw + 1
+    acc = np.zeros((H, W), np.uint16)
+    for dy in range(th):
+        for dx in range(tw):
+            c = t[dy, dx].astype(int)
+            m = cv2.inRange(img, np.clip(c - tau, 0, 255).astype(np.uint8), np.clip(c + tau, 0, 255).astype(np.uint8))
+            acc += m[dy:dy + H, dx:dx + W] > 0
+    return acc / float(th * tw)
+
+
+def _track_covered(frame, profile, near, track_r, name_off):
+    """L1b: a head covered ACROSS the face (both template halves hit, live L1 at the FSoE ladder): accepted only when
+    >= COVER_HEAD of a head template's pixels are visible at a spot within track_r of the last position AND the name
+    tag scores >= COVER_NAME within +-COVER_WX / +-COVER_WY of that facing's learned offset under it. The name tag is
+    the character's own name - the identity evidence; the visible head part gives the position. Returns the full head
+    box, or None. A facing without a learned offset is never tried."""
+    nt = profile.template(character_key("name"))
+    if nt is None:
+        return None
+    ng = nt if nt.ndim == 2 else cv2.cvtColor(np.ascontiguousarray(nt[..., :3]), cv2.COLOR_BGR2GRAY)
+    nh, nw = ng.shape[:2]
+    cfg = profile.character
+    x, y = near
+    h, w = frame.shape[:2]
+    pad = int(track_r) + 15
+    x1, y1, x2, y2 = max(0, int(x - pad)), max(0, int(y - pad)), min(w, int(x + pad)), min(h, int(y + pad))
+    best = None
+    for facing, (dx, dy) in name_off.items():
+        t = profile.template(character_key(facing))
+        if t is None:
+            continue
+        bgr = np.ascontiguousarray(split_mask(t)[0][..., :3])
+        th, tw = bgr.shape[:2]
+        if y2 - y1 < th or x2 - x1 < tw:
+            continue
+        inl = _inliers(np.ascontiguousarray(frame[y1:y2, x1:x2, :3]), bgr)
+        # where the name tag's top-left must be for a head top-left at (x1 + i, y1 + j)
+        ox = int(round(tw / 2 + dx - nw / 2)); oy = int(round(cfg.feet_offset + dy - nh / 2))
+        r = (max(0, x1 + ox - COVER_WX), max(0, y1 + oy - COVER_WY),
+             min(w, x2 + ox + COVER_WX + nw), min(h, y2 + oy + COVER_WY + nh))
+        if r[2] - r[0] < nw or r[3] - r[1] < nh:
+            continue
+        area = frame[r[1]:r[3], r[0]:r[2]]
+        g = area if area.ndim == 2 else cv2.cvtColor(np.ascontiguousarray(area[..., :3]), cv2.COLOR_BGR2GRAY)
+        s = cv2.dilate(cv2.matchTemplate(g, ng, cv2.TM_CCOEFF_NORMED),
+                       np.ones((2 * COVER_WY + 1, 2 * COVER_WX + 1), np.uint8))
+        for j, i in zip(*np.nonzero(inl >= COVER_HEAD)):
+            hx, hy = x1 + int(i), y1 + int(j)
+            if math.dist((hx + tw / 2, hy + th / 2), near) > track_r:
+                continue
+            sy, sx = hy + oy - r[1], hx + ox - r[0]
+            if not (0 <= sy < s.shape[0] and 0 <= sx < s.shape[1]) or s[sy, sx] < COVER_NAME:
+                continue
+            cand = (float(inl[j, i]), float(s[sy, sx]), facing, hx, hy, tw, th)
+            if best is None or cand[:2] > best[:2]:
+                best = cand
+    if best is None:
+        return None
+    hv, ns, facing, hx, hy, tw, th = best
+    p = PlayerObs(x=hx + tw / 2.0, feet_y=float(hy + cfg.feet_offset), box=(hx, hy, hx + tw, hy + th),
+                  confidence=round(hv, 4), facing=facing)
+    return p, Status.OK, (f"{facing} {hv:.2f} of the head visible, name tag {ns:.2f} at its offset: covered head "
+                          f"tracked near the last position")
 
 
 def _detect(frame, profile, rect, with_cands=False):

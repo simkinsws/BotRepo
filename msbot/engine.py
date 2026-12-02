@@ -138,13 +138,15 @@ class PerceptionEngine:
         # L1: a partly covered head (a map object drawn in front of it) may be tracked by one template half, near the
         # last position, for at most PARTIAL_MAX_S after the last DIRECT head match - never indefinitely
         partial = near is not None and frame.t - self._head_t <= PARTIAL_MAX_S
+        # L1b: a head covered across the face, within the same bound, only with name-tag offsets LEARNED this session
+        name_off = self._learned_name_offsets() if partial else None
         mon_due = self.monster_search and (self._mon is None or frame.t - self._mon[1] >= p.monster_interval_s)
         lost = self._last_player is None                 # throttle only when the LAST search failed, not merely
         throttled = lost and (since_full < CHAR_FULL_EVERY_S or (mon_due and since_full < CHAR_FULL_MAX_S))
         if throttled and near is not None:
             # full search throttled, but a recent position exists: cheap local search + tracking only
             r = run("character", lambda: detect_character(img, p, near, allow_full=False, track_r=track_r,
-                                                          partial=partial))
+                                                          partial=partial, name_off=name_off))
             out.update(_split(r, "player"))
         elif throttled:                                                                               # old hint
             # character lost: the expensive full-frame search runs at most once per interval (live: ~96 ms each);
@@ -156,7 +158,8 @@ class PerceptionEngine:
         else:
             if near is None:
                 self._char_full_t = frame.t
-            r = run("character", lambda: detect_character(img, p, near, track_r=track_r, partial=partial))
+            r = run("character", lambda: detect_character(img, p, near, track_r=track_r, partial=partial,
+                                                          name_off=name_off))
             out.update(_split(r, "player"))
             if out["player"] is None and near is not None:
                 self._char_full_t = frame.t              # the local miss already fell back to a full search
@@ -277,6 +280,14 @@ class PerceptionEngine:
         always = {look_of(m) for m in p.monsters if m.enabled}
         self._combined = (p, cp, always)
         return cp, always
+
+    def _learned_name_offsets(self):
+        """{facing: (dx, dy)} name-tag centre minus (head x, feet y), the medians learned from DIRECT head matches
+        this session (>= 3 each, as _name_step uses them); a facing not learned yet is left out (no profile default)."""
+        if len(self._name_dy) < 3:
+            return {}
+        dy = statistics.median(self._name_dy)
+        return {f: (statistics.median(d), dy) for f, d in self._name_dx.items() if len(d) >= 3}
 
     @staticmethod
     def _source(out):
