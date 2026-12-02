@@ -372,7 +372,7 @@ class SmartPatrolSession:
                        hp=None if o is None or o.hp is None else round(o.hp.percent, 1),
                        mp=None if o is None or o.mp is None else round(o.mp.percent, 1))
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
-        if self.log is not None:
+        if self.log is not None and not self.log.closed:    # stop() closed it: a later tick still reports "stopped"
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
         return rec
 

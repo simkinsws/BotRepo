@@ -347,5 +347,27 @@ class TestSharedState(unittest.TestCase):
                     self.assertRegex(ses.early, "HP|no movement|character|map")
 
 
+# ------------------------------------------------------------------------------------------------------------ lifecycle
+class TestTickAfterStop(unittest.TestCase):
+    def test_a_tick_after_stop_reports_stopped_and_sends_nothing(self):
+        """A host that ticks once more after stop() gets the 'stopped' record, also when the session wrote a log:
+        stop() has closed it by then. (Found by the end-to-end rehearsal, 2026-12-02: that tick raised ValueError
+        from the closed log - with every key already released, but a host loop would have ended in an exception.)"""
+        import shutil
+        import tempfile
+        kb, es, clk, eng, ses = make([attack(430.0, "right")] * 3)
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        ses.log = open(d / "session.jsonl", "w", encoding="utf-8")
+        tick(ses, clk, good_mv)
+        self.assertEqual(ses.stop("stopped by the host"), "stopped by the host")
+        n = len(kb.events)
+        for _ in range(3):
+            r = tick(ses, clk, good_mv)
+            self.assertEqual(r["sent"], "stopped: stopped by the host")
+        self.assertEqual(eng.held, set()); self.assertFalse([e for e in kb.events[n:] if e[0] == "down"])
+        rows = (d / "session.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(rows), 2); self.assertIn('"end": "stopped by the host"', rows[-1])   # the log ends at the stop
+
+
 if __name__ == "__main__":
     unittest.main()
