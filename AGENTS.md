@@ -533,6 +533,20 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - T4 combat checks in the evaluator;
     - grant capabilities for combat and potions (A3).
   - Shortest path: decisions D1 to D5, then ONE offline "C2 lab wiring" milestone (all default off), then ONE live FSoE block (input + combat, optionally potions, 2 x 300 s). HHG II follows only after `NATIVE_LIVE_APPROVED`.
+  - Accepted by the user (2026-12-03) at ef879ca, within its offline scope.
+- **Lab tooling prepared (2026-12-03, OFFLINE; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_LAB_TOOLING_REPORT.md`):**
+  - **`--combat` / `--potions` in the session tool are LOCKED on the real game window.** They take effect on injected frames only, while `COMBAT_LIVE_APPROVED` / `POTIONS_LIVE_APPROVED` are False.
+    - Each constant changes only by a reviewed commit after the user's decision (D58, potion keys), together with a lab-grant capability.
+    - Every live session stays movement-only. The batch deliberately does not pass these options.
+  - **One key list:** `msbot/smart_patrol/session_keys.py` gives the keys a configuration can press, the consistency checks and the release list.
+    - `tools/lab_batch.bot_keys()` (supervisor AND guard) comes from it.
+    - A feature with inconsistent keys, keys the guard would not release, or no R-B8 (combat) is turned off: fail closed.
+  - **Per-component profile in every session's `summary.json` (`profile`):** `msbot/stage_profile.py`, measurement only, about 3.6 µs per measured call.
+    - Hooks (default None): `PerceptionEngine.profiler`, `SmartPatrolSession.profiler`, R-B8 `Diagnostics.profiler`.
+  - **Session checks after a run:** `msbot/smart_patrol/session_checks.py`, rules K1–K3 and platform coverage.
+    - The evaluator `poc_readiness/e2e/e2e_evaluate.py` uses them and adds the component table and the video recorder's own cost (`tools/lab_video.py` now prints it).
+  - **Platform coverage during combat is an OPEN validation item** (closed-loop mock: 0 level changes on 2 of 5 maps).
+  - **Remaining for the end-to-end validation: authorization only** (A1–A7 in the report).
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
