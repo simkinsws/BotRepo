@@ -57,6 +57,10 @@ def rope_identity(ropes, leg, hit_x, player_x, marker, offset, height, scale):
     return True, cands[0][1], "unique"
 
 
+JG_SETTLE_S = 0.3   # s: J2 - no lining-up tap / walk this long before the press (glide 2-3 px at 11.5 px/s, ~0.25 s;
+                    # the whole-pixel marker alone cannot show a short slide, review S3)
+
+
 @dataclass(frozen=True)
 class SmartPatrolConfig:
     enabled: bool = False             # S1: feature off by default
@@ -239,6 +243,7 @@ class Controller:
         self.jrun = None                                   # marker x where the current side-jump run began
         self.jwin = None                                   # J1: (lo, hi) take-off interval of a standing side jump
         self._jg_t = None                                  # J2: when the standing jump-grab was pressed
+        self._jg_move_t = None                             # J2: the last lining-up tap / walk (settle before the press)
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
@@ -1234,7 +1239,8 @@ class Controller:
             self._down_seen = leg
         if rx is not None and self.anchor is None and cal is None:
             self._learn_anchor(obs, loc, leg, rx)
-        if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None and cal is None:
+        if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None and (cal is None or jg):   # (J2: D67 is
+            #  approved for descents only - a jump-grab keeps the screen requirement in strict validation, review S4)
             # (with a climb-calibrated estimate the descent may proceed without a screen hit - a ladder top is not a
             # continuous line; acceptance still needs observed rope travel and the confirmed platform)
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
@@ -1260,6 +1266,8 @@ class Controller:
             self.last_tap = act
             if self.flips >= self.cfg.max_tap_flips:
                 return self._abandon(f"cannot line up under rope {leg.rope} on screen", now)
+            if jg:
+                self._jg_move_t = now
             return Intent("TRAVEL", act, f"lining up on rope {leg.rope} by screen ({d:+.0f} px)", self.platform, leg)
         # the live marker moves in whole minimap pixels (live 2c: 19.5 / 20.5 around a rope at 19.9): when the taps
         # start to go back and forth around the rope, that IS the closest reachable position - climb from there
@@ -1283,6 +1291,8 @@ class Controller:
                 return self._abandon(f"cannot line up under rope {leg.rope} ({self.flips} direction changes)", now)
         if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
             return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
+        if jg:
+            self._jg_move_t = now
         return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
                       self.platform, leg)
 
@@ -1334,9 +1344,14 @@ class Controller:
                       f"walking to rope {leg.rope} ({d:+.0f} px), then {leg.entry or leg.direction} to {leg.to}",
                       self.platform, leg)
 
+    def _jg_air(self, leg, now):
+        """J2: within the airtime of this leg's standing jump-grab press."""
+        return (leg.entry == "jump_up" and self.cfg.stand_jump_grab and self._jg_t is not None
+                and now - self._jg_t <= 2 * JM.APEX_S + 0.15)
+
     def _jump_grab(self, leg, now, where):
         """J2: lined up under the leg's rope - wait until the character stands still, then up + jump (one pulse)."""
-        if not self._marker_still():
+        if not self._marker_still() or (self._jg_move_t is not None and now - self._jg_move_t < JG_SETTLE_S):
             return Intent("TRAVEL", None, f"jump-grab: standing still under rope {leg.rope} ({where})", self.platform, leg)
         self.mode, self.mode_t, self.progress, self._jg_t = "CLIMB", now, None, now
         self.flips, self.last_tap = 0, None
@@ -1367,6 +1382,10 @@ class Controller:
         if loc.status != "UNCERTAIN":
             self.end_t = None
         if loc.status == "ROPE" and loc.rope == leg.rope and loc.verified_link:
+            if self._jg_air(leg, now):
+                # J2: a standing jump under the rope reads ROPE in the air whether or not it grabbed (review S1): not
+                # progress, not climbing evidence, not a calibration sample - up held; the climb counts after the airtime
+                return Intent("CLIMB", "up", f"jump-grab: in the air at rope {leg.rope}, up held", self.platform, leg)
             if self.progress is None or abs(loc.y - self.progress[0]) >= 0.5:
                 if self.progress is not None and (loc.y > self.progress[0]) == (leg.direction == "down"):
                     self.climb_advanced = True
@@ -1422,9 +1441,8 @@ class Controller:
             if now - self.end_t <= self.cfg.climb_no_move_s:
                 return Intent("CLIMB", leg.direction, f"at the end of rope {leg.rope} (marker half a pixel beyond it)",
                               self.platform, leg)
-        if (leg.entry == "jump_up" and self.cfg.stand_jump_grab and self._jg_t is not None
-                and now - self._jg_t <= 2 * JM.APEX_S + 0.15
-                and (loc.x is None or abs(loc.x - leg.x) <= ROPE_X)):
+        if (self._jg_air(leg, now) and loc.status == "UNCERTAIN" and loc.x is not None
+                and abs(loc.x - leg.x) <= ROPE_X):                            # (review B1: never on an unknown x)
             # J2: in the air under the rope after the standing jump-grab - up stays held for the airtime only
             return Intent("CLIMB", "up", f"jump-grab: in the air under rope {leg.rope}, up held", self.platform, leg)
         return self._pause(f"climbing: position {loc.status.lower()} {loc.reason}")

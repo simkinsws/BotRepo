@@ -10,6 +10,7 @@ from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
 from msbot.smart_patrol import geograph as GG
 from msbot.smart_patrol import jumps as JM
+from msbot.smart_patrol import controller as C
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
 from msbot.smart_patrol.localize import Loc
 from msbot.smart_patrol.navigator import Leg
@@ -72,6 +73,8 @@ class TestStandingJumpGrab(unittest.TestCase):
         self.assertEqual((it.state, it.action), ("TRAVEL", None))   # under the rope but moving: wait
         with mock.patch.object(c, "_marker_still", return_value=True):
             it = c._travel(*at(c, leg, 0.0), 1.3, fine=None)
+            self.assertEqual((it.state, it.action), ("TRAVEL", None))   # 0.2 s after the tap: settling (review S3)
+            it = c._travel(*at(c, leg, 0.0), 1.1 + C.JG_SETTLE_S + 0.01, fine=None)
         self.assertEqual((it.state, it.action), ("CLIMB", "up+jump"))
         self.assertIn("jump-grab at rope", it.reason)
 
@@ -105,6 +108,44 @@ class TestStandingJumpGrab(unittest.TestCase):
         self.assertEqual(it.action, "up+jump")
         it = c._climb(obs, start, 5.0 + c.cfg.grab_window_s + 0.1)
         self.assertEqual(it.recovered, "abandoned")                   # then the existing abandon / avoidance
+
+
+class TestReviewFixes(unittest.TestCase):
+    """review of 2026-12-03 (B1, S1, S4)."""
+
+    def pressed(self, **kw):
+        c = ctl(stand_jump_grab=True, **kw)
+        leg = jump_leg(c); travelling(c, leg)
+        with mock.patch.object(c, "_marker_still", return_value=True):
+            it = c._travel(*at(c, leg, 0.0), 1.0, fine=None)
+        self.assertEqual(it.action, "up+jump")
+        return c, leg
+
+    def test_no_up_hold_on_an_unknown_position(self):
+        c, leg = self.pressed()
+        obs = SimpleNamespace(marker=None, player=None, t=1.1)
+        for loc in (Loc("MISSING"), Loc("UNCERTAIN", reason="registration not confirmed"),
+                    Loc("UNCERTAIN", reason="no minimap / geometry offset")):
+            self.assertEqual(c._climb(obs, loc, 1.2).state, "PAUSED", loc)
+
+    def test_in_air_rope_frames_are_not_climbing_or_calibration(self):
+        c, leg = self.pressed()
+        r = c.world.links[leg.rope]
+        obs = SimpleNamespace(marker=(leg.x + OFF[0], 97.5), player=None, t=1.2)
+        for k, y in enumerate((r["bottom"] + 0.5, r["bottom"] - 0.5, r["bottom"] + 0.2)):     # rise and fall
+            it = c._climb(obs, Loc("ROPE", x=leg.x, rope=leg.rope, y=y, verified_link=True, offset=OFF), 1.1 + 0.1 * k)
+            self.assertEqual(it.action, "up")
+        self.assertEqual((c.climb_offsets, c.climb_advanced, c.progress), ([], False, None))
+        it = c._climb(obs, Loc("ROPE", x=leg.x, rope=leg.rope, y=r["bottom"] - 1.0, verified_link=True, offset=OFF),
+                      1.0 + 2 * JM.APEX_S + 0.3)
+        self.assertIsNotNone(c.progress)                             # after the airtime: the ordinary climb rules
+
+    def test_strict_validation_keeps_the_screen_requirement(self):
+        c = ctl(stand_jump_grab=True, validate_transitions=True)
+        leg = jump_leg(c); travelling(c, leg)
+        c.climb_offsets = [-1.0, -1.0, -1.0]                         # a calibrated estimate exists
+        it = c._travel(*at(c, leg, 1.0), 1.0, fine=lambda probe: None)     # on the calibrated estimate, no screen hit
+        self.assertEqual(it.recovered, "abandoned"); self.assertIn("no screen measurement", it.reason)
 
 
 if __name__ == "__main__":
