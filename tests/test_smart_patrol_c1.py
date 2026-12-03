@@ -347,6 +347,70 @@ class TestSharedState(unittest.TestCase):
                     self.assertRegex(ses.early, "HP|no movement|character|map")
 
 
+# ------------------------------------------------------------------------------------------------ HP unreadable (D47)
+class TestHpUnreadable(unittest.TestCase):
+    """Combat sessions follow the farm loop's rule (D47): a foreground frame without an HP reading releases every key
+    and pauses - no burst, no potion, no walk on it. Found 2026-12-03 by the end-to-end rehearsal: on recorded HHG II
+    frames without an HP reading the combat session sent 2 attack bursts. Movement-only sessions are unchanged."""
+
+    def unread(self, ses, clk, mv=good_mv):
+        clk.t = round(clk.t + 0.1, 3)
+        return ses.tick(replace(obs_at(clk.t), hp=None), (2, 1, 0.9), mv(clk.t) if callable(mv) else mv, image=BLANK)
+
+    def test_no_burst_and_no_walk_on_a_frame_without_hp(self):
+        kb, es, clk, eng, ses = make([attack(430.0, "right")] * 4 + [Intent("SEARCH", "right", "walk", 3)] * 4)
+        tick(ses, clk, good_mv)                                                  # a burst on a normal frame ...
+        self.assertTrue([e for e in kb.events if e[:2] == ("down", "ctrl")])
+        n, bursts = len(kb.events), ses.attack_gate.status.attacks
+        r = self.unread(ses, clk)                                                # ... none on a frame without HP
+        self.assertEqual(r["sent"], "HP not readable: paused, keys released")
+        self.assertEqual((ses.attack_gate.status.attacks, eng.held), (bursts, set()))
+        self.assertFalse([e for e in kb.events[n:] if e[0] == "down"])
+        self.assertIsNone(ses.stopped)                                           # a pause, not a stop
+
+    def test_a_walk_is_released_at_once_and_resumes_on_the_next_readable_frame(self):
+        kb, es, clk, eng, ses = make([Intent("SEARCH", "right", "walk", 3)] * 6)
+        tick(ses, clk, good_mv); self.assertEqual(eng.held, {"right"})
+        self.unread(ses, clk); self.assertEqual(eng.held, set())
+        tick(ses, clk, good_mv); self.assertEqual(eng.held, {"right"})
+
+    def test_the_stop_after_one_second_is_unchanged(self):
+        kb, es, clk, eng, ses = make([Intent("WAIT", None, "standing", 3)] * 40)
+        tick(ses, clk, good_mv)
+        for _ in range(9):
+            self.unread(ses, clk)
+        self.assertIsNone(ses.stopped)                                           # 0.9 s: paused only
+        for _ in range(3):
+            self.unread(ses, clk)
+        self.assertEqual(ses.stopped, "HP unreadable"); self.assertEqual(ses.blocker["component"], "HP bar reading")
+
+    def test_a_background_frame_is_not_unreadable(self):
+        kb, es, clk, eng, ses = make([Intent("SEARCH", "right", "walk", 3)] * 4)
+        clk.t = round(clk.t + 0.1, 3)
+        r = ses.tick(replace(obs_at(clk.t), hp=None, foreground=False), (2, 1, 0.9), good_mv(clk.t), image=BLANK)
+        self.assertNotEqual(r["sent"], "HP not readable: paused, keys released")   # no verdict (B2), as the farm loop
+
+    def test_movement_only_sessions_are_unchanged(self):
+        kb, es, clk, eng, ses = make([Intent("SEARCH", "right", "walk", 3)] * 4,
+                                     cfg=SmartPatrolConfig(enabled=True, movement_only=True), allow_attack=False)
+        tick(ses, clk, None); self.assertEqual(eng.held, {"right"})
+        r = self.unread(ses, clk, None)
+        self.assertNotEqual(r["sent"], "HP not readable: paused, keys released"); self.assertEqual(eng.held, {"right"})
+
+    def test_closed_loop_with_unreadable_hp_windows(self):
+        """The integrated mock with HP unreadable on 3 % of frames and two 0.5 s windows: no burst and no potion on
+        such a frame, nothing unsafe, no extra stop."""
+        g, ctl, ses, kb, recs, truth, notes = combat_run("104030001", seconds=150, contact_dmg=12.0,
+                                                          unreadable_p=0.03, unreadable=((40.0, 40.5), (90.0, 90.5)))
+        paused = [r for r in recs if r.get("sent") == "HP not readable: paused, keys released"]
+        self.assertGreater(len(paused), 20)
+        self.assertFalse([r for r in paused if r["burst"]])
+        self.assertFalse([r for r in recs if r["burst"] and r.get("hp") is None])
+        self.assertEqual(ses.keydowns_after_stop, 0); self.assertEqual(g.violations, [])
+        self.assertNotEqual(ses.early, "HP unreadable")
+        self.assertGreater(g.kills, 0)                                           # combat still works around the pauses
+
+
 # ------------------------------------------------------------------------------------------------------------ lifecycle
 class TestTickAfterStop(unittest.TestCase):
     def test_a_tick_after_stop_reports_stopped_and_sends_nothing(self):

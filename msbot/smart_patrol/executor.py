@@ -268,6 +268,13 @@ class SmartPatrolSession:
             if obs.player is None:          # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
                 self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
                 self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
+            if not self.ctl.cfg.movement_only and obs.foreground is not False and obs.hp is None:
+                # Combat sessions: the farm loop's rule (D47, msbot/farm/loop.py) - a foreground frame without an HP
+                # reading releases every key at once and pauses; no attack, potion or walk on it. The stop after
+                # hp_unreadable_s above is unchanged. Movement-only sessions keep their validated behaviour (they act
+                # until that stop). Found 2026-12-03: recorded HHG II frames without an HP reading got attack bursts.
+                self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
+                self.engine.release_all(); return self._w(now, None, "HP not readable: paused, keys released")
             walking = bool(self.engine.held & {self.ex.cfg.key_left, self.ex.cfg.key_right})
             if walking and obs.marker is not None:                       # backstop (existing farm-loop guarantee)
                 if self.move_ref is None or abs(obs.marker[0] - self.move_ref[0]) >= 0.3:
