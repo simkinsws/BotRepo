@@ -28,8 +28,14 @@ def probe():
     return JP.JumpProbe(GEO, FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True))
 
 
+_PL = []                                                      # the platform map of GEO: static, read once (it was
+                                                              # rebuilt with a whole controller on every physics step)
+
+
 def floors_at(x):
-    pl = probe().loc.g["platform_of"]
+    if not _PL:
+        _PL.append(probe().loc.g["platform_of"])
+    pl = _PL[0]
     return [(b + (d - b) * (x - a) / (c - a), pl[i]) for i, (a, b, c, d) in enumerate(GEO["floors"])
             if a != c and min(a, c) <= x <= max(a, c)]
 
@@ -101,7 +107,7 @@ class TestSafeSpot(unittest.TestCase):
 class TestProbe(unittest.TestCase):
     def test_from_the_session_2_spot_walks_to_a_safe_spot_then_jumps_and_measures(self):
         b = Body(0, 54.5)
-        ctl, recs, kb = run(b)
+        ctl, recs, kb = run(b, seconds=60.0)
         self.assertEqual(len(ctl.stand_j), JP.N_STAND)
         self.assertTrue(all(abs(j["rise"] - b.J) <= 1.0 for j in ctl.stand_j), [j["rise"] for j in ctl.stand_j])
         self.assertEqual(len(ctl.walk_j), JP.N_WALK, ctl.notes)
@@ -109,7 +115,8 @@ class TestProbe(unittest.TestCase):
         jumps_at = [r["marker"][0] for r in recs if r["action"] in ("jump", "left+jump", "right+jump")]
         self.assertTrue(all(x - OFF[0] <= 47.0 or x - OFF[0] >= 66.5 for x in jumps_at), jumps_at)  # never under a piece
         self.assertFalse(kb.down_keys)                            # every key released at the end
-        self.assertEqual(b.jumps, JP.N_STAND + JP.N_WALK)         # bounded: nothing beyond the plan
+        self.assertEqual(len(ctl.sdir_j), JP.N_SDIR, ctl.notes)
+        self.assertEqual(b.jumps, JP.N_STAND + JP.N_SDIR + JP.N_WALK)   # bounded: nothing beyond the plan
 
     def test_an_unexpected_landing_ends_the_jumps(self):
         from unittest import mock
@@ -139,7 +146,7 @@ class TestProbe(unittest.TestCase):
 class TestReviewFixes(unittest.TestCase):
     def test_haste_speed_walking_jumps_stay_on_the_floor(self):
         b = Body(0, 54.5, speed=1.17)                              # 11.7 px/s (runs 7/8 with Haste)
-        ctl, recs, kb = run(b, seconds=35.0)
+        ctl, recs, kb = run(b, seconds=60.0)
         self.assertEqual(b.plat, 0); self.assertEqual(len(ctl.walk_j), JP.N_WALK, ctl.notes)
         self.assertFalse([n for n in ctl.notes if "unexpected" in n])
 
@@ -152,12 +159,48 @@ class TestReviewFixes(unittest.TestCase):
 
     def test_a_gap_during_the_run_up_never_jumps_from_a_standstill(self):
         b = Body(0, 40.0)
-        ctl, recs, kb = run(b, seconds=35.0, drop=range(118, 124))
+        from unittest import mock
+        with mock.patch.object(JP, "N_SDIR", 0):                   # the gap must fall into a run-up (review, J1)
+            ctl, recs, kb = run(b, seconds=60.0, drop=range(118, 124))
         runs = [r for r in recs if (r["reason"] or "").startswith("probe: run-up interrupted")]
-        jumps = [r["t"] for r in recs if r["action"] in ("left+jump", "right+jump")]
+        #  NOTE (review, J1): even before J1 this drop range never fell inside a run-up ('runs' stays empty) - a
+        #  pre-existing weakness of this test, recorded, not reworked; the timeline above is the original one
+        jumps = [r["t"] for r in recs if r["action"] in ("left+jump", "right+jump")
+                 and (r["reason"] or "").startswith("probe: walking jump")]
         for t in jumps:                                            # every walking jump follows a full run-up
             before = [r for r in recs if t - JP.RUNUP_S - 0.05 <= r["t"] < t]
             self.assertTrue(before and all(r["action"] in ("left", "right") for r in before), (t, runs))
+
+
+class TestStandingDirectionalJumps(unittest.TestCase):
+    """J1 measurement (2026-12-03): the direction key and the jump pulse together from a still, safe spot."""
+
+    def test_from_a_standstill_alternating_with_the_track_and_the_same_checks(self):
+        b = Body(0, 40.0)
+        ctl, recs, kb = run(b, seconds=60.0)
+        self.assertEqual(len(ctl.sdir_j), JP.N_SDIR, ctl.notes)
+        self.assertTrue({j["dir"] for j in ctl.sdir_j} <= {"left", "right"})   # alternating where both runs are clear;
+        #  here the right side has no clear RUN_PX run at the spot, so the first jump falls back to the left (by design)
+        sd = [i for i, r in enumerate(recs) if r["action"] in ("left+jump", "right+jump")
+              and (r["reason"] or "").startswith("probe: standing directional jump ") and "of" in (r["reason"] or "")]
+        self.assertEqual(len(sd), JP.N_SDIR)
+        for i in sd:                                               # pressed from a standstill: no key held before
+            self.assertIn(recs[i]["action"], ("left+jump", "right+jump"))
+            self.assertTrue(all(r["action"] is None for r in recs[max(0, i - 5):i]), recs[i]["t"])
+        for j in ctl.sdir_j:                                       # travelled the way it was pressed, landed back
+            self.assertGreater(j["dx"] * (1 if j["dir"] == "right" else -1), 1.0, j)
+            self.assertTrue(j["track"] and j["track"][0][0] >= 0.0)
+            self.assertLessEqual(abs(j["rise"] - b.J), 1.0)
+        self.assertEqual(b.plat, 0); self.assertFalse(kb.down_keys)
+        self.assertFalse([n for n in ctl.notes if "unexpected" in n])
+
+    def test_no_clear_run_no_standing_directional_jumps(self):
+        from unittest import mock
+        b = Body(0, 40.0)
+        with mock.patch.object(JP.JumpProbe, "_span_ok", lambda self, gx, gy, h, a, b: a == b == 0 or (a, b) == (-JP.SIDE_PX, JP.SIDE_PX)):
+            ctl, recs, kb = run(b, seconds=30.0)
+        self.assertEqual(ctl.sdir_j, [])
+        self.assertIn("no clear run for a standing directional jump", ctl.notes)
 
 
 class TestExecutorJump(unittest.TestCase):

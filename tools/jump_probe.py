@@ -17,6 +17,10 @@ Sequence (bounded):
      2 walks of <= 3 s each; none -> no jumps;
   3. N_STAND standing jumps ('jump': other keys released, one jump-key pulse), each followed by SETTLE_S without keys;
      the marker must be back over the same floor (same platform, gap within BAND), otherwise no further jumps;
+  3b. J1 (2026-12-03): N_SDIR standing DIRECTIONAL jumps - from the same still, safe spot, the direction key and the
+     jump pulse together ('left+jump' / 'right+jump', alternating), the direction held CARRY_S, released, settle, same
+     check; only where a straight safe run of RUN_PX lies in that direction. Each records the marker track ('track':
+     (s since the press, x, y)) and the horizontal travel 'dx' - how far a side jump from a standstill carries;
   4. up to N_WALK walking jumps, only where a straight safe run of RUN_PX lies ahead (sized for <= ~12 px/s): walk
      RUNUP_S, 'left+jump' / 'right+jump', keep walking CARRY_S, release, settle, same check. An observation gap during
      the run-up restarts it (never a jump from a standstill); gaps in the air are counted ('gaps');
@@ -29,7 +33,7 @@ from collections import deque
 from msbot.smart_patrol.controller import Controller, Intent
 from msbot.smart_patrol.localize import BAND, FLOOR_OK, H_MAX, H_MIN, ROPE_X
 
-N_STAND, N_WALK = 4, 2
+N_STAND, N_WALK, N_SDIR = 4, 2, 4
 # Spans sized for walking speeds up to ~12 px/s (Haste, runs 7/8: 11.7) incl. ~3 px glide after release (review):
 # a walking jump holds the key RUNUP_S + CARRY_S (+ tick rounding) -> <= ~17 px + glide < RUN_PX; a walk to the safe
 # spot can overshoot ~1.2 px per tick + glide < SIDE_PX.
@@ -43,6 +47,7 @@ class JumpProbe(Controller):
         self.phase, self.t_phase, self.hist = "WAIT", None, deque(maxlen=40)
         self.base = None; self.stand_j = []; self.walk_j = []; self.walks = 0; self.target = None; self.dir = None
         self.walk_dirs = []; self.notes = []; self.last_t = None
+        self.sdir_j = []; self.cur = None                    # J1: standing directional jumps; the list being measured
 
     # --- geometry at the marker's height (generic; no calibration) -----------------------------------------------
     def _heights(self, gx, gy):
@@ -121,8 +126,8 @@ class JumpProbe(Controller):
         if gap and self.phase == "RUNUP":                          # keys were released: never jump from a standstill
             self._goto("WALKJ", now); self.hist.clear()
             return Intent("WAIT", None, "probe: run-up interrupted by an observation gap - restarting later")
-        if gap and self.phase in ("CARRY", "SETTLE") and (self.walk_j or self.stand_j):
-            (self.walk_j or self.stand_j)[-1]["gaps"] = (self.walk_j or self.stand_j)[-1].get("gaps", 0) + 1
+        if gap and self.phase in ("CARRY", "SCARRY", "SETTLE") and self.cur:
+            self.cur[-1]["gaps"] = self.cur[-1].get("gaps", 0) + 1
         dt = now - self.t_phase
         P = self.phase
         if P == "WAIT":
@@ -144,24 +149,53 @@ class JumpProbe(Controller):
             return Intent("TRAVEL", self.dir, f"probe: walking {self.dir} to the safe spot x {self.target:.1f}")
         if P == "STAND":
             if len(self.stand_j) >= N_STAND:
-                self._goto("WALKJ", now); return Intent("WAIT", None, "probe: standing jumps done")
+                self._goto("SDIR", now); return Intent("WAIT", None, "probe: standing jumps done")
             if not self.safe(gx, gy) or not self._probe_still(now):  # re-checked before every jump (knock-back)
                 self._goto("WAIT", now); return Intent("WAIT", None, "probe: spot no longer safe / still - re-checking")
             self.stand_j.append({"t": now, "base": gy, "min": gy, "f": self._floor_id(gx, gy)}); self._goto("SETTLE", now)
+            self.cur = self.stand_j
             return Intent("RECOVER", "jump", f"probe: standing jump {len(self.stand_j)} of {N_STAND}")
+        if P == "SDIR":                                             # J1: standing directional jumps
+            if len(self.sdir_j) >= N_SDIR:
+                self._goto("WALKJ", now); return Intent("WAIT", None, "probe: standing directional jumps done")
+            if not self.safe(gx, gy) or not self._probe_still(now):  # re-checked before every jump (knock-back)
+                self._goto("WAIT", now); return Intent("WAIT", None, "probe: spot no longer safe / still - re-checking")
+            h = self._floor(gx, gy)
+            for d, s in (("right", 1), ("left", -1)) if len(self.sdir_j) % 2 == 0 else (("left", -1), ("right", 1)):
+                if h is not None and self._span_ok(gx, gy, h, min(0.0, s * RUN_PX), max(0.0, s * RUN_PX)):
+                    self.dir = d
+                    self.sdir_j.append({"t": now, "base": gy, "min": gy, "dir": d, "x0": gx, "track": [],
+                                        "f": self._floor_id(gx, gy)})
+                    self.cur = self.sdir_j; self._goto("SCARRY", now)
+                    return Intent("RECOVER", f"{d}+jump",
+                                  f"probe: standing directional jump {len(self.sdir_j)} of {N_SDIR} ({d})")
+            self.notes.append("no clear run for a standing directional jump"); self._goto("WALKJ", now)
+            return Intent("WAIT", None, "probe: no clear run - no standing directional jumps")
+        if P == "SCARRY":
+            j = self.sdir_j[-1]
+            j["min"] = min(j["min"], gy); j["track"].append((round(now - j["t"], 3), gx, gy))
+            if dt < CARRY_S:
+                return Intent("TRAVEL", self.dir, "probe: holding the direction through the standing jump")
+            self._goto("SETTLE", now)
+            return Intent("WAIT", None, "probe: standing directional jump released, settling")
         if P == "SETTLE":
-            j = (self.walk_j or self.stand_j)[-1]; kind = "walking" if self.walk_j else "standing"
+            j = self.cur[-1]
+            kind = {id(self.walk_j): "walking", id(self.sdir_j): "standing directional"}.get(id(self.cur), "standing")
             j["min"] = min(j["min"], gy)
+            if "track" in j:
+                j["track"].append((round(now - j["t"], 3), gx, gy))
             if dt < SETTLE_S:
                 return Intent("WAIT", None, "probe: in the air / settling")
             rise = round(j["base"] - j["min"], 2); j["rise"] = rise; j["end"] = gy
+            if "x0" in j:
+                j["dx"] = round(gx - j["x0"], 2)
             f, f0 = self._floor_id(gx, gy), j.pop("f")                # the same floor under the marker again?
             back = f is not None and f0 is not None and bool(f[1] & f0[1]) and abs(f[0] - f0[0]) <= BAND
             if not back:
                 self.notes.append(f"unexpected landing after a {kind} jump (dy {gy - j['base']:+.1f})")
                 self._goto("DONE", now)
                 return Intent("WAIT", None, f"probe: {kind} jump landed {gy - j['base']:+.1f} px away - no more jumps")
-            self._goto("WALKJ" if kind == "walking" else "STAND", now)
+            self._goto({"walking": "WALKJ", "standing directional": "SDIR"}.get(kind, "STAND"), now)
             return Intent("WAIT", None, f"probe: {kind} jump apex rise {rise:.1f} px (marker), back on the same floor")
         if P == "WALKJ":
             if len(self.walk_j) >= N_WALK:
@@ -177,7 +211,7 @@ class JumpProbe(Controller):
             if dt < RUNUP_S:
                 return Intent("TRAVEL", self.dir, f"probe: run-up {self.dir}")
             self.walk_j.append({"t": now, "base": gy, "min": gy, "dir": self.dir, "f": self._floor_id(gx, gy)})
-            self._goto("CARRY", now)
+            self.cur = self.walk_j; self._goto("CARRY", now)
             return Intent("RECOVER", f"{self.dir}+jump", f"probe: walking jump {len(self.walk_j)} of {N_WALK} ({self.dir})")
         if P == "CARRY":
             self.walk_j[-1]["min"] = min(self.walk_j[-1]["min"], gy)

@@ -636,7 +636,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             summary["profile"] = {"error": f"{type(err).__name__}: {err}"}
         if args.probe:                                                       # the experiment's own measurements
             summary["probe"] = dict(kind=args.probe, stand=getattr(ctl, "stand_j", None), walk=getattr(ctl, "walk_j", None),
-                                    notes=getattr(ctl, "notes", None))
+                                    sdir=getattr(ctl, "sdir_j", None), notes=getattr(ctl, "notes", None))
         if args.rb8_log:                                     # AFTER every key is released and input ownership is given up
             alive = None
             if diag is not None:
