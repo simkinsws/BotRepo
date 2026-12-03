@@ -646,7 +646,10 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - Invalid sensing never sends a key; `--validate` is unchanged.
     - Session checks `session_checks.recovery`: P1 silent pause > 6 s on valid sensing, P2 climbing without a cause, episode outcomes recovered / stopped / unresolved x valid / invalid.
     - A functional stop is safe termination, NOT success.
-    - Live: UNVERIFIED.
+    - Live (one granted Monkey Swamp I session, batch 20261203-212958): Step 1 NOT EXERCISED, with 0 probes. The session ended at 102.8 s by the existing 'character lost' stop: after a knock-back onto the swamp ground the tall foreground grass hides the player. That is invalid sensing, and the stop was correct.
+      - NEW open product issue: a player-occlusion blind spot on the MS1 ground, the same class as P-1.
+      - EXP +770 (sessions 1 / 2: +0). The dead-end exit 7 -> 9 was verified live for the first time.
+      - Step 1 live: still UNVERIFIED.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
