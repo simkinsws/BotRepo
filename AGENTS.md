@@ -647,9 +647,23 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - Session checks `session_checks.recovery`: P1 silent pause > 6 s on valid sensing, P2 climbing without a cause, episode outcomes recovered / stopped / unresolved x valid / invalid.
     - A functional stop is safe termination, NOT success.
     - Live (one granted Monkey Swamp I session, batch 20261203-212958): Step 1 NOT EXERCISED, with 0 probes. The session ended at 102.8 s by the existing 'character lost' stop: after a knock-back onto the swamp ground the tall foreground grass hides the player. That is invalid sensing, and the stop was correct.
-      - NEW open product issue: a player-occlusion blind spot on the MS1 ground, the same class as P-1.
+      - NEW open product issue P-10, UNRESOLVED: the character-recognition blind spot behind foreground vegetation (the MS1 ground grass), the same class as P-1. Documented in `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/PRODUCT_EFFECTIVENESS_PROPOSAL.md` section 2. The `character lost` safety stop stays UNCHANGED: never weaken it to work around P-10.
       - EXP +770 (sessions 1 / 2: +0). The dead-end exit 7 -> 9 was verified live for the first time.
-      - Step 1 live: still UNVERIFIED.
+    - User decision (2026-12-03): Step 1 is preserved as an OFFLINE engineering milestone, its live effect marked NOT EXERCISED. Do not repeat the same live validation at this stage. Proceed with Step 2 (offline). Step 3 and unrelated improvements stay out of scope.
+  - Step 2, a stance that needs evidence (OFFLINE engineering milestone; commit 7e9d582, tag `step2-stance-offline`; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STEP2_STANCE_REPORT.md`). Product mode only; `--validate` unchanged.
+    - `Controller.stance`:
+      - standing on p (a confirmed platform);
+      - hanging on r: cause AND response (the bot's own up / down + observed climbing on the leg's rope);
+      - unknown: at the start, and after a gap or invalid sensing within `CAUSE_S` 1.5 s of a cause.
+    - While standing with no cause (patrol, travel, a jump leg's approach; never a climb, after a jump press or in a walk-off), a ROPE or unexplained reading on valid sensing is held as that platform when its floor explains the marker (`Localizer.stand_fit`: BAND 1.5, `END_TOL` 1.5 beyond the ends).
+    - Replaced: the natural entry is refused while 'standing here' with no cause; the standing rule's `near_rope` guard is bypassed where the stance holds.
+    - Not done: the one x frame (it would move accepted take-off / turn / alignment points at once), the stacked-rope and ladder hanging rules, calibration `near_rope`.
+    - Evidence:
+      - sizing table, 9 catalog maps: standing read as rope 0-0.45 % -> 0-0.05 %, unexplained 0.9-2.4 % -> 0.08-0.23 %;
+      - decision identity, 76 recorded sessions: strict 65 / 65 identical; product 64 / 76, the 12 differences in the ambiguous zone (MS1 s2: no false natural entry);
+      - one independent review: no blocker; M1 / M2 fixed;
+      - targeted 15 modules, 156 OK.
+    - Live: NOT VALIDATED. The proposed check (review: MS1 + one unseen map, first 300 s) awaits the user's map, MS1 and storage decisions (report section 8).
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
