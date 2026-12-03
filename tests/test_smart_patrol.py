@@ -168,11 +168,13 @@ class TestParts(unittest.TestCase):
         _, ctl, sink, out, _ = S.run("104040001", 1, 10, game=g,
                                      hook=lambda k, g: truth.append(g.s.platform if g.s.rope is None else None))
         self.assertFalse([it for it in out if it.recovered == "startup step"])
-        self.assertEqual(ctl.platform, 0)
         self.assertTrue(CAL_MIN <= ctl.loc.height() <= CAL_MAX)
         self.assertAlmostEqual(ctl.loc.height(), g.h, delta=0.5)                  # the true marker height, not a piece
         active = [(it.platform, p) for it, p in zip(out, truth) if it.state in ("SEARCH", "TRAVEL")]
         self.assertTrue(active)                                                   # it patrols
+        self.assertEqual(active[0][0], 0)                                         # calibrated on its own platform
+        # (F1, 2026-12-03: the bot may then leave platform 0 by a monster goal - this mock enables the rope jump-grab -
+        #  so the platform at the END of the run is no longer the calibration's result; the check below still holds)
         self.assertFalse([a for a in active if a[0] != a[1]])                     # never on a wrong platform
 
     def test_monster_sources_share_one_interface(self):
