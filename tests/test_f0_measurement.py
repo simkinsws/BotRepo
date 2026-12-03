@@ -57,16 +57,22 @@ class TestFunnel(unittest.TestCase):
         sc = c.farm_cfg.screen_px_per_minimap_px
         self.assertAlmostEqual(seen[1][1] - seen[0][1], (300 - 452) / sc, places=6)   # map y from the screen height
 
-    def combat(self, seconds=60, patch_funnel=False):
-        g = CombatGame("104030001", 1, contact_dmg=8.0, **CombatGame.MEASURED)
-        p = mock.patch.object(Controller, "_funnel", lambda *a, **k: None) if patch_funnel else mock.patch.dict({})
-        with p:
-            return run_vitals("104030001", 1, seconds, game=g, cfg=COMBAT, exec_cfg=ExecConfig(allow_attack=True))
+    def combat(self, mid="104030001", seconds=60, old=False):
+        """old: the pre-F0 platform test (no 'seen' list) and no funnel at all - the decisions must be the same."""
+        g = CombatGame(mid, 1, contact_dmg=8.0, **CombatGame.MEASURED)
+        orig = Controller._on_platform
+        no_funnel = mock.patch.object(Controller, "_funnel", lambda *a, **k: None)
+        no_seen = mock.patch.object(Controller, "_on_platform", lambda self, obs, loc, mv, seen=None: orig(self, obs, loc, mv))
+        with (no_funnel if old else mock.patch.dict({})), (no_seen if old else mock.patch.dict({})):
+            return run_vitals(mid, 1, seconds, game=g, cfg=COMBAT, exec_cfg=ExecConfig(allow_attack=True))
 
     def test_the_session_row_carries_the_funnel_on_farm_ticks_only(self):
-        recs = self.combat()[4]
+        recs = self.combat("105050000", 120)[4]                         # Ant Tunnel I: the mock bot changes platforms
         farm = [r for r in recs if r.get("funnel")]
         self.assertTrue(farm)
+        legs = [r for r in recs if r.get("state") in ("TRAVEL", "CLIMB", "JUMP")]
+        starts = [b for a, b in zip(recs, recs[1:]) if b in legs and a.get("state") in ("SEARCH", "WAIT", "APPROACH", "ATTACK")]
+        self.assertTrue(starts, "no leg started in this run: the check below would be vacuous")
         for r in recs:
             if r.get("state") in ("TRAVEL", "CLIMB", "JUMP", "RECOVER", "PAUSED", "LATCHED", None):
                 self.assertIsNone(r.get("funnel"), r)
@@ -77,7 +83,7 @@ class TestFunnel(unittest.TestCase):
         self.assertTrue(any(r["funnel"]["rec"] for r in farm))          # the mock's monsters were seen
 
     def test_computing_the_funnel_never_changes_a_decision(self):
-        a, b = self.combat(), self.combat(patch_funnel=True)
+        a, b = self.combat(), self.combat(old=True)
         key = lambda recs: [(r.get("state"), r.get("action"), r.get("reason"), r.get("sent")) for r in recs]   # noqa: E731
         self.assertEqual(key(a[4]), key(b[4]))
 
@@ -104,6 +110,10 @@ class TestEngagement(unittest.TestCase):
         self.assertEqual(e["time_s"]["legs"], 2.0)
         self.assertEqual(e["legs"], dict(verified=1, failed=2, finished=3, verified_share=0.333))
         self.assertEqual(e["displacements"], 2); self.assertEqual(e["bursts"], 1)
+        knocked = [row(0.0, state="CLIMB", reason="climbing up rope 2"),                # a climb knocked off elsewhere
+                   row(0.2, state="WAIT", reason="unsanctioned level change: platform 14 -> 0 - displaced",
+                       recovered="displaced")]
+        self.assertEqual(SC.engagement(knocked)["legs"]["failed"], 1)
 
     def test_double_taps_and_unanswered_hp_drops(self):
         tap = "tap left: sent (not yet confirmed by the game)"
@@ -118,6 +128,18 @@ class TestEngagement(unittest.TestCase):
         e = SC.engagement(rows)
         self.assertEqual(e["double_taps"], 1)
         self.assertEqual((e["hp_drops"], e["hp_drops_unanswered"]), (2, 1))
+        jump = "hold right; jump: sent (not yet confirmed by the game)"
+        held = [row(0.0, sent="hold right: holding (key-down sent)", held=["right"]), row(0.15, sent=jump, held=["right"])]
+        self.assertEqual(SC.engagement(held)["double_taps"], 0)               # walk key-down, then walk+jump while held
+        fresh = [row(0.0, sent=tap.replace("left", "right"), held=[]), row(0.15, sent=jump, held=["right"])]
+        self.assertEqual(SC.engagement(fresh)["double_taps"], 1)              # walk+jump with the key not held: a press
+        kept = [row(0.0, sent="hold right: holding (key-down sent)", held=["right"]),
+                row(0.1, sent="hold right: holding (lease renewed)", held=["right"]), row(0.15, sent=jump, held=["right"])]
+        self.assertEqual(SC.engagement(kept)["double_taps"], 0)               # right held all along: no second press
+        refused = [row(0.0, sent="tap left: sent (not yet confirmed by the game)"),
+                   row(0.1, sent="turning left (facing right): game window is not in front - nothing sent")]
+        self.assertEqual(SC.engagement(refused)["double_taps"], 0)            # a refused turn is not a press
+        self.assertEqual(SC.engagement([row(0.0), row(1.0)])["hp_drops"], None)   # no HP in the log: not measured
 
     def test_funnel_shares_and_reachable_idle(self):
         c = fsoe()
@@ -138,6 +160,10 @@ class TestEngagement(unittest.TestCase):
         self.assertEqual(e["funnel"]["own_platform_share"], 0.25)
         self.assertEqual(e["funnel"]["recognised_share"], 0.75)
         self.assertNotIn("reachable_idle_s", SC.engagement(rows))       # without the map: not measured
+        mo = [row(0.0, funnel={"rec": None, "movement_only": True}), row(1.0, funnel={"rec": None, "movement_only": True})]
+        self.assertIsNone(SC.engagement(mo)["funnel"])                   # movement-only: nothing was looked for
+        aside = [row(0.0, funnel=f([(140.0, 150.0)], own=1)), row(1.0)]  # fresh own target, but a no-target decision
+        self.assertEqual(SC.engagement(aside)["funnel"]["planner_set_aside_s"], 1.0)
 
     def test_the_check_report_includes_engagement(self):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)

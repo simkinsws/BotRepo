@@ -14,15 +14,22 @@ Coverage (reported, not judged): platforms the session stood on, accepted level 
 
 Engagement (F0, 2026-12-03; measurement only, PRODUCT_EFFECTIVENESS_PROPOSAL.md revision 3), from the same log:
   time shares   fighting (APPROACH / ATTACK / the engagement hold), no target (SEARCH / 'no monster' / cached-list
-                WAITs), legs (TRAVEL / CLIMB / JUMP / RECOVER and the leg-end WAITs), paused (PAUSED / LATCHED / none);
+                WAITs), legs (TRAVEL / CLIMB / JUMP / RECOVER and the leg-end WAITs), paused (PAUSED / LATCHED / none),
+                other (every other WAIT: boundary / height / old-observation waits, abandoned / displaced rows);
                 each tick weighs the time to the next tick (at most 1 s);
-  legs          finished = verified level changes + failed legs ('abandoned', or a leg that landed elsewhere);
+  legs          FINISHED legs = verified level changes + failed legs ('abandoned', a jump / drop that landed elsewhere,
+                or a displacement straight out of a TRAVEL / CLIMB / JUMP row); legs still running at the end are not
+                counted;
   displacements every 'displaced' event (falls and landings elsewhere);
   double taps   two key-downs of the same direction less than DOUBLE_TAP_S apart (watch: the character's double-tap
-                skill; taps, turn taps, walk and jump key-downs - not compound holds);
+                skill): taps and turn taps that were sent, walk key-downs, and a walk+jump only when that walk key was not
+                already held (the compound text does not say); compound holds (left+up) are not counted;
   HP drops      contacts with damage: HP drops (grouped within 1 s) with no attack burst sent within ANSWER_S after;
-  funnel        on the FARM ticks that logged one (F0): time with a recognised monster, with one accepted on the bot's own
-                platform (E4 / I-criteria), with a fresh list;
+                None (not measured) when the log has no HP reading (potions not configured);
+  funnel        on the planner's own FARM decisions that logged one (F0; not movement-only): time with a recognised
+                monster, with one accepted on the bot's own platform (E4 / I-criteria), with a fresh list, and with an
+                accepted fresh target that the planner still set aside (its slope / boundary rules: a no-target decision);
+                monster map positions use the bot's position at the tick (the picture may be up to ~0.8 s older);
   reachable idle (O-3, needs the map's Controller): no-target time while a recognised monster stands, by the geometry,
                 on ANOTHER platform that today's executable transitions reach and can come back from."""
 import json
@@ -33,8 +40,9 @@ from pathlib import Path
 FUTURE_TOL_MS = 50.0
 DOUBLE_TAP_S = 0.2
 ANSWER_S = 2.0
-_KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right)(?:: holding \(key-down sent\)|; jump: sent)"
-                      r"|turning (left|right))")                     # compound holds (left+up) are not counted
+_KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right): holding \(key-down sent\)"
+                      r"|turning (left|right) \(facing \w+\): sent)")   # compound holds (left+up) are not counted
+_WALK_JUMP = re.compile(r"^hold (left|right); jump: sent")             # counted only when that key was not held
 GOAL_JUMP_MARGIN = 0.3    # minimap px under the usable rise: a jump a monster goal may use (proposal revision 3, F1)
 
 
@@ -114,16 +122,24 @@ def engagement(rows, ctl=None):
                time_share={k: round(v / total, 4) for k, v in sorted(share.items())},
                time_s={k: round(v, 1) for k, v in sorted(share.items())})
     verified = sum(1 for r in ticks if r.get("level_change") and r.get("verified") is not False)
-    failed = sum(1 for r in ticks if r.get("recovered") == "abandoned" or
-                 (r.get("recovered") == "displaced" and "leg: landed on platform" in str(r.get("reason") or "")))
+    legs_st = ("TRAVEL", "CLIMB", "JUMP")
+    failed = sum(1 for i, r in enumerate(ticks) if r.get("recovered") == "abandoned" or
+                 (r.get("recovered") == "displaced" and ("leg: landed on platform" in str(r.get("reason") or "")
+                                                        or (i > 0 and ticks[i - 1].get("state") in legs_st))))
     out["legs"] = dict(verified=verified, failed=failed, finished=verified + failed,
                        verified_share=None if verified + failed == 0 else round(verified / (verified + failed), 3))
     out["displacements"] = sum(1 for r in ticks if r.get("recovered") == "displaced")
-    downs = []
+    downs, held = [], []
     for r in ticks:
-        m = _KEYDOWN.match(str(r.get("sent") or ""))
+        sent = str(r.get("sent") or "")
+        m = _KEYDOWN.match(sent)
         if m:
             downs.append((r["t"], next(g for g in m.groups() if g)))
+        else:
+            w = _WALK_JUMP.match(sent)
+            if w and w.group(1) not in held:                       # a walk+jump that pressed the walk key now
+                downs.append((r["t"], w.group(1)))
+        held = r.get("held") or []
     out["double_taps"] = sum(1 for a, b in zip(downs, downs[1:]) if a[1] == b[1] and b[0] - a[0] < DOUBLE_TAP_S)
     bursts = [r["t"] for r in ticks if str(r.get("sent") or "").startswith("attack burst") and ": sent" in str(r.get("sent"))]
     out["bursts"] = len(bursts)
@@ -136,9 +152,11 @@ def engagement(rows, ctl=None):
             last = r["t"]
         if hp is not None:
             prev = hp
-    out["hp_drops"] = len(drops)
-    out["hp_drops_unanswered"] = sum(1 for t in drops if not any(t <= b <= t + ANSWER_S for b in bursts))
-    fun = [(r, d) for r, d in zip(ticks, dt) if r.get("funnel")]
+    has_hp = any(r.get("hp") is not None for r in ticks)
+    out["hp_drops"] = len(drops) if has_hp else None
+    out["hp_drops_unanswered"] = (sum(1 for t in drops if not any(t <= b <= t + ANSWER_S for b in bursts))
+                                  if has_hp else None)
+    fun = [(r, d) for r, d in zip(ticks, dt) if r.get("funnel") and not r["funnel"].get("movement_only")]
     if fun:
         ft = sum(d for _, d in fun) or 1.0
         out["funnel"] = dict(
@@ -146,6 +164,8 @@ def engagement(rows, ctl=None):
             recognised_share=round(sum(d for r, d in fun if (r["funnel"].get("rec") or 0) > 0) / ft, 4),
             own_platform_share=round(sum(d for r, d in fun if (r["funnel"].get("own") or 0) > 0) / ft, 4),
             fresh_share=round(sum(d for r, d in fun if r["funnel"].get("fresh")) / ft, 4),
+            planner_set_aside_s=round(sum(d for r, d in fun if (r["funnel"].get("own") or 0) > 0 and r["funnel"].get("fresh")
+                                          and activity(r) == "no_target"), 1),
             set_aside=dict(ends=sum(r["funnel"].get("ends") or 0 for r, _ in fun),
                            level=sum(r["funnel"].get("level") or 0 for r, _ in fun)))
         if ctl is not None:
