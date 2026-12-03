@@ -330,6 +330,21 @@ class TestJ1bFrameAge(unittest.TestCase):
         it = c._jump(SimpleNamespace(t=8.0), Loc("PLATFORM", platform=9, x=tx - 4.0), None, 10.0)
         self.assertEqual(it.action, "right")                       # the age is capped (max_obs_age_s): no wild guess
 
+    def test_an_old_frame_never_fires_or_turns_back_before_the_run_is_under_way(self):
+        from types import SimpleNamespace
+        from msbot.smart_patrol.localize import Loc
+        c = ctl(); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 11.5
+        e = next(x for x in c.jump_edges[9] if x.to == 13)
+        tx, _ = c._side_plan(e)
+        x = tx - 0.5                                               # review scenario C: standing just behind tx
+        c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=x), 0.0, tx)
+        c.jphase, c.jrun = "run", x                                # the run starts HERE: not under way yet
+        it = c._jump(SimpleNamespace(t=9.75), Loc("PLATFORM", platform=9, x=x), None, 10.0)
+        self.assertEqual((it.action, c.jphase), ("right", "run"))  # no press, no false 'past' from the old frame
+        it = c._jump(SimpleNamespace(t=9.75), Loc("PLATFORM", platform=9, x=x + 0.5), None, 10.1)
+        self.assertEqual(it.action, "right+jump")                  # under way: the press
+
+
 
 if __name__ == "__main__":
     unittest.main()

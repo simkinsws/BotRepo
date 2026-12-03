@@ -768,17 +768,19 @@ class Controller:
             # J1b (2026-12-03, P-7): the frame is already old when the decision is made (capture -> tick); a running
             # character is that much farther on (live: pressed 2.3 px before 9's end on the log while the video showed
             # it at the end). Decide on the position extrapolated over the frame's age at the walking speed.
+            # Only for the press, and only once the run is under way (review: the 'past' check stays on the raw
+            # position, so the extrapolation can make the press earlier, never add a re-run-up).
+            under_way = self.jrun is not None and (loc.x - self.jrun) * s >= 0.5
             age = min(max(now - obs.t, 0.0), self.farm_cfg.max_obs_age_s) if obs is not None else 0.0
-            xp = loc.x + s * self.walk_speed_steady * age if self.jrun is not None else loc.x
-            if (xp - tx) * s > 1.0:                                              # past the window: run up again
+            xp = loc.x + s * self.walk_speed_steady * age if under_way else loc.x
+            if (loc.x - tx) * s > 1.0:                                           # past the window: run up again
                 self.jphase = "approach"
                 return Intent("JUMP", None, f"jump leg: past the take-off point x {tx:.1f} - running up again",
                               self.platform)
             # fire only once the run is UNDER WAY toward the take-off (>= 0.5 px moved in the jump direction since it
             # began): a frame read while still walking back to the run-up start could fire a reversed, early jump
             # (model, 10.3 px/s + 1 px bias: 13 -> 14 started 2 px early and fell short)
-            if ((xp - tx) * s >= -self.walk_speed_steady * 0.1 and self.jrun is not None
-                    and (loc.x - self.jrun) * s >= 0.5):                         # one frame of latency
+            if under_way and (xp - tx) * s >= -self.walk_speed_steady * 0.1:     # one frame of latency
                 self.jphase, self.jt = "fly", now
                 return Intent("JUMP", f"{e.direction}+jump", f"jump: side jump {e.start} -> {e.to} at x {loc.x:.1f} "
                               f"(frame {age * 1000:.0f} ms old, x now ~{xp:.1f})", self.platform)
