@@ -193,12 +193,7 @@ class TestExitDrops(unittest.TestCase):
                 for e in es:
                     self.assertIn(e, raw.get(p, []), (mid, p))                                       # real drops
                     self.assertNotIn(e.to, grp, (mid, p))
-                    seen, todo = {e.to}, [e.to]                                                       # reaches main
-                    while todo:
-                        for v in ex[todo.pop()]:
-                            if v not in seen:
-                                seen.add(v); todo.append(v)
-                    self.assertTrue(seen & main, (mid, p, e.to))
+                    self.assertIn(e.to, main, (mid, p, e.to))                    # lands IN the main network (review)
 
     def test_ms1_arrival_platform_has_a_way_out_and_the_patrol_takes_it(self):
         from types import SimpleNamespace
@@ -214,6 +209,20 @@ class TestExitDrops(unittest.TestCase):
             off.platform, off.height_trusted, off.walk_speed_steady = 7, True, 8.0
             off.nav.has_unvisited = lambda q: False
             self.assertIsNone(off._start_drop(7, SimpleNamespace(x=e.x), None, 1.0))       # today's trap
+
+
+    def test_exits_are_offered_beside_internal_drops_and_despite_the_coverage_round(self):
+        from types import SimpleNamespace
+        c = self.mctl(self.MS1)
+        c.platform, c.height_trusted, c.walk_speed_steady, c.walk_speed = 7, True, 8.0, 8.0
+        c.nav.has_unvisited = lambda q: False
+        exits = c.exit_drops[7]
+        c.drop_seen = {e.to for e in exits}                          # every exit target already seen this round
+        internal = JM.JumpEdge(7, 7, "drop", exits[0].x, None, 0.0, 0.0, lo=exits[0].lo, hi=exits[0].hi, drop=3.0)
+        c.drop_edges_base = {**c.drop_edges_base, 7: [internal]}       # (review: an internal kept drop in the group)
+        c.drop_seen.add(7)
+        it = c._start_drop(7, SimpleNamespace(x=exits[0].x), None, 1.0)
+        self.assertIsNotNone(it); self.assertIn(f"drop leg: platform 7 -> {exits[0].to}", it.reason)
 
 
 if __name__ == "__main__":

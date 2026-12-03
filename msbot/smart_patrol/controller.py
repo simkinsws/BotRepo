@@ -202,10 +202,10 @@ class Controller:
 
     def _exit_drops(self, de, g):
         """{p: [drop edges]} out of DEAD-END platform groups: a strongly connected component of g that no edge enters
-        from outside (only a start or an unmodelled fall puts the bot there, and it can never come back) and that has
-        no executable exit (rope leg, rope-less T1 jump, kept drop) of its own. Its drops are kept only when the landing
-        reaches the main network (the largest component) over today's executable transitions - never a new trap.
-        Generic: geometry and the executable graph only."""
+        from outside (only a start, an unmodelled fall or an N1 goal jump puts the bot there; the patrol can never come
+        back) and that has no executable exit (rope leg, rope-less T1 jump, kept drop) of its own. Its drops are kept
+        only when they land IN the main network (the largest component) - never a new trap (review). Generic: geometry
+        and the executable graph only."""
         comp = JM.scc(list(self.world.spans), g)
         entered = {comp[v] for u, vs in g.items() for v in vs if comp[u] != comp[v]}
         size = {}
@@ -234,7 +234,7 @@ class Controller:
             if any(comp[q] != c for p in group for q in ex[p]):
                 continue                                                  # it has an exit of its own: unchanged
             for p in group:
-                keep = [e for e in de.get(p, ()) if comp[e.to] != c and e.to in to_main]
+                keep = [e for e in de.get(p, ()) if comp[e.to] != c and comp[e.to] == main]
                 if keep:
                     out[p] = keep
         return out
@@ -610,8 +610,8 @@ class Controller:
         validation and recovery gates as T1; a walk-off only at a walking speed its landing range covers and never where
         walking found a physical edge before the end. The drops N1 adds only on an N1 excursion (self.n1_trip)."""
         drops = self.drop_edges if self.n1_trip else self.drop_edges_base
-        if p in self.exit_drops and not drops.get(p):
-            drops = {**drops, p: self.exit_drops[p]}                     # a dead-end start: its way out (patrol only)
+        if p in self.exit_drops:                                         # a dead-end group: its ways out (patrol only),
+            drops = {**drops, p: list(drops.get(p, ())) + self.exit_drops[p]}   # besides drops inside the group
         if (not drops or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
                 or p not in drops or self.nav.has_unvisited(p)):
             return None
@@ -620,7 +620,8 @@ class Controller:
             return None                                          # T1 leads home from here
         ok = lambda e: self._ekey(e) not in self.jump_blocked and (e.kind == "drop" or (              # noqa: E731
             self.walk_speed_steady <= JM.OFF_SPEED and (e.start, e.direction) not in self.edges))
-        cand = [e for e in drops[p] if ok(e) and e.to not in self.drop_seen]
+        exits = self.exit_drops.get(p, ())                               # (never held back by the coverage round)
+        cand = [e for e in drops[p] if ok(e) and (e.to not in self.drop_seen or e in exits)]
         if not cand:
             if not any(ok(e) and e.to not in self.drop_seen for s in self.drop_seen for e in drops.get(s, ())):
                 self.drop_seen = {p}                             # nothing unseen is reachable by a drop: a new round,
