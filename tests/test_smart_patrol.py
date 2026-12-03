@@ -129,7 +129,8 @@ class TestParts(unittest.TestCase):
         def sharp(at, top=0.8, rest=0.3):
             return lambda crop, geo, dx, dy: top if (dx, dy) == at else rest
         with mock.patch("msbot.geometry.load_files"), mock.patch("msbot.geometry.register") as register, \
-                mock.patch("msbot.geometry.art_corr") as art:
+                mock.patch("msbot.geometry.art_corr") as art, \
+                mock.patch("msbot.geometry.art_candidates", return_value=[]):     # no art-stage candidates here
             reg = RegistrationOffset("geometry", "minimap")
             crop = np.zeros((8, 8), dtype=np.uint8)
             ret = [(1, 0, 0)]                                              # the full search asks for its regions (a list)

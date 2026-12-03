@@ -183,6 +183,63 @@ def register(crop, geo, dxs=None, dys=None, step=1, art_x=0, sized=False, region
     return out
 
 
+def art_corr_map(crop, geo, dxs, dys):
+    """art_corr for EVERY (dx, dy) in dys x dxs at once -> float64 array [len(dys), len(dxs)], NaN where art_corr
+    returns None (fewer than 50 art pixels overlap, or no variance). The same masked per-channel Pearson formula,
+    computed from FFT cross-correlations of the crop (and its square) with the art mask and the art (verified against
+    art_corr to ~1e-7). Offsets without any overlap are NaN, as art_corr's None. The crop-independent terms are cached
+    in geo for the LATEST crop shape only (bounded; the minimap rectangle lock keeps one shape per map)."""
+    H, W = crop.shape[:2]; h, w = geo["art"].shape[:2]; Ny, Nx = H + h - 1, W + w - 1
+    F = lambda x: np.fft.rfft2(x, (Ny, Nx))
+    I = lambda x: np.fft.irfft2(x, (Ny, Nx))
+    cached = geo.get("_art_map")
+    if cached is None or cached[0] != (H, W):
+        M = (geo["art"].astype(np.int32).sum(axis=2) > 0).astype(np.float64)
+        t = geo["art"].astype(np.float64); t = (t - t[M > 0].mean(0)) * M[..., None]   # Pearson is shift-invariant
+        fV = F(np.ones((H, W))); fM = np.conj(F(M)); ft = [np.conj(F(t[..., c])) for c in range(3)]
+        n = I(fV * fM); St = [I(fV * f) for f in ft]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vt = I(fV * np.conj(F((t ** 2).sum(axis=2)))) - sum(s ** 2 for s in St) / n
+        cached = geo["_art_map"] = ((H, W), (fM, ft, n, St, vt))
+    fM, ft, n, St, vt = cached[1]
+    a = crop.astype(np.float64); a = a - a.reshape(-1, 3).mean(0)
+    fa = [F(a[..., c]) for c in range(3)]
+    Sa = [I(f * fM) for f in fa]
+    Sat = I(sum(f * g for f, g in zip(fa, ft)))
+    Saa = I(F((a ** 2).sum(axis=2)) * fM)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        num = Sat - sum(x * y for x, y in zip(Sa, St)) / n
+        va = Saa - sum(x ** 2 for x in Sa) / n
+        r = num / np.sqrt(va * vt)
+    r[(n < 49.5) | ~(va * vt > 0)] = np.nan
+    out = r[np.ix_([d % Ny for d in dys], [d % Nx for d in dxs])]
+    oy = np.array([-(h - 1) <= d <= H - 1 for d in dys]); ox = np.array([-(w - 1) <= d <= W - 1 for d in dxs])
+    out[~(oy[:, None] & ox[None, :])] = np.nan                       # no overlap at all (the FFT index would wrap)
+    return out
+
+
+def art_candidates(crop, geo, n=REGIONS, step=2):
+    """[(art_corr, dx, dy), ...]: the n best DISTINCT art-correlation peaks over search_range(crop, geo), with the edge
+    search's overlap rule (MIN_OVERLAP of the map in both axes; no new value). Distinct as in register(regions=True):
+    a peak within +-2*step of a better one in both axes is left out. A coarse stage that does not depend on the edge
+    correlation, which is not discriminative on some translucent minimaps (MS1: the true region ranked 13th-34th on the
+    edge grid while the art peaked there at 0.83-0.89; REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md)."""
+    dxs, dys = search_range(crop.shape, geo); H, W = crop.shape[:2]; h, w = geo["edges"].shape
+    R = art_corr_map(crop, geo, dxs, dys)
+    oy = np.array([min(H, dy + h) - max(0, dy) >= MIN_OVERLAP * h for dy in dys])
+    ox = np.array([min(W, dx + w) - max(0, dx) >= MIN_OVERLAP * w for dx in dxs])
+    R = np.where(oy[:, None] & ox[None, :], R, np.nan)
+    out = []
+    for i in np.argsort(np.nan_to_num(R, nan=-np.inf).ravel(), kind="stable")[::-1]:
+        v = R.flat[i]
+        if len(out) == n or not np.isfinite(v):
+            break
+        dx, dy = dxs[i % len(dxs)], dys[i // len(dxs)]
+        if all(abs(dx - o[1]) > 2 * step or abs(dy - o[2]) > 2 * step for o in out):
+            out.append((float(v), dx, dy))
+    return out
+
+
 def art_x_peak(crop, geo, dx0, dy, r):
     """the x within +-r of dx0 with the highest art_corr at dy (register's art_x step for one offset); dx0 when no
     offset overlaps enough art."""

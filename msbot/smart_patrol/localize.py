@@ -88,14 +88,16 @@ class RegistrationOffset:
     ART_MARGIN_OK; the carry-over (>= CARRY_MIN_FE) then needs a margin >= 0.131 (wrong maps measured <= 0.057).
     2026-12-04 (REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md): a FULL search whose edge winner scores below CARRY_MIN_FE also
     gives the other distinct coarse regions (geometry.register regions=True) the same art_x step and art-peak
-    confirmation; a confirmed alternative is used only when all confirmed alternatives name one offset. Thresholds,
-    the vote / tracking paths and every result with a winner >= CARRY_MIN_FE are unchanged."""
+    confirmation; a confirmed alternative is used only when all confirmed alternatives name one offset. When none of
+    them confirms, the distinct peaks of the art correlation itself over the same search range (geometry.art_candidates)
+    are the candidates, with the same confirmation and the same one-offset rule. Thresholds, the vote / tracking paths
+    and every result with a winner >= CARRY_MIN_FE are unchanged."""
 
     ART_X, TRACK, STEP = 3, 8, 2
 
     def __init__(self, json_path, png_path):
-        from ..geometry import art_corr, art_x_peak, load_files, register
-        self._art, self._reg, self._art_x = art_corr, register, art_x_peak
+        from ..geometry import art_candidates, art_corr, art_x_peak, load_files, register
+        self._art, self._reg, self._art_x, self._art_cands = art_corr, register, art_x_peak, art_candidates
         self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
         self.last = None                                  # last confirmed offset (local tracking while scrolling)
 
@@ -139,7 +141,7 @@ class RegistrationOffset:
         cands = self._reg(crop, self.geo, sized=True, step=self.STEP, art_x=self.ART_X, regions=True)
         self.registrations += 1
         dx, dy, conf = self._peak(crop, *cands[0][1:])                 # today's single edge winner, unchanged
-        if conf < CARRY_MIN_FE and len(cands) > 1:
+        if conf < CARRY_MIN_FE:
             # 2026-12-04 (REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md): the edge correlation can tie between two map positions
             # (MS1 spawn: gap 0.000-0.002). The winner is only confirmed around itself, so the true region, which the art
             # confirms at 1.0, was never checked. The other distinct coarse regions now get the SAME art steps and
@@ -148,6 +150,13 @@ class RegistrationOffset:
             # confirmed alternative names ONE offset (two different confirmed offsets = ambiguous -> the old result).
             alts = [p for c in cands[1:]
                     if (p := self._peak(crop, self._art_x(crop, self.geo, c[1], c[2], self.ART_X), c[2]))[2] >= FLOOR_OK]
+            if not alts:
+                # Second stage, same rules: on some translucent minimaps the edge correlation is not discriminative at
+                # all (MS1: the true region ranked 13th-34th of the edge grid, outside every region above, while the art
+                # peaked there at 0.83-0.89). The distinct art-correlation peaks over the same search range (the edge
+                # search's overlap rule) become the candidates, confirmed by the SAME art-peak confirmation.
+                alts = [p for c in self._art_cands(crop, self.geo, step=self.STEP)
+                        if (p := self._peak(crop, c[1], c[2]))[2] >= FLOOR_OK]
             if len({a[:2] for a in alts}) == 1:
                 dx, dy, conf = max(alts, key=lambda o: o[2])
         if conf >= FLOOR_OK:

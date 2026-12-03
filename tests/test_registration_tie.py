@@ -10,7 +10,11 @@ that winner scores below the carry-over level, the other DISTINCT coarse regions
 Fixture: one decoded frame of that session's own recording, minimap crop (5, 71, 154, 204), saved losslessly as
 poc_out/p10_live/ms1_spawn_minimap.png. The live state is reproduced WITHOUT reordering anything: the same picture with
 small Gaussian noise (sigma 1, seed 17; sigma 2, seed 7) makes the real, unchanged edge search pick the competing side,
-exactly the live gate's (-28, -10) / 0.0 (17 of 60 noisy variants did, poc_out/registration_tie)."""
+exactly the live gate's (-28, -10) / 0.0 (17 of 60 noisy variants did, poc_out/registration_tie).
+
+Second stage (TestEdgeNotDiscriminative): when no edge region confirms, the distinct peaks of the art correlation itself
+(geometry.art_candidates, one FFT map of the existing art_corr) are confirmed the same way - 15 recorded MS1 frames on
+which the true region was outside every edge region (poc_out/registration_tie/fixtures)."""
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -106,6 +110,7 @@ class TestSpawnTie(unittest.TestCase):
         reg = provider(MS1); peaks = []; orig = reg._peak
         reg._peak = lambda *a, **k: peaks.append(a[1:]) or orig(*a, **k)
         reg._art_x = mock.Mock(side_effect=AssertionError("art_x_peak must not run"))
+        reg._art_cands = mock.Mock(side_effect=AssertionError("the art stage must not run"))
         out = reg(self.crop)
         self.assertEqual(out, old_result(provider(MS1), self.crop))
         self.assertEqual(len(peaks), 1)                                           # only today's winner was evaluated
@@ -124,18 +129,141 @@ class TestSpawnTie(unittest.TestCase):
                 self.assertEqual((dict(reg.votes), reg.last), ({}, None), other)
 
 
-class TestFailClosed(unittest.TestCase):
-    """the fallback's two fail-closed rules, with the search and the art stubbed (no recordings needed)."""
+FIX = Path(r"C:\GIT\MAPLE_BOT_CONTEXT\poc_readiness\poc_out\registration_tie\fixtures")
 
-    def make(self, winner_conf, alt_peaks):
+
+def fixtures():
+    import json
+    return [(m["file"], cv2.imread(str(FIX / m["file"]))) for m in json.loads((FIX / "fixtures.json").read_text())]
+
+
+@unittest.skipUnless((FIX / "fixtures.json").exists(), "MS1 edge-failure fixtures not available")
+class TestEdgeNotDiscriminative(unittest.TestCase):
+    """the 15 recorded MS1 frames (lab videos of batches 20261203-194315 and 224103; their live sessions held (1, 1))
+    on which a fresh full search failed before AND after the tie fix: the true region ranked 13th-34th on the edge
+    coarse grid, outside every region. The art-correlation stage finds it; the same confirmation confirms it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.frames = fixtures()
+
+    def test_fifteen_frames_failed_before_and_are_confirmed_now(self):
+        import json
+        self.assertEqual(len(self.frames), 15)
+        current = {m["file"]: tuple(m["current"]) for m in json.loads((FIX / "fixtures.json").read_text())}
+        for name, crop in self.frames:
+            old = old_result(provider(MS1), crop)
+            self.assertLess(old[2], FLOOR_OK, name)                                # the old full search failed
+            tie_only = provider(MS1); tie_only._art_cands = lambda *a, **k: []     # = checkpoint 2961a56 (tie fix)
+            self.assertEqual(tie_only(crop), current[name], name)                   # ... failed too, as recorded
+            reg = provider(MS1); dx, dy, conf = reg(crop)
+            self.assertEqual((dx, dy), (1, 1), name); self.assertGreaterEqual(conf, FLOOR_OK, name)
+            self.assertEqual((reg.votes[(1, 1)], reg.last), (1, (1, 1)), name)
+
+    def test_the_art_map_is_art_corr_at_every_offset(self):
+        reg = provider(MS1); rng = np.random.default_rng(0)
+        for name, crop in self.frames[:2] + [(None, cv2.imread(str(SPAWN)))]:
+            dxs, dys = G.search_range(crop.shape, reg.geo); A = G.art_corr_map(crop, reg.geo, dxs, dys)
+            self.assertEqual(A.shape, (len(dys), len(dxs)))
+            for _ in range(150):
+                dx, dy = int(rng.choice(list(dxs))), int(rng.choice(list(dys)))
+                ref, v = G.art_corr(crop, reg.geo, dx, dy), A[dys.index(dy), dxs.index(dx)]
+                if ref is None:
+                    self.assertTrue(np.isnan(v), (name, dx, dy))
+                else:
+                    self.assertAlmostEqual(ref, v, places=5, msg=(name, dx, dy))
+
+    def test_art_candidates_are_distinct_and_led_by_the_true_offset(self):
+        reg = provider(MS1)
+        for name, crop in self.frames:
+            c = G.art_candidates(crop, reg.geo)
+            self.assertEqual(c[0][1:], (1, 1), name)
+            self.assertLessEqual(len(c), G.REGIONS)
+            for i, a in enumerate(c):
+                for b in c[i + 1:]:
+                    self.assertTrue(abs(a[1] - b[1]) > 4 or abs(a[2] - b[2]) > 4, (name, a, b))
+
+    def test_wrong_maps_are_not_confirmed_and_unchanged_on_these_frames(self):
+        for name, crop in self.frames[::5]:
+            for other in GC.Catalog(GC.ROOT).maps:
+                if other != MS1:
+                    new = provider(other)(crop)
+                    self.assertLess(new[2], FLOOR_OK, (name, other))
+                    self.assertEqual(new, old_result(provider(other), crop), (name, other))
+
+
+class TestArtMapRules(unittest.TestCase):
+    """art_corr_map's None rules, on synthetic pictures (no recordings): fewer than 50 art pixels, no variance, and
+    offsets without any overlap are NaN exactly where art_corr returns None; elsewhere the same value."""
+
+    def geo(self, art):
+        return dict(art=art, edges=np.zeros(art.shape[:2], np.float32))
+
+    def check(self, crop, geo, dxs, dys):
+        A = G.art_corr_map(crop, geo, dxs, dys)
+        for i, dy in enumerate(dys):
+            for j, dx in enumerate(dxs):
+                ref = G.art_corr(crop, geo, dx, dy)
+                if ref is None:
+                    self.assertTrue(np.isnan(A[i, j]), (dx, dy, A[i, j]))
+                else:
+                    self.assertAlmostEqual(A[i, j], ref, places=5, msg=(dx, dy))
+
+    def test_small_art_uniform_crop_and_no_overlap(self):
+        rng = np.random.default_rng(1)
+        crop = rng.integers(0, 255, (30, 40, 3)).astype(np.uint8)
+        small = np.zeros((20, 20, 3), np.uint8); small[5:11, 5:12] = rng.integers(1, 255, (6, 7, 3))   # 42 art px
+        big = np.zeros((20, 20, 3), np.uint8); big[2:18, 2:18] = rng.integers(1, 255, (16, 16, 3))
+        rng_x, rng_y = range(-45, 50, 7), range(-40, 40, 7)                     # includes offsets with no overlap
+        self.check(crop, self.geo(small), rng_x, rng_y)
+        self.check(crop, self.geo(big), rng_x, rng_y)
+        self.check(np.full((30, 40, 3), 90, np.uint8), self.geo(big), rng_x, rng_y)    # no variance
+        A = G.art_corr_map(crop, self.geo(small), rng_x, rng_y)
+        self.assertTrue(np.isnan(A).all())                                     # never 50 art pixels
+        self.assertTrue(np.isfinite(G.art_corr_map(crop, self.geo(big), range(0, 5), range(0, 5))).all())
+
+    def test_cache_keeps_only_the_latest_crop_shape(self):
+        rng = np.random.default_rng(2); geo = self.geo(rng.integers(1, 255, (20, 20, 3)).astype(np.uint8))
+        for shape in ((30, 40, 3), (31, 40, 3), (30, 40, 3)):
+            crop = rng.integers(0, 255, shape).astype(np.uint8)
+            self.check(crop, geo, range(-5, 6), range(-5, 6))
+            self.assertEqual(geo["_art_map"][0], shape[:2])
+
+
+class TestFailClosed(unittest.TestCase):
+    """the fallback's fail-closed rules, with the search and the art stubbed (no recordings needed)."""
+
+    def make(self, winner_conf, alt_peaks, art_peaks=()):
         with mock.patch("msbot.geometry.load_files"):
             reg = RegistrationOffset("geometry", "minimap")
         cands = [(0.2, 0, 0)] + [(0.2, 10 * (i + 1), 0) for i in range(len(alt_peaks))]
         reg._reg = lambda *a, regions=False, **k: cands if regions else cands[0]
         reg._art_x = lambda crop, geo, dx, dy, r: dx
-        table = {(0, 0): (0, 0, winner_conf)} | {(10 * (i + 1), 0): p for i, p in enumerate(alt_peaks)}
+        arts = [(0.5, 100 + 10 * i, 5) for i in range(len(art_peaks))]
+        self.art_calls = []
+        reg._art_cands = lambda *a, **k: self.art_calls.append(1) or arts
+        table = ({(0, 0): (0, 0, winner_conf)} | {(10 * (i + 1), 0): p for i, p in enumerate(alt_peaks)}
+                 | {(100 + 10 * i, 5): p for i, p in enumerate(art_peaks)})
         reg._peak = lambda crop, dx, dy, rx=1, ry=2: table[(dx, dy)]
         return reg
+
+    def test_one_confirmed_art_candidate_is_used_when_no_edge_region_confirms(self):
+        reg = self.make(0.0, [(10, 1, 0.2)], [(101, 6, 1.0), (110, 5, 0.1)])
+        self.assertEqual(reg(np.zeros((4, 4, 3), np.uint8)), (101, 6, 1.0))
+        self.assertEqual((dict(reg.votes), reg.last), ({(101, 6): 1}, (101, 6)))
+
+    def test_two_different_confirmed_art_candidates_keep_the_old_result(self):
+        reg = self.make(0.0, [], [(101, 6, 1.0), (110, 5, 0.9)])
+        self.assertEqual(reg(np.zeros((4, 4, 3), np.uint8)), (0, 0, 0.0))
+        self.assertEqual((dict(reg.votes), reg.last), ({}, None))
+
+    def test_the_art_stage_runs_only_when_no_edge_region_confirms(self):
+        reg = self.make(0.0, [(10, 1, 1.0)], [(101, 6, 1.0)])
+        self.assertEqual(reg(np.zeros((4, 4, 3), np.uint8)), (10, 1, 1.0)); self.assertEqual(self.art_calls, [])
+        reg = self.make(0.0, [(10, 1, 1.0), (20, 0, 0.9)], [(101, 6, 1.0)])          # ambiguous edge regions
+        self.assertEqual(reg(np.zeros((4, 4, 3), np.uint8)), (0, 0, 0.0)); self.assertEqual(self.art_calls, [])
+        reg = self.make(0.9, [], [(101, 6, 1.0)])                                      # winner confirmed
+        self.assertEqual(reg(np.zeros((4, 4, 3), np.uint8)), (0, 0, 0.9)); self.assertEqual(self.art_calls, [])
 
     def test_one_confirmed_alternative_is_used(self):
         self.assertEqual(self.make(0.0, [(10, 1, 1.0), (20, 0, 0.1)])(np.zeros((4, 4, 3), np.uint8)), (10, 1, 1.0))
