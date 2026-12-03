@@ -115,7 +115,8 @@ class TestJoin(unittest.TestCase):
         GC.build(self.root); self.assertEqual((self.root / "map_names.json").read_bytes(), before)   # never written by build
         (self.root / "map_names.json").unlink(); self.assertTrue(GC.is_stale(self.root))
         idx = GC.build(self.root)
-        self.assertEqual(idx["summary"]["valid"], 8)                          # no names file: geometry still valid
+        self.assertEqual(idx["summary"]["valid"], 9)                          # no names file: geometry still valid
+        #  (9 since Monkey Swamp I was added, 2026-12-03)
         self.assertEqual({e["name_status"] for e in idx["maps"].values()}, {"unknown"})
 
 

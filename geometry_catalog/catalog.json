@@ -1,6 +1,6 @@
 {
  "schema": 2,
- "fingerprint": "623a7fa35380ad56712ec4d016a2157d4a3549f8",
+ "fingerprint": "f3e53d823f2d5fb642d862baee98c531cae0b7ce",
  "clients": [
   "cosmic"
  ],
@@ -180,6 +180,29 @@
    "title_pending": [
     "cosmic"
    ]
+  },
+  "107000401": {
+   "status": "VALID",
+   "json": "source/107000401/107000401.json",
+   "png": "source/107000401/107000401.png",
+   "errors": [],
+   "warnings": [
+    "image 147x131 vs 148x131 (1 px rounding)",
+    "6 zero-length floor segments (ignored when drawn)",
+    "rope kind is 0 for every rope (rope / ladder not distinguishable)"
+   ],
+   "titles": {},
+   "w": 148,
+   "h": 131,
+   "floors": 735,
+   "ropes": 18,
+   "name": "Monkey Swamp I",
+   "street": "Hidden Street",
+   "category": "victoria",
+   "name_status": "known",
+   "title_pending": [
+    "cosmic"
+   ]
   }
  },
  "report": {
@@ -208,7 +231,7 @@
   "unreadable_titles": []
  },
  "summary": {
-  "valid": 8,
+  "valid": 9,
   "invalid": 0,
   "with_title": {
    "cosmic": 2
