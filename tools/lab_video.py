@@ -218,8 +218,11 @@ def _record_main(a):
         total, free = usage()
         return total <= MAX_TOTAL_BYTES and free >= MIN_FREE_BYTES
 
+    t_rec, cpu_rec = time.monotonic(), time.process_time()
     n, skipped = record(src, a.record, stopping, fg, a.max_seconds, budget)
-    print(json.dumps(dict(frames=n, skipped_not_lab_client_in_front=skipped, out=a.record)))
+    wall = max(1e-6, time.monotonic() - t_rec)              # the recorder's own cost (a separate process from the session)
+    print(json.dumps(dict(frames=n, skipped_not_lab_client_in_front=skipped, out=a.record, seconds=round(wall, 1),
+                          cpu_cores=round((time.process_time() - cpu_rec) / wall, 3))))
     return 0
 
 

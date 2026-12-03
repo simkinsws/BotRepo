@@ -13,7 +13,13 @@ agent-started batch also needs the user's lab grant, re-checked here).
 PRODUCT (recovery) mode is the default (D70): ordinary gameplay failures re-plan instead of ending the session; every
 accepted climb is logged as verified / unverified ('verified' field) and an unverified one never counts as a success.
 The genuine safety guards are the same in both modes.
-Movement-only (monsters ignored, attack key never used): stage 3 combat is NOT available in this tool version.
+Movement-only on the real game window (monsters ignored, attack key never used; D58). --combat (R-B8 as the monster
+source, attacks through the farm loop's gate; needs --rb8-log) and --potions (the map's potion settings) are prepared
+interfaces for offline use on injected frames: on the real game window they are IGNORED and reported while
+COMBAT_LIVE_APPROVED / POTIONS_LIVE_APPROVED are False - each changes only by a reviewed commit after the user's
+decision, together with a lab-grant capability for it.
+Every session writes a per-component profile into summary.json ('profile': latency, CPU, calls per second, RAM;
+recording separated) - measurement only, never used for a decision.
 
 Gates for --input (all must pass, fail closed): S1 Cosmic lab environment + the Cosmic client window (existing
 input_blocked_reason); the frozen geometry of --map registers on the live minimap (registration_gate: 5 of the 6
@@ -34,6 +40,8 @@ MAX_SECONDS = 300.0
 NATIVE_LIVE_APPROVED = False       # --rb8-native on the REAL game window: NOT approved yet (the lead's separate decision).
                                    # While False the flag only takes effect on injected frames (offline tests / replays)
 NATIVE_FAULT_EXIT = 5              # exit code after an unrecoverable native fault: the session was stopped, keys released
+COMBAT_LIVE_APPROVED = False       # --combat on the REAL game window: NOT approved (D58, the user's decision). While False
+POTIONS_LIVE_APPROVED = False      # --combat / --potions only take effect on injected frames (offline tests / replays)
 GATE_FRAMES, GATE_NEED = 6, 5      # start gate: registration frames examined after the minimap lock / confirmed ones needed
 GATE_LOCK_WAIT_S = 2.0             # start gate: longest wait for the minimap rectangle lock - then refused
 GATE_MAX_FRAMES = 120              # backstop: the sampling always ends (a clock that does not advance)
@@ -131,9 +139,17 @@ def parse(argv=None):
     ap.add_argument("--rb8-native", action="store_true",
                     help="with --rb8-log: R-B8 uses the native pre-pass (msbot/native/README.md). OFF by default and "
                          "NOT yet approved on the real game window, where it is ignored and reported")
+    ap.add_argument("--combat", action="store_true",
+                    help="PREPARED, offline only: R-B8 drives targeting, attacks through the farm loop's gate (needs "
+                         "--rb8-log). Ignored and reported on the real game window (COMBAT_LIVE_APPROVED is False)")
+    ap.add_argument("--potions", action="store_true",
+                    help="PREPARED, offline only: HP / MP potions with the map's potion settings. Ignored and reported "
+                         "on the real game window (POTIONS_LIVE_APPROVED is False)")
     a = ap.parse_args(argv)
     if a.rb8_native and not a.rb8_log:
         ap.error("--rb8-native needs --rb8-log")
+    if a.combat and not a.rb8_log:
+        ap.error("--combat needs --rb8-log (R-B8 is the monster source)")
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
 
@@ -146,6 +162,55 @@ def native_allowed(args, source):
     if source is None and not NATIVE_LIVE_APPROVED:
         return False, "--rb8-native ignored: the native path is not approved for sessions on the real game window"
     return True, None
+
+
+def features_allowed(args, source):
+    """(combat, potions, notes): which prepared features this session may use. On the real game window (no injected
+    frame source) each stays off until its *_LIVE_APPROVED constant is set by a reviewed commit - whatever the command
+    line says. Off unless asked."""
+    combat, potions, notes = bool(getattr(args, "combat", False)), bool(getattr(args, "potions", False)), []
+    if source is None:
+        if combat and not COMBAT_LIVE_APPROVED:
+            combat = False; notes.append("--combat ignored: combat is not approved for sessions on the real game "
+                                         "window (D58) - movement-only")
+        if potions and not POTIONS_LIVE_APPROVED:
+            potions = False; notes.append("--potions ignored: potions are not approved for sessions on the real game "
+                                          "window")
+    return combat, potions, notes
+
+
+def effective_config(store, map_id, combat, potions, guard_keys):
+    """(farm settings, combat, potions, notes, the keys this session can press). Movement-only sessions use the default
+    farm settings, exactly as before. Potions take the map's potion settings (msbot.map_settings) and nothing else.
+    A feature whose configuration is inconsistent, or whose keys the key-release guard would not release, is turned
+    off (fail closed) and the reason is reported."""
+    from msbot import map_settings as MS
+    from msbot.farm.config import FarmConfig
+    from msbot.smart_patrol import session_keys as SK
+    from msbot.smart_patrol.executor import ExecConfig
+    cfg, notes = FarmConfig(), []
+    if potions:
+        try:
+            cfg = SK.with_potions(cfg, MS.load(store, map_id)[0])
+        except Exception as e:                                       # unreadable settings: no potions
+            notes.append(f"--potions off: the map's potion settings could not be read ({type(e).__name__}: {e})")
+            potions = False
+    x = ExecConfig(allow_attack=combat)
+    for feature in ("combat", "potions"):
+        if not (combat if feature == "combat" else potions):
+            continue
+        why = SK.problems(x, cfg, combat=feature == "combat", potions=feature == "potions")
+        keys = SK.session_keys(x, cfg, combat=feature == "combat", potions=feature == "potions")
+        missing = [k for k in keys if k not in guard_keys]
+        if missing:
+            why.append(f"keys the key-release guard would not release: {missing}")
+        if why:
+            notes.append(f"--{feature} off: " + "; ".join(why))
+            if feature == "combat":
+                combat = False
+            else:
+                potions = False; cfg = FarmConfig()
+    return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat), cfg, combat, potions)
 
 
 def release_guard(keys, log):
@@ -243,6 +308,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     from msbot.farm.config import FarmConfig
     from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
     from msbot.smart_patrol import geograph as GG
+    from msbot.smart_patrol import session_keys as SK
     from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
     from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession
     from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset, reference_marker
@@ -265,6 +331,17 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     if frames_dir is not None:
         frames_dir.mkdir()
     last_frame = [None]
+    sprof = [None]                  # the session's StageProfiler once the session loop runs (measurement only)
+
+    def timed(name, fn):
+        p = sprof[0]
+        if p is None:
+            return fn()
+        tok = p.start()
+        try:
+            return fn()
+        finally:
+            p.stop(name, tok)
 
     def save_frame(image, t):
         """review evidence only: a half-size JPEG every 0.5 s (never used for any decision). Live, only while the game
@@ -276,20 +353,24 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             return
         import cv2
         last_frame[0] = t
-        small = cv2.resize(image, (image.shape[1] // 2, image.shape[0] // 2), interpolation=cv2.INTER_AREA)
-        cv2.imwrite(str(frames_dir / f"frame_{t:07.2f}.jpg"), small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+
+        def write():
+            small = cv2.resize(image, (image.shape[1] // 2, image.shape[0] // 2), interpolation=cv2.INTER_AREA)
+            cv2.imwrite(str(frames_dir / f"frame_{t:07.2f}.jpg"), small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        timed("recording: frames", write)
 
     rb8_frame = [None]              # --rb8-log: the newest captured frame, read by the R-B8 thread (no second capture)
 
     def frame():
         s = time.monotonic()
-        f = src.grab()
+        f = timed("capture", src.grab)
         if args.rb8_log and f.image is not None:
             rb8_frame[0] = (f.image, f.frame_id, f.t, (time.monotonic() - s) * 1000)
-        o = eng_p.process(f); off = None
+        o = eng_p.process(f); off = None                              # (its stages: 'perception: <name>')
         if o.minimap is not None:
-            x1, y1, x2, y2 = (int(v) for v in o.minimap.rect); off = reg(f.image[y1:y2, x1:x2])
-            o = reference_marker(o, f.image, reg, off, prof.minimap)    # map art left out (confirmed reference only)
+            x1, y1, x2, y2 = (int(v) for v in o.minimap.rect)
+            off = timed("map: registration", lambda: reg(f.image[y1:y2, x1:x2]))
+            o = timed("map: reference marker", lambda: reference_marker(o, f.image, reg, off, prof.minimap))
         return f, o, off
 
     offset_ok, gate_check = registration_gate(frame, FLOOR_OK)            # registration check (read-only, logged)
@@ -298,12 +379,19 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {'validate' if args.validate else 'product'} mode, "
         f"{args.seconds:.0f} s, F12 = stop)? Type YES: ").strip()))
     live = why is None
+    from tools.lab_batch import bot_keys      # the release list of the guard AND of the batch supervisor (one function)
+    guard_keys = bot_keys()
+    combat, potions, feat_notes = features_allowed(args, source)              # off unless asked AND allowed for this host
+    farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys)
+    feat_notes += notes2
+    for n_ in feat_notes:
+        print(n_)
     estop = EmergencyStop(); trig = {}
     estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
     guard = None
     if live:                                   # dead man's switch BEFORE any key can be sent: if this process dies abruptly
-        from tools.lab_batch import bot_keys   # (crash, kill), a separate process releases the keys. Fail closed.
-        guard = release_guard(bot_keys(), out / "release_guard.jsonl")
+        guard = release_guard(guard_keys, out / "release_guard.jsonl")      # (crash, kill), a separate process releases
+                                                                            # the keys. Fail closed.
         if not guard.start():
             why, live = f"refused: the key-release guard is not running ({guard.status()['state']})", False
     if live:
@@ -325,14 +413,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         print(f"start gate: {gate_check['reason']} (every sampled frame: summary.json 'gate_check')")
     if args.probe == "jumps":
         from tools.jump_probe import JumpProbe as Controller                  # noqa: F811 - same interface, same gates
-    ctl = Controller(GG.load(GC.ROOT / e["json"]), FarmConfig(),
-                     SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=args.jump_grab,
-                                       validate_transitions=args.validate))
-    ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=False),
-                             SessionLimits(max_seconds=args.seconds))
     # --rb8-log (DIAGNOSTIC, log only; D58 unchanged): the existing R-B8 thread analyses the frames this loop captures.
-    # Its results are read ONLY to log their age at each decision tick; they are never given to ses.tick (the monster
-    # source stays None) nor to the controller. A failure of the diagnostic never changes or stops the session - with
+    # Its results are read to log their age at each decision tick. They reach ses.tick as the monster source ONLY with
+    # --combat, which takes effect on injected frames only (COMBAT_LIVE_APPROVED is False): on the real game window the
+    # monster source stays None. A failure of the diagnostic never changes or stops a movement-only session - with
     # ONE exception: an unrecoverable fault inside native code (--rb8-native) ends the session safely (keys released,
     # exit code NATIVE_FAULT_EXIT), because the process memory can no longer be trusted.
     diag, rb8_rows, rb8_err, rb8_fh = None, [], None, None
@@ -352,8 +436,23 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             rb8_diag.start(lambda: rb8_frame[0], lambda: args.map, interval_s=prof.monster_interval_s,
                            record_dir=out / "rb8")
             diag = rb8_diag
-        except Exception as e:
-            rb8_err = f"not started: {type(e).__name__}: {e}"
+        except Exception as err:                                  # (not 'e': that is the map's catalog entry)
+            rb8_err = f"not started: {type(err).__name__}: {err}"
+    if combat and diag is None:                                               # no monster source: no combat (fail closed)
+        combat = False; feat_notes.append(f"--combat off: R-B8 is not running ({rb8_err})"); print(feat_notes[-1])
+        keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions)
+    ctl = Controller(GG.load(GC.ROOT / e["json"]), farm_cfg,
+                     SmartPatrolConfig(enabled=True, movement_only=not combat, jump_grab=args.jump_grab,
+                                       validate_transitions=args.validate))
+    ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=combat),
+                             SessionLimits(max_seconds=args.seconds))
+    if combat or potions:
+        print(f"PREPARED FEATURES ON (injected frames only): combat={combat} potions={potions}; keys {keys}")
+    from msbot.smart_patrol.monster_source import from_rb8
+    from msbot.stage_profile import StageProfiler
+    sp = StageProfiler(); sprof[0] = sp; eng_p.profiler = sp; ses.profiler = sp
+    if diag is not None:
+        diag.profiler = sp
     age_limit = SmartPatrolConfig().max_monster_age_s                         # the controller's S6 freshness limit
 
     def rb8_note(r, now, t0):
@@ -379,9 +478,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         from rb8.diagnostics import _process_ram_mb
     except Exception:                                                        # pragma: no cover
         _process_ram_mb = lambda: None                                       # noqa: E731
+    prev_s = None
     try:
         while time.monotonic() - t0 < args.seconds and not ses.stopped:
             s = time.perf_counter()
+            if prev_s is not None:
+                sp.value("loop: tick period ms", (s - prev_s) * 1000)
+            prev_s = s
             if any(p.exists() for p in stop_files):                         # external stop request (batch runner)
                 ses.stop("stop request"); break
             if time.monotonic() - parent_check[0] >= 1.0:                   # once a second
@@ -404,18 +507,22 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                     estop_t = trig.get("t", time.monotonic()); ses.stop("E-stop test"); break
             else:
                 f, o, off = frame()
-                r8 = diag.latest() if diag is not None else None       # --rb8-log: read for the log only
+                r8 = diag.latest() if diag is not None else None       # --rb8-log: read for the log (and --combat)
                 t_dec = time.monotonic(); ticks += 1
-                ses.tick(o, off, None, image=f.image)                   # monster source: None (R-B8 never reaches it)
+                mv = from_rb8(r8) if combat and r8 is not None else None   # movement-only: None (R-B8 never reaches it)
+                timed("decision: session tick", lambda: ses.tick(o, off, mv, image=f.image))
                 if diag is not None:
-                    rb8_note(r8, t_dec, t0)
+                    timed("recording: R-B8 log", lambda: rb8_note(r8, t_dec, t0))
                 save_frame(f.image, time.monotonic() - t0)
             if int(time.monotonic() - t0) % 5 == 0:
                 rams.append(_process_ram_mb())
+            sp.sample(_process_ram_mb)
+            sp.value("loop: busy ms", (time.perf_counter() - s) * 1000)
             time.sleep(max(0.0, 0.1 - (time.perf_counter() - s)))
     except KeyboardInterrupt:
         pass
     finally:
+        sp.finish()                                    # every thread's CPU, BEFORE the session's threads are stopped
         reason = ses.stop(ses.stopped or "session ended")
         engine.stop_watchdog(); estop.stop_hotkey(); engine.release_all()
         if diag is not None and native_fault is None and getattr(diag, "fatal", None):   # a fault in the very last tick
@@ -432,7 +539,15 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
                        keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None,
-                       release_guard=None if guard is None else guard.status(), native_fault=native_fault)
+                       release_guard=None if guard is None else guard.status(), native_fault=native_fault,
+                       features=dict(combat_requested=args.combat, potions_requested=args.potions, combat=combat,
+                                     potions=potions, notes=feat_notes, session_keys=keys, release_keys=guard_keys,
+                                     combat_live_approved=COMBAT_LIVE_APPROVED,
+                                     potions_live_approved=POTIONS_LIVE_APPROVED))
+        try:
+            summary["profile"] = sp.summary()                       # measurement only (msbot/stage_profile.py)
+        except Exception as err:                                     # a profile never costs the session's record
+            summary["profile"] = {"error": f"{type(err).__name__}: {err}"}
         if args.probe:                                                       # the experiment's own measurements
             summary["probe"] = dict(kind=args.probe, stand=getattr(ctl, "stand_j", None), walk=getattr(ctl, "walk_j", None),
                                     notes=getattr(ctl, "notes", None))
