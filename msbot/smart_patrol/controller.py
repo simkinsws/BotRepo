@@ -876,7 +876,7 @@ class Controller:
         monsters = self._on_platform(obs, loc, monsters, seen)
         po = self._obs_for_planner(obs, monsters, now)
         d = self.planner.decide(po, now, facing=obs.player.facing if obs.player else None)
-        self.funnel = (now, self._funnel(raw, po, obs, seen, now))
+        fun = (now, self._funnel(raw, po, obs, seen, now))       # logged only on the planner's own decisions below
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
         kw = self._keep_walk(d, obs, now)                            # C1: the running walk may continue on its lease
         # a continued walk keeps its stuck tracking (the next real walk decision measures it), nothing else changes
@@ -892,6 +892,7 @@ class Controller:
         if stuck:                                                                               # physical edge
             self.edges[(p, d.action)] = loc.x; self.walk = None
             self.nav.observe(p, loc.x, False, span=self._span(p, loc.x))
+            self.funnel = fun
             return Intent("WAIT", None, f"physical edge: walking {d.action} does not move (minimap x "
                           f"{obs.marker[0]:.1f}) - turning there", p)
         self.nav.observe(p, loc.x, engaged, span=self._span(p, loc.x))
@@ -915,6 +916,7 @@ class Controller:
             it = self._start_jump(p, loc, now)                                                  # T1: no rope out
             if it is not None:
                 return it
+        self.funnel = fun                                            # F0: not on a tick that starts a leg instead
         return Intent(d.state.value, d.action, d.reason, p, decision=d if d.state == State.ATTACK else None,
                       keep_walking=kw)
 
@@ -949,6 +951,8 @@ class Controller:
         whether the planner received the list as fresh. Map positions are geometry px (the localizer's frame)."""
         if raw is None:
             return {"rec": None}
+        if raw.source == "movement-only":                      # nothing was looked for: not 'nothing seen'
+            return {"rec": None, "movement_only": True}
         return {"rec": len(raw.monsters), "fid": raw.frame_id, "age": round(raw.age(now) * 1000.0),
                 "fresh": bool(getattr(po, "monsters_fresh", False)),
                 "own": sum(1 for s in seen if s[2] == "own"), "ends": sum(1 for s in seen if s[2] == "ends"),
