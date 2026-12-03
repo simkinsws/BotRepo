@@ -112,6 +112,7 @@ Rules:
      - Any substantial expansion of the test scope requires a specific technical justification, stated before the run.
      - Full regression is reserved for significant cross-component changes, justified risks and release acceptance.
      - Never compromise safety or verification requirements for speed.
+     - Never restart a running test suite just to measure its duration or answer a progress question. Check the existing process and its output instead. If duplicate test processes are running, stop only the redundant one.
      - Reason: the N1 targeted run (356 tests, about 16 minutes) was far broader than the change needed; development cycles must be substantially more efficient.
 3. **Functionality over perfection (D66).**
    - 100% success is not the goal. Occasional missed ropes, ladders and monsters, unreached platforms, unsuccessful attempts, minor inaccuracies and delays are acceptable when they do not prevent meaningful functionality.
