@@ -183,6 +183,7 @@ class Controller:
         self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
         self.jrun = None                                   # marker x where the current side-jump run began
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
+        self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
 
@@ -277,6 +278,7 @@ class Controller:
     def tick(self, obs, offset, monsters, now, fine=None):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything."""
+        self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
         it = self._tick(obs, offset, monsters, now, fine)
         if it.state == "PAUSED":                              # how long the bot has been paused (fresh frames only)
             self._pause_t = now if self._pause_t is None else self._pause_t
@@ -869,8 +871,12 @@ class Controller:
             from .monster_source import MonsterView
             monsters = MonsterView("movement-only", True, (), now, -1)
             obs = replace(obs, monster_bars=())                    # HP bars found in this frame are monsters too
-        monsters = self._on_platform(obs, loc, monsters)
-        d = self.planner.decide(self._obs_for_planner(obs, monsters, now), now, facing=obs.player.facing if obs.player else None)
+        seen = []                                                    # F0 funnel: (gx, gy, why) per recognised monster
+        raw = monsters
+        monsters = self._on_platform(obs, loc, monsters, seen)
+        po = self._obs_for_planner(obs, monsters, now)
+        d = self.planner.decide(po, now, facing=obs.player.facing if obs.player else None)
+        self.funnel = (now, self._funnel(raw, po, obs, seen, now))
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
         kw = self._keep_walk(d, obs, now)                            # C1: the running walk may continue on its lease
         # a continued walk keeps its stuck tracking (the next real walk decision measures it), nothing else changes
@@ -912,10 +918,12 @@ class Controller:
         return Intent(d.state.value, d.action, d.reason, p, decision=d if d.state == State.ATTACK else None,
                       keep_walking=kw)
 
-    def _on_platform(self, obs, loc, mv):
+    def _on_platform(self, obs, loc, mv, seen=None):
         """LOCAL geometry awareness (no global monster mapping): keep a monster only if its feet are where the current
         platform's surface is at its horizontal offset (screen dx / measured map scale, relative to the character).
-        Removes monsters on stacked platforms that the planner's slope allowance would otherwise accept."""
+        Removes monsters on stacked platforms that the planner's slope allowance would otherwise accept.
+        seen (F0, measurement only): receives (map x, map y, "own" | "ends" | "level") per monster; what is kept is
+        unchanged."""
         if mv is None or obs.player is None:
             return mv
         p, sc = self.platform, self.farm_cfg.screen_px_per_minimap_px
@@ -924,11 +932,28 @@ class Controller:
         for m in mv.monsters:
             gx = loc.x + (m.x - obs.player.x) / sc
             if self.world.span_at(p, gx) is None:
+                if seen is not None:
+                    seen.append((gx, y0 + (m.feet_y - obs.player.feet_y) / sc, "ends"))
                 continue                                              # beyond the platform: not reachable by walking
             expect = (self.world.surface_y(p, gx, near=y0) - y0) * sc
-            if abs((m.feet_y - obs.player.feet_y) - expect) <= self.cfg.level_tol_px:
+            ok = abs((m.feet_y - obs.player.feet_y) - expect) <= self.cfg.level_tol_px
+            if ok:
                 keep.append(m)
+            if seen is not None:
+                seen.append((gx, y0 + (m.feet_y - obs.player.feet_y) / sc, "own" if ok else "level"))
         return replace(mv, monsters=tuple(keep))
+
+    def _funnel(self, raw, po, obs, seen, now):
+        """F0 (2026-12-03, measurement only; nothing reads it back): what this FARM tick's decision could see - the
+        recognised monsters (raw picture), how many the platform test kept or set aside and why, the HP bars, and
+        whether the planner received the list as fresh. Map positions are geometry px (the localizer's frame)."""
+        if raw is None:
+            return {"rec": None}
+        return {"rec": len(raw.monsters), "fid": raw.frame_id, "age": round(raw.age(now) * 1000.0),
+                "fresh": bool(getattr(po, "monsters_fresh", False)),
+                "own": sum(1 for s in seen if s[2] == "own"), "ends": sum(1 for s in seen if s[2] == "ends"),
+                "level": sum(1 for s in seen if s[2] == "level"), "bars": len(getattr(obs, "monster_bars", ()) or ()),
+                "mons": [[round(x, 1), round(y, 1), w] for x, y, w in seen]}
 
     def _obs_for_planner(self, obs, mv, now):
         """the engine observation with the R-B8 list; 'fresh' = young enough (S6) and captured after the last attack (S7)."""
