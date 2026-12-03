@@ -380,6 +380,8 @@ class SmartPatrolSession:
                "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)
         rec["funnel"] = f[1] if it is not None and f is not None and f[0] == now else None
+        g = getattr(self.ctl, "goal", None)                               # F1: the monster goal of a route in progress
+        rec["goal"] = g[0] if g else None
         if getattr(self, "potion_gate", None) is not None:                # H1: only when potions are configured
             g = self.potion_gate.status
             rec.update(potion=g.potion, hp_potions=g.hp_potions, mp_potions=g.mp_potions,

@@ -14,17 +14,19 @@ Safety rules:
   S7 after an attack, the next attack needs a monster picture captured AFTER it.
   S8 once latched, only reset() (a new Start) clears it."""
 import statistics
+from collections import deque
 from dataclasses import dataclass, replace
 
 from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
 from . import jumps as JM
+from . import sightings as SG
 from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 from .monster_source import usable
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
-from .navigator import Navigator
+from .navigator import Leg, Navigator
 from .rope_screen import TOP_COARSE_UNCERTAINTY_MINIMAP_PX, TOP_ROWS
 from .world import World
 
@@ -98,6 +100,8 @@ class SmartPatrolConfig:
     drops: bool = True                # T2: planned drops (drop-through, walk-off; msbot/smart_patrol/jumps.py) - only into
                                       # the same no-dead-end component, only when the rope round has nothing new left;
                                       # product / recovery mode only - never in strict validation
+    monster_goals: bool = True        # F1: idle on an empty platform -> go where monsters were recognised (sightings.py);
+                                      # product mode only - never in strict validation, movement-only or without recovery
 
 
 @dataclass(frozen=True)
@@ -184,6 +188,9 @@ class Controller:
         self.jrun = None                                   # marker x where the current side-jump run began
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
+        self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
+        self._hist = deque(maxlen=48); self._sight_fid = None   # F1: bot positions of the last FARM ticks; last picture
+        self._idle_since = None; self._clear_since = None  # F1: idle (no target) since; clearing evidence since
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
 
@@ -280,6 +287,8 @@ class Controller:
         None; now: monotonic s. Returns an Intent. Never sends anything."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
         it = self._tick(obs, offset, monsters, now, fine)
+        if it.recovered in ("abandoned", "displaced") or it.state == "LATCHED":
+            self.goal = None                                  # F1: a failed or unexpected transition ends a goal
         if it.state == "PAUSED":                              # how long the bot has been paused (fresh frames only)
             self._pause_t = now if self._pause_t is None else self._pause_t
         else:
@@ -463,11 +472,15 @@ class Controller:
         a, b = self._span(p, loc.x)
         if not a + 0.3 <= tx <= b - 0.3:
             return None                                         # not at this speed (re-checked later, never blocked)
+        return self._begin_jump(e, p, loc, now, tx)
+
+    def _begin_jump(self, e, p, loc, now, tx, why=""):
+        """start the jump leg e from p, taking off at tx (shared by T1 and monster goals)."""
         self.mode, self.jleg, self.jphase, self.jt0, self.jt, self.jx = "JUMP", e, "approach", now, None, tx
         # the leg's time budget includes the walk to the take-off point (review: from the far end of a long platform
         # the walk alone took 14-22 s and a timeout was counted as a failed jump)
         self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)
-        return Intent("JUMP", None, f"jump leg: platform {p} -> {e.to} ({e.kind} jump, rise {e.rise:.1f} of "
+        return Intent("JUMP", None, f"{why}jump leg: platform {p} -> {e.to} ({e.kind} jump, rise {e.rise:.1f} of "
                       f"{self.jump_px:.1f} px, take-off x {tx:.1f})", p)
 
     def _start_drop(self, p, loc, obs, now):
@@ -496,11 +509,110 @@ class Controller:
         a, b = self._span(p, loc.x)
         if e.kind == "drop" and not a + 0.3 <= tx <= b - 0.3:
             return None
+        return self._begin_drop(e, p, loc, now, tx)
+
+    def _begin_drop(self, e, p, loc, now, tx, why=""):
+        """start the drop leg e from p at tx (shared by T2 and monster goals)."""
         self.mode, self.jleg, self.jphase, self.jt, self.jx = "JUMP", e, "approach", None, tx
         self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)  # the budget starts after the walk (as T1)
         self.jy0, self.jleft, self.walk = None, None, None
         how = "drop-through" if e.kind == "drop" else f"walk-off at the {e.direction} end"
-        return Intent("JUMP", None, f"drop leg: platform {p} -> {e.to} ({how}, {e.drop:.1f} px down, x {tx:.1f})", p)
+        return Intent("JUMP", None, f"{why}drop leg: platform {p} -> {e.to} ({how}, {e.drop:.1f} px down, x {tx:.1f})", p)
+
+    # --- F1 monster-directed patrol (sightings.py; PRODUCT_EFFECTIVENESS_PROPOSAL.md revision 3, 6.2) -------------
+    def _goals_on(self):
+        """product mode only: never in strict validation, without recovery or in movement-only sessions."""
+        return (self.cfg.monster_goals and not self.cfg.validate_transitions and self.cfg.recovery
+                and not self.cfg.movement_only)
+
+    def _sight(self, raw, obs, loc, now):
+        """F1 sightings of this FARM tick: remember where the bot stood, and place the monsters of a NEW usable picture
+        with the bot's position at that picture's capture time (never the current one: up to ~4 px apart at Haste)."""
+        p, sc = self.platform, self.farm_cfg.screen_px_per_minimap_px
+        if obs.player is None or loc.x is None:
+            return
+        self._hist.append((now, p, loc.x, self.world.surface_y(p, loc.x), obs.player.x, obs.player.feet_y))
+        if raw is None or raw.frame_id == self._sight_fid or not usable(raw, now, self.cfg.max_monster_age_s):
+            return
+        self._sight_fid = raw.frame_id
+        h = min(self._hist, key=lambda e: abs(e[0] - raw.picture_t))
+        if abs(h[0] - raw.picture_t) > 0.25:
+            return                                                    # no position known at that moment
+        _, hp, hx, hy, px, py = h
+        tol = self.cfg.level_tol_px / sc
+        for m in raw.monsters:
+            gx, gy = hx + (m.x - px) / sc, hy + (m.feet_y - py) / sc
+            q = SG.place(self.world, gx, gy, tol)
+            if q is not None:
+                self.sightings.add(q, raw.picture_t, raw.frame_id, gx)
+
+    def _goal_feasible(self, kind, e, p, loc):
+        """the first transition of a goal can start NOW - the same checks its own starter applies."""
+        if kind == "rope":
+            return True
+        if not self.height_trusted:
+            return False
+        return (self._jump_tx(e, loc) if kind == "jump" else self._drop_tx(e, loc)) is not None
+
+    def _jump_tx(self, e, loc):
+        if e.kind == "stand":
+            tx = e.x
+        else:
+            v = self.walk_speed_steady
+            if v < 3.0:
+                return None
+            tx = JM.takeoff(e, v, self.jump_px, self._span(e.start, (self.world.spans[e.start][0][0]
+                                                                     + self.world.spans[e.start][-1][1]) / 2))
+            if tx is None:
+                return None
+        a, b = self._span(e.start, loc.x)
+        return tx if a + 0.3 <= tx <= b - 0.3 else None
+
+    def _drop_tx(self, e, loc):
+        if e.kind == "off":
+            ok = self.walk_speed_steady <= JM.OFF_SPEED and (e.start, e.direction) not in self.edges
+            return e.x if ok else None
+        a, b = self._span(e.start, loc.x)
+        return e.x if a + 0.3 <= e.x <= b - 0.3 else None
+
+    def _goal_step(self, p, loc, obs, now, fine):
+        """F1: on an idle tick (no target on this platform), go toward a platform with recent sightings - or continue a
+        goal route already started. None: today's behaviour runs unchanged."""
+        en_route = self.goal is not None
+        if not en_route and now - self._idle_since[1] < SG.LEAVE_AFTER_S:
+            return None
+        live = {q: n for q, n in self.sightings.live(now).items() if q != p and not self.sightings.suppressed(q, now)}
+        if en_route:
+            live = {q: n for q, n in live.items() if q == self.goal[0]}
+            if not live:
+                self.goal = None                                     # its sightings expired: today's behaviour
+                return None
+        if not live:
+            return None
+        self.nav.now = max(self.nav.now, now)
+        fwd, back = SG.edges(self, now)
+        res = SG.plan(p, live, fwd, back, feasible=lambda kind, e: self._goal_feasible(kind, e, p, loc))
+        if res is None:
+            self.goal = None
+            return None
+        q, n = res["goal"], res["monsters"]
+        if not en_route:
+            self.sightings.trip(q, now)
+            self.goal = (q, now)
+        nxt, kind, e = res["first"]
+        why = f"monster goal: platform {q} ({n} seen, {res['transitions']} transitions) - "
+        if kind == "rope":
+            rope, d = e
+            r = self.world.links[rope]
+            leg = Leg(rope, r["x"], d, p, nxt, self.nav.entry(rope, d))
+            self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
+            self._anchor_key, self._up_leg, self._down_seen = None, None, None
+            self.flips, self.last_tap = 0, None
+            it = self._travel(obs, loc, now, fine)
+            return replace(it, reason=why + it.reason)
+        if kind == "jump":
+            return self._begin_jump(e, p, loc, now, self._jump_tx(e, loc), why)
+        return self._begin_drop(e, p, loc, now, self._drop_tx(e, loc), why)
 
     @staticmethod
     def _ekey(e):
@@ -866,6 +978,8 @@ class Controller:
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
+        if self.goal is not None and p == self.goal[0]:              # F1: arrived - farm it normally
+            self.goal = None; self.jump_chain = False
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
         if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
             from .monster_source import MonsterView
@@ -877,6 +991,8 @@ class Controller:
         po = self._obs_for_planner(obs, monsters, now)
         d = self.planner.decide(po, now, facing=obs.player.facing if obs.player else None)
         fun = (now, self._funnel(raw, po, obs, seen, now))       # logged only on the planner's own decisions below
+        if self._goals_on():
+            self._sight(raw, obs, loc, now)
         engaged = d.state in (State.APPROACH, State.ATTACK) or d.reason.startswith("holding")
         kw = self._keep_walk(d, obs, now)                            # C1: the running walk may continue on its lease
         # a continued walk keeps its stuck tracking (the next real walk decision measures it), nothing else changes
@@ -898,8 +1014,21 @@ class Controller:
         self.nav.observe(p, loc.x, engaged, span=self._span(p, loc.x))
         if d.state == State.ATTACK:
             self._s7_prev, self.last_attack_t = self.last_attack_t, now   # S7 mark (no_burst() withdraws it)
+            self.sightings.attacked(p)
         idle = d.state == State.SEARCH or (d.state == State.WAIT and d.reason.startswith("no monster"))
-        if idle and self.jump_chain and p not in self.rope_platforms:                         # T1: keep escaping
+        if self._goals_on():                                         # F1 (sightings.py): leave an empty platform
+            if not idle:
+                self._idle_since = None
+            else:
+                if self._idle_since is None or self._idle_since[0] != p:
+                    self._idle_since = (p, now)
+                if now - self._idle_since[1] >= SG.CLEAR_S:          # nothing here although it is on screen
+                    half = SG.SCREEN_HALF_W / self.farm_cfg.screen_px_per_minimap_px
+                    self.sightings.clear(p, loc.x - half, loc.x + half)
+                it = self._goal_step(p, loc, obs, now, fine)
+                if it is not None:
+                    return it
+        if idle and self.jump_chain and p not in self.rope_platforms and self.goal is None:   # T1: keep escaping
             it = self._start_jump(p, loc, now)
             if it is not None:
                 return it

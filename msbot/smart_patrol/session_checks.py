@@ -34,7 +34,6 @@ Engagement (F0, 2026-12-03; measurement only, PRODUCT_EFFECTIVENESS_PROPOSAL.md 
                 on ANOTHER platform that today's executable transitions reach and can come back from."""
 import json
 import re
-from collections import deque
 from pathlib import Path
 
 FUTURE_TOL_MS = 50.0
@@ -43,7 +42,6 @@ ANSWER_S = 2.0
 _KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right): holding \(key-down sent\)"
                       r"|turning (left|right) \(facing \w+\): sent)")   # compound holds (left+up) are not counted
 _WALK_JUMP = re.compile(r"^hold (left|right); jump: sent")             # counted only when that key was not held
-GOAL_JUMP_MARGIN = 0.3    # minimap px under the usable rise: a jump a monster goal may use (proposal revision 3, F1)
 
 
 def _rows(path):
@@ -68,43 +66,18 @@ def activity(r):
 
 
 def goal_reach(ctl):
-    """{platform: set of OTHER platforms} that today's executable transitions reach from it (rope legs, T1 jump edges
-    from rope-less platforms with GOAL_JUMP_MARGIN, kept T2 drops) AND that lead back to it with today's fallback (rope
-    legs, the T1 escape, kept T2 drops). Geometry and the controller's own edge sets only;
-    used to measure reachable idle (O-3)."""
-    from . import jumps as JM
-    P = list(ctl.world.spans)
-    rope = {p: [q for q, _, _ in ctl.nav._edges(p)] for p in P}
-    back = {p: list(rope[p]) for p in P}
-    for p in P:
-        if p not in ctl.rope_platforms:
-            e = JM.escape(p, ctl.jump_edges, ctl.rope_platforms)
-            if e is not None:
-                back[p].append(e.to)
-    fwd = {p: list(back[p]) for p in P}
-    usable = ctl.jump_px - JM.MARGIN - GOAL_JUMP_MARGIN
-    for p, es in ctl.jump_edges.items():
-        if p not in ctl.rope_platforms:
-            fwd[p].extend(e.to for e in es if e.rise <= usable)
-    for p, es in ctl.drop_edges.items():
-        back[p].extend(e.to for e in es); fwd[p].extend(e.to for e in es)
-
-    def reach(g, s):
-        seen, q = {s}, deque([s])
-        while q:
-            u = q.popleft()
-            for v in g.get(u, ()):
-                if v not in seen:
-                    seen.add(v); q.append(v)
-        return seen
-    rb = {p: reach(back, p) for p in P}
-    return {p: {q for q in reach(fwd, p) if q != p and p in rb[q]} for p in P}
+    """{platform: set of OTHER platforms} that the F1 goal transitions reach from it (rope legs, T1 jump edges from
+    rope-less platforms within GOAL_JUMP_MARGIN, kept T2 drops) AND that lead back to it with today's fallback (rope
+    legs, the T1 escape, kept T2 drops). The same edge sets as the goals themselves (sightings.py); geometry and the
+    controller's own edge sets only. Used to measure reachable idle (O-3)."""
+    from . import sightings as SG
+    return SG.goal_reach(ctl)
 
 
 def place(world, gx, gy, tol):
     """the ONE platform whose surface at gx lies within tol of gy (geometry px), else None (none or ambiguous)."""
-    fits = [q for q in world.spans if world.span_at(q, gx) is not None and abs(world.surface_y(q, gx, near=gy) - gy) <= tol]
-    return fits[0] if len(fits) == 1 else None
+    from . import sightings as SG
+    return SG.place(world, gx, gy, tol)
 
 
 def engagement(rows, ctl=None):
