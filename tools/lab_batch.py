@@ -78,10 +78,18 @@ def parse(argv=None):
 
 
 def bot_keys():
-    """every key the session executor can hold, from its own configuration (no second list to drift)."""
+    """every key a lab session can press, from the configurations themselves (no second list to drift): the session
+    executor's keys and every attack, turn and potion key set in the lab's farm settings
+    (msbot.smart_patrol.session_keys.release_keys_lab). The session's key-release guard uses the same list. Key-ups are
+    harmless, so a superset is the safe side; unreadable settings never shrink it below the executor's keys."""
     from msbot.smart_patrol.executor import ExecConfig
     c = ExecConfig()
-    return sorted({getattr(c, f) for f in vars(c) if f.startswith("key_")} | {"left", "right", "up", "down"})
+    base = {getattr(c, f) for f in vars(c) if f.startswith("key_")} | {"left", "right", "up", "down"}
+    try:
+        from msbot.smart_patrol.session_keys import release_keys_lab
+        return sorted(base | set(release_keys_lab(ROOT / "data_lab", c)))
+    except Exception:                                                # never fewer keys than before
+        return sorted(base)
 
 
 def release_keys():
