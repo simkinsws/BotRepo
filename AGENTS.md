@@ -547,6 +547,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - The evaluator `poc_readiness/e2e/e2e_evaluate.py` uses them and adds the component table and the video recorder's own cost (`tools/lab_video.py` now prints it).
   - **Platform coverage during combat is an OPEN validation item** (closed-loop mock: 0 level changes on 2 of 5 maps).
   - **Remaining for the end-to-end validation: authorization only** (A1–A7 in the report).
+  - Accepted by the user (2026-12-03) at b342106.
+- **Explicit capability authorization (2026-12-03, OFFLINE; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_FINAL_PREPARATION_REPORT.md`):**
+  - **Capabilities beyond movement:** combat, potions and the native R-B8 pre-pass.
+  - **Live, each needs BOTH approvals, independently:**
+    1. its `*_LIVE_APPROVED` constant in the session tool, set only by a reviewed commit (all three are still False);
+    2. the user's explicit authorization of THAT capability:
+       - the lab grant's own flag for it (grant tool `--combat` / `--potions` / `--native`; combat and potions also need `--input`);
+       - or the operator-confirmed batch whose typed question named it (the operator record keeps exactly those);
+       - or, in the operator's own console session, the typed YES to a question that names it.
+  - **A movement permission never implies a capability:** neither an input grant nor a YES to "movement only".
+  - **The batch:**
+    - refuses an agent batch whose grant does not cover every requested capability (`--combat`, `--potions`, `--rb8-native`);
+    - re-checks each capability every second;
+    - passes the options on to every session.
+  - **Sessions in a batch re-check each capability in use every second.** If the authorization is withdrawn, the session ends with "lab authorization ended (<capability>: ...)" and every key released.
+  - **Combat and potions also need game input really granted.** Combat is refused when the map's saved attack key differs from the key the session would press.
+  - **Nothing is filled in:** `session_keys.configuration_report(store, map)` reports what is configured, missing or still to confirm. Every session records it in `summary.json` (`features.configuration`).
+  - **Never name the grant tool in an interpreter command** other than the canonical grant command (the guard blocks it). Edit it with the Edit tool and verify it only through `python -m unittest tests.<module>`. Never put the grant file names in any Bash command text, commit messages included.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
