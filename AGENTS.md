@@ -714,7 +714,15 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         refused input: registration 0/6 at the spawn point, offset (-28, -10), score 0.0. DRY RUN, no key, LOCATED
         0, EXP +0. Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_LIVE_VALIDATION_REPORT.md`.
         - The recorded video registers correctly offline. The live failure is intermittent at that spawn (also
-          2026-12-03 22:33); cause not established.
+          2026-12-03 22:33).
+        - ROOT CAUSE ESTABLISHED (read-only, 2026-12-04; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md`):
+          `RegistrationOffset`'s full search chooses on the edge correlation alone, and at the spawn it ties.
+          - True region 0.1769, competing region (-27, -8) 0.1766; gap 0.000-0.002 over 306 frames.
+          - The art-peak confirmation checks only the winner. The competing side gives exactly the live (-28, -10) with
+            score 0.0.
+          - The live, warp verify and replay paths run the same code. On the same frames all give (1, 1).
+          - Proposed, NOT implemented: in the full search only, run the unchanged art-peak confirmation on each coarse
+            top-3 region's winner and keep the highest margin. No threshold change; wrong maps must still never confirm.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
