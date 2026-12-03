@@ -158,10 +158,11 @@ class SmartPatrolSession:
       - the gate's target tracking also resets on a displacement or an accepted level change.
     P-10 option (b) (2026-12-03; OFF by default, SmartPatrolConfig.located_walk): a tick without a recognized character
     on which the game's marker still locates it (msbot/smart_patrol/located.py) is LOCATED, never RECOGNIZED. The
-    controller then gets that observation (no character) and may only walk along the platform the marker confirms, or
-    let the marker end a climb in progress with the climb key released. lost_stop_s is UNCHANGED: it counts the time
-    since the last RECOGNIZED tick, so 'character lost' fires at the same moment with the switch on or off. Every other
-    tick without a character pauses with every key released, as before."""
+    controller then gets that observation (no character) and may only walk along the platform the marker confirms (in
+    patrol; never in a climb, leg or recovery handler). A LOCATED tick that ends in a pause ends the run until the next
+    recognition. lost_stop_s is UNCHANGED: it counts the time since the last RECOGNIZED tick, so 'character lost' fires
+    at the same moment with the switch on or off. Every other tick without a character pauses with every key released,
+    as before."""
 
     def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
                  clock=time.monotonic, attack_gate=None, notify=None):
@@ -329,6 +330,11 @@ class SmartPatrolSession:
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
             if located:                     # no character, no monsters, no screen measurement: the marker only
                 it = self.ctl.tick(obs, offset, None, now, None, located=True)
+                if it.state != "LOCATED":   # not a walk or a turn on the confirmed platform (a pause): the LOCATED run
+                    self._located_now = False   # ends here, as at a missed character - until the next recognition
+                    self._located_note = "located, paused: run ended"        # (review M2, 9d7e091: a fall or another
+                    self.located.reset()                                     # platform is re-planned only after a
+                    self.ctl.interrupt_observation(keep_s=self.lim.stale_s)  # recognition, from fresh confirmations)
             else:
                 it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:

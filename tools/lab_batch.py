@@ -80,8 +80,9 @@ def parse(argv=None):
                          "reach (J2; movement, no new capability)")
     ap.add_argument("--located-walk", action="store_true",
                     help="passed to every session: P-10 option (b) - while the character is hidden on screen but the "
-                         "game's minimap marker locates it, the patrol walks on along the platform (movement, no new "
-                         "capability; the 3 s character-loss stop is unchanged)")
+                         "game's minimap marker locates it, the patrol walks on along the platform (movement keys only; "
+                         "it changes how a hidden character is handled, so live use needs the user's approval naming "
+                         "it; the 3 s character-loss stop is unchanged)")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)

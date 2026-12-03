@@ -129,8 +129,8 @@ class SmartPatrolConfig:
     located_walk: bool = False        # P-10 option (b) (2026-12-03; OFF until the user has reviewed it): on a tick the
                                       # SESSION marks LOCATED (located.py: no recognition, the game's marker continuous
                                       # since the last recognition) the patrol walks on along the platform the marker
-                                      # confirms, and a climb in progress may end by the marker (climb key released).
-                                      # Product mode only; the character-loss stop is unchanged (located_ready)
+                                      # confirms. Patrol only (never a climb, leg or recovery handler); product mode
+                                      # only; the character-loss stop is unchanged (located_ready)
 
 
 @dataclass(frozen=True)
@@ -463,20 +463,26 @@ class Controller:
     # ------------------------------------------------------------------ main
     def located_ready(self):
         """P-10 option (b): may a LOCATED tick (the session's evidence, located.py) run the controller at all? Only with
-        the switch on, in product mode, on a known platform, in patrol or a climb in progress. Everything else (travel
-        to a rope, jump legs, start-up, recovery handlers) pauses exactly as before."""
+        the switch on, in product mode, on a known platform, in patrol (mode FARM). Everything else pauses exactly as
+        before: travel to a rope, climbs, jump legs, start-up, recovery handlers.
+        Never in a climb (review B1, 9d7e091): the climb key would be released, and a character frozen on the rope a
+        little above the destination's standing height reads as 'settled' - an arrival the marker cannot verify."""
         return (self.cfg.enabled and self.cfg.located_walk and self._product() and not self.latched
-                and self.platform is not None and self.mode in ("FARM", "CLIMB"))
+                and self.platform is not None and self.mode == "FARM")
 
     def tick(self, obs, offset, monsters, now, fine=None, located=False):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything.
         located (P-10 option (b)): the session found NO character on screen but the game's marker locates it
         (located.py). obs.player is then None - the controller never receives a character it did not recognize - and
-        the only key such a tick may carry is a plain walk (left / right); anything else is turned into a pause."""
+        the only key such a tick may carry is a plain walk (left / right); anything else is turned into a pause. A
+        LOCATED tick never changes the platform, starts a leg or runs a recovery handler."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
         if located and not self.located_ready():
             return self._pause("located, not recognized: nothing to do in this state")
+        if located and self._prb is not None:                 # a Step 1 probe rung ends here and COUNTS, as at a missed
+            self._probe_done(self._prb[0], self._prb[6])      # character (interrupt_observation; review M1, 9d7e091):
+            self._prb = None                                  # else LOCATED ticks could repeat rung 0 without a bound
         self._located = located
         try:
             it = self._tick(obs, offset, monsters, now, fine)
@@ -609,6 +615,9 @@ class Controller:
         if loc.status == "PLATFORM" and self.platform is not None and loc.platform == self.platform:
             self._last_plat = (self.platform, loc.x, now)
         if stable is not None and self.platform is not None and stable != self.platform:      # S4
+            if self._located:                                # P-10 (b): another platform is re-planned only after a
+                return self._pause(f"located, not recognized: the marker reads platform {stable} - re-planned only "
+                                   f"after a recognition")   # recognition (review M2, 9d7e091)
             if self.mode == "JUMP":
                 return self._jump_landed(stable, loc, obs, now)
             if (self.cfg.validate_transitions and self.mode == "CLIMB" and stable == self.leg.to
@@ -645,8 +654,14 @@ class Controller:
             return self._jump(obs, loc, stable, now)
         if self.platform is None or stable is None:                                             # S2
             if self._located:                                # P-10 (b): no recovery step without recognition
-                return self._pause(f"located, not recognized: position {loc.status.lower()}" +
-                                   (f": {loc.reason}" if loc.reason else "") + " - no recovery step")
+                self.walk = None
+                if loc.status == "PLATFORM" and loc.platform == self.platform and not loc.reason:
+                    # the marker reads the current platform; its confirmation restarts after a gap: no key, the
+                    # LOCATED run goes on (else brief recognitions in cover could never start a located walk)
+                    return Intent("LOCATED", None, f"located, not recognized: confirming platform {self.platform} - "
+                                  f"no key", self.platform)
+                return self._pause(f"located, not recognized: position {loc.status.lower()}" +   # anything else ends
+                                   (f": {loc.reason}" if loc.reason else "") + " - no recovery step")   # the run
             if self._prb is not None:                        # Step 1: a probe in progress goes first
                 rec = self._continue_probe(obs, offset, loc, now)
                 if rec is not None:
@@ -1454,14 +1469,16 @@ class Controller:
                       keep_walking=kw)
 
     def _located_walk(self, p, loc, now):
-        """P-10 option (b), a LOCATED patrol tick: walk along the platform the marker confirms (a genuine reading: no
-        carried registration, no stance or standing-still substitute). No planner, monsters, goal, drop, jump or rope
-        leg. It turns before the ends with the patrol's speed-aware margin. A walk that does not move the marker for
-        edge_stuck_s turns around, but records NO physical edge: open-loop replays of both recorded P-10 stops (the
-        recorded character stood still) recorded edges on both sides at one x, which would shrink the platform to a
-        point for the rest of the session. Direction: the bot's own last walk (the way it was moving), else the patrol's
-        search direction. The aim is only to leave what hides the character: recognized again, the normal patrol
-        decides."""
+        """P-10 option (b), a LOCATED patrol tick: walk along the platform the marker confirms - a PLATFORM reading of
+        the current platform with no reason, as the patrol itself accepts it (the existing marker-only standing-still
+        and stance rules included; a carried registration never reaches here, located.py refuses it). No planner,
+        monsters, goal, drop, jump or rope leg. It turns before the ends with the patrol's speed-aware margin. A walk
+        that does not move the marker for edge_stuck_s turns around, but records NO physical edge: open-loop replays of
+        both recorded P-10 stops (the recorded character stood still) recorded edges on both sides at one x, which
+        would shrink the platform to a point for the rest of the session. Direction: the bot's own last walk (the way it
+        was moving), else the patrol's search direction. Every intent here is state LOCATED (a walk, or a turn with
+        no key); any other outcome is a pause, which ends the session's LOCATED run. The aim is only to leave what
+        hides the character: recognized again, the normal patrol decides."""
         if loc.status != "PLATFORM" or loc.platform != p or loc.reason or loc.x is None:
             self.walk = None
             return self._pause(f"located, not recognized: the marker does not confirm platform {p} "
@@ -1479,8 +1496,8 @@ class Controller:
             return self._pause(f"located, not recognized: no room to walk on platform {p}")
         if self._walked(side, loc.x, now) >= self.cfg.edge_stuck_s:                   # does not move: turn around
             self.walk = None; self._last_walk = ("left" if side == "right" else "right", now)
-            return Intent("WAIT", None, f"located, not recognized: walking {side} does not move (map x {loc.x:.1f}) "
-                          f"- turning around (no edge recorded)", p)
+            return Intent("LOCATED", None, f"located, not recognized: walking {side} does not move (map x "
+                          f"{loc.x:.1f}) - turning around (no edge recorded)", p)
         return Intent("LOCATED", side, f"located, not recognized (game minimap marker only): walking {side} on "
                       f"platform {p} - no attack, rope, climb or jump", p)
 

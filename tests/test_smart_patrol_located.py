@@ -5,8 +5,10 @@ recorded P-10 stops (Monkey Swamp I, 3 December). No real key is ever sent.
 Covered: the switch is off by default (unchanged behaviour); the 3 s character-loss stop fires at the same moment with
 the switch on and off; only walk keys while located; refusals on a missing or ambiguous marker, an unconfirmed
 registration, an unreadable HP bar, death, the game not in front / a lost minimap (disconnect), a marker jump
-(knock-back), a fall, no prior recognition, travel mode and strict validation; scrolling minimaps (world continuity);
-the calibration is never refined by a located tick; a closed-loop occlusion in the mock; both recorded stops."""
+(knock-back), a gradual fall, another platform, no confirmed prior recognition, duplicate / out-of-order frames,
+travel / climb / jump modes, a latch and strict validation; scrolling minimaps (world continuity); the calibration is
+never refined by a located tick; an interrupted probe rung counts; a closed-loop occlusion in the mock; both recorded
+stops (stop A's climb unchanged, also hidden one tick earlier - review B1)."""
 import json
 import sys
 import unittest
@@ -117,6 +119,19 @@ class TestLocatedTrack(unittest.TestCase):
         self.assertFalse(tr.step(self.obs(0.8, marker=(56.0, 40.0)), (2, 1, 0.9)),
                          "a raw marker step that the offset does not explain is a jump")
 
+    def test_an_unconfirmed_recognition_starts_no_run(self):
+        tr = LocatedTrack()
+        tr.recognized(self.obs(0.0), (2, 1, 0.79))                             # recognized, registration unconfirmed
+        self.assertFalse(tr.step(self.obs(0.1), (2, 1, 0.9)))
+        self.assertEqual(tr.why, "no unbroken run from a recognition")
+
+    def test_duplicate_or_out_of_order_frame_time(self):
+        for t in (1.0, 0.9):
+            tr = LocatedTrack()
+            tr.recognized(self.obs(1.0), (2, 1, 0.9))
+            self.assertFalse(tr.step(self.obs(t), (2, 1, 0.9)), t)
+            self.assertTrue(tr.why.startswith("frame gap"), t)
+
 
 class TestSessionLocated(unittest.TestCase):
     def test_off_by_default_is_unchanged(self):
@@ -146,30 +161,37 @@ class TestSessionLocated(unittest.TestCase):
         self.assertEqual(stops[False], stops[True])                            # same moment: lost_stop_s unchanged
         self.assertAlmostEqual(stops[True], SessionLimits().lost_stop_s, delta=0.11)
 
-    def check_refused(self, mutate, why, on=True, **kw):
+    def check_refused(self, mutate, why, expect=None, on=True, **kw):
         r = Rig(on=on, **kw)
-        r.step(hide)                                                           # a located tick first
-        rec = r.step(lambda o, off: mutate(*hide(o, off)))
+        first = r.step(hide)                                                   # a LOCATED walk first ...
+        self.assertEqual((first["located"], first["state"]), ("located", "LOCATED"), why)
+        rec = r.step(lambda o, off: mutate(*hide(o, off)))                     # ... then the refusal
         self.assertIn(rec["sent"].split(":")[0], ("character missing", "HP 0% below 30%"), why)
         self.assertEqual(r.eng.held, set(), why)
-        if "located" in rec and rec["sent"].startswith("character missing"):
-            self.assertTrue(rec["located"].startswith("no:"), why)
+        if expect is not None:
+            self.assertEqual(rec["located"], "no: " + expect, why)             # refused for THIS reason
         return r, rec
 
     def test_refusals_release_every_key(self):
         cases = {
-            "marker loss": lambda o, off: (replace(o, marker=None, marker_status=Status.NOT_FOUND), off),
-            "ambiguous marker": lambda o, off: (replace(o, marker_status=Status.AMBIGUOUS), off),
-            "registration dip": lambda o, off: (o, (off[0], off[1], 0.75)),
-            "HP unreadable": lambda o, off: (replace(o, hp=None), off),
-            "knock-back": lambda o, off: (replace(o, marker=(o.marker[0] + JX + 1, o.marker[1])), off),
-            "disconnect: not in front": lambda o, off: (replace(o, foreground=False), off),
-            "disconnect: minimap lost": lambda o, off: (replace(o, marker=None, marker_status=Status.SKIPPED,
-                                                                minimap=None), None),
+            "marker loss": (lambda o, off: (replace(o, marker=None, marker_status=Status.NOT_FOUND), off),
+                            "marker missing or not unique"),
+            "ambiguous marker": (lambda o, off: (replace(o, marker_status=Status.AMBIGUOUS), off),
+                                 "marker missing or not unique"),
+            "registration dip": (lambda o, off: (o, (off[0], off[1], 0.75)), "registration not confirmed"),
+            "HP unreadable": (lambda o, off: (replace(o, hp=None), off), "HP not readable"),
+            "knock-back": (lambda o, off: (replace(o, marker=(o.marker[0] + JX + 1, o.marker[1])), off),
+                           "marker jumped"),
+            "disconnect: not in front": (lambda o, off: (replace(o, foreground=False), off), "game not in front"),
+            "disconnect: minimap lost": (lambda o, off: (replace(o, marker=None, marker_status=Status.SKIPPED,
+                                                                 minimap=None), None),
+                                         "marker missing or not unique"),
         }
-        for why, m in cases.items():
+        for why, (m, expect) in cases.items():
             with self.subTest(why):
-                r, rec = self.check_refused(m, why)
+                r, rec = self.check_refused(m, why, expect if expect != "marker jumped" else None)
+                if expect == "marker jumped":
+                    self.assertTrue(rec["located"].startswith("no: marker jumped"), why)
                 nxt = r.step(hide)                                              # the run stays broken ...
                 self.assertEqual(nxt["sent"], "character missing: paused, keys released", why)
                 r.step()                                                        # ... until a recognition
@@ -186,42 +208,120 @@ class TestSessionLocated(unittest.TestCase):
         self.assertEqual(rec["sent"], "stale observation: paused, keys released")
         self.assertEqual(r.eng.held, set())
 
-    def test_never_before_a_recognition(self):
-        r = Rig(warm=False)
-        recs = r.run(1.0, hide)
-        self.assertTrue(all(x["sent"].startswith(("character missing", "character lost")) for x in recs))
-        self.assertTrue(all(not x["downs"] for x in recs))
-
-    def test_only_in_patrol_or_a_climb(self):
-        r = Rig()
-        r.ctl.mode = "TRAVEL"
+    def test_a_run_starts_only_at_a_confirmed_recognition(self):
+        r = Rig(warm=False)                                                    # session start: no platform yet
         rec = r.step(hide)
         self.assertEqual(rec["sent"], "character missing: paused, keys released")
-        self.assertEqual(rec["located"], "no: not in this state (TRAVEL)")
+        self.assertTrue(rec["located"].startswith("no: not in this state"))
+        r = Rig()                                                              # patrol, ready - but the last
+        r.step(lambda o, off: (o, (off[0], off[1], 0.75)))                     # recognition had an unconfirmed
+        self.assertTrue(r.ctl.located_ready())                                 # registration: no run to continue
+        rec = r.step(hide)
+        self.assertEqual(rec["located"], "no: no unbroken run from a recognition")
+        self.assertEqual(rec["sent"], "character missing: paused, keys released")
+        self.assertEqual(r.eng.held, set())
+
+    def test_only_in_patrol(self):
+        """never in travel, a climb, a jump leg, after a latch or in strict validation: paused as before."""
+        for mode in ("TRAVEL", "CLIMB", "JUMP"):
+            with self.subTest(mode):
+                r = Rig()
+                r.ctl.mode = mode
+                rec = r.step(hide)
+                self.assertEqual(rec["sent"], "character missing: paused, keys released")
+                self.assertEqual(rec["located"], f"no: not in this state ({mode})")
+                self.assertEqual(r.eng.held, set())
+        r = Rig()
+        r.ctl.latched = "test latch"
+        self.assertFalse(r.ctl.located_ready())
         r2 = Rig(cfg=SmartPatrolConfig(enabled=True, movement_only=True, located_walk=True, validate_transitions=True))
         self.assertFalse(r2.ctl.located_ready())
         self.assertEqual(r2.step(hide)["sent"], "character missing: paused, keys released")
 
-    def test_a_fall_while_located_stops_walking(self):
-        r = Rig()
-        r.step(hide)
-        recs = [r.step(lambda o, off, k=k: hide(replace(o, marker=(o.marker[0], o.marker[1] + 2.0 * k)), off))
-                for k in range(1, 4)]
-        self.assertTrue(all(x["state"] != "LOCATED" for x in recs[1:]))
-        self.assertTrue(all(not (x["downs"] - WALK) for x in recs))
-
-    def test_located_ticks_never_refine_the_calibration(self):
-        r = Rig()
-        n = len(r.ctl.loc.gaps)
-        r.run(2.0, hide)
-        self.assertEqual(len(r.ctl.loc.gaps), n)
-
-    def test_turns_before_the_platform_end(self):
-        """walking stays inside the platform: the walk turns with the patrol's margin (closed loop, 2.9 s)."""
+    def test_a_fall_while_located_ends_the_run(self):
+        """a gradual fall (each step inside the continuity bounds): the first located pause ends the run; the platform
+        never changes on a located tick (review M2)."""
         r = Rig()
         p = r.ctl.platform
-        recs = r.run(2.9, hide)
+        r.step(hide)
+        recs = [r.step(lambda o, off, k=k: hide(replace(o, marker=(o.marker[0], o.marker[1] + 2.0 * k)), off))
+                for k in range(1, 6)]
+        self.assertTrue(all(not (x["downs"] - WALK) for x in recs))
+        ended = next(k for k, x in enumerate(recs) if x["located"] == "located, paused: run ended")
+        self.assertEqual(recs[ended]["state"], "PAUSED")
+        self.assertTrue(all(x["located"] == "no: no unbroken run from a recognition" for x in recs[ended + 1:]))
+        self.assertTrue(all(x["sent"] == "character missing: paused, keys released" for x in recs[ended + 1:]))
+        self.assertTrue(all(not x["level_change"] and not x["recovered"] for x in recs))
+        self.assertEqual(r.ctl.platform, p)
+
+    def test_another_platform_is_replanned_only_after_a_recognition(self):
+        """the marker confirms a platform other than the controller's: paused, platform unchanged, run ended (review
+        M2); recognized again, the existing displacement rule re-plans."""
+        r = Rig()
+        p = r.ctl.platform
+        r.ctl.platform = other = 0 if p != 0 else 1
+        rec = r.step(hide)
+        self.assertEqual(rec["state"], "PAUSED")
+        self.assertIn("re-planned only after a recognition", rec["reason"])
+        self.assertEqual(rec["located"], "located, paused: run ended")
+        self.assertEqual(r.ctl.platform, other)
+        self.assertIsNone(rec["recovered"]); self.assertEqual(r.eng.held, set())
+        self.assertEqual(r.step(hide)["located"], "no: no unbroken run from a recognition")
+        recs = r.run(1.0)                                                       # recognized again
+        self.assertTrue(any(x["recovered"] == "displaced" for x in recs))
+        self.assertEqual(r.ctl.platform, p)
+
+    def test_a_located_tick_counts_an_interrupted_probe_rung(self):
+        """Step 1: a probe rung interrupted by a LOCATED tick counts, exactly as at a missed character (review M1). A
+        probe runs only while the platform is NOT confirmed, so the hidden tick reads an unexplained position (2 px
+        above the floor, inside the continuity bounds); a confirmed platform would end the episode either way."""
+        up = lambda o, off: hide(replace(o, marker=(o.marker[0], o.marker[1] - 2.0)), off)   # noqa: E731
+        for on in (False, True):
+            with self.subTest(on=on):
+                r = Rig(on=on)
+                r.ctl._prb = ("walk", None, None, None, None, None, False)      # rung 0 (a walk) in progress
+                r.ctl._probe_rung = 0; cyc = r.ctl._probe_cycle
+                rec = r.step(up)
+                if on:
+                    self.assertEqual(rec["located"], "located, paused: run ended")
+                self.assertIsNone(r.ctl._prb)
+                self.assertEqual((r.ctl._probe_rung, r.ctl._probe_cycle), (1, cyc))
+
+    def test_located_ticks_never_refine_the_calibration(self):
+        import collections
+
+        class Spy(collections.deque):
+            n = 0
+
+            def append(self, x):
+                Spy.n += 1; super().append(x)
+        r = Rig()
+        r.ctl.loc.gaps = Spy(r.ctl.loc.gaps, maxlen=r.ctl.loc.gaps.maxlen)
+        recs = r.run(2.0, hide)
         self.assertTrue(any(x["state"] == "LOCATED" for x in recs))
+        self.assertEqual(Spy.n, 0, "no marker-height sample on a located tick")
+        r.run(1.0)                                                              # control: recognized ticks sample
+        self.assertGreater(Spy.n, 0)
+
+    def test_turns_before_the_platform_end(self):
+        """hidden while walking towards a platform end (closed loop): the located walk turns with the patrol's margin
+        and never walks off the platform."""
+        r = Rig(seed=5)
+        p = r.ctl.platform
+        while True:                                                            # recognized until near the end ahead
+            rec = r.step()
+            side = "right" if "right" in r.eng.held else "left" if "left" in r.eng.held else None
+            if r.ctl.mode != "FARM" or r.ctl.platform != p or r.g.t > 40:
+                self.skipTest("the mock patrol left the platform before an end")
+            a, b = r.ctl._span(p, r.ctl.last_loc.x)
+            x = r.ctl.last_loc.x
+            if side is not None and (b - x if side == "right" else x - a) < 5.0:
+                break
+        recs = r.run(2.9, hide)
+        acts = [x["action"] for x in recs if x["state"] == "LOCATED" and x["action"] in WALK]
+        self.assertEqual(acts[0], side)                                         # walked on towards the end ...
+        self.assertIn("left" if side == "right" else "right", acts)             # ... and turned before it
+        self.assertFalse(any("does not move" in (x["reason"] or "") for x in recs))   # a margin turn, not a stuck one
         self.assertEqual(r.g.s.platform, p)                                     # never walked off the platform
 
     def test_combat_session_sends_no_attack_or_potion_while_located(self):
@@ -289,7 +389,8 @@ class TestRecordedStops(unittest.TestCase):
     """open-loop session replays of both recorded P-10 stops: the recorded character never follows the replay's keys,
     so only decisions are compared (the physical effect needs a live session)."""
 
-    def replay(self, d, on):
+    def replay(self, d, on, hide_from=None):
+        """hide_from: also treat every row from that time on as unrecognized (a variant of the recorded stop)."""
         import f1_replay as F
         from msbot import geometry_catalog as GC
         from msbot.observation import CaptureStatus, Observation, PlayerObs
@@ -307,7 +408,7 @@ class TestRecordedStops(unittest.TestCase):
             if r.get("offset"):
                 off = tuple(r["offset"][:2])         # missing rows log no offset: the minimap did not scroll here
             mv = vs.get(k, mv); clk.t = r["t"]
-            p = r.get("player_x")
+            p = r.get("player_x") if hide_from is None or r["t"] < hide_from else None
             o = Observation(frame_id=k, t=r["t"], capture=CaptureStatus.OK, foreground=True,
                             player=None if p is None else PlayerObs(p, F.FEET, (int(p) - 7, 390, int(p) + 8, 405), 1.0,
                                                                     "left"),
@@ -344,12 +445,20 @@ class TestRecordedStops(unittest.TestCase):
     def test_stop_b_patrol_walks_on(self):
         self.check_on(STOP_B, 99.68)
 
-    def test_stop_a_arrival_by_the_marker_then_walks(self):
-        w = self.check_on(STOP_A, 13.12)
-        acc = [x for _, x in w if x["level_change"]]
-        self.assertEqual([tuple(x["level_change"]) for x in acc], [(13, 0)])
-        self.assertIs(acc[0]["verified"], True)                                # observed climbing + arrival at its x
-        self.assertTrue(all("down" not in x["downs"] for _, x in w))           # the climb key was released
+    def test_stop_a_climb_is_unchanged(self):
+        """stop A was hidden during a descent's arrival. LOCATED never covers a climb (review B1, 9d7e091): with the
+        key released, a marker frozen a little above standing height would read as 'arrived'. So the switch changes
+        nothing here: the same decisions and the same stop as live. Also the reviewer's variant, hidden one tick
+        earlier (12.927 s: marker at the platform's height, still on the rope): no arrival is accepted while hidden."""
+        for hide_from in (None, 12.9):
+            with self.subTest(hide_from=hide_from):
+                off = self.replay(STOP_A, False, hide_from); on = self.replay(STOP_A, True, hide_from)
+                self.assertEqual([x["sent"] for _, x in off], [x["sent"] for _, x in on])
+                self.assertEqual(on[-1][1]["sent"], "character lost")
+                hidden = [x for r, x in on if r["t"] >= (hide_from or 13.12) and x["sent"] != "character lost"]
+                self.assertTrue(hidden)
+                self.assertTrue(all(x["located"] == "no: not in this state (CLIMB)" for x in hidden))
+                self.assertTrue(all(not x["level_change"] and not x["downs"] for x in hidden))
 
 
 if __name__ == "__main__":
