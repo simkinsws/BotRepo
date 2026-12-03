@@ -613,6 +613,16 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - session 2: +0 EXP. The reachable platforms were empty; the remaining monsters stood only on 21 / 5 (P-3).
       - The reachable farming capacity ran out after ~2.5 min and did not return within ~7.5 min; respawn behaviour not established.
       - Failures: N-c missed by 0.13 pt, T1 / T2 timing (P-8), walk-pasts, 5 displacements (all recovered). HP potions still untested live (P-4).
+  - N1, monster-goal jumps from platforms that have a rope (user-approved 2026-12-03; tag `n1-rope-jumps-offline` = df8334a; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/N1_ROPE_PLATFORM_JUMPS_REPORT.md`).
+    - What: switch `SmartPatrolConfig.rope_jumps`, only where monster goals are on. Jump edges from rope platforms within the goal margin become goal transitions; the T1 escape keeps its rule. The drop filter counts them, so the drops leading down from the newly reached platforms are kept (`drop_edges_base` = the set without N1, used by the frozen F0 measure).
+    - Review fix (the N1 excursion): the ordinary patrol takes N1's drops only after a goal route's verified transition leaves `n1_home`, until it stands in `n1_home` again; elsewhere it chooses exactly as without N1. Goals count N1's drops only where the patrol will take them.
+    - Offline: review + re-review, no blocker; targeted 356 OK (+ the reviewer's 44); decision identity: N1 off = F1 checkpoint byte-identical.
+    - Live FSoE block (2 × 300 s):
+      - EXP +2,900 / +2,040 (B1 +1,800 / +0); the jump 8 → 5 2/2, first try;
+      - the upper platforms were farmed;
+      - the new way-back drops never ran, so the round trip is still modelled only;
+      - HP potions used and verified live for the first time (P-4 shown once).
+    - Main limits seen: P-2 (routes walk past monsters on bridges), P-1 (bridge blind spot), falls. Monkey Swamp I is approved as the preferred FUTURE generalization map (107000401; Lupins in the lab server's data; not in the 8-map geometry catalog yet). Not integrated.
   - Product evaluation: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/PRODUCT_EVALUATION_PROCEDURE.md`. The evaluator reports the product section FIRST, then the technical criteria. Opportunities (O-1 same-surface episodes, O-2 unanswered contacts) are judged by a blind frames-only reviewer, so missed recognition counts against the product. EXP comes from the game's counter in the recording.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
