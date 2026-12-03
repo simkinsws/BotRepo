@@ -597,6 +597,16 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - P-4: HP potions;
     - P-5: the double-tap skill;
     - P-6: loot.
+  - F0 and B0 accepted by the user (2026-12-03) as measurement and baseline milestones, NOT as product acceptance.
+    - B0 report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F0_B0_BASELINE_REPORT.md`.
+    - Decisions:
+      - the final navigation standard is NOT lowered; the B0 rates (finished legs verified 73 % FSoE, 50 % HHG II) are comparative baselines only;
+      - HHG II has the same HP potion configuration as FSoE;
+      - P-7 failed transitions (HHG II jump 8 -> 2, 0 of 2; FSoE jump 9 -> 13, wrong rope 3) stay an unresolved issue;
+      - P-8 B0 timing regression documented with its uncertainty; no performance work.
+  - F1 implemented (offline). `msbot/smart_patrol/sightings.py` plus controller hooks, switch `SmartPatrolConfig.monster_goals`: on in product mode, never in `--validate`, movement-only or without recovery. Report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F1_MONSTER_GOALS_REPORT.md`.
+    - What it does: an idle bot (no target on its platform for 3 s) goes to a platform where it recently recognised monsters. It uses only today's executable transitions (T1 rule kept, goal-jump margin 0.3 px) and only where today's fallback machinery leads back.
+    - Known limit: on HHG II no guarded route leaves the ground. The only jump up has rise 4.1, above the goal margin; its next jump failed live (P-7); the rope needs a jump-grab (roadmap 6).
   - Product evaluation: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/PRODUCT_EVALUATION_PROCEDURE.md`. The evaluator reports the product section FIRST, then the technical criteria. Opportunities (O-1 same-surface episodes, O-2 unanswered contacts) are judged by a blind frames-only reviewer, so missed recognition counts against the product. EXP comes from the game's counter in the recording.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
