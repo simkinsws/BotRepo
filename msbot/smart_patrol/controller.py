@@ -102,6 +102,9 @@ class SmartPatrolConfig:
                                       # product / recovery mode only - never in strict validation
     monster_goals: bool = True        # F1: idle on an empty platform -> go where monsters were recognised (sightings.py);
                                       # product mode only - never in strict validation, movement-only or without recovery
+    rope_jumps: bool = True           # N1: monster-goal jumps may also START on a platform that has a rope (the same jump
+                                      # edges, physics, goal margin, verification and avoidance as F1's other jumps); the
+                                      # T1 stepping-stone escape keeps its rule. Only where monster goals are on
 
 
 @dataclass(frozen=True)
@@ -130,9 +133,19 @@ class Controller:
         # platforms with an ACCESSIBLE rope leg (the navigator's own rule; review: a rope whose bottom is out of reach
         # is no way out) - jump legs start only elsewhere and lead only here
         self.rope_platforms = {p for p in self.world.spans if any(True for _ in self.nav._edges(p))}
+        # N1 (2026-12-03): monster-goal jump edges from platforms WITH a rope - the jump edges above within the goal
+        # margin (sightings.GOAL_JUMP_MARGIN, as every F1 jump); empty unless monster goals are on. Only goals start them
+        self.rope_jumps = {}
+        if cfg.rope_jumps and self._goals_on():
+            lim = self.jump_px - JM.MARGIN - SG.GOAL_JUMP_MARGIN
+            for p, es in self.jump_edges.items():
+                keep = [e for e in es if e.rise <= lim] if p in self.rope_platforms else []
+                if keep:
+                    self.rope_jumps[p] = keep
         # T2: planned drops, kept only inside a strongly connected component of the EXECUTABLE transitions (rope legs,
-        # T1 jumps from rope-less platforms, drops): a drop never leads where the bot cannot come back from
-        self.drop_edges = {}
+        # T1 jumps from rope-less platforms, drops; with N1 also its jumps): a drop never leads where the bot cannot come
+        # back from. drop_edges_base: the set without N1 (the frozen F0 reachable-idle measure keeps using it)
+        self.drop_edges = self.drop_edges_base = {}
         if cfg.drops:
             de = JM.drop_edges(self.world, self.jump_px - JM.MARGIN)
             g = {p: [q for q, _, _ in self.nav._edges(p)] for p in self.world.spans}
@@ -141,13 +154,22 @@ class Controller:
                     g.setdefault(p, []).extend(e.to for e in es)
             for p, es in de.items():
                 g.setdefault(p, []).extend(e.to for e in es)
-            comp = JM.scc(list(self.world.spans), g)
-            for p, es in de.items():
-                keep = [e for e in es if comp.get(p) == comp.get(e.to)]
-                if keep:
-                    self.drop_edges[p] = keep
+            self.drop_edges = self.drop_edges_base = self._scc_drops(de, g)
+            if self.rope_jumps:
+                for p, es in self.rope_jumps.items():
+                    g[p] = g[p] + [e.to for e in es]
+                self.drop_edges = self._scc_drops(de, g)
         self.planner = Planner(farm_cfg)
         self.reset()
+
+    def _scc_drops(self, de, g):
+        """{p: [drop edges]} of de whose start and landing lie in the same strongly connected component of g."""
+        comp, out = JM.scc(list(self.world.spans), g), {}
+        for p, es in de.items():
+            keep = [e for e in es if comp.get(p) == comp.get(e.to)]
+            if keep:
+                out[p] = keep
+        return out
 
     def reset(self):
         self.latched = None; self.platform = None; self.cand = (None, 0)

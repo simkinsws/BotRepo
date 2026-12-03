@@ -19,6 +19,8 @@ from msbot.smart_patrol.monster_source import MonsterView
 ROOT = Path(__file__).resolve().parents[1]
 B0_FSOE = ROOT / "data_lab/lab_batches/batch_20261203-124219/s01/session_20261203-124220"
 B0_HHG2 = ROOT / "data_lab/lab_batches/batch_20261203-124745/s01/session_20261203-124746"
+B1_S1 = ROOT / "data_lab/lab_batches/batch_20261203-142438/s01/session_20261203-142440"
+B1_S2 = ROOT / "data_lab/lab_batches/batch_20261203-142438/s02/session_20261203-142945"
 FEET = 450.0                                   # the replay's character feet (screen y), as in the movement replays
 
 
@@ -45,10 +47,10 @@ def views(ctl, rs):
     return out
 
 
-def replay(d, map_id, goals=True, until=None):
-    """[(row, intent)] of the controller in the combat product configuration (goals on / off)."""
+def replay(d, map_id, goals=True, until=None, **kw):
+    """[(row, intent)] of the controller in the combat product configuration (goals on / off; kw: other switches)."""
     ctl = Controller(geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[map_id]["json"]), FarmConfig(),
-                     SmartPatrolConfig(enabled=True, movement_only=False, monster_goals=goals))
+                     SmartPatrolConfig(enabled=True, movement_only=False, monster_goals=goals, **kw))
     rs = rows(d)
     vs = views(ctl, rs)
     out, mv = [], None

@@ -84,7 +84,7 @@ class TestPlacementAndPlan(unittest.TestCase):
         self.assertEqual(SG.plan(0, {3: 4, 1: 1}, fwd, back3)["goal"], 1)  # 3 fails the guard: the next goal
 
     def test_fsoe_edges_keep_the_t1_rule_and_the_blocks(self):
-        c = ctl()
+        c = ctl(rope_jumps=False)                                           # F1 alone (N1: tests/test_n1_rope_jumps.py)
         fwd, back = SG.edges(c, 0.0)
         self.assertIn((24, "jump"), [(q, k) for q, k, _ in fwd[0]])
         self.assertFalse([1 for q, k, _ in fwd[8] if k == "jump"])        # 8 has a rope: no jumps from it

@@ -84,6 +84,7 @@ class Memory:
 def edges(ctl, now):
     """(fwd, back): {platform: [(to, kind, edge)]} of today's executable transitions at `now` and {platform: {to}} of
     today's fallback machinery. kind: 'rope' (edge = (rope, direction)), 'jump' or 'drop' (edge = jumps.JumpEdge).
+    N1: goal jumps also from rope platforms (ctl.rope_jumps); the fallback (back) keeps only the T1 escape for jumps.
     Reads the controller's state (blocked ropes and jump edges, rope platforms, edge sets); changes nothing."""
     P = list(ctl.world.spans)
     nav = ctl.nav
@@ -99,8 +100,11 @@ def edges(ctl, now):
     blocked = frozenset(ctl.jump_blocked)
     usable = ctl.jump_px - JM.MARGIN - GOAL_JUMP_MARGIN
     for p, es in ctl.jump_edges.items():
-        if p in ctl.rope_platforms:
-            continue                                                    # the T1 rule: no jumps from rope platforms
+        if p in ctl.rope_platforms:                                     # the T1 rule: no T1 jumps from rope platforms;
+            for e in ctl.rope_jumps.get(p, ()):                         # N1: goal jumps (within the goal margin)
+                if ctl._ekey(e) not in blocked:
+                    fwd[p].append((e.to, "jump", e))
+            continue
         for e in es:
             if e.rise <= usable and ctl._ekey(e) not in blocked:
                 fwd[p].append((e.to, "jump", e))

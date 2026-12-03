@@ -75,7 +75,8 @@ def goal_reach(ctl):
     FROZEN with the F0 baseline (B0, accepted 2026-12-03): this is the definition B0 was measured with, kept on its own
     so that every later session is measured the same way - deliberately NOT the F1 goal graph (sightings.edges), which
     leaves out T1 escape edges above the goal-jump margin (F1 review, 2026-12-03: sharing it moved HHG II's baseline
-    from 71.7 % to 0 % without any behaviour change)."""
+    from 71.7 % to 0 % without any behaviour change). For the same reason it ignores N1 (jumps from rope platforms and
+    the drops they keep: `drop_edges_base`)."""
     from . import jumps as JM
     P = list(ctl.world.spans)
     rope = {p: [q for q, _, _ in ctl.nav._edges(p)] for p in P}
@@ -90,7 +91,7 @@ def goal_reach(ctl):
     for p, es in ctl.jump_edges.items():
         if p not in ctl.rope_platforms:
             fwd[p].extend(e.to for e in es if e.rise <= usable)
-    for p, es in ctl.drop_edges.items():
+    for p, es in ctl.drop_edges_base.items():                    # the drop set without N1 (frozen with B0)
         back[p].extend(e.to for e in es); fwd[p].extend(e.to for e in es)
 
     def reach(g, s):
