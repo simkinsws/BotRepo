@@ -1,0 +1,428 @@
+"""Lab tooling prepared for end-to-end validation (2026-12-03) - OFFLINE: recorded lab video or recorded frames in, a
+recording keyboard out. No game, no input, no grant.
+
+- Effective key configuration (msbot/smart_patrol/session_keys.py): what a session can press, the release list of the
+  key-release guard and the batch supervisor (one function), and the consistency checks between the executor's and
+  the farm configuration.
+- The prepared interfaces of the lab session tool, --combat and --potions: they work on injected frames only; on the
+  real game window they are ignored and reported while COMBAT_LIVE_APPROVED / POTIONS_LIVE_APPROVED are False (D58).
+- The per-component profile every session writes (msbot/stage_profile.py) and the after-the-fact session checks
+  (msbot/smart_patrol/session_checks.py).
+The tool's input lifecycle with combat (key-release guard, input ownership, keys released) is tested in
+tests/test_input_owner_lifecycle.py with the same mocked keyboard as its movement-only tests."""
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import types
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+from msbot import capture as C
+from msbot.farm.config import FarmConfig
+from msbot.observation import MonsterObs
+from msbot.smart_patrol import session_checks as SC
+from msbot.smart_patrol import session_keys as SK
+from msbot.smart_patrol.executor import ExecConfig
+from msbot.stage_profile import StageProfiler
+from rb8.diagnostics import DEFAULT_CATALOG, Result
+from tests import integration_rehearsal as R
+from tools import lab_batch as B
+from tools import smart_patrol_session as T
+
+HHG2_VIDEO = R.VIDEOS / R.RECORDINGS[R.HHG2][0]
+CATALOG = Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG))
+HAVE_VIDEO = HHG2_VIDEO.exists() and CATALOG.exists() and (T.ROOT / "data_lab" / "profiles").exists()
+POT = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=50.0, mp_potion_key="end", mp_potion_pct=20.0)
+
+
+# ---------------------------------------------------------------------------------------------- effective keys
+class TestSessionKeys(unittest.TestCase):
+    def test_what_each_configuration_can_press(self):
+        x = ExecConfig()
+        self.assertEqual(SK.session_keys(x, FarmConfig()), ["alt", "down", "left", "right", "up"])      # movement only
+        self.assertEqual(SK.session_keys(x, FarmConfig(), combat=True), ["alt", "ctrl", "down", "left", "right", "up"])
+        self.assertEqual(SK.session_keys(x, POT, potions=True),
+                         ["alt", "delete", "down", "end", "left", "right", "up"])
+
+    def test_the_default_configurations_are_consistent(self):
+        x = ExecConfig()
+        self.assertEqual(SK.problems(x, FarmConfig(), combat=True), [])
+        self.assertEqual(SK.problems(x, POT, combat=True, potions=True), [])
+
+    def test_inconsistencies_are_named(self):
+        x = ExecConfig()
+        jump = replace(FarmConfig(), key_attack="alt")              # allowed by the farm settings - but it is the jump key
+        self.assertTrue(any("also a movement or jump key" in p for p in SK.problems(x, jump, combat=True)))
+        self.assertTrue(any("differs from the executor" in p for p in SK.problems(x, jump, combat=True)))
+        turns = replace(FarmConfig(), key_left="a", key_right="d")  # turn taps on other keys than the walks
+        self.assertTrue(any("turn-tap keys" in p for p in SK.problems(x, turns, combat=True)))
+        self.assertEqual(SK.problems(x, FarmConfig(), potions=True), ["no potion key is set"])
+        bad = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=20.0)   # below the 30 % safety stop
+        self.assertTrue(any(p.startswith("farm settings:") for p in SK.problems(x, bad, potions=True)))
+        self.assertEqual(SK.problems(x, jump), [])                  # movement only: the farm keys are never pressed
+
+    def test_potion_settings_are_taken_and_nothing_else(self):
+        other = replace(POT, attack_range_px=333, key_attack="z")
+        got = SK.with_potions(FarmConfig(), other)
+        self.assertEqual((got.hp_potion_key, got.mp_potion_key, got.hp_potion_pct), ("delete", "end", 50.0))
+        self.assertEqual((got.attack_range_px, got.key_attack), (FarmConfig().attack_range_px, FarmConfig().key_attack))
+
+    def test_the_release_list_covers_every_lab_farm_setting(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        for sub, data in (("map_settings/100", {"key_attack": "z", "hp_potion_key": "delete", "mp_potion_key": "end"}),
+                          ("profiles/p", {"key_attack": "x", "key_left": "a", "mp_potion_key": "nonsense"})):
+            (d / sub).mkdir(parents=True); (d / sub / "farm.json").write_text(json.dumps(data), encoding="utf-8")
+        (d / "map_settings" / "broken").mkdir(); (d / "map_settings" / "broken" / "farm.json").write_text("{")
+        keys = SK.release_keys_lab(d)
+        self.assertTrue({"left", "right", "up", "down", "alt", "ctrl", "z", "delete", "end", "x", "a"} <= set(keys))
+        self.assertNotIn("nonsense", keys)                          # a name without a scan code cannot be pressed
+        self.assertTrue({"left", "right", "up", "down", "alt", "ctrl"} <= set(SK.release_keys_lab(d / "missing")))
+
+    def test_the_supervisor_and_the_guard_use_the_same_list_and_it_covers_every_configuration(self):
+        keys = set(B.bot_keys())
+        lab = set(SK.release_keys_lab(T.ROOT / "data_lab"))
+        self.assertEqual(keys, lab | {"left", "right", "up", "down", "alt", "ctrl"})
+        self.assertTrue(set(SK.session_keys(ExecConfig(), FarmConfig(), combat=True)) <= keys)
+        with mock.patch("msbot.smart_patrol.session_keys.release_keys_lab", side_effect=OSError("disk")):
+            self.assertTrue({"left", "right", "up", "down", "alt", "ctrl"} <= set(B.bot_keys()))   # never fewer
+
+
+# ---------------------------------------------------------------------------------------- the live lock
+class TestLiveLock(unittest.TestCase):
+    def args(self, **kw):
+        return types.SimpleNamespace(**dict(dict(combat=True, potions=True), **kw))
+
+    def test_combat_and_potions_are_not_approved_for_the_real_game_window(self):
+        self.assertIs(T.COMBAT_LIVE_APPROVED, False); self.assertIs(T.POTIONS_LIVE_APPROVED, False)
+        self.assertIs(T.NATIVE_LIVE_APPROVED, False)
+
+    def test_on_the_real_window_both_are_ignored_and_reported(self):
+        combat, potions, notes = T.features_allowed(self.args(), source=None)
+        self.assertEqual((combat, potions), (False, False))
+        self.assertTrue(any("D58" in n for n in notes)); self.assertTrue(any("--potions ignored" in n for n in notes))
+
+    def test_on_injected_frames_they_work_and_they_are_off_unless_asked(self):
+        self.assertEqual(T.features_allowed(self.args(), source=object()), (True, True, []))
+        self.assertEqual(T.features_allowed(self.args(combat=False, potions=False), source=object()), (False, False, []))
+        self.assertFalse(T.parse([]).combat); self.assertFalse(T.parse([]).potions)
+        with self.assertRaises(SystemExit):
+            T.parse(["--combat"])                                    # combat needs R-B8, its monster source
+
+    def test_effective_configuration(self):
+        store = types.SimpleNamespace(root=Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
+        guard = B.bot_keys()
+        cfg, combat, potions, notes, keys = T.effective_config(store, "100040000", False, False, guard)
+        self.assertEqual((cfg, combat, potions, notes), (FarmConfig(), False, False, []))   # movement-only: as before
+        self.assertEqual(keys, ["alt", "down", "left", "right", "up"])
+        cfg, combat, potions, notes, keys = T.effective_config(store, "100040000", True, True, guard)
+        self.assertEqual((combat, potions), (True, False))           # no potion key set for this map: potions off
+        self.assertTrue(any("no potion key is set" in n for n in notes))
+        with mock.patch("msbot.map_settings.load", return_value=(POT, "map settings")):
+            cfg, combat, potions, notes, keys = T.effective_config(store, "100040000", True, True,
+                                                                   guard + ["delete", "end"])
+        self.assertEqual((combat, potions, notes), (True, True, []))
+        self.assertEqual(keys, ["alt", "ctrl", "delete", "down", "end", "left", "right", "up"])
+        with mock.patch("msbot.map_settings.load", return_value=(POT, "map settings")):
+            cfg, combat, potions, notes, keys = T.effective_config(store, "100040000", True, True,
+                                                                   [k for k in guard if k not in ("ctrl", "delete", "end")])
+        self.assertEqual((combat, potions), (False, False))          # keys the guard would not release: both off
+        self.assertTrue(all("key-release guard would not release" in n for n in notes))
+
+
+# ---------------------------------------------------------------------------------------------- profiler
+class TestStageProfiler(unittest.TestCase):
+    def test_latency_cpu_frequency_and_threads(self):
+        p = StageProfiler()
+        for _ in range(12):
+            with p.stage("busy"):
+                end = time.perf_counter() + 0.03
+                while time.perf_counter() < end:
+                    pass
+            with p.stage("sleep"):
+                time.sleep(0.03)
+            p.value("period", 100.0)
+        p.sample(lambda: 50.0); p.sample(lambda: 99.0)              # at most once a second: the second is dropped
+        s = p.finish().summary()
+        busy, sleep = s["stages"]["busy"], s["stages"]["sleep"]
+        self.assertEqual((busy["calls"], sleep["calls"]), (12, 12))
+        self.assertGreater(busy["per_s"], 5)
+        self.assertGreaterEqual(busy["wall_ms"]["median"], 29.0)
+        self.assertTrue(15.0 <= busy["cpu_ms_per_call"] <= 60.0, busy)   # spinning: CPU about equal to the wall time
+        self.assertLess(sleep["cpu_ms_per_call"], 5.0, sleep)              # sleeping: almost no CPU
+        self.assertEqual(s["values"]["period"]["median"], 100.0)
+        self.assertEqual(s["process"]["ram_mb"]["samples"], 1)
+        self.assertIn("loop thread", s["threads_cpu_cores"])
+        self.assertGreater(s["threads_cpu_cores"]["loop thread"], 0.2)
+        self.assertEqual(s["cpu_attribution"], "thread cycles" if os.name == "nt" else "thread CPU time")
+
+    def test_another_thread_is_attributed_to_its_group(self):
+        p = StageProfiler()
+
+        def work():
+            for _ in range(6):
+                with p.stage("R-B8: detection"):
+                    end = time.perf_counter() + 0.03
+                    while time.perf_counter() < end:
+                        pass
+        th = threading.Thread(target=lambda: (work(), time.sleep(0.5)), name="rb8-diagnostics"); th.start()
+        time.sleep(0.4)
+        s = p.finish().summary(); th.join()
+        self.assertEqual(s["stages"]["R-B8: detection"]["calls"], 6)
+        self.assertGreater(s["threads_cpu_cores"]["R-B8 thread"], 0.05)
+
+    def test_bounded_and_cheap(self):
+        p = StageProfiler()
+        import msbot.stage_profile as SPM
+        with mock.patch.object(SPM, "MAX_SAMPLES", 50):
+            p2 = SPM.StageProfiler()
+            for _ in range(500):
+                p2.stop("x", p2.start())
+            self.assertEqual(len(p2.stages["x"][1]), 50); self.assertEqual(p2.stages["x"][0], 500)
+        costs = []
+        for _ in range(2000):
+            a = time.perf_counter(); p.stop("y", p.start()); costs.append(time.perf_counter() - a)
+        costs.sort()
+        self.assertLess(costs[len(costs) // 2] * 1e6, 50.0)          # well below 50 microseconds per measured call
+
+
+class TestEngineHook(unittest.TestCase):
+    def test_perception_stages_are_profiled_and_unprofiled_is_unchanged(self):
+        from msbot.engine import PerceptionEngine
+        from tests import synthetic as S
+        img = S.scene(); s0, d0 = C.check_image(img)
+        f = C.Frame(img, s0, d0, time.monotonic(), 1, True, "test")
+        plain = PerceptionEngine(S.profile()).process(f)
+        e = PerceptionEngine(S.profile()); e.profiler = StageProfiler()
+        o = e.process(f)
+        self.assertEqual((o.player, o.hp, o.mp), (plain.player, plain.hp, plain.mp))
+        names = set(e.profiler.stages)
+        self.assertTrue({"perception: character", "perception: minimap", "perception: hp", "perception: mp"} <= names)
+
+
+# --------------------------------------------------------------------------------------- session checks
+def row(t, state="ATTACK", sent="-", loc=("PLATFORM", 3), **kw):
+    return dict(t=t, state=state, sent=sent, loc=list(loc) + [None, None, None, None], **kw)
+
+
+class TestSessionChecks(unittest.TestCase):
+    def folder(self, ticks, pics, end=None):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        (d / "session.jsonl").write_text("\n".join(json.dumps(r) for r in ticks + [end or {"end": "session ended"}]))
+        (d / "rb8_log.jsonl").write_text("\n".join(json.dumps(p) for p in pics))
+        return d
+
+    def test_a_clean_session(self):
+        b = "attack burst 1 on Pig: sent (not yet confirmed by the game)"
+        d = self.folder([row(0.1, sent=b, hp=80.0, mp=50.0, hp_potions=0, mp_potions=0),
+                         row(0.2, hp=40.0, mp=50.0, hp_potions=1, mp_potions=0, level_change=[3, 4], verified=True),
+                         row(0.3, sent=b, loc=("PLATFORM", 4), hp=60.0, mp=50.0, hp_potions=1, mp_potions=0)],
+                        [dict(t=0.1, age_ms=400.0, frame=10), dict(t=0.2, age_ms=300.0, frame=12),
+                         dict(t=0.3, age_ms=500.0, frame=13)])
+        r = SC.check(d)
+        self.assertEqual((r["bursts"], r["potions"], r["violations"]), (2, 1, []))
+        self.assertEqual(r["coverage"]["platforms_stood_on"], [3, 4]); self.assertEqual(r["coverage"]["level_changes_verified"], 1)
+        self.assertTrue(r["pictures_joined"])
+
+    def test_each_rule(self):
+        b = "attack burst 1 on Pig: sent (not yet confirmed by the game)"
+        d = self.folder([row(0.1, sent=b), row(0.2, sent=b), row(0.3, sent=b, state="CLIMB", loc=("ROPE", None)),
+                         row(0.4, sent=b), row(0.5, hp=None, mp=50.0, hp_potions=1, mp_potions=0)],
+                        [dict(t=0.1, age_ms=900.0, frame=1), dict(t=0.2, age_ms=100.0, frame=2),
+                         dict(t=0.3, age_ms=100.0, frame=3), dict(t=0.4, age_ms=100.0, frame=3),
+                         dict(t=0.5, age_ms=100.0, frame=4)])
+        rules = [(v["rule"], v["t"]) for v in SC.check(d)["violations"]]
+        self.assertIn(("K1", 0.1), rules)                            # too old
+        self.assertIn(("K2", 0.3), rules)                            # during a climb, not on a platform
+        self.assertIn(("K1", 0.4), rules)                            # the same picture as the previous burst
+        self.assertIn(("K3", 0.5), rules)                            # a potion without an HP reading
+
+
+# -------------------------------------------------------------------------------- the tool on recorded video
+class VideoSource:
+    """A recorded lab video played in real time as the tool's capture source (injected frames: no window)."""
+
+    def __init__(self, video, start_s=20.0):
+        self.cam = R.Camera([video], start_s); self.cam.th.start(); self.hwnd = None
+        while self.cam.get() is None and not self.cam.ended:
+            time.sleep(0.005)
+
+    def grab(self):
+        img, fid, t = self.cam.get()
+        s0, d0 = C.check_image(img, expect=R.SIZE)
+        return C.Frame(img, s0, d0, t, fid, True, "replay")
+
+    def close(self):
+        self.cam.stop.set(); self.cam.th.join(3)
+
+
+class Keyboards:
+    """Every RecordingKeyboard the tool creates (DRY: it records, never sends)."""
+
+    def __init__(self):
+        self.made = []
+        real, made = T.RecordingKeyboard, self.made
+
+        class K(real):
+            def __init__(self):
+                super().__init__(); made.append(self)
+        self.cls = K
+
+    def downs(self):
+        return [k for kb in self.made for ev, k, _ in kb.events if ev == "down"]
+
+    def left_down(self):
+        down = set()
+        for kb in self.made:
+            for ev, k, _ in kb.events:
+                (down.add if ev == "down" else down.discard)(k)
+        return down
+
+
+def run_tool_on(test, video, map_id, argv, seconds, source=True, settings=POT, rb8_diag=None, saved=True):
+    """The lab session tool's own main() on a recorded lab video, DRY (no --input: a recording keyboard).
+    settings: the map's farm settings the tool reads. saved: they are also in the lab's farm files, so the release list
+    of the guard and the supervisor covers their keys (as for settings saved by the application).
+    source False: no injected source - the tool takes the 'real game window', which is replaced by the recording."""
+    tmp = tempfile.TemporaryDirectory(); test.addCleanup(tmp.cleanup)
+    farm = Path(tmp.name) / "farm.json"
+    farm.write_text(json.dumps({"hp_potion_key": settings.hp_potion_key, "mp_potion_key": settings.mp_potion_key}))
+    kbs = Keyboards()
+    src = VideoSource(video); test.addCleanup(src.close)
+    real_files = SK._farm_files
+    with mock.patch("msbot.farm.input.Win32Keyboard", side_effect=AssertionError("real keyboard created")), \
+            mock.patch.object(T, "RecordingKeyboard", kbs.cls), \
+            mock.patch("msbot.map_settings.load", return_value=(settings, "map settings")), \
+            mock.patch.object(SK, "_farm_files", lambda root: list(real_files(root)) + ([farm] if saved else [])), \
+            mock.patch("msbot.capture.WindowSource", lambda *a, **k: src):
+        rc = T.main(["--map", map_id, "--seconds", str(seconds), "--runs-dir", tmp.name] + argv,
+                    source=src if source else None, confirm=lambda: test.fail("asked in a dry run"), rb8_diag=rb8_diag)
+    d, = Path(tmp.name).glob("session_*")
+    return rc, json.loads((d / "summary.json").read_text()), d, kbs
+
+
+@unittest.skipUnless(HAVE_VIDEO, "lab recording, lab profile or R-B8 catalog not available")
+class TestToolOnRecordedVideo(unittest.TestCase):
+    def run_tool(self, argv, seconds=14, **kw):
+        return run_tool_on(self, HHG2_VIDEO, R.HHG2, argv, seconds, **kw)
+
+    def test_combat_and_potions_offline_end_to_end_and_safe_shutdown(self):
+        rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat", "--potions", "--frames"])
+        self.assertEqual(rc, 0); self.assertFalse(s["live"])                       # DRY: nothing can be sent
+        f = s["features"]
+        self.assertEqual((f["combat"], f["potions"], f["notes"]), (True, True, []))
+        self.assertEqual(f["session_keys"], ["alt", "ctrl", "delete", "down", "end", "left", "right", "up"])
+        self.assertTrue(set(f["session_keys"]) <= set(f["release_keys"]))
+        self.assertTrue(set(kbs.downs()) <= set(f["session_keys"]), kbs.downs())   # only the effective keys
+        self.assertEqual(kbs.left_down(), set())                                    # every key released at the end
+        self.assertFalse([t for t in threading.enumerate() if t.name == "rb8-diagnostics"])   # R-B8 stopped
+        self.assertIs(s["rb8_log"]["thread_alive_after_stop"], False)
+        chk = SC.check(d)                                                           # what reached the keyboard
+        self.assertTrue(chk["pictures_joined"]); self.assertEqual(chk["violations"], [])
+        self.assertGreaterEqual(chk["bursts"], 1, chk)                               # R-B8 drove real attack decisions
+        rows = [json.loads(x) for x in (d / "session.jsonl").read_text().splitlines() if '"t"' in x]
+        self.assertTrue(any(r.get("state") == "ATTACK" for r in rows))
+        self.assertTrue(all("hp_potions" in r for r in rows))                       # the potion step ran on every tick
+        p = s["profile"]                                                            # the per-component profile
+        for stage in ("capture", "perception: character", "perception: hp", "perception: mp", "perception: minimap",
+                      "map: registration", "map: reference marker", "decision: session tick",
+                      "safety: Lie Detector check", "recording: session log", "recording: R-B8 log",
+                      "recording: frames", "R-B8: detection", "recording: R-B8 metrics"):
+            self.assertIn(stage, p["stages"]); self.assertGreater(p["stages"][stage]["calls"], 0, stage)
+        self.assertGreater(p["stages"]["capture"]["per_s"], 5)
+        self.assertIsNotNone(p["stages"]["perception: character"]["cpu_ms_per_call"])
+        self.assertTrue({"loop thread", "R-B8 thread", "R-B8 matching pool"} <= set(p["threads_cpu_cores"]))
+        self.assertGreater(p["process"]["ram_mb"]["samples"], 5)
+        self.assertGreater(p["values"]["loop: tick period ms"]["n"], 50)
+
+    def test_the_real_window_path_stays_movement_only(self):
+        """No injected source = the real game window: --combat / --potions are ignored and reported, R-B8 never reaches
+        the session, no attack or potion key is pressed (D58; the window itself is replaced by the recording)."""
+        rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat", "--potions"], seconds=8, source=False)
+        f = s["features"]
+        self.assertEqual((f["combat"], f["potions"]), (False, False))
+        self.assertTrue(any("D58" in n for n in f["notes"]))
+        self.assertEqual(f["session_keys"], ["alt", "down", "left", "right", "up"])
+        self.assertFalse(set(kbs.downs()) & {"ctrl", "delete", "end"})
+        rows = [json.loads(x) for x in (d / "session.jsonl").read_text().splitlines() if '"t"' in x]
+        self.assertFalse([r for r in rows if r.get("state") == "ATTACK"]); self.assertFalse([r for r in rows if "hp_potions" in r])
+
+    def test_potion_keys_the_release_list_does_not_cover_turn_potions_off(self):
+        """Fail closed: potion keys that are not in the lab's saved farm settings would not be released by the guard or
+        the supervisor after a crash - so the session does not use them."""
+        rc, s, d, kbs = self.run_tool(["--potions"], seconds=4, saved=False)
+        self.assertFalse(s["features"]["potions"])
+        self.assertTrue(any("would not release" in n for n in s["features"]["notes"]))
+        self.assertFalse(set(kbs.downs()) & {"delete", "end"})
+
+    def test_combat_without_r_b8_is_turned_off(self):
+        class Broken:
+            def start(self, *a, **k):
+                raise RuntimeError("catalog broken")
+        rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat"], seconds=4, rb8_diag=Broken())
+        self.assertFalse(s["features"]["combat"])
+        self.assertTrue(any("R-B8 is not running" in n for n in s["features"]["notes"]))
+        self.assertNotIn("ctrl", kbs.downs())
+
+    def test_a_native_fault_in_a_combat_session_stops_it_safely(self):
+        class Faulty:
+            """R-B8 stand-in that delivers real-looking monsters, then reports a fault inside native code."""
+            def __init__(self):
+                self.n, self.fatal, self._thread, self.get_frame = 0, None, None, None
+
+            def start(self, get_frame, get_map_id, **k):
+                self.get_frame = get_frame
+
+            def latest(self):
+                self.n += 1
+                if self.n >= 25:
+                    self.fatal = "fault inside native code: exception: access violation"; return None
+                got = self.get_frame()
+                return None if got is None else Result(got[1], time.monotonic(), R.HHG2, "ok", 27,
+                                                       (MonsterObs("Pig", 500.0, 450.0, (480, 420, 520, 450), 1.0, "left"),),
+                                                       {}, 280.0, frame_t=time.monotonic() - 0.3)
+
+            def presented(self, *a):
+                pass
+
+            def native_status(self):
+                return {"state": "fault" if self.fatal else "active", "fatal": self.fatal}
+
+            def stop(self):
+                pass
+        rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat"], seconds=10, rb8_diag=Faulty())
+        self.assertEqual(rc, T.NATIVE_FAULT_EXIT); self.assertEqual(s["end"], "R-B8 native fault: session stopped")
+        self.assertEqual(kbs.left_down(), set()); self.assertLess(s["seconds"], 9.0)
+
+
+FSOE_VIDEO = R.VIDEOS / R.RECORDINGS[R.FSOE][0]
+
+
+@unittest.skipUnless(HAVE_VIDEO and FSOE_VIDEO.exists() and os.environ.get("MSBOT_PROFILE_SECONDS"),
+                     "manual measurement only: set MSBOT_PROFILE_SECONDS (and MSBOT_PROFILE_OUT for the results)")
+class TestProfileMeasurement(unittest.TestCase):
+    """MANUAL, not part of a regression: the per-component profile of the lab session tool on recorded lab video, DRY.
+      fsoe_validation_config   the planned live configuration (movement input + --rb8-log + --frames), original path
+      hhg2_combat_native       the prepared interfaces (--combat --potions) with the native pre-pass - offline only
+    Results (summary.json with its profile, plus the session checks) go to MSBOT_PROFILE_OUT/<name>.json."""
+
+    def test_profiles(self):
+        secs = float(os.environ["MSBOT_PROFILE_SECONDS"])
+        out = Path(os.environ.get("MSBOT_PROFILE_OUT") or tempfile.mkdtemp()); out.mkdir(parents=True, exist_ok=True)
+        for name, video, mid, argv in (
+                ("fsoe_validation_config", FSOE_VIDEO, R.FSOE, ["--rb8-log", "--frames"]),
+                ("hhg2_combat_native", HHG2_VIDEO, R.HHG2, ["--rb8-log", "--rb8-native", "--combat", "--potions",
+                                                            "--frames"])):
+            rc, s, d, kbs = run_tool_on(self, video, mid, argv, secs)
+            s["session_checks"] = SC.check(d)
+            s["frames_written"] = len(list((d / "frames").glob("*.jpg")))
+            (out / f"{name}.json").write_text(json.dumps(s, indent=1, default=str), encoding="utf-8")
+            self.assertEqual(s["session_checks"]["violations"], [], name)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -51,11 +51,13 @@ class Recorder:
 
 @unittest.skipUnless(sys.platform == "win32" and (FIX / "labels.json").exists(), "Win32 + fixture")
 class TestToolOwnershipLifecycle(unittest.TestCase):
-    def run_tool(self, seconds=8.0, event=None, guard_starts=True, guard_dies=False, real_guard=None):
+    def run_tool(self, seconds=8.0, event=None, guard_starts=True, guard_dies=False, real_guard=None, argv=(),
+                 rb8_diag=None):
         """event: None | 'estop' | 'tick_error' | 'loop_error' - fired at the first moment a key is HELD (so the stop
         path really has a key to release); fired = whether that moment came.
         guard_starts / guard_dies: the recorded key-release guard refuses to start / disappears while a key is held.
-        real_guard: a factory (keys, log) used instead of the recorded stand-in."""
+        real_guard: a factory (keys, log) used instead of the recorded stand-in.
+        argv / rb8_diag: more tool options and an R-B8 stand-in (the prepared --combat interface, injected frames)."""
         from tools import smart_patrol_session as T
         name = "Local\\MSFarmBot.I2Lifecycle." + uuid.uuid4().hex
         rec = Recorder(); made = []; stops = []; guards = []
@@ -124,8 +126,8 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
                 mock.patch.object(T, "release_guard", real_guard or Guard), \
                 mock.patch.object(CTL.Controller, "tick", tick):
             try:
-                T.main(["--map", "104040001", "--seconds", str(seconds), "--runs-dir", tmp], source=src,
-                       confirm=lambda: self.fail("the gate is mocked"))
+                T.main(["--map", "104040001", "--seconds", str(seconds), "--runs-dir", tmp] + list(argv), source=src,
+                       confirm=lambda: self.fail("the gate is mocked"), rb8_diag=rb8_diag)
             except Exception as e:                               # the loop's own exception propagates after finally
                 err = e
             summ = [json.loads(p.read_text()) for p in Path(tmp).glob("session_*/summary.json")]
@@ -201,6 +203,39 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertFalse(rec.exists())                           # a clean stop: the guard released nothing
         events = [json.loads(x)["event"] for x in (Path(tmp.name) / "guard.jsonl").read_text().splitlines()]
         self.assertEqual(events, ["armed", "disarmed"])
+
+    def test_a_combat_session_on_the_input_path_has_the_same_lifecycle(self):
+        """The prepared --combat interface (injected frames only; COMBAT_LIVE_APPROVED stays False) on the mocked input
+        path: the guard releases every key the session can press, and input ownership and every key are released at
+        the end, exactly as in a movement-only session."""
+        from msbot.observation import MonsterObs
+        from rb8.diagnostics import Result
+
+        class Monsters:                                          # R-B8 stand-in: one monster on the character's level
+            fatal, _thread = None, None
+
+            def start(self, get_frame, get_map_id, **k):
+                self.get_frame = get_frame
+
+            def latest(self):
+                got = self.get_frame()
+                return None if got is None else Result(got[1], time.monotonic(), "104040001", "ok", 27,
+                                                       (MonsterObs("Pig", 420.0, 420.0, (400, 390, 440, 420), 1.0, "left"),),
+                                                       {}, 280.0, frame_t=time.monotonic() - 0.3)
+
+            def presented(self, *a):
+                pass
+
+            def native_status(self):
+                return {"state": "not requested"}
+
+            def stop(self):
+                pass
+        r = self.run_tool(seconds=4.0, argv=["--rb8-log", "--combat"], rb8_diag=Monsters())
+        self.assertIsNone(r["err"]); self.assertTrue(r["summary"]["live"]); self.check_released(r)
+        f = r["summary"]["features"]
+        self.assertTrue(f["combat"]); self.assertIn("ctrl", f["session_keys"])
+        self.assertTrue(set(f["session_keys"]) <= set(r["guards"][0].keys))   # the guard covers every key it may press
 
     def test_a_lost_guard_ends_the_session_with_every_key_released(self):
         r = self.run_tool(guard_dies=True)
