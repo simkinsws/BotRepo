@@ -153,5 +153,68 @@ class TestDropClosedLoop(unittest.TestCase):
         self.assertIsNotNone(c._start_drop(14, loc, None, 0.0))
 
 
+class TestExitDrops(unittest.TestCase):
+    """dead-end exits (2026-12-03, live Monkey Swamp I: the warp arrival platform 7 has drops in the geometry but none
+    was kept - nothing leads back to it - so a session starting there never left it, EXP +0)."""
+    MS1 = "107000401"
+
+    @staticmethod
+    def mctl(mid, **kw):
+        return Controller(GG.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[mid]["json"]), FarmConfig(),
+                          SmartPatrolConfig(**{"enabled": True, "movement_only": True, **kw}))
+
+    def test_only_dead_end_groups_get_exits_and_every_exit_reaches_the_main_network(self):
+        for mid in GC.Catalog(GC.ROOT).maps:
+            on, off = self.mctl(mid), self.mctl(mid, exit_drops=False)
+            self.assertEqual(off.exit_drops, {}, mid)
+            same = lambda d: {(p, e.to, e.kind) for p, es in d.items() for e in es}          # noqa: E731
+            self.assertEqual(same(on.drop_edges_base), same(off.drop_edges_base), mid)    # today's sets unchanged
+            self.assertEqual(same(on.drop_edges), same(off.drop_edges), mid)
+            raw = JM.drop_edges(on.world, on.jump_px - JM.MARGIN)
+            P = list(on.world.spans)
+            g = {p: [q for q, _, _ in on.nav._edges(p)] for p in P}                      # the drop filter's graph
+            ex = {p: list(g[p]) for p in P}                                              # today's executable graph
+            for p, es in on.jump_edges.items():
+                if p not in on.rope_platforms:
+                    g[p] += [e.to for e in es]; ex[p] += [e.to for e in es]
+            for p, es in raw.items():
+                g[p] += [e.to for e in es]
+            for p, es in on.drop_edges_base.items():
+                ex[p] += [e.to for e in es]
+            comp = JM.scc(P, g)
+            sizes = {}
+            for p in P:
+                sizes[comp[p]] = sizes.get(comp[p], 0) + 1
+            main = {p for p in P if sizes[comp[p]] == max(sizes.values())}
+            for p, es in on.exit_drops.items():
+                grp = {q for q in P if comp[q] == comp[p]}
+                self.assertFalse([u for u in P if u not in grp for v in g[u] if v in grp], (mid, p))   # nothing in
+                self.assertFalse([v for u in grp for v in ex[u] if v not in grp], (mid, p))           # no way out
+                for e in es:
+                    self.assertIn(e, raw.get(p, []), (mid, p))                                       # real drops
+                    self.assertNotIn(e.to, grp, (mid, p))
+                    seen, todo = {e.to}, [e.to]                                                       # reaches main
+                    while todo:
+                        for v in ex[todo.pop()]:
+                            if v not in seen:
+                                seen.add(v); todo.append(v)
+                    self.assertTrue(seen & main, (mid, p, e.to))
+
+    def test_ms1_arrival_platform_has_a_way_out_and_the_patrol_takes_it(self):
+        from types import SimpleNamespace
+        for kw in ({}, {"jump_grab": True, "stand_jump_grab": True}):
+            c = self.mctl(self.MS1, **kw)
+            self.assertIn(7, c.exit_drops, kw)
+            c.platform, c.height_trusted, c.walk_speed_steady, c.walk_speed = 7, True, 8.0, 8.0
+            c.nav.has_unvisited = lambda q: False
+            e = c.exit_drops[7][0]
+            it = c._start_drop(7, SimpleNamespace(x=e.x), None, 1.0)
+            self.assertIsNotNone(it, kw); self.assertIn("drop leg: platform 7 ->", it.reason)
+            off = self.mctl(self.MS1, exit_drops=False, **kw)
+            off.platform, off.height_trusted, off.walk_speed_steady = 7, True, 8.0
+            off.nav.has_unvisited = lambda q: False
+            self.assertIsNone(off._start_drop(7, SimpleNamespace(x=e.x), None, 1.0))       # today's trap
+
+
 if __name__ == "__main__":
     unittest.main()

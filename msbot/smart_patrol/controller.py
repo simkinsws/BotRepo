@@ -106,6 +106,9 @@ class SmartPatrolConfig:
     drops: bool = True                # T2: planned drops (drop-through, walk-off; msbot/smart_patrol/jumps.py) - only into
                                       # the same no-dead-end component, only when the rope round has nothing new left;
                                       # product / recovery mode only - never in strict validation
+    exit_drops: bool = True           # dead-end exits (2026-12-03, Monkey Swamp I): a platform group that nothing leads
+                                      # into and that has no exit of its own keeps its drops whose landing reaches the
+                                      # main network (patrol only; the same-component rule leaves such a start trapped)
     monster_goals: bool = True        # F1: idle on an empty platform -> go where monsters were recognised (sightings.py);
                                       # product mode only - never in strict validation, movement-only or without recovery
     stand_side_jumps: bool = False    # J1 (experimental, OFF: live HHG II 1 -> 7 0/3, 8 -> 2 3/5): a side jump from a
@@ -158,6 +161,7 @@ class Controller:
         # T1 jumps from rope-less platforms, drops; with N1 also its jumps): a drop never leads where the bot cannot come
         # back from. drop_edges_base: the set without N1 (the frozen F0 reachable-idle measure keeps using it)
         self.drop_edges = self.drop_edges_base = {}
+        self.exit_drops = {}                               # dead-end exits (patrol only, see _exit_drops)
         if cfg.drops:
             de = JM.drop_edges(self.world, self.jump_px - JM.MARGIN)
             g = {p: [q for q, _, _ in self.nav._edges(p)] for p in self.world.spans}
@@ -167,6 +171,7 @@ class Controller:
             for p, es in de.items():
                 g.setdefault(p, []).extend(e.to for e in es)
             self.drop_edges = self.drop_edges_base = self._scc_drops(de, g)
+            self.exit_drops = self._exit_drops(de, g) if cfg.exit_drops else {}
             if self.rope_jumps:
                 for p, es in self.rope_jumps.items():
                     g[p] = g[p] + [e.to for e in es]
@@ -194,6 +199,45 @@ class Controller:
             self.n1_home = frozenset(seen)
         self.planner = Planner(farm_cfg)
         self.reset()
+
+    def _exit_drops(self, de, g):
+        """{p: [drop edges]} out of DEAD-END platform groups: a strongly connected component of g that no edge enters
+        from outside (only a start or an unmodelled fall puts the bot there, and it can never come back) and that has
+        no executable exit (rope leg, rope-less T1 jump, kept drop) of its own. Its drops are kept only when the landing
+        reaches the main network (the largest component) over today's executable transitions - never a new trap.
+        Generic: geometry and the executable graph only."""
+        comp = JM.scc(list(self.world.spans), g)
+        entered = {comp[v] for u, vs in g.items() for v in vs if comp[u] != comp[v]}
+        size = {}
+        for p in self.world.spans:
+            size[comp[p]] = size.get(comp[p], 0) + 1
+        main = max(size, key=lambda k: (size[k], -k))
+        ex = {p: [q for q, _, _ in self.nav._edges(p)] for p in self.world.spans}            # today's executable graph
+        for p, es in self.jump_edges.items():
+            if p not in self.rope_platforms:
+                ex[p] += [e.to for e in es]
+        for p, es in self.drop_edges_base.items():
+            ex[p] += [e.to for e in es]
+        rev = {p: [] for p in self.world.spans}
+        for u, vs in ex.items():
+            for v in vs:
+                rev[v].append(u)
+        to_main, dq = {p for p in self.world.spans if comp[p] == main}, deque(p for p in self.world.spans
+                                                                             if comp[p] == main)
+        while dq:
+            for u in rev[dq.popleft()]:
+                if u not in to_main:
+                    to_main.add(u); dq.append(u)
+        out = {}
+        for c in set(comp.values()) - entered - {main}:
+            group = [p for p in self.world.spans if comp[p] == c]
+            if any(comp[q] != c for p in group for q in ex[p]):
+                continue                                                  # it has an exit of its own: unchanged
+            for p in group:
+                keep = [e for e in de.get(p, ()) if comp[e.to] != c and e.to in to_main]
+                if keep:
+                    out[p] = keep
+        return out
 
     def _scc_drops(self, de, g):
         """{p: [drop edges]} of de whose start and landing lie in the same strongly connected component of g."""
@@ -566,6 +610,8 @@ class Controller:
         validation and recovery gates as T1; a walk-off only at a walking speed its landing range covers and never where
         walking found a physical edge before the end. The drops N1 adds only on an N1 excursion (self.n1_trip)."""
         drops = self.drop_edges if self.n1_trip else self.drop_edges_base
+        if p in self.exit_drops and not drops.get(p):
+            drops = {**drops, p: self.exit_drops[p]}                     # a dead-end start: its way out (patrol only)
         if (not drops or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
                 or p not in drops or self.nav.has_unvisited(p)):
             return None
