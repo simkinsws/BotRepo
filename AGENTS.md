@@ -607,6 +607,12 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
   - F1 implemented (offline). `msbot/smart_patrol/sightings.py` plus controller hooks, switch `SmartPatrolConfig.monster_goals`: on in product mode, never in `--validate`, movement-only or without recovery. Report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F1_MONSTER_GOALS_REPORT.md`.
     - What it does: an idle bot (no target on its platform for 3 s) goes to a platform where it recently recognised monsters. It uses only today's executable transitions (T1 rule kept, goal-jump margin 0.3 px) and only where today's fallback machinery leads back.
     - Known limit: on HHG II no guarded route leaves the ground. The only jump up has rise 4.1, above the goal margin; its next jump failed live (P-7); the rope needs a jump-grab (roadmap 6).
+    - Accepted by the user (2026-12-03) as an OFFLINE engineering milestone (tag `f1-monster-goals-offline` = e98bb12), not product acceptance. HHG II validation deferred.
+    - B1 live block (FSoE, 2 × 300 s, code e98bb12 unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F1_B1_FSOE_VALIDATION_REPORT.md`):
+      - session 1: +1,800 EXP (14 kills; B0 +100) through the goal route 0 → 24 → 26 (6/6 jumps verified); fighting 18 %;
+      - session 2: +0 EXP. The reachable platforms were empty; the remaining monsters stood only on 21 / 5 (P-3).
+      - The reachable farming capacity ran out after ~2.5 min and did not return within ~7.5 min; respawn behaviour not established.
+      - Failures: N-c missed by 0.13 pt, T1 / T2 timing (P-8), walk-pasts, 5 displacements (all recovered). HP potions still untested live (P-4).
   - Product evaluation: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/PRODUCT_EVALUATION_PROCEDURE.md`. The evaluator reports the product section FIRST, then the technical criteria. Opportunities (O-1 same-surface episodes, O-2 unanswered contacts) are judged by a blind frames-only reviewer, so missed recognition counts against the product. EXP comes from the game's counter in the recording.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
