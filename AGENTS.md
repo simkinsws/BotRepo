@@ -103,6 +103,16 @@ Rules:
      - Never run the full regression after every prompt or minor change. Run the targeted tests of the components the change affects.
      - Reserve the full regression for significant core changes, integration checkpoints and milestone completion.
      - Prioritize practical validation over repeated regression runs.
+   - **MANDATORY testing efficiency rule (user, 2026-12-03; permanent, every session and agent):**
+     - Small changes require small, directly relevant tests.
+     - Test only the modified functionality and its genuinely affected dependencies.
+     - Do NOT automatically run every Smart Patrol test module merely because Smart Patrol was modified.
+     - Reuse valid test evidence from unchanged components.
+     - Complete implementation, independent review and review fixes BEFORE running broader validation.
+     - Any substantial expansion of the test scope requires a specific technical justification, stated before the run.
+     - Full regression is reserved for significant cross-component changes, justified risks and release acceptance.
+     - Never compromise safety or verification requirements for speed.
+     - Reason: the N1 targeted run (356 tests, about 16 minutes) was far broader than the change needed; development cycles must be substantially more efficient.
 3. **Functionality over perfection (D66).**
    - 100% success is not the goal. Occasional missed ropes, ladders and monsters, unreached platforms, unsuccessful attempts, minor inaccuracies and delays are acceptable when they do not prevent meaningful functionality.
    - Once a capability is sufficiently reliable for the POC, stop optimizing it and move on.
