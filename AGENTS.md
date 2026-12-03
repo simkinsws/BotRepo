@@ -154,9 +154,11 @@ In the authorized private Cosmic lab, an input-enabled test counts as **supervis
 
 Live watching is not required. The user supervises by approving the bounded grant, receiving notifications, being able to stop remotely at any time, and reviewing the recorded evidence. Milestone acceptance stays with the user, on that evidence.
 
-Limits (unchanged):
+Limits (capabilities updated 2026-12-03, everything else unchanged):
 - **Classic:** never a target of automated testing.
-- **Inputs:** movement, jumps, drops and GM warps only. No combat or attacks (D58; the session tool stays movement-only). Potion keys and combat each still need their own approval.
+- **Inputs:** movement, jumps, drops and GM warps, under any input grant.
+  - **Combat (attacks), HP potions and the native R-B8 pre-pass** were approved by the user on 2026-12-03 for the private Cosmic lab (D58 decided for the lab). Each still needs its OWN flag in the run's grant (`--combat`, `--potions`, `--native`).
+  - A movement grant never covers them. MP potions stay off.
 - **Grant discipline:**
   - one grant per stated purpose;
   - notify the user's phone BEFORE each grant prompt;
@@ -494,14 +496,15 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - What: `msbot/perception/native_match.py` + the tested binary `msbot/native/rb8_norm2.dll` (pinned by SHA-256). Same bits as OpenCV; measured offline 1.7-1.9x faster per detection on the lab desktop.
 - **Mutually exclusive execution (user, CRITICAL):** native is the preferred path when available and compatible; the original OpenCV match is a fallback ONLY. Never both: no shadow run, no continuous or periodic comparison, no duplicate processing of a frame. Allowed: the one-time start-up self-test and isolated offline equivalence tests.
 - **Failures:** a recoverable native failure disables the native path for the rest of the process and the original runs. An unrecoverable one (a fault inside native code) is NEVER treated as safe to continue: `NativeFault`, recognition stops.
-- **Status:** integrated OFFLINE and OFF by default (`Diagnostics(native=True)` / `detect_monsters(native=...)` opt-in). **Do not enable it in any live session before the user's separate approval.**
-- **Host wiring (offline, 2026-12-02):** the session tool and the batch runner have `--rb8-native` (needs `--rb8-log`, off by default). On the REAL game window the session tool ignores it and says so while `NATIVE_LIVE_APPROVED` is False; that constant is the one switch and changes only by a reviewed commit. A native fault in R-B8 stops the session safely (keys released, exit code 5) and stops a batch.
+- **Status:** integrated, OFF by default (`Diagnostics(native=True)` / `detect_monsters(native=...)` opt-in). `NATIVE_LIVE_APPROVED` is True since 2026-12-03 (the user's approval for the first integrated lab validation). A live session uses it only when the run's grant carries `--native`.
+  - If the native path falls back (disabled or unavailable), the run is NOT a successful native validation; report it as a degradation.
+- **Host wiring (2026-12-02):** the session tool and the batch runner have `--rb8-native` (needs `--rb8-log`, off by default). On the REAL game window two things are needed: the constant (changed only by a reviewed commit) and the run's native authorization. A native fault in R-B8 stops the session safely (keys released, exit code 5) and stops a batch.
 - **Key-release guard (`msbot/farm/release_guard.py`, 2026-12-02):** every input session of the session tool starts a separate guard process BEFORE it may send a key. If the session process ends without reporting a clean stop (crash, kill, fail-fast), the guard sends key-up for the session's keys through the same ungated primitive the batch supervisor uses. It never presses a key. No guard, no input; a lost guard stops the session. Do not weaken or bypass it.
   - **The application's farm loop starts the same guard** (`FarmPanel.start_farm`, Walk only and Walk + attack) with the keys of its farm configuration. A start without a guard is refused; a lost guard stops the loop. The guard goes only after the loop has stopped and released its keys. OFFLINE-verified only (mocked keyboard; the real guard process in record-only mode).
   - UI tests use a fake guard (`tests/test_farm_ui.FakeGuard`). No test may arm a real guard: it would send real key-ups if the test process died.
   - Not covered: a guard killed together with its host ("End process tree", a job object). The key then stays down until its next key-up. The application's input layer releases only keys it pressed itself; changing that needs the user's decision.
   - The guard's real key-up has never run (record-only offline).
-- Open before live use of the native path: the user's approval (`NATIVE_LIVE_APPROVED`), a run on a second machine, live validation under its own grant.
+- Still open for the native path: a run on a second machine. Live validation happens under its own grant flag (`--native`).
 - Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RB8_FAILURE_CONTAINMENT_REPORT.md`, `RB8_NATIVE_INTEGRATION_REPORT.md`, `RB8_NATIVE_READINESS_REVIEW.md`, `RB8_NATIVE_ROBUSTNESS_REPORT.md`.
 
 ## End-to-end integration rehearsal (2026-12-02; OFFLINE only)
@@ -515,7 +518,7 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - **Verdict (report below):** READY for ONE five-minute integrated lab validation on FSoE in this form:
   1. live, 300 s: the existing session tool with movement input and `--rb8-log` (a normal D73 movement grant; no new capability);
   2. offline: that session's video replayed through the harness for the simulated combat and potion decisions.
-- **NOT ready:** combat or potions executed live (D58 and the potion-key approval come first), and HHG II on the approved recognition path (it needs `NATIVE_LIVE_APPROVED`).
+- **NOT ready (as of 2026-12-02):** combat or potions executed live, and HHG II on the approved recognition path. Superseded on 2026-12-03: combat, HP potions and the native path were approved for the lab, each per run through its grant flag.
 - **Acceptance criteria are PROPOSED, not approved** (report section 6): stability, registration and character coverage, R-B8 picture age (p95 <= 750 ms, <= 5 % over 800 ms: unchanged), tick period (p95 <= 200 ms, <= 1 % over 350 ms: replaces the 150 ms criterion that failed as written), CPU and RAM bounds for the lab desktop only. No CPU budget is approved.
   - Evaluator for a recorded session folder: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/e2e_evaluate.py`.
 - **Recordings rule:** never name the lab video manifest or a lab grant file in any command, even to read it (the guard blocks it). Take video lengths from the MP4 files and a batch's map from its session summaries.
@@ -535,9 +538,10 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
   - Shortest path: decisions D1 to D5, then ONE offline "C2 lab wiring" milestone (all default off), then ONE live FSoE block (input + combat, optionally potions, 2 x 300 s). HHG II follows only after `NATIVE_LIVE_APPROVED`.
   - Accepted by the user (2026-12-03) at ef879ca, within its offline scope.
 - **Lab tooling prepared (2026-12-03, OFFLINE; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_LAB_TOOLING_REPORT.md`):**
-  - **`--combat` / `--potions` in the session tool are LOCKED on the real game window.** They take effect on injected frames only, while `COMBAT_LIVE_APPROVED` / `POTIONS_LIVE_APPROVED` are False.
-    - Each constant changes only by a reviewed commit after the user's decision (D58, potion keys), together with a lab-grant capability.
-    - Every live session stays movement-only. The batch deliberately does not pass these options.
+  - **`--combat` / `--potions` in the session tool** (as prepared at b342106, when they were locked on the real game window). Superseded on 2026-12-03:
+    - the constants are True (the user's approval);
+    - live use needs the run's grant flags (see "Explicit capability authorization" below);
+    - the batch passes the options on.
   - **One key list:** `msbot/smart_patrol/session_keys.py` gives the keys a configuration can press, the consistency checks and the release list.
     - `tools/lab_batch.bot_keys()` (supervisor AND guard) comes from it.
     - A feature with inconsistent keys, keys the guard would not release, or no R-B8 (combat) is turned off: fail closed.
@@ -551,7 +555,7 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - **Explicit capability authorization (2026-12-03, OFFLINE; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_FINAL_PREPARATION_REPORT.md`):**
   - **Capabilities beyond movement:** combat, potions and the native R-B8 pre-pass.
   - **Live, each needs BOTH approvals, independently:**
-    1. its `*_LIVE_APPROVED` constant in the session tool, set only by a reviewed commit (all three are still False);
+    1. its `*_LIVE_APPROVED` constant in the session tool, set only by a reviewed commit (all three True since 2026-12-03: the user's approval for the private Cosmic lab);
     2. the user's explicit authorization of THAT capability:
        - the lab grant's own flag for it (grant tool `--combat` / `--potions` / `--native`; combat and potions also need `--input`);
        - or the operator-confirmed batch whose typed question named it (the operator record keeps exactly those);
