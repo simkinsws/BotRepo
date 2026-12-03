@@ -36,6 +36,7 @@ CORR_OK = 0.30           # edge correlation of the registration (second criterio
 VERIFY_S = 0.5           # cheap re-check period while OK
 RETRY_S = 3.0            # re-registration back-off after a failure
 DX, DY, MIN_OVERLAP = range(-45, 50), range(-50, 40), 0.55
+REGIONS = 3              # register(regions=True): distinct coarse regions listed (= the coarse candidates refined)
 
 
 def _read_json(path):
@@ -115,37 +116,78 @@ def art_corr(crop, geo, dx, dy):
     return float((a * t).sum() / d) if d > 0 else None
 
 
-def register(crop, geo, dxs=None, dys=None, step=1, art_x=0, sized=False):
+def register(crop, geo, dxs=None, dys=None, step=1, art_x=0, sized=False, regions=False):
     """(corr, dx, dy): geometry origin relative to the minimap crop. Correlation over the overlap only.
     Defaults = the original exhaustive search over DX x DY. Options (Smart Patrol RegistrationOffset):
       dxs / dys  offsets to search (e.g. search_range(), or a small window around the last offset while scrolling);
       step > 1   coarse grid first, then every offset within +-step of the 3 best coarse candidates;
       art_x > 0  choose x within +-art_x of the edge result by art_corr (the edge correlation is nearly flat in x);
-      sized      search search_range(crop, geo) instead of DX x DY (scrolled / clipped minimap windows)."""
+      sized      search search_range(crop, geo) instead of DX x DY (scrolled / clipped minimap windows);
+      regions    (step > 1 only) return a LIST: first the unchanged result above, then, as (corr, dx, dy) BEFORE any
+                 art_x step, the best fine offset of each of the REGIONS best coarse regions. A region is a coarse
+                 candidate whose +-step neighbourhood does not overlap a better one's (several neighbouring grid points of
+                 one position fill one slot only); the unchanged result's own point and repeated offsets are left out.
+                 The edge correlation alone can tie between two map positions (MS1 spawn: 0.1769 vs 0.1766,
+                 REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md); the caller can then confirm each region by the map art
+                 (art_x_peak, then its own confirmation) - only when it needs to, as the art costs ~1.3 ms per offset.
+    Without `regions` the result is exactly the single (corr, dx, dy) above (display overlay, map titles unchanged)."""
     A, T = _edges(crop), geo["edges"]
     if sized:
         dxs, dys = search_range(crop.shape, geo)
     dxs = DX if dxs is None else dxs; dys = DY if dys is None else dys
+    coarse = []
     if step > 1:
         coarse = [(c, dx, dy) for dy in dys[::step] for dx in dxs[::step] if (c := _corr(A, T, dx, dy)) is not None]
-        cand = {(dx + i, dy + j) for _, dx, dy in sorted(coarse, reverse=True)[:3]
-                for i in range(-step, step + 1) for j in range(-step, step + 1)}
+        top = sorted(coarse, reverse=True)[:3]
+        cand = {(dx + i, dy + j) for _, dx, dy in top for i in range(-step, step + 1) for j in range(-step, step + 1)}
         grid = sorted(((dx, dy) for dx, dy in cand if dx in dxs and dy in dys), key=lambda o: (o[1], o[0]))
     else:
         grid = [(dx, dy) for dy in dys for dx in dxs]
-    best = (-2.0, 0, 0)
-    for dx, dy in grid:
-        c = _corr(A, T, dx, dy)
-        if c is not None and c > best[0]:                              # first maximum in (dy, dx) order wins
-            best = (c, dx, dy)
-    if art_x and best[0] > -2.0:
-        _, dx0, dy = best
-        scores = {dx: s for dx in range(dx0 - art_x, dx0 + art_x + 1) if (s := art_corr(crop, geo, dx, dy)) is not None}
-        if scores:
-            dx = max(scores, key=scores.get)
-            c = _corr(A, T, dx, dy)
-            best = (c if c is not None else best[0], dx, dy)
-    return best
+    scored = [(dx, dy, c) for dx, dy in grid if (c := _corr(A, T, dx, dy)) is not None]   # (dy, dx) order
+
+    def first_max(pts):
+        best = (-2.0, 0, 0)
+        for dx, dy, c in pts:
+            if c > best[0]:                                            # first maximum in (dy, dx) order wins
+                best = (c, dx, dy)
+        return best
+
+    def refine_x(best):
+        if art_x and best[0] > -2.0:
+            _, dx0, dy = best
+            scores = {dx: s for dx in range(dx0 - art_x, dx0 + art_x + 1)
+                      if (s := art_corr(crop, geo, dx, dy)) is not None}
+            if scores:
+                dx = max(scores, key=scores.get)
+                c = _corr(A, T, dx, dy)
+                best = (c if c is not None else best[0], dx, dy)
+        return best
+
+    raw = first_max(scored)
+    best = refine_x(raw)
+    if not regions:
+        return best
+    out, picked = [best], []
+    for c0 in sorted(coarse, reverse=True):
+        if len(picked) == REGIONS:
+            break
+        if all(abs(c0[1] - p[1]) > 2 * step or abs(c0[2] - p[2]) > 2 * step for p in picked):
+            picked.append(c0)
+    seen = {raw[1:], best[1:]}
+    for _, cx, cy in picked:
+        pts = [(dx, dy) for dy in range(cy - step, cy + step + 1) for dx in range(cx - step, cx + step + 1)
+               if dx in dxs and dy in dys]
+        rb = first_max([(dx, dy, c) for dx, dy in pts if (c := _corr(A, T, dx, dy)) is not None])
+        if rb[0] > -2.0 and rb[1:] not in seen:
+            seen.add(rb[1:]); out.append(rb)
+    return out
+
+
+def art_x_peak(crop, geo, dx0, dy, r):
+    """the x within +-r of dx0 with the highest art_corr at dy (register's art_x step for one offset); dx0 when no
+    offset overlaps enough art."""
+    scores = {dx: s for dx in range(dx0 - r, dx0 + r + 1) if (s := art_corr(crop, geo, dx, dy)) is not None}
+    return max(scores, key=scores.get) if scores else dx0
 
 
 def floor_on_edge(crop, geo, dx, dy):

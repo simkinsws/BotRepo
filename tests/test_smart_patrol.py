@@ -132,13 +132,14 @@ class TestParts(unittest.TestCase):
                 mock.patch("msbot.geometry.art_corr") as art:
             reg = RegistrationOffset("geometry", "minimap")
             crop = np.zeros((8, 8), dtype=np.uint8)
-            register.return_value = (1, 0, 0)
+            ret = [(1, 0, 0)]                                              # the full search asks for its regions (a list)
+            register.side_effect = lambda *a, regions=False, **k: [ret[0]] if regions else ret[0]
             art.side_effect = sharp((0, -1))                             # the art peak is one row above the candidate
             for _ in range(VOTES):
                 self.assertEqual(reg(crop), (0, -1, 1.0))
             art.side_effect = sharp((0, -1), top=0.3 + ART_MARGIN_OK)       # exactly the provisional margin
             self.assertEqual(reg(crop), (0, -1, FLOOR_OK))
-            register.return_value = (1, 2, 1)                              # the view scrolled: re-registered at the new peak
+            ret[0] = (1, 2, 1)                                             # the view scrolled: re-registered at the new peak
             art.side_effect = sharp((2, 1))
             self.assertEqual(reg(crop)[:2], (2, 1))
             art.side_effect = lambda crop, geo, dx, dy: 0.3                 # flat: no unique peak

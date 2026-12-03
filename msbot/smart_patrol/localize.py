@@ -85,13 +85,17 @@ class RegistrationOffset:
     search's candidate, and it is confirmed by that peak's margin over its four one-pixel neighbours (ART_MARGIN_OK),
     replacing the floor-on-edge share. The returned confidence keeps the localizer's contract unchanged:
     confidence = FLOOR_OK * margin / ART_MARGIN_OK (capped at 1), i.e. >= FLOOR_OK exactly when the margin reaches
-    ART_MARGIN_OK; the carry-over (>= CARRY_MIN_FE) then needs a margin >= 0.131 (wrong maps measured <= 0.057)."""
+    ART_MARGIN_OK; the carry-over (>= CARRY_MIN_FE) then needs a margin >= 0.131 (wrong maps measured <= 0.057).
+    2026-12-04 (REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md): a FULL search whose edge winner scores below CARRY_MIN_FE also
+    gives the other distinct coarse regions (geometry.register regions=True) the same art_x step and art-peak
+    confirmation; a confirmed alternative is used only when all confirmed alternatives name one offset. Thresholds,
+    the vote / tracking paths and every result with a winner >= CARRY_MIN_FE are unchanged."""
 
     ART_X, TRACK, STEP = 3, 8, 2
 
     def __init__(self, json_path, png_path):
-        from ..geometry import art_corr, load_files, register
-        self._art, self._reg = art_corr, register
+        from ..geometry import art_corr, art_x_peak, load_files, register
+        self._art, self._reg, self._art_x = art_corr, register, art_x_peak
         self.geo = load_files(str(json_path), str(png_path)); self.votes = Counter(); self.registrations = 0
         self.last = None                                  # last confirmed offset (local tracking while scrolling)
 
@@ -132,8 +136,23 @@ class RegistrationOffset:
             if fe >= FLOOR_OK:
                 return dx, dy, fe
             self.last = None
-        _, dx, dy = self._reg(crop, self.geo, sized=True, step=self.STEP, art_x=self.ART_X); self.registrations += 1
-        return self._confirmed(crop, dx, dy)
+        cands = self._reg(crop, self.geo, sized=True, step=self.STEP, art_x=self.ART_X, regions=True)
+        self.registrations += 1
+        dx, dy, conf = self._peak(crop, *cands[0][1:])                 # today's single edge winner, unchanged
+        if conf < CARRY_MIN_FE and len(cands) > 1:
+            # 2026-12-04 (REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md): the edge correlation can tie between two map positions
+            # (MS1 spawn: gap 0.000-0.002). The winner is only confirmed around itself, so the true region, which the art
+            # confirms at 1.0, was never checked. The other distinct coarse regions now get the SAME art steps and
+            # confirmation (ART_MARGIN_OK unchanged). Fail-closed: only when the winner is below the carry-over level
+            # (a 0.70-0.80 winner stays exactly as before for the registration continuity), and only when every
+            # confirmed alternative names ONE offset (two different confirmed offsets = ambiguous -> the old result).
+            alts = [p for c in cands[1:]
+                    if (p := self._peak(crop, self._art_x(crop, self.geo, c[1], c[2], self.ART_X), c[2]))[2] >= FLOOR_OK]
+            if len({a[:2] for a in alts}) == 1:
+                dx, dy, conf = max(alts, key=lambda o: o[2])
+        if conf >= FLOOR_OK:
+            self.votes[(dx, dy)] += 1; self.last = (dx, dy)
+        return dx, dy, conf
 
 
 def reference_marker(obs, image, reg, off, cfg=None):

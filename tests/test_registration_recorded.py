@@ -74,9 +74,11 @@ class TestRecordedRegistration(unittest.TestCase):
         self.assertLessEqual(reg.registrations, 2)                                 # was a full search per scroll step
 
     def test_wrong_maps_are_never_confirmed(self):
+        """every other catalog map (2026-12-04: all of them, since a failed full search now also checks the other
+        coarse regions - REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md)."""
         for key, (run, mid, _) in RUNS.items():
             sample = [c for _, c in crops(run, 40)][5::12]
-            for other in ("104030001", "105050000", "105050300", "100040000"):
+            for other in GC.Catalog(GC.ROOT).maps:
                 if other == mid:
                     continue
                 for c in sample:
