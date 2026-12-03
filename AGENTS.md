@@ -521,6 +521,18 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
 - **Recordings rule:** never name the lab video manifest or a lab grant file in any command, even to read it (the guard blocks it). Take video lengths from the MP4 files and a batch's map from its session summaries.
 - **Session lifecycle fix:** a tick after `SmartPatrolSession.stop()` reports "stopped" instead of raising from the closed log.
 - Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_INTEGRATION_READINESS_REPORT.md`.
+- **Accepted by the user (2026-12-03)** at a6921f0, within its offline scope. **Do not repeat the movement-only validations or the open-loop rehearsals** unless they address a specific unresolved requirement.
+- **Provisional lab regression criteria (user):** tick period p95 <= 200 ms, <= 1 % of ticks over 350 ms, process CPU <= 4.5 cores on the lab desktop. They are NOT product performance targets.
+- **Combat sessions follow the farm loop's D47 rule** (2026-12-03, d9d208b): a foreground frame without an HP reading releases every key and pauses; the 1 s HP-unreadable stop is unchanged. Movement-only sessions are unchanged (decision D6 open).
+- **Path assessment (2026-12-03):** `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_PATH_ASSESSMENT.md`.
+  - The integrated logic is ready for a first closed-loop lab validation. The closed-loop combat matrix at d9d208b gave 0 stops and 0 unsafe bursts in 20 runs.
+  - The remaining blockers are lab tooling, gated by decisions:
+    - T1 combat in the session tool (D58);
+    - T2 release lists from the effective configuration;
+    - T3 potion settings;
+    - T4 combat checks in the evaluator;
+    - grant capabilities for combat and potions (A3).
+  - Shortest path: decisions D1 to D5, then ONE offline "C2 lab wiring" milestone (all default off), then ONE live FSoE block (input + combat, optionally potions, 2 x 300 s). HHG II follows only after `NATIVE_LIVE_APPROVED`.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
