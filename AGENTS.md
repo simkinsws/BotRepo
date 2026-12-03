@@ -758,6 +758,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - `TestRegistrationGateOnRecordedStarts` was skipped: its 2026-12-02 videos are archived.
           - READY for ONE supervised MS1 `--located-walk` attempt. It needs a new grant (not requested).
           - Not verified: live, laptop timing, held-out MS1 frames.
+        - Both registration fixes were ACCEPTED by the user (2026-12-04) as completed OFFLINE engineering milestones.
+      - Second MS1 validation (grant: 1 session, input / warp / combat / potions / native; batch_20261204-011308; code
+        dc3b7ab unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_LIVE_VALIDATION_REPORT.md`, top).
+        - Registration PASS live:
+          - the start gate passed 6 / 6 at the spawn that had failed;
+          - 1,090 / 1,090 ticks confirmed;
+          - one pass of an intermittent failure: evidence, not proof.
+        - LOCATED EXERCISED live:
+          - 57 ticks in 37 episodes, walk keys only;
+          - every one was reacquired by sight (episodes <= 0.48 s, <= 3 minimap px).
+        - Ended at 132 s by 'character lost':
+          - in TRAVEL (rope 5 screen alignment), the character stood in the swamp grass for 3 s;
+          - LOCATED refused by design (FARM only);
+          - the unchanged stop fired, and the keys were released.
+        - P-10 stays UNRESOLVED.
+        - EXP +0: 57 bursts with hits, no kill. 13 HP potions consumed (in-game count 329 -> 316).
+        - Technical FAIL: S1, P2 (3.5 %), T1 (tick p95 218 ms).
+        - Not exercised: Step 1 probe, step back, start-up step, edge recovery, long LOCATED walks.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
