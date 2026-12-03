@@ -66,6 +66,39 @@ def with_potions(farm_cfg, settings):
     return replace(farm_cfg, **{f: getattr(settings, f) for f in POTION_FIELDS})
 
 
+def configuration_report(store, map_id):
+    """What the lab has CONFIGURED for this map's combat and potions, and what is still missing - read-only, from the
+    map's saved settings (msbot.map_settings); nothing is assumed or filled in. 'missing' lists the details only the
+    user can give; 'to confirm' lists values the session would use that nobody has confirmed for this map."""
+    from .. import map_settings as MS
+    from .executor import ExecConfig
+    try:
+        saved, src = MS.load(store, map_id)
+    except Exception as e:
+        return dict(map=str(map_id), source=f"unreadable ({type(e).__name__}: {e})", missing=["readable map settings"],
+                    to_confirm=[])
+    x, d, missing, confirm = ExecConfig(), FarmConfig(), [], []
+    if src != "map settings":
+        confirm.append(f"attack key {d.key_attack!r} (default; no settings saved for this map) is the character's "
+                       f"basic attack key")
+    elif saved.key_attack != x.key_attack:
+        missing.append(f"one attack key: the map's settings say {saved.key_attack!r}, the session presses "
+                       f"{x.key_attack!r}")
+    optional = []
+    if not saved.hp_potion_key:
+        missing.append(f"for potions: the HP potion key (one of the potion key names) and its level, above the "
+                       f"{saved.min_hp_pct:.0f} % safety stop")
+    if not saved.mp_potion_key:
+        optional.append("MP potion key and level (MP potions can stay off)")
+    if saved.hp_potion_key or saved.mp_potion_key:
+        confirm.append(f"potion effect assumptions: a rise of {saved.potion_rise_pct} % within "
+                       f"{saved.potion_check_s} s counts as taken (unvalidated on live gameplay)")
+    return dict(map=str(map_id), source=src, attack_key=saved.key_attack if src == "map settings" else None,
+                hp_potion=(saved.hp_potion_key or None, saved.hp_potion_pct if saved.hp_potion_key else None),
+                mp_potion=(saved.mp_potion_key or None, saved.mp_potion_pct if saved.mp_potion_key else None),
+                missing=missing, optional=optional, to_confirm=confirm)
+
+
 def _farm_files(lab_root):
     root = Path(lab_root)
     yield from sorted((root / "map_settings").glob("*/farm.json"))

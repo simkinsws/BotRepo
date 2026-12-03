@@ -179,27 +179,75 @@ def features_allowed(args, source):
     return combat, potions, notes
 
 
+CAPABILITY_FLAG = {"combat": "--combat", "potions": "--potions", "native": "--rb8-native"}
+
+
+def operator_question(args, named):
+    """The operator's typed confirmation for game input. It NAMES every capability beyond movement this session would
+    use, so the YES covers exactly those - and a YES to 'movement only' never covers one."""
+    what = "movement only" if not named else "movement + " + ", ".join(c.upper() for c in named)
+    return (f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {'validate' if args.validate else 'product'} mode, "
+            f"{what}, {args.seconds:.0f} s, F12 = stop)? Type YES: ")
+
+
+def batch_capability(cap, map_id, parent_pid):
+    """None while a lab batch session may use the capability `cap` (the user's grant covers it explicitly, or the
+    operator-confirmed batch that is its parent named it); checked at the start AND every second while it runs."""
+    from tools.lab_grant import check_batch_capability
+    return check_batch_capability(cap, map_id, parent_pid, process_alive)
+
+
+def capability_authorized(cap, args, live, env=None, interactive=None, batch_check=None):
+    """(ok, note) for a capability on the REAL game window, after its *_LIVE_APPROVED constant allowed it
+    (features_allowed / native_allowed): the user's explicit authorization of THIS capability - never implied by a
+    movement permission (an input grant, or a YES to a question that did not name it).
+      - combat / potions also need game input really granted to this session;
+      - lab batch session: the grant's own flag for it, or the operator-confirmed batch whose question named it
+        (tools.lab_grant.check_batch_capability) - re-checked every second while the session runs;
+      - the operator's own console session: the typed YES to the question that named it (combat / potions: `live`
+        here means exactly that), or the operator's own command line at the console (native)."""
+    env = os.environ if env is None else env
+    flag = CAPABILITY_FLAG[cap]
+    if cap in ("combat", "potions") and not live:
+        return False, f"{flag} off: it needs game input, which this session does not have"
+    if env.get("MSBOT_LAB_BATCH") == "1":
+        why = (batch_check or batch_capability)(cap, args.map, getattr(args, "parent_pid", None))
+        return (True, None) if why is None else (False, f"{flag} off: {why}")
+    if interactive is None:
+        from tools.lab_grant import operator_console
+        interactive = operator_console()
+    if not interactive:
+        return False, f"{flag} off: neither a lab batch session nor the operator's console"
+    return True, None
+
+
 def effective_config(store, map_id, combat, potions, guard_keys):
     """(farm settings, combat, potions, notes, the keys this session can press). Movement-only sessions use the default
     farm settings, exactly as before. Potions take the map's potion settings (msbot.map_settings) and nothing else.
     A feature whose configuration is inconsistent, or whose keys the key-release guard would not release, is turned
-    off (fail closed) and the reason is reported."""
+    off (fail closed) and the reason is reported. Combat also refuses when the map's SAVED settings name another attack
+    key than the session would press (the user's configuration is never overridden silently)."""
     from msbot import map_settings as MS
     from msbot.farm.config import FarmConfig
     from msbot.smart_patrol import session_keys as SK
     from msbot.smart_patrol.executor import ExecConfig
-    cfg, notes = FarmConfig(), []
-    if potions:
+    cfg, notes, saved, saved_src = FarmConfig(), [], None, None
+    if combat or potions:
         try:
-            cfg = SK.with_potions(cfg, MS.load(store, map_id)[0])
-        except Exception as e:                                       # unreadable settings: no potions
-            notes.append(f"--potions off: the map's potion settings could not be read ({type(e).__name__}: {e})")
-            potions = False
+            saved, saved_src = MS.load(store, map_id)
+        except Exception as e:                                       # unreadable settings: neither feature
+            notes.append(f"--combat / --potions off: the map's settings could not be read ({type(e).__name__}: {e})")
+            combat = potions = False
+    if potions:
+        cfg = SK.with_potions(cfg, saved)
     x = ExecConfig(allow_attack=combat)
     for feature in ("combat", "potions"):
         if not (combat if feature == "combat" else potions):
             continue
         why = SK.problems(x, cfg, combat=feature == "combat", potions=feature == "potions")
+        if feature == "combat" and saved_src == "map settings" and saved.key_attack != cfg.key_attack:
+            why.append(f"the map's saved attack key {saved.key_attack!r} differs from the key the session would press "
+                       f"({cfg.key_attack!r})")
         keys = SK.session_keys(x, cfg, combat=feature == "combat", potions=feature == "potions")
         missing = [k for k in keys if k not in guard_keys]
         if missing:
@@ -375,17 +423,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
 
     offset_ok, gate_check = registration_gate(frame, FLOOR_OK)            # registration check (read-only, logged)
     hwnd = getattr(src, "hwnd", None)
-    why = gate_input(args, hwnd, offset_ok, confirm or (lambda: input(
-        f"\nSEND KEYS to the game (Smart Patrol, map {args.map}, {'validate' if args.validate else 'product'} mode, "
-        f"{args.seconds:.0f} s, F12 = stop)? Type YES: ").strip()))
+    combat, potions, feat_notes = features_allowed(args, source)              # 1) the live locks (reviewed constants)
+    use_native, native_note = native_allowed(args, source)
+    named = [c for c, on in (("combat", combat), ("potions", potions), ("native", use_native)) if on]
+    why = gate_input(args, hwnd, offset_ok, confirm or (lambda: input(operator_question(args, named)).strip()))
     live = why is None
     from tools.lab_batch import bot_keys      # the release list of the guard AND of the batch supervisor (one function)
     guard_keys = bot_keys()
-    combat, potions, feat_notes = features_allowed(args, source)              # off unless asked AND allowed for this host
-    farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys)
-    feat_notes += notes2
-    for n_ in feat_notes:
-        print(n_)
     estop = EmergencyStop(); trig = {}
     estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
     guard = None
@@ -400,6 +444,21 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             why, live = "refused: game input is owned by another controller (another bot loop, session or tool)", False
     if guard is not None and not live:                                 # no input after all: the guard goes, sending nothing
         guard.disarm()
+    if source is None:                         # 2) the user's explicit authorization of each capability (real window)
+        for cap in named:
+            ok, note = capability_authorized(cap, args, live)
+            if not ok:
+                feat_notes.append(note)
+                if cap == "combat":
+                    combat = False
+                elif cap == "potions":
+                    potions = False
+                else:
+                    use_native, native_note = False, note
+    farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys)   # 3)
+    feat_notes += notes2
+    for n_ in feat_notes:
+        print(n_)
     if live:
         fg = lambda: hwnd is not None and src.api.is_foreground(hwnd) and authorized_foreground(hwnd)   # noqa: E731
         kb = TimedKeyboard(real)
@@ -420,8 +479,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     # ONE exception: an unrecoverable fault inside native code (--rb8-native) ends the session safely (keys released,
     # exit code NATIVE_FAULT_EXIT), because the process memory can no longer be trusted.
     diag, rb8_rows, rb8_err, rb8_fh = None, [], None, None
-    use_native, native_note = native_allowed(args, source)                   # off unless asked AND allowed for this host
-    if native_note:
+    if native_note:                                                          # (decided above: lock + authorization)
         print(native_note)
     if args.rb8_log:
         try:
@@ -447,7 +505,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=combat),
                              SessionLimits(max_seconds=args.seconds))
     if combat or potions:
-        print(f"PREPARED FEATURES ON (injected frames only): combat={combat} potions={potions}; keys {keys}")
+        where = "injected frames" if source is not None else "real game window: approved and authorized"
+        print(f"CAPABILITIES ON: combat={combat} potions={potions} ({where}); keys {keys}")
     from msbot.smart_patrol.monster_source import from_rb8
     from msbot.stage_profile import StageProfiler
     sp = StageProfiler(); sprof[0] = sp; eng_p.profiler = sp; ses.profiler = sp
@@ -495,6 +554,14 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                     lost = batch_authorization(args.map, args.seconds, args.parent_pid)
                     if lost:
                         ses.stop(f"lab authorization ended ({lost})"); break
+                if source is None and os.environ.get("MSBOT_LAB_BATCH") == "1":   # each capability in use, too
+                    lost = None                                     # (e.g. a grant replaced by one without it)
+                    for c, on in (("combat", combat), ("potions", potions), ("native", use_native)):
+                        w = batch_capability(c, args.map, args.parent_pid) if on else None
+                        if w:
+                            lost = f"{c}: {w}"; break
+                    if lost:
+                        ses.stop(f"lab authorization ended ({lost})"); break
                 if live and guard is not None and not guard.alive():        # no dead man's switch any more: no input
                     ses.stop("key-release guard lost"); break
             if diag is not None and getattr(diag, "fatal", None):           # an unrecoverable native fault in R-B8:
@@ -540,10 +607,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
                        keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None,
                        release_guard=None if guard is None else guard.status(), native_fault=native_fault,
-                       features=dict(combat_requested=args.combat, potions_requested=args.potions, combat=combat,
-                                     potions=potions, notes=feat_notes, session_keys=keys, release_keys=guard_keys,
+                       features=dict(combat_requested=args.combat, potions_requested=args.potions,
+                                     native_requested=args.rb8_native, combat=combat, potions=potions,
+                                     native=use_native, notes=feat_notes, session_keys=keys, release_keys=guard_keys,
                                      combat_live_approved=COMBAT_LIVE_APPROVED,
-                                     potions_live_approved=POTIONS_LIVE_APPROVED))
+                                     potions_live_approved=POTIONS_LIVE_APPROVED,
+                                     native_live_approved=NATIVE_LIVE_APPROVED,
+                                     configuration=SK.configuration_report(store, args.map)))
         try:
             summary["profile"] = sp.summary()                       # measurement only (msbot/stage_profile.py)
         except Exception as err:                                     # a profile never costs the session's record
