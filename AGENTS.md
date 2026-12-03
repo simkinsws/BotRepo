@@ -691,6 +691,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - LKGP is a search anchor (91-100 % inside the existing local window), NOT a position or identity.
       - Open: world continuity on scrolling minimaps (offset logging); other players' markers (no lab data); the
         user's decision whether LOCATED may permit bounded movement.
+    - Option (b) IMPLEMENTED OFFLINE (user-approved 2026-12-03; tag `p10-located-offline` = 09f60a2; report
+      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_LOCATED_IMPLEMENTATION.md`):
+      - Switch `SmartPatrolConfig.located_walk` / `--located-walk`, OFF by default, product mode only;
+        `msbot/smart_patrol/located.py`.
+      - A LOCATED tick (no recognition; game in front; unique marker; registration >= 0.80; HP > 0; an unbroken run
+        from a CONFIRMED recognition; world continuity <= 3 / 8 px per tick, <= 0.8 s) may only WALK along the
+        marker-confirmed platform in patrol (FARM).
+      - Anything else ends the run until the next recognition: a pause, a fall, another platform. Located ticks
+        never refine the calibration, and never send attack, potion, climb, jump or tap keys.
+      - The 3 s 'character lost' stop is UNCHANGED (same tick on and off). `PARTIAL_MAX_S` 5 s is a recognition
+        rule, not a stop; LOCATED adds no timer.
+      - Climbs are NOT covered (review blocker B1: with the key released, a character frozen about 1 px above the
+        floor reads 'settled'). A descent into cover still stops. Only option seen, NOT implemented, user
+        decision: keep the climb key held on located climb ticks.
+      - Evidence: 22 + 2 tests OK; targeted 166 OK (4 skipped). Stop B replay: located walks. Stop A: unchanged.
+      - One review: B1 / M1 / M2 fixed; re-check found no blocker.
+      - Live: NOT validated. READY for ONE grant-bounded MS1 check with `--located-walk`; it needs the user's
+        approval naming the switch. Not requested.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
