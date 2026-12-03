@@ -14,8 +14,12 @@ Python side: `msbot/perception/native_match.py`. Tests: `tests/test_native_match
 
 - Nothing uses it unless a caller asks: `detect_monsters(..., native=<matcher>)`, or `rb8.diagnostics.Diagnostics(..., native=True)`.
 - The session tool and the batch runner have a switch, `--rb8-native` (with `--rb8-log`), off by default.
-- **On the real game window the switch has no effect.** The session tool ignores it there and says so, until `NATIVE_LIVE_APPROVED` in the session tool is set by a reviewed change. It works only on injected frames (offline tests and replays).
-- The application does not pass it. Enabling it in any live session needs the lead's separate approval.
+- **On the real game window** the switch takes effect only with BOTH approvals:
+  - `NATIVE_LIVE_APPROVED` in the session tool, set by a reviewed change. It is True since 2026-12-03, by the lead's approval for the private Cosmic lab.
+  - The run's own native authorization: the lab grant's `--native` flag, or the operator's YES to a question that names it.
+  - Otherwise the tool ignores the switch there and says so. On injected frames (offline tests and replays) it always works.
+- A run where the native path fell back (disabled or unavailable) is NOT a successful native validation.
+- The application does not pass it.
 
 ## One path per template
 

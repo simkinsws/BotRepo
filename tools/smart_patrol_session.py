@@ -13,11 +13,12 @@ agent-started batch also needs the user's lab grant, re-checked here).
 PRODUCT (recovery) mode is the default (D70): ordinary gameplay failures re-plan instead of ending the session; every
 accepted climb is logged as verified / unverified ('verified' field) and an unverified one never counts as a success.
 The genuine safety guards are the same in both modes.
-Movement-only on the real game window (monsters ignored, attack key never used; D58). --combat (R-B8 as the monster
-source, attacks through the farm loop's gate; needs --rb8-log) and --potions (the map's potion settings) are prepared
-interfaces for offline use on injected frames: on the real game window they are IGNORED and reported while
-COMBAT_LIVE_APPROVED / POTIONS_LIVE_APPROVED are False - each changes only by a reviewed commit after the user's
-decision, together with a lab-grant capability for it.
+Movement-only by default (monsters ignored, attack key never used). CAPABILITIES beyond movement - --combat (R-B8 as
+the monster source, attacks through the farm loop's gate; needs --rb8-log), --potions (the map's potion settings),
+--rb8-native - are used on the real game window only with BOTH approvals: their *_LIVE_APPROVED constant (a reviewed
+commit; approved by the user 2026-12-03 for the private Cosmic lab) AND the explicit authorization of that capability
+for the run (the lab grant's own flag, or the operator's YES to a question naming it); combat and potions also need
+game input. A movement permission never authorizes them. With a constant False they work on injected frames only.
 Every session writes a per-component profile into summary.json ('profile': latency, CPU, calls per second, RAM;
 recording separated) - measurement only, never used for a decision.
 
@@ -37,11 +38,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 MAX_SECONDS = 300.0
-NATIVE_LIVE_APPROVED = False       # --rb8-native on the REAL game window: NOT approved yet (the lead's separate decision).
-                                   # While False the flag only takes effect on injected frames (offline tests / replays)
+NATIVE_LIVE_APPROVED = True        # --rb8-native on the REAL game window: APPROVED by the user 2026-12-03 for the
+                                   # authorized private Cosmic lab - used live ONLY under a lab grant (or an operator's
+                                   # YES) that names the native capability. False: injected frames only
 NATIVE_FAULT_EXIT = 5              # exit code after an unrecoverable native fault: the session was stopped, keys released
-COMBAT_LIVE_APPROVED = False       # --combat on the REAL game window: NOT approved (D58, the user's decision). While False
-POTIONS_LIVE_APPROVED = False      # --combat / --potions only take effect on injected frames (offline tests / replays)
+COMBAT_LIVE_APPROVED = True        # --combat / --potions on the REAL game window: APPROVED by the user 2026-12-03 (D58
+POTIONS_LIVE_APPROVED = True       # decided for the lab; HP potions) - used live ONLY under a lab grant (or an operator's
+                                   # YES) that names that capability, with game input granted. False: injected frames only
 GATE_FRAMES, GATE_NEED = 6, 5      # start gate: registration frames examined after the minimap lock / confirmed ones needed
 GATE_LOCK_WAIT_S = 2.0             # start gate: longest wait for the minimap rectangle lock - then refused
 GATE_MAX_FRAMES = 120              # backstop: the sampling always ends (a clock that does not advance)
@@ -134,17 +137,19 @@ def parse(argv=None):
     ap.add_argument("--probe", choices=["jumps"], default=None,
                     help="EXPERIMENT instead of Smart Patrol: tools/jump_probe.py (bounded jumps on a safe spot; same gates)")
     ap.add_argument("--rb8-log", action="store_true",
-                    help="DIAGNOSTIC, log only: R-B8 monster recognition runs beside the session and its picture age / "
-                         "boxes are logged (rb8_log.jsonl, rb8/). Its results are NEVER passed to the session or controller")
+                    help="R-B8 monster recognition runs beside the session and its picture age / boxes are logged "
+                         "(rb8_log.jsonl, rb8/). Its results reach the session ONLY as the monster source of --combat")
     ap.add_argument("--rb8-native", action="store_true",
                     help="with --rb8-log: R-B8 uses the native pre-pass (msbot/native/README.md). OFF by default and "
-                         "NOT yet approved on the real game window, where it is ignored and reported")
+                         "used on the real game window only with NATIVE_LIVE_APPROVED and the run's native authorization")
     ap.add_argument("--combat", action="store_true",
-                    help="PREPARED, offline only: R-B8 drives targeting, attacks through the farm loop's gate (needs "
-                         "--rb8-log). Ignored and reported on the real game window (COMBAT_LIVE_APPROVED is False)")
+                    help="CAPABILITY: R-B8 drives targeting, attacks through the farm loop's gate (needs --rb8-log). "
+                         "On the real game window only with COMBAT_LIVE_APPROVED, game input and the run's combat "
+                         "authorization; otherwise ignored and reported")
     ap.add_argument("--potions", action="store_true",
-                    help="PREPARED, offline only: HP / MP potions with the map's potion settings. Ignored and reported "
-                         "on the real game window (POTIONS_LIVE_APPROVED is False)")
+                    help="CAPABILITY: HP / MP potions with the map's potion settings. On the real game window only with "
+                         "POTIONS_LIVE_APPROVED, game input and the run's potions authorization; otherwise ignored "
+                         "and reported")
     a = ap.parse_args(argv)
     if a.rb8_native and not a.rb8_log:
         ap.error("--rb8-native needs --rb8-log")
@@ -204,8 +209,8 @@ def capability_authorized(cap, args, live, env=None, interactive=None, batch_che
       - combat / potions also need game input really granted to this session;
       - lab batch session: the grant's own flag for it, or the operator-confirmed batch whose question named it
         (tools.lab_grant.check_batch_capability) - re-checked every second while the session runs;
-      - the operator's own console session: the typed YES to the question that named it (combat / potions: `live`
-        here means exactly that), or the operator's own command line at the console (native)."""
+      - the operator's own console session: the typed YES to the question that named it (`live` here means exactly
+        that), for every capability. Never for an agent outside a lab batch (CLAUDECODE=1)."""
     env = os.environ if env is None else env
     flag = CAPABILITY_FLAG[cap]
     if cap in ("combat", "potions") and not live:
@@ -213,20 +218,25 @@ def capability_authorized(cap, args, live, env=None, interactive=None, batch_che
     if env.get("MSBOT_LAB_BATCH") == "1":
         why = (batch_check or batch_capability)(cap, args.map, getattr(args, "parent_pid", None))
         return (True, None) if why is None else (False, f"{flag} off: {why}")
+    if env.get("CLAUDECODE") == "1":                 # an agent never authorizes a capability outside a lab batch
+        return False, f"{flag} off: started by an agent outside a lab batch"
     if interactive is None:
         from tools.lab_grant import operator_console
         interactive = operator_console()
     if not interactive:
         return False, f"{flag} off: neither a lab batch session nor the operator's console"
-    return True, None
+    if not live:                                     # every capability, native included: only the typed YES to the
+        return False, f"{flag} off: outside a lab batch it needs the operator's YES to a question naming it"
+    return True, None                                # question that named it authorizes it (live = that YES)
 
 
-def effective_config(store, map_id, combat, potions, guard_keys):
+def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False):
     """(farm settings, combat, potions, notes, the keys this session can press). Movement-only sessions use the default
     farm settings, exactly as before. Potions take the map's potion settings (msbot.map_settings) and nothing else.
     A feature whose configuration is inconsistent, or whose keys the key-release guard would not release, is turned
     off (fail closed) and the reason is reported. Combat also refuses when the map's SAVED settings name another attack
     key than the session would press (the user's configuration is never overridden silently)."""
+    from dataclasses import replace
     from msbot import map_settings as MS
     from msbot.farm.config import FarmConfig
     from msbot.smart_patrol import session_keys as SK
@@ -240,6 +250,10 @@ def effective_config(store, map_id, combat, potions, guard_keys):
             combat = potions = False
     if potions:
         cfg = SK.with_potions(cfg, saved)
+        if hp_only and cfg.mp_potion_key:            # the real game window: HP potions only (the user's approval)
+            notes.append(f"MP potions off: only HP potions are approved (the map's MP key {cfg.mp_potion_key!r} is "
+                         f"not used)")
+            cfg = replace(cfg, mp_potion_key="")
     x = ExecConfig(allow_attack=combat)
     for feature in ("combat", "potions"):
         if not (combat if feature == "combat" else potions):
@@ -367,7 +381,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     e = cat.maps[args.map]
     enable_dpi_awareness()
     store = ConfigStore(ROOT / "data_lab"); app = store.load_app(); prof, _ = store.load_profile(app["active_profile"])
-    src = source or WindowSource(args.title or app.get("window_title") or "MapleStory")
+    src = source if source is not None else WindowSource(args.title or app.get("window_title") or "MapleStory")
     eng_p = PerceptionEngine(prof); eng_p.monster_search = False
     reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
     runs = (runs_dir if runs_dir is not None else Path(args.runs_dir) if args.runs_dir
@@ -455,7 +469,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                     potions = False
                 else:
                     use_native, native_note = False, note
-    farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys)   # 3)
+    farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys,   # 3)
+                                                               hp_only=source is None)
     feat_notes += notes2
     for n_ in feat_notes:
         print(n_)
@@ -472,10 +487,11 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         print(f"start gate: {gate_check['reason']} (every sampled frame: summary.json 'gate_check')")
     if args.probe == "jumps":
         from tools.jump_probe import JumpProbe as Controller                  # noqa: F811 - same interface, same gates
-    # --rb8-log (DIAGNOSTIC, log only; D58 unchanged): the existing R-B8 thread analyses the frames this loop captures.
-    # Its results are read to log their age at each decision tick. They reach ses.tick as the monster source ONLY with
-    # --combat, which takes effect on injected frames only (COMBAT_LIVE_APPROVED is False): on the real game window the
-    # monster source stays None. A failure of the diagnostic never changes or stops a movement-only session - with
+    # --rb8-log: the existing R-B8 thread analyses the frames this loop captures. Its results are read to log their age
+    # at each decision tick. They reach ses.tick as the monster source ONLY with --combat (on the real game window: the
+    # constant AND the run's combat authorization, decided above); otherwise the monster source stays None. A failure
+    # of R-B8 never changes or stops a movement-only session (a combat session stops on its own perception-stall rule) -
+    # with
     # ONE exception: an unrecoverable fault inside native code (--rb8-native) ends the session safely (keys released,
     # exit code NATIVE_FAULT_EXIT), because the process memory can no longer be trusted.
     diag, rb8_rows, rb8_err, rb8_fh = None, [], None, None
