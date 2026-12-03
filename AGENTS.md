@@ -709,6 +709,12 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - One review: B1 / M1 / M2 fixed; re-check found no blocker.
       - Live: NOT validated. READY for ONE grant-bounded MS1 check with `--located-walk`; it needs the user's
         approval naming the switch. Not requested.
+      - ACCEPTED by the user (2026-12-04) as a PARTIAL OFFLINE ENGINEERING MILESTONE.
+      - First MS1 validation attempt (grant: 1 session; batch_20261204-001402): NOT EXERCISED. The start gate
+        refused input: registration 0/6 at the spawn point, offset (-28, -10), score 0.0. DRY RUN, no key, LOCATED
+        0, EXP +0. Report: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_LIVE_VALIDATION_REPORT.md`.
+        - The recorded video registers correctly offline. The live failure is intermittent at that spawn (also
+          2026-12-03 22:33); cause not established.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
