@@ -723,6 +723,23 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - The live, warp verify and replay paths run the same code. On the same frames all give (1, 1).
           - Proposed, NOT implemented: in the full search only, run the unchanged art-peak confirmation on each coarse
             top-3 region's winner and keep the highest margin. No threshold change; wrong maps must still never confirm.
+        - FIX IMPLEMENTED OFFLINE (user-approved 2026-12-04; tag `registration-tie-offline` = 2961a56). Live: NOT validated.
+          - `geometry.register(regions=True)` lists the 3 best DISTINCT coarse regions; the default output is unchanged.
+          - `RegistrationOffset`, full search only: when the edge winner's art peak is < CARRY_MIN_FE, the other regions
+            get the same art_x step and art-peak confirmation. An alternative is used only if all confirmed
+            alternatives name one offset.
+          - No threshold, gate or guard change.
+          - Evidence (`poc_out/registration_tie/`):
+            - the live state from the real search is fixed: 6 / 6 gate frames;
+            - wrong maps: 976 searches, 0 confirmed, 0 changed;
+            - own map: 94 -> 95 of 110, 0 regressions;
+            - cost +7 ms, or +50-62 ms when unconfirmed.
+          - Tests: `tests.test_registration_tie` 10 OK; targeted 75 / 76. The 1 failure is pre-existing
+            (`test_geometry_layer.TestData` expects 8 catalog maps; the catalog has 9).
+          - One review: no blocker; findings fixed.
+          - NOT fixed: on 15 MS1 recorded frames the true region ranks below the 3 regions (13th-34th). A generic
+            follow-up (an art-based coarse stage) is the user's decision.
+          - READY for ONE supervised MS1 `--located-walk` attempt. It needs a new grant (not requested).
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
