@@ -34,6 +34,7 @@ Engagement (F0, 2026-12-03; measurement only, PRODUCT_EFFECTIVENESS_PROPOSAL.md 
                 on ANOTHER platform that today's executable transitions reach and can come back from."""
 import json
 import re
+from collections import deque
 from pathlib import Path
 
 FUTURE_TOL_MS = 50.0
@@ -41,6 +42,7 @@ DOUBLE_TAP_S = 0.2
 ANSWER_S = 2.0
 _KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right): holding \(key-down sent\)"
                       r"|turning (left|right) \(facing \w+\): sent)")   # compound holds (left+up) are not counted
+GOAL_JUMP_MARGIN = 0.3    # minimap px (the F0 baseline's value; F1's sightings.GOAL_JUMP_MARGIN is the same number)
 _WALK_JUMP = re.compile(r"^hold (left|right); jump: sent")             # counted only when that key was not held
 
 
@@ -66,12 +68,41 @@ def activity(r):
 
 
 def goal_reach(ctl):
-    """{platform: set of OTHER platforms} that the F1 goal transitions reach from it (rope legs, T1 jump edges from
-    rope-less platforms within GOAL_JUMP_MARGIN, kept T2 drops) AND that lead back to it with today's fallback (rope
-    legs, the T1 escape, kept T2 drops). The same edge sets as the goals themselves (sightings.py); geometry and the
-    controller's own edge sets only. Used to measure reachable idle (O-3)."""
-    from . import sightings as SG
-    return SG.goal_reach(ctl)
+    """{platform: set of OTHER platforms} that today's executable transitions reach from it (rope legs, the T1 escape,
+    T1 jump edges from rope-less platforms within GOAL_JUMP_MARGIN, kept T2 drops) AND that lead back to it with today's
+    fallback (rope legs, the T1 escape, kept T2 drops). Geometry and the controller's own edge sets only; used to
+    measure reachable idle (O-3).
+    FROZEN with the F0 baseline (B0, accepted 2026-12-03): this is the definition B0 was measured with, kept on its own
+    so that every later session is measured the same way - deliberately NOT the F1 goal graph (sightings.edges), which
+    leaves out T1 escape edges above the goal-jump margin (F1 review, 2026-12-03: sharing it moved HHG II's baseline
+    from 71.7 % to 0 % without any behaviour change)."""
+    from . import jumps as JM
+    P = list(ctl.world.spans)
+    rope = {p: [q for q, _, _ in ctl.nav._edges(p)] for p in P}
+    back = {p: list(rope[p]) for p in P}
+    for p in P:
+        if p not in ctl.rope_platforms:
+            e = JM.escape(p, ctl.jump_edges, ctl.rope_platforms)
+            if e is not None:
+                back[p].append(e.to)
+    fwd = {p: list(back[p]) for p in P}
+    usable = ctl.jump_px - JM.MARGIN - GOAL_JUMP_MARGIN
+    for p, es in ctl.jump_edges.items():
+        if p not in ctl.rope_platforms:
+            fwd[p].extend(e.to for e in es if e.rise <= usable)
+    for p, es in ctl.drop_edges.items():
+        back[p].extend(e.to for e in es); fwd[p].extend(e.to for e in es)
+
+    def reach(g, s):
+        seen, q = {s}, deque([s])
+        while q:
+            u = q.popleft()
+            for v in g.get(u, ()):
+                if v not in seen:
+                    seen.add(v); q.append(v)
+        return seen
+    rb = {p: reach(back, p) for p in P}
+    return {p: {q for q in reach(fwd, p) if q != p and p in rb[q]} for p in P}
 
 
 def place(world, gx, gy, tol):

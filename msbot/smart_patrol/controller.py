@@ -190,7 +190,7 @@ class Controller:
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
         self._hist = deque(maxlen=48); self._sight_fid = None   # F1: bot positions of the last FARM ticks; last picture
-        self._idle_since = None; self._clear_since = None  # F1: idle (no target) since; clearing evidence since
+        self._idle_since = None                            # F1: (platform, since) of the current idle stretch
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
 
@@ -287,8 +287,12 @@ class Controller:
         None; now: monotonic s. Returns an Intent. Never sends anything."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
         it = self._tick(obs, offset, monsters, now, fine)
-        if it.recovered in ("abandoned", "displaced") or it.state == "LATCHED":
-            self.goal = None                                  # F1: a failed or unexpected transition ends a goal
+        if (it.recovered in ("abandoned", "displaced", "step back") or it.state == "LATCHED"
+                or (it.accepted_level_change and it.verified is False)):
+            self.goal = None                                  # F1: a failed, unexpected or unverified transition ends a
+            #  goal (a jump leg's own retry within jump_tries is the same transition and keeps it)
+        if it.state not in ("SEARCH", "WAIT", "APPROACH", "ATTACK"):
+            self._idle_since = None                           # F1: idle time is counted on FARM ticks only
         if it.state == "PAUSED":                              # how long the bot has been paused (fresh frames only)
             self._pause_t = now if self._pause_t is None else self._pause_t
         else:
@@ -520,6 +524,11 @@ class Controller:
         return Intent("JUMP", None, f"{why}drop leg: platform {p} -> {e.to} ({how}, {e.drop:.1f} px down, x {tx:.1f})", p)
 
     # --- F1 monster-directed patrol (sightings.py; PRODUCT_EFFECTIVENESS_PROPOSAL.md revision 3, 6.2) -------------
+    def _goal_arrival(self, p):
+        """F1: on the goal platform the route ends; the platform is farmed normally (no stepping-stone escape)."""
+        if self.goal is not None and p == self.goal[0]:
+            self.goal = None; self.jump_chain = False
+
     def _goals_on(self):
         """product mode only: never in strict validation, without recovery or in movement-only sessions."""
         return (self.cfg.monster_goals and not self.cfg.validate_transitions and self.cfg.recovery
@@ -581,16 +590,17 @@ class Controller:
         en_route = self.goal is not None
         if not en_route and now - self._idle_since[1] < SG.LEAVE_AFTER_S:
             return None
-        live = {q: n for q, n in self.sightings.live(now).items() if q != p and not self.sightings.suppressed(q, now)}
-        if en_route:
-            live = {q: n for q, n in live.items() if q == self.goal[0]}
+        seen = {q: n for q, n in self.sightings.live(now).items() if q != p}
+        if en_route:                                             # the route in progress: not cut by the trips rule
+            live = {q: n for q, n in seen.items() if q == self.goal[0]}
             if not live:
                 self.goal = None                                     # its sightings expired: today's behaviour
                 return None
+        else:
+            live = {q: n for q, n in seen.items() if not self.sightings.suppressed(q, now)}
         if not live:
             return None
-        self.nav.now = max(self.nav.now, now)
-        fwd, back = SG.edges(self, now)
+        fwd, back = SG.edges(self, now)                          # (reads `now` itself: the navigator's clock is untouched)
         res = SG.plan(p, live, fwd, back, feasible=lambda kind, e: self._goal_feasible(kind, e, p, loc))
         if res is None:
             self.goal = None
@@ -978,8 +988,7 @@ class Controller:
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
-        if self.goal is not None and p == self.goal[0]:              # F1: arrived - farm it normally
-            self.goal = None; self.jump_chain = False
+        self._goal_arrival(p)
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
         if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
             from .monster_source import MonsterView

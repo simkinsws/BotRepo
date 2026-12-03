@@ -42,7 +42,9 @@ class Memory:
         self.ttl, self.seen, self.trips = ttl, {}, {}
 
     def add(self, p, t, fid, gx):
-        self.seen.setdefault(p, []).append((t, fid, gx))
+        ss = self.seen.setdefault(p, [])
+        ss[:] = [s for s in ss if t - s[0] <= self.ttl]                 # bounded during long fights too
+        ss.append((t, fid, gx))
 
     def _fresh(self, now):
         for p in list(self.seen):
@@ -162,8 +164,9 @@ def plan(start, live, fwd, back, feasible=None, max_n=MAX_TRANSITIONS):
 
 
 def goal_reach(ctl, now=0.0):
-    """{platform: OTHER platforms the goal transitions reach from it and that lead back to it} - the reach of the
-    reachable-idle measure (O-3, session_checks), with the same edge sets (no path-length limit, no first-edge check)."""
+    """{platform: OTHER platforms the F1 goal transitions reach from it and that lead back to it} (no path-length
+    limit, no first-edge check). NOT the reachable-idle measure: session_checks.goal_reach keeps the F0 baseline's own
+    definition, frozen with B0."""
     fwd, back = edges(ctl, now)
     rb = {p: reach(back, p) for p in fwd}
     return {p: {q for q in reach(fwd, p) if q != p and p in rb[q]} for p in fwd}
