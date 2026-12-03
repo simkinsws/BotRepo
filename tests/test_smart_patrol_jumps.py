@@ -221,7 +221,7 @@ class TestJ1StandingSideJumps(unittest.TestCase):
     @staticmethod
     def map_ctl(mid, **kw):
         return Controller(geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[mid]["json"]), FarmConfig(),
-                          SmartPatrolConfig(enabled=True, movement_only=True, **kw))
+                          SmartPatrolConfig(**{"enabled": True, "movement_only": True, "stand_side_jumps": True, **kw}))
 
     def test_the_live_side_jumps_get_an_interval_that_holds_over_the_speed_band(self):
         for mid, p, q, speeds in self.LIVE:
@@ -293,13 +293,42 @@ class TestJ1StandingSideJumps(unittest.TestCase):
 
     def test_closed_loop_fsoe_ground_escape_with_standing_side_jumps(self):
         b = Body(0, 40.0, speed=0.82)
-        c, recs, kb = run(b, 240.0, until=lambda b, c: c.platform == 14)
+        on = SmartPatrolConfig(enabled=True, movement_only=True, stand_side_jumps=True)   # J1 is OFF by default
+        c, recs, kb = run(b, 240.0, cfg=on, until=lambda b, c: c.platform == 14)
         self.assertEqual(c.platform, 14, (changes(recs), c.jump_fail, c.jump_blocked))
         self.assertTrue(all(ok for _, ok in changes(recs)))
         sj = [i for i, r in enumerate(recs) if (r["reason"] or "").startswith("jump: standing side jump")]
         self.assertTrue(sj)                                        # 9 -> 13 and 13 -> 14 from a standstill
         for i in sj:
             self.assertIsNone(recs[i - 1]["action"], [x["action"] for x in recs[max(0, i - 3):i + 1]])
+
+
+class TestJ1bFrameAge(unittest.TestCase):
+    """J1b (2026-12-03, P-7): the running side jump decides on the position extrapolated over the frame's age; J1's
+    standing side jump is OFF by default (live HHG II 1 -> 7 0/3)."""
+
+    def test_default_is_the_running_side_jump(self):
+        c = ctl(); c.walk_speed_steady = 8.0
+        e = next(x for x in c.jump_edges[9] if x.to == 13)
+        self.assertIsNone(c._side_plan(e)[1])
+
+    def test_an_old_frame_fires_the_running_side_jump_earlier(self):
+        from types import SimpleNamespace
+        from msbot.smart_patrol.localize import Loc
+        c = ctl(); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 8.0
+        e = next(x for x in c.jump_edges[9] if x.to == 13)
+        tx, _ = c._side_plan(e)
+        x = tx - 1.2                                               # beyond a fresh frame's reach (v x 0.1 s = 0.8)
+        c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=x), 0.0, tx)
+        c.jphase, c.jrun = "run", x - 2.0
+        it = c._jump(SimpleNamespace(t=10.0), Loc("PLATFORM", platform=9, x=x), None, 10.0)
+        self.assertEqual(it.action, "right")                       # a fresh frame: not yet
+        it = c._jump(SimpleNamespace(t=9.8), Loc("PLATFORM", platform=9, x=x), None, 10.0)
+        self.assertEqual(it.action, "right+jump")                  # 0.2 s old: ~1.6 px farther by now -> fire
+        self.assertIn("200 ms old", it.reason)
+        c.jphase = "run"
+        it = c._jump(SimpleNamespace(t=8.0), Loc("PLATFORM", platform=9, x=tx - 4.0), None, 10.0)
+        self.assertEqual(it.action, "right")                       # the age is capped (max_obs_age_s): no wild guess
 
 
 if __name__ == "__main__":

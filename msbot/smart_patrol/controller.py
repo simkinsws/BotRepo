@@ -102,9 +102,8 @@ class SmartPatrolConfig:
                                       # product / recovery mode only - never in strict validation
     monster_goals: bool = True        # F1: idle on an empty platform -> go where monsters were recognised (sightings.py);
                                       # product mode only - never in strict validation, movement-only or without recovery
-    stand_side_jumps: bool = True     # J1: a side jump takes off from a STANDSTILL (stand-jump approach, then direction +
-                                      # jump) wherever jumps.stand_side_window has an interval at the measured walking
-                                      # speed; otherwise the running side jump as before
+    stand_side_jumps: bool = False    # J1 (experimental, OFF: live HHG II 1 -> 7 0/3, 8 -> 2 3/5): a side jump from a
+                                      # STANDSTILL wherever jumps.stand_side_window has an interval; otherwise running
     rope_jumps: bool = True           # N1: monster-goal jumps may also START on a platform that has a rope (the same jump
                                       # edges, physics, goal margin, verification and avoidance as F1's other jumps); the
                                       # T1 stepping-stone escape keeps its rule. Only where monster goals are on
@@ -766,18 +765,23 @@ class Controller:
                                   f"jump leg: to the run-up start x {rx:.1f}", self.platform)
                 self.jphase, self.jrun = "run", loc.x                            # the run starts HERE, this frame
                 return Intent("JUMP", e.direction, f"jump leg: run-up toward x {tx:.1f}", self.platform)
-            if (loc.x - tx) * s > 1.0:                                           # past the window: run up again
+            # J1b (2026-12-03, P-7): the frame is already old when the decision is made (capture -> tick); a running
+            # character is that much farther on (live: pressed 2.3 px before 9's end on the log while the video showed
+            # it at the end). Decide on the position extrapolated over the frame's age at the walking speed.
+            age = min(max(now - obs.t, 0.0), self.farm_cfg.max_obs_age_s) if obs is not None else 0.0
+            xp = loc.x + s * self.walk_speed_steady * age if self.jrun is not None else loc.x
+            if (xp - tx) * s > 1.0:                                              # past the window: run up again
                 self.jphase = "approach"
                 return Intent("JUMP", None, f"jump leg: past the take-off point x {tx:.1f} - running up again",
                               self.platform)
             # fire only once the run is UNDER WAY toward the take-off (>= 0.5 px moved in the jump direction since it
             # began): a frame read while still walking back to the run-up start could fire a reversed, early jump
             # (model, 10.3 px/s + 1 px bias: 13 -> 14 started 2 px early and fell short)
-            if ((loc.x - tx) * s >= -self.walk_speed_steady * 0.1 and self.jrun is not None
+            if ((xp - tx) * s >= -self.walk_speed_steady * 0.1 and self.jrun is not None
                     and (loc.x - self.jrun) * s >= 0.5):                         # one frame of latency
                 self.jphase, self.jt = "fly", now
-                return Intent("JUMP", f"{e.direction}+jump", f"jump: side jump {e.start} -> {e.to} at x {loc.x:.1f}",
-                              self.platform)
+                return Intent("JUMP", f"{e.direction}+jump", f"jump: side jump {e.start} -> {e.to} at x {loc.x:.1f} "
+                              f"(frame {age * 1000:.0f} ms old, x now ~{xp:.1f})", self.platform)
             return Intent("JUMP", e.direction, f"jump leg: run-up toward x {tx:.1f}", self.platform)
         if ph == "fly" and now - self.jt < air + 0.05:
             return Intent("JUMP", e.direction if e.kind == "side" else None, "jump: in the air", self.platform)
