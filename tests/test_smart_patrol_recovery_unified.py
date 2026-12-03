@@ -251,14 +251,18 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
         self.assertFalse([r for r in recs[k:nxt] if r["level_change"]])   # nothing accepted from the step
         self.assertFalse([r for r in recs if r["state"] == "LATCHED"]); self.assertIsNone(ses.early)
 
-    def test_stuck_both_ways_one_bounded_step_then_paused(self):
+    def test_stuck_both_ways_one_bounded_step_then_bounded_probes_then_a_functional_stop(self):
+        # before Step 1 (2026-12-03) the bot then paused here for good; now bounded probes, then a FUNCTIONAL stop
         ctl, ses, recs = self.go(both=True)
         self.assertEqual(ses.events["step back"], 1)
-        rec = [r["t"] for r in recs if r["state"] == "RECOVER"]
-        self.assertLessEqual(max(rec) - min(rec), MOVE.climb_no_move_s + 0.11)
-        after = [r for r in recs if r["t"] > max(rec)]
-        self.assertTrue(after and all(r["state"] == "PAUSED" and not r["held"] for r in after))
-        self.assertFalse([r for r in recs if r["state"] == "LATCHED"])
+        step = [r["t"] for r in recs if r.get("recovered") == "step back" or (r["state"] == "RECOVER"
+                and "step back" in (r.get("reason") or ""))]
+        self.assertLessEqual(max(step) - min(step), MOVE.climb_no_move_s + 0.11)
+        self.assertEqual(ses.events["probe"], 3 * MOVE.probe_cycles)
+        self.assertFalse([r for r in recs if r["state"] == "RECOVER" and set(r["held"]) - {"left", "right", "down"}])
+        stop = [r for r in recs if r["state"] == "LATCHED"]
+        self.assertTrue(stop and stop[0]["reason"].startswith("recovery exhausted (functional stop"), stop[:1])
+        self.assertFalse([r for r in recs if r["t"] > stop[0]["t"] and r["held"]])
 
     def test_never_a_blind_climb(self):
         for forget in ("direction", "stale"):
@@ -271,9 +275,12 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
             g = S.SimGame(MAP, SEED); blocked_rope(g, both=False)
             ctl, out = run(MOVE, g, 40, hook=hook)
             self.assertTrue([it for _, it, _ in out if it.recovered == "abandoned"], forget)
-            self.assertFalse([it for _, it, _ in out if it.state == "RECOVER"], forget)
-            self.assertIsNotNone(out[-1][2].rope, forget)                 # still on the rope, paused, no key
-            self.assertEqual((out[-1][1].state, out[-1][1].action), ("PAUSED", None), forget)
+            self.assertFalse([it for _, it, _ in out if it.recovered == "step back"], forget)
+            # Step 1 (2026-12-03): no longer paused for good on the rope - the probe tries walking, then 'down' held
+            # only while the character moves down; never 'up' on a rope the bot is not routed to
+            on_rope = [it for _, it, s in out if it.state == "RECOVER" and s.rope is not None]
+            self.assertTrue(on_rope and all(it.action in ("left", "right", "down") for it in on_rope), forget)
+            self.assertIsNone(out[-1][2].rope, forget)                     # it climbed down off the rope
 
 
 if __name__ == "__main__":

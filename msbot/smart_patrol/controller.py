@@ -7,6 +7,8 @@ only onto the expected platform. The session executor consumes these intents.
 
 Safety rules:
   S1 disabled by default -> PAUSED, no action.            S2 position unknown / unconfirmed -> PAUSED (no grace).
+     Product mode, VALID sensing, no other handler: a bounded probe cycle instead of a silent pause (Step 1, _probe);
+     invalid sensing (no marker, registration not confirmed) never sends a key.
   S3 climb only verified links of the current region.     S4 unexpected landing -> latch in Stage 2 validation.
   S5 abandon a failed local grab in recovery mode. A stuck, overdue or wrong-rope climb latches in strict validation
      and is abandoned in product mode (D70); a rope abandoned twice is avoided for the rest of the session.
@@ -116,6 +118,12 @@ class SmartPatrolConfig:
     rope_jumps: bool = True           # N1: monster-goal jumps may also START on a platform that has a rope (the same jump
                                       # edges, physics, goal margin, verification and avoidance as F1's other jumps); the
                                       # T1 stepping-stone escape keeps its rule. Only where monster goals are on
+    probe_after_s: float = 2.0        # Step 1 (product mode): a pause with VALID sensing, the marker still and no other
+                                      # handler acting this long -> the next probe (recorded silent freezes >= 7.4 s;
+                                      # start-up calibration waits <= 4.6 s are not interrupted: samples still arrive)
+    probe_cycles: int = 3             # probe cycles per pause episode (walk toward a spot the geometry explains, walk the
+                                      # other way, then down only if neither walk moved the character); then the session
+                                      # ends with a FUNCTIONAL stop - bounded, never a silent pause
 
 
 @dataclass(frozen=True)
@@ -126,7 +134,7 @@ class Intent:
     platform: int = None
     leg: object = None
     accepted_level_change: tuple = None   # (from, to) when a climb ended on its expected platform
-    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end) | "step back" (bounded step out of a navigation pause) | "startup step" (bounded step to a spot where the height can be calibrated)
+    recovered: str = None             # "abandoned" (failed local operation) | "displaced" (unexpected known position) | "edge" (unexplained just past an end) | "step back" (bounded step out of a navigation pause) | "startup step" (bounded step to a spot where the height can be calibrated) | "probe" (Step 1: a bounded probe out of a valid-sensing pause)
     verified: bool = None             # an accepted climb with the strict evidence: observed climbing + arrival at the rope's x
     decision: object = None           # ATTACK only (I1, 2026-12-01): the farm Planner's Decision (direction, target, dx) -
                                       # the session's attack step turns toward the target first (farm loop rules)
@@ -296,6 +304,10 @@ class Controller:
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
+        self._prb = None                                   # Step 1: the probe in progress [kind, key, t0, limit, ref,
+                                                           # tref, responded, x at its start]
+        self._probe_cycle = 0; self._probe_rung = 0        # cycles done in this pause episode; next rung (0 walk, 1 the
+        self._probe_moved = False; self._probe_a = None    # other walk, 2 down); a walk moved x this cycle; first side
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -315,6 +327,7 @@ class Controller:
         self.cand = (None, 0)
         self.ys = []; self.gys = []; self.gxs = []; self.mxs = []
         self._pause_t = None; self._step = None             # a step needs consecutive fresh frames
+        self._prb = None                                    # a probe too (its episode's cycle count is kept)
         self._run = []                                      # walking speed: consecutive frames only
         self._cal_t = None                                  # a start-up step needs consecutive fresh frames
         self._kw_side = None                                # the session released the keys: no walk runs on
@@ -393,7 +406,7 @@ class Controller:
         if (self.n1_home and self.goal is not None and it.accepted_level_change and it.verified is not False
                 and it.accepted_level_change[0] in self.n1_home and it.accepted_level_change[1] not in self.n1_home):
             self.n1_trip = True                               # N1: a goal route left n1_home (verified): an excursion
-        if (it.recovered in ("abandoned", "displaced", "step back") or it.state == "LATCHED"
+        if (it.recovered in ("abandoned", "displaced", "step back", "probe") or it.state == "LATCHED"
                 or (it.accepted_level_change and it.verified is False)):
             self.goal = None                                  # F1: a failed, unexpected or unverified transition ends a
             #  goal (a jump leg's own retry within jump_tries is the same transition and keeps it)
@@ -404,7 +417,7 @@ class Controller:
         else:
             self._pause_t = None
         if it.state != "RECOVER":
-            self._step = None
+            self._step = None; self._prb = None
         toks = (it.action or "").replace("tap_", "").split("+")
         side = "left" if "left" in toks else "right" if "right" in toks else None
         if side is not None:
@@ -492,6 +505,8 @@ class Controller:
             # still climbing, not a level change
             loc = replace(loc, status="ROPE", rope=self.leg.rope, y=obs.marker[1] - loc.offset[1], verified_link=True)
         stable = self._confirm(loc)
+        if stable is not None:                               # Step 1: a confirmed platform ends the pause episode
+            self._probe_cycle = self._probe_rung = 0; self._probe_moved = False
         if (stable is not None and not self.height_trusted and loc.status == "PLATFORM" and not loc.reason
                 and obs is not None and obs.marker is not None
                 and self._single_floor(loc.x, obs.marker[1] - loc.offset[1])):
@@ -531,6 +546,10 @@ class Controller:
         if self.mode == "JUMP":
             return self._jump(obs, loc, stable, now)
         if self.platform is None or stable is None:                                             # S2
+            if self._prb is not None:                        # Step 1: a probe in progress goes first
+                rec = self._continue_probe(obs, offset, loc, now)
+                if rec is not None:
+                    return rec
             rec = self._edge_recovery(loc, now)
             if rec is not None:
                 self._stepped = True                         # shares the episode's one step back
@@ -539,6 +558,9 @@ class Controller:
             if rec is not None:
                 return rec
             rec = self._startup_step(obs, offset, loc, now)
+            if rec is not None:
+                return rec
+            rec = self._probe(obs, offset, loc, now)
             if rec is not None:
                 return rec
             if loc.status == "ROPE" and loc.height is None:
@@ -1121,6 +1143,125 @@ class Controller:
         self._step_gaps = n
         self._step = (act, now, limit, mk, now)
         return Intent("RECOVER", act, why, None, recovered="startup step")
+
+    # --- Step 1 (poc_readiness/ARCHITECTURE_REVIEW_2026-12-03.md): no silent pause on valid sensing -----------------
+    @staticmethod
+    def _sensing_ok(obs, offset, loc):
+        """VALID sensing: a marker, a registration offset and the registration confirmed or carried, i.e. the localizer
+        read PLATFORM, ROPE or an UNCERTAIN POSITION - not 'registration not confirmed' / 'no minimap'. Stale frames, a
+        missing character and unreadable HP never reach the controller (the executor pauses, every key released)."""
+        return (obs is not None and obs.foreground is not False and obs.marker is not None and offset is not None
+                and loc.offset is not None and loc.status != "MISSING"
+                and not loc.reason.startswith("registration not confirmed"))
+
+    def _probe_side(self, gx, gy):
+        """(side, why) of the first walk of a probe cycle: toward the nearest spot (<= 6 px) where the geometry explains
+        the marker - a floor at the established marker height (the localizer's own platform test), or before the height
+        is established the start-up calibration rule; failing that back the way the bot came, or toward the last
+        platform's middle."""
+        h = self.loc.height()
+
+        def explained(x):
+            if h is None:
+                return self._calibratable(x, gy)
+            return any(d <= BAND for d in self.loc.floors_at_height(x, gy, h).values())
+        for k in range(1, 13):
+            d = 0.5 * k
+            lft, rgt = explained(gx - d), explained(gx + d)
+            if lft != rgt:
+                return ("left" if lft else "right"), f"toward a spot the geometry explains ({d:.1f} px)"
+            if lft:
+                break                                                # both sides: no preference from the geometry
+        if self._last_walk is not None:
+            return ("right" if self._last_walk[0] == "left" else "left"), "back the way the bot came"
+        if self._last_plat is not None:
+            a, b = self._span(self._last_plat[0], self._last_plat[1])
+            return ("right" if gx < (a + b) / 2 else "left"), f"toward the middle of platform {self._last_plat[0]}"
+        return "right", "no hint from the geometry"
+
+    def _probe(self, obs, offset, loc, now):
+        """Step 1: a navigation pause with VALID sensing that no other handler resolves must not stay silent (9 recorded
+        sessions froze; Monkey Swamp I session 2: standing under vine 10, read ROPE, 117 s without a key). After
+        probe_after_s of such a pause on consecutive fresh frames with the marker still, ONE bounded probe:
+          rung 0: walk toward the nearest spot the geometry explains (else back the way the bot came);
+          rung 1: walk the other way;
+          rung 2: only if neither walk moved the character's map x (a standing character walks; a hanging one does
+                  not): 'down', held only while the map position moves down - on a rope that climbs to its end.
+        Each walk lasts at most step_s and ends at the first PLATFORM reading, without movement for climb_no_move_s or
+        on a missing marker / offset. The responses do not relabel anything: the unchanged localizer and confirmation
+        decide where the character is. Never 'up' (a rope the bot is not routed to; portals), never a jump. A confirmed
+        platform ends the episode (outcome: recovered). After probe_cycles cycles without one the session ends with a
+        FUNCTIONAL stop (latched, every key released) - bounded, and never presented as a recovery or a safety stop.
+        Never on invalid sensing, in strict validation, without recovery, while a step runs or while the start-up
+        calibration still takes samples. Nothing here is a transition; a level change after a probe is 'displaced'."""
+        if self.cfg.validate_transitions or not self.cfg.recovery or self._step is not None:
+            return None
+        if (self._pause_t is None or now - self._pause_t < self.cfg.probe_after_s or loc.status == "PLATFORM"
+                or not self._sensing_ok(obs, offset, loc) or not self._marker_still()):
+            return None                                              # (a PLATFORM reading is explained: confirming)
+        if self.platform is None and self.loc.height() is None and (self._cal_t is None
+                                                                     or now - self._cal_t < self.cfg.probe_after_s):
+            return None                                              # the start-up calibration still takes samples
+        where = f"{loc.status.lower()}" + (f" ({loc.reason})" if loc.reason else "")
+        if self._probe_cycle >= self.cfg.probe_cycles:
+            return self._latch(f"recovery exhausted (functional stop, not a safety stop): position {where} still "
+                               f"unexplained after {self._probe_cycle} probe cycles with valid sensing")
+        gx, gy = obs.marker[0] - offset[0], obs.marker[1] - offset[1]
+        rung = self._probe_rung
+        tag = f"probe {self._probe_cycle + 1}.{rung + 1}: position {where} for {now - self._pause_t:.1f} s"
+        if rung == 0:
+            act, hint = self._probe_side(gx, gy); self._probe_a = act
+        elif rung == 1:
+            act, hint = ("right" if self._probe_a == "left" else "left"), "the other way"
+        else:
+            act, hint = "down", "neither walk moved the character: down, held only while it moves down"
+        if act == "down":
+            r = next((q for q in self.loc.g["ropes"] if abs(gx - q["x"]) <= ROPE_X and q["top"] - 6 <= gy <= q["bottom"]),
+                     None)
+            limit = self.cfg.climb_timeout_s + ((r["bottom"] - r["top"]) / self.cfg.climb_min_px_s if r else 0.0)
+            kind = "down"
+        else:
+            limit, kind = self.cfg.step_s, "walk"
+        why = f"{tag}: {act} ({hint})"
+        if self.mode == "TRAVEL":                                    # the leg cannot go on from an unknown position
+            why += "; " + self._abandon("travel interrupted: position not established", now).reason
+        self.walk = None
+        self._prb = [kind, act, now, limit, (gx, gy), now, False, gx]
+        return Intent("RECOVER", act, why, self.platform, recovered="probe")
+
+    def _continue_probe(self, obs, offset, loc, now):
+        """the probe in progress: a walk keeps its key while the map position moves (a response in x is recorded); down
+        only while it moves DOWN. Ends at a PLATFORM reading, a missing marker / offset, invalid sensing, no movement
+        for climb_no_move_s or its limit; then the next rung is chosen (its wait starts with the next pause)."""
+        kind, act, t0, limit, ref, tref, moved, x0 = self._prb
+        mk = obs.marker if obs is not None else None
+        done = (mk is None or offset is None or not self._sensing_ok(obs, offset, loc) or loc.status == "PLATFORM"
+                or now - t0 > limit)
+        if not done:
+            gx, gy = mk[0] - offset[0], mk[1] - offset[1]          # map coordinates: the minimap scrolls
+            if kind == "walk":
+                moved = moved or abs(gx - x0) >= 0.5
+                if abs(gx - ref[0]) + abs(gy - ref[1]) >= 0.5:
+                    ref, tref = (gx, gy), now
+            elif gy >= ref[1] + 0.5:
+                ref, tref, moved = (gx, gy), now, True
+            done = now - tref > self.cfg.climb_no_move_s
+        if done:
+            self._prb = None
+            if kind == "walk":
+                self._probe_moved = self._probe_moved or moved
+                if self._probe_rung == 0:
+                    self._probe_rung = 1
+                elif self._probe_moved:                              # the character walks: no down
+                    self._probe_cycle += 1; self._probe_rung = 0; self._probe_moved = False
+                else:
+                    self._probe_rung = 2
+            else:
+                self._probe_cycle += 1; self._probe_rung = 0; self._probe_moved = False
+            return None
+        self._prb = [kind, act, t0, limit, ref, tref, moved, x0]
+        seen = ("moved" if moved else "no movement yet") if kind == "walk" else ("moving down" if moved else "no response yet")
+        return Intent("RECOVER", act, f"probe {kind} {act} ({now - t0:.1f} s, bounded; {seen})", self.platform)
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset

@@ -31,7 +31,17 @@ Engagement (F0, 2026-12-03; measurement only, PRODUCT_EFFECTIVENESS_PROPOSAL.md 
                 accepted fresh target that the planner still set aside (its slope / boundary rules: a no-target decision);
                 monster map positions use the bot's position at the tick (the picture may be up to ~0.8 s older);
   reachable idle (O-3, needs the map's Controller): no-target time while a recognised monster stands, by the geometry,
-                on ANOTHER platform that today's executable transitions reach and can come back from."""
+                on ANOTHER platform that today's executable transitions reach and can come back from.
+
+Recovery (Step 1 of ARCHITECTURE_REVIEW_2026-12-03.md, 2026-12-03; measurement only, also on logs written before it):
+  P1  silent pause: the controller paused with VALID sensing (a fresh frame, a marker, the registration confirmed or
+      carried) and sent nothing for longer than SILENT_S - the state, not the sensing, was unexplained;
+  P2  climbing without a cause: the controller first treated the character as climbing ('climbing ...') although no
+      up or down key was held in the CAUSE_S before it (a rope reading taken for hanging, Monkey Swamp I session 2);
+  episodes  every pause of at least EPISODE_MIN_S (paused, recovering, or an executor pause in between) and how it
+      ended: 'recovered' (the next decision is normal activity), 'stopped' (the session stopped: the recovery bound, a
+      watchdog or a safety stop - the reason says which) or 'unresolved' (still paused when the log ends); 'sensing'
+      says whether any of it had valid sensing (else only no-key pauses on invalid sensing, which never probe)."""
 import json
 import re
 from collections import deque
@@ -44,6 +54,15 @@ _KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right): holding \(
                       r"|turning (left|right) \(facing \w+\): sent)")   # compound holds (left+up) are not counted
 GOAL_JUMP_MARGIN = 0.3    # minimap px (the F0 baseline's value; F1's sightings.GOAL_JUMP_MARGIN is the same number)
 _WALK_JUMP = re.compile(r"^hold (left|right); jump: sent")             # counted only when that key was not held
+SILENT_S = 6.0            # P1: valid-sensing pause time (tick-weighted, <= 1 s a tick) inside one stretch without any
+                          # key. Measured on 92 recorded input sessions (2026-12-03): every session that did not freeze
+                          # stayed <= 4.6 s (start-up calibration, a knock-back); every recorded freeze >= 7.4 s
+CAUSE_S = 1.5             # P2: an up / down key held this long before the controller believes it is climbing
+EPISODE_MIN_S = 2.0       # pause episodes shorter than this (a landing's 3-frame confirmation) are not counted
+_INVALID = ("registration not confirmed", "no minimap", "no marker")   # localizer reasons: sensing, not state
+_SENSING_PAUSES = ("emergency stop", "no observation", "capture ", "observation is stale", "game window is not in front",
+                   "character not found", "no minimap position", "monsters ")   # the farm planner's own pauses
+_ACTIVE = ("SEARCH", "WAIT", "APPROACH", "ATTACK", "TRAVEL", "CLIMB", "JUMP")
 
 
 def _rows(path):
@@ -190,6 +209,74 @@ def engagement(rows, ctl=None):
     return out
 
 
+def sensing_valid(r):
+    """a controller row decided on a fresh frame with a marker and a confirmed (or carried) registration: a pause on it
+    is about the STATE. Executor pauses (stale frame, character missing, HP unreadable) have no controller state."""
+    loc = r.get("loc")
+    if r.get("state") is None or not loc or loc[0] == "MISSING" or str(r.get("reason") or "").startswith(_SENSING_PAUSES):
+        return False
+    return not str((loc[5] if len(loc) > 5 else "") or "").startswith(_INVALID)
+
+
+def _exec_pause(r):
+    """an executor-level pause row (stale frame, character missing, HP unreadable): no controller decision on this
+    tick, keys released, the session goes on. Any other row without a state is a stop."""
+    return r.get("state") is None and str(r.get("sent") or "").endswith("paused, keys released")
+
+
+NORMAL_ENDS = ("session time limit", "stop request", "session ended", "climb attempt limit")   # = tools/lab_batch
+
+
+def recovery(rows):
+    """P1, P2 and the pause episodes of one session log (see the module text)."""
+    ticks = [r for r in rows if "t" in r]
+    end = next((r.get("end") for r in rows if "end" in r), None)
+    silent, cur = [], None
+    for i, r in enumerate(ticks + [None]):
+        if r is not None and ((r.get("state") == "PAUSED" and not r.get("action")) or _exec_pause(r)):
+            cur = cur or [r["t"], 0.0]
+            if r.get("state") == "PAUSED" and sensing_valid(r) and i + 1 < len(ticks):
+                cur[1] += min(ticks[i + 1]["t"] - r["t"], 1.0)        # an invalid-sensing frame does not break it
+            continue
+        if cur is not None and cur[1] > SILENT_S:
+            silent.append(dict(t=cur[0], seconds=round(cur[1], 1)))
+        cur = None
+    uncaused, prev = [], None
+    for i, r in enumerate(ticks):
+        st = r.get("state")
+        if st == "CLIMB" and str(r.get("reason") or "").startswith("climbing ") and prev != "climbing":
+            win = [q for q in ticks[max(0, i - 60):i] if r["t"] - CAUSE_S <= q["t"] < r["t"]]
+            if not any({"up", "down"} & set(q.get("held") or ()) for q in win):
+                uncaused.append(dict(t=r["t"], reason=r.get("reason")))
+        prev = "climbing" if st == "CLIMB" and str(r.get("reason") or "").startswith("climbing ") else st
+    episodes, cur = [], None
+    for r in ticks + [None]:
+        if r is not None and (r.get("state") in ("PAUSED", "RECOVER") or _exec_pause(r)):
+            if cur is None:
+                cur = dict(t=r["t"], t1=r["t"], valid=False, probes=0, handlers={})
+            cur["t1"] = r["t"]
+            cur["valid"] = cur["valid"] or (r.get("state") == "PAUSED" and sensing_valid(r))
+            h = r.get("recovered")
+            if h:
+                cur["handlers"][h] = cur["handlers"].get(h, 0) + 1
+            continue
+        if cur is not None:
+            if r is not None and r.get("state") in _ACTIVE:
+                out, why = "recovered", None
+            else:                                              # a stop / latch row, or the log ended in the pause
+                why = end if r is None else (r.get("sent") if r.get("state") is None else r.get("reason"))
+                out = "unresolved" if why is None or str(why).startswith(NORMAL_ENDS) else "stopped"
+            if r is not None:
+                cur["t1"] = r["t"]
+            if cur["t1"] - cur["t"] >= EPISODE_MIN_S:
+                episodes.append(dict(t=cur["t"], seconds=round(cur["t1"] - cur["t"], 1), outcome=out,
+                                     sensing="valid" if cur["valid"] else "invalid", handlers=cur["handlers"],
+                                     end=why))
+            cur = None
+    n = {k: sum(1 for e in episodes if e["outcome"] == k) for k in ("recovered", "stopped", "unresolved")}
+    return dict(silent_pauses=silent, climbing_without_cause=uncaused, episodes=episodes, outcomes=n)
+
+
 def check(folder, max_age_ms=800.0, ctl=None):
     folder = Path(folder)
     rows = _rows(folder / "session.jsonl")
@@ -243,5 +330,5 @@ def check(folder, max_age_ms=800.0, ctl=None):
                 violations=[dict(rule=k, t=t, what=w) for k, t, w in bad],
                 coverage=dict(platforms_stood_on=sorted(platforms), platforms=len(platforms),
                               level_changes_verified=verified, level_changes_unverified=unverified),
-                engagement=engagement(rows, ctl),
+                engagement=engagement(rows, ctl), recovery=recovery(rows),
                 end=None if end is None else end.get("end"), blocker=None if end is None else end.get("blocker"))
