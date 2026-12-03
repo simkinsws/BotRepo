@@ -300,8 +300,6 @@ class SmartPatrolSession:
                     self._located_now = located
                     self._located_note = ("located" if located else "no: " + (
                         self.located.why if ready else f"not in this state ({self.ctl.mode})"))
-                    if located:
-                        self.events["located"] += 1
                 if not located:             # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
                     self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
                     self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
@@ -335,6 +333,8 @@ class SmartPatrolSession:
                     self._located_note = "located, paused: run ended"        # (review M2, 9d7e091: a fall or another
                     self.located.reset()                                     # platform is re-planned only after a
                     self.ctl.interrupt_observation(keep_s=self.lim.stale_s)  # recognition, from fresh confirmations)
+                else:
+                    self.events["located"] += 1     # ticks that stayed LOCATED (re-check minor: not the ending pause)
             else:
                 it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:
