@@ -69,6 +69,7 @@ class PerceptionEngine:
         # R-B8 diagnostic mode (lab, display only) turns the ENGINE's monster search off so that only one monster
         # recognition runs. Everything else (character, HP, minimap, guards) is unchanged. Default: on.
         self.monster_search = True
+        self.profiler = None              # lab sessions: a msbot.stage_profile.StageProfiler (measurement only)
         self._mm_lock = MinimapLock(log)  # stable auto minimap rectangle (locked, verified every frame)
         self._pending = None            # profile handed over by the UI thread, applied at the start of a frame
         self._last_player = None        # (x, y, t) of the last FRESH character detection (search hint only)
@@ -117,8 +118,10 @@ class PerceptionEngine:
         img = frame.image
         out, tm = dict(base, frame_size=(img.shape[1], img.shape[0])), {}
 
+        prof = self.profiler
+
         def run(name, fn):
-            t0 = time.perf_counter()
+            t0 = time.perf_counter(); tok = prof.start() if prof is not None else None
             try:
                 return fn()
             except Exception as e:                              # one broken detector never stops the others
@@ -126,6 +129,8 @@ class PerceptionEngine:
                 return e
             finally:
                 tm[name] = round((time.perf_counter() - t0) * 1000, 2)
+                if tok is not None:
+                    prof.stop("perception: " + name, tok)
 
         # live 10:07 (Gate C): after a hit the character blinks; ONE frame below the tracking threshold used to drop
         # the hint, and the strict full-frame search then failed for the whole blink (0.3-2 s, recorded) -> PAUSED.

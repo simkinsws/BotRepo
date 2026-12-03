@@ -183,6 +183,7 @@ class Diagnostics:
         self._native_wanted, self.native, self._native_noted = bool(native), None, None
         self.fatal = None                           # reason, once a native fault made continuing unsafe
         self.on_fatal = None                        # optional host callback(reason): the host's own stop
+        self.profiler = None                        # lab sessions: a msbot.stage_profile.StageProfiler (measurement)
 
     # ------------------------------------------------------------------ catalog / profiles
     def load(self):
@@ -305,16 +306,26 @@ class Diagnostics:
                 t0 = time.monotonic()
                 try:
                     got = get_frame()
+                    prof = self.profiler
                     if got is not None and got[1] != last_id:
                         last_id = got[1]
+                        tok = prof.start() if prof is not None else None
                         r = self.detect(got[0], got[1], get_map_id(), got[2] if len(got) > 2 else None)
+                        if tok is not None:
+                            prof.stop("R-B8: detection", tok); prof.value("R-B8: detection ms (own)", r.ms)
                         with self._lock:
                             self._latest = r
                         if self.recorder is not None:
+                            tok = prof.start() if prof is not None else None
                             self.recorder.detection(r, got[3] if len(got) > 3 else None, got[0])
                             self._note_native()
+                            if tok is not None:
+                                prof.stop("recording: R-B8 metrics", tok)
                     if self.recorder is not None:
+                        tok = prof.start() if prof is not None else None
                         self.recorder.sample()
+                        if tok is not None:
+                            prof.stop("recording: R-B8 metrics", tok)
                 except NativeFault:                  # unrecoverable: stop recognising, never fall back silently
                     self._note_native()              # (self.fatal is set, the host was told through on_fatal)
                     return

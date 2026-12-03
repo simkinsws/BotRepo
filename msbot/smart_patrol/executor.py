@@ -179,6 +179,7 @@ class SmartPatrolSession:
         self.events = {"abandoned": 0, "displaced": 0, "late grab": 0, "edge": 0, "step back": 0, "startup step": 0}
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
+        self.profiler = None          # lab sessions: a msbot.stage_profile.StageProfiler (measurement only)
 
     def _stop(self, why, component=None):
         """latched stop, every key released. component: the REQUIRED perception component that failed (C1) - recorded
@@ -219,7 +220,11 @@ class SmartPatrolSession:
             if image is not None and (self._ld_t is None or now - self._ld_t >= LD_CHECK_S):
                 self._ld_t = now
                 from ..perception.verification import lie_detector_on_screen
-                if lie_detector_on_screen(image):
+                prof = self.profiler; tok = prof.start() if prof is not None else None
+                seen = lie_detector_on_screen(image)
+                if tok is not None:
+                    prof.stop("safety: Lie Detector check", tok)
+                if seen:
                     return self._w(now, None, self._stop("LIE DETECTOR on screen - stopped; pass it by hand in the game"))
             if obs.player is None:
                 if self.lost_since is None:
@@ -380,7 +385,10 @@ class SmartPatrolSession:
                        mp=None if o is None or o.mp is None else round(o.mp.percent, 1))
         self.counts[rec["state"]] = self.counts.get(rec["state"], 0) + 1
         if self.log is not None and not self.log.closed:    # stop() closed it: a later tick still reports "stopped"
+            prof = getattr(self, "profiler", None); tok = prof.start() if prof is not None else None
             self.log.write(json.dumps(rec, default=str) + "\n"); self.log.flush()
+            if tok is not None:
+                prof.stop("recording: session log", tok)
         return rec
 
     def stop(self, why="stopped by the operator"):
