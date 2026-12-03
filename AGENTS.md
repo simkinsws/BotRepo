@@ -776,6 +776,26 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - EXP +0: 57 bursts with hits, no kill. 13 HP potions consumed (in-game count 329 -> 316).
         - Technical FAIL: S1, P2 (3.5 %), T1 (tick p95 218 ms).
         - Not exercised: Step 1 probe, step back, start-up step, edge recovery, long LOCATED walks.
+      - Centralized Occlusion Recovery Manager (ORM), OFFLINE evaluation (user direction 2026-12-04: P-10 is a
+        system-wide occlusion problem; do not investigate combat; no code change). Report:
+        `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_OCCLUSION_RECOVERY_MANAGER.md`.
+        - Inventory: 74 live sessions, 188 unrecognized episodes; 177 end within 0.5 s.
+        - The >= 3 s episodes are patrol 3, TRAVEL 1 and CLIMB 1, plus one start-up without any recognition (stays a
+          stop).
+        - Fit: one central owner in the executor of three things:
+          - the per-tick character state (RECOGNIZED / LOCATED / MISSING);
+          - one authorization table;
+          - one recovery ladder: walk, held while the marker moves; then the other way; then 'down' only if no walk
+            moved. Never 'up', a jump, an attack or a potion while not RECOGNIZED.
+        - It reuses LocatedTrack, `_located_walk`, the Step 1 probe rungs, `_abandon` / `_climb_failed` /
+          `_displaced` and the engine's search anchor. It replaces the FARM-only `located_ready` gate and the scattered
+          `_located` branches.
+        - The intent is suspended during an occlusion. After a RECOGNIZED reacquisition the controller reassesses: a leg
+          the ORM interrupted is abandoned, and nothing reached while hidden is verified.
+        - The 3 s 'character lost' stop is unchanged.
+        - Open loop, it acts within the 3 s in all four recorded stops (MS1 TRAVEL, CLIMB, SEARCH; FSoE). Reacquisition
+          is unproven offline.
+        - Proposed: ONE offline milestone (one switch, OFF by default), then one MS1 grant. Awaiting the user's approval.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
