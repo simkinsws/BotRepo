@@ -159,6 +159,27 @@ class Controller:
                 for p, es in self.rope_jumps.items():
                     g[p] = g[p] + [e.to for e in es]
                 self.drop_edges = self._scc_drops(de, g)
+        # N1 excursion (review, 2026-12-03): the drops N1 adds are the way BACK from where a goal route led, so the
+        # ordinary patrol (T2) takes them only on such an excursion - from a goal route's verified transition out of
+        # n1_home until the bot stands in n1_home again. n1_home: the platforms from which today's
+        # transitions (rope legs, T1 jumps from rope-less platforms, today's drops) lead to the start of an N1 jump.
+        # Elsewhere, e.g. a session started up there, the patrol keeps today's drop set. Goals may use every kept drop
+        # (their way-back guard counts them: a route from n1_home to them begins an excursion when it leaves n1_home).
+        self.n1_home = frozenset()
+        if self.rope_jumps:
+            rev = {p: [] for p in self.world.spans}
+            for p in self.world.spans:
+                outs = [q for q, _, _ in self.nav._edges(p)] + [e.to for e in self.drop_edges_base.get(p, ())]
+                if p not in self.rope_platforms:
+                    outs += [e.to for e in self.jump_edges.get(p, ())]
+                for q in outs:
+                    rev[q].append(p)
+            seen, dq = set(self.rope_jumps), deque(self.rope_jumps)
+            while dq:
+                for v in rev[dq.popleft()]:
+                    if v not in seen:
+                        seen.add(v); dq.append(v)
+            self.n1_home = frozenset(seen)
         self.planner = Planner(farm_cfg)
         self.reset()
 
@@ -215,6 +236,7 @@ class Controller:
         self._idle_since = None                            # F1: (platform, since) of the current idle stretch
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
+        self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -309,6 +331,9 @@ class Controller:
         None; now: monotonic s. Returns an Intent. Never sends anything."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
         it = self._tick(obs, offset, monsters, now, fine)
+        if (self.n1_home and self.goal is not None and it.accepted_level_change and it.verified is not False
+                and it.accepted_level_change[0] in self.n1_home and it.accepted_level_change[1] not in self.n1_home):
+            self.n1_trip = True                               # N1: a goal route left n1_home (verified): an excursion
         if (it.recovered in ("abandoned", "displaced", "step back") or it.state == "LATCHED"
                 or (it.accepted_level_change and it.verified is False)):
             self.goal = None                                  # F1: a failed, unexpected or unverified transition ends a
@@ -515,18 +540,19 @@ class Controller:
         platform not seen in this coverage round (the round restarts when no unseen target is left anywhere seen).
         Preference: a drop-through before a walk-off (no drift), then the longer target, then the lower id. Same trust,
         validation and recovery gates as T1; a walk-off only at a walking speed its landing range covers and never where
-        walking found a physical edge before the end."""
-        if (not self.drop_edges or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
-                or p not in self.drop_edges or self.nav.has_unvisited(p)):
+        walking found a physical edge before the end. The drops N1 adds only on an N1 excursion (self.n1_trip)."""
+        drops = self.drop_edges if self.n1_trip else self.drop_edges_base
+        if (not drops or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
+                or p not in drops or self.nav.has_unvisited(p)):
             return None
         if p not in self.rope_platforms and JM.escape(p, self.jump_edges, self.rope_platforms,
                                                       frozenset(self.jump_blocked)) is not None:
             return None                                          # T1 leads home from here
         ok = lambda e: self._ekey(e) not in self.jump_blocked and (e.kind == "drop" or (              # noqa: E731
             self.walk_speed_steady <= JM.OFF_SPEED and (e.start, e.direction) not in self.edges))
-        cand = [e for e in self.drop_edges[p] if ok(e) and e.to not in self.drop_seen]
+        cand = [e for e in drops[p] if ok(e) and e.to not in self.drop_seen]
         if not cand:
-            if not any(ok(e) and e.to not in self.drop_seen for s in self.drop_seen for e in self.drop_edges.get(s, ())):
+            if not any(ok(e) and e.to not in self.drop_seen for s in self.drop_seen for e in drops.get(s, ())):
                 self.drop_seen = {p}                             # nothing unseen is reachable by a drop: a new round,
             return None                                          # and the rope round goes first (no drop this time)
         length = lambda q: sum(b - a for a, b in self.world.spans[q])                                    # noqa: E731
@@ -550,6 +576,11 @@ class Controller:
         """F1: on the goal platform the route ends; the platform is farmed normally (no stepping-stone escape)."""
         if self.goal is not None and p == self.goal[0]:
             self.goal = None; self.jump_chain = False
+
+    def _n1_arrival(self, p):
+        """N1: standing in n1_home again ends the excursion (the patrol keeps today's drop set from here)."""
+        if self.n1_trip and p in self.n1_home:
+            self.n1_trip = False
 
     def _goals_on(self):
         """product mode only: never in strict validation, without recovery or in movement-only sessions."""
@@ -622,7 +653,8 @@ class Controller:
             live = {q: n for q, n in seen.items() if not self.sightings.suppressed(q, now)}
         if not live:
             return None
-        fwd, back = SG.edges(self, now)                          # (reads `now` itself: the navigator's clock is untouched)
+        fwd, back = SG.edges(self, now, n1=self.n1_trip or p in self.n1_home)   # (reads `now` itself: the navigator's
+        #  clock is untouched; N1's drops only where the patrol will take them)
         res = SG.plan(p, live, fwd, back, feasible=lambda kind, e: self._goal_feasible(kind, e, p, loc))
         if res is None:
             self.goal = None
@@ -1010,7 +1042,7 @@ class Controller:
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
-        self._goal_arrival(p)
+        self._goal_arrival(p); self._n1_arrival(p)
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
         if self.cfg.movement_only:                                   # stage 2: patrol / travel / climb only
             from .monster_source import MonsterView

@@ -81,10 +81,12 @@ class Memory:
         return len([t for t in self.trips.get(p, ()) if now - t <= TRIP_WINDOW_S]) >= MAX_TRIPS
 
 
-def edges(ctl, now):
+def edges(ctl, now, n1=None):
     """(fwd, back): {platform: [(to, kind, edge)]} of today's executable transitions at `now` and {platform: {to}} of
     today's fallback machinery. kind: 'rope' (edge = (rope, direction)), 'jump' or 'drop' (edge = jumps.JumpEdge).
     N1: goal jumps also from rope platforms (ctl.rope_jumps); the fallback (back) keeps only the T1 escape for jumps.
+    n1: whether the drops N1 adds count (the patrol takes them only on an N1 excursion: a route from ctl.n1_home begins
+    one, see Controller); None = an excursion is in progress. Without them, exactly today's drop set.
     Reads the controller's state (blocked ropes and jump edges, rope platforms, edge sets); changes nothing."""
     P = list(ctl.world.spans)
     nav = ctl.nav
@@ -111,7 +113,8 @@ def edges(ctl, now):
         x = JM.escape(p, ctl.jump_edges, ctl.rope_platforms, blocked)
         if x is not None:
             back[p].add(x.to)
-    for p, es in ctl.drop_edges.items():
+    drops = ctl.drop_edges if (ctl.n1_trip if n1 is None else n1) else ctl.drop_edges_base
+    for p, es in drops.items():
         for e in es:
             if ctl._ekey(e) not in blocked:
                 fwd[p].append((e.to, "drop", e)); back[p].add(e.to)
@@ -170,7 +173,10 @@ def plan(start, live, fwd, back, feasible=None, max_n=MAX_TRANSITIONS):
 def goal_reach(ctl, now=0.0):
     """{platform: OTHER platforms the F1 goal transitions reach from it and that lead back to it} (no path-length
     limit, no first-edge check). NOT the reachable-idle measure: session_checks.goal_reach keeps the F0 baseline's own
-    definition, frozen with B0."""
-    fwd, back = edges(ctl, now)
-    rb = {p: reach(back, p) for p in fwd}
-    return {p: {q for q in reach(fwd, p) if q != p and p in rb[q]} for p in fwd}
+    definition, frozen with B0. N1's drops count from the platforms where a goal would count them (Controller)."""
+    g = {f: edges(ctl, now, n1=f) for f in (False, True)}
+    out = {}
+    for p in g[False][0]:
+        fwd, back = g[bool(ctl.n1_trip or p in ctl.n1_home)]
+        out[p] = {q for q in reach(fwd, p) if q != p and p in reach(back, q)}
+    return out

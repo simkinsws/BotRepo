@@ -144,7 +144,7 @@ class TestDropClosedLoop(unittest.TestCase):
         c = ctl()
         c.height_trusted = True; c.walk_speed_steady = JM.OFF_SPEED + 1.0
         c.drop_seen = {14}
-        c.drop_edges = {14: [e for e in c.drop_edges[14] if e.kind == "off"]}
+        c.drop_edges = c.drop_edges_base = {14: [e for e in c.drop_edges[14] if e.kind == "off"]}   # (N1: both sets)
         from types import SimpleNamespace
         loc = SimpleNamespace(x=80.0)
         c.nav.has_unvisited = lambda p: False

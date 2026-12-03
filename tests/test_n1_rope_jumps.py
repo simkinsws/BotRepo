@@ -3,8 +3,11 @@
     movement-only, without recovery or with goals off) - and then the drop set is exactly the one without N1;
   - the edges: exactly the jump edges from rope platforms within the goal margin (FSoE 2->3, 8->5, 35->41; HHG II
     14->17); the T1 stepping-stone escape and its starter are unchanged;
-  - the drops N1 keeps: a superset of the set without N1; on FSoE the 18 listed; each starts on a platform that the
-    transitions without N1 never reach from the ground, so the patrol of the area reachable before is unchanged;
+  - the drops N1 keeps: a superset of the set without N1; on FSoE the 18 listed, each starting on a platform that the
+    transitions without N1 never reach from the ground;
+  - the N1 excursion (review, 2026-12-03): the ordinary patrol takes N1's drops only after a goal route left n1_home
+    (verified), until it stands in n1_home again - elsewhere (e.g. a start up there) its drop choice equals the code
+    without N1; the goal graph counts N1's drops only where the patrol will take them;
   - the goal graph and its way-back guard: from 8 a goal to 5 (jump 8->5) and to 21 (then the walk-off 5->21); from
     the ground still none (transition limit 4); a blocked N1 jump is not used;
   - the frozen F0 reachable-idle measure ignores N1;
@@ -114,7 +117,8 @@ class TestDrops(unittest.TestCase):
 class TestGoals(unittest.TestCase):
     def test_from_8_to_5_and_21_with_a_way_back_none_from_the_ground(self):
         c = ctl()
-        fwd, back = SG.edges(c, 0.0)
+        fwd, back = SG.edges(c, 0.0, n1=True)                                     # 8, 14 and 0 are in n1_home
+        self.assertTrue({0, 8, 14} <= c.n1_home and not {5, 21} & c.n1_home)
         self.assertIn((5, "jump"), [(q, k) for q, k, _ in fwd[8]])
         r = SG.plan(8, {5: 2}, fwd, back)
         self.assertEqual((r["goal"], r["first"][:2], r["transitions"]), (5, (5, "jump"), 1))
@@ -127,8 +131,9 @@ class TestGoals(unittest.TestCase):
     def test_a_blocked_n1_jump_is_not_used(self):
         c = ctl()
         e = next(e for e in c.rope_jumps[8] if e.to == 5)
+        self.assertIsNotNone(SG.plan(8, {5: 2}, *SG.edges(c, 0.0, n1=True)))
         c.jump_blocked.add(c._ekey(e))
-        self.assertIsNone(SG.plan(8, {5: 2}, *SG.edges(c, 0.0)))
+        self.assertIsNone(SG.plan(8, {5: 2}, *SG.edges(c, 0.0, n1=True)))
 
     def test_the_frozen_baseline_measure_ignores_n1(self):
         for mid in (FSOE, HHG2):
@@ -146,6 +151,67 @@ class TestGoals(unittest.TestCase):
         self.assertIn("jump leg: platform 8 -> 5", it.reason)
         self.assertEqual((c.jleg.start, c.jleg.to, c.goal[0]), (8, 5, 5))
         self.assertTrue(c.jleg.lo <= c.jx <= c.jleg.hi)
+
+
+class TestExcursion(unittest.TestCase):
+    """the ordinary patrol takes N1's drops only on an N1 excursion (review of 2026-12-03, SHOULD-FIX 1)."""
+
+    @staticmethod
+    def scanned(c, p, x):
+        c.platform, c.height_trusted, c.walk_speed_steady, c.walk_speed = p, True, 8.0, 8.0
+        c.nav.has_unvisited = lambda q: False
+        return c._start_drop(p, SimpleNamespace(x=x), None, 1.0)
+
+    def test_without_an_excursion_the_patrol_drops_as_without_n1(self):
+        for mid in (FSOE, HHG2, "105050000"):
+            ref = ctl(mid, rope_jumps=False)
+            region = {p for p, _, _ in drops(ctl(mid).drop_edges) - drops(ctl(mid).drop_edges_base)}
+            for p in sorted(region | set(ref.drop_edges)):
+                a, b = ref.world.spans[p][0][0], ref.world.spans[p][-1][1]
+                for x in (a + 0.6, (a + b) / 2, b - 0.6):
+                    for seen in (set(), {0}):
+                        c, r = ctl(mid), ctl(mid, rope_jumps=False)
+                        c.drop_seen, r.drop_seen = set(seen), set(seen)
+                        i, j = self.scanned(c, p, x), self.scanned(r, p, x)
+                        self.assertEqual(i and i.reason, j and j.reason, (mid, p, x, seen))
+
+    def test_on_an_excursion_the_new_drops_lead_down(self):
+        c = ctl(); c.n1_trip = True
+        it = self.scanned(c, 5, 46.1)
+        self.assertIn("drop leg: platform 5 -> 0", it.reason)                     # the reviewer's 1 px window (NOTE 1)
+        c = ctl(); c.n1_trip = True; c.drop_seen = {21}
+        self.assertIn("drop leg: platform 37 -> 38", self.scanned(c, 37, 185.0).reason)
+        c = ctl()                                                                  # no excursion: today's 37 -> 21
+        self.assertIn("drop leg: platform 37 -> 21", self.scanned(c, 37, 185.0).reason)
+
+    def test_an_excursion_begins_when_a_goal_route_leaves_home_and_ends_back_home(self):
+        from unittest import mock
+        from msbot.smart_patrol.controller import Intent
+        cases = (((8, 5), (5, 1.0), True, True), ((14, 8), (5, 1.0), True, False),     # home -> home: no
+                 ((8, 5), None, True, False),                                         # no goal route: no
+                 ((8, 5), (5, 1.0), False, False),                                    # unverified: no
+                 ((5, 21), (21, 1.0), True, False))                                   # outside -> outside: no
+        for lc, goal, ver, want in cases:
+            c = ctl(); c.goal = goal
+            with mock.patch.object(c, "_tick", return_value=Intent("WAIT", None, "x", lc[1],
+                                                                    accepted_level_change=lc, verified=ver)):
+                c.tick(None, None, None, 2.0)
+            self.assertEqual(c.n1_trip, want, (lc, goal, ver))
+        c = ctl(); c.n1_trip = True
+        c._n1_arrival(21); self.assertTrue(c.n1_trip)                             # still outside home
+        c._n1_arrival(0); self.assertFalse(c.n1_trip)                             # home again
+        self.assertEqual(ctl(rope_jumps=False).n1_home, frozenset())
+
+    def test_the_goal_graph_counts_n1_drops_only_where_the_patrol_takes_them(self):
+        c = ctl()
+        _, b0 = SG.edges(c, 0.0, n1=False)
+        _, b1 = SG.edges(c, 0.0, n1=True)
+        self.assertEqual(b0[21], {37})                                             # today: only the T1 escape 21 -> 37
+        self.assertTrue({0, 8, 26} <= b1[21])
+        self.assertEqual(SG.edges(c, 0.0)[1], b0)                                  # no excursion in progress
+        c.n1_trip = True
+        self.assertEqual(SG.edges(c, 0.0)[1], b1)
+        self.assertNotIn(26, SG.goal_reach(ctl())[21])                            # from up there: today's rules
 
 
 @unittest.skipUnless(all((d / "session.jsonl").exists() for d in (F.B0_FSOE, F.B0_HHG2, F.B1_S1, F.B1_S2)),
