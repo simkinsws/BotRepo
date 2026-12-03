@@ -682,6 +682,15 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - A head-share rule cannot confirm identity: non-head spots inside the tracking radius reach 0.44-0.61 on 4 maps (L1b is safe only through the name tag). Appearance thresholds are also character-dependent (one lab character).
     - The only character-independent, occlusion-proof source is the game's minimap player marker. Using it (option (b), "located, not recognized", movement only, inside the existing bounds) CHANGES the character-loss mechanism, so it needs the user's explicit decision. Not implemented.
     - Never weaken the character-loss stop, extend its timeout or treat uncertain identity as confirmed recognition (user).
+    - Option (b) + Last Known Good Position, OFFLINE evaluation (user-requested; no code change; report section 7):
+      - LOCATED is kept strictly apart from RECOGNIZED. Defined offline as: marker found, registration >= 0.80, HP
+        readable, <= 5 s since a recognition, every marker step within 3 / 8 px.
+      - It covers all 4 recorded P-10-class stops on 100 % of their ticks. Never without a prior recognition.
+      - 0 false marker readings in 76,976 ticks (74 sessions, 5 maps). It fails safe on a missing or discontinuous
+        marker.
+      - LKGP is a search anchor (91-100 % inside the existing local window), NOT a position or identity.
+      - Open: world continuity on scrolling minimaps (offset logging); other players' markers (no lab data); the
+        user's decision whether LOCATED may permit bounded movement.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
