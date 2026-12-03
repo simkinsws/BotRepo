@@ -304,46 +304,29 @@ class TestJ1StandingSideJumps(unittest.TestCase):
 
 
 class TestJ1bFrameAge(unittest.TestCase):
-    """J1b (2026-12-03, P-7): the running side jump decides on the position extrapolated over the frame's age; J1's
-    standing side jump is OFF by default (live HHG II 1 -> 7 0/3)."""
+    """J1b (2026-12-03) REJECTED live (HHG II 8 -> 2 0/2; frame age at the press 27-32 ms): the frame-age projection is
+    removed; the running side jump decides on the raw position as before J1; the frame age stays in the log line.
+    J1's standing side jump is OFF by default (live HHG II 1 -> 7 0/3)."""
 
     def test_default_is_the_running_side_jump(self):
         c = ctl(); c.walk_speed_steady = 8.0
         e = next(x for x in c.jump_edges[9] if x.to == 13)
         self.assertIsNone(c._side_plan(e)[1])
 
-    def test_an_old_frame_fires_the_running_side_jump_earlier(self):
+    def test_the_press_ignores_the_frame_age_and_logs_it(self):
         from types import SimpleNamespace
         from msbot.smart_patrol.localize import Loc
         c = ctl(); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 8.0
         e = next(x for x in c.jump_edges[9] if x.to == 13)
         tx, _ = c._side_plan(e)
-        x = tx - 1.2                                               # beyond a fresh frame's reach (v x 0.1 s = 0.8)
+        x = tx - 1.2                                               # beyond the v x 0.1 s firing reach
         c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=x), 0.0, tx)
         c.jphase, c.jrun = "run", x - 2.0
-        it = c._jump(SimpleNamespace(t=10.0), Loc("PLATFORM", platform=9, x=x), None, 10.0)
-        self.assertEqual(it.action, "right")                       # a fresh frame: not yet
-        it = c._jump(SimpleNamespace(t=9.8), Loc("PLATFORM", platform=9, x=x), None, 10.0)
-        self.assertEqual(it.action, "right+jump")                  # 0.2 s old: ~1.6 px farther by now -> fire
-        self.assertIn("200 ms old", it.reason)
-        c.jphase = "run"
-        it = c._jump(SimpleNamespace(t=8.0), Loc("PLATFORM", platform=9, x=tx - 4.0), None, 10.0)
-        self.assertEqual(it.action, "right")                       # the age is capped (max_obs_age_s): no wild guess
-
-    def test_an_old_frame_never_fires_or_turns_back_before_the_run_is_under_way(self):
-        from types import SimpleNamespace
-        from msbot.smart_patrol.localize import Loc
-        c = ctl(); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 11.5
-        e = next(x for x in c.jump_edges[9] if x.to == 13)
-        tx, _ = c._side_plan(e)
-        x = tx - 0.5                                               # review scenario C: standing just behind tx
-        c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=x), 0.0, tx)
-        c.jphase, c.jrun = "run", x                                # the run starts HERE: not under way yet
-        it = c._jump(SimpleNamespace(t=9.75), Loc("PLATFORM", platform=9, x=x), None, 10.0)
-        self.assertEqual((it.action, c.jphase), ("right", "run"))  # no press, no false 'past' from the old frame
-        it = c._jump(SimpleNamespace(t=9.75), Loc("PLATFORM", platform=9, x=x + 0.5), None, 10.1)
-        self.assertEqual(it.action, "right+jump")                  # under way: the press
-
+        for t in (10.0, 9.8):                                      # fresh or old frame: the same decision
+            it = c._jump(SimpleNamespace(t=t), Loc("PLATFORM", platform=9, x=x), None, 10.0)
+            self.assertEqual(it.action, "right")
+        it = c._jump(SimpleNamespace(t=9.97), Loc("PLATFORM", platform=9, x=tx - 0.5), None, 10.0)
+        self.assertEqual(it.action, "right+jump"); self.assertIn("(frame 30 ms old)", it.reason)
 
 
 if __name__ == "__main__":
