@@ -134,6 +134,92 @@ class TestLiveLock(unittest.TestCase):
         self.assertTrue(all("key-release guard would not release" in n for n in notes))
 
 
+class TestCapabilityAuthorization(unittest.TestCase):
+    """2026-12-03: on the real game window a capability needs its *_LIVE_APPROVED constant AND the user's explicit
+    authorization of THAT capability; a movement permission never implies it."""
+
+    def args(self):
+        return types.SimpleNamespace(map="100040000", parent_pid=4242, seconds=300.0, validate=False)
+
+    def test_combat_and_potions_need_live_input(self):
+        for cap in ("combat", "potions"):
+            ok, note = T.capability_authorized(cap, self.args(), live=False, env={"MSBOT_LAB_BATCH": "1"},
+                                               batch_check=lambda *a: None)
+            self.assertFalse(ok); self.assertIn("needs game input", note)
+
+    def test_a_batch_session_needs_the_grant_or_the_operator_record_for_that_capability(self):
+        seen = []
+        ok, note = T.capability_authorized("combat", self.args(), True, env={"MSBOT_LAB_BATCH": "1"},
+                                           batch_check=lambda *a: seen.append(a))
+        self.assertEqual((ok, note, seen), (True, None, [("combat", "100040000", 4242)]))
+        ok, note = T.capability_authorized("potions", self.args(), True, env={"MSBOT_LAB_BATCH": "1"},
+                                           batch_check=lambda *a: "the lab grant does not cover potions")
+        self.assertFalse(ok); self.assertIn("does not cover potions", note)
+        ok, _ = T.capability_authorized("native", self.args(), False, env={"MSBOT_LAB_BATCH": "1"},
+                                        batch_check=lambda *a: None)
+        self.assertTrue(ok)                                          # native: no keys, a DRY batch may use it
+
+    def test_outside_a_batch_only_the_operators_console(self):
+        self.assertEqual(T.capability_authorized("combat", self.args(), True, env={}, interactive=True), (True, None))
+        ok, note = T.capability_authorized("native", self.args(), False, env={}, interactive=False)
+        self.assertFalse(ok); self.assertIn("neither a lab batch session nor the operator's console", note)
+
+    def test_a_real_movement_grant_never_authorizes_a_capability(self):
+        from tools import lab_grant as G
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(G, "GRANT_FILE", d / "g.json"), mock.patch.object(G, "OPERATOR_FILE", d / "op.json"):
+            G.main(["--quote", "ok", "--map", "100040000", "--input"])
+            for cap in ("combat", "potions", "native"):
+                ok, note = T.capability_authorized(cap, self.args(), True, env={"MSBOT_LAB_BATCH": "1"})
+                self.assertFalse(ok, cap); self.assertIn(f"covers {cap}", note)
+            G.main(["--quote", "ok", "--map", "100040000", "--input", "--combat"])
+            self.assertTrue(T.capability_authorized("combat", self.args(), True, env={"MSBOT_LAB_BATCH": "1"})[0])
+            self.assertFalse(T.capability_authorized("potions", self.args(), True, env={"MSBOT_LAB_BATCH": "1"})[0])
+
+    def test_the_operators_question_names_every_capability(self):
+        a = self.args()
+        self.assertIn("movement only,", T.operator_question(a, []))
+        q = T.operator_question(a, ["combat", "potions"])
+        self.assertIn("movement + COMBAT, POTIONS", q); self.assertNotIn("movement only", q)
+
+    def test_the_constants_stay_off(self):
+        self.assertEqual((T.COMBAT_LIVE_APPROVED, T.POTIONS_LIVE_APPROVED, T.NATIVE_LIVE_APPROVED), (False, False, False))
+
+
+class TestConfigurationChecks(unittest.TestCase):
+    def test_a_different_saved_attack_key_refuses_combat(self):
+        store = types.SimpleNamespace(root=Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
+        with mock.patch("msbot.map_settings.load", return_value=(replace(FarmConfig(), key_attack="z"), "map settings")):
+            cfg, combat, potions, notes, keys = T.effective_config(store, "100040000", True, False, B.bot_keys() + ["z"])
+        self.assertFalse(combat); self.assertTrue(any("saved attack key 'z'" in n for n in notes))
+        self.assertNotIn("ctrl", keys)
+        with mock.patch("msbot.map_settings.load", return_value=(FarmConfig(), "map settings")):   # same key: fine
+            self.assertTrue(T.effective_config(store, "100040000", True, False, B.bot_keys())[1])
+
+    def test_the_configuration_report_never_fills_in_values(self):
+        store = types.SimpleNamespace(root=Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
+        r = SK.configuration_report(store, "100040000")              # nothing saved for this map
+        self.assertEqual((r["source"], r["attack_key"], r["hp_potion"], r["mp_potion"]),
+                         ("defaults", None, (None, None), (None, None)))
+        self.assertTrue(any("HP potion key" in m for m in r["missing"]))
+        self.assertTrue(any("attack key 'ctrl' (default" in c for c in r["to_confirm"]))
+        with mock.patch("msbot.map_settings.load", return_value=(POT, "map settings")):
+            r = SK.configuration_report(store, "100040000")
+        self.assertEqual((r["missing"], r["hp_potion"], r["mp_potion"]), ([], ("delete", 50.0), ("end", 20.0)))
+        self.assertTrue(any("unvalidated" in c for c in r["to_confirm"]))
+        with mock.patch("msbot.map_settings.load", return_value=(replace(FarmConfig(), key_attack="z"), "map settings")):
+            self.assertTrue(any("one attack key" in m for m in SK.configuration_report(store, "1")["missing"]))
+
+    def test_what_the_lab_has_configured_today(self):
+        """The real lab settings (read-only), printed for the report: the details only the user can give."""
+        from msbot.config import ConfigStore
+        store = ConfigStore(T.ROOT / "data_lab")
+        for mid in (R.FSOE, R.HHG2):
+            r = SK.configuration_report(store, mid)
+            print("\nLAB CONFIGURATION", json.dumps(r))
+            self.assertEqual(r["map"], mid)
+
+
 # ---------------------------------------------------------------------------------------------- profiler
 class TestStageProfiler(unittest.TestCase):
     def test_latency_cpu_frequency_and_threads(self):

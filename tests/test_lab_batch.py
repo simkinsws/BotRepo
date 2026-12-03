@@ -377,6 +377,126 @@ class TestGrantedBatch(unittest.TestCase):
         self.assertIn("operator batch record revoked", batch["stopped"])
 
 
+class TestCapabilities(unittest.TestCase):
+    """2026-12-03: combat, potions and the native pre-pass are each authorized ONLY explicitly - by the grant's own flag
+    for it, or by the operator's YES to a question that names it. A movement (input) grant never covers them."""
+    grant, batch = TestGrantedBatch.grant, TestGrantedBatch.batch        # the same helpers (not its tests)
+
+    def caps_cmds(self, grant_file, argv, mode="normal", out=None, short=SHORT):
+        """an agent batch; every session command recorded; the options the stub does not know are filtered out."""
+        cmds = []
+
+        def spawn(cmd, yes):
+            cmds.append(list(cmd))
+            return B.spawn([c for c in cmd if c not in ("--rb8-log", "--rb8-native", "--combat", "--potions")], yes)
+        rc, released, out = self.batch(grant_file, argv, mode=mode, out=out, spawn_fn=spawn, short=short)
+        return rc, cmds, out
+
+    def test_each_capability_needs_its_own_flag_and_combat_and_potions_need_input(self):
+        p = tmpdir(self) / "g.json"
+        with mock.patch.object(G, "GRANT_FILE", p):
+            G.main(["--quote", "ok", "--map", "100040000", "--input"])          # a movement grant
+            g = json.loads(p.read_text())
+            self.assertEqual((g["combat"], g["potions"], g["native"], g["mode"]),
+                             (False, False, False, "product, movement only"))
+            for cap in G.CAPABILITIES:
+                self.assertIn(f"does not cover {cap}", G.check_capability("100040000", cap))
+            G.main(["--quote", "ok", "--map", "100040000", "--input", "--combat", "--potions"])
+            g = json.loads(p.read_text())
+            self.assertEqual((g["combat"], g["potions"], g["native"]), (True, True, False))
+            self.assertEqual(g["mode"], "product, movement + combat, potions")
+            self.assertIsNone(G.check_capability("100040000", "combat"))
+            self.assertIsNone(G.check_capability("100040000", "potions"))
+            self.assertIn("does not cover native", G.check_capability("100040000", "native"))
+            self.assertIn("does not cover map", G.check_capability("105050000", "combat"))
+            self.assertIn("unknown capability", G.check_capability("100040000", "warp"))
+            before = p.read_text()
+            for flags in (["--combat"], ["--potions"]):                         # never without input: nothing written
+                self.assertEqual(G.main(["--quote", "ok", "--map", "100040000", *flags]), 2)
+                self.assertEqual(p.read_text(), before)
+            G.main(["--quote", "ok", "--map", "100040000", "--native"])          # native: no keys, input not needed
+            self.assertIsNone(G.check_capability("100040000", "native"))
+            g = json.loads(p.read_text()); g["combat"] = True; p.write_text(json.dumps(g))   # an edited DRY grant
+            self.assertIn("does not cover game input", G.check_capability("100040000", "combat"))
+
+    def test_the_operator_record_covers_only_what_its_question_named(self):
+        alive = lambda pid: True                                                # noqa: E731
+        G.write_operator_batch("100040000", 60.0, 5.0, os.getpid(), ["combat", "bogus"])
+        try:
+            self.assertEqual(json.loads(G.OPERATOR_FILE.read_text())["capabilities"], ["combat"])
+            self.assertIsNone(G.check_batch_capability("combat", "100040000", os.getpid(), alive))
+            for cap, pid, m in (("potions", os.getpid(), "100040000"), ("native", os.getpid(), "100040000"),
+                                ("combat", os.getpid() + 1, "100040000"), ("combat", os.getpid(), "105050000")):
+                self.assertIsNotNone(G.check_batch_capability(cap, m, pid, alive), (cap, pid, m))
+            G.write_operator_batch("100040000", 60.0, 5.0, os.getpid())         # a movement-only batch
+            self.assertIsNotNone(G.check_batch_capability("combat", "100040000", os.getpid(), alive))
+        finally:
+            G.clear_operator_batch(os.getpid())
+
+    def test_options_need_input_and_the_log(self):
+        for argv in (["--combat", "--rb8-log"], ["--combat", "--input"], ["--potions"]):
+            with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                B.parse(["--map", "1", *argv])
+        a = B.parse(["--map", "1", "--input", "--rb8-log", "--combat", "--potions", "--rb8-native"])
+        self.assertEqual(a.capabilities, ["combat", "potions", "native"])
+        self.assertEqual(B.parse(["--map", "1", "--input"]).capabilities, [])
+
+    def test_a_movement_grant_refuses_every_capability_up_front(self):
+        movement = self.grant("--input")
+        for argv in (["--input", "--rb8-log", "--combat"], ["--input", "--potions"], ["--rb8-log", "--rb8-native"]):
+            rc, cmds, out = self.caps_cmds(movement, argv)
+            self.assertEqual((rc, cmds, list(out.iterdir())), (4, [], []), argv)
+
+    def test_a_grant_with_the_capability_passes_it_to_every_session(self):
+        rc, cmds, out = self.caps_cmds(self.grant("--input", "--combat", "--potions"),
+                                       ["--input", "--rb8-log", "--combat", "--potions", "--sessions", "2"])
+        self.assertEqual(rc, 0); self.assertEqual(len(cmds), 2)
+        self.assertTrue(all("--combat" in c and "--potions" in c and "--input" in c for c in cmds))
+        self.assertEqual(batch_of(out)["capabilities"], ["combat", "potions"])
+        rc, cmds, out = self.caps_cmds(self.grant("--native"), ["--rb8-log", "--rb8-native", "--sessions", "1"])
+        self.assertEqual(rc, 0); self.assertIn("--rb8-native", cmds[0]); self.assertNotIn("--combat", cmds[0])
+
+    def test_a_grant_replaced_without_the_capability_stops_the_RUNNING_session(self):
+        grant, out = self.grant("--input", "--combat"), tmpdir(self)
+
+        def replace():
+            for _ in range(300):
+                if list(out.glob("batch_*/s01/session_*")):
+                    time.sleep(0.3)
+                    g = json.loads(grant.read_text()); g["combat"] = False
+                    tmp = grant.with_name("swap.json"); tmp.write_text(json.dumps(g)); os.replace(tmp, grant)
+                    return
+                time.sleep(0.01)
+        threading.Thread(target=replace, daemon=True).start()
+        t = time.monotonic()
+        rc, cmds, out = self.caps_cmds(grant, ["--input", "--rb8-log", "--combat", "--sessions", "3"], out=out,
+                                       short=["--min-seconds", "8", "--max-seconds", "8", "--hang-share", "0"])
+        batch = batch_of(out)
+        self.assertLess(time.monotonic() - t, 6.0)                         # far before the 8 s session limit
+        self.assertEqual((rc, len(batch["sessions"]), batch["sessions"][0]["end"]), (1, 1, "stop request"))
+        self.assertIn("does not cover combat", batch["stopped"])
+
+    def test_the_operator_question_names_the_capabilities_and_the_record_keeps_them(self):
+        out, asked, seen = tmpdir(self), [], []
+
+        def spawn(cmd, yes):
+            seen.append(json.loads(G.OPERATOR_FILE.read_text()))              # what the session would verify
+            return B.spawn([c for c in cmd if c not in ("--rb8-log", "--combat")], yes)
+        with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}), \
+                mock.patch("builtins.input", lambda q: (asked.append(q), "YES")[1]):
+            rc = B.main(["--map", "100040000", "--out", str(out), "--input", "--rb8-log", "--combat", "--sessions",
+                         "1"] + SHORT, child=STUB, spawn_fn=spawn, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+        self.assertEqual(rc, 0)
+        self.assertIn("movement + COMBAT", asked[0])
+        self.assertEqual(seen[0]["capabilities"], ["combat"])
+        self.assertFalse(G.OPERATOR_FILE.exists())                          # cleared at the end
+        with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}), \
+                mock.patch("builtins.input", lambda q: (asked.append(q), "YES")[1]):
+            B.main(["--map", "100040000", "--out", str(tmpdir(self)), "--input", "--sessions", "1"] + SHORT,
+                   child=STUB, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+        self.assertIn("movement only", asked[1])
+
+
 class TestReviewGif(unittest.TestCase):
     """make_gif on SYNTHETIC frames (no recording needed): phone-sized (<= 1.5 MB) and the label on every frame."""
 
