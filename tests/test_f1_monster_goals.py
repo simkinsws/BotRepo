@@ -155,6 +155,14 @@ class TestControllerGoals(unittest.TestCase):
             it = c._goal_step(14, SimpleNamespace(x=80.0), None, 12.0, None)
         self.assertEqual(it.state, "TRAVEL"); self.assertIn("monster goal: platform 8", it.reason)
 
+    def test_a_route_in_progress_continues_without_the_idle_wait(self):
+        c = ready(ctl(), 14); seen_on(c, 8, 70.0)
+        c._idle_since = (14, 12.0)                                                    # idle for 0 s on this platform
+        with mock.patch.object(c, "_travel", return_value=Intent("TRAVEL", "left", "to rope 2", 14)):
+            self.assertIsNone(c._goal_step(14, SimpleNamespace(x=80.0), None, 12.0, None))   # a new goal waits
+            c.goal = (8, 3.0)
+            self.assertEqual(c._goal_step(14, SimpleNamespace(x=80.0), None, 12.0, None).state, "TRAVEL")
+
     def test_goals_never_touch_the_navigator_clock(self):
         c = ready(ctl(), 0); c.nav.now = 5.0; c._idle_since = (0, 0.0)
         seen_on(c, 21, 150.0)                                                         # no guarded route to 21
