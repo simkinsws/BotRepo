@@ -449,6 +449,10 @@ class TestToolOnRecordedVideo(unittest.TestCase):
         # and no hit, kill or damage can be observed here. Attack execution is only verifiable live.
         self.assertTrue(any(r.get("state") in ("APPROACH", "ATTACK") for r in rows), chk)
         self.assertTrue(all("hp_potions" in r for r in rows))                       # the potion step ran on every tick
+        farm = [r for r in rows if r.get("funnel")]                                 # F0: the monster funnel is logged
+        self.assertTrue(farm and any(r["funnel"]["rec"] for r in farm))             # on FARM ticks, from the R-B8 list
+        self.assertTrue(all(r.get("funnel") is None for r in rows if r.get("state") in ("TRAVEL", "CLIMB", "JUMP")))
+        self.assertIsNotNone(chk["engagement"]["funnel"])
         p = s["profile"]                                                            # the per-component profile
         for stage in ("capture", "perception: character", "perception: hp", "perception: mp", "perception: minimap",
                       "map: registration", "map: reference marker", "decision: session tick",

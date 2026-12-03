@@ -10,11 +10,32 @@ Rules checked (the same rules the end-to-end rehearsal checks live, tests/integr
       picture than at the previous burst;
   K2  no burst while not localized on a platform, or during a climb or jump; nothing sent after a stop;
   K3  every potion (a rise of the session's potion counters) on a platform with a bar reading.
-Coverage (reported, not judged): platforms the session stood on, accepted level changes (verified / unverified)."""
+Coverage (reported, not judged): platforms the session stood on, accepted level changes (verified / unverified).
+
+Engagement (F0, 2026-12-03; measurement only, PRODUCT_EFFECTIVENESS_PROPOSAL.md revision 3), from the same log:
+  time shares   fighting (APPROACH / ATTACK / the engagement hold), no target (SEARCH / 'no monster' / cached-list
+                WAITs), legs (TRAVEL / CLIMB / JUMP / RECOVER and the leg-end WAITs), paused (PAUSED / LATCHED / none);
+                each tick weighs the time to the next tick (at most 1 s);
+  legs          finished = verified level changes + failed legs ('abandoned', or a leg that landed elsewhere);
+  displacements every 'displaced' event (falls and landings elsewhere);
+  double taps   two key-downs of the same direction less than DOUBLE_TAP_S apart (watch: the character's double-tap
+                skill; taps, turn taps, walk and jump key-downs - not compound holds);
+  HP drops      contacts with damage: HP drops (grouped within 1 s) with no attack burst sent within ANSWER_S after;
+  funnel        on the FARM ticks that logged one (F0): time with a recognised monster, with one accepted on the bot's own
+                platform (E4 / I-criteria), with a fresh list;
+  reachable idle (O-3, needs the map's Controller): no-target time while a recognised monster stands, by the geometry,
+                on ANOTHER platform that today's executable transitions reach and can come back from."""
 import json
+import re
+from collections import deque
 from pathlib import Path
 
 FUTURE_TOL_MS = 50.0
+DOUBLE_TAP_S = 0.2
+ANSWER_S = 2.0
+_KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right)(?:: holding \(key-down sent\)|; jump: sent)"
+                      r"|turning (left|right))")                     # compound holds (left+up) are not counted
+GOAL_JUMP_MARGIN = 0.3    # minimap px under the usable rise: a jump a monster goal may use (proposal revision 3, F1)
 
 
 def _rows(path):
@@ -24,7 +45,127 @@ def _rows(path):
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
-def check(folder, max_age_ms=800.0):
+def activity(r):
+    """one log row's activity class for the time shares."""
+    st, why = r.get("state"), str(r.get("reason") or "")
+    if st in ("APPROACH", "ATTACK") or why.startswith("holding: engaged"):
+        return "fighting"
+    if st == "SEARCH" or why.startswith(("no monster", "monster list is cached")):
+        return "no_target"
+    if st in ("TRAVEL", "CLIMB", "JUMP", "RECOVER") or why.startswith(("jump done", "drop done", "climb done")):
+        return "legs"
+    if st in (None, "PAUSED", "LATCHED"):
+        return "paused"
+    return "other"
+
+
+def goal_reach(ctl):
+    """{platform: set of OTHER platforms} that today's executable transitions reach from it (rope legs, T1 jump edges
+    from rope-less platforms with GOAL_JUMP_MARGIN, kept T2 drops) AND that lead back to it with today's fallback (rope
+    legs, the T1 escape, kept T2 drops). Geometry and the controller's own edge sets only;
+    used to measure reachable idle (O-3)."""
+    from . import jumps as JM
+    P = list(ctl.world.spans)
+    rope = {p: [q for q, _, _ in ctl.nav._edges(p)] for p in P}
+    back = {p: list(rope[p]) for p in P}
+    for p in P:
+        if p not in ctl.rope_platforms:
+            e = JM.escape(p, ctl.jump_edges, ctl.rope_platforms)
+            if e is not None:
+                back[p].append(e.to)
+    fwd = {p: list(back[p]) for p in P}
+    usable = ctl.jump_px - JM.MARGIN - GOAL_JUMP_MARGIN
+    for p, es in ctl.jump_edges.items():
+        if p not in ctl.rope_platforms:
+            fwd[p].extend(e.to for e in es if e.rise <= usable)
+    for p, es in ctl.drop_edges.items():
+        back[p].extend(e.to for e in es); fwd[p].extend(e.to for e in es)
+
+    def reach(g, s):
+        seen, q = {s}, deque([s])
+        while q:
+            u = q.popleft()
+            for v in g.get(u, ()):
+                if v not in seen:
+                    seen.add(v); q.append(v)
+        return seen
+    rb = {p: reach(back, p) for p in P}
+    return {p: {q for q in reach(fwd, p) if q != p and p in rb[q]} for p in P}
+
+
+def place(world, gx, gy, tol):
+    """the ONE platform whose surface at gx lies within tol of gy (geometry px), else None (none or ambiguous)."""
+    fits = [q for q in world.spans if world.span_at(q, gx) is not None and abs(world.surface_y(q, gx, near=gy) - gy) <= tol]
+    return fits[0] if len(fits) == 1 else None
+
+
+def engagement(rows, ctl=None):
+    """F0 engagement measures of one session's tick rows (see the module text). ctl: the map's Controller (for the
+    reachable-idle measure); None leaves it out."""
+    ticks = [r for r in rows if "t" in r]
+    n = len(ticks)
+    dt = [min(max(ticks[i + 1]["t"] - ticks[i]["t"], 0.0), 1.0) for i in range(n - 1)] + ([0.1] if n else [])
+    total = sum(dt) or 1.0
+    share = {}
+    for r, d in zip(ticks, dt):
+        k = activity(r)
+        share[k] = share.get(k, 0.0) + d
+    out = dict(seconds=round(sum(dt), 1),
+               time_share={k: round(v / total, 4) for k, v in sorted(share.items())},
+               time_s={k: round(v, 1) for k, v in sorted(share.items())})
+    verified = sum(1 for r in ticks if r.get("level_change") and r.get("verified") is not False)
+    failed = sum(1 for r in ticks if r.get("recovered") == "abandoned" or
+                 (r.get("recovered") == "displaced" and "leg: landed on platform" in str(r.get("reason") or "")))
+    out["legs"] = dict(verified=verified, failed=failed, finished=verified + failed,
+                       verified_share=None if verified + failed == 0 else round(verified / (verified + failed), 3))
+    out["displacements"] = sum(1 for r in ticks if r.get("recovered") == "displaced")
+    downs = []
+    for r in ticks:
+        m = _KEYDOWN.match(str(r.get("sent") or ""))
+        if m:
+            downs.append((r["t"], next(g for g in m.groups() if g)))
+    out["double_taps"] = sum(1 for a, b in zip(downs, downs[1:]) if a[1] == b[1] and b[0] - a[0] < DOUBLE_TAP_S)
+    bursts = [r["t"] for r in ticks if str(r.get("sent") or "").startswith("attack burst") and ": sent" in str(r.get("sent"))]
+    out["bursts"] = len(bursts)
+    drops, prev, last = [], None, -1e9
+    for r in ticks:
+        hp = r.get("hp")
+        if hp is not None and prev is not None and hp < prev - 0.5:
+            if r["t"] - last > 1.0:
+                drops.append(r["t"])
+            last = r["t"]
+        if hp is not None:
+            prev = hp
+    out["hp_drops"] = len(drops)
+    out["hp_drops_unanswered"] = sum(1 for t in drops if not any(t <= b <= t + ANSWER_S for b in bursts))
+    fun = [(r, d) for r, d in zip(ticks, dt) if r.get("funnel")]
+    if fun:
+        ft = sum(d for _, d in fun) or 1.0
+        out["funnel"] = dict(
+            seconds=round(sum(d for _, d in fun), 1),
+            recognised_share=round(sum(d for r, d in fun if (r["funnel"].get("rec") or 0) > 0) / ft, 4),
+            own_platform_share=round(sum(d for r, d in fun if (r["funnel"].get("own") or 0) > 0) / ft, 4),
+            fresh_share=round(sum(d for r, d in fun if r["funnel"].get("fresh")) / ft, 4),
+            set_aside=dict(ends=sum(r["funnel"].get("ends") or 0 for r, _ in fun),
+                           level=sum(r["funnel"].get("level") or 0 for r, _ in fun)))
+        if ctl is not None:
+            reach = goal_reach(ctl)
+            tol = ctl.cfg.level_tol_px / ctl.farm_cfg.screen_px_per_minimap_px
+            idle = 0.0
+            for r, d in fun:
+                p = r.get("platform")
+                if activity(r) != "no_target" or p not in reach:
+                    continue
+                if any(place(ctl.world, x, y, tol) in reach[p] for x, y, _ in r["funnel"].get("mons") or ()):
+                    idle += d
+            out["reachable_idle_share"] = round(idle / total, 4)
+            out["reachable_idle_s"] = round(idle, 1)
+    else:
+        out["funnel"] = None
+    return out
+
+
+def check(folder, max_age_ms=800.0, ctl=None):
     folder = Path(folder)
     rows = _rows(folder / "session.jsonl")
     ticks = [r for r in rows if "t" in r]
@@ -77,4 +218,5 @@ def check(folder, max_age_ms=800.0):
                 violations=[dict(rule=k, t=t, what=w) for k, t, w in bad],
                 coverage=dict(platforms_stood_on=sorted(platforms), platforms=len(platforms),
                               level_changes_verified=verified, level_changes_unverified=unverified),
+                engagement=engagement(rows, ctl),
                 end=None if end is None else end.get("end"), blocker=None if end is None else end.get("blocker"))
