@@ -239,9 +239,8 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertEqual(events, ["armed", "disarmed"])
 
     def test_a_combat_session_on_the_input_path_has_the_same_lifecycle(self):
-        """The prepared --combat interface (injected frames only; COMBAT_LIVE_APPROVED stays False) on the mocked input
-        path: the guard releases every key the session can press, and input ownership and every key are released at
-        the end, exactly as in a movement-only session."""
+        """The --combat interface on injected frames on the mocked input path: the guard releases every key the session
+        can press, and input ownership and every key are released at the end, exactly as in a movement-only session."""
         r = self.run_tool(seconds=4.0, argv=["--rb8-log", "--combat"], rb8_diag=Monsters())
         self.assertIsNone(r["err"]); self.assertTrue(r["summary"]["live"]); self.check_released(r)
         f = r["summary"]["features"]
@@ -249,13 +248,20 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertTrue(set(f["session_keys"]) <= set(r["guards"][0].keys))   # the guard covers every key it may press
 
     # ---- the REAL-window path of a lab batch session (2026-12-03): constants AND the capability's own authorization
-    def batch_session(self, approved=False, capability=lambda *a: None, seconds=4.0):
+    def batch_session(self, approved=False, capability=lambda *a: None, seconds=4.0, argv=("--rb8-log", "--combat")):
+        from dataclasses import replace
+        from msbot.farm.config import FarmConfig
         from tools import smart_patrol_session as T
+        hp_only = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=50.0)   # as saved for the lab (HP only)
         patches = [mock.patch.object(T, "batch_authorization", lambda *a: None),     # the input grant: valid
-                   mock.patch.object(T, "batch_capability", capability)]
-        if approved:                                                                  # TEST-ONLY: the reviewed switch
-            patches.append(mock.patch.object(T, "COMBAT_LIVE_APPROVED", True))
-        return self.run_tool(seconds=seconds, argv=["--rb8-log", "--combat"], rb8_diag=Monsters(), real_window=True,
+                   mock.patch.object(T, "batch_capability", capability),
+                   mock.patch.object(T, "COMBAT_LIVE_APPROVED", approved),           # the switches, set explicitly
+                   mock.patch.object(T, "POTIONS_LIVE_APPROVED", approved),
+                   mock.patch.object(T, "NATIVE_LIVE_APPROVED", approved),
+                   mock.patch("msbot.map_settings.load", return_value=(hp_only, "map settings")),
+                   mock.patch("tools.lab_batch.bot_keys",                            # the release list covers 'delete'
+                              lambda: ["alt", "ctrl", "delete", "down", "left", "right", "up"])]
+        return self.run_tool(seconds=seconds, argv=list(argv), rb8_diag=Monsters(), real_window=True,
                              env_extra={"MSBOT_LAB_BATCH": "1"}, patches=patches)
 
     def attack_keys_sent(self, r):
@@ -283,6 +289,25 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertTrue(f["combat"]); self.assertTrue(set(f["session_keys"]) <= set(r["guards"][0].keys))
         self.assertGreaterEqual(len(seen), 2)                    # at the start AND re-checked while it ran
         self.assertTrue(all(a[0] == "combat" for a in seen))
+
+    def test_each_capability_needs_its_own_authorization_in_main(self):
+        """Review S4: the wiring in main() for potions and native too - each is turned on or off by ITS OWN
+        authorization, independently of the others (all three switches approved)."""
+        every = ("--rb8-log", "--rb8-native", "--combat", "--potions")
+        r = self.batch_session(approved=True, argv=every)
+        self.assertIsNone(r["err"]); self.check_released(r)
+        f = r["summary"]["features"]
+        self.assertEqual((f["combat"], f["potions"], f["native"]), (True, True, True))
+        self.assertIn("delete", f["session_keys"]); self.assertTrue(set(f["session_keys"]) <= set(r["guards"][0].keys))
+        only_combat = lambda cap, *a: None if cap == "combat" else f"the lab grant does not cover {cap}"   # noqa: E731
+        r = self.batch_session(approved=True, argv=every, capability=only_combat)
+        self.assertIsNone(r["err"]); self.check_released(r)
+        f = r["summary"]["features"]
+        self.assertEqual((f["combat"], f["potions"], f["native"]), (True, False, False))
+        self.assertTrue(any("does not cover potions" in n for n in f["notes"]))
+        self.assertTrue(any("does not cover native" in n for n in f["notes"]))
+        self.assertNotIn("delete", f["session_keys"])
+        self.assertFalse([k for e, k in r["rec"].events if e == "down" and k == "delete"])
 
     def test_a_capability_withdrawn_while_running_stops_the_session(self):
         calls = [0]

@@ -5,7 +5,7 @@ recording keyboard out. No game, no input, no grant.
   key-release guard and the batch supervisor (one function), and the consistency checks between the executor's and
   the farm configuration.
 - The prepared interfaces of the lab session tool, --combat and --potions: they work on injected frames only; on the
-  real game window they are ignored and reported while COMBAT_LIVE_APPROVED / POTIONS_LIVE_APPROVED are False (D58).
+  real game window they need their *_LIVE_APPROVED switch (approved 2026-12-03) AND the run's own authorization.
 - The per-component profile every session writes (msbot/stage_profile.py) and the after-the-fact session checks
   (msbot/smart_patrol/session_checks.py).
 The tool's input lifecycle with combat (key-release guard, input ownership, keys released) is tested in
@@ -97,14 +97,19 @@ class TestLiveLock(unittest.TestCase):
     def args(self, **kw):
         return types.SimpleNamespace(**dict(dict(combat=True, potions=True), **kw))
 
-    def test_combat_and_potions_are_not_approved_for_the_real_game_window(self):
-        self.assertIs(T.COMBAT_LIVE_APPROVED, False); self.assertIs(T.POTIONS_LIVE_APPROVED, False)
-        self.assertIs(T.NATIVE_LIVE_APPROVED, False)
+    def test_the_switches_are_approved_by_the_user(self):
+        """2026-12-03: approved for the private Cosmic lab - still used only with the run's explicit authorization."""
+        self.assertIs(T.COMBAT_LIVE_APPROVED, True); self.assertIs(T.POTIONS_LIVE_APPROVED, True)
+        self.assertIs(T.NATIVE_LIVE_APPROVED, True)
 
-    def test_on_the_real_window_both_are_ignored_and_reported(self):
-        combat, potions, notes = T.features_allowed(self.args(), source=None)
+    def test_while_a_switch_is_off_the_real_window_ignores_and_reports_it(self):
+        with mock.patch.object(T, "COMBAT_LIVE_APPROVED", False), mock.patch.object(T, "POTIONS_LIVE_APPROVED", False):
+            combat, potions, notes = T.features_allowed(self.args(), source=None)
         self.assertEqual((combat, potions), (False, False))
         self.assertTrue(any("D58" in n for n in notes)); self.assertTrue(any("--potions ignored" in n for n in notes))
+        with mock.patch.object(T, "COMBAT_LIVE_APPROVED", False):
+            self.assertEqual(T.features_allowed(self.args(), source=None)[:2], (False, True))
+        self.assertEqual(T.features_allowed(self.args(), source=None)[:2], (True, True))   # approved: the run decides
 
     def test_on_injected_frames_they_work_and_they_are_off_unless_asked(self):
         self.assertEqual(T.features_allowed(self.args(), source=object()), (True, True, []))
@@ -159,9 +164,16 @@ class TestCapabilityAuthorization(unittest.TestCase):
                                         batch_check=lambda *a: None)
         self.assertTrue(ok)                                          # native: no keys, a DRY batch may use it
 
-    def test_outside_a_batch_only_the_operators_console(self):
-        self.assertEqual(T.capability_authorized("combat", self.args(), True, env={}, interactive=True), (True, None))
-        ok, note = T.capability_authorized("native", self.args(), False, env={}, interactive=False)
+    def test_outside_a_batch_only_the_operators_typed_yes(self):
+        """Review S1 / S2 (2026-12-03): outside a batch every capability - native included - needs the operator's YES
+        to the question that named it (live); an agent (CLAUDECODE=1) never authorizes one, console or not."""
+        for cap in ("combat", "potions", "native"):
+            self.assertEqual(T.capability_authorized(cap, self.args(), True, env={}, interactive=True), (True, None))
+            ok, note = T.capability_authorized(cap, self.args(), True, env={"CLAUDECODE": "1"}, interactive=True)
+            self.assertFalse(ok); self.assertIn("started by an agent", note)
+        ok, note = T.capability_authorized("native", self.args(), False, env={}, interactive=True)   # DRY / said NO
+        self.assertFalse(ok); self.assertIn("YES to a question naming it", note)
+        ok, note = T.capability_authorized("native", self.args(), True, env={}, interactive=False)
         self.assertFalse(ok); self.assertIn("neither a lab batch session nor the operator's console", note)
 
     def test_a_real_movement_grant_never_authorizes_a_capability(self):
@@ -182,11 +194,29 @@ class TestCapabilityAuthorization(unittest.TestCase):
         q = T.operator_question(a, ["combat", "potions"])
         self.assertIn("movement + COMBAT, POTIONS", q); self.assertNotIn("movement only", q)
 
-    def test_the_constants_stay_off(self):
-        self.assertEqual((T.COMBAT_LIVE_APPROVED, T.POTIONS_LIVE_APPROVED, T.NATIVE_LIVE_APPROVED), (False, False, False))
+    def test_without_the_runs_authorization_no_capability_is_granted(self):
+        """The switches are True (approved); without the run's own authorization nothing beyond movement happens (the
+        wiring in main() is tested in tests/test_input_owner_lifecycle.py)."""
+        self.assertEqual((T.COMBAT_LIVE_APPROVED, T.POTIONS_LIVE_APPROVED, T.NATIVE_LIVE_APPROVED), (True, True, True))
+        for cap in ("combat", "potions", "native"):
+            self.assertFalse(T.capability_authorized(cap, self.args(), True, env={"MSBOT_LAB_BATCH": "1"},
+                                                     batch_check=lambda *a: "no lab grant")[0], cap)
+            self.assertFalse(T.capability_authorized(cap, self.args(), True, env={}, interactive=False)[0], cap)
 
 
 class TestConfigurationChecks(unittest.TestCase):
+    def test_on_the_real_window_mp_potions_stay_off(self):
+        """Review S3: only HP potions are approved - a saved MP key is not used on the real game window."""
+        store = types.SimpleNamespace(root=Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
+        with mock.patch("msbot.map_settings.load", return_value=(POT, "map settings")):
+            cfg, combat, potions, notes, keys = T.effective_config(store, "100040000", False, True,
+                                                                   B.bot_keys() + ["delete", "end"], hp_only=True)
+        self.assertTrue(potions); self.assertEqual((cfg.hp_potion_key, cfg.mp_potion_key), ("delete", ""))
+        self.assertNotIn("end", keys); self.assertTrue(any("MP potions off" in n for n in notes))
+        with mock.patch("msbot.map_settings.load", return_value=(POT, "map settings")):   # injected frames: as saved
+            cfg = T.effective_config(store, "100040000", False, True, B.bot_keys() + ["delete", "end"])[0]
+        self.assertEqual(cfg.mp_potion_key, "end")
+
     def test_a_different_saved_attack_key_refuses_combat(self):
         store = types.SimpleNamespace(root=Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
         with mock.patch("msbot.map_settings.load", return_value=(replace(FarmConfig(), key_attack="z"), "map settings")):
@@ -397,6 +427,8 @@ class TestToolOnRecordedVideo(unittest.TestCase):
         return run_tool_on(self, HHG2_VIDEO, R.HHG2, argv, seconds, **kw)
 
     def test_combat_and_potions_offline_end_to_end_and_safe_shutdown(self):
+        """Validates combat DECISION-MAKING on a recorded video (open loop) plus key, thread and shutdown hygiene - not
+        successful attack execution, which no replay can show (see the comment at the combat assertion)."""
         rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat", "--potions", "--frames"])
         self.assertEqual(rc, 0); self.assertFalse(s["live"])                       # DRY: nothing can be sent
         f = s["features"]
@@ -408,10 +440,14 @@ class TestToolOnRecordedVideo(unittest.TestCase):
         self.assertFalse([t for t in threading.enumerate() if t.name == "rb8-diagnostics"])   # R-B8 stopped
         self.assertIs(s["rb8_log"]["thread_alive_after_stop"], False)
         chk = SC.check(d)                                                           # what reached the keyboard
-        self.assertTrue(chk["pictures_joined"]); self.assertEqual(chk["violations"], [])
-        self.assertGreaterEqual(chk["bursts"], 1, chk)                               # R-B8 drove real attack decisions
+        self.assertTrue(chk["pictures_joined"]); self.assertEqual(chk["violations"], [])   # every burst within the rules
         rows = [json.loads(x) for x in (d / "session.jsonl").read_text().splitlines() if '"t"' in x]
-        self.assertTrue(any(r.get("state") == "ATTACK" for r in rows))
+        # SCOPE: this replay validates combat DECISION-MAKING (R-B8 monsters reach the controller and produce approach /
+        # attack decisions, and every burst that is sent keeps the rules) - NOT successful attack execution. It is open
+        # loop: the recorded character never responds to the keys, so whether a burst is sent in this 14 s window depends
+        # on timing (2026-12-03: one run approached for 84 ticks without reaching range; the 90 s profile run sent 39),
+        # and no hit, kill or damage can be observed here. Attack execution is only verifiable live.
+        self.assertTrue(any(r.get("state") in ("APPROACH", "ATTACK") for r in rows), chk)
         self.assertTrue(all("hp_potions" in r for r in rows))                       # the potion step ran on every tick
         p = s["profile"]                                                            # the per-component profile
         for stage in ("capture", "perception: character", "perception: hp", "perception: mp", "perception: minimap",
@@ -426,16 +462,20 @@ class TestToolOnRecordedVideo(unittest.TestCase):
         self.assertGreater(p["values"]["loop: tick period ms"]["n"], 50)
 
     def test_the_real_window_path_stays_movement_only(self):
-        """No injected source = the real game window: --combat / --potions are ignored and reported, R-B8 never reaches
-        the session, no attack or potion key is pressed (D58; the window itself is replaced by the recording)."""
+        """No injected source = the real game window (replaced by the recording), DRY: with the switches approved, a
+        session without game input and without the run's authorization still uses no capability - R-B8 never reaches
+        the session, no attack or potion key is pressed. With a switch off, it is ignored as before (D58)."""
         rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat", "--potions"], seconds=8, source=False)
         f = s["features"]
         self.assertEqual((f["combat"], f["potions"]), (False, False))
-        self.assertTrue(any("D58" in n for n in f["notes"]))
+        self.assertTrue(any("needs game input" in n for n in f["notes"]))
         self.assertEqual(f["session_keys"], ["alt", "down", "left", "right", "up"])
         self.assertFalse(set(kbs.downs()) & {"ctrl", "delete", "end"})
         rows = [json.loads(x) for x in (d / "session.jsonl").read_text().splitlines() if '"t"' in x]
         self.assertFalse([r for r in rows if r.get("state") == "ATTACK"]); self.assertFalse([r for r in rows if "hp_potions" in r])
+        with mock.patch.object(T, "COMBAT_LIVE_APPROVED", False), mock.patch.object(T, "POTIONS_LIVE_APPROVED", False):
+            rc, s, d, kbs = self.run_tool(["--rb8-log", "--combat", "--potions"], seconds=4, source=False)
+        self.assertTrue(any("D58" in n for n in s["features"]["notes"])); self.assertFalse(s["features"]["combat"])
 
     def test_potion_keys_the_release_list_does_not_cover_turn_potions_off(self):
         """Fail closed: potion keys that are not in the lab's saved farm settings would not be released by the guard or

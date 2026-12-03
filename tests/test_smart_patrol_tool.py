@@ -473,14 +473,17 @@ class TestRb8NativeSwitch(unittest.TestCase):
             T.parse(["--rb8-native"])
 
     def test_the_real_game_window_never_gets_the_native_path_before_approval(self):
-        self.assertIs(T.NATIVE_LIVE_APPROVED, False)                         # the ONE switch; changed only by a reviewed commit
+        """The ONE switch, changed only by a reviewed commit: approved by the user 2026-12-03 (True). The lock itself is
+        pinned with the switch set explicitly; the run's own native authorization is a second, separate condition
+        (tests/test_lab_prepared.TestCapabilityAuthorization)."""
+        self.assertIs(T.NATIVE_LIVE_APPROVED, True)
         asked, plain, injected = T.parse(["--rb8-log", "--rb8-native"]), T.parse(["--rb8-log"]), object()
-        use, note = T.native_allowed(asked, None)                            # source None = the real game window
-        self.assertFalse(use); self.assertIn("not approved for sessions on the real game window", note)
-        self.assertEqual(T.native_allowed(asked, injected), (True, None))    # injected frames: offline tests / replays
+        with mock.patch.object(T, "NATIVE_LIVE_APPROVED", False):
+            use, note = T.native_allowed(asked, None)                        # source None = the real game window
+            self.assertFalse(use); self.assertIn("not approved for sessions on the real game window", note)
+            self.assertEqual(T.native_allowed(asked, injected), (True, None))   # injected frames: offline tests / replays
         self.assertEqual(T.native_allowed(plain, None), (False, None)); self.assertEqual(T.native_allowed(plain, injected), (False, None))
-        with mock.patch.object(T, "NATIVE_LIVE_APPROVED", True):
-            self.assertEqual(T.native_allowed(asked, None), (True, None))
+        self.assertEqual(T.native_allowed(asked, None), (True, None))
 
 
 @unittest.skipUnless(REC.exists(), "HHG II recording not available")
