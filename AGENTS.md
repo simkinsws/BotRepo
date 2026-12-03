@@ -569,6 +569,9 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
   - **Combat and potions also need game input really granted.** Combat is refused when the map's saved attack key differs from the key the session would press.
   - **Nothing is filled in:** `session_keys.configuration_report(store, map)` reports what is configured, missing or still to confirm. Every session records it in `summary.json` (`features.configuration`).
   - **Never name the grant tool in an interpreter command** other than the canonical grant command (the guard blocks it). Edit it with the Edit tool and verify it only through `python -m unittest tests.<module>`. Never put the grant file names in any Bash command text, commit messages included.
+- **First integrated live validation (2026-12-03, FSoE, code d29542f; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_FIRST_INTEGRATED_VALIDATION_REPORT.md`):** 2 of 2 sessions of 300 s with movement, combat (Ctrl), HP potions (Delete at 50 %) and the native pre-pass, under one user-approved grant with warp.
+  - Every measurable provisional lab criterion passed; 14 / 15 verified transitions, 0 unverified; 1 kill per session confirmed by the game's EXP message; native active for the whole session, no fallback; clean shutdown.
+  - HP potions UNVERIFIED live (HP never below 91.4 %). Open: low combat engagement (5-7 bursts per 300 s), platform coverage during combat.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
