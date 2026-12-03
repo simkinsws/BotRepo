@@ -619,9 +619,10 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - Offline: review + re-review, no blocker; targeted 356 OK (+ the reviewer's 44); decision identity: N1 off = F1 checkpoint byte-identical.
     - Live FSoE block (2 × 300 s):
       - EXP +2,900 / +2,040 (B1 +1,800 / +0); the jump 8 → 5 2/2, first try;
-      - the upper platforms were farmed;
-      - the new way-back drops never ran, so the round trip is still modelled only;
-      - HP potions used and verified live for the first time (P-4 shown once).
+      - the upper platforms were farmed; session 1 earned until its end, but session 2 gained NO EXP in its last 95 s (P-2, P-1);
+      - the new way-back drops never ran: return-path validation is UNRESOLVED;
+      - HP potion restoration demonstrated live once (P-4 not closed); the redundant second potion is open issue P-9.
+    - ACCEPTED by the user (2026-12-03) as an engineering milestone, NOT final product acceptance (D74 addendum 3; tag `n1-accepted-engineering`). Outstanding product issues are never closed on modelled reachability or technical test results alone.
     - Main limits seen: P-2 (routes walk past monsters on bridges), P-1 (bridge blind spot), falls. Monkey Swamp I is approved as the preferred FUTURE generalization map (107000401; Lupins in the lab server's data; not in the 8-map geometry catalog yet). Not integrated.
   - Product evaluation: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/PRODUCT_EVALUATION_PROCEDURE.md`. The evaluator reports the product section FIRST, then the technical criteria. Opportunities (O-1 same-surface episodes, O-2 unanswered contacts) are judged by a blind frames-only reviewer, so missed recognition counts against the product. EXP comes from the game's counter in the recording.
 
