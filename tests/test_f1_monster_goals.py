@@ -24,6 +24,8 @@ from msbot.smart_patrol import geograph as GG  # noqa: E402
 from msbot.smart_patrol import sightings as SG  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig  # noqa: E402
+from msbot.observation import MonsterObs  # noqa: E402
+from msbot.smart_patrol.monster_source import MonsterView  # noqa: E402
 
 FSOE, HHG2 = "100040000", "104040001"
 COMBAT = SmartPatrolConfig(enabled=True, movement_only=False)
@@ -120,6 +122,99 @@ class TestSwitch(unittest.TestCase):
         self.assertTrue(all("goal" in r for r in recs))
 
 
+def ready(c, p):
+    c.platform, c.height_trusted, c.walk_speed_steady, c.walk_speed = p, True, 8.0, 8.0
+    return c
+
+
+def seen_on(c, q, x, n=2, t=10.0):
+    for fid in range(n):
+        c.sightings.add(q, t + 0.3 * fid, 100 + fid, x)
+
+
+class TestControllerGoals(unittest.TestCase):
+    """the F1 hooks of the controller, each on its own (review of 2026-12-03, S1-S5)."""
+
+    def test_leave_only_after_the_idle_time(self):
+        c = ready(ctl(), 0); seen_on(c, 26, 140.0)
+        loc = SimpleNamespace(x=60.0)
+        c._idle_since = (0, 11.0)
+        self.assertIsNone(c._goal_step(0, loc, None, 12.0, None))                    # idle 1 s: stays
+        c._idle_since = (0, 8.0)
+        it = c._goal_step(0, loc, None, 12.0, None)
+        self.assertEqual(it.state, "JUMP"); self.assertIn("monster goal: platform 26", it.reason)
+        self.assertEqual(c.goal[0], 26)
+
+    def test_the_route_in_progress_is_not_cut_by_the_trips_rule(self):
+        c = ready(ctl(), 14); seen_on(c, 8, 70.0)
+        c.sightings.trip(8, 1.0); c.sightings.trip(8, 2.0)                           # 2 trips: 8 is suppressed ...
+        c._idle_since = (14, 0.0)
+        with mock.patch.object(c, "_travel", return_value=Intent("TRAVEL", "left", "to rope 2", 14)):
+            self.assertIsNone(c._goal_step(14, SimpleNamespace(x=80.0), None, 12.0, None))   # ... as a new goal
+            c.goal = (8, 3.0)                                                         # but a route already under way
+            it = c._goal_step(14, SimpleNamespace(x=80.0), None, 12.0, None)
+        self.assertEqual(it.state, "TRAVEL"); self.assertIn("monster goal: platform 8", it.reason)
+
+    def test_goals_never_touch_the_navigator_clock(self):
+        c = ready(ctl(), 0); c.nav.now = 5.0; c._idle_since = (0, 0.0)
+        seen_on(c, 21, 150.0)                                                         # no guarded route to 21
+        self.assertIsNone(c._goal_step(0, SimpleNamespace(x=60.0), None, 12.0, None))
+        seen_on(c, 26, 140.0)
+        self.assertIsNotNone(c._goal_step(0, SimpleNamespace(x=60.0), None, 12.0, None))
+        self.assertEqual(c.nav.now, 5.0)
+
+    def test_arrival_ends_the_route_and_the_stepping_stone_escape(self):
+        c = ctl(); c.goal, c.jump_chain = (26, 1.0), True
+        c._goal_arrival(24)
+        self.assertEqual((c.goal, c.jump_chain), ((26, 1.0), True))                  # a stepping stone: the route runs
+        c._goal_arrival(26)
+        self.assertEqual((c.goal, c.jump_chain), (None, False))
+
+    def test_a_step_back_a_latch_or_an_unverified_arrival_ends_the_goal_and_legs_end_idle_time(self):
+        for it in (Intent("RECOVER", "down", "x", 0, recovered="step back"), Intent("LATCHED", None, "x", 0),
+                   Intent("WAIT", None, "x", 8, accepted_level_change=(14, 8), verified=False)):
+            c = ctl(); c.goal, c._idle_since = (26, 1.0), (0, 1.0)
+            with mock.patch.object(c, "_tick", return_value=it):
+                c.tick(None, None, None, 2.0)
+            self.assertIsNone(c.goal, it)
+        c = ctl(); c.goal, c._idle_since = (26, 1.0), (0, 1.0)
+        with mock.patch.object(c, "_tick", return_value=Intent("JUMP", None, "jump: in the air", 0)):
+            c.tick(None, None, None, 2.0)
+        self.assertEqual((c.goal, c._idle_since), ((26, 1.0), None))               # a running leg keeps its goal
+
+    def test_sightings_use_the_position_at_the_pictures_capture_time(self):
+        c = ctl(); c.platform = 0
+        sc = c.farm_cfg.screen_px_per_minimap_px
+        y26, y50 = c.world.surface_y(26, 140.0), c.world.surface_y(0, 50.0)
+        c._hist.append((10.0, 0, 50.0, y50, 400.0, 450.0))                         # where the bot stood at 10.0
+        obs = SimpleNamespace(player=SimpleNamespace(x=400.0, feet_y=450.0))
+        mon = MonsterObs("m", 400.0 + (140.0 - 50.0) * sc, 450.0 + (y26 - y50) * sc, (0, 0, 1, 1), 0.9, "left")
+        c._sight(MonsterView("rb8", True, (mon,), 10.0, 7), obs, SimpleNamespace(x=100.0), 10.3)   # now at x 100
+        self.assertEqual([round(x, 1) for _, _, x in c.sightings.seen.get(26, ())], [140.0])
+        c._sight(MonsterView("rb8", True, (mon,), 10.0, 7), obs, SimpleNamespace(x=100.0), 10.4)   # same picture
+        self.assertEqual(len(c.sightings.seen[26]), 1)
+        c._sight(MonsterView("rb8", True, (mon,), 9.6, 8), obs, SimpleNamespace(x=100.0), 10.35)   # no position
+        self.assertEqual(len(c.sightings.seen[26]), 1)                               # within 0.25 s: ignored
+
+    def test_goal_feasibility_matches_the_t1_starter(self):
+        from msbot.smart_patrol import jumps as JM
+        base = ctl()
+        for p in sorted(base.world.spans):
+            if p in base.rope_platforms:
+                continue
+            e = JM.escape(p, base.jump_edges, base.rope_platforms)
+            if e is None or e.start != p:
+                continue
+            a, b = base.world.spans[p][0][0], base.world.spans[p][-1][1]
+            for x in (a + 0.5, (a + b) / 2, b - 0.5):
+                c = ready(ctl(), p)
+                tx = c._jump_tx(e, SimpleNamespace(x=x))
+                it = c._start_jump(p, SimpleNamespace(x=x), 1.0)
+                self.assertEqual(it is not None, tx is not None, (p, x))
+                if it is not None:
+                    self.assertAlmostEqual(c.jx, tx)
+
+
 @unittest.skipUnless((F.B0_FSOE / "session.jsonl").exists() and (F.B0_HHG2 / "session.jsonl").exists(),
                      "the B0 baseline recordings are not here")
 class TestRecordedBaselines(unittest.TestCase):
@@ -140,7 +235,18 @@ class TestRecordedBaselines(unittest.TestCase):
         self.assertTrue(c.sightings.live(on[-1][0]["t"]))                  # monsters were seen above ...
         self.assertFalse([1 for _, it in on if "monster goal" in (it.reason or "")])   # ... but no goal route:
         self.assertEqual(SG.goal_reach(c)[0], set())                       # the only jump up (rise 4.1) exceeds the
-        #  goal margin and its next jump (8 -> 2) failed 2 of 2 live (open issue P-7); the rope needs a jump-grab
+        #  goal margin and its next jump (8 -> 2) failed 2 of 2 live (open issue P-7); the rope needs a jump-grab.
+        #  Today's T1 escape still lifts the bot onto 8, and from 8 the goals can try 8 -> 2 (review S6):
+        self.assertIn(2, SG.goal_reach(c)[8])
+
+    def test_the_baseline_measure_is_frozen(self):
+        """O-3 keeps the definition B0 was measured with (review B1): F1's goal graph must not change it."""
+        from msbot.smart_patrol import session_checks as SC
+        for d, mid, want, reach0 in ((F.B0_FSOE, FSOE, 0.1717, {8, 9, 13, 14, 24, 26}),
+                                     (F.B0_HHG2, HHG2, 0.7169, {1, 2, 7, 8})):
+            c = ctl(mid)
+            self.assertEqual(SC.goal_reach(c)[0], reach0, mid)
+            self.assertAlmostEqual(SC.check(d, ctl=c)["engagement"]["reachable_idle_share"], want, places=4)
 
 
 if __name__ == "__main__":
