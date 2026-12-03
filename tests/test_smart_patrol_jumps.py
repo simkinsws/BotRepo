@@ -211,6 +211,82 @@ class TestVerification(unittest.TestCase):
                 self.assertGreaterEqual(r["t"] - jump_t, 2 * JM.APEX_S, r["reason"])
 
 
+class TestJ1StandingSideJumps(unittest.TestCase):
+    """J1 (2026-12-03): side jumps from a STANDSTILL (jumps.stand_side_window), the cause of P-7 being the running
+    take-off walking off the start platform's end. Live side jumps: FSoE 9 -> 13, 13 -> 14, 24 -> 26; HHG II 8 -> 2,
+    1 -> 7, at the walking speeds seen live."""
+    LIVE = (("100040000", 9, 13, (6.6, 8.2, 8.8)), ("100040000", 13, 14, (6.6, 8.2, 8.8)),
+            ("100040000", 24, 26, (6.6, 8.2, 8.8)), ("104040001", 8, 2, (8.2, 8.8)), ("104040001", 1, 7, (8.2, 8.8)))
+
+    @staticmethod
+    def map_ctl(mid, **kw):
+        return Controller(geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[mid]["json"]), FarmConfig(),
+                          SmartPatrolConfig(enabled=True, movement_only=True, **kw))
+
+    def test_the_live_side_jumps_get_an_interval_that_holds_over_the_speed_band(self):
+        for mid, p, q, speeds in self.LIVE:
+            c = self.map_ctl(mid)
+            e = next(x for x in c.jump_edges[p] if x.to == q)
+            span = c._span(p, (c.world.spans[p][0][0] + c.world.spans[p][-1][1]) / 2)
+            h = (1 - (e.rise + JM.CLEAR) / c.jump_px) ** 0.5
+            t1, t2 = JM.APEX_S * (1 - h), JM.APEX_S * (1 + h)
+            td = JM.APEX_S * (1 + (1 - e.rise / c.jump_px) ** 0.5)
+            for v in speeds:
+                w = JM.stand_side_window(e, v, c.jump_px, span)
+                self.assertIsNotNone(w, (mid, p, q, v))
+                self.assertTrue(span[0] + 0.3 <= w[0] <= w[1] <= span[1] - 0.3, w)
+                self.assertTrue(any(w[0] <= k + 0.5 <= w[1] for k in range(int(w[0]) - 1, int(w[1]) + 1)), w)
+                for x0 in w:                                       # both ends, both speed bounds
+                    for k in JM.STAND_SIDE_K:
+                        d = abs(e.x - x0)
+                        self.assertTrue(t1 - 0.002 <= d / (k * v) <= t2 + 0.002, (mid, p, q, v, x0, k))
+                        self.assertGreaterEqual(k * v * td - d, JM.LAND_IN - 0.01, (mid, p, q, v, x0, k))   # rounding
+
+    def test_no_interval_falls_back_to_the_running_side_jump_and_the_switch(self):
+        c = self.map_ctl("104040001"); c.walk_speed_steady = 6.6
+        e = next(x for x in c.jump_edges[8] if x.to == 2)
+        tx, win = c._side_plan(e)                                  # 8 -> 2 has no standing interval at 6.6 px/s
+        self.assertIsNone(win)
+        span = c._span(8, (c.world.spans[8][0][0] + c.world.spans[8][-1][1]) / 2)
+        self.assertEqual(tx, JM.takeoff(e, 6.6, c.jump_px, span))
+        off = self.map_ctl("100040000", stand_side_jumps=False); off.walk_speed_steady = 8.2
+        e = next(x for x in off.jump_edges[9] if x.to == 13)
+        self.assertIsNone(off._side_plan(e)[1])
+        slow = self.map_ctl("100040000"); slow.walk_speed_steady = 2.0
+        self.assertIsNone(slow._side_plan(e))                      # no measured walking speed: no side jump
+
+    def test_the_leg_taps_into_the_interval_waits_until_still_then_direction_plus_jump(self):
+        from msbot.smart_patrol.localize import Loc
+        c = self.map_ctl("100040000"); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 8.2
+        e = next(x for x in c.jump_edges[9] if x.to == 13)
+        tx, win = c._side_plan(e)
+        it = c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=52.5), 0.0, tx, win=win)
+        self.assertIn("standing side jump", it.reason)
+        it = c._jump(None, Loc("PLATFORM", platform=9, x=52.5), None, 0.5)
+        self.assertEqual(it.action, "right")                       # far: walk toward the interval
+        it = c._jump(None, Loc("PLATFORM", platform=9, x=57.5), None, 0.6)
+        self.assertEqual(it.action, "tap_left")                    # past it, close: tap back
+        x = next(k + 0.5 for k in range(int(win[0]) - 1, int(win[1]) + 1) if win[0] <= k + 0.5 <= win[1])
+        with mock.patch.object(c, "_marker_still", return_value=False):
+            it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 0.7)
+        self.assertIsNone(it.action)                               # inside but moving: wait, never a moving jump
+        with mock.patch.object(c, "_marker_still", return_value=True):
+            it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 0.8)
+        self.assertEqual(it.action, "right+jump"); self.assertIn("standing side jump 9 -> 13", it.reason)
+        it = c._jump(None, Loc("PLATFORM", platform=9, x=x + 0.5), None, 0.9)
+        self.assertEqual(it.action, "right")                       # the direction is held through the air
+
+    def test_closed_loop_fsoe_ground_escape_with_standing_side_jumps(self):
+        b = Body(0, 40.0, speed=0.82)
+        c, recs, kb = run(b, 240.0, until=lambda b, c: c.platform == 14)
+        self.assertEqual(c.platform, 14, (changes(recs), c.jump_fail, c.jump_blocked))
+        self.assertTrue(all(ok for _, ok in changes(recs)))
+        sj = [i for i, r in enumerate(recs) if (r["reason"] or "").startswith("jump: standing side jump")]
+        self.assertTrue(sj)                                        # 9 -> 13 and 13 -> 14 from a standstill
+        for i in sj:
+            self.assertIsNone(recs[i - 1]["action"], [x["action"] for x in recs[max(0, i - 3):i + 1]])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -242,7 +318,8 @@ class TestCrossMapFixes(unittest.TestCase):
         # the model-sweep regression of fix 5 (10.3 px/s, +1 px marker bias, latency, glide): 13 -> 14 fired while the
         # character still walked back to the run-up start, took off 2 px early and fell to the ground (twice -> blocked)
         b = Body(0, 40.0, speed=1.03, glide=True, bias=1.0)
-        c, recs, kb = run(b, 240.0, until=lambda b, c: c.platform == 14, latency=True)
+        run_cfg = SmartPatrolConfig(enabled=True, movement_only=True, stand_side_jumps=False)   # the RUNNING side jump
+        c, recs, kb = run(b, 240.0, cfg=run_cfg, until=lambda b, c: c.platform == 14, latency=True)
         self.assertEqual(c.platform, 14, (changes(recs), c.jump_fail, c.jump_blocked))
         self.assertTrue(all(ok for _, ok in changes(recs)))
         for i, r in enumerate(recs):                     # every side jump directly follows a walk the same way

@@ -17,6 +17,7 @@ Edges p -> q (q higher by MIN_RISE..usable rise):
          (+ clearance) when crossing q's edge, landing before q's far end. The take-off point depends on the walking
          speed, so it is computed when the leg starts (takeoff()).
 Generic: geometry and physics only - no map values or routes."""
+import math
 from collections import deque
 from dataclasses import dataclass
 
@@ -221,6 +222,39 @@ def takeoff(edge, speed, jump, span=None):
     if speed * 2 * APEX_S - d > edge.room - 0.5:                       # would overshoot q's far end
         return None
     return edge.x - d if edge.direction == "right" else edge.x + d
+
+
+# --- J1 (2026-12-03): side jumps from a STANDSTILL -------------------------------------------------------------------
+# P-7's cause (log + video): a running side jump is pressed while walking; with the frame-to-key lag (up to ~0.3 s) the
+# character walked off the start platform's end before the jump (9 -> 13 6/36, 8 -> 2 6/9 live). Standing jumps never
+# failed live (53/53). Measured live (J1 probe, FSoE, 4 jumps): with the direction pressed together with the jump from
+# rest, the character moves sideways from the jump's start at ~0.88 x the walking speed (94-103 vs 114 screen px/s, the
+# same session). A still character also makes the lag harmless: it does not move before the jump starts.
+STAND_SIDE_K = (0.75, 0.95)   # horizontal speed of a standing directional jump / walking speed: band around 0.88
+LAND_IN = 0.5                 # minimap px: the character comes down at least this far inside q's near edge
+
+
+def stand_side_window(edge, speed, jump, span):
+    """side jump from a standstill: (lo, hi) of the take-off x on the start platform such that, for EVERY horizontal
+    speed in STAND_SIDE_K x speed, the feet cross q's near edge inside the CLEAR window (as takeoff()) and come down
+    >= LAND_IN inside q; within span's ends by 0.3; and containing a point of the marker's x grid (k + 0.5 - the
+    position is observed in 1 px steps, so a narrower interval could never be confirmed). None if there is none."""
+    need = edge.rise + CLEAR
+    if speed <= 0 or need >= jump or span is None:
+        return None
+    h = (1 - need / jump) ** 0.5
+    t1, t2 = APEX_S * (1 - h), APEX_S * (1 + h)
+    td = APEX_S * (1 + (1 - edge.rise / jump) ** 0.5)                 # descending through q's surface height
+    vl, vh = STAND_SIDE_K[0] * speed, STAND_SIDE_K[1] * speed
+    dmin, dmax = vh * t1, min(vl * t2, vl * td - LAND_IN)             # distance from the take-off to q's near edge
+    if dmax < dmin:
+        return None
+    s = 1 if edge.direction == "right" else -1
+    lo, hi = sorted((edge.x - s * dmax, edge.x - s * dmin))
+    lo, hi = max(lo, span[0] + 0.3), min(hi, span[1] - 0.3)
+    g = math.floor(lo) + 0.5
+    g = g if g >= lo else g + 1.0
+    return (round(lo, 2), round(hi, 2)) if g <= hi else None
 
 
 def escape(p, jump_edges, targets, blocked=frozenset(), feasible=None):

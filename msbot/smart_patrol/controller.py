@@ -102,6 +102,9 @@ class SmartPatrolConfig:
                                       # product / recovery mode only - never in strict validation
     monster_goals: bool = True        # F1: idle on an empty platform -> go where monsters were recognised (sightings.py);
                                       # product mode only - never in strict validation, movement-only or without recovery
+    stand_side_jumps: bool = True     # J1: a side jump takes off from a STANDSTILL (stand-jump approach, then direction +
+                                      # jump) wherever jumps.stand_side_window has an interval at the measured walking
+                                      # speed; otherwise the running side jump as before
     rope_jumps: bool = True           # N1: monster-goal jumps may also START on a platform that has a rope (the same jump
                                       # edges, physics, goal margin, verification and avoidance as F1's other jumps); the
                                       # T1 stepping-stone escape keeps its rule. Only where monster goals are on
@@ -229,6 +232,7 @@ class Controller:
         self.height_trusted = False                        # T1: height confirmed at a spot with ONE floor height in range
         self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
         self.jrun = None                                   # marker x where the current side-jump run began
+        self.jwin = None                                   # J1: (lo, hi) take-off interval of a standing side jump
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
@@ -506,32 +510,41 @@ class Controller:
         if (not self.cfg.jump_up or self.cfg.validate_transitions or not self.cfg.recovery or not self.height_trusted
                 or p in self.rope_platforms or not self.jump_edges):
             return None
-        v = self.walk_speed_steady
-
-        def side_x(e):
-            if v < 3.0:
-                return None
-            return JM.takeoff(e, v, self.jump_px, self._span(e.start, (self.world.spans[e.start][0][0]
-                                                                      + self.world.spans[e.start][-1][1]) / 2))
         e = JM.escape(p, self.jump_edges, self.rope_platforms, frozenset(self.jump_blocked),
-                      feasible=lambda e: e.kind == "stand" or side_x(e) is not None)
+                      feasible=lambda e: e.kind == "stand" or self._side_plan(e) is not None)
         if e is None or e.start != p:
             return None
-        tx = e.x if e.kind == "stand" else side_x(e)
-        if tx is None:
+        plan = (e.x, None) if e.kind == "stand" else self._side_plan(e)
+        if plan is None:
             return None                                         # no landing at this walking speed: stay (re-checked)
         a, b = self._span(p, loc.x)
-        if not a + 0.3 <= tx <= b - 0.3:
+        if not a + 0.3 <= plan[0] <= b - 0.3:
             return None                                         # not at this speed (re-checked later, never blocked)
-        return self._begin_jump(e, p, loc, now, tx)
+        return self._begin_jump(e, p, loc, now, plan[0], win=plan[1])
 
-    def _begin_jump(self, e, p, loc, now, tx, why=""):
-        """start the jump leg e from p, taking off at tx (shared by T1 and monster goals)."""
+    def _side_plan(self, e):
+        """(take-off x, standing interval or None) of the side jump e at the measured walking speed, or None. J1: from
+        a standstill where jumps.stand_side_window has an interval; otherwise the running side jump (unchanged)."""
+        v = self.walk_speed_steady
+        if v < 3.0:
+            return None
+        span = self._span(e.start, (self.world.spans[e.start][0][0] + self.world.spans[e.start][-1][1]) / 2)
+        if self.cfg.stand_side_jumps:
+            w = JM.stand_side_window(e, v, self.jump_px, span)
+            if w is not None:
+                return (w[0] + w[1]) / 2, w
+        tx = JM.takeoff(e, v, self.jump_px, span)
+        return None if tx is None else (tx, None)
+
+    def _begin_jump(self, e, p, loc, now, tx, why="", win=None):
+        """start the jump leg e from p, taking off at tx (shared by T1 and monster goals); win: J1's standing interval."""
         self.mode, self.jleg, self.jphase, self.jt0, self.jt, self.jx = "JUMP", e, "approach", now, None, tx
+        self.jwin = win
         # the leg's time budget includes the walk to the take-off point (review: from the far end of a long platform
         # the walk alone took 14-22 s and a timeout was counted as a failed jump)
         self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)
-        return Intent("JUMP", None, f"{why}jump leg: platform {p} -> {e.to} ({e.kind} jump, rise {e.rise:.1f} of "
+        kind = "standing side" if win is not None else e.kind
+        return Intent("JUMP", None, f"{why}jump leg: platform {p} -> {e.to} ({kind} jump, rise {e.rise:.1f} of "
                       f"{self.jump_px:.1f} px, take-off x {tx:.1f})", p)
 
     def _start_drop(self, p, loc, obs, now):
@@ -566,6 +579,7 @@ class Controller:
     def _begin_drop(self, e, p, loc, now, tx, why=""):
         """start the drop leg e from p at tx (shared by T2 and monster goals)."""
         self.mode, self.jleg, self.jphase, self.jt, self.jx = "JUMP", e, "approach", None, tx
+        self.jwin = None
         self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)  # the budget starts after the walk (as T1)
         self.jy0, self.jleft, self.walk = None, None, None
         how = "drop-through" if e.kind == "drop" else f"walk-off at the {e.direction} end"
@@ -617,18 +631,16 @@ class Controller:
         return (self._jump_tx(e, loc) if kind == "jump" else self._drop_tx(e, loc)) is not None
 
     def _jump_tx(self, e, loc):
-        if e.kind == "stand":
-            tx = e.x
-        else:
-            v = self.walk_speed_steady
-            if v < 3.0:
-                return None
-            tx = JM.takeoff(e, v, self.jump_px, self._span(e.start, (self.world.spans[e.start][0][0]
-                                                                     + self.world.spans[e.start][-1][1]) / 2))
-            if tx is None:
-                return None
+        plan = self._jump_plan(e, loc)
+        return None if plan is None else plan[0]
+
+    def _jump_plan(self, e, loc):
+        """(take-off x, J1 standing interval or None) of the jump e from where the bot stands now, or None."""
+        plan = (e.x, None) if e.kind == "stand" else self._side_plan(e)
+        if plan is None:
+            return None
         a, b = self._span(e.start, loc.x)
-        return tx if a + 0.3 <= tx <= b - 0.3 else None
+        return plan if a + 0.3 <= plan[0] <= b - 0.3 else None
 
     def _drop_tx(self, e, loc):
         if e.kind == "off":
@@ -675,7 +687,8 @@ class Controller:
             it = self._travel(obs, loc, now, fine)
             return replace(it, reason=why + it.reason)
         if kind == "jump":
-            return self._begin_jump(e, p, loc, now, self._jump_tx(e, loc), why)
+            tx, win = self._jump_plan(e, loc)
+            return self._begin_jump(e, p, loc, now, tx, why, win)
         return self._begin_drop(e, p, loc, now, self._drop_tx(e, loc), why)
 
     @staticmethod
@@ -721,18 +734,25 @@ class Controller:
                 return Intent("JUMP", None, "jump leg: waiting for a confirmed position on the start platform",
                               self.platform)
             tx = self.jx
-            if e.kind in ("stand", "drop"):                                       # T2 drop-through: the same approach
-                m = min(1.0, max(0.0, (e.hi - e.lo) / 2 - 0.5))      # >= 1 px inside: coarse x bias, glide
-                if not e.lo + m <= loc.x <= e.hi - m:
+            win = self.jwin if e.kind == "side" else None                         # J1: a standing side jump
+            if e.kind in ("stand", "drop") or win is not None:                    # T2 drop-through: the same approach
+                lo, hi = (e.lo, e.hi) if win is None else win
+                m = min(1.0, max(0.0, (hi - lo) / 2 - 0.5))          # >= 1 px inside: coarse x bias, glide
+                if win is not None:                                  # J1: the interval already holds over the speed
+                    m = 0.0                                          # band (a 1 px inner interval never settled at Haste)
+                if not lo + m <= loc.x <= hi - m:
                     near = abs(loc.x - tx) <= self.cfg.tap_px                  # close: short taps (rope alignment's
                     act = ("tap_" if near else "") + ("left" if loc.x > tx else "right")   # action; live HHG II: held
-                    return Intent("JUMP", act, f"jump leg: to the take-off interval {e.lo + m:.1f}..{e.hi - m:.1f}",
+                    return Intent("JUMP", act, f"jump leg: to the take-off interval {lo + m:.1f}..{hi - m:.1f}",
                                   self.platform)                          # walks overshot a 1 px window for 12 s)
                 if not self._marker_still():
                     return Intent("JUMP", None, "jump leg: standing still at the take-off point", self.platform)
                 self.jphase, self.jt = "fly", now
                 if e.kind == "drop":                                              # 'down' held + one jump pulse
                     return Intent("JUMP", "down+jump", f"drop: drop-through {e.start} -> {e.to}", self.platform)
+                if win is not None:                                               # direction + jump from a standstill
+                    return Intent("JUMP", f"{e.direction}+jump",
+                                  f"jump: standing side jump {e.start} -> {e.to} at x {loc.x:.1f}", self.platform)
                 return Intent("JUMP", "jump", f"jump: standing jump {e.start} -> {e.to}", self.platform)
             s = 1 if e.direction == "right" else -1
             a, b = self._span(e.start, loc.x)
