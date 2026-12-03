@@ -737,9 +737,27 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - Tests: `tests.test_registration_tie` 10 OK; targeted 75 / 76. The 1 failure is pre-existing
             (`test_geometry_layer.TestData` expects 8 catalog maps; the catalog has 9).
           - One review: no blocker; findings fixed.
-          - NOT fixed: on 15 MS1 recorded frames the true region ranks below the 3 regions (13th-34th). A generic
-            follow-up (an art-based coarse stage) is the user's decision.
+          - NOT fixed at 2961a56: on 15 MS1 recorded frames the true region ranks below the 3 regions (13th-34th).
           - READY for ONE supervised MS1 `--located-walk` attempt. It needs a new grant (not requested).
+        - SECOND FAILURE MODE FIXED OFFLINE (user, 2026-12-04: "critical infrastructure issue", no live session yet;
+          tag `registration-art-coarse-offline` = dc3b7ab). Live: NOT validated.
+          - `geometry.art_corr_map`: the existing `art_corr` for every offset (numpy FFT; equal to 1e-5; NaN where
+            `art_corr` is None; cache = the latest crop shape).
+          - `geometry.art_candidates`: the 3 best distinct art peaks, with MIN_OVERLAP.
+          - `RegistrationOffset`'s full search: only when the edge winner is < CARRY_MIN_FE and no edge region
+            confirms, these candidates go through the unchanged art-peak confirmation and the one-offset rule.
+          - No threshold, tracking, vote, gate or guard change.
+          - Evidence (`poc_out/registration_tie/*_r3`, `fixtures/`):
+            - the 15 frames: 15 / 15 at (1, 1);
+            - own map: 94 -> 110 of 110, 0 changes where already confirmed;
+            - wrong maps: 976 searches, 0 confirmed, 0 changed, highest candidate 0.565;
+            - noisy spawn: 60 / 60.
+          - Cost: an unconfirmed full search takes 288-304 ms (tie fix 216-225, original 172-196). Unchanged when the
+            winner confirms.
+          - One review: no blocker; findings fixed or measured.
+          - `TestRegistrationGateOnRecordedStarts` was skipped: its 2026-12-02 videos are archived.
+          - READY for ONE supervised MS1 `--located-walk` attempt. It needs a new grant (not requested).
+          - Not verified: live, laptop timing, held-out MS1 frames.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
