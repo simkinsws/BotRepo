@@ -638,6 +638,15 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
   - J2, standing jump-grab for ropes / ladders out of reach of 'up' (switch `stand_jump_grab`, OFF by default; `--stand-jump-grab` on the session tool / lab batch; tag `j2-stand-jump-grab` = 2072dd0). ACCEPTED by the user (D76) as an engineering milestone on HHG II evidence: 5/5 verified climbs on 4 ropes. FSoE did NOT exercise it. No cross-map claim, not product acceptance. The walking jump-grab (`jump_grab`) is unchanged. Lab video cap 6 GB (15 GB free unchanged).
     - Main limits seen: P-2 (routes walk past monsters on bridges), P-1 (bridge blind spot), falls. Monkey Swamp I is approved as the preferred FUTURE generalization map (107000401; Lupins in the lab server's data; not in the 8-map geometry catalog yet). Not integrated.
   - Product evaluation: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/PRODUCT_EVALUATION_PROCEDURE.md`. The evaluator reports the product section FIRST, then the technical criteria. Opportunities (O-1 same-surface episodes, O-2 unanswered contacts) are judged by a blind frames-only reviewer, so missed recognition counts against the product. EXP comes from the game's counter in the recording.
+  - Monkey Swamp I (2026-12-03; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/MS1_INTEGRATED_VALIDATION_REPORT.md`, corrected after the review): session 1 product failure (warp platform 7 dead end; dead-end exits aaf40af / e723f2f, switch `exit_drops`); session 2 ended by the 120 s watchdog after a 117 s silent pause with valid sensing (the localizer read ROPE 0.9 px past platform 13's end; the natural entry pre-empted J2; the character never grabbed the vine).
+  - Architectural review ACCEPTED by the user (2026-12-03; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ARCHITECTURE_REVIEW_2026-12-03.md`): no rewrite. Step 1 recovery, Step 2 state estimate, Step 3 transition graph, in that order. Do not start Step 2 or 3 without the user.
+  - Step 1 (OFFLINE engineering milestone; 1cdf115 + review fixes, tag `step1-probe-offline`; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STEP1_RECOVERY_READINESS.md`):
+    - Product mode, valid sensing, marker still 2 s, no other handler: a bounded probe cycle replaces the silent pause (`Controller._probe`). Walk toward the nearest explained spot, then the other way, then 'down' only if neither walk moved; never 'up' or a jump.
+    - 3 cycles, then LATCHED "recovery exhausted (functional stop, not a safety stop)". The batch still stops and notifies, labelled "functional stop".
+    - Invalid sensing never sends a key; `--validate` is unchanged.
+    - Session checks `session_checks.recovery`: P1 silent pause > 6 s on valid sensing, P2 climbing without a cause, episode outcomes recovered / stopped / unresolved x valid / invalid.
+    - A functional stop is safe termination, NOT success.
+    - Live: UNVERIFIED.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 

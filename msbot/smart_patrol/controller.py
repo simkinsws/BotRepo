@@ -305,7 +305,7 @@ class Controller:
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
         self._prb = None                                   # Step 1: the probe in progress [kind, key, t0, limit, ref,
-                                                           # tref, responded, x at its start]
+                                                           # tref, responded, x at its start, start-up samples or None]
         self._probe_cycle = 0; self._probe_rung = 0        # cycles done in this pause episode; next rung (0 walk, 1 the
         self._probe_moved = False; self._probe_a = None    # other walk, 2 down); a walk moved x this cycle; first side
 
@@ -327,7 +327,9 @@ class Controller:
         self.cand = (None, 0)
         self.ys = []; self.gys = []; self.gxs = []; self.mxs = []
         self._pause_t = None; self._step = None             # a step needs consecutive fresh frames
-        self._prb = None                                    # a probe too (its episode's cycle count is kept)
+        if self._prb is not None:                           # a probe too: the interrupted rung counts as done (review
+            self._probe_done(self._prb[0], self._prb[6])    # SF3: else gaps could repeat rung 0 without a bound)
+        self._prb = None
         self._run = []                                      # walking speed: consecutive frames only
         self._cal_t = None                                  # a start-up step needs consecutive fresh frames
         self._kw_side = None                                # the session released the keys: no walk runs on
@@ -1148,8 +1150,9 @@ class Controller:
     @staticmethod
     def _sensing_ok(obs, offset, loc):
         """VALID sensing: a marker, a registration offset and the registration confirmed or carried, i.e. the localizer
-        read PLATFORM, ROPE or an UNCERTAIN POSITION - not 'registration not confirmed' / 'no minimap'. Stale frames, a
-        missing character and unreadable HP never reach the controller (the executor pauses, every key released)."""
+        read PLATFORM, ROPE or an UNCERTAIN POSITION - not 'registration not confirmed' / 'no minimap' - and the game in
+        front. Stale frames and a missing character never reach the controller, nor (combat sessions) unreadable HP: the
+        executor pauses with every key released."""
         return (obs is not None and obs.foreground is not False and obs.marker is not None and offset is not None
                 and loc.offset is not None and loc.status != "MISSING"
                 and not loc.reason.startswith("registration not confirmed"))
@@ -1197,11 +1200,11 @@ class Controller:
         if self.cfg.validate_transitions or not self.cfg.recovery or self._step is not None:
             return None
         if (self._pause_t is None or now - self._pause_t < self.cfg.probe_after_s or loc.status == "PLATFORM"
-                or not self._sensing_ok(obs, offset, loc) or not self._marker_still()):
+                or not self._sensing_ok(obs, offset, loc) or not self._probe_still()):
             return None                                              # (a PLATFORM reading is explained: confirming)
-        if self.platform is None and self.loc.height() is None and (self._cal_t is None
-                                                                     or now - self._cal_t < self.cfg.probe_after_s):
-            return None                                              # the start-up calibration still takes samples
+        startup = self.platform is None and self.loc.height() is None
+        if startup and (self._cal_t is None or now - self._cal_t < self.cfg.probe_after_s or offset[2] < FLOOR_OK):
+            return None              # the start-up calibration still takes samples; it needs a CONFIRMED registration
         where = f"{loc.status.lower()}" + (f" ({loc.reason})" if loc.reason else "")
         if self._probe_cycle >= self.cfg.probe_cycles:
             return self._latch(f"recovery exhausted (functional stop, not a safety stop): position {where} still "
@@ -1226,17 +1229,40 @@ class Controller:
         if self.mode == "TRAVEL":                                    # the leg cannot go on from an unknown position
             why += "; " + self._abandon("travel interrupted: position not established", now).reason
         self.walk = None
-        self._prb = [kind, act, now, limit, (gx, gy), now, False, gx]
+        self._stepped = True         # review SF1: no step back after a probe in this episode (it would take the probe's
+        #                              walk for the bot's own and record a permanent turn point from it)
+        self._prb = [kind, act, now, limit, (gx, gy), now, False, gx, len(self.loc.gaps) if startup else None]
         return Intent("RECOVER", act, why, self.platform, recovered="probe")
+
+    def _probe_still(self):
+        """not moving on its own: the raw marker stayed within one pixel in both axes over the last 5 frames (review: a
+        one-pixel flicker must not keep the probe - and so its bound - from ever starting; the watchdog counts any
+        0.5 px change as progress). Walking, falling and knock-backs move further than that in 5 frames."""
+        xs, ys = self.mxs[-5:], self.ys[-5:]
+        return len(xs) >= 5 and len(ys) >= 5 and max(xs) - min(xs) <= 1.0 and max(ys) - min(ys) <= 1.0
+
+    def _probe_done(self, kind, moved):
+        """a rung ended (finished or interrupted): choose the next one; a full cycle counts toward probe_cycles."""
+        if kind == "walk":
+            self._probe_moved = self._probe_moved or moved
+            if self._probe_rung == 0:
+                self._probe_rung = 1
+            elif self._probe_moved:                                  # the character walks: no down
+                self._probe_cycle += 1; self._probe_rung = 0; self._probe_moved = False
+            else:
+                self._probe_rung = 2
+        else:
+            self._probe_cycle += 1; self._probe_rung = 0; self._probe_moved = False
 
     def _continue_probe(self, obs, offset, loc, now):
         """the probe in progress: a walk keeps its key while the map position moves (a response in x is recorded); down
         only while it moves DOWN. Ends at a PLATFORM reading, a missing marker / offset, invalid sensing, no movement
         for climb_no_move_s or its limit; then the next rung is chosen (its wait starts with the next pause)."""
-        kind, act, t0, limit, ref, tref, moved, x0 = self._prb
+        kind, act, t0, limit, ref, tref, moved, x0, gaps0 = self._prb
         mk = obs.marker if obs is not None else None
         done = (mk is None or offset is None or not self._sensing_ok(obs, offset, loc) or loc.status == "PLATFORM"
-                or now - t0 > limit)
+                or now - t0 > limit or (gaps0 is not None and len(self.loc.gaps) > gaps0))   # (start-up: a calibration
+        #                                                               sample was taken - stand still, as the start-up step)
         if not done:
             gx, gy = mk[0] - offset[0], mk[1] - offset[1]          # map coordinates: the minimap scrolls
             if kind == "walk":
@@ -1248,18 +1274,9 @@ class Controller:
             done = now - tref > self.cfg.climb_no_move_s
         if done:
             self._prb = None
-            if kind == "walk":
-                self._probe_moved = self._probe_moved or moved
-                if self._probe_rung == 0:
-                    self._probe_rung = 1
-                elif self._probe_moved:                              # the character walks: no down
-                    self._probe_cycle += 1; self._probe_rung = 0; self._probe_moved = False
-                else:
-                    self._probe_rung = 2
-            else:
-                self._probe_cycle += 1; self._probe_rung = 0; self._probe_moved = False
+            self._probe_done(kind, moved)
             return None
-        self._prb = [kind, act, t0, limit, ref, tref, moved, x0]
+        self._prb = [kind, act, t0, limit, ref, tref, moved, x0, gaps0]
         seen = ("moved" if moved else "no movement yet") if kind == "walk" else ("moving down" if moved else "no response yet")
         return Intent("RECOVER", act, f"probe {kind} {act} ({now - t0:.1f} s, bounded; {seen})", self.platform)
 

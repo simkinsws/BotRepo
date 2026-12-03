@@ -86,6 +86,7 @@ BATCH_CATEGORIES = (("killed at the hard limit", "a session was killed at its ha
                     ("no summary", "a session process failed"),
                     ("input gate refused", "the input gate refused a session"),
                     ("safety / unexpected stop", "safety / unexpected stop"),
+                    ("functional stop", "functional stop - recovery exhausted, not a safety stop"),
                     ("authorization ended", "the lab authorization ended"),
                     ("return code", "a session returned an error"),
                     ("without calibration", "two sessions without calibration"),

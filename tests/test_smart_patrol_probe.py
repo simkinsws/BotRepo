@@ -14,6 +14,7 @@ Covered here (decisions; the physical effect needs a supervised lab run):
   - the session-log checks P1 (silent pause), P2 (climbing without a cause) and the episode outcomes."""
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -128,12 +129,98 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
         self.assertFalse([it for it in its if it.recovered == "probe" or it.state == "LATCHED"])
 
     def test_strict_validation(self):
-        ctl, out = replay(MS1_S2, "107000401", validate_transitions=True, **KW)
-        self.assertFalse(probes(out))
+        # (a strict replay latches at the stuck climb and never reaches the pause, review: vacuous) - the same pause,
+        # with strict validation switched on at it
+        ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
+        ctl.cfg = replace(ctl.cfg, validate_transitions=True)
+        r = out[-1][0]
+        its = [ctl.tick(frame(PAUSE_T + 0.1 * k, tuple(r["marker"])), (r["offset"][0], r["offset"][1], 0.9), None,
+                        PAUSE_T + 0.1 * k) for k in range(1, 300)]
+        self.assertTrue(all(it.state == "PAUSED" and it.action is None for it in its))
 
     def test_positive_control(self):
         its = self.tail()
         self.assertTrue([it for it in its if it.recovered == "probe"])
+
+    @staticmethod
+    def until_probe(ctl, t, mk, off):
+        for _ in range(100):                                               # bounded: a probe within 10 s of pause
+            t = round(t + 0.1, 3); ctl.tick(frame(t, mk), off, None, t)
+            if ctl._prb is not None:
+                return t
+        raise AssertionError("no probe started")
+
+    def test_a_probe_in_progress_ends_on_invalid_sensing_and_counts(self):
+        ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
+        r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9); mk = tuple(r["marker"])
+        t = self.until_probe(ctl, PAUSE_T, mk, off)
+        for bad in ("background", "registration"):
+            rung = (ctl._probe_cycle, ctl._probe_rung)
+            t = round(t + 0.1, 3)
+            if bad == "background":
+                it = ctl.tick(frame(t, mk, fg=False), off, None, t)
+            else:
+                it = ctl.tick(frame(t, mk), (7, 9, 0.5), None, t)          # another offset, low score: not carried
+            self.assertEqual((it.state, it.action), ("PAUSED", None), bad)
+            self.assertIsNone(ctl._prb, bad)
+            self.assertNotEqual((ctl._probe_cycle, ctl._probe_rung), rung, bad)   # the rung is used up
+            t = self.until_probe(ctl, t, mk, off)                          # the next rung after a valid pause
+
+    def test_a_frame_gap_uses_up_the_rung(self):
+        ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
+        r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9); mk = tuple(r["marker"])
+        self.until_probe(ctl, PAUSE_T, mk, off)
+        before = (ctl._probe_cycle, ctl._probe_rung)
+        ctl.interrupt_observation()                                        # the executor: stale / character missing
+        self.assertIsNone(ctl._prb)
+        self.assertNotEqual((ctl._probe_cycle, ctl._probe_rung), before)
+
+    def test_no_step_back_after_a_probe_in_the_episode(self):
+        its = self.tail()
+        k = next(i for i, it in enumerate(its) if it.recovered == "probe")
+        self.assertFalse([it for it in its[k:] if it.recovered == "step back"])
+
+    def test_a_one_pixel_flicker_does_not_prevent_the_probe_or_its_bound(self):
+        ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
+        r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9)
+        # (vertical: a horizontal flicker would step onto platform 13's end, 0.9 px away, and be a real reading)
+        its = [ctl.tick(frame(PAUSE_T + 0.1 * k, (r["marker"][0], r["marker"][1] + (k % 2))), off, None,
+                        PAUSE_T + 0.1 * k) for k in range(1, 600)]
+        self.assertTrue([it for it in its if it.recovered == "probe"])
+        self.assertTrue([it for it in its if it.state == "LATCHED" and it.reason.startswith("recovery exhausted")])
+
+
+@unittest.skipUnless(MS1_S2.exists(), "Monkey Swamp I session 2 log not available")
+class TestLabLabels(unittest.TestCase):
+    """the batch still stops on the functional stop (D69: any blocker -> stop, notify), but never calls it a safety
+    stop - neither in its report nor in the phone text."""
+
+    def test_batch_and_phone(self):
+        from tools import lab_batch, lab_notify
+        end = "recovery exhausted (functional stop, not a safety stop): position rope still unexplained"
+        why = lab_batch.stop_reason(dict(session=1, killed=False, end=end, live=True, gate=None, returncode=0),
+                                    True, 0)
+        self.assertTrue(why and "functional stop" in why and "safety / unexpected" not in why, why)
+        msg = lab_notify.batch_message(why)
+        self.assertIn("functional stop - recovery exhausted, not a safety stop", msg)
+        self.assertNotIn("safety / unexpected", msg)
+
+
+FREEZES = ["dry_session_20261130-084846_knockback", "m3g_run3b_operator_session_20261130-165109",
+           "m3g_run3c_operator_session_20261130-165138", "run10b_ladder_hang_start_session_20261201-063926",
+           "run10c_rope_hang_start_session_20261201-064020"]
+OUT = Path("C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out")
+
+
+@unittest.skipUnless(all((OUT / f / "session.jsonl").exists() for f in FREEZES), "recorded freeze logs not available")
+class TestSilentPauseCheckOnTheRecordedFreezes(unittest.TestCase):
+    def test_every_recorded_valid_sensing_freeze_is_flagged(self):
+        for f in FREEZES:
+            rc = SC.recovery(SC._rows(OUT / f / "session.jsonl"))
+            self.assertTrue(rc["silent_pauses"], f)
+        rc = SC.recovery(SC._rows(OUT / "m3g_run4_product_session_20261130-193829" / "session.jsonl"))
+        self.assertFalse(rc["silent_pauses"])                              # registration lost: invalid sensing
+        self.assertIn(("stopped", "invalid"), {(e["outcome"], e["sensing"]) for e in rc["episodes"]})
 
 
 class TestHangingOnARope(unittest.TestCase):

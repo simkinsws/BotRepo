@@ -78,8 +78,15 @@ class TestClimbFailuresAbandonInProductMode(unittest.TestCase):
         ctl, out = run(PRODUCT, g, 60)
         ab = [it for _, it, _ in out if it.recovered == "abandoned"]
         self.assertTrue(ab and "no progress while climbing - leg abandoned" in ab[0].reason, [it.reason for it in ab])
-        self.assertFalse([it for _, it, _ in out if it.state == "LATCHED"])
-        self.assertIsNone(ctl.latched)
+        # the climb failure itself never latches in product mode (D70); the rope here is blocked BOTH ways, so after the
+        # step back Step 1's bounded probes run out: the functional stop (safe termination, not success) - the only
+        # latch allowed (before Step 1: a silent pause until the watchdog)
+        self.assertFalse([it.reason for _, it, _ in out if it.state == "LATCHED"
+                          and not it.reason.startswith("recovery exhausted (functional stop")])
+        self.assertTrue((ctl.latched or "").startswith("recovery exhausted (functional stop"), ctl.latched)
+        self.assertEqual([it for _, it, _ in out if it.state == "RECOVER" and it.reason.startswith("probe")
+                          and ("up" in (it.action or "").split("+") or "jump" in (it.action or ""))], [])
+        #                                                                  (a probe never presses up or a jump)
 
         g = S.SimGame(MAP, SEED); blocked_rope(g)
         ctl, out = run(STRICT, g, 60)                          # strict validation: unchanged latch
@@ -264,7 +271,9 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
         self.assertTrue(stop and stop[0]["reason"].startswith("recovery exhausted (functional stop"), stop[:1])
         self.assertFalse([r for r in recs if r["t"] > stop[0]["t"] and r["held"]])
 
-    def test_never_a_blind_climb(self):
+    def test_never_a_blind_climb_up(self):
+        """the step back never climbs on an unknown rope or direction; since Step 1 the probe may then press 'down',
+        held only while the character moves down - never 'up' (review 2026-12-03: name kept precise)."""
         for forget in ("direction", "stale"):
             def hook(k, g, ctl, forget=forget):
                 if ctl.abandoned is not None and ctl.mode == "FARM":

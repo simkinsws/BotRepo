@@ -231,6 +231,8 @@ def stop_reason(res, input_mode, unlocalized_in_a_row):
         return f"session {res['session']}: input gate refused ({res['gate']})"
     if str(res["end"]).startswith("lab authorization ended"):         # revoked / expired, noticed by the session
         return f"lab authorization ended during session {res['session']} (reported by the session)"
+    if str(res["end"]).startswith("recovery exhausted"):              # Step 1 (2026-12-03): the batch still stops,
+        return f"session {res['session']}: functional stop: {res['end']}"   # but it is never called a safety stop
     if not str(res["end"]).startswith(NORMAL_ENDS):
         return f"session {res['session']}: safety / unexpected stop: {res['end']}"
     if res["returncode"] not in (0, None):

@@ -90,19 +90,29 @@ class TestRules(unittest.TestCase):
     def test_at_most_startup_steps_per_session_and_a_wait_before_each(self):
         mid, mk, dx, dy = self.EDGE_MK
         c, it = start_at(mid, mk, dx, dy, seconds=20.0)
-        n = 0; t_prev = None
-        for k in range(200):                                    # keep feeding the unchanged frame
+        n = 0; t_prev = None; after = []
+        for k in range(400):                                    # keep feeding the unchanged frame
             o = Observation(frame_id=k, t=4.0 + 0.1 * k, capture=CaptureStatus.OK, foreground=True,
                             player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
                             marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
             it = c.tick(o, (dx, dy, 0.9), None, 4.0 + 0.1 * k)
             if it.recovered == "startup step":
-                n += 1
+                n += 1; after = []
                 if t_prev is not None:
                     self.assertGreaterEqual(4.0 + 0.1 * k - t_prev, CFG.startup_wait_s)
                 t_prev = 4.0 + 0.1 * k
+            else:
+                after.append(it)
         self.assertEqual(c._startup_n, CFG.startup_steps)
-        self.assertEqual(it.state, "PAUSED")
+        # then (Step 1, valid sensing, before Step 1 a silent pause): only bounded probes - never up / a jump - and
+        # finally the functional stop, safe termination and not success
+        self.assertFalse([a for a in after if a.state == "RECOVER"            # (the last step's own continuation, or
+                          and not a.reason.startswith(("probe", "start-up step"))])   # probes - nothing else)
+        self.assertFalse([a for a in after if a.state == "RECOVER" and ("up" in (a.action or "").split("+")
+                                                                         or "jump" in (a.action or ""))])
+        self.assertTrue([a for a in after if a.recovered == "probe"])
+        self.assertEqual(it.state, "LATCHED")
+        self.assertTrue(it.reason.startswith("recovery exhausted (functional stop"), it.reason)
 
     def test_interruptions_restart_the_wait(self):
         mid, mk, dx, dy = self.EDGE_MK
@@ -210,7 +220,8 @@ class TestDescentAttempt(unittest.TestCase):
             st = steps(out)
             self.assertEqual([a for _, a in st], [st[0][1], "down", st[0][1]], (d.name, st))   # walk, attempt, walk
             self.assertIn(st[0][1], ("left", "right"))
-            att = [(r["t"], it) for r, it, _ in out if it.state == "RECOVER" and it.action == "down"]
+            att = [(r["t"], it) for r, it, _ in out if it.state == "RECOVER" and it.action == "down"
+                   and not it.reason.startswith("probe")]       # (Step 1's later bounded probes are not this attempt)
             self.assertIn(f"descent attempt on rope {rope}", att[0][1].reason)
             # open loop: no response -> released within climb_no_move_s (+ one frame)
             self.assertLessEqual(att[-1][0] - att[0][0], CFG.climb_no_move_s + 0.15, d.name)
