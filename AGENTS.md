@@ -664,6 +664,9 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - one independent review: no blocker; M1 / M2 fixed;
       - targeted 15 modules, 156 OK.
     - Live: NOT VALIDATED. The proposed check (review: MS1 + one unseen map, first 300 s) awaits the user's map, MS1 and storage decisions (report section 8).
+    - Combined Step 1 + 2 live check, 2026-12-03 (user-approved; MS1 + Ant Tunnel IV 105050300, unseen; code 7e9d582 unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STEP2_LIVE_VALIDATION_REPORT.md`): Steps 1 and 2 NOT EXERCISED (0 probes, 0 stance holds). No regression observed: 0 climbs without a cause, 0 unverified transitions, caused climbs went through.
+      - MS1: 16 s, 'character lost' after the bot's own descent to the ground (P-10; stop unchanged).
+      - Ant Tunnel IV: 300 s, technical criteria pass; rope 0 up abandoned twice (screen alignment alternating between two hits ~36 px apart; J2 never pressed), so coverage stayed at platforms 0 / 1.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
