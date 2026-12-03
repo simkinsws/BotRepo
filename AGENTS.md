@@ -569,9 +569,35 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
   - **Combat and potions also need game input really granted.** Combat is refused when the map's saved attack key differs from the key the session would press.
   - **Nothing is filled in:** `session_keys.configuration_report(store, map)` reports what is configured, missing or still to confirm. Every session records it in `summary.json` (`features.configuration`).
   - **Never name the grant tool in an interpreter command** other than the canonical grant command (the guard blocks it). Edit it with the Edit tool and verify it only through `python -m unittest tests.<module>`. Never put the grant file names in any Bash command text, commit messages included.
-- **First integrated live validation (2026-12-03, FSoE, code d29542f; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_FIRST_INTEGRATED_VALIDATION_REPORT.md`):** 2 of 2 sessions of 300 s with movement, combat (Ctrl), HP potions (Delete at 50 %) and the native pre-pass, under one user-approved grant with warp.
+- SUPERSEDED by the correction below: **First integrated live validation (2026-12-03, FSoE, code d29542f; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_FIRST_INTEGRATED_VALIDATION_REPORT.md`):** 2 of 2 sessions of 300 s with movement, combat (Ctrl), HP potions (Delete at 50 %) and the native pre-pass, under one user-approved grant with warp.
   - Every measurable provisional lab criterion passed; 14 / 15 verified transitions, 0 unverified; 1 kill per session confirmed by the game's EXP message; native active for the whole session, no fallback; clean shutdown.
   - HP potions UNVERIFIED live (HP never below 91.4 %). Open: low combat engagement (5-7 bursts per 300 s), platform coverage during combat.
+- **Correction (2026-12-03): technical integration demonstrated; the core product is NOT accepted (user, D74).** Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/E2E_INDEPENDENT_REVIEW_2026-12-03.md` and `PRODUCT_EFFECTIVENESS_PROPOSAL.md`.
+  - Verified: 2 × 300 s with movement, combat (Ctrl), HP potions configured (Delete at 50 %) and the native pre-pass. Every technical lab criterion passed; 0 unverified transitions; native active with no fallback; clean shutdown.
+  - Product result: 4 kills in 10 minutes (3 + 1 by the EXP counter; first reported as 1 + 1). 75 % of the time walking with no target; fighting 3.5 % and 1.8 %. The route ignores monsters: most recognised monsters stood on platforms the bot never visited.
+  - UNRESOLVED PRODUCT ISSUE: Dark Stumps behind rope-bridge netting were not recognised (about 18 of 19 on 16 inspected frames). Not accepted as a limitation; tracked until resolved.
+  - The criteria measured integration, not farming. K4 (≥ 10 bursts) was proposed but never evaluated, and both sessions miss it. Engineering validation is not product acceptance. HP potions are untested live.
+- **Product effectiveness proposal, revision 3 (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/PRODUCT_EFFECTIVENESS_PROPOSAL.md`).**
+  - Plan: F0 (measurement) first, then F1 (monster-directed patrol over today's executable transitions, with a way-back guard; an INTERMEDIATE milestone).
+  - F0 was approved by the user on 2026-12-03. User decisions:
+    - HHG II is the second lab validation map.
+    - The human reference run is optional and never blocks progress.
+    - HP potion validation is a MANDATORY outstanding requirement before final product acceptance.
+    - Monitor the double-tap side effect.
+    - Loot pickup is deferred.
+    - Strict validation mode is preserved.
+    - Continue on the current base branch (`rb8-native-normalisation`) without merging or pushing.
+    - ARCHIVE older lab recordings, never delete them.
+    - Every numerical productivity threshold is PROVISIONAL and never substitutes for actual product acceptance.
+    - No new simulator and no unnecessary infrastructure.
+  - Open product issues P-1 to P-6 (proposal section 2):
+    - P-1: the rope-bridge recognition blind spot;
+    - P-2: monsters ignored during TRAVEL, JUMP and CLIMB;
+    - P-3: FSoE platforms 21 and 5 have no way back;
+    - P-4: HP potions;
+    - P-5: the double-tap skill;
+    - P-6: loot.
+  - Product evaluation: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/e2e/PRODUCT_EVALUATION_PROCEDURE.md`. The evaluator reports the product section FIRST, then the technical criteria. Opportunities (O-1 same-surface episodes, O-2 unanswered contacts) are judged by a blind frames-only reviewer, so missed recognition counts against the product. EXP comes from the game's counter in the recording.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
