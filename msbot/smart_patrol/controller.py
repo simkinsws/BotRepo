@@ -28,6 +28,8 @@ from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 from .monster_source import usable
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
+CAUSE_S = 1.5            # Step 2: a stance change needs the bot's own up / down / jump within this window. The same
+#                          window as session_checks.CAUSE_S (the P2 check judges the controller by it; a test pins both)
 from .navigator import Leg, Navigator
 from .rope_screen import TOP_COARSE_UNCERTAINTY_MINIMAP_PX, TOP_ROWS
 from .world import World
@@ -298,6 +300,8 @@ class Controller:
         self._jg_move_t = None                             # J2: the last lining-up tap / walk (settle before the press)
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
+        self.stance = None                                 # Step 2: ('stand', p) | ('hang', rope) | None (unknown) - see
+        self._cause_t = None                               # _stance; when the bot last sent up / down / a jump
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
         self._hist = deque(maxlen=48); self._sight_fid = None   # F1: bot positions of the last FARM ticks; last picture
         self._idle_since = None                            # F1: (platform, since) of the current idle stretch
@@ -333,6 +337,9 @@ class Controller:
         self._run = []                                      # walking speed: consecutive frames only
         self._cal_t = None                                  # a start-up step needs consecutive fresh frames
         self._kw_side = None                                # the session released the keys: no walk runs on
+        if self._cause_t is not None and self._seen_t is not None and self._seen_t - self._cause_t <= CAUSE_S:
+            self.stance = None                              # Step 2: the response to the bot's own up / down / jump may
+            #  fall into this gap unseen (a grab): the stance is unknown until the next confirmed platform (review M1)
         if keep_s > 0 and self.climb_advanced:
             self._gap_keep = keep_s if self._gap_keep is None else min(self._gap_keep, keep_s)
         else:
@@ -350,6 +357,53 @@ class Controller:
         p, n = self.cand
         self.cand = (loc.platform, n + 1 if p == loc.platform else 1)
         return loc.platform if self.cand[1] >= self.cfg.confirm_frames else None
+
+    def _product(self):
+        return self.cfg.recovery and not self.cfg.validate_transitions
+
+    def _standing(self, cause):
+        """Step 2: the stance says 'standing on the current platform' and nothing since could have changed it (product
+        mode). Patrol, travel to a leg, and a jump leg still walking to its take-off point (the character stands on
+        the start platform there too: replay of M3-G run 2 - held in patrol but not in the leg's approach, the leg
+        waited 12 s for a confirmed position without a key). Not in a climb, not once a jump leg has pressed (its
+        own landing rules), and never in a walk-off leg: walking off the end IS its cause."""
+        to_take_off = (self.mode == "JUMP" and self.jphase in ("approach", "run") and self.jleg is not None
+                       and self.jleg.kind != "off")
+        return (self._product() and self.platform is not None and self.stance == ("stand", self.platform)
+                and not cause and (self.mode in ("FARM", "TRAVEL") or to_take_off))
+
+    def _stance(self, obs, loc, cause):
+        """STEP 2 - a state estimate that needs evidence (ARCHITECTURE_REVIEW_2026-12-03.md section 8; STEP2 report).
+        The localizer labels one frame from position alone; its ROPE is a fall-through ('no floor here, a rope within
+        ROPE_X'), and platform ends have zero tolerance while the coarse x is biased 0.7-1.4 px. The stance changes only
+        with a cause and a response:
+          - standing on p: a confirmed platform (_confirm);
+          - hanging on r: cause AND response - the climb key (the bot's own up / down; a jump-grab includes up) and
+            OBSERVED climbing on the leg's rope (climb_advanced: the map y moved >= 0.5 px the climb's way). A ROPE
+            reading alone is not a response: J2's in-air readings and a standing spot past a platform end read ROPE
+            too (review M2). Until the response, the climb rules decide (bounded by climb_no_move_s / the abandon);
+          - unknown: at the start (the start-up handlers keep their own rules), and after a sensing gap or invalid
+            sensing within CAUSE_S of a cause (the response may have been missed; review M1).
+        While the stance is 'standing on the current platform' and no cause occurred, a ROPE or unexplained reading
+        (valid sensing only: never 'registration not confirmed' / no offset) is held as that platform when its floor
+        still explains the marker: height within BAND, x within END_TOL of the floor's ends (Localizer.stand_fit). A
+        fall, jump or knock-back moves the marker off that floor height, so the raw reading takes over again. Returns
+        the held Loc, or None (the raw reading stands). Product mode only; strict validation is unchanged."""
+        if self.mode == "CLIMB" and self.leg is not None and self.climb_advanced:
+            self.stance = ("hang", self.leg.rope)
+        elif cause and (loc.offset is None or loc.reason.startswith("registration not confirmed")):
+            self.stance = None
+        if (not self._standing(cause) or obs is None or obs.marker is None or loc.offset is None
+                or not (loc.status == "ROPE" or loc.reason.startswith(("between surfaces", "no surface below")))):
+            return None
+        h = self.loc.height()
+        gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
+        fit = self.loc.stand_fit(self.platform, gx, gy, h) if h is not None else None
+        if fit is None or fit > BAND:
+            return None
+        was = f"rope {loc.rope}" if loc.status == "ROPE" else loc.reason
+        return replace(loc, status="PLATFORM", platform=self.platform, x=gx, y=None, rope=None, verified_link=None,
+                       reason=f"stance: standing on platform {self.platform} (read {was}; no up / down / jump since)")
 
     def _span(self, p, gx):
         """walkable span of the platform, narrowed to the physical edges found while walking (the game can stop the
@@ -420,7 +474,10 @@ class Controller:
             self._pause_t = None
         if it.state != "RECOVER":
             self._step = None; self._prb = None
-        toks = (it.action or "").replace("tap_", "").split("+")
+        toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")   # (executor: jump_up
+        #  holds up + one jump pulse; the controller does not emit it today - review minor 3)
+        if {"up", "down", "jump"} & set(toks):
+            self._cause_t = now                               # Step 2: the bot's own up / down / jump - a cause
         side = "left" if "left" in toks else "right" if "right" in toks else None
         if side is not None:
             self._last_walk = (side, now)                     # the bot's own last walk (the way it came)
@@ -481,14 +538,21 @@ class Controller:
         n = self.cfg.confirm_frames             # standing still in BOTH axes (a jump-grab can keep the height, O3 run A)
         self.gxs = (self.gxs + [loc.x])[-10:] if loc.x is not None else []
         self._still = still and len(self.gxs) >= n and max(self.gxs[-n:]) - min(self.gxs[-n:]) < 0.25
-        if (loc.status == "UNCERTAIN" and self.platform is not None and loc.x is not None and loc.y is not None
-                and still and not self.loc.near_rope(loc.x, loc.y)):
+        cause = self._cause_t is not None and now - self._cause_t <= CAUSE_S
+        held = self._stance(obs, loc, cause)
+        if held is not None:
+            loc = held
+        elif (loc.status == "UNCERTAIN" and self.platform is not None and loc.x is not None and loc.y is not None
+                and still and (self._standing(cause) or not self.loc.near_rope(loc.x, loc.y))):
             # (a rope at this height only: M3-G runs 3b/3c - rope 1 hangs ~44 px higher on another level at the same x)
             # STANDING STILL over the current platform where the frozen floor is a little off (M2-V run 2: 1.5 px at
             # the right end of Ant Tunnel I platform 3 after a knock-back; the mock's platform 0 near x 36: 1.6 px).
             # The established marker height stays (Localizer); a map-space height that does not change is neither a
             # jump nor a fall, and no rope is near: the character stands on that platform. Before, such spots only resolved by corrupting
             # the height for the rest of the session.
+            # Step 2: where the stance says 'standing on this platform' (no up / down / jump since), the rope guard is
+            # replaced by that evidence - a character cannot hang without pressing up or down. Elsewhere (strict
+            # validation, a climb or jump leg, a stance that is hanging or unknown) the guard is unchanged.
             fb = self.loc.floor_below(loc.x, loc.y)
             if fb is not None and fb[1] == self.platform and H_MIN <= fb[0] <= H_MAX:
                 loc = replace(loc, status="PLATFORM", platform=self.platform, reason="")
@@ -509,6 +573,7 @@ class Controller:
         stable = self._confirm(loc)
         if stable is not None:                               # Step 1: a confirmed platform ends the pause episode
             self._probe_cycle = self._probe_rung = 0; self._probe_moved = False
+            self.stance = ("stand", stable)                  # Step 2: confirmed standing
         if (stable is not None and not self.height_trusted and loc.status == "PLATFORM" and not loc.reason
                 and obs is not None and obs.marker is not None
                 and self._single_floor(loc.x, obs.marker[1] - loc.offset[1])):
@@ -539,9 +604,13 @@ class Controller:
         if stable is not None and self.platform is None:
             self.platform = stable; self.nav.arrive(stable)
         if (self.mode == "TRAVEL" and self.leg is not None and self.leg.direction == "up" and loc.status == "ROPE"
-                and loc.rope == self.leg.rope and loc.verified_link):
+                and loc.rope == self.leg.rope and loc.verified_link and not self._standing(cause)):
             # natural entry: up is held during the final approach, so the game can grab THE LEG'S rope before the
             # "reached" decision - that is the climb (an unplanned rope stays unhandled here: recovery milestone)
+            # Step 2 (product mode): never while the stance is 'standing here' with no up / down / jump since - a grab
+            # needs one. Monkey Swamp I session 2: a ROPE reading while lining up a J2 leg with walk taps (no up) was
+            # taken for a grab and pre-empted the jump; the character stood on platform 13 (operator-confirmed). An
+            # unknown stance (after a gap, review M1) enters as before; the climb rules then check the response.
             self.mode, self.mode_t, self.progress = "CLIMB", now, None
         if self.mode == "CLIMB":
             return self._climb(obs, loc, now)

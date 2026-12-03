@@ -25,6 +25,11 @@ H_MIN, H_MAX = 1.0, 10.0
 # 1,426 recorded positions as starts: wrong start platforms 27 -> 0 (the remaining 14 'differences' are positions whose
 # recorded label came from that faulty calibration; the band calibrates them on the ground, heights 3.76-4.95).
 CAL_MIN, CAL_MAX = 2.5, 6.5
+# STEP 2 (architectural review 2026-12-03, section 8): the coarse x is biased by 0.7-1.4 minimap px, with a sign and
+# size that differ per map (measured: Ant Tunnel I, FSoE, Monkey Swamp I), while platform ends have zero tolerance in
+# locate(). A character KNOWN to stand on a platform (Controller stance) is therefore tested against that platform's
+# floor with the ends extended by END_TOL (stand_fit). locate() itself is unchanged.
+END_TOL = 1.5
 HIST, MIN_N, MODE_SHARE = 300, 20, 0.3
 CONFIRM_POSITIONS = 3                 # other positions that confirm a start height (= the controller's confirm_frames)
 VOTES = 5
@@ -204,6 +209,22 @@ class Localizer:
                 d = abs(g - h)
                 if p not in best or d < best[p]:
                     best[p] = d
+        return best
+
+    def stand_fit(self, p, gx, gy, h, tol=END_TOL):
+        """Step 2: how well 'standing on platform p' explains this marker - the smallest |gap - h| over p's floors whose
+        x span, extended by tol at both ends, contains gx (the floor height taken at the span's nearest point); None if
+        no floor of p is that close in x. A candidate test for a stance the controller already holds, never a label."""
+        best = None
+        for i, (a, b, c, d) in enumerate(self.j["floors"]):
+            if a == c or self.g["platform_of"][i] != p:
+                continue
+            lo, hi = (a, c) if a < c else (c, a)
+            if not lo - tol <= gx <= hi + tol:
+                continue
+            x = min(max(gx, lo), hi)
+            e = abs((b + (d - b) * (x - a) / (c - a)) - gy - h)
+            best = e if best is None else min(best, e)
         return best
 
     def near_rope(self, gx, gy):

@@ -19,7 +19,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smart_patrol_sim as S  # noqa: E402
-from f1_replay import replay  # noqa: E402
+from f1_replay import replay as _replay  # noqa: E402
+from unittest import mock  # noqa: E402
+from msbot.smart_patrol.controller import Controller  # noqa: E402
+
+
+def replay(*a, **k):
+    """Step 2 (test_smart_patrol_stance) holds platform 13 at this recording's ambiguous spot, so the false natural
+    entry and the 117 s pause these Step 1 tests need no longer arise in it. The REPLAYED ticks therefore run on the
+    pre-Step-2 decision path (the stance's product-mode seam off, a test-only patch). Afterwards the stance is set
+    UNKNOWN (as after a sensing gap), so it cannot explain the spot: the ticks a test sends next run the current code,
+    Step 1 included, with no hold - the situation Step 1 must still handle."""
+    with mock.patch.object(Controller, "_product", lambda self: False):
+        ctl, out = _replay(*a, **k)
+    ctl.stance = None
+    return ctl, out
 from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, VitalObs  # noqa: E402
 from msbot.smart_patrol import session_checks as SC  # noqa: E402
 from msbot.smart_patrol.controller import SmartPatrolConfig  # noqa: E402
