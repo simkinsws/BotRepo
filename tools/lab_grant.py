@@ -14,8 +14,13 @@ account prevents that without Windows account / UAC changes, which the user has 
 (lab client in front per key-down, leases, watchdog, F12, key release) stay the safety.
 Every write / revoke is appended to data_lab/lab_grants.log.
 
+CAPABILITIES beyond movement (2026-12-03): combat, potions and the native R-B8 pre-pass are each covered ONLY by their
+own explicit flag (--combat, --potions, --native; combat and potions also need --input). A grant without that flag -
+every movement grant - never covers them (check_capability). A capability is used live only if, in addition, its
+*_LIVE_APPROVED constant in tools/smart_patrol_session.py is True (a reviewed commit): two independent approvals.
+
   python -m tools.lab_grant --quote "<the user's approval, verbatim>" --hours 8 --map 100040000 --sessions 10 \
-         --max-seconds 90 --total-minutes 30 [--input]
+         --max-seconds 90 --total-minutes 30 [--input] [--combat] [--potions] [--native]
   python -m tools.lab_grant --show        python -m tools.lab_grant --revoke"""
 import argparse
 import json
@@ -29,6 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GRANT_FILE = ROOT / "data_lab" / "lab_authorization.json"          # fixed; tests patch this attribute
 OPERATOR_FILE = ROOT / "data_lab" / "lab_operator_batch.json"      # a live, operator-confirmed batch (see below)
 MAX_HOURS, MAX_SESSIONS, MAX_SESSION_S, MAX_TOTAL_MIN = 12.0, 20, 300.0, 60.0
+CAPABILITIES = ("combat", "potions", "native")      # beyond input / warp: each only by its own explicit flag
+NEEDS_INPUT = ("combat", "potions")                 # they press keys: never without input
 
 
 def operator_console():
@@ -46,11 +53,13 @@ def operator_console():
         return False
 
 
-def write_operator_batch(map_id, max_session_s, total_minutes, pid):
-    """the runner, AFTER the operator typed YES at a console, records the live batch for its sessions to verify."""
+def write_operator_batch(map_id, max_session_s, total_minutes, pid, capabilities=()):
+    """the runner, AFTER the operator typed YES at a console, records the live batch for its sessions to verify.
+    capabilities: the ones the operator's question NAMED and the YES therefore covered (nothing else)."""
     OPERATOR_FILE.parent.mkdir(parents=True, exist_ok=True)
     OPERATOR_FILE.write_text(json.dumps(dict(pid=int(pid), map=str(map_id), max_session_s=float(max_session_s),
-                                             expires_at=time.time() + total_minutes * 60 + 60)))
+                                             expires_at=time.time() + total_minutes * 60 + 60,
+                                             capabilities=sorted(c for c in capabilities if c in CAPABILITIES))))
 
 
 def operator_batch_is(pid):
@@ -132,6 +141,36 @@ def check_warp(map_id, now=None):
         return f"unreadable lab grant ({e!r})"
 
 
+def check_capability(map_id, cap, now=None):
+    """None if a valid grant for this map ALSO covers the capability `cap` explicitly (`cap: true`; combat and potions
+    also need input), else why not. A grant that only covers movement never covers any of them."""
+    if cap not in CAPABILITIES:
+        return f"unknown capability {cap!r}"
+    why = check(map_id, 1, 0.0, 0.0, cap in NEEDS_INPUT, now, count_usage=False)
+    if why:
+        return why
+    try:
+        return None if json.loads(GRANT_FILE.read_text()).get(cap) is True else f"the lab grant does not cover {cap}"
+    except Exception as e:
+        return f"unreadable lab grant ({e!r})"
+
+
+def check_batch_capability(cap, map_id, parent_pid, alive, now=None):
+    """None if a lab batch SESSION may use the capability `cap`: the user's grant covers it explicitly, or the session's
+    parent is the live operator-confirmed batch whose question named it (same conditions as check_batch_session)."""
+    if check_capability(map_id, cap, now) is None:
+        return None
+    now = time.time() if now is None else now
+    try:
+        r = json.loads(OPERATOR_FILE.read_text())
+        if (parent_pid and int(r["pid"]) == int(parent_pid) and alive(int(parent_pid)) and now < float(r["expires_at"])
+                and str(r["map"]) == str(map_id) and cap in (r.get("capabilities") or [])):
+            return None
+    except Exception:
+        pass
+    return f"neither the lab grant nor an operator-confirmed batch covers {cap}"
+
+
 def consume_session(map_id, max_seconds, input_needed):
     """spend ONE of the grant's sessions (just before a session starts). None if done, else why not."""
     why = check(map_id, 1, max_seconds, 0.0, input_needed)
@@ -158,8 +197,16 @@ def main(argv=None):
     ap.add_argument("--input", action="store_true", help="the grant covers game input (default: DRY capture only)")
     ap.add_argument("--warp", action="store_true", help="the grant also covers relocation with the GM warp command "
                     "to its maps (tools/lab_warp.py; needs --input)")
+    ap.add_argument("--combat", action="store_true", help="the grant also covers COMBAT (attacks; needs --input). Used "
+                    "live only while COMBAT_LIVE_APPROVED is also True")
+    ap.add_argument("--potions", action="store_true", help="the grant also covers HP / MP POTIONS (needs --input). Used "
+                    "live only while POTIONS_LIVE_APPROVED is also True")
+    ap.add_argument("--native", action="store_true", help="the grant also covers the NATIVE R-B8 pre-pass. Used live "
+                    "only while NATIVE_LIVE_APPROVED is also True")
     ap.add_argument("--show", action="store_true"); ap.add_argument("--revoke", action="store_true")
     a = ap.parse_args(argv)
+    if (a.combat or a.potions) and not a.input:
+        print("--combat / --potions need --input (they press keys): nothing written"); return 2
     if a.show:
         print(GRANT_FILE.read_text() if GRANT_FILE.exists() else "no lab grant"); return 0
     if a.revoke:                          # ends EVERYTHING: running batch sessions re-check every second and stop
@@ -170,10 +217,12 @@ def main(argv=None):
     if not a.quote or not a.quote.strip() or not a.map:
         print("--quote (the user's approval, verbatim) and --map are required"); return 2
     now, hours = time.time(), max(0.0, min(a.hours, MAX_HOURS))
+    caps = [c for c in CAPABILITIES if getattr(a, c)]
     g = dict(quote=a.quote.strip(), granted_at=now, expires_at=now + hours * 3600, maps=a.map, input=bool(a.input),
-             warp=bool(a.warp and a.input),
+             warp=bool(a.warp and a.input), **{c: c in caps for c in CAPABILITIES},
              max_sessions=max(1, min(a.sessions, MAX_SESSIONS)), max_session_s=min(a.max_seconds, MAX_SESSION_S),
-             max_total_min=min(a.total_minutes, MAX_TOTAL_MIN), mode="product, movement only",
+             max_total_min=min(a.total_minutes, MAX_TOTAL_MIN),
+             mode="product, movement only" if not caps else "product, movement + " + ", ".join(caps),
              expires=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now + hours * 3600)))
     GRANT_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = GRANT_FILE.with_name(GRANT_FILE.name + ".tmp")              # atomic: a running batch never reads half a grant

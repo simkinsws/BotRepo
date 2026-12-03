@@ -7,7 +7,10 @@ never a target (the session tool's gates refuse it).
 Who may start it: the operator at an interactive CONSOLE (input: ONE typed YES for the whole batch; the runner then
 records itself as a live operator-confirmed batch that its sessions verify), or anything else (an agent, a script,
 NUL / piped stdin) only under a valid lab grant (tools/lab_grant.py: the user's approval, expiry, map, bounds;
-`input: true` for --input), checked before the batch and before every session. Every session still passes
+`input: true` for --input), checked before the batch and before every session.
+Capabilities beyond movement (--combat, --potions, --rb8-native): each needs its OWN explicit authorization - the
+grant's flag for it, or the operator's YES to a question that names it - checked at the start and every second; a
+movement grant never covers them. The session tool also needs the capability's *_LIVE_APPROVED constant. Every session still passes
 every gate of tools/smart_patrol_session.py (lab environment + lab client in the foreground per key-down, map
 registration, leases, watchdog, F12, key release on exit).
 
@@ -64,11 +67,24 @@ def parse(argv=None):
     ap.add_argument("--rb8-native", action="store_true",
                     help="with --rb8-log: passed to every session. OFF by default; the session tool itself ignores it on "
                          "the real game window until the native path is approved there")
+    ap.add_argument("--combat", action="store_true",
+                    help="CAPABILITY: passed to every session (needs --input and --rb8-log). The batch refuses it unless "
+                         "the lab grant (or the operator's confirmation) covers combat explicitly; the session tool "
+                         "also needs COMBAT_LIVE_APPROVED")
+    ap.add_argument("--potions", action="store_true",
+                    help="CAPABILITY: passed to every session (needs --input). Refused unless the lab grant (or the "
+                         "operator's confirmation) covers potions explicitly; the session tool also needs "
+                         "POTIONS_LIVE_APPROVED")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
     if a.rb8_native and not a.rb8_log:
         ap.error("--rb8-native needs --rb8-log")
+    if a.combat and not (a.input and a.rb8_log):
+        ap.error("--combat needs --input and --rb8-log")
+    if a.potions and not a.input:
+        ap.error("--potions needs --input")
+    a.capabilities = [c for c, on in (("combat", a.combat), ("potions", a.potions), ("native", a.rb8_native)) if on]
     if a.probe:                                   # an experiment: ONE session, no hang share (review: grant scope)
         a.sessions, a.hang_share = 1, 0.0
     a.sessions = max(1, min(a.sessions, MAX_SESSIONS)); a.total_minutes = min(a.total_minutes, MAX_TOTAL_MIN)
@@ -198,6 +214,8 @@ def summarize(k, sdir, killed, rc, length, hang_requested):
                 climbs_verified=sum(1 for r in climbs if r.get("verified")),
                 climbs_unverified=sum(1 for r in climbs if not r.get("verified")),
                 events=(sm or {}).get("events"), hang_requested=hang_requested,
+                features={k: v for k, v in ((sm or {}).get("features") or {}).items()
+                          if k in ("combat", "potions", "native", "notes")} or None,
                 frames=len(list((d / "frames").glob("*.jpg"))) if d is not None and (d / "frames").exists() else 0)
 
 
@@ -258,9 +276,11 @@ def make_gif(d, out, label):
 
 
 def report(bdir, a, results, why):
-    (bdir / "batch.json").write_text(json.dumps(dict(map=a.map, input=a.input, sessions=results, stopped=why),
-                                                indent=1, default=str))
-    lines = [f"# Lab batch {bdir.name} - map {a.map}, {'INPUT' if a.input else 'DRY'}", "",
+    caps = getattr(a, "capabilities", [])
+    (bdir / "batch.json").write_text(json.dumps(dict(map=a.map, input=a.input, capabilities=caps, sessions=results,
+                                                     stopped=why), indent=1, default=str))
+    lines = [f"# Lab batch {bdir.name} - map {a.map}, {'INPUT' if a.input else 'DRY'}"
+             + (f", capabilities requested: {', '.join(caps)}" if caps else ""), "",
              f"Batch end: {why or 'all sessions done'}", "",
              "| # | start | active after s | climbs verified / unverified | falls recovered | start-up steps | end |",
              "|---|---|---|---|---|---|---|"]
@@ -285,16 +305,21 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     agent = os.environ.get("CLAUDECODE") == "1" or not LG.operator_console()
     if agent:
         g = check(a.map, a.sessions, a.max_seconds, a.total_minutes, a.input)
+        for cap in a.capabilities:                                     # each beyond movement: explicitly, or refused
+            g = g or LG.check_capability(a.map, cap)
         if g:
             print(f"refused: {g}"); return 4
         confirm = lambda: "YES"                                       # noqa: E731 - the grant is the user's approval
     if a.input:
+        what = "movement only" if not a.capabilities else "movement + " + ", ".join(c.upper() for c in a.capabilities)
         ask = confirm or (lambda: input(
             f"\nLAB BATCH: SEND KEYS in {a.sessions} sessions of {a.min_seconds:.0f}-{a.max_seconds:.0f} s on map "
-            f"{a.map} (product mode, movement only; total <= {a.total_minutes:.0f} min; STOP file or F12 to stop)? "
+            f"{a.map} (product mode, {what}; total <= {a.total_minutes:.0f} min; STOP file or F12 to stop)? "
             f"Type YES: ").strip())
         if ask() != "YES":
             print("not confirmed: no session started"); return 3
+    # (a DRY operator batch writes no operator record: its sessions cannot prove a capability and ignore --rb8-native
+    #  on the real game window; --combat / --potions need --input anyway)
     bdir = (Path(a.out) if a.out else ROOT / "data_lab" / "lab_batches") / ("batch_" + time.strftime("%Y%m%d-%H%M%S"))
     bdir.mkdir(parents=True)
     child = child or [sys.executable, "-m", "tools.smart_patrol_session"]
@@ -308,7 +333,10 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
         """None while this batch may go on: the grant (agent batch) / its own operator record (operator batch).
         Checked before every session AND every second during it: a revocation stops the RUNNING session."""
         if agent:                                                      # validity (its sessions are counted on start)
-            return check(a.map, 1, a.max_seconds, a.total_minutes, a.input, count_usage=False)
+            why = check(a.map, 1, a.max_seconds, a.total_minutes, a.input, count_usage=False)
+            for cap in a.capabilities:                                 # a grant replaced without it stops the session
+                why = why or LG.check_capability(a.map, cap)
+            return why
         if operator and not LG.operator_batch_is(os.getpid()):
             return "operator batch record revoked"
         return None
@@ -316,7 +344,7 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     p, stopf, video, revoked = None, None, None, None
     try:
         if operator:                                                   # its sessions verify THIS live runner
-            LG.write_operator_batch(a.map, a.max_seconds, a.total_minutes, os.getpid())
+            LG.write_operator_batch(a.map, a.max_seconds, a.total_minutes, os.getpid(), a.capabilities)
         if a.video:                                                    # one continuous MP4 for the whole batch
             try:
                 video = LV.start(bdir, a.milestone, a.total_minutes, os.getpid())
@@ -344,6 +372,8 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             cmd += ["--probe", a.probe] if a.probe else []
             cmd += ["--rb8-log"] if a.rb8_log else []
             cmd += ["--rb8-native"] if a.rb8_native else []
+            cmd += ["--combat"] if a.combat else []
+            cmd += ["--potions"] if a.potions else []
             lo = min(3.0, length / 3)
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None
