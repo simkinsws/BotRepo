@@ -741,7 +741,9 @@ class Controller:
                 if win is not None:                                  # J1: the interval already holds over the speed
                     m = 0.0                                          # band (a 1 px inner interval never settled at Haste)
                 if not lo + m <= loc.x <= hi - m:
-                    near = abs(loc.x - tx) <= self.cfg.tap_px                  # close: short taps (rope alignment's
+                    near = abs(loc.x - tx) <= self.cfg.tap_px + (                # J1: taps well before a side interval
+                        self.walk_speed_steady * JM.STOP_S if win is not None else 0.0)   # (lag + glide, review)
+                    #  close: short taps (rope alignment's
                     act = ("tap_" if near else "") + ("left" if loc.x > tx else "right")   # action; live HHG II: held
                     return Intent("JUMP", act, f"jump leg: to the take-off interval {lo + m:.1f}..{hi - m:.1f}",
                                   self.platform)                          # walks overshot a 1 px window for 12 s)

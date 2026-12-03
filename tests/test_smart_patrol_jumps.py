@@ -242,6 +242,19 @@ class TestJ1StandingSideJumps(unittest.TestCase):
                         self.assertTrue(t1 - 0.002 <= d / (k * v) <= t2 + 0.002, (mid, p, q, v, x0, k))
                         self.assertGreaterEqual(k * v * td - d, JM.LAND_IN - 0.01, (mid, p, q, v, x0, k))   # rounding
 
+    def test_no_interval_that_would_overshoot_the_target_far_end(self):
+        c = self.map_ctl("100040000")
+        e = next(x for x in c.jump_edges[9] if x.to == 13)
+        span = c._span(9, (c.world.spans[9][0][0] + c.world.spans[9][-1][1]) / 2)
+        self.assertIsNone(JM.stand_side_window(e, 40.0, c.jump_px, span))   # as takeoff(): would fly past 13
+        short = JM.JumpEdge(e.start, e.to, "side", e.x, e.direction, e.rise, 2.0)
+        self.assertIsNone(JM.stand_side_window(short, 8.2, c.jump_px, span))  # a 2 px target: no standing plan
+        w = JM.stand_side_window(e, 11.7, c.jump_px, span)
+        vh = JM.STAND_SIDE_K[1] * 11.7
+        td = JM.APEX_S * (1 + (1 - e.rise / c.jump_px) ** 0.5)
+        for x0 in w:                                               # fastest landing + the held walk stays on 13
+            self.assertLessEqual(vh * td - abs(e.x - x0) + 11.7 * (JM.HOLD_S - td), e.room - 0.5 + 0.01)
+
     def test_no_interval_falls_back_to_the_running_side_jump_and_the_switch(self):
         c = self.map_ctl("104040001"); c.walk_speed_steady = 6.6
         e = next(x for x in c.jump_edges[8] if x.to == 2)
@@ -262,10 +275,12 @@ class TestJ1StandingSideJumps(unittest.TestCase):
         tx, win = c._side_plan(e)
         it = c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=52.5), 0.0, tx, win=win)
         self.assertIn("standing side jump", it.reason)
-        it = c._jump(None, Loc("PLATFORM", platform=9, x=52.5), None, 0.5)
-        self.assertEqual(it.action, "right")                       # far: walk toward the interval
+        it = c._jump(None, Loc("PLATFORM", platform=9, x=50.0), None, 0.5)
+        self.assertEqual(it.action, "right")                       # far (> tap_px + v x STOP_S): walk toward it
         it = c._jump(None, Loc("PLATFORM", platform=9, x=57.5), None, 0.6)
         self.assertEqual(it.action, "tap_left")                    # past it, close: tap back
+        it = c._jump(None, Loc("PLATFORM", platform=9, x=win[0] - 4.0), None, 0.65)
+        self.assertEqual(it.action, "tap_right")                   # 4 px short: taps already (lag + glide, review)
         x = next(k + 0.5 for k in range(int(win[0]) - 1, int(win[1]) + 1) if win[0] <= k + 0.5 <= win[1])
         with mock.patch.object(c, "_marker_still", return_value=False):
             it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 0.7)

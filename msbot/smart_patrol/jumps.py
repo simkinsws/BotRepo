@@ -232,13 +232,17 @@ def takeoff(edge, speed, jump, span=None):
 # same session). A still character also makes the lag harmless: it does not move before the jump starts.
 STAND_SIDE_K = (0.75, 0.95)   # horizontal speed of a standing directional jump / walking speed: band around 0.88
 LAND_IN = 0.5                 # minimap px: the character comes down at least this far inside q's near edge
+STOP_S = 0.45                 # s: frame-to-key lag (up to ~0.3 s live) + glide (2-3 px at 11.5 px/s): the approach to a
+                              # standing side interval taps (never a held walk) within walking speed x this of it
+HOLD_S = 2 * APEX_S + 0.05    # s: the jump leg holds the direction this long after the press ('fly' phase)
 
 
 def stand_side_window(edge, speed, jump, span):
     """side jump from a standstill: (lo, hi) of the take-off x on the start platform such that, for EVERY horizontal
     speed in STAND_SIDE_K x speed, the feet cross q's near edge inside the CLEAR window (as takeoff()) and come down
-    >= LAND_IN inside q; within span's ends by 0.3; and containing a point of the marker's x grid (k + 0.5 - the
-    position is observed in 1 px steps, so a narrower interval could never be confirmed). None if there is none."""
+    >= LAND_IN inside q but never past its far end (incl. the walk while the direction is still held, review); within
+    span's ends by 0.3; and containing a point of the marker's x grid (k + 0.5 - the position is observed in 1 px
+    steps, so a narrower interval could never be confirmed). None if there is none."""
     need = edge.rise + CLEAR
     if speed <= 0 or need >= jump or span is None:
         return None
@@ -247,6 +251,7 @@ def stand_side_window(edge, speed, jump, span):
     td = APEX_S * (1 + (1 - edge.rise / jump) ** 0.5)                 # descending through q's surface height
     vl, vh = STAND_SIDE_K[0] * speed, STAND_SIDE_K[1] * speed
     dmin, dmax = vh * t1, min(vl * t2, vl * td - LAND_IN)             # distance from the take-off to q's near edge
+    dmin = max(dmin, vh * td + speed * max(HOLD_S - td, 0.0) - (edge.room - 0.5))   # no overshoot of q's far end
     if dmax < dmin:
         return None
     s = 1 if edge.direction == "right" else -1
