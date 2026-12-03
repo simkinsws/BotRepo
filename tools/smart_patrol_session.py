@@ -126,6 +126,8 @@ def parse(argv=None):
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--input", action="store_true")
     ap.add_argument("--jump-grab", action="store_true")
+    ap.add_argument("--stand-jump-grab", action="store_true",
+                    help="J2: ropes out of reach of 'up' by a STANDING jump-grab (implies --jump-grab)")
     ap.add_argument("--estop-test", action="store_true")
     ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)
@@ -516,8 +518,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         combat = False; feat_notes.append(f"--combat off: R-B8 is not running ({rb8_err})"); print(feat_notes[-1])
         keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions)
     ctl = Controller(GG.load(GC.ROOT / e["json"]), farm_cfg,
-                     SmartPatrolConfig(enabled=True, movement_only=not combat, jump_grab=args.jump_grab,
-                                       validate_transitions=args.validate))
+                     SmartPatrolConfig(enabled=True, movement_only=not combat,
+                                       jump_grab=args.jump_grab or args.stand_jump_grab,
+                                       stand_jump_grab=args.stand_jump_grab, validate_transitions=args.validate))
     ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=combat),
                              SessionLimits(max_seconds=args.seconds))
     if combat or potions:
@@ -618,7 +621,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             release_ms = round((max(ups) - estop_t) * 1000, 1) if ups else None
         summary = dict(live=live, gate=why, gate_check=gate_check, map=args.map,
                        mode="validate" if args.validate else "product",
-                       jump_grab=args.jump_grab, seconds=round(time.monotonic() - t0, 1),
+                       jump_grab=args.jump_grab or args.stand_jump_grab, stand_jump_grab=args.stand_jump_grab,
+                       seconds=round(time.monotonic() - t0, 1),
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,
                        keys_down=sum(1 for e_ in getattr(kb.kb, "events", []) if e_[0] == "down") if not live else None,

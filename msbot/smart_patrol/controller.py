@@ -75,6 +75,8 @@ class SmartPatrolConfig:
     travel_timeout_s: float = 20.0    # walking to the rope
     movement_only: bool = False       # stage 2: monsters ignored (patrol / travel / climb only, never ATTACK)
     jump_grab: bool = False           # rope entry by one jump + up where "up" alone cannot reach (OFF by default)
+    stand_jump_grab: bool = False     # J2: with jump_grab, enter such ropes by a STANDING jump-grab (stationary lining up,
+                                      # then up + jump) instead of the walking one (O2 3/3, O3 0/5); OFF by default
     grab_reach_px: float = 1.0        # rope bottom <= this above the floor: "up" alone grabs it      (ASSUMPTION)
     jump_reach_px: float = 7.0        # rope bottom <= this: reachable with jump-grab                    (ASSUMPTION)
     grab_window_s: float = 1.2        # time to get onto the rope after a jump-grab before it counts as failed
@@ -129,8 +131,12 @@ class Controller:
     def __init__(self, geojson, farm_cfg, cfg=SmartPatrolConfig()):
         self.cfg, self.farm_cfg = cfg, farm_cfg
         self.world = World(geojson); self.loc = Localizer(geojson)
-        self.nav = Navigator(self.world, cfg.grab_reach_px, cfg.jump_reach_px, cfg.jump_grab)
         self.jump_px = JM.rise_px(farm_cfg.screen_px_per_minimap_px)       # measured physics (Step 0), map scale
+        # J2: a STANDING jump-grab is planned only where the measured jump (minus its margin) plus the grab reach gets
+        # there; the walking jump-grab keeps its own reach (unchanged)
+        reach = (min(cfg.jump_reach_px, self.jump_px - JM.MARGIN + cfg.grab_reach_px) if cfg.stand_jump_grab
+                 else cfg.jump_reach_px)
+        self.nav = Navigator(self.world, cfg.grab_reach_px, reach, cfg.jump_grab)
         self.jump_edges = JM.edges(self.world, self.jump_px - JM.MARGIN) if cfg.jump_up else {}
         # platforms with an ACCESSIBLE rope leg (the navigator's own rule; review: a rope whose bottom is out of reach
         # is no way out) - jump legs start only elsewhere and lead only here
@@ -232,6 +238,7 @@ class Controller:
         self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
         self.jrun = None                                   # marker x where the current side-jump run began
         self.jwin = None                                   # J1: (lo, hi) take-off interval of a standing side jump
+        self._jg_t = None                                  # J2: when the standing jump-grab was pressed
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
@@ -1204,7 +1211,11 @@ class Controller:
         # is learned, never assumed). Down legs then aim at the corrected estimate and search the screen only within
         # CAL_WINDOW_MINIMAP_PX of it (neighbouring ropes / texture 40-48 px away stay outside). Before the first climb:
         # unchanged. Up legs: unchanged.
-        cal = self.climb_offset() if leg.direction == "down" else None
+        # J2 (2026-12-03): a rope / ladder out of reach of 'up' (entry jump_up) is entered by a STANDING jump-grab:
+        # the stationary lining up of the descents (calibrated estimate, screen), then up + jump from a standstill
+        # (standing jumps never failed live; the walking jump-grab went 0/5 in O3)
+        jg = leg.direction == "up" and leg.entry == "jump_up" and self.cfg.stand_jump_grab
+        cal = self.climb_offset() if leg.direction == "down" or jg else None
         if cal is None:
             b = self.anchor or 0.0
             dx = (leg.x + off[0]) - obs.marker[0] - b
@@ -1227,14 +1238,17 @@ class Controller:
             # (with a climb-calibrated estimate the descent may proceed without a screen hit - a ladder top is not a
             # continuous line; acceptance still needs observed rope travel and the confirmed platform)
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
-        if leg.direction == "up":
+        if leg.direction == "up" and not jg:
             return self._travel_up(obs, loc, now, leg, dx, rx)
-        # DOWN entries (unchanged): stationary lining up on the rope top, then down
+        # DOWN entries (unchanged) and J2 jump-grabs: stationary lining up on the rope, then down / up + jump
         if rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
             d = rx + self.cfg.fine_offset_px - obs.player.x
             # a retry after a failed down press must start CLOSER than the failed press (it repeated the same spot)
-            if abs(d) <= self.cfg.fine_align_px and (self.attempts == 0 or self._down_d is None or abs(d) < self._down_d):
+            if abs(d) <= self.cfg.fine_align_px and (jg or self.attempts == 0 or self._down_d is None
+                                                     or abs(d) < self._down_d):
+                if jg:
+                    return self._jump_grab(leg, now, f"screen {d:+.0f} px")
                 self._down_d = abs(d)
                 self.mode, self.mode_t, self.progress = "CLIMB", now, None
                 self.flips, self.last_tap = 0, None
@@ -1252,6 +1266,8 @@ class Controller:
         # (a tighter tolerance on retries alone could never be met and made the character tap left / right forever)
         settled = self.flips >= 2 and abs(dx) <= 1.0
         if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:
+            if jg:
+                return self._jump_grab(leg, now, f"{dx:+.1f} minimap px" + (f", offset {cal:+.2f}" if cal is not None else ""))
             self.mode, self.mode_t, self.progress = "CLIMB", now, None
             self.flips, self.last_tap = 0, None
             return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope}" +
@@ -1318,6 +1334,15 @@ class Controller:
                       f"walking to rope {leg.rope} ({d:+.0f} px), then {leg.entry or leg.direction} to {leg.to}",
                       self.platform, leg)
 
+    def _jump_grab(self, leg, now, where):
+        """J2: lined up under the leg's rope - wait until the character stands still, then up + jump (one pulse)."""
+        if not self._marker_still():
+            return Intent("TRAVEL", None, f"jump-grab: standing still under rope {leg.rope} ({where})", self.platform, leg)
+        self.mode, self.mode_t, self.progress, self._jg_t = "CLIMB", now, None, now
+        self.flips, self.last_tap = 0, None
+        return Intent("CLIMB", "up+jump", f"jump-grab at rope {leg.rope} from a standstill ({where}): to platform "
+                      f"{leg.to}", self.platform, leg)
+
     @staticmethod
     def _entry(leg, side, jump):
         """concurrent action of an up entry: keep walking `side` with up held (+ the jump of a jump-up rope)."""
@@ -1373,6 +1398,8 @@ class Controller:
             window = self.cfg.grab_window_s if leg.entry == "jump_up" else self.cfg.climb_no_move_s
             if now - started > window:
                 return self._failed(f"did not get onto rope {leg.rope}" + (" (jump-grab)" if leg.entry == "jump_up" else ""), now)
+            if leg.entry == "jump_up" and self.cfg.stand_jump_grab and self._jg_t is not None:   # J2: hold up only
+                return Intent("CLIMB", "up", f"jump-grab: holding up for rope {leg.rope}", self.platform, leg)
             if leg.direction == "up":                    # natural entry: keep walking through with up (+ jump)
                 side = "right" if self._nd is not None and self._nd[1] > 0 else "left"
                 return Intent("CLIMB", self._entry(leg, side, jump=True), f"grabbing rope {leg.rope} walking",
@@ -1395,6 +1422,11 @@ class Controller:
             if now - self.end_t <= self.cfg.climb_no_move_s:
                 return Intent("CLIMB", leg.direction, f"at the end of rope {leg.rope} (marker half a pixel beyond it)",
                               self.platform, leg)
+        if (leg.entry == "jump_up" and self.cfg.stand_jump_grab and self._jg_t is not None
+                and now - self._jg_t <= 2 * JM.APEX_S + 0.15
+                and (loc.x is None or abs(loc.x - leg.x) <= ROPE_X)):
+            # J2: in the air under the rope after the standing jump-grab - up stays held for the airtime only
+            return Intent("CLIMB", "up", f"jump-grab: in the air under rope {leg.rope}, up held", self.platform, leg)
         return self._pause(f"climbing: position {loc.status.lower()} {loc.reason}")
 
     def _failed(self, why, now):

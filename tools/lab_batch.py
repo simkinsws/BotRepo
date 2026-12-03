@@ -75,6 +75,9 @@ def parse(argv=None):
                     help="CAPABILITY: passed to every session (needs --input). Refused unless the lab grant (or the "
                          "operator's confirmation) covers potions explicitly; the session tool also needs "
                          "POTIONS_LIVE_APPROVED")
+    ap.add_argument("--stand-jump-grab", action="store_true",
+                    help="passed to every session: rope / ladder entry by a STANDING jump + up where 'up' alone cannot "
+                         "reach (J2; movement, no new capability)")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
@@ -374,6 +377,7 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             cmd += ["--rb8-native"] if a.rb8_native else []
             cmd += ["--combat"] if a.combat else []
             cmd += ["--potions"] if a.potions else []
+            cmd += ["--stand-jump-grab"] if a.stand_jump_grab else []
             lo = min(3.0, length / 3)
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None
