@@ -128,6 +128,10 @@ def parse(argv=None):
     ap.add_argument("--jump-grab", action="store_true")
     ap.add_argument("--stand-jump-grab", action="store_true",
                     help="J2: ropes out of reach of 'up' by a STANDING jump-grab (implies --jump-grab)")
+    ap.add_argument("--located-walk", action="store_true",
+                    help="P-10 option (b), OFF by default: while the character is hidden on screen but the game's "
+                         "minimap marker still locates it (LOCATED, never RECOGNIZED), the patrol walks on along the "
+                         "platform; the 3 s character-loss stop is unchanged. Product mode only (not with --validate)")
     ap.add_argument("--estop-test", action="store_true")
     ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)
@@ -157,6 +161,8 @@ def parse(argv=None):
         ap.error("--rb8-native needs --rb8-log")
     if a.combat and not a.rb8_log:
         ap.error("--combat needs --rb8-log (R-B8 is the monster source)")
+    if a.located_walk and a.validate:
+        ap.error("--located-walk is product mode only (not with --validate)")
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
 
@@ -520,7 +526,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     ctl = Controller(GG.load(GC.ROOT / e["json"]), farm_cfg,
                      SmartPatrolConfig(enabled=True, movement_only=not combat,
                                        jump_grab=args.jump_grab or args.stand_jump_grab,
-                                       stand_jump_grab=args.stand_jump_grab, validate_transitions=args.validate))
+                                       stand_jump_grab=args.stand_jump_grab, validate_transitions=args.validate,
+                                       located_walk=args.located_walk))
     ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=combat),
                              SessionLimits(max_seconds=args.seconds))
     if combat or potions:
@@ -622,6 +629,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         summary = dict(live=live, gate=why, gate_check=gate_check, map=args.map,
                        mode="validate" if args.validate else "product",
                        jump_grab=args.jump_grab or args.stand_jump_grab, stand_jump_grab=args.stand_jump_grab,
+                       located_walk=args.located_walk,
                        seconds=round(time.monotonic() - t0, 1),
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),
                        ram_mb=[r for r in rams if r is not None][-1:] or None, estop_release_ms=release_ms,

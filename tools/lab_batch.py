@@ -78,6 +78,10 @@ def parse(argv=None):
     ap.add_argument("--stand-jump-grab", action="store_true",
                     help="passed to every session: rope / ladder entry by a STANDING jump + up where 'up' alone cannot "
                          "reach (J2; movement, no new capability)")
+    ap.add_argument("--located-walk", action="store_true",
+                    help="passed to every session: P-10 option (b) - while the character is hidden on screen but the "
+                         "game's minimap marker locates it, the patrol walks on along the platform (movement, no new "
+                         "capability; the 3 s character-loss stop is unchanged)")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
@@ -380,6 +384,7 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             cmd += ["--combat"] if a.combat else []
             cmd += ["--potions"] if a.potions else []
             cmd += ["--stand-jump-grab"] if a.stand_jump_grab else []
+            cmd += ["--located-walk"] if a.located_walk else []
             lo = min(3.0, length / 3)
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None

@@ -463,6 +463,16 @@ class NativeRb8(FakeRb8):
         return {"state": self.state, "reason": self.reason, "fatal": self.fatal}
 
 
+class TestLocatedWalkSwitch(unittest.TestCase):
+    """--located-walk (P-10 option (b), 2026-12-03): off by default, product mode only."""
+
+    def test_off_by_default_and_never_with_validate(self):
+        self.assertFalse(T.parse([]).located_walk)
+        self.assertTrue(T.parse(["--located-walk"]).located_walk)
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            T.parse(["--located-walk", "--validate"])
+
+
 class TestRb8NativeSwitch(unittest.TestCase):
     """--rb8-native: off by default, needs --rb8-log, and has NO effect on the real game window until approved."""
 

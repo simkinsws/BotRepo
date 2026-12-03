@@ -232,10 +232,12 @@ class Localizer:
         top: a quantized marker can fall just outside a rope end)"""
         return any(abs(gx - q["x"]) <= ROPE_X and q["top"] - 6.5 <= gy <= q["bottom"] + 0.5 for q in self.g["ropes"])
 
-    def locate(self, marker, offset, prefer=None, now=None):
+    def locate(self, marker, offset, prefer=None, now=None, sample=True):
         """prefer: the platform the character is on now - kept when several floors are at marker height
         (overlapping floor chains, e.g. FSoE); otherwise the longest of them. now: monotonic s; only with it can a
-        temporary confidence dip be carried over (CARRY_S); without it (recorders, replays) the strict rule applies."""
+        temporary confidence dip be carried over (CARRY_S); without it (recorders, replays) the strict rule applies.
+        sample=False (P-10 option (b), a LOCATED tick): the reading is classified as usual, but it never becomes a
+        marker-height sample."""
         if marker is None:
             return Loc("MISSING", reason="no marker")
         if offset is None:
@@ -265,7 +267,7 @@ class Localizer:
         # Unexplained or off-floor observations must not corrupt an established calibration; they are still
         # classified with BAND as before.
         cal = self.calibration_floor(gx, gy)                 # L2: the floor a standing sample measures (band)
-        ok = cal is not None and not near_rope_end and not carried
+        ok = cal is not None and not near_rope_end and not carried and sample
         pos = (int(gx // 1), int(gy // 1))
         if ok and (h0 is None or abs(cal[0] - h0) <= 0.5):
             self.gaps.append(cal[0])

@@ -184,6 +184,20 @@ class TestOperatorBatch(unittest.TestCase):
             self.assertEqual([("--rb8-log" in c) for c in cmds], [want, want])
             self.assertNotIn("--input", cmds[0])                                # a dry batch stays dry
 
+    def test_located_walk_is_off_by_default_and_passed_to_every_session(self):
+        """--located-walk (P-10 option (b), 2026-12-03): only a pass-through; movement, no new capability."""
+        self.assertFalse(B.parse(["--map", "1"]).located_walk)
+        for argv, want in (([], False), (["--located-walk"], True)):
+            out, cmds = tmpdir(self), []
+            def spawn(cmd, yes):
+                cmds.append(list(cmd))
+                return B.spawn([c for c in cmd if c != "--located-walk"], yes)  # the stub session has no such option
+            with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}):
+                B.main(["--map", "100040000", "--out", str(out), "--sessions", "2"] + SHORT + argv, child=STUB,
+                       spawn_fn=spawn, release_fn=lambda: None, kill_grace=1.0, poll_s=0.05)
+            self.assertEqual([("--located-walk" in c) for c in cmds], [want, want])
+            self.assertNotIn("--input", cmds[0])                                # a dry batch stays dry
+
     def test_rb8_native_is_off_by_default_needs_the_log_and_is_passed_to_every_session(self):
         """--rb8-native (2026-12-02): only a pass-through; the session tool decides (and refuses it on the real game
         window until the native path is approved there)."""

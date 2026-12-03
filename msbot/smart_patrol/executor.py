@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .located import LocatedTrack
 from .rope_screen import entry_hit
 
 
@@ -154,7 +155,13 @@ class SmartPatrolSession:
         for perception_stall_s. Never an endless pause, never continuing without the component;
       - a controller WAIT with keep_walking keeps exactly that held walk key on its lease (farm loop parity);
       - S7 counts from a SENT burst: the controller's ATTACK mark is withdrawn when the gate sent none;
-      - the gate's target tracking also resets on a displacement or an accepted level change."""
+      - the gate's target tracking also resets on a displacement or an accepted level change.
+    P-10 option (b) (2026-12-03; OFF by default, SmartPatrolConfig.located_walk): a tick without a recognized character
+    on which the game's marker still locates it (msbot/smart_patrol/located.py) is LOCATED, never RECOGNIZED. The
+    controller then gets that observation (no character) and may only walk along the platform the marker confirms, or
+    let the marker end a climb in progress with the climb key released. lost_stop_s is UNCHANGED: it counts the time
+    since the last RECOGNIZED tick, so 'character lost' fires at the same moment with the switch on or off. Every other
+    tick without a character pauses with every key released, as before."""
 
     def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
                  clock=time.monotonic, attack_gate=None, notify=None):
@@ -178,6 +185,10 @@ class SmartPatrolSession:
         self.progress_ref = None; self.last_progress = clock()   # watchdog: last marker / level change / attack
         self.events = {"abandoned": 0, "displaced": 0, "late grab": 0, "edge": 0, "step back": 0, "startup step": 0,
                        "probe": 0}
+        self.located = LocatedTrack(limits.stale_s)              # P-10 (b): the LOCATED evidence chain
+        self._located_now = False; self._located_note = None
+        if controller.cfg.located_walk:
+            self.events["located"] = 0                           # LOCATED ticks (only with the switch on)
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
         self.profiler = None          # lab sessions: a msbot.stage_profile.StageProfiler (measurement only)
@@ -200,6 +211,13 @@ class SmartPatrolSession:
         return why
 
     def tick(self, obs, offset, monsters, fine=None, *, image=None):
+        self._located_now = False; self._located_note = None
+        rec = self._tick(obs, offset, monsters, fine, image=image)
+        if getattr(obs, "player", None) is None and not self._located_now:
+            self.located.reset()          # P-10 (b): LOCATED is an UNBROKEN run of ticks that began at a recognition
+        return rec
+
+    def _tick(self, obs, offset, monsters, fine=None, *, image=None):
         self._reg_score = None if offset is None else offset[2]    # logged on every row of this tick (I1a map guard)
         now = self.clock()
         self.obs = obs
@@ -234,6 +252,8 @@ class SmartPatrolSession:
                     return self._w(now, None, self._stop("character lost", "character detection"))
             else:
                 self.lost_since = None
+                if self.ctl.cfg.located_walk:
+                    self.located.recognized(obs, offset)                  # P-10 (b): where a LOCATED run may begin
             if obs.foreground is not False:
                 if obs.hp is not None and obs.hp.percent < self.lim.min_hp_pct:
                     return self._w(now, None, self._stop(f"HP {obs.hp.percent:.0f}% below {self.lim.min_hp_pct:.0f}%"))
@@ -271,9 +291,19 @@ class SmartPatrolSession:
                     return self._w(now, None, self._stop(f"no usable monster picture for {self.lim.perception_stall_s:.0f}"
                                                          f" s (recognition stalled, failed or too slow) - stopped",
                                                          "monster recognition"))
-            if obs.player is None:          # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
-                self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
-                self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
+            located = False
+            if obs.player is None:
+                if self.ctl.cfg.located_walk:                # P-10 option (b), OFF by default: LOCATED, never RECOGNIZED
+                    ready = self.ctl.located_ready()
+                    located = ready and self.located.step(obs, offset)
+                    self._located_now = located
+                    self._located_note = ("located" if located else "no: " + (
+                        self.located.why if ready else f"not in this state ({self.ctl.mode})"))
+                    if located:
+                        self.events["located"] += 1
+                if not located:             # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
+                    self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
+                    self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
             if not self.ctl.cfg.movement_only and obs.foreground is not False and obs.hp is None:
                 # Combat sessions: the farm loop's rule (D47, msbot/farm/loop.py) - a foreground frame without an HP
                 # reading releases every key at once and pauses; no attack, potion or walk on it. The stop after
@@ -297,7 +327,10 @@ class SmartPatrolSession:
             o_ctl = obs
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
-            it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
+            if located:                     # no character, no monsters, no screen measurement: the marker only
+                it = self.ctl.tick(obs, offset, None, now, None, located=True)
+            else:
+                it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:
                 self.events[it.recovered] += 1
             if it.state == "ATTACK" or it.accepted_level_change:
@@ -314,7 +347,8 @@ class SmartPatrolSession:
             if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
                 L = self.ctl.last_loc
                 on_platform = (self.ctl.mode in ("FARM", "TRAVEL") and L is not None and L.status == "PLATFORM"
-                               and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED"))
+                               and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED") and not located)
+                #  (P-10 (b): while located a potion is judged, never sent - walking only)
                 self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
                                           if on_platform else "dry_run", now)      # not on a platform: judge, send nothing
                 if self.potion_gate.status.stopped_reason:
@@ -379,6 +413,8 @@ class SmartPatrolSession:
                else round(self.ctl.climb_offset(), 2),                            # this session's learned x offset
                "walk_speed": round(getattr(self.ctl, "walk_speed", 0.0), 2),     # measured walking speed (px/s)
                "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
+        if self.ctl.cfg.located_walk:                                     # P-10 (b): only with the switch on
+            rec["located"] = getattr(self, "_located_note", None)
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)
         rec["funnel"] = f[1] if it is not None and f is not None and f[0] == now else None
         g = getattr(self.ctl, "goal", None)                               # F1: the monster goal of a route in progress
