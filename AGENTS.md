@@ -485,6 +485,12 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
 - **Closed (do not reopen without the user):** the R-B8 optimisation, alternative-architecture and standalone research milestones. Forgotten Hollow is deferred.
 - **Not approved:** a CPU budget, any change to freshness semantics, any acceptable discovery delay. Laptop performance is unmeasured.
 
+Character independence (user, 2026-12-03; MANDATORY V1 product requirement, not a character-specific fix):
+- Recognition and its fixes (P-10 first) stay character-independent and compatible with each customer's own calibration (head, name tag).
+- Never hardcode the lab character: not its name ('Admin'), appearance, colours, equipment or any other character-specific visual feature. Values learned per session from the customer's calibration are allowed.
+- Validate generalization assumptions offline in the authorized lab before claiming them. Every appearance threshold measured so far (L1, L1b) comes from ONE character.
+- Preserve every safety mechanism; never treat uncertain identity as confirmed recognition.
+
 V1 resource and privacy requirements (user, 2026-12-02):
 - Normal operation processes frames in RAM and persists no screenshot, frame or recording to disk.
 - No automatic recording in customer-facing operation. Diagnostic recording requires the user's explicit consent.
@@ -667,6 +673,16 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - Combined Step 1 + 2 live check, 2026-12-03 (user-approved; MS1 + Ant Tunnel IV 105050300, unseen; code 7e9d582 unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/STEP2_LIVE_VALIDATION_REPORT.md`): Steps 1 and 2 NOT EXERCISED (0 probes, 0 stance holds). No regression observed: 0 climbs without a cause, 0 unverified transitions, caused climbs went through.
       - MS1: 16 s, 'character lost' after the bot's own descent to the ground (P-10; stop unchanged).
       - Ant Tunnel IV: 300 s, technical criteria pass; rope 0 up abandoned twice (screen alignment alternating between two hits ~36 px apart; J2 never pressed), so coverage stayed at platforms 0 / 1.
+      - EXP (game counter in the videos): Ant Tunnel IV +2,870, all in the first ~100 s and none in the last ~200 s; MS1 +0.
+      - Repeated movement without meaningful progress did NOT activate Step 1 (Ant Tunnel IV: two ~7 s alignment oscillations, then ~120 s on platform 0 without EXP). Step 1 triggers only on a valid-sensing pause with the marker still. Nothing yet answers an unproductive session as a whole (roadmap step 5 class).
+    - User decision (2026-12-03): Steps 1 and 2 stay COMPLETED OFFLINE ENGINEERING MILESTONES; their live acceptance is still OPEN. Do not repeat the same live sessions. Do not start Step 3 yet.
+  - P-10 is a DEMONSTRATED PRODUCT BLOCKER (user, 2026-12-03): foreground vegetation ended both MS1 validation sessions. It is the current priority.
+    - Offline investigation (no code change; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_OCCLUSION_INVESTIGATION.md`): on the MS1 swamp ground 78 of 112 replayed ticks miss the character (elsewhere on MS1 19 of 5,513). Registration, marker and HP stayed valid.
+    - Every recognition step refuses correctly: head about 0.48 visible, name tag hidden by grass and once by the skill-bar HUD.
+    - A head-share rule cannot confirm identity: non-head spots inside the tracking radius reach 0.44-0.61 on 4 maps (L1b is safe only through the name tag). Appearance thresholds are also character-dependent (one lab character).
+    - The only character-independent, occlusion-proof source is the game's minimap player marker. Using it (option (b), "located, not recognized", movement only, inside the existing bounds) CHANGES the character-loss mechanism, so it needs the user's explicit decision. Not implemented.
+    - Never weaken the character-loss stop, extend its timeout or treat uncertain identity as confirmed recognition (user).
+  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
