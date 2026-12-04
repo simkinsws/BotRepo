@@ -484,10 +484,15 @@ class Controller:
                 if len(self._steady) >= 3:
                     self.walk_speed_steady = statistics.median(self._steady)
 
+    def _turn_margin(self):
+        """the speed-aware turn margin (D72): a walk glides on after its release, so it turns / stops this far before a
+        platform end - max(edge_lookahead_px, measured walking speed x turn_stop_s)."""
+        return max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
+
     def _planner_cfg(self, p, gx, off):
         a, b = self._span(p, gx)
         ya, yb = self.world.surface_y(p, a), self.world.surface_y(p, b)
-        la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)    # speed-aware turn margin
+        la = self._turn_margin()
         return replace(self.farm_cfg, left_bound=a + off[0], right_bound=b + off[0],
                        left_bound_y=ya + off[1], right_bound_y=yb + off[1], edge_lookahead_px=la)
 
@@ -515,7 +520,7 @@ class Controller:
         bounds = None
         if loc.status == "PLATFORM" and not loc.reason and loc.x is not None and loc.platform is not None:
             a, b = self._span(loc.platform, loc.x)
-            la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
+            la = self._turn_margin()
             bounds = (a + la, b - la)
         return loc, gx, gy, bounds
 
@@ -1561,7 +1566,7 @@ class Controller:
             return self._pause(f"located, not recognized: the marker does not confirm platform {p} "
                                f"({loc.reason or loc.status.lower()})")
         a, b = self._span(p, loc.x)
-        la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
+        la = self._turn_margin()
 
         def at_end(s):
             return loc.x >= b - la if s == "right" else loc.x <= a + la
@@ -1664,10 +1669,11 @@ class Controller:
           - The rope's position is ONE estimate: this session's climb calibration (descents / J2, self-calibrated from
             the game holding the character at the rope's x: Ant Tunnel I ~-0.65, FSoE ~-1.35 minimap px - learned, never
             assumed) when it exists; otherwise the confirmed screen anchor; otherwise PROVISIONALLY the median of the
-            last identity-checked hits (from the FIRST hit; hits taken right after a walk are not used: the marker
-            lags); otherwise the bare coarse prior. Before M1b the coarse branch steered toward the biased prior until
-            the anchor had 3 hits while the screen steered toward the rope (V1 vine 10: 5 reversals; Ant Tunnel I
-            O3 run C; patched for descents only by a 'seen once' rule, now replaced).
+            last identity-checked hits (from the FIRST hit; only hits taken AT REST are used: while the character moves
+            the whole-pixel marker lags 1-2 ticks); otherwise the bare coarse prior. Before M1b the coarse branch
+            steered toward the biased prior until the anchor had 3 hits while the screen steered toward the rope (V1
+            vine 10: 5 reversals; Ant Tunnel I O3 run C; patched for descents only by a 'seen once' rule, now
+            replaced).
           - The detector is asked EVERY tick at that estimate; once it comes from the screen or the calibration, down
             legs search only CAL_WINDOW_MINIMAP_PX around it (one structure held: Ant Tunnel IV, two structures 35 px
             apart won in turn). J2's above-head window is the frozen detector's own.
@@ -1693,14 +1699,22 @@ class Controller:
             b, held = 0.0, None
         # minimap px from the character to the held target (the base's arithmetic, so |dx| == tap_px decides as before)
         dx = ((leg.x + cal + off[0]) - obs.marker[0]) if cal is not None else ((leg.x + off[0]) - obs.marker[0] - b)
-        probe = replace(leg, x=leg.x - b, window=CAL_WINDOW_MINIMAP_PX if held else None)
+        probe = replace(leg, x=leg.x - b, window=CAL_WINDOW_MINIMAP_PX if held else None)   # (the detector applies
+        #  the window to down legs only: J2's above-head search keeps the frozen detector's own +-24 px)
         rx = fine(probe) if fine is not None and obs.player is not None else None
-        if rx is not None and cal is None and self.anchor is None and self._prev_walk is None:
+        if rx is not None and cal is None and self.anchor is None and self._at_rest(now):
+            # learned only from a hit taken AT REST: the target compares the marker with the screen, and while the
+            # character moves (or glides after a release) the whole-pixel marker lags 1-2 ticks (review m1, 2026-12-04;
+            # replaces 'the previous decision was not a walk', which still let the tick right after a release learn)
             self._learn_anchor(obs, loc, leg, rx)
-        if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None and (cal is None or jg):   # (J2: D67 is
-            #  approved for descents only - a jump-grab keeps the screen requirement in strict validation, review S4)
+        if (self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None and (cal is None or jg)
+                and self._at_rest(now)):   # (J2: D67 is approved for descents only - a jump-grab keeps the screen
+            #  requirement in strict validation, review S4)
             # (with a climb-calibrated estimate the descent may proceed without a screen hit - a ladder top is not a
             # continuous line; acceptance still needs observed rope travel and the confirmed platform)
+            # M1b: judged from rest, like the press it guards (presses come only from rest). While the character still
+            # moves, the whole-pixel marker lags and the held window can sit beside the rope (review m3, 2026-12-04:
+            # simulated strict descents abandoned 2x as often on this alone)
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
         if rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
@@ -1737,7 +1751,7 @@ class Controller:
         if span is not None:
             at = leg.x - dist                                        # the character, in the rope's geometry frame
             room = (at - span[0] if side == "left" else span[1] - at) - u
-            la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
+            la = self._turn_margin()
             if act == side and room < la:
                 act = "tap_" + side
         if act.startswith("tap_"):
@@ -1763,7 +1777,8 @@ class Controller:
                                      f"changes)", now)
         if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
             return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
-        self._last_walk = (side, now)                    # (also set by tick; _at_rest reads it)
+        self._last_walk = (side, now)       # the lining-up move, read by _at_rest (replaces the base's _jg_move_t; tick
+        #  records the same (side, time) for every walk / tap intent - kept here so the alignment is self-contained)
         return Intent("TRAVEL", act, why, self.platform, leg)
 
     def _travel_up(self, obs, loc, now, leg, dx, rx):

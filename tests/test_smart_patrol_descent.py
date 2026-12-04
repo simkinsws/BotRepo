@@ -14,6 +14,7 @@ import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest import mock
 
 import cv2
 
@@ -154,11 +155,16 @@ class TestDescentAlignmentRecorded(unittest.TestCase):
         out = replay(RUN_C, 4.97, 6.62, self.leg5(), 4, fine_at=lambda row: row["player_x"] - 2 if round(row["t"], 2) == 6.62 else None)
         self.assertEqual((out[-1][1].state, out[-1][1].action), ("TRAVEL", None))
         self.assertIn("down: standing still under rope 5 (screen -2 px)", out[-1][1].reason)
-        # ASSUMED: the rope still left of the character -> a tap TOWARD it once at rest (M1b), never away
-        out = replay(RUN_C, 4.97, 6.62, self.leg5(), 4, fine_at=lambda row: row["player_x"] - 9 if round(row["t"], 2) == 6.62 else None)
-        self.assertIn(out[-1][1].action, (None, "tap_left"))
-        if out[-1][1].action is None:
-            self.assertIn("lining up on rope 5 by screen (-9 px): settling", out[-1][1].reason)
+        # ASSUMED: the rope still left of the character -> at rest a tap TOWARD it (M1b), never away; while the
+        # character still moves, no key ('settling')
+        nine = lambda row: row["player_x"] - 9 if round(row["t"], 2) == 6.62 else None   # noqa: E731
+        with mock.patch.object(Controller, "_at_rest", lambda self, now: True):
+            out = replay(RUN_C, 4.97, 6.62, self.leg5(), 4, fine_at=nine)
+        self.assertEqual(out[-1][1].action, "tap_left", out[-1][1].reason)
+        with mock.patch.object(Controller, "_at_rest", lambda self, now: False):
+            out = replay(RUN_C, 4.97, 6.62, self.leg5(), 4, fine_at=nine)
+        self.assertIsNone(out[-1][1].action, out[-1][1].reason)
+        self.assertIn("lining up on rope 5 by screen (-9 px): settling", out[-1][1].reason)
 
     def test_rope_2_descents_are_unchanged(self):
         """M1b (2026-12-04): rope 2 hangs 3.0 px from platform 6's left end. The only differences allowed are the

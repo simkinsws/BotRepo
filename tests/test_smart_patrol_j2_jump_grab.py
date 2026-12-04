@@ -149,7 +149,13 @@ class TestReviewFixes(unittest.TestCase):
         c = ctl(stand_jump_grab=True, validate_transitions=True)
         leg = jump_leg(c); travelling(c, leg)
         c.climb_offsets = [-1.0, -1.0, -1.0]                         # a calibrated estimate exists
-        it = c._travel(*at(c, leg, 1.0), 1.0, fine=lambda probe: None)     # on the calibrated estimate, no screen hit
+        # M1b review m3 (2026-12-04): judged from rest, like the press it guards - while the character still moves
+        # the whole-pixel marker lags and the window can sit beside the rope: no abandon, no key yet
+        with mock.patch.object(c, "_marker_still", return_value=False):
+            it = c._travel(*at(c, leg, 1.0), 1.0, fine=lambda probe: None)
+        self.assertEqual((it.state, it.action, it.recovered), ("TRAVEL", None, None), it.reason)
+        with mock.patch.object(c, "_marker_still", return_value=True):
+            it = c._travel(*at(c, leg, 1.0), 1.5, fine=lambda probe: None)     # at rest, no screen hit
         self.assertEqual(it.recovered, "abandoned"); self.assertIn("no screen measurement", it.reason)
 
 

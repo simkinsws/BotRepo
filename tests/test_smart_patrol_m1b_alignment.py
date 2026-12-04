@@ -29,7 +29,9 @@ def vine10():
 
 
 class TestV1ClassClosedLoop(unittest.TestCase):
-    """A1 (SIMULATED). Base f3867ee in the same harness: 19 of 240 runs FELL (MEASURED in the harness, report)."""
+    """A1 (SIMULATED). Base f3867ee on this same 120-run grid: 60 FELL (poc_readiness/m1b/m1b_a1_grid.py,
+    poc_out/m1b/a1_grid_base.json). Starts are to the right only: vine 10 hangs 1.2 px inside platform 13's LEFT end,
+    so there is no standing start on its left (the catalog sweep, A3, covers both sides of every rope)."""
 
     def test_no_fall_at_vine_10(self):
         leg, out = vine10(), {}
@@ -46,7 +48,8 @@ class TestV1ClassClosedLoop(unittest.TestCase):
             self.assertIn("without nearing the left end of platform 13", why)
 
     def test_far_from_an_end_the_bound_never_intervenes(self):
-        """a rope with room on both sides: no settling wait, no end-bound abandon (the bound only acts near an end)."""
+        """a rope with room on both sides: no end-bound wait or abandon (the bound only acts near an end; ordinary
+        waits for rest happen anywhere and are not asserted here)."""
         leg = next(l for l, sp in H.legs("104040001") if l.rope == 0 and l.direction == "down")   # 23.5 px of room
         for bias in (-1.4, 0.0):
             for dx in (-4.0, 4.0):
@@ -73,7 +76,9 @@ class TestSecondStructure(unittest.TestCase):
 
 @unittest.skipUnless(V1.exists(), "V1 session log not available")
 class TestV1RecordedFrames(unittest.TestCase):
-    """A4 (REPLAY, open loop: decisions only)."""
+    """A4 (REPLAY, open loop: decisions only). The live character never stood still in this episode (the base code
+    never waited), so M1b's target - learned only from a hit taken at rest (review m1) - is not learned in this replay;
+    the closed-loop harness (TestV1ClassClosedLoop, the catalog sweep) shows the held target."""
 
     @classmethod
     def setUpClass(cls):
@@ -84,8 +89,9 @@ class TestV1RecordedFrames(unittest.TestCase):
         for r, it in self.out:
             if round(r["t"], 2) in (11.51, 11.6):                 # live: walk left, then tap left -> 2 px -> off the log
                 self.assertIn(r["action"], ("left", "tap_left"))
-                self.assertNotIn(it.action, ("left", "tap_left"), (r["t"], it.reason))
-                self.assertIn("settling", it.reason)
+                self.assertIsNone(it.action, (r["t"], it.reason))  # no key at all: M1b waits for rest (a tap's
+                self.assertTrue("settling" in it.reason or "standing still under rope 10" in it.reason, it.reason)
+                #  'settling' or the press's 'standing still'), whichever the estimate asks for
 
     def test_between_the_seen_vine_and_the_biased_prior_it_never_heads_for_the_prior(self):
         """the screen puts vine 10 at marker ~103.3, the coarse prior at 104.6: at marker 103.5 the live code tapped
