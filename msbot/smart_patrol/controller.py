@@ -381,12 +381,17 @@ class Controller:
                 and not cause and (self.mode in ("FARM", "TRAVEL") or to_take_off))
 
     def before_take_off(self):
-        """P-12 (2026-12-04): a jump leg that has NOT pressed yet, with this tick's position read on its start platform:
-        the character walks or stands there (the approach, the run-up, a walk-off before the fall shows). Once the jump
-        is pressed or the fall seen the phase is 'fly' / 'land' - set in the same tick as the press, so the press tick
-        is never included. Used by the session's potion gate only (H1 meant 'not jumping' = not airborne)."""
+        """P-12 (2026-12-04): a jump leg in its APPROACH, with this tick's position read on its start platform (the
+        controller's own reading, Step 2 stance included): the character walks, taps or stands there before the jump.
+        Used by the session's potion gate only (H1 meant 'not jumping' = not airborne).
+          - Never from the press on: every press sets 'fly' in the same controller tick, before the gate runs.
+          - Never in a side jump's 'run' (its run-up): a blocking potion pulse there delays the tick's own key by
+            potion_tap_s and could skip the ~2 px press window (review, 2026-12-04).
+          - A walk-off is included until its fall SHOWS (map y >= start + 1 px); with the coarse x bias at an end, the
+            1-2 ticks just past the edge can still read the start platform, so a potion may go out at the start of
+            the fall there (no safety mechanism involved; the landing range already assumes the walk)."""
         L = self.last_loc
-        return (self.mode == "JUMP" and self.jleg is not None and self.jphase in ("approach", "run")
+        return (self.mode == "JUMP" and self.jleg is not None and self.jphase == "approach"
                 and L is not None and L.status == "PLATFORM" and L.platform == self.jleg.start)
 
     def _stance(self, obs, loc, cause):

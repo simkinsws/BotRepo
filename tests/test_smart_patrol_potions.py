@@ -234,11 +234,10 @@ class TestJumpLegPotions(unittest.TestCase):
         return r
 
     def test_a_potion_while_walking_to_the_take_off_keeps_the_walk(self):
-        for phase in ("approach", "run"):
-            r = self.rig(phase)
-            rec = r.step(1, hp=40)[0]
-            self.assertEqual(taps(r.kb, "delete"), 1, phase); self.assertEqual(r.kb.down_keys, {"left"}, phase)
-            self.assertIn("HP potion (delete) at 40%", rec["potion"]); self.assertIsNone(r.ses.stopped)
+        r = self.rig("approach")
+        rec = r.step(1, hp=40)[0]
+        self.assertEqual(taps(r.kb, "delete"), 1); self.assertEqual(r.kb.down_keys, {"left"})
+        self.assertIn("HP potion (delete) at 40%", rec["potion"]); self.assertIsNone(r.ses.stopped)
 
     def test_a_potion_and_an_alignment_tap_in_the_same_tick_both_go_out(self):
         r = self.rig("approach", intent=Intent("JUMP", "tap_left", "jump leg: to the take-off interval 76.8..81.8", 3))
@@ -246,38 +245,76 @@ class TestJumpLegPotions(unittest.TestCase):
         self.assertEqual(taps(r.kb, "delete"), 1); self.assertEqual(taps(r.kb, "left"), 1)
         self.assertIsNone(r.ses.stopped)
 
-    def test_never_once_pressed_off_the_start_platform_on_a_rope_or_uncertain(self):
-        for phase, start, loc in (("fly", 3, "PLATFORM"), ("land", 3, "PLATFORM"), ("approach", 7, "PLATFORM"),
-                                  ("approach", 3, "UNCERTAIN"), ("approach", 3, "ROPE"), (None, 3, "PLATFORM")):
-            r = self.rig(phase, start, loc, self.APPROACH if phase == "approach" else self.AIR)
+    def test_never_in_the_run_up_once_pressed_off_the_start_platform_on_a_rope_or_uncertain(self):
+        for phase, start, loc in (("run", 3, "PLATFORM"), ("fly", 3, "PLATFORM"), ("land", 3, "PLATFORM"),
+                                  ("approach", 7, "PLATFORM"), ("approach", 3, "UNCERTAIN"), ("approach", 3, "ROPE"),
+                                  (None, 3, "PLATFORM")):
+            r = self.rig(phase, start, loc, self.APPROACH if phase in ("approach", "run") else self.AIR)
             recs = r.step(5, hp=40)
             self.assertEqual(taps(r.kb, "delete"), 0, (phase, start, loc))
             self.assertIn("(dry run) would drink HP potion", recs[0]["potion"], (phase, start, loc))
 
-    def test_the_real_ms1_drop_leg_9_to_6_is_before_take_off_until_its_press_tick(self):
-        from unittest import mock
+    @staticmethod
+    def real(mid):
         from msbot import geometry_catalog as GC
-        from msbot.smart_patrol import geograph, jumps as JM
-        c = Controller(geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps["107000401"]["json"]), POT,
-                       SmartPatrolConfig(enabled=True))
+        from msbot.smart_patrol import geograph
+        return Controller(geograph.load(GC.ROOT / GC.Catalog(GC.ROOT).maps[mid]["json"]), POT,
+                          SmartPatrolConfig(enabled=True))
+
+    @staticmethod
+    def at(c, x, t, still=False, p=None, y=None):
+        """one controller jump-leg tick at map x (the session sets last_loc to the same reading first)."""
+        from unittest import mock
+        c.last_loc = Loc("PLATFORM", platform=c.jleg.start if p is None else p, x=x, y=y)
+        with mock.patch.object(c, "_marker_still", return_value=still):
+            return c._jump(None, c.last_loc, None, t)
+
+    def test_the_real_ms1_drop_leg_9_to_6_is_before_take_off_until_its_press_tick(self):
+        from msbot.smart_patrol import jumps as JM
+        c = self.real("107000401")
         e = next((x for x in JM.drop_edges(c.world, c.jump_px - JM.MARGIN).get(9, ())     # geometry: the edge itself
                   if x.to == 6 and x.kind == "drop"), None)
         self.assertIsNotNone(e, "the live failure's drop-through edge 9 -> 6")
-
-        def at(x, t, still=False, p=9):
-            c.last_loc = Loc("PLATFORM", platform=p, x=x)
-            with mock.patch.object(c, "_marker_still", return_value=still):
-                return c._jump(None, c.last_loc, None, t)
         c._begin_drop(e, 9, Loc("PLATFORM", platform=9, x=107.5), 0.0, e.x)
-        it = at(107.5, 0.1)                                                  # the live failure's walk back to x 79
+        it = self.at(c, 107.5, 0.1)                                          # the live failure's walk back to x 79
         self.assertIn(it.action, ("left", "tap_left")); self.assertTrue(c.before_take_off())
         x = (e.lo + e.hi) / 2
-        it = at(x, 2.0)                                                       # inside the interval, still moving
+        it = self.at(c, x, 2.0)                                               # inside the interval, still moving
         self.assertIsNone(it.action); self.assertTrue(c.before_take_off())
-        it = at(x, 2.1, still=True)                                           # the press tick: never
+        for other in (Loc("PLATFORM", platform=6, x=x), Loc("UNCERTAIN", x=x), Loc("ROPE", rope=5, x=x)):
+            c.last_loc = other; self.assertFalse(c.before_take_off(), other)  # approach, but not on the start
+        it = self.at(c, x, 2.1, still=True)                                   # the press tick: never
         self.assertEqual(it.action, "down+jump"); self.assertFalse(c.before_take_off())
-        at(x, 2.2); self.assertFalse(c.before_take_off())                     # in the air
-        c.last_loc = Loc("PLATFORM", platform=6, x=x); self.assertFalse(c.before_take_off())
+        self.at(c, x, 2.2); self.assertFalse(c.before_take_off())             # in the air
+
+    def test_the_real_fsoe_side_jump_9_to_13_approach_only_never_the_run_up_or_its_press(self):
+        c = self.real("100040000"); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 8.0
+        e = next(x for x in c.jump_edges[9] if x.to == 13)
+        tx, _ = c._side_plan(e)                                               # the running side jump (default)
+        s = 1 if e.direction == "right" else -1
+        c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=tx + s * 3.0), 0.0, tx)
+        it = self.at(c, tx + s * 3.0, 0.1)                                    # past it: walk to the run-up start
+        self.assertEqual(c.jphase, "approach"); self.assertTrue(c.before_take_off(), it.reason)
+        it = self.at(c, tx - s * 1.0, 0.5)                                    # behind it: the run-up starts
+        self.assertEqual(c.jphase, "run"); self.assertFalse(c.before_take_off(), it.reason)
+        it = self.at(c, tx - s * 0.3, 0.6)                                    # under way, at the take-off: press
+        self.assertEqual(it.action, f"{e.direction}+jump"); self.assertFalse(c.before_take_off())
+
+    def test_a_real_walk_off_counts_until_its_fall_shows(self):
+        from msbot.smart_patrol import jumps as JM
+        for mid in ("107000401", "100040000", "104040001"):
+            c = self.real(mid)
+            e = next((x for es in JM.drop_edges(c.world, c.jump_px - JM.MARGIN).values() for x in es
+                      if x.kind == "off"), None)
+            if e is None:
+                continue
+            c._begin_drop(e, e.start, Loc("PLATFORM", platform=e.start, x=e.x), 0.0, e.x)
+            it = self.at(c, e.x, 0.1, y=50.0)                                 # walking off, still on the platform
+            self.assertEqual(it.action, e.direction); self.assertTrue(c.before_take_off(), mid)
+            it = self.at(c, e.x, 0.2, y=51.5)                                 # the fall shows: never
+            self.assertEqual(c.jphase, "fly"); self.assertFalse(c.before_take_off(), mid)
+            return
+        self.skipTest("no walk-off edge in the catalog maps tried")
 
 
 if __name__ == "__main__":

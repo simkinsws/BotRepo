@@ -146,8 +146,10 @@ class SmartPatrolSession:
     H1 HP/MP recovery (2026-12-01): when farm.json chooses a potion key, the farm loop's own potion step
     (FarmLoop._potions: one tap below the level, judged on later frames, 3 ineffective HP potions -> latched stop,
     MP -> MP potions off) runs through the same never-started FarmLoop helper and the same InputEngine (one sender).
-    PLATFORM ONLY: a potion is sent only in FARM / TRAVEL with the position read on a platform; elsewhere the step
-    still judges a pending potion but sends nothing. Off by default (no key = nothing changes).
+    PLATFORM ONLY: a potion is sent only in FARM / TRAVEL with the position read on a platform, and (P-12,
+    2026-12-04) in a jump leg's approach to its take-off on its start platform (Controller.before_take_off - never
+    from the press on, never in a side jump's timed run-up); elsewhere the step still judges a pending potion but
+    sends nothing. Off by default (no key = nothing changes).
     C1 combat-path integration (2026-12-02):
       - perception failures end in a CONTROLLED stop with a blocker record (`blocker`, the log's end row) and ONE call of
         the optional `notify(text)`: character lost, HP unreadable, map not confirmed (texts unchanged), observations
