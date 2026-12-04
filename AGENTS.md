@@ -1176,6 +1176,27 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - The Haste measurement is POSTPONED (user); the tap probe sits on branch `ms/haste-tap-probe`, not
             integrated.
           - The user presses Shift by hand; never automate skill activation.
+        - Rope-entry census (user-approved, READ-ONLY, 2026-12-04; the user ACCEPTED the V1b FAIL verdict; M1 / M1b
+          improvements preserved; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ROPE_ENTRY_CENSUS.md`):
+          - Scope: 109 recorded sessions, 161 rope-leg visits; 34 presses replayed on native MP4 frames.
+          - MEASURED:
+            - straight ropes with a screen reading: 32 / 32 presses grabbed;
+            - walk-through up entries: 53 / 1;
+            - presses without a usable reading: ladder descents 15 / 14 (reading share 0.09), straight ropes 3 / 4,
+              vine 11 under the log 1 / 3;
+            - ambiguous vine readings 3 / 4;
+            - MS1: 6 of 7 sessions with 0 verified rope climbs.
+          - H.264 limit: replays of DESCENTS under-detect; up-leg replays match the live log within ~1 px. The saved
+            400x300 session frames are not evidence.
+          - Verdict: NOT vine-specific. A point target with no uncertainty, missing or ambiguous readings taken as
+            exact, and no learning from a miss. The tap step (median 11 px) is about 2x the down-grab half-window.
+          - D-1, the Drop Down decision: a SEPARATE UNRESOLVED architectural issue (M4 / M5). P-10 stays CRITICAL.
+          - PROPOSED, NOT approved: M1c "rope entry under uncertainty".
+            - Phase A: an empirical harness that must reproduce the recorded outcomes first.
+            - Phase B: controller only, behind a switch; replay identity where a stable reading or a calibration
+              exists.
+            - Criteria C0-C5.
+            - The user decides the search start point.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
