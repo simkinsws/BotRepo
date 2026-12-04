@@ -875,6 +875,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       `Controller.before_take_off()` allows potions in a jump leg's approach on its start platform. Never from the
       press on, never in the side-jump run-up. Walk-offs count until the fall shows.
     - One review: no blocker. Potion tests 22 OK. Live UNVALIDATED.
+  - Integrated system validation, MS1 (user-approved; grant used 3 / 3, then revoked; batch_20261204-074140; code
+    374f462 unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/INTEGRATED_VALIDATION_MS1_2026-12-04.md`):
+    FAIL at start-up.
+    - Start VALID under the user's revised scope (any valid, recognized standing start): standing beside vine 10 (a
+      new warp spawn, the same on both warps), recognized, HP 100 %, registration 100 %, video working.
+    - Chain: the localizer read ROPE, so no calibration. 3 start-up steps overshot a ~1 px window. The Step 1 probe
+      followed with 2 cycles; its rung C 'down' ran on a false "neither walk moved" and climbed the vine 14 px down
+      into the swamp grass. The ORM refused (no platform: P-10c). The unchanged 3 s 'character lost' stop came at
+      27.4 s, keys released.
+    - Defect recorded, NOT fixed (user: no implementation before the architecture review): `_continue_probe` evaluates
+      `done` before the movement update, so movement first seen on a rung's ending tick is dropped (plus marker lag).
+    - NOT exercised: P-10b, P-12, combat (monsters seen, no platform), navigation. P-10c reproduced live a second time.
+      EXP 0.
+    - Technical: FAIL S1 / S3 / P2 / T1 (p95 209 ms). Native active; clean shutdown.
+  - Architecture-review handoff (2026-12-04): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ARCHITECTURE_REVIEW_HANDOFF_2026-12-04.md`.
+    - Contents: code map, the executor guard chain, the recovery dispatch, 11 interaction findings (A1-A11), blockers,
+      questions.
+    - NEXT (user): the independent system-level architecture review. No implementation before it.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
