@@ -262,7 +262,9 @@ class Localizer:
         and no rope zone there unless the controller's stance says the character stands (a quantized marker can fall
         just outside a rope end; such a frame cannot teach the standing height, even when it cannot establish a grab).
         ONE rule: locate samples by it, and the controller's start-up recovery waits while it holds (M1 completion: on
-        the tick a walk's result sets the stance, locate has already run; the next tick samples)."""
+        the tick a walk's result sets the stance, locate has already run; the next tick samples). locate also needs a
+        registration not merely carried, sample=True and the established height's tolerance: the start-up wait asks
+        only where those hold (a confirmed registration, not LOCATED, no height yet)."""
         return self.calibration_floor(gx, gy) is not None and (standing or not self.near_rope(gx, gy))
 
     def near_rope(self, gx, gy):
