@@ -911,6 +911,25 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       recovery owner, M3 snapshot and action policy, M4 navigation on the estimate (P-11; needs the user's go-ahead),
       M5 session progress. Live checkpoints V1 (after M1), V2 (after M2 + M3), V3 (after M4 + M5).
     - Correction: the vine climbed down in batch_20261204-074140 is rope 11 (platform 13 to the ground), not rope 10.
+  - M1 start-up readiness (option B approved by the user, 2026-12-04; OFFLINE; branch `ms/m1-startup-readiness`, final
+    07a21ff, base tag `checkpoint-pre-m1-startup` = 9a5e922; NOT integrated, NOT tagged; report
+    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_STARTUP_READINESS_REPORT.md`):
+    - What: `msbot/smart_patrol/response.py` (one action-result tracker); the stance `('stand', None)`; ONE recovery
+      episode `Controller._recover` for start-up and the Step 1 probe; `profile.product()`; `session_checks.startup`.
+      6 methods, 14 attributes and `startup_steps` removed; controller.py 1,934 lines.
+    - Results (SIMULATED / replay):
+      - C1, C3, C4, C5, C6 (cycle 2: no blocker) and C7 PASS;
+      - C2 NOT FULLY MET: 0 level changes before activation; active <= 15 s 99.5 % / 98.6 % at (0, 0) / (1, 1)
+        (base 97.8 % / 85.0 %); 105050000 at (1, 1) 92.5 % < 95 % (provisional).
+    - TWO MEASURED M1 DEFECTS, NOT FIXED, both base conditions lost in the merge:
+      - R-geo 'down' repeated in every cycle (platform ends beside a rope; up to 3 vertical keys from a standing start,
+        then the functional stop);
+      - the base's 2 s no-sample wait checked only when the episode opens.
+    - D69: the stop rule is reached (cycle 1 review blocker; cycle 2 measured defects). AWAITING the user:
+      - A (recommended): one bounded fix cycle restoring both base conditions;
+      - B: accept as a partial offline milestone;
+      - C: another direction.
+    - No M2, no live session, no grant. Live: NOT validated. V1 not ready before the decision.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
