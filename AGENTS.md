@@ -893,6 +893,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
     - Contents: code map, the executor guard chain, the recovery dispatch, 11 interaction findings (A1-A11), blockers,
       questions.
     - NEXT (user): the independent system-level architecture review. No implementation before it.
+  - Architecture decision review (2026-12-04; READ-ONLY, no code change):
+    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/ARCHITECTURE_DECISION_2026-12-04.md`. AWAITING the user's decision.
+    - Recommendation: option B, incremental consolidation behind four interfaces. Rule: replace, do not add. No
+      controller rewrite; no more local patches to start-up, recovery or permissions.
+      - Response: one tracker of an action's result, fed every tick, judged when settled.
+      - A stance that exists before a platform ("standing, surface not yet known"), set by a walk response.
+      - One recovery episode (one ladder, budget and outcome) in place of the seven recovery owners.
+      - A per-tick snapshot (identity, sensing validity) and one action-policy table. Hard safety stays independent.
+    - Evidence (`poc_readiness/arch_decision/`):
+      - the probe defect is local (controller.py:1450-1464) and NOT the root cause;
+      - replay counterfactual on 074140: sampling without the rope exclusion after the first walk response gives the
+        height at 5.10 s and PLATFORM 13 on 129 / 129 later ticks;
+      - the existing mock hides the failure (12 / 12); with one tick of marker or key delay today's code never
+        calibrates and presses 'down' for a standing character.
+    - Roadmap (offline milestones, none started): M1 start-up readiness (specified, report section 8), M2 one
+      recovery owner, M3 snapshot and action policy, M4 navigation on the estimate (P-11; needs the user's go-ahead),
+      M5 session progress. Live checkpoints V1 (after M1), V2 (after M2 + M3), V3 (after M4 + M5).
+    - Correction: the vine climbed down in batch_20261204-074140 is rope 11 (platform 13 to the ground), not rope 10.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
