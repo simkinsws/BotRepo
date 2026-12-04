@@ -962,6 +962,23 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - next: V1, ONE supervised integrated MS1 session (<= 300 s, full integrated configuration, continuous
           video), after a lab grant. A confirmed wrong platform is a correctness failure even if start-up reports
           success. No implementation changes, retries, broad sweeps or M2 during V1.
+      - V1 DONE (2026-12-04; grant 2 sessions used and revoked; one VERIFIED warp; batch_20261204-164543; code bb67e9b
+        unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_M1_LIVE_VALIDATION.md`):
+        - M1 start-up PASS LIVE at one start. A standing start on the vine-side log read ROPE; ONE bounded walk led to
+          platform 13 (correct by frame) at 4.8 s, height 3.55 px, with 0 vertical keys and 0 level changes. 074140's
+          exact spot is still SIMULATED only.
+        - The integrated session FAILED as product behaviour: EXP +0, 0 attacks, 0 verified transitions, the
+          'character lost' stop at 142.7 s.
+        - First incorrect decision: P-11-class rope alignment at vine 10 (1.2 px from the log's end) tapped the
+          character off the log at 12.2 s.
+        - On the ground:
+          - the ORM was EXERCISED LIVE for the first time (3 episodes; legs abandoned and ropes avoided, as designed);
+          - LOCATED 165 ticks;
+          - 6 HP potions restored HP;
+          - Jr. Neckis in the grass were never recognized (0 boxes in 130 s; new live evidence, class P-1 / P-10);
+          - a J2 miss at vine 11, then hidden: the stop.
+        - Tick p95 206 ms. Open: P-11, P-10 (a, b, c), the ground-monster gap, P-9, P-12, the two M1 open issues.
+        - Awaiting the user. No M2.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
