@@ -1065,6 +1065,23 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - R8: the frozen J2 window is narrower than the prior's uncertainty (M4 candidate).
         - P-10 stays CRITICAL and is untouched.
         - Next: the user's acceptance; V1b needs its own grant (not requested). No M2.
+      - Clarification before acceptance (user, 2026-12-04): four questions, answered from existing evidence only (no
+        sweep, no implementation, no live session). Report section 0.8. The verdict is revised: fall prevention is
+        shown OFFLINE; functional correctness is NOT yet demonstrated.
+        - Q1: a 2-tick-old reading is INSIDE the live envelope as a tail (1.5 % of integrated-session ticks). The
+          "beyond the envelope" sentence is withdrawn.
+        - Q2: the decoy falls are an OPEN rope-identity correctness issue. End-bound abandons are failed attempts,
+          most of them at 11.5 px/s, on an unmeasured tap-reach assumption.
+        - Q3: the J2 window is a measurable limitation until M4. Every live J2 press had a calibration or an at-rest
+          anchor.
+        - Q4: of the 221 -> 201 accepted climbs, -11 is throughput, -6 one strict run, and -3 a STRANDING (closer-retry
+          cycle, rope avoided for the session, 220 s on one platform).
+        - Open:
+          - F-A: a systematic abandon becomes session-long avoidance, which can strand the bot;
+          - F-B: the slow-tick tail.
+        - V1b success rule (user): a bounded abandon is NEVER evidence of successful rope traversal. Only a verified
+          transition counts.
+        - Awaiting the user's decision: one bounded F-A cycle, or acceptance with F-A / F-B open.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tag `m1b-rope-alignment-offline`); live UNVALIDATED, so P-11 stays open until V1b.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
