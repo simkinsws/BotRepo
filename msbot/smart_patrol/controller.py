@@ -637,7 +637,7 @@ class Controller:
             return Intent("LATCHED", None, self.latched, self.platform)
         self._check_stand(obs, offset)                       # M1: the stance before a platform needs unbroken support
         standing = (self.stance == ("stand", None) and self.platform is None and self.loc.height() is None
-                    and obs.foreground is not False and obs.player is not None)   # never on an invalid frame (review)
+                    and obs is not None and obs.foreground is not False and obs.player is not None)   # valid frames only
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform, now=now,
                               sample=not self._located,      # P-10 (b): a LOCATED tick never refines the calibration
                               standing=standing)             # M1: a standing character's sample is valid at a rope
@@ -1373,7 +1373,7 @@ class Controller:
                       None))
             ep.walk_down = ep.walk_down or first                    # R-walk: once per episode before a platform
             why = (f"start-up: descent attempt on rope {rope} (neither walk moved; 'down' is held only while the "
-                   f"position answers by moving down)" if startup else
+                   f"position answers by moving down)" if first else
                    f"{tag}: position {where} for {now - ep.t0:.1f} s: down (neither walk moved the character)")
             return self._start_rung(ep, cause, "down", rope, None if q is None else q["x"],
                                     self.cfg.climb_timeout_s if q is None else self._climb_limit(q), gx, gy, now, why)
@@ -1410,8 +1410,8 @@ class Controller:
         without movement, its limit, an invalid tick. Then it is released and its Response settles (_recover judges)."""
         ep = self.episode; r = ep.resp
         cause, kind, key, t0, limit, ref, tref, rope, rope_x = ep.act
-        name = {"startup": ("start-up step", "start-up descent attempt"), "pause": ("probe walk", "probe down")}[cause][
-            kind == "down"]
+        name = ("start-up descent attempt" if kind == "down" and self.platform is None else   # before a platform: R-walk
+                ({"startup": "start-up step", "pause": "probe walk"}[cause] if kind == "walk" else "probe down"))
         if r.phase == "acting":
             end = not r.valid or now - t0 > limit or not self._valid_tick(obs, offset, loc)
             if not end:

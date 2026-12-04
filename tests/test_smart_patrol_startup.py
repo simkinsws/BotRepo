@@ -324,6 +324,18 @@ class TestDescentAttempt(unittest.TestCase):
         self.assertFalse([(t, it.action) for t, it in out if t >= cut and it.action], t_down)
         self.assertFalse([it for _, it in out if it.state == "LATCHED"])                    # waits, as the base did
 
+    def test_the_r_walk_down_needs_the_marker_strictly_still(self):
+        """review cycle 2, MINOR-A: both walks answered 'none'; the decision waits on a carried registration; once it is
+        confirmed again a phased 1-px flicker reads the SAME spot (within 0.5 px) but not strictly still -> no 'down', the
+        cycle closes and a walk follows. (Forcing _marker_still True presses 'down' here: the rule decides it.)"""
+        t_down = next(t for t, it in feed(fsoe(), 0.0, 8.0) if it.action == "down")
+        cut = round(t_down - 0.3, 3); back = round(cut + 1.0, 3)
+        mk = lambda t: (HANG_MK if t < round(back - 0.2, 3)                         # noqa: E731
+                        else (HANG_MK[0], HANG_MK[1] + (int(round(t * 10)) + 1) % 2))
+        out = feed(fsoe(), 0.0, 12.0, marker=mk, fe=lambda t: 0.75 if cut <= t < back else 0.9)
+        self.assertNotIn("down", [it.action for _, it in out])
+        self.assertTrue([t for t, it in out if t >= back and it.action in ("left", "right")])   # the next cycle
+
     def test_no_down_on_a_flickering_marker_bounded(self):
         """review MAJOR-1: a 1-px flicker opens the episode, but 'down' (R-geo and R-walk) needs the marker strictly
         still; the episode still ends bounded in the functional stop."""
@@ -354,6 +366,14 @@ class TestDescentAttempt(unittest.TestCase):
         self.assertTrue([it for it in out if it.recovered == "probe"])                # the pause cause ran
         self.assertNotIn("down", [it.action for it in out])
         self.assertEqual(out[-1].state, "LATCHED")
+        # positive control on a verified rope (run 10b's frame): the R-walk 'down', logged as the start-up descent
+        # (review cycle 2, MINOR-B: session_checks.startup lists it apart, not as a forbidden vertical key)
+        c = fsoe()
+        c.loc.gaps.extend([4.65] * 30)
+        downs = [it for _, it in feed(c, 0.0, 12.0) if it.action == "down"]
+        self.assertTrue(downs and downs[0].recovered == "probe", downs[:1])            # the 'pause' cause
+        self.assertTrue(downs[0].reason.startswith("start-up: descent attempt on rope 2"), downs[0].reason)
+        self.assertTrue(all(it.reason.startswith(("start-up: descent", "start-up descent")) for it in downs))
 
     def test_closed_loop_mock_hanging_low_descends_and_calibrates_standing_beside_is_unchanged(self):
         g0 = S.SimGame("100040000", 1)
