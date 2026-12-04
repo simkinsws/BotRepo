@@ -1129,6 +1129,29 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - Trade-off: ORM-interrupted rope abandons are retried after 60-480 s, so cover is re-entered more often.
           P-10 stays CRITICAL; the 'character lost' stop is unchanged.
         - Live: NOT validated. No M2, no live session, no grant.
+        - ACCEPTED by the user (2026-12-04) as an OFFLINE engineering milestone (c471dc1). Not live or product
+          acceptance. Decisions:
+          - Decoy / rope identity:
+            - option (a): keep the current platform-end protection;
+            - the rope-identity limitation stays explicitly OPEN under M4;
+            - no detector change and no new target-switching heuristic now;
+            - an abandoned traversal is never a successful one.
+          - Jump-edge permanence: a MANDATORY OPEN requirement for M4, coordinated with M2. A temporary traversal
+            failure must not permanently remove a reachable route. Do not extend M1b for it.
+          - Haste: the focused movement-only measurement is APPROVED for the lab, under the normal grant procedure:
+            - the same character, normal and Haste;
+            - actual measurements reported apart from assumptions;
+            - no constant tuned to improve simulated results.
+        - V1b (user, 2026-12-04): ONE supervised integrated MS1 session (<= 300 s) on c471dc1, under its own grant.
+          - Start: a VERIFIED warp, then the V1 start confirmed (platform 13, the vine-side log by vines 10 / 11), with
+            the map, the character and the position checked before activation.
+          - Continuous video and logs; every safety mechanism unchanged; Classic offline.
+          - Evaluation keeps these apart: verified traversals, missed attempts, abandoned attempts, unplanned falls,
+            recovery outcomes, time without meaningful progress. Fall prevention alone is NOT functional correctness.
+          - Occasional misses are acceptable. Systematic failures, persistent loops, newly unreachable routes and
+            prolonged loss of progress are not.
+          - No M2 / M3 / M4, no merge or push, no new broad offline investigation. A missing prerequisite or grant:
+            stop and request it.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`); live UNVALIDATED, so P-11 stays open until V1b.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
