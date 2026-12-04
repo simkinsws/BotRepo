@@ -1441,11 +1441,12 @@ class Controller:
     def _judge_rung(self, ep):
         """a finished rung's Response sets the stance before a platform and the next rung (contract 1.2, 1.3). Standing:
         a valid, settled walk that moved >= MOVED_PX its way (a hanging character cannot) FOLLOWING A FLOOR - one
-        platform below both ends at the same height within 1 px (slopes: FSoE 14; crossing pieces: FSoE 8 over 21)."""
+        platform below both ends at the same height within 1 px (slopes: FSoE 14; crossing pieces: FSoE 8 over 21), read
+        over the marker pixel (floors_in_pixel: at a stored end the marker can lie past it; no floor is no evidence)."""
         r, (cause, kind, key) = ep.resp, ep.act[:3]
         ep.resp = None
         res = r.result
-        f0, f1 = self.loc.floors_below(r.x0, r.y0), self.loc.floors_below(*r.last)
+        f0, f1 = self.loc.floors_in_pixel(r.x0, r.y0), self.loc.floors_in_pixel(*r.last)
         stand_ok = (kind == "walk" and r.valid and r.settled and self.platform is None      # (product only: _recover)
                     and self.loc.height() is None
                     and any(p0 == p1 and abs(g1 - g0) <= 1.0 for g0, p0 in f0 for g1, p1 in f1))

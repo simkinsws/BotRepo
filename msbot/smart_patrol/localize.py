@@ -227,6 +227,13 @@ class Localizer:
         or None. One rule for the calibration (locate) and the start-up step (Controller._calibratable)."""
         return next((f for f in self.floors_below(gx, gy) if CAL_MIN <= f[0] <= CAL_MAX), None)
 
+    def floors_in_pixel(self, gx, gy):
+        """[(gap, platform), ...] of the floors below the marker PIXEL, over its x extent [gx - 0.5, gx + 0.5]. The
+        marker is drawn on whole minimap pixels, so the true position lies anywhere in that pixel: on a steep slope the
+        floor height changes across it, and at a platform's stored end a character standing on the end can read just
+        past it (no floor under the centre). One rule for floors_at_height and the controller's stance judge (M1)."""
+        return [f for x in (gx - 0.5, gx, gx + 0.5) for f in self.floors_below(x, gy)]
+
     def floors_at_height(self, gx, gy, h):
         """L2: {platform: smallest |gap - h|} over the marker pixel's x extent [gx - 0.5, gx + 0.5]. The marker is drawn
         on whole minimap pixels, so the true position lies anywhere in that pixel; on a steep slope (FSoE platform 14
@@ -234,11 +241,10 @@ class Localizer:
         character's gap 1.51 px from the height - just outside BAND - for one frame ('between surfaces': the bot paused
         exactly where the ladder covers the character's head, T2 and L1 live). On level floors this equals the centre."""
         best = {}
-        for x in (gx - 0.5, gx, gx + 0.5):
-            for g, p in self.floors_below(x, gy):
-                d = abs(g - h)
-                if p not in best or d < best[p]:
-                    best[p] = d
+        for g, p in self.floors_in_pixel(gx, gy):
+            d = abs(g - h)
+            if p not in best or d < best[p]:
+                best[p] = d
         return best
 
     def stand_fit(self, p, gx, gy, h, tol=END_TOL):

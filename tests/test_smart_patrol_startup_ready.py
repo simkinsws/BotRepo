@@ -299,6 +299,68 @@ class TestTheTickTheStanceIsSet(unittest.TestCase):
                 self.assertLessEqual(first["t"], ACTIVE_S)
 
 
+class TestAWalkFromAQuantizedPlatformEnd(unittest.TestCase):
+    """M1 completion (S10 on 84330cc, delay (1, 1); the base and 07a21ff fail them too): a short platform inside a rope
+    zone. The delayed first walk reaches the platform's stored end, where the QUANTIZED marker (drawn on whole
+    minimap pixels) lies just past that end: no floor under the pixel's centre. The stance judge required one platform
+    below both ends of a walk at the centre only, so the walk back from that end never set ('stand', None) - or
+    cleared it where the first walk had set it; no sample is possible in the rope zone without it, and three 'moved'
+    cycles ended in the functional stop at 4.0 s (in the mock, which stops a walk at a stored end). Missing
+    floor evidence at a platform end is NOT evidence of not standing either: the judge reads the floors over the
+    marker pixel's extent (Localizer.floors_in_pixel, the floors_at_height rule). Contract S2(b): no vertical key;
+    active on the start platform."""
+
+    STARTS = (("105050000", 15, 156.3), ("105050000", 15, 157.8), ("105050000", 15, 158.3), ("105050000", 5, 98.2),
+              ("105050000", 5, 100.7), ("105050300", 5, 55.1))    # s10_completion.json: not active at (1, 1)
+
+    def test_active_on_the_start_platform_without_a_vertical_key(self):
+        for mid, p, x in self.STARTS:
+            with self.subTest(map=mid, p=p, x=x):
+                g = S.SimGame(mid, 1, start=(p, x), quantize=True, n_monsters=0, marker_lag=1, key_lag=1)
+                g, ctl, ses, recs = run(mid, g, 16.0)
+                pre, first = before_platform(recs)
+                self.assertFalse([r["t"] for r in pre if vertical(r)], "a vertical key before the platform")
+                self.assertIsNotNone(first, f"no platform established ({ctl.latched})")
+                self.assertEqual(first["platform"], p)
+                self.assertLessEqual(first["t"], ACTIVE_S)
+                self.assertFalse([r["t"] for r in pre if r["game_rope"] is not None or r["game_platform"] != p])
+                self.assertFalse(g.violations)
+
+
+class TestTheStanceJudgeOverTheMarkerPixel(unittest.TestCase):
+    """Review 3 of the pixel rule: the stance judge alone, on scripted Responses (no mock). 105050000 platform 15: its
+    stored floor ends at x 158.4 (floor y 93.6, nearly level; 93.12 at x 155.5). The readings of the S10 trace (x 156.3
+    at (1, 1)): a settled walk left from (158.5, 89.5), 0.1 px past the end, to (155.5, 88.5) sets ('stand', None) -
+    the pixel [158.0, 159.0] covers the platform (the centre does not: on 84330cc nothing was set). Negative cases: a
+    floor-relative height change of 2 px, and a walk that did not move (a hanging character cannot walk). Not pinned
+    here (pre-existing, review 3): the floor test has no depth limit - a platform far below both ends also matches -
+    so the evidence against hanging is the walk that moved and settled, not the floor test."""
+
+    def judge(self, x0, y0, x1, y1, key="left"):
+        from msbot.farm.config import FarmConfig
+        from msbot.smart_patrol.controller import Controller, Episode
+        c = Controller(S.geojson("105050000"), FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True))
+        r = Response(key, x0, y0, 0.0)
+        r.feed(x1, y1, True, 0.1)
+        r.release(0.1)
+        for k in range(1, 4):
+            r.feed(x1, y1, True, 0.1 + 0.1 * k)
+        ep = Episode(0.0)
+        ep.act, ep.resp = ["startup", "walk", key, 0.0, 1.0, (x1, y1), 0.1, None, None], r
+        self.assertEqual(r.phase, "done")
+        c._judge_rung(ep)
+        return r.result, c.stance
+
+    def test_a_walk_from_just_past_the_stored_end_sets_the_stance(self):
+        self.assertEqual(self.judge(158.5, 89.5, 155.5, 88.5), ("moved", ("stand", None)))
+
+    def test_a_floor_relative_height_change_of_two_px_sets_nothing(self):
+        self.assertEqual(self.judge(158.5, 89.5, 155.5, 91.5)[1], None)
+
+    def test_a_walk_that_did_not_move_sets_nothing(self):
+        self.assertEqual(self.judge(158.5, 89.5, 158.5, 89.5), ("none", None))
+
+
 class TestResponse(unittest.TestCase):
     """S3 / T3: the action-result tracker on scripted marker sequences (map coordinates, one reading per 0.1 s tick).
     A walk 'right' from x 50; the key is released at t 0.4."""
