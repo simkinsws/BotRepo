@@ -979,7 +979,41 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - a J2 miss at vine 11, then hidden: the stop.
         - Tick p95 206 ms. Open: P-11, P-10 (a, b, c), the ground-monster gap, P-9, P-12, the two M1 open issues.
         - Awaiting the user. No M2.
-  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
+      - Post-V1 direction (user, 2026-12-04):
+        - M1 is accepted as an offline engineering milestone with ONE successful live start-up. Keep the checkpoint
+          and every M1 uncertainty.
+        - Character occlusion remains CRITICAL: behave safely and consistently when observations are partly obstructed.
+        - Monster recognition through DENSE FOREGROUND VEGETATION (the MS1 swamp grass) is a DOCUMENTED LIMITATION,
+          not a current priority. No YOLO training, dataset collection or detector tuning for it. This is NOT an
+          acceptance of poor recognition under normal visibility, and it does not cover the hidden character (P-10).
+        - Constraints: no live session or input, no safety change, no map-specific workaround, no detector training,
+          no broad sweeps; REPLACE, DO NOT ADD; D75.
+      - Post-V1 sequencing recommendation (OFFLINE, read-only, no code change;
+        `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/POST_V1_SEQUENCING_RECOMMENDATION.md`). AWAITING the user's review;
+        no implementation before it.
+        - The 12.2 s fall: two target estimates took turns, 5 reversals in 3.5 s.
+          - The coarse geometry placed vine 10 at marker 104.6; the screen hit placed it at about 103.3 (the known
+            ~1.3 px coarse bias).
+          - The anchor that reconciles them came late (11.07 s).
+          - `_travel` bounds no alignment step by the platform end (CODE).
+          - Class F22 + F21a; general navigation correctness, not occlusion or map-specific.
+        - The fall led onto the swamp ground. Every way up there is a J2 vine in the grass, and 4 such legs were chosen.
+          - The ORM recovered 3 of 4 episodes: the first live P-10b evidence.
+          - The 4th ended at the unchanged stop.
+          - Missing owners: session progress (M5) and approach-in-cover (M2/M3). Fixing the alignment removes this
+            entry into the trap, not the trap.
+        - Proposed order:
+          1. A0, a bounded analysis of the 4 recorded alignment cases.
+          2. M1b, rope alignment on one held target with a platform-end bound (M4's alignment slice, pulled forward).
+          3. Optional V1b.
+          4. M2.
+          5. M3.
+          6. V2.
+          7. The rest of M4.
+          8. M5.
+          9. V3.
+        - Decisions requested: the order; applying the learned x bias to the platform end in the alignment; V1b.
+  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Unresolved; placement awaiting the user (recommendation above).
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
