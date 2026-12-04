@@ -1152,7 +1152,31 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
             prolonged loss of progress are not.
           - No M2 / M3 / M4, no merge or push, no new broad offline investigation. A missing prerequisite or grant:
             stop and request it.
-  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`); live UNVALIDATED, so P-11 stays open until V1b.
+        - V1b DONE (2026-12-04; batch_20261204-224418; code c471dc1 unchanged; report
+          `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1B_M1B_LIVE_VALIDATION.md`): FAIL as functional behaviour.
+          - Start: two warps spawned on platform 7, so the operator placed the character on the log.
+          - Result: 0 verified traversals in 276 s; EXP +0; the unchanged 'character lost' stop.
+          - First 22 s, character recognized on every tick, so NOT occlusion:
+            - vine 11 down, 2 presses, both missed. CONFIRMED by replaying the frozen detector on the real frames: the
+              top entry cannot see a vine hanging under the log (25 of 49 rows). The bare prior was ~1.3 px biased,
+              and the F-A retry went across it, away from the vine.
+            - vine 10 J2, 1 press from rest, NO FALL (V1 fell here). The miss is a HYPOTHESIS (the screen readings of
+              this curved vine spread ~25 px). The end bound then allowed no retry.
+            - a PLANNED T2 drop-through to the swamp ground (both ropes cooling down -> "nothing unvisited"). The way
+              back is modelled only: three J2 vines in the grass.
+          - Ground phase: P-10. 0 / 6 legs reached a press.
+          - Offline vs lab (CONFIRMED from `tests/m1b_align_harness.py`):
+            - the harness draws ropes as perfect bars at their true x;
+            - an assumed 0.5 px grab tolerance;
+            - per-leg scoring, so it could not fail on this.
+          - Recommended, NOT started:
+            1. a read-only real-rope sensing / grab-tolerance census from existing recordings;
+            2. acceptance criteria that can fail;
+            3. M4-class decisions (feedback-based entry, a demonstrated way back).
+          - The Haste measurement is POSTPONED (user); the tap probe sits on branch `ms/haste-tap-probe`, not
+            integrated.
+          - The user presses Shift by hand; never automate skill activation.
+  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
