@@ -315,6 +315,7 @@ class Controller:
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
         self._down_d = None                                # signed screen offset of the last down press (None: coarse)
         self._cover = {}                                   # decoy cover of the held target: side -> (target, room taken)
+        self._blind_t = None                               # since when a tap waits for the screen (review W1)
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
         self._s7_prev = None                               # S7 mark before the last ATTACK decision (no_burst restores it)
         self.drop_seen = set()                             # T2: platforms arrived on in this coverage round
@@ -1665,7 +1666,7 @@ class Controller:
         key = (leg, off[0], off[1])
         if key != self._anchor_key:
             self._anchor_key, self._anchor_bs, self.anchor = key, [], None
-            self._cover = {}                    # the decoy cover is reset with the held target (review N2)
+            self._cover, self._blind_t = {}, None    # the decoy cover is reset with the held target (review N2)
         # J2 (2026-12-03): a rope / ladder out of reach of 'up' (entry jump_up) is entered by a STANDING jump-grab:
         # the stationary lining up of the descents, then up + jump from a standstill (standing jumps never failed
         # live; the walking jump-grab went 0/5 in O3)
@@ -1740,6 +1741,7 @@ class Controller:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
             d = rx + self.cfg.fine_offset_px - obs.player.x
             dist = d / scale
+            self._blind_t = None
             # the retry after a failed down press (M1b completion, F-A, 2026-12-04): from any spot inside the press window
             # that lies toward the rope's centre from the missed one OR across it - never again from the missed spot or
             # farther out on its side. The base asked for a CLOSER spot (|d| < |d_miss|): from-rest taps move whole steps
@@ -1800,7 +1802,8 @@ class Controller:
                 # more beside the held hit, only where the bound could bind. The result is kept, per direction, for
                 # the ticks on which the screen sees nothing - while the target stays on the same structure.
                 d2 = self._nearer_structure(obs, loc, leg, rx, side, fine)
-                self._cover[side] = (b, 0.0 if d2 is None else abs(d - d2) / scale)
+                bh = (leg.x + off[0] - obs.marker[0]) - dist         # the target this hit stands for (review note:
+                self._cover[side] = (bh, 0.0 if d2 is None else abs(d - d2) / scale)   # not the prior's b)
                 room -= self._cover[side][1]
             elif rx is None and cal is None and held == "screen":
                 # a tick without a screen hit, the target held from unproven hits (review M1, 2026-12-04): the nearer
@@ -1826,9 +1829,11 @@ class Controller:
             reach = v * TAP_REACH_S if v > 0 else la                 # a tap FROM REST (MEASURED); unmeasured: the margin
             if room is not None and room < reach:
                 self.walk = None
-                if unchecked:                 # no key until the screen measures the rope again (bounded by the leg's
-                    return Intent("TRAVEL", None, f"{why}: waiting for the screen - {room:.1f} px to the {side} end of "
-                                  f"platform {leg.start} on the identity tolerance", self.platform, leg)  # travel timeout)
+                if unchecked:                 # no key until the screen measures the rope again, for travel_stuck_s at
+                    self._blind_t = now if self._blind_t is None else self._blind_t     # most (review W1), then the
+                    if now - self._blind_t < self.cfg.travel_stuck_s:                   # abandon as before
+                        return Intent("TRAVEL", None, f"{why}: waiting for the screen - {room:.1f} px to the {side} "
+                                      f"end of platform {leg.start} on the identity tolerance", self.platform, leg)
                 return self._abandon(f"cannot line up under rope {leg.rope} without nearing the {side} end of "
                                      f"platform {leg.start} ({room:.1f} px left, a tap reaches {reach:.1f})", now)
             if self.last_tap is not None and act != self.last_tap:

@@ -225,15 +225,15 @@ class TestDecoyBesideTheEnd(unittest.TestCase):
         leg = next(l for l, _ in H.legs("107000401") if l.rope == 10 and l.direction == "up")
         c = H.Run("107000401", leg, 2.0, 0.0, 0).ctl
 
-        def tick(cover, away=3.8):
+        def tick(cover, away=3.8, now=11.0):
             c._anchor_key, c._anchor_bs, c.anchor = (leg, 1, 1), [0.0], None       # held from the screen, no anchor
             c._cover = cover                                                         # side -> (held target, room taken)
             mx = leg.x + 1 + away
             obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
-                                                                            box=(393, 390, 407, 405)), t=11.0)
+                                                                            box=(393, 390, 407, 405)), t=now)
             loc = Loc("PLATFORM", platform=leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
             with mock.patch.object(c, "_at_rest", return_value=True):
-                return c._travel(obs, loc, 11.0, fine=lambda probe: None)
+                return c._travel(obs, loc, now, fine=lambda probe: None)
         self.assertEqual(tick({"left": (0.0, 0.0)}).action, "left")       # checked: no nearer structure
         self.assertEqual(tick({}).action, "tap_left")                     # unchecked: the identity tolerance
         self.assertEqual(tick({"left": (0.0, 2.0)}).action, "tap_left")   # a nearer structure 2 px closer to the end
@@ -245,10 +245,15 @@ class TestDecoyBesideTheEnd(unittest.TestCase):
         self.assertIsNone(it.action)
         self.assertEqual((it.state, it.recovered), ("TRAVEL", None), it.reason)
         self.assertIn("waiting for the screen", it.reason)
+        self.assertIn("waiting for the screen", tick({}, 2.3, now=12.9).reason)     # still within travel_stuck_s
+        it = tick({}, 2.3, now=13.1)                     # review W1: a screen blind for travel_stuck_s (2 s) -> the
+        self.assertEqual(it.recovered, "abandoned", it.reason)                     # end-bound abandon as before
+        self.assertIn("without nearing the left end", it.reason)
 
     def test_a_calibrated_session_holds_the_rope_not_the_look_alike(self):
-        """the regression case once the session has a climb calibration: the +-1 px window around the calibrated target
-        cannot reach the look-alike 35 px (2.19 minimap px) away - the residual is limited to before calibration"""
+        """the regression case once the session has a climb calibration: the detector's window around the calibrated
+        target (J2 legs keep the frozen detector's own +-24 screen px; down legs CAL_WINDOW) does not reach the
+        look-alike 35 px away. A look-alike within 24 px of a J2 rope would still be in reach after calibration."""
         leg, _ = leg_of(FSOE, 6, "up")
         out, why = H.Run(FSOE, leg, 3.0, -0.9, 1, cal=-0.9, decoy_px=35.0, v=8.0).run()
         self.assertEqual(out, "GRAB", why)
