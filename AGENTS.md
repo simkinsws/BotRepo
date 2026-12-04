@@ -829,8 +829,21 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           platform yet' (by design).
         - The unchanged 'character lost' stop came at 6.3 s, with the keys released.
         - New structural class: start-up occlusion (no calibrated height, so no platform to bound a walk).
-        - Next, the user's decision: one new MS1 session starting on a platform (ORM unchanged; recommended), or an
-          offline start-up occlusion path.
+        - User (2026-12-04):
+          - the ORM remains UNVALIDATED;
+          - the start-up occlusion is a legitimate UNRESOLVED product blocker, tracked as case P-10c (P-10 open
+            cases in `PRODUCT_EFFECTIVENESS_PROPOSAL.md`; P-10a FARM, P-10b ORM navigation);
+          - no code or safety change on this inconclusive run;
+          - verify the initial conditions before any further session, and avoid repeated invalid attempts.
+        - Preparation deviation (the agent's omission): every earlier MS1 session was preceded by a VERIFIED GM warp
+          (`python -m tools.lab_warp 107000401`, needs the grant's warp flag), which starts it standing and recognized at
+          the spawn. This run had none.
+        - Before any MS1 session, check initial conditions C1-C6 (report, top):
+          - start standing at the spawn;
+          - a new grant with warp;
+          - no batch without a VERIFIED warp;
+          - the validity rule declared in advance.
+          READY to request; not requested.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
