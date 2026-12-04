@@ -101,19 +101,27 @@ class TestHangingAndStandingAtShortRopes(unittest.TestCase):
                         self.assertTrue([x for x in pre if "downward response observed" in (x.get("reason") or "")])
                         self.assertFalse(g.violations)
 
-    def test_hanging_high_nothing_to_stand_on_climbs_down_first(self):
+    def test_hanging_high_two_none_walks_then_one_down_then_calibrated(self):
+        """(formerly test_hanging_high_nothing_to_stand_on_climbs_down_first, the R-geo rung: 'down' first because no
+        floor lay within H_MAX below. M1 completion, contract change: no floor below the marker is not proof of hanging -
+        a STANDING marker shows none at a platform end (S10, 07a21ff) - so a hanging-high start also needs the R-walk's
+        behavioural evidence first: two 'none' walks at the same spot, then ONE 'down' (I3).)"""
         for ml, kl in ((0, 0), (1, 1)):
             for rope in (2, 3):
                 r = S.SimGame(FSOE, 1).w.links[rope]
-                with self.subTest(lag=(ml, kl), rope=rope):       # no floor within H_MAX below: R-geo, no walk first
+                with self.subTest(lag=(ml, kl), rope=rope):       # no floor within H_MAX below the marker
                     g = S.SimGame(FSOE, 1, quantize=True, grab_px=0.15, start_rope=(rope, r["bottom"] - 11.0),
                                   n_monsters=0, marker_lag=ml, key_lag=kl)
                     g, ctl, ses, recs = run(FSOE, g, 25.0)
                     pre, first = before_platform(recs)
                     self.assertIsNotNone(first, "no platform established")
                     st = rung_starts(pre)
-                    self.assertTrue(st and st[0]["action"] == "down", [(x["t"], x["action"]) for x in st])
-                    self.assertIn("nothing to stand on", st[0]["reason"])
+                    downs = [k for k, x in enumerate(st) if x["action"] == "down"]
+                    self.assertEqual(len(downs), 1, [(x["t"], x["action"]) for x in st])
+                    self.assertGreaterEqual(downs[0], 2, [(x["t"], x["action"]) for x in st])
+                    self.assertTrue(all(x["action"] in ("left", "right") for x in st[:downs[0]]))
+                    self.assertIn("descent attempt", st[downs[0]]["reason"])
+                    self.assertTrue([x for x in pre if "downward response observed" in (x.get("reason") or "")])
                     self.assertFalse(g.violations)
 
     def test_standing_beside_a_rope_bottom_or_top_never_a_vertical_key(self):
@@ -167,6 +175,97 @@ class TestExhaustion(unittest.TestCase):
                 stop = next(r["t"] for r in recs if r["state"] == "LATCHED")
                 self.assertFalse([r["t"] for r in recs if r["t"] > stop and r["held"]])
                 self.assertIsNone(next((r for r in recs if r["platform"] is not None), None))
+
+
+def hanging_check_game(mid, rope, d, ml=0, kl=0):
+    """the hanging-start check's mock settings (poc_readiness/hanging_start_mock_check.py): marker quantized, grab
+    tolerance 0.15, registration bias +1 px, hanging d px above the bottom of `rope`."""
+    r = S.SimGame(mid, 1).w.links[rope]
+    g = S.SimGame(mid, 1, quantize=True, grab_px=0.15, start_rope=(rope, r["bottom"] - d),
+                  **({"marker_lag": ml, "key_lag": kl} if (ml, kl) != (0, 0) else {}))
+    o0 = g.observe
+    g.observe = lambda o0=o0: (lambda o, off, mv: (o, (off[0] + 1, off[1], off[2]), mv))(*o0())
+    return g
+
+
+HANGING_CFG = SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True)     # the hanging check's configuration
+
+
+def run_hanging(mid, g, seconds=30.0):
+    _, ctl, ses, _, _, recs = T.run_keys(mid, 1, seconds, HANGING_CFG, game=g,
+                                         limits=SessionLimits(max_seconds=1e9, max_climb_attempts=None))
+    return ctl, recs
+
+
+class TestStandingAtAPlatformEndBesideARope(unittest.TestCase):
+    """M1 completion, defect 1 (S10, measured on 07a21ff): a STANDING start at a platform's stored end beside a rope.
+    The quantized / biased marker lies just past the stored end, so no floor lies within H_MIN..H_MAX below it and the
+    localizer reads ROPE: missing floor evidence is NOT proof of hanging. 07a21ff pressed 'down' at rung A of every cycle
+    (R-geo; the base too, rescued only by the separate Step 1 probe's walks) and ended in the functional stop. Contract
+    S2(b) / I3: a standing start gets no vertical key; it walks and calibrates."""
+
+    STARTS = (("105050000", 7, 93.6), ("101040001", 9, 28.7), ("105050300", 11, 104.8), ("107000401", 10, 85.6),
+              ("107000401", 14, 113.7))                    # S10 starts at a stored end (s10_final.json, 07a21ff)
+
+    def test_no_vertical_key_and_active_on_the_start_platform(self):
+        for ml, kl in ((0, 0), (1, 1)):
+            for mid, p, x in self.STARTS:
+                with self.subTest(lag=(ml, kl), map=mid, p=p, x=x):
+                    g = S.SimGame(mid, 1, start=(p, x), quantize=True, n_monsters=0, marker_lag=ml, key_lag=kl)
+                    g, ctl, ses, recs = run(mid, g, 16.0)
+                    pre, first = before_platform(recs)
+                    self.assertFalse([r["t"] for r in pre if vertical(r)], "a vertical key before the platform")
+                    self.assertIsNotNone(first, f"no platform established ({ctl.latched})")
+                    self.assertEqual(first["platform"], p)
+                    self.assertLessEqual(first["t"], ACTIVE_S)
+                    self.assertFalse([r["t"] for r in pre if r["game_rope"] is not None or r["game_platform"] != p])
+
+
+class TestHangingStartLandingAtAPlatformEnd(unittest.TestCase):
+    """M1 completion, defect 1 after a successful descent (hanging check, 07a21ff): MS1 rope 7 ends 0.5 px from platform
+    10's stored end. The first 'down' landed the character there; 07a21ff then pressed 'down' twice more on the STANDING
+    character (R-geo at every cycle) and ended in the functional stop, where the base walked and calibrated."""
+
+    def test_one_down_then_calibrated(self):
+        for d in (2.0, 5.0, 8.0):
+            with self.subTest(d=d):
+                g = hanging_check_game(MS1, 7, d)
+                ctl, recs = run_hanging(MS1, g)
+                pre, first = before_platform(recs)
+                downs = [x for x in rung_starts(pre) if x["action"] == "down"]
+                self.assertIsNotNone(first, f"no platform established ({ctl.latched})")
+                self.assertEqual(len(downs), 1, [(x["t"], x["reason"][:60]) for x in downs])
+                self.assertFalse(g.violations)
+
+
+class TestCalibrationProgressThroughoutTheEpisode(unittest.TestCase):
+    """M1 completion, defect 2 (hanging check at one tick of delay, 07a21ff): after the R-walk descent a walk moved onto
+    a sloped floor; the quantized height above the floor changed by 1.1 px, so the stance was not set, and 07a21ff started
+    the next walk while the calibration was taking samples (11 of 20) - the 'moved' walks used the budget and the
+    functional stop came at 8.0 s. The base never stepped while samples arrived. Rule: no start-up rung starts while the
+    calibration owner (Localizer.sample_t) took a sample within startup_wait_s - at the opening AND before every rung."""
+
+    CASES = (("105050300", 13), ("107000401", 5))
+
+    def test_calibrates_and_no_rung_starts_while_samples_arrive(self):
+        from unittest import mock
+        from msbot.smart_patrol.controller import Controller
+        orig = Controller._start_rung
+        for mid, rope in self.CASES:
+            for d in (2.0, 5.0, 8.0):
+                with self.subTest(map=mid, rope=rope, d=d):
+                    seen = []
+
+                    def spy(ctl, ep, cause, kind, *a, **k):      # (rope, rope_x, limit, gx, gy, now, why)
+                        now = a[5]
+                        st = ctl.loc.sample_t
+                        if cause == "startup" and st is not None and now - st < ctl.cfg.startup_wait_s:
+                            seen.append((round(now, 2), kind, round(now - st, 2)))
+                        return orig(ctl, ep, cause, kind, *a, **k)
+                    with mock.patch.object(Controller, "_start_rung", spy):
+                        ctl, recs = run_hanging(mid, hanging_check_game(mid, rope, d, 1, 1))
+                    self.assertFalse(seen, "a start-up rung while the calibration took samples")
+                    self.assertIsNotNone(ctl.platform, ctl.latched)
 
 
 class TestResponse(unittest.TestCase):

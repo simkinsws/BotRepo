@@ -45,6 +45,25 @@ def start(mid, marker, off, seconds=4.0):
     return "NONE", c
 
 
+def start_rungs(mid, marker, off, seconds=12.0):
+    """the start-up rungs (their keys) a fresh controller starts on one recorded frame, up to the first 'down', a latch
+    or a platform (open loop: the frame never moves)."""
+    c = Controller(GEO[mid], FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True))
+    seq = []
+    for k in range(int(seconds * 10)):
+        t = round(0.1 * k, 3)
+        o = Observation(frame_id=k, t=t, capture=CaptureStatus.OK, foreground=True,
+                        player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                        marker=marker, marker_status=Status.OK, hp=VitalObs(100.0))
+        it = c.tick(o, (off[0], off[1], 0.9), None, t)
+        ep = c.episode
+        if ep is not None and ep.act is not None and ep.act[3] == t:           # a rung started on this tick
+            seq.append(ep.act[2])
+        if seq[-1:] == ["down"] or it.state == "LATCHED" or c.platform is not None:
+            break
+    return seq
+
+
 class TestMarkerPixelOnSlopes(unittest.TestCase):
     def test_standing_on_the_steep_slope_beside_the_ladder_reads_the_platform(self):
         L = calibrated(4.1)
@@ -86,12 +105,18 @@ class TestCalibrationBand(unittest.TestCase):
             self.assertEqual(c.platform, 0, mk)                           # not piece 9 (the live sessions' 1.2 px)
             self.assertTrue(3.5 <= c.loc.height() <= 5.5, (mk, c.loc.height()))
 
-    def test_hanging_starts_keep_their_start_up_outcome(self):
-        # recorded ON a ladder (M2-V runs, Ant Tunnel I); outcomes identical to the pre-L2 code (checked on 9875f4b):
-        # a walk step (on a rope it does not move -> the bounded descent attempt) or a direct climb down
-        for off, want in (((1, -8), "WALK"), ((2, -5), "WALK"), ((2, -18), "WALK"), ((1, -9), "CLIMB"),
-                          ((1, -12), "CLIMB"), ((2, -11), "CLIMB")):
-            self.assertEqual(start("105050000", (100.5, 52.5), off)[0], want, off)
+    def test_hanging_starts_walk_twice_then_descend(self):
+        """recorded ON a ladder (M2-V runs, Ant Tunnel I). Formerly test_hanging_starts_keep_their_start_up_outcome:
+        WALK at (1,-8) (2,-5) (2,-18), a direct CLIMB down (the R-geo rung: no floor within H_MIN..H_MAX below) at (1,-9)
+        (1,-12) (2,-11), as on the pre-L2 code (9875f4b). M1 completion, contract change: no floor below the marker is not
+        evidence of hanging (a standing marker shows none at a platform end), so every start walks first; on the ladder
+        neither walk moves (the recorded frame), and the bounded descent attempt follows - the hanging start still
+        descends, after both walks (I3)."""
+        for off in ((1, -8), (2, -5), (2, -18), (1, -9), (1, -12), (2, -11)):
+            seq = start_rungs("105050000", (100.5, 52.5), off)
+            self.assertEqual(len(seq), 3, (off, seq))
+            self.assertEqual({seq[0], seq[1]}, {"left", "right"}, (off, seq))     # walk A, then walk B the other way
+            self.assertEqual(seq[2], "down", (off, seq))
 
 
 if __name__ == "__main__":

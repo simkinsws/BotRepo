@@ -1317,16 +1317,18 @@ class Controller:
     def _recover(self, obs, offset, loc, now):
         """ONE recovery episode for 'valid sensing, position not explained' (start-up + the Step 1 probe; contract:
         C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_STARTUP_READINESS_REPORT.md section 1). Opens after startup_wait_s
-        without a sample (start-up) or probe_after_s (pause), the marker still (or within 1 px: a flicker must not keep the
-        bound from starting); never in strict validation, without recovery, on invalid sensing, LOCATED, during a step
-        back, nor at start-up on a merely carried registration. Rungs, each after the previous Response is done: (1)
-        startup, standing, a calibration floor under the marker: no key; (2) startup, a verified rope's ROPE reading,
-        nothing to stand on within H_MIN..H_MAX: 'down' (R-geo); (3) walk A toward an explainable spot; (4) walk B the
-        other way after A answered 'none'; (5) 'down' after A and B answered 'none' at the same spot, never while standing,
-        before a platform only on that verified rope, once per episode (R-walk). 'down' before a platform also needs the
-        registration confirmed and the marker strictly still; it is held only while the position moves down, and a
-        response proves a response, not hanging. Never 'up' or a jump. 'moved' / 'fell' close the cycle; a walk's
-        'unknown' repeats once. probe_cycles cycles, then the FUNCTIONAL stop. Never a transition."""
+        (start-up) or probe_after_s (pause) of pause, the marker still (or within 1 px: a flicker must not keep the bound
+        from starting); never in strict validation, without recovery, on invalid sensing, LOCATED, during a step back,
+        nor at start-up on a merely carried registration. At start-up the calibration owns the decision while it makes
+        progress: no rung starts - at the opening or later - within startup_wait_s of its last sample (Localizer.sample_t).
+        Rungs, each after the previous Response is done: walk A toward an explainable spot; walk B the other way after A
+        answered 'none'; 'down' after A and B answered 'none' at the same spot, never while standing, before a platform
+        only on that verified rope and once per episode (R-walk). No floor below the marker is NOT evidence of hanging
+        (a standing marker shows none at a platform end): every 'down' needs the two walks' behavioural evidence (I3).
+        'down' before a platform also needs the registration confirmed and the marker strictly still; it is held only
+        while the position moves down, and a response proves a response, not hanging. Never 'up' or a jump. 'moved' /
+        'fell' close the cycle; a walk's 'unknown' repeats once. probe_cycles cycles, then the FUNCTIONAL stop. Never a
+        transition."""
         if self.cfg.validate_transitions or not self.cfg.recovery or self._located or self._step is not None:
             return None
         ep = self.episode
@@ -1338,16 +1340,16 @@ class Controller:
         confirmed, still = offset[2] >= FLOOR_OK, self._marker_still()
         if (startup and not confirmed) or not ((startup and still) or self._probe_still()):
             return None                    # start-up: a CONFIRMED registration (base parity); moving on its own: wait
+        st = self.loc.sample_t
+        if startup and st is not None and now - st < self.cfg.startup_wait_s:
+            return None                    # the calibration is taking samples: it decides, not a rung (every rung)
         if ep is None:
-            st, wait = self.loc.sample_t, self.cfg.startup_wait_s if startup else self.cfg.probe_after_s
-            if (self._pause_t is None or now - self._pause_t < wait
-                    or (startup and st is not None and now - st < self.cfg.startup_wait_s)):
+            if self._pause_t is None or now - self._pause_t < (self.cfg.startup_wait_s if startup
+                                                               else self.cfg.probe_after_s):
                 return None
             ep = self.episode = Episode(now)
         gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
         standing = self.stance == ("stand", None)   # walk evidence; Step 2's ('stand', p) survives a grab (probe test)
-        if startup and standing and self.loc.calibration_floor(gx, gy) is not None:
-            return None                                             # rung 1: samples are arriving
         rope = loc.rope if loc.status == "ROPE" and loc.verified_link and loc.rope in self.world.links else None
         if ep.rung == "down":
             na = ep.none_at
@@ -1361,12 +1363,6 @@ class Controller:
                                f"unexplained after {ep.cycles} probe cycles with valid sensing")
         cause = "startup" if startup else "pause"
         tag = "start-up" if startup else f"probe {ep.cycles + 1}.{'AB'.find(ep.rung) + 1 or 3}"
-        if (startup and still and not standing and rope is not None and ep.rung == "A"
-                and not [g for g, _ in self.loc.floors_below(gx, gy) if H_MIN <= g <= H_MAX]):
-            r = self.world.links[rope]
-            return self._start_rung(ep, cause, "down", rope, r["x"], self._climb_limit(r), gx, gy, now,
-                                    f"start-up: on rope {rope} (nothing to stand on within the calibration range, "
-                                    f"marker still): climbing down to platform {r['bottom_platform']}")
         if ep.rung == "down":
             q = (self.world.links[rope] if rope is not None else
                  next((q for q in self.loc.g["ropes"] if abs(gx - q["x"]) <= ROPE_X and q["top"] - 6 <= gy <= q["bottom"]),

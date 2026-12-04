@@ -76,8 +76,8 @@ _SENSING_PAUSES = ("emergency stop", "no observation", "capture ", "observation 
                    "character not found", "no minimap position", "monsters ")   # the farm planner's own pauses
 _ACTIVE = ("SEARCH", "WAIT", "APPROACH", "ATTACK", "TRAVEL", "CLIMB", "JUMP")
 STARTUP_ACTIVE_S = 15.0   # L2: a platform established within this (ARCHITECTURE_DECISION_2026-12-04.md 6.1; PROVISIONAL)
-_DESCENT = ("start-up: on rope", "start-up: descent attempt", "start-up descent attempt",   # the M1 'down' rungs and
-            "start-up step down")                                         # the former start-up step's continuation
+_DESCENT = ("start-up: on rope", "start-up: descent attempt", "start-up descent attempt",   # the R-walk 'down' rung, the
+            "start-up step down")      # former R-geo rung and start-up step continuation (logs before M1 completion)
 
 
 def _rows(path):

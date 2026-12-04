@@ -6,11 +6,11 @@ platform 15's stored end), NEXT TO a rope / ladder (O3 run B2, Ant Tunnel I: lad
 piece at the marker's height (mock Land of Wild Boar seed 2). Rule (M1, C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/
 ARCHITECTURE_DECISION_2026-12-04.md section 8; it replaced Controller._startup_step and its startup_steps budget):
 after startup_wait_s without a sample (fresh frames, registration CONFIRMED, marker still) ONE recovery episode opens
-(Controller._recover): on a known rope with NOTHING to stand on within the calibration range -> climb down (no-movement
-is never taken as evidence of hanging); otherwise walk toward the nearest spot where the calibration rule would sample,
-then the other way; 'down' only after both walks answered 'none' on a verified rope, once per episode. Each rung waits
-for its Response to settle; probe_cycles cycles, then the functional stop. Replays check decisions only (open loop); the
-physical start needs supervised validation."""
+(Controller._recover): walk toward the nearest spot where the calibration rule would sample, then the other way; 'down'
+only after both walks answered 'none' at the same spot on a verified rope, once per episode (M1 completion: no floor
+below the marker is not evidence of hanging, so the former first-rung climb-down is gone). No rung starts while the
+calibration takes samples. Each rung waits for its Response to settle; probe_cycles cycles, then the functional stop.
+Replays check decisions only (open loop); the physical start needs supervised validation."""
 import json
 import sys
 import unittest
@@ -168,7 +168,13 @@ class TestEveryRecordedPositionAsAStart(unittest.TestCase):
     """every 3rd distinct recorded position (supervised session logs + read-only observation recordings; FSoE and Ant
     Tunnel I) used as a start, with the position its own calibrated localizer established there."""
 
-    def test_never_a_climb_where_the_character_stood_and_a_climb_only_with_nothing_to_stand_on(self):
+    def test_never_a_climb_as_the_first_rung_and_hanging_positions_still_descend_after_two_walks(self):
+        """(formerly test_never_a_climb_where_the_character_stood_and_a_climb_only_with_nothing_to_stand_on: the R-geo
+        rung climbed down FIRST where nothing lay within H_MIN..H_MAX below a recorded ROPE position. M1 completion,
+        contract change: no floor below the marker is not evidence of hanging - a STANDING marker shows none at a platform
+        end - so no recorded position, ROPE included, gets 'down' as its first rung; at those same positions the R-walk
+        'down' still follows two 'none' walks (open loop: the recorded frame cannot move), at least as often as R-geo
+        climbed before (> 3).)"""
         starts = {}
         for d in sorted(OUT.iterdir()):
             if (d / "session.jsonl").exists() and (d / "summary.json").exists():
@@ -191,10 +197,25 @@ class TestEveryRecordedPositionAsAStart(unittest.TestCase):
             if it.recovered != "startup step":
                 continue
             moves += 1
-            if it.action == "down":
-                climbs += 1
-                self.assertEqual(starts[(mid, mk, dx, dy)], "ROPE", (mid, mk))            # never where it stood
-                self.assertFalse([g for g, _ in c.loc.floors_below(mk[0] - dx, mk[1] - dy) if H_MIN <= g <= H_MAX])
+            self.assertIn(it.action, ("left", "right"), (mid, mk, it.reason))                # never 'down' first
+            if starts[(mid, mk, dx, dy)] == "ROPE" and not [g for g, _ in c.loc.floors_below(mk[0] - dx, mk[1] - dy)
+                                                            if H_MIN <= g <= H_MAX]:       # R-geo's former positions
+                seq, t1 = [it.action], c.episode.t0              # (the first rung's tick)
+                for k in range(1, 121):                          # the same recorded frame, 12 s more
+                    t = round(t1 + 0.1 * k, 3)
+                    o = Observation(frame_id=1000 + k, t=t, capture=CaptureStatus.OK, foreground=True,
+                                    player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"),
+                                    player_status=Status.OK, marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
+                    nx = c.tick(o, (dx, dy, 0.9), None, t)
+                    if nx.recovered == "startup step":
+                        seq.append(nx.action)
+                    if nx.action == "down" or nx.state == "LATCHED":
+                        break
+                if "down" in seq:
+                    climbs += 1
+                    k = seq.index("down")
+                    self.assertGreaterEqual(k, 2, (mid, mk, seq))                            # after two walks
+                    self.assertTrue(all(a in ("left", "right") for a in seq[:k]), (mid, mk, seq))
         self.assertGreater(moves, 20); self.assertGreater(climbs, 3)
 
 
@@ -337,8 +358,8 @@ class TestDescentAttempt(unittest.TestCase):
         self.assertTrue([t for t, it in out if t >= back and it.action in ("left", "right")])   # the next cycle
 
     def test_no_down_on_a_flickering_marker_bounded(self):
-        """review MAJOR-1: a 1-px flicker opens the episode, but 'down' (R-geo and R-walk) needs the marker strictly
-        still; the episode still ends bounded in the functional stop."""
+        """review MAJOR-1: a 1-px flicker opens the episode, but 'down' (the R-walk) needs the marker strictly still; the
+        episode still ends bounded in the functional stop."""
         out = feed(fsoe(), 0.0, 30.0, marker=lambda t: (HANG_MK[0], HANG_MK[1] + int(round(t * 10)) % 2),
                    stop=lambda it: it.state == "LATCHED")
         self.assertTrue([it for _, it in out if it.recovered == "startup step"])
