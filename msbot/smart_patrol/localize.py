@@ -257,6 +257,14 @@ class Localizer:
             best = e if best is None else min(best, e)
         return best
 
+    def samples_here(self, gx, gy, standing=False):
+        """the calibration's sample rule at a map position: a floor in the marker-height band below (calibration_floor),
+        and no rope zone there unless the controller's stance says the character stands (a quantized marker can fall
+        just outside a rope end; such a frame cannot teach the standing height, even when it cannot establish a grab).
+        ONE rule: locate samples by it, and the controller's start-up recovery waits while it holds (M1 completion: on
+        the tick a walk's result sets the stance, locate has already run; the next tick samples)."""
+        return self.calibration_floor(gx, gy) is not None and (standing or not self.near_rope(gx, gy))
+
     def near_rope(self, gx, gy):
         """a rope within ROPE_X whose span reaches this height (half a marker pixel beyond its bottom, 6.5 above its
         top: a quantized marker can fall just outside a rope end)"""
@@ -291,9 +299,6 @@ class Localizer:
         below = self.floors_below(gx, gy); best = below[0] if below else None
         nearby = [q for q in self.g["ropes"] if abs(gx - q["x"]) <= ROPE_X]
         rope = [q for q in nearby if q["top"] - 6 <= gy <= q["bottom"]]
-        # A quantized marker can fall just outside a rope end. Such a frame cannot
-        # teach us the standing marker height, even when it cannot establish a grab.
-        near_rope_end = self.near_rope(gx, gy)
         h0 = self.height()
         # Once the height is established, only samples inside its own estimator tolerance (the 0.5 px 'inside' of
         # height()) may refine it. M2-V run 2 (Ant Tunnel I): 4 s standing where the frozen floor is 1.5 px off, after a
@@ -302,7 +307,7 @@ class Localizer:
         # Unexplained or off-floor observations must not corrupt an established calibration; they are still
         # classified with BAND as before.
         cal = self.calibration_floor(gx, gy)                 # L2: the floor a standing sample measures (band)
-        ok = cal is not None and (standing or not near_rope_end) and not carried and sample
+        ok = self.samples_here(gx, gy, standing) and not carried and sample
         pos = (int(gx // 1), int(gy // 1))
         if ok and (h0 is None or abs(cal[0] - h0) <= 0.5):
             self.gaps.append(cal[0])

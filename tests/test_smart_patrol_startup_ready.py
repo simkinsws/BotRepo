@@ -243,7 +243,9 @@ class TestCalibrationProgressThroughoutTheEpisode(unittest.TestCase):
     a sloped floor; the quantized height above the floor changed by 1.1 px, so the stance was not set, and 07a21ff started
     the next walk while the calibration was taking samples (11 of 20) - the 'moved' walks used the budget and the
     functional stop came at 8.0 s. The base never stepped while samples arrived. Rule: no start-up rung starts while the
-    calibration owner (Localizer.sample_t) took a sample within startup_wait_s - at the opening AND before every rung."""
+    calibration owner (Localizer.sample_t) took a sample within startup_wait_s - at the opening AND before every rung.
+    (The spy checks that invariant, not the cause; the decisive part is the behaviour - calibrated - which fails on
+    07a21ff. The tick on which a walk sets the stance: TestTheTickTheStanceIsSet, review F1/F4.)"""
 
     CASES = (("105050300", 13), ("107000401", 5))
 
@@ -266,6 +268,35 @@ class TestCalibrationProgressThroughoutTheEpisode(unittest.TestCase):
                         ctl, recs = run_hanging(mid, hanging_check_game(mid, rope, d, 1, 1))
                     self.assertFalse(seen, "a start-up rung while the calibration took samples")
                     self.assertIsNotNone(ctl.platform, ctl.latched)
+
+
+class TestTheTickTheStanceIsSet(unittest.TestCase):
+    """M1 completion, review F1 (0be6f2e): on the tick a walk's result sets ('stand', None), locate has already run
+    without that stance, so in a rope zone no sample is taken; a wait that read only sample_t let the next rung - or the
+    functional stop - come on that very tick, where the calibration samples from the next tick on (the removed rung 1
+    had held there). The wait asks the calibration's own rule, Localizer.samples_here, with the current stance.
+    Behaviour only (review F4): calibrated, the start platform, no extra vertical key."""
+
+    def test_hanging_starts_landing_at_a_platform_end_calibrate(self):
+        for d in (2.0, 5.0, 8.0, 12.0, 16.0):        # MS1 rope 4: C3 (2 / 5 / 8) and hanging-high (12 / 16), delay (0, 0)
+            with self.subTest(d=d):
+                g = hanging_check_game(MS1, 4, d)
+                ctl, recs = run_hanging(MS1, g)
+                pre, first = before_platform(recs)
+                self.assertIsNotNone(first, f"no platform established ({ctl.latched})")
+                self.assertEqual(len([x for x in rung_starts(pre) if x["action"] == "down"]), 1)
+                self.assertFalse(g.violations)
+
+    def test_standing_starts_where_the_first_walk_sets_the_stance(self):
+        for x in (154.3, 154.8):                     # S10 105050000 p15 at delay (1, 1): active on 07a21ff, not 0be6f2e
+            with self.subTest(x=x):
+                g = S.SimGame("105050000", 1, start=(15, x), quantize=True, n_monsters=0, marker_lag=1, key_lag=1)
+                g, ctl, ses, recs = run("105050000", g, 16.0)
+                pre, first = before_platform(recs)
+                self.assertFalse([r["t"] for r in pre if vertical(r)], "a vertical key before the platform")
+                self.assertIsNotNone(first, f"no platform established ({ctl.latched})")
+                self.assertEqual(first["platform"], 15)
+                self.assertLessEqual(first["t"], ACTIVE_S)
 
 
 class TestResponse(unittest.TestCase):

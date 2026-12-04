@@ -125,7 +125,8 @@ class SmartPatrolConfig:
                                       # start-up calibration waits <= 4.6 s are not interrupted: samples still arrive)
     probe_cycles: int = 3             # the ONE budget of a recovery episode, start-up included (M1, _recover): cycles of
                                       # walk A, walk B only if A did not move, 'down' only after two 'none' walks; then
-                                      # the session ends with a FUNCTIONAL stop - bounded, never a silent pause
+                                      # the session ends with a FUNCTIONAL stop - bounded, never a silent pause (start-
+                                      # up: none while the calibration samples; bounded as long as its height converges)
     located_walk: bool = False        # P-10 (OFF by default): the Occlusion Recovery Manager (occlusion.py, 2026-12-04;
                                       # option (b)'s located walk, 2026-12-03, is its patrol rung). On a tick the SESSION
                                       # marks LOCATED (located.py: no recognition, the game's marker continuous since the
@@ -1320,7 +1321,8 @@ class Controller:
         (start-up) or probe_after_s (pause) of pause, the marker still (or within 1 px: a flicker must not keep the bound
         from starting); never in strict validation, without recovery, on invalid sensing, LOCATED, during a step back,
         nor at start-up on a merely carried registration. At start-up the calibration owns the decision while it makes
-        progress: no rung starts - at the opening or later - within startup_wait_s of its last sample (Localizer.sample_t).
+        progress: no rung starts - at the opening or later - within startup_wait_s of its last sample (sample_t) or
+        where its rule samples with the current stance (Localizer.samples_here: the tick a walk's result sets it).
         Rungs, each after the previous Response is done: walk A toward an explainable spot; walk B the other way after A
         answered 'none'; 'down' after A and B answered 'none' at the same spot, never while standing, before a platform
         only on that verified rope and once per episode (R-walk). No floor below the marker is NOT evidence of hanging
@@ -1340,16 +1342,17 @@ class Controller:
         confirmed, still = offset[2] >= FLOOR_OK, self._marker_still()
         if (startup and not confirmed) or not ((startup and still) or self._probe_still()):
             return None                    # start-up: a CONFIRMED registration (base parity); moving on its own: wait
+        gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
+        standing = self.stance == ("stand", None)   # walk evidence; Step 2's ('stand', p) survives a grab (probe test)
         st = self.loc.sample_t
-        if startup and st is not None and now - st < self.cfg.startup_wait_s:
-            return None                    # the calibration is taking samples: it decides, not a rung (every rung)
+        if startup and ((st is not None and now - st < self.cfg.startup_wait_s)
+                        or self.loc.samples_here(gx, gy, standing)):
+            return None    # the calibration decides while it samples, or samples here from the next tick: no rung
         if ep is None:
             if self._pause_t is None or now - self._pause_t < (self.cfg.startup_wait_s if startup
                                                                else self.cfg.probe_after_s):
                 return None
             ep = self.episode = Episode(now)
-        gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
-        standing = self.stance == ("stand", None)   # walk evidence; Step 2's ('stand', p) survives a grab (probe test)
         rope = loc.rope if loc.status == "ROPE" and loc.verified_link and loc.rope in self.world.links else None
         if ep.rung == "down":
             na = ep.none_at
