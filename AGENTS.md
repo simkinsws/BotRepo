@@ -330,7 +330,7 @@ Movement, jumping, skills and HP/MP recovery must be able to act at the same tim
     - Not a safety failure: no key was sent while paused, and F12 worked.
     - This is the documented "a pause without action is permanent" class. NOT fixed; report first.
   - Unified recovery (user-approved plan with clarifications; OFFLINE-verified; tag `recovery-unified-offline` = 113ecf1). Plan: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RECOVERY_UNIFIED_PLAN.md`.
-    - 240dfb3: the three product-mode climb latches (timeout, no progress, wrong rope) abandon the leg through the existing mechanism; `--validate` still latches. A rope abandoned twice in product mode is avoided for the rest of the session.
+    - 240dfb3: the three product-mode climb latches (timeout, no progress, wrong rope) abandon the leg through the existing mechanism; `--validate` still latches. A rope abandoned twice in product mode is avoided for the rest of the session (superseded by the M1b completion, c471dc1: each abandon since the rope's last verified climb doubles its cooldown, up to 480 s).
     - 113ecf1: ONE bounded step back per navigation-pause episode (`Controller._step_back`, state RECOVER, event 'step back'). Trigger: 1 s of pause on fresh frames with the raw marker still in both axes. Two forms:
       - on a known rope within CARRY_S of an abandoned climb: the reverse of that climb;
       - otherwise only within CARRY_S of a genuine platform confirmation, with the marker on that floor: the reverse of the bot's own walk (at most 1 s). The spot becomes the scan's turn point.
@@ -817,7 +817,8 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - MS1 A / C replays: rungs from +0.94 s, 'down' at +2.09 s, stop moment unchanged.
         - One review: no blocker or major; m1-m3 and m7 fixed, m4-m6 documented.
         - Known, documented: two reassessed occlusions on one rope (abandon twice) or one jump edge (`jump_tries` 2)
-          avoid it for the session.
+          avoid it for the session. For ropes this is superseded by the M1b completion (c471dc1): the cooldown
+          doubles, up to 480 s. Jump edges are unchanged.
         - READY for ONE grant-bounded MS1 session with `--located-walk` (the approval must name the switch). Not
           requested.
       - ORM live validation, MS1 (user-approved; grant: 1 session, input / warp / combat / potions / native;
@@ -1082,7 +1083,53 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - V1b success rule (user): a bounded abandon is NEVER evidence of successful rope traversal. Only a verified
           transition counts.
         - Awaiting the user's decision: one bounded F-A cycle, or acceptance with F-A / F-B open.
-  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tag `m1b-rope-alignment-offline`); live UNVALIDATED, so P-11 stays open until V1b.
+      - M1b COMPLETION cycle (user, 2026-12-04: "offline acceptance is NOT approved yet"; F-A and F-B at root cause,
+        the Haste assumption, the decoy regression against base; OFFLINE; tag `m1b-completion-offline` = c471dc1; NOT
+        integrated, NOT pushed; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1B_ROPE_ALIGNMENT_REPORT.md`, section
+        0.9, verdict 0.1).
+        - Commits: e663bde (tests first, 11 red on 4a03ede), b83380f (fixes), 44920ca / 87d5972 / c471dc1 (review
+          fixes; three rounds, no open finding).
+        - F-A root causes:
+          1. the closer-retry rule was unreachable with whole-step taps;
+          2. a stale press offset;
+          3. 240dfb3's session-long rope avoidance.
+        - F-A fix (replaces):
+          - retry from any spot nearer the centre than the miss, or across it (`d * f < f * f`);
+          - signed `_down_d`;
+          - product mode: each abandon since the rope's last VERIFIED climb doubles its cooldown, capped at 480 s
+            (`ROPE_COOLDOWN_MAX_X` 8, PROVISIONAL); a verified climb clears it; strict keeps 60 s.
+        - F-B, MEASURED: TRAVEL decision interval p50 0.10 s, p99 0.26, max 0.65; the frame age equals its processing
+          time (synchronous loop); the marker trails the sprite by 0.02-0.04 s.
+          - Fix: a walk toward an end needs v x (the frame's real age + `NEXT_TICK_S` 0.24 + `WALK_STOP_S` 0.125) +
+            `MARKER_LAG_S` 0.04 on marker ticks; otherwise a tap from rest.
+        - Decoy cover `_nearer_structure`:
+          - before calibration, the frozen detector is asked once more beside the held hit;
+          - an identity-admitted structure nearer the end shrinks the room; the result is kept per side for coarse
+            ticks;
+          - unchecked ticks wait at most `travel_stuck_s`;
+          - never steers or learns.
+        - Results (SIMULATED / REPLAY):
+          - mock session avoidances 11 (base) -> 0; the stranded run 0 -> 3 climbs (base 3); the strict cycle
+            1 -> 7 (base 7); no base-climbed rope lost;
+          - t024 falls 336 -> 0 (base 580); lag2 1 -> 0; measured live timing 0 falls, -23 grabs (28 of 34 at Haste
+            11.5 px/s);
+          - decoy grid falls 35 / 4 -> 0, but abandons 15 -> 70 and 13 legs that grabbed in base grab in no cell before
+            calibration;
+          - sweep 7,295 grab / 0 fall; strict 3,454 / 0;
+          - M1 start-up identical at 2,954 starts;
+          - replays 155 / 157 identical (the 2 intended);
+          - targeted 220 OK, 1 expected failure.
+        - ESCALATED, the user's decisions:
+          - the decoy identity trade-off: (a) keep the cover, recommended; (b) remove it; (c) a new target-switch rule.
+            A full fix needs rope identity (the frozen detector / `rope_identity`);
+          - jump edges (`jump_blocked`) still avoided for the session (same class, not changed);
+          - the Haste tap reach: SUGGESTIVE evidence (walk-start t0 0.224 vs 0.191 s) of an unchanged acceleration,
+            NOT established. A lab measurement is specified (>= 20 from-rest taps per direction with and without
+            Haste, FSoE, rope-relative on screen; a movement grant, NOT requested).
+        - Trade-off: ORM-interrupted rope abandons are retried after 60-480 s, so cover is re-entered more often.
+          P-10 stays CRITICAL; the 'character lost' stop is unchanged.
+        - Live: NOT validated. No M2, no live session, no grant.
+  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`); live UNVALIDATED, so P-11 stays open until V1b.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
