@@ -858,6 +858,23 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - NO continuous video: the 7.5 GB retention cap. New condition C7: the video must be recordable.
         - P-10 NOT resolved; P-10b live unvalidated; P-10c open. D69: two MS1 ORM sessions without exercising the ORM,
           so no further attempt without the user.
+      - Controlled ORM scenario PREPARED (user order 2026-12-04; `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_ORM_CONTROLLED_SCENARIO.md`;
+        not authorized):
+        - every recorded MS1 episode >= 0.8 s was on the swamp ground (platform 0) or a climb down to it;
+        - start standing and recognized on the ground in the open: operator placement (A) or a verified warp (B, at
+          most 2);
+        - a ~20 s DRY check (no key) verifies the start, HP and video; then ONE 300 s input session. The video is
+          mandatory (STOP at once on 'no video');
+        - grant: 3 sessions, <= 300 s, <= 8 min, naming `--located-walk`.
+      - Storage (2026-12-04): the user approved `lab_video --mark j2-validation approved`. The next batch prunes one J2
+        video, so a 300 s video fits the 7.5 GiB cap. Failure and unreviewed videos are kept.
+  - P-12 (CRITICAL product blocker, user 2026-12-04): no HP potion during a jump leg's walk to its take-off. It ended
+    MS1 batch_20261204-070255 by the HP < 30 % stop.
+    - Root cause: the H1 potion gate (d188364) excluded the whole JUMP mode, not only the airborne phase.
+    - FIXED OFFLINE (tag `p12-jump-potions-offline` = 5cc31a1; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P12_JUMP_POTION_ROOT_CAUSE.md`):
+      `Controller.before_take_off()` allows potions in a jump leg's approach on its start platform. Never from the
+      press on, never in the side-jump run-up. Walk-offs count until the fall shows.
+    - One review: no blocker. Potion tests 22 OK. Live UNVALIDATED.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
