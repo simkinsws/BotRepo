@@ -1184,12 +1184,13 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
             - walk-through up entries: 53 / 1;
             - presses without a usable reading: ladder descents 15 / 14 (reading share 0.09), straight ropes 3 / 4,
               vine 11 under the log 1 / 3;
-            - ambiguous vine readings 3 / 4;
+            - ambiguous vine readings 3 / 4 (corrected in M1c Phase A: 2 / 4 plus 1 not on the rope);
             - MS1: 6 of 7 sessions with 0 verified rope climbs.
           - H.264 limit: replays of DESCENTS under-detect; up-leg replays match the live log within ~1 px. The saved
             400x300 session frames are not evidence.
           - Verdict: NOT vine-specific. A point target with no uncertainty, missing or ambiguous readings taken as
-            exact, and no learning from a miss. The tap step (median 11 px) is about 2x the down-grab half-window.
+            exact, and no learning from a miss. The tap step (median 11 px) is about 2x the down-grab half-window
+            (WITHDRAWN in M1c Phase A: a pooled value; the from-standstill tap step is unmeasured).
           - D-1, the Drop Down decision: a SEPARATE UNRESOLVED architectural issue (M4 / M5). P-10 stays CRITICAL.
           - PROPOSED, NOT approved: M1c "rope entry under uncertainty".
             - Phase A: an empirical harness that must reproduce the recorded outcomes first.
@@ -1197,6 +1198,34 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
               exists.
             - Criteria C0-C5.
             - The user decides the search start point.
+          - M1c Phase A DONE (user-approved, Phase A ONLY; 2026-12-05; OFFLINE, no production change; report
+            `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1C_PHASE_A_REPORT.md`; scripts `poc_readiness/m1c/`):
+            - Gate C0 NOT met, so stopped and reported.
+              - Almost every recorded descent press was made IN MOTION by the pre-M1b code, so no model reproduces
+                them. No model was tuned to fit.
+              - M1b's offline GRAB rates are SIMULATED, not evidence; its fall results rest on measured timing.
+            - Taps reconciled: the census "median 11 px from rest" pooled momentum taps. A tap from a true standstill
+              is UNMEASURED (3 samples). The census claim is withdrawn.
+            - CONFIRMED (independently re-checked; corrections applied):
+              - one sub-pixel coarse bias per map is CONSISTENT with every real climb on 5 maps (FSoE -1.00 +- 0.10,
+                HHG II -0.95 +- 0.05, MS1 [-1.4, -0.9)), from few distinct rope positions;
+              - "curved vine 10 deviates" is WITHDRAWN: its only "climb" never moved;
+              - the census "ambiguous vine readings 3 / 4" is corrected to 2 / 4 plus 1 not on the rope;
+              - without a reading, the median calibration can carry a whole-pixel error to another rope (code +
+                arithmetic, unobserved);
+              - calibrated ladder descents depend on the approach side (27-29 presses, pre-M1b, after a tap);
+              - other-side retries 10 on / 2 missed / 1 unclear (confounded with direction);
+              - the at-rest rule cannot prove rest within one marker pixel (V1b).
+            - A vs B: B starts 0.13-0.15 px off, A ~1 px. Recommended: A + feedback search by default; B only as an
+              optional prior behind its own switch (the user's no-global-bias rule).
+            - Protection: identity only for the demonstrated paths (stable reading, J2 with a reading, walk-through up
+              entries, M1 start-up). Calibrated / no-reading entries change under non-regression and live acceptance.
+            - PROPOSED, NOT approved: M1c-B "rope entry from evidence" (one switch, OFF):
+              - B1 sub-pixel calibration by interval intersection;
+              - B2 other-side then neighbour-cell retry, at most 3 presses per visit, inside the end bound;
+              - optional B3 reading stability;
+              - acceptance A1-A5, with A5 live (FSoE + MS1) under a separate grant.
+            - D-1 and P-10 stay mandatory open issues. No Phase B, grant or M2 started.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
