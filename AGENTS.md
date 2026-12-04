@@ -844,6 +844,20 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - no batch without a VERIFIED warp;
           - the validity rule declared in advance.
           READY to request; not requested.
+      - ORM live validation 2, MS1 (user-approved grant: 1 session, input / warp / combat / potions / native;
+        batch_20261204-070255; code b3a7e3f unchanged; report `P10_LIVE_VALIDATION_REPORT.md`, top): VALID start, NOT
+        FULLY EXERCISED.
+        - The warp was VERIFIED 6 / 8, after the user fixed the keyboard layout (the first try was refused before any
+          key). The start was on upper platform 7; C6 valid.
+        - Only brief gaps (14 episodes, <= 0.31 s, 1.36 % of ticks), all reacquired by sight. LOCATED walk-only;
+          0 ORM rungs. Brief gaps resumed their state.
+        - The swamp ground was never reached. 0 level changes.
+        - Ended at 138.8 s by the unchanged HP < 30 % safety stop. A monster-goal drop leg (JUMP) walked ~2 s to its
+          take-off under hits (HP 58 -> 29.5 %). The executor sends no potion in JUMP (20 / 20 'dry run'). Not
+          investigated; tracking is the user's decision.
+        - NO continuous video: the 7.5 GB retention cap. New condition C7: the video must be recordable.
+        - P-10 NOT resolved; P-10b live unvalidated; P-10c open. D69: two MS1 ORM sessions without exercising the ORM,
+          so no further attempt without the user.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
