@@ -2,6 +2,7 @@
 Observations, R-B8-like delayed MonsterViews, and intents applied only to this mock (never to any input)."""
 import hashlib
 import random
+from collections import deque
 
 import numpy as np
 
@@ -27,8 +28,15 @@ def geojson(mid):
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
                  refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None,
-                 quantize=False, grab_px=None, rope_visible=1.0, start_rope=None):
+                 quantize=False, grab_px=None, rope_visible=1.0, start_rope=None, marker_lag=0, key_lag=0):
+        """marker_lag / key_lag (M1, ARCHITECTURE_DECISION_2026-12-04.md section 6.2; SIMULATOR ASSUMPTION, default 0 =
+        the mock as before): the minimap marker shows the position of marker_lag ticks ago, and a key change takes
+        effect key_lag ticks later. Measured live (batch_20261204-074140): the marker trails the recognized character by
+        about 1-2 ticks, and the character keeps moving after the release. Subclasses inherit both through
+        SimGame.observe / SimGame.apply (PhysGame's own air handling reads its keys directly: no key lag there)."""
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
+        self.marker_lag, self.key_lag = marker_lag, key_lag
+        self._markers = deque(maxlen=marker_lag + 1); self._keys = deque()
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
         for p in self.w.spans:
@@ -80,6 +88,8 @@ class SimGame:
         if self.quantize:
             import math
             marker = (math.floor(marker[0]) + 0.5, math.floor(marker[1]) + 0.5)
+        if self.marker_lag:
+            self._markers.append(marker); marker = self._markers[0]
         snap = self.hist[0] if len(self.hist) > self.delay else None
         mons = []
         for k, q, x, _, _ in (snap or []):
@@ -96,6 +106,8 @@ class SimGame:
         return o, (self.off[0], self.off[1], 0.9), mv
 
     def apply(self, act):
+        if self.key_lag:
+            self._keys.append(act); act = self._keys.popleft() if len(self._keys) > self.key_lag else None
         prev = self.s
         if act and "+" in act:                                         # concurrent keys (D65)
             act = self._compound(act)                                  # None: handled here; else the single action
