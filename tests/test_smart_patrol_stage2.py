@@ -323,7 +323,13 @@ class TestRopeAlignmentLive2c(unittest.TestCase):
         self.assertTrue(misses)
         for r in misses:
             self.assertIsNone(r["screen_rope"]["x"])
-            self.assertEqual((r["recovered"], r["held"]), ("abandoned", []))
+        # M1b (2026-12-04): the screen is asked on every lining-up tick (before: only within 1 minimap px of the
+        # rope); validation still abandons where the press would come - no screen measurement, no key held
+        abandons = [r for r in rows if r["recovered"] == "abandoned"]
+        self.assertTrue(abandons)
+        for r in abandons:
+            self.assertEqual(r["held"], [])
+            self.assertIn("no screen measurement", r["reason"])
         self.assertTrue(all(r["game_platform"] == 1 and r["level_change"] is None for r in rows))
         self.assertFalse(any(r["state"] == "CLIMB" for r in rows))
         self.assertIsNone(ses.early)

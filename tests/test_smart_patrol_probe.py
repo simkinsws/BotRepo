@@ -78,10 +78,18 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
     def test_same_decisions_until_the_pause_then_a_probe_instead_of_silence(self):
         # live decisions reproduced; the one start-up step of the recording (2.28 s) is now a rung of the recovery
         # episode: the same key, then its Response settles without a key where the recording paused without one
+        # M1b (2026-12-04): the lining up under vine 10 (1.2 px from platform 13's left end, 8.3-9.5 s) is the one
+        # intended difference - the platform-end bound turns a walk toward that end into a tap or waits while the
+        # character still glides, and the held screen target replaces the biased coarse prior
+        def m1b(r, it):
+            return (8.3 <= r["t"] <= 9.5 and r["state"] == it.state == "TRAVEL"
+                    and ((r["action"], it.action) == ("left", "tap_left")
+                         or (it.action is None and ("settling" in it.reason or "jump-grab: standing still" in it.reason))))
         before = [(r["t"], r["state"], r["action"], it.state, it.action) for r, it in self.out
                   if r["t"] < PAUSE_T + 1.9 and (r["state"], r["action"]) != (it.state, it.action)
-                  and not (r["state"] == "PAUSED" and r["action"] is None and settling(it))]
+                  and not (r["state"] == "PAUSED" and r["action"] is None and settling(it)) and not m1b(r, it)]
         self.assertEqual(before, [])
+        self.assertTrue([r for r, it in self.out if m1b(r, it) and (r["action"], it.action) != (None, None)])
         self.assertEqual([r["t"] for r, it in self.out if r["t"] < PAUSE_T and settling(it)], [2.578, 2.679, 2.783])
         r, it = probes(self.out)[0]
         self.assertGreaterEqual(r["t"], PAUSE_T + SmartPatrolConfig().probe_after_s - 0.01)
@@ -121,7 +129,10 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
                           MonsterView("rb8", True, (), t, k), t)              # a fresh picture without monsters
             act = it.action; seen.append((it.state, it.action))
         self.assertEqual(ctl.platform, 13)
-        self.assertIn(seen[-1][0], ("SEARCH", "WAIT", "APPROACH", "TRAVEL"))  # normal activity again
+        # normal activity again (M1b: after the late grab missed, the held screen target of vine 10 - measured at
+        # 9.1-9.3 s, same leg and registration offset - puts the character under the vine, so the standing jump-grab
+        # follows; before M1b the biased coarse prior kept it tapping right)
+        self.assertIn(seen[-1][0], ("SEARCH", "WAIT", "APPROACH", "TRAVEL", "CLIMB"))
         self.assertIsNone(ctl.episode)                                      # the episode ended
         self.assertIsNone(ctl.latched)
 

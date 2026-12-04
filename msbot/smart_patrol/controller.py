@@ -64,6 +64,12 @@ def rope_identity(ropes, leg, hit_x, player_x, marker, offset, height, scale):
 
 JG_SETTLE_S = 0.3   # s: J2 - no lining-up tap / walk this long before the press (glide 2-3 px at 11.5 px/s, ~0.25 s;
                     # the whole-pixel marker alone cannot show a short slide, review S3)
+TAP_REACH_S = 0.15  # s: M1b platform-end bound - a tap FROM REST moves at most walk speed x this (PROVISIONAL; MEASURED: 49
+                    # recorded from-rest taps, displacement / (walk speed x scale) max 0.124 s, median 0.055 s; a tap the
+                    # same way within turn_stop_s of a move carries the momentum: up to 0.35 s, so that case uses the turn
+                    # margin instead). M1B_ROPE_ALIGNMENT_REPORT.md 1.3; never tuned to a test
+PLAYER_X_SPREAD_PX = 8.0   # screen px: the recognized character x vs its physical x (fine_offset_px note: -5..+8 measured
+                           # on Mushroom Garden) - the end bound's uncertainty when the screen measures the rope this tick
 
 
 @dataclass(frozen=True)
@@ -286,10 +292,10 @@ class Controller:
         self.latched = None; self.platform = None; self.cand = (None, 0)
         self.mode = "FARM"; self.leg = None; self.mode_t = None; self.progress = None; self.attempts = 0
         self.climb_advanced = False; self.end_t = None
-        self.anchor, self._anchor_key, self._anchor_bs = None, None, []   # screen anchor of the current leg
+        self.anchor, self._anchor_key, self._anchor_bs = None, None, []   # screen anchor of the current leg (M1b: the
+        #                                                    identity-checked hits also give the PROVISIONAL held target)
         self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
         self._up_leg = None                                # the up leg for which up was held in the final approach
-        self._down_seen = None                             # the down leg whose rope top the screen has measured
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
         self._down_d = None                                # |screen distance| at which the last down press was made
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
@@ -319,7 +325,6 @@ class Controller:
         self.jrun = None                                   # marker x where the current side-jump run began
         self.jwin = None                                   # J1: (lo, hi) take-off interval of a standing side jump
         self._jg_t = None                                  # J2: when the standing jump-grab was pressed
-        self._jg_move_t = None                             # J2: the last lining-up tap / walk (settle before the press)
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.stance = None                                 # Step 2: ('stand', p) | ('hang', rope) | None (unknown); M1:
@@ -970,7 +975,7 @@ class Controller:
             r = self.world.links[rope]
             leg = Leg(rope, r["x"], d, p, nxt, self.nav.entry(rope, d))
             self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
-            self._anchor_key, self._up_leg, self._down_seen = None, None, None
+            self._anchor_key, self._up_leg = None, None
             self.flips, self.last_tap = 0, None
             it = self._travel(obs, loc, now, fine)
             return replace(it, reason=why + it.reason)
@@ -1530,7 +1535,7 @@ class Controller:
             leg = self.nav.next_leg(p, now)
             if leg is not None:                                                                 # S3: verified only
                 self.mode, self.leg, self.mode_t, self.attempts = "TRAVEL", leg, now, 0
-                self._anchor_key, self._up_leg, self._down_seen = None, None, None              # learn afresh
+                self._anchor_key, self._up_leg = None, None                                     # learn afresh
                 self.flips, self.last_tap = 0, None
                 return self._travel(obs, loc, now, fine)
             it = self._start_jump(p, loc, now)                                                  # T1: no rope out
@@ -1636,91 +1641,130 @@ class Controller:
         key = (leg, off[0], off[1])
         if key != self._anchor_key:
             self._anchor_key, self._anchor_bs, self.anchor = key, [], None
-        # SELF-CALIBRATED descents (O5 + held-out recordings of 2 maps, poc_readiness/climb_offset_eval.py): while the
-        # character climbs, the game holds it at the rope's x, so marker x - (rope x + dx) measures this session's
-        # coarse x offset (Ant Tunnel I ~-0.65, The Forest South of Ellinia ~-1.35 minimap px: NOT a constant, so it
-        # is learned, never assumed). Down legs then aim at the corrected estimate and search the screen only within
-        # CAL_WINDOW_MINIMAP_PX of it (neighbouring ropes / texture 40-48 px away stay outside). Before the first climb:
-        # unchanged. Up legs: unchanged.
         # J2 (2026-12-03): a rope / ladder out of reach of 'up' (entry jump_up) is entered by a STANDING jump-grab:
-        # the stationary lining up of the descents (calibrated estimate, screen), then up + jump from a standstill
-        # (standing jumps never failed live; the walking jump-grab went 0/5 in O3)
+        # the stationary lining up of the descents, then up + jump from a standstill (standing jumps never failed
+        # live; the walking jump-grab went 0/5 in O3)
         jg = leg.direction == "up" and leg.entry == "jump_up" and self.cfg.stand_jump_grab
-        cal = self.climb_offset() if leg.direction == "down" or jg else None
-        if cal is None:
-            b = self.anchor or 0.0
-            dx = (leg.x + off[0]) - obs.marker[0] - b
-            probe = replace(leg, x=leg.x - b) if b else leg
+        if leg.direction == "down" or jg:
+            return self._line_up(obs, loc, now, leg, jg, fine)
+        # NATURAL up entry (D63, unchanged by M1b): the confirmed anchor only, the screen asked within one marker pixel
+        b = self.anchor or 0.0
+        dx = (leg.x + off[0]) - obs.marker[0] - b
+        probe = replace(leg, x=leg.x - b) if b else leg
+        rx = fine(probe) if fine is not None and abs(dx) <= 1.0 and obs.player is not None else None
+        if rx is not None and self.anchor is None:
+            self._learn_anchor(obs, loc, leg, rx)
+        if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None:
+            return self._abandon(f"no screen measurement at rope {leg.rope}", now)
+        return self._travel_up(obs, loc, now, leg, dx, rx)
+
+    def _line_up(self, obs, loc, now, leg, jg, fine):
+        """STATIONARY lining up under the leg's rope (down legs; J2 jump-grab legs), then down / up + jump.
+        M1b (2026-12-04, poc_readiness/M1B_ROPE_ALIGNMENT_REPORT.md): ONE held target and a platform-end bound.
+          - The rope's position is ONE estimate: this session's climb calibration (descents / J2, self-calibrated from
+            the game holding the character at the rope's x: Ant Tunnel I ~-0.65, FSoE ~-1.35 minimap px - learned, never
+            assumed) when it exists; otherwise the confirmed screen anchor; otherwise PROVISIONALLY the median of the
+            last identity-checked hits (from the FIRST hit; hits taken right after a walk are not used: the marker
+            lags); otherwise the bare coarse prior. Before M1b the coarse branch steered toward the biased prior until
+            the anchor had 3 hits while the screen steered toward the rope (V1 vine 10: 5 reversals; Ant Tunnel I
+            O3 run C; patched for descents only by a 'seen once' rule, now replaced).
+          - The detector is asked EVERY tick at that estimate; once it comes from the screen or the calibration, down
+            legs search only CAL_WINDOW_MINIMAP_PX around it (one structure held: Ant Tunnel IV, two structures 35 px
+            apart won in turn). J2's above-head window is the frozen detector's own.
+          - Both sources move alike (a walk beyond tap_px, else a tap); the press windows are unchanged.
+          - The FINE phase acts only FROM REST (_at_rest: J2's press rule): every tap and both presses wait until the
+            character stands still, so they act on a current measurement (the whole-pixel marker lags 1-2 ticks; a
+            tap glides on with the momentum; MEASURED live: 16 of 51 descent presses taken while moving missed).
+          - Every walk / tap toward an end of the start platform must leave room for its own reach. The end is located
+            from the ROPE (frozen geometry: rope-to-end distance) and the character's distance from the rope (screen
+            this tick, else the held estimate): a uniform marker bias cancels and is never assumed (report 1.4).
+            A walk needs the speed-aware turn margin, else it becomes a tap; a tap (from rest) reaches walk speed x
+            TAP_REACH_S (PROVISIONAL, MEASURED) - without that room the leg is given up through the existing abandon
+            (V1: a walk and a momentum tap carried the character off a log 1.2 px beyond the vine, into the grass)."""
+        off, scale = loc.offset, self.farm_cfg.screen_px_per_minimap_px
+        cal = self.climb_offset()
+        if cal is not None:
+            b, held = -cal, "climb-calibrated"
+        elif self.anchor is not None:
+            b, held = self.anchor, "screen"
+        elif self._anchor_bs:
+            b, held = statistics.median(self._anchor_bs[-self.cfg.confirm_frames:]), "screen"   # PROVISIONAL
         else:
-            dx = (leg.x + cal + off[0]) - obs.marker[0]
-            probe = replace(leg, x=leg.x + cal, window=CAL_WINDOW_MINIMAP_PX)
-        # DOWN entries (real O3 run C, Ant Tunnel I rope 5): once the screen has measured the leg's rope top, keep asking
-        # it while the coarse distance is inside the top-entry detector's own window. The coarse estimate (registration
-        # bias +1.4 px, whole-pixel marker) otherwise took over one pixel away and tapped AWAY from the rope the screen
-        # had just shown (screen -8 px, coarse +1.4 px), 8 direction changes -> "cannot line up". First look unchanged.
-        look = abs(dx) <= 1.0 or (leg.direction == "down" and self._down_seen == leg
-                                   and abs(dx) <= TOP_COARSE_UNCERTAINTY_MINIMAP_PX)
-        rx = fine(probe) if fine is not None and look and obs.player is not None else None
-        if rx is not None and leg.direction == "down":
-            self._down_seen = leg
-        if rx is not None and self.anchor is None and cal is None:
+            b, held = 0.0, None
+        # minimap px from the character to the held target (the base's arithmetic, so |dx| == tap_px decides as before)
+        dx = ((leg.x + cal + off[0]) - obs.marker[0]) if cal is not None else ((leg.x + off[0]) - obs.marker[0] - b)
+        probe = replace(leg, x=leg.x - b, window=CAL_WINDOW_MINIMAP_PX if held else None)
+        rx = fine(probe) if fine is not None and obs.player is not None else None
+        if rx is not None and cal is None and self.anchor is None and self._prev_walk is None:
             self._learn_anchor(obs, loc, leg, rx)
         if self.cfg.validate_transitions and abs(dx) <= 1.0 and rx is None and (cal is None or jg):   # (J2: D67 is
             #  approved for descents only - a jump-grab keeps the screen requirement in strict validation, review S4)
             # (with a climb-calibrated estimate the descent may proceed without a screen hit - a ladder top is not a
             # continuous line; acceptance still needs observed rope travel and the confirmed platform)
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
-        if leg.direction == "up" and not jg:
-            return self._travel_up(obs, loc, now, leg, dx, rx)
-        # DOWN entries (unchanged) and J2 jump-grabs: stationary lining up on the rope, then down / up + jump
         if rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
             d = rx + self.cfg.fine_offset_px - obs.player.x
+            dist = d / scale
             # a retry after a failed down press must start CLOSER than the failed press (it repeated the same spot)
             if abs(d) <= self.cfg.fine_align_px and (jg or self.attempts == 0 or self._down_d is None
                                                      or abs(d) < self._down_d):
-                if jg:
-                    return self._jump_grab(leg, now, f"screen {d:+.0f} px")
-                self._down_d = abs(d)
-                self.mode, self.mode_t, self.progress = "CLIMB", now, None
-                self.flips, self.last_tap = 0, None
-                return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope} (screen {d:+.0f} px): "
-                              f"{leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
-            act = "tap_" + ("right" if d > 0 or (d == 0 and self.last_tap == "tap_right") else "left")
-            if self.last_tap is not None and act != self.last_tap:
-                self.flips += 1
-            self.last_tap = act
-            if self.flips >= self.cfg.max_tap_flips:
-                return self._abandon(f"cannot line up under rope {leg.rope} on screen", now)
-            if jg:
-                self._jg_move_t = now
-            return Intent("TRAVEL", act, f"lining up on rope {leg.rope} by screen ({d:+.0f} px)", self.platform, leg)
-        # the live marker moves in whole minimap pixels (live 2c: 19.5 / 20.5 around a rope at 19.9): when the taps
-        # start to go back and forth around the rope, that IS the closest reachable position - climb from there
-        # (a tighter tolerance on retries alone could never be met and made the character tap left / right forever)
-        settled = self.flips >= 2 and abs(dx) <= 1.0
-        if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:
-            if jg:
-                return self._jump_grab(leg, now, f"{dx:+.1f} minimap px" + (f", offset {cal:+.2f}" if cal is not None else ""))
-            self.mode, self.mode_t, self.progress = "CLIMB", now, None
-            self.flips, self.last_tap = 0, None
-            return Intent("CLIMB", leg.entry or leg.direction, f"at rope {leg.rope}" +
-                          (f" (climb-calibrated estimate, offset {cal:+.2f})" if cal is not None else "") +
-                          f": {leg.entry or leg.direction} to platform {leg.to}", self.platform, leg)
-        side = "right" if dx > 0 else "left"
-        act = side if abs(dx) > self.cfg.tap_px else "tap_" + side
+                return self._press(leg, now, jg, f"screen {d:+.0f} px", d=d, say=f"at rope {leg.rope} (screen "
+                                   f"{d:+.0f} px): {leg.entry or leg.direction} to platform {leg.to}")
+            side = "right" if d > 0 or (d == 0 and self.last_tap == "tap_right") else "left"
+            why, u = f"lining up on rope {leg.rope} by screen ({d:+.0f} px)", PLAYER_X_SPREAD_PX / scale
+            flip_why = f"cannot line up under rope {leg.rope} on screen"
+        else:
+            # the live marker moves in whole minimap pixels (live 2c: 19.5 / 20.5 around a rope at 19.9): when the
+            # taps start to go back and forth around the rope, that IS the closest reachable position - climb from
+            # there (a tighter tolerance on retries alone could never be met; it tapped left / right forever)
+            settled = self.flips >= 2 and abs(dx) <= 1.0
+            if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:
+                return self._press(leg, now, jg, f"{dx:+.1f} minimap px" + (f", offset {cal:+.2f}" if cal is not None
+                                                                            else ""),
+                                   say=f"at rope {leg.rope}" + (f" (climb-calibrated estimate, offset {cal:+.2f})"
+                                                                if cal is not None else "")
+                                   + f": {leg.entry or leg.direction} to platform {leg.to}")
+            dist, side = dx, "right" if dx > 0 else "left"
+            why = f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}"
+            u = CAL_WINDOW_MINIMAP_PX if held else TOP_COARSE_UNCERTAINTY_MINIMAP_PX
+            flip_why = None
+        act = side if abs(dist) > self.cfg.tap_px else "tap_" + side
+        # PLATFORM-END BOUND (M1b): room between the character and the start platform's end on `side`; a walk there
+        # needs the speed-aware turn margin (it glides on after its release), else it becomes a tap
+        span = self.world.span_at(leg.start, leg.x)
+        room = la = None
+        if span is not None:
+            at = leg.x - dist                                        # the character, in the rope's geometry frame
+            room = (at - span[0] if side == "left" else span[1] - at) - u
+            la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
+            if act == side and room < la:
+                act = "tap_" + side
         if act.startswith("tap_"):
+            # FINE PHASE FROM REST (M1b): a tap acts, like the press, only on a position measured at rest. While the
+            # character still moves the whole-pixel marker lags 1-2 ticks - the held window then sits beside the rope
+            # (a second structure 35 px away wins) - and a tap glides on with the momentum (up to 1.8 px)
+            if not self._at_rest(now):
+                self.walk = None
+                near = room is not None and room < la
+                return Intent("TRAVEL", None, f"{why}: settling" + (f" - {room:.1f} px to the {side} end of platform "
+                                                                     f"{leg.start}" if near else ""), self.platform, leg)
+            v = max(self.walk_speed, self.walk_speed_steady)
+            reach = v * TAP_REACH_S if v > 0 else la                 # a tap FROM REST (MEASURED); unmeasured: the margin
+            if room is not None and room < reach:
+                self.walk = None
+                return self._abandon(f"cannot line up under rope {leg.rope} without nearing the {side} end of "
+                                     f"platform {leg.start} ({room:.1f} px left, a tap reaches {reach:.1f})", now)
             if self.last_tap is not None and act != self.last_tap:
                 self.flips += 1
             self.last_tap = act
             if self.flips >= self.cfg.max_tap_flips:                                           # backstop
-                return self._abandon(f"cannot line up under rope {leg.rope} ({self.flips} direction changes)", now)
+                return self._abandon(flip_why or f"cannot line up under rope {leg.rope} ({self.flips} direction "
+                                     f"changes)", now)
         if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
             return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
-        if jg:
-            self._jg_move_t = now
-        return Intent("TRAVEL", act, f"to rope {leg.rope} ({dx:+.1f} minimap px), then {leg.direction} to {leg.to}",
-                      self.platform, leg)
+        self._last_walk = (side, now)                    # (also set by tick; _at_rest reads it)
+        return Intent("TRAVEL", act, why, self.platform, leg)
 
     def _travel_up(self, obs, loc, now, leg, dx, rx):
         """NATURAL up entry (D63 / D65; real O1 play: 5/6 rope-5 grabs during natural movement, 29/30 up presses made
@@ -1775,14 +1819,31 @@ class Controller:
         return (leg.entry == "jump_up" and self.cfg.stand_jump_grab and self._jg_t is not None
                 and now - self._jg_t <= 2 * JM.APEX_S + 0.15)
 
-    def _jump_grab(self, leg, now, where):
-        """J2: lined up under the leg's rope - wait until the character stands still, then up + jump (one pulse)."""
-        if not self._marker_still() or (self._jg_move_t is not None and now - self._jg_move_t < JG_SETTLE_S):
-            return Intent("TRAVEL", None, f"jump-grab: standing still under rope {leg.rope} ({where})", self.platform, leg)
-        self.mode, self.mode_t, self.progress, self._jg_t = "CLIMB", now, None, now
+    def _at_rest(self, now):
+        """standing still for a stationary press: the raw marker still over confirm_frames AND no lining-up walk / tap
+        for JG_SETTLE_S (the whole-pixel marker alone cannot show a short slide, J2 review S3)."""
+        return self._marker_still() and not (self._last_walk is not None and now - self._last_walk[1] < JG_SETTLE_S)
+
+    def _press(self, leg, now, jg, where, say=None, d=None):
+        """lined up under the leg's rope: the stationary entry's press - J2 up + jump (one pulse) or down - ONLY from a
+        standstill: the raw marker still over confirm_frames and no lining-up walk / tap for JG_SETTLE_S.
+        M1b (2026-12-04): one press rule for both stationary entries (J2 had it; descents pressed on the first tick the
+        estimate read aligned). A press while the character still moves acts on a stale position - the whole-pixel
+        marker lags 1-2 ticks and a tap glides on. MEASURED on the recorded live descents: 16 of 51 presses with the
+        marker moving at the press 'did not get onto' the rope (run 6 117.2 s: the marker moved on 1 px right after
+        the press, the retry from rest climbed); M1B_ROPE_ALIGNMENT_REPORT.md 1.6."""
+        if not self._at_rest(now):
+            return Intent("TRAVEL", None, f"{'jump-grab' if jg else 'down'}: standing still under rope {leg.rope} "
+                          f"({where})", self.platform, leg)
+        self.mode, self.mode_t, self.progress = "CLIMB", now, None
         self.flips, self.last_tap = 0, None
-        return Intent("CLIMB", "up+jump", f"jump-grab at rope {leg.rope} from a standstill ({where}): to platform "
-                      f"{leg.to}", self.platform, leg)
+        if jg:
+            self._jg_t = now
+            return Intent("CLIMB", "up+jump", f"jump-grab at rope {leg.rope} from a standstill ({where}): to platform "
+                          f"{leg.to}", self.platform, leg)
+        if d is not None:
+            self._down_d = abs(d)
+        return Intent("CLIMB", leg.entry or leg.direction, say, self.platform, leg)
 
     @staticmethod
     def _entry(leg, side, jump):

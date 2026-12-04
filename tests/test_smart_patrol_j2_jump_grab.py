@@ -67,14 +67,19 @@ class TestStandingJumpGrab(unittest.TestCase):
         it = c._travel(*at(c, leg, 5.0), 1.0, fine=None)
         self.assertEqual(it.action, "right")                        # far: walk toward the rope
         it = c._travel(*at(c, leg, 1.0), 1.1, fine=None)
-        self.assertEqual(it.action, "tap_right")                    # close: taps (the descents' lining up)
+        self.assertEqual((it.state, it.action), ("TRAVEL", None))   # close, 0.1 s after the walk: M1b taps from rest
+        self.assertIn("settling", it.reason)
+        t_tap = 1.0 + C.JG_SETTLE_S + 0.01
+        with mock.patch.object(c, "_marker_still", return_value=True):
+            it = c._travel(*at(c, leg, 1.0), t_tap, fine=None)
+        self.assertEqual(it.action, "tap_right")                    # at rest: taps (the descents' lining up)
         with mock.patch.object(c, "_marker_still", return_value=False):
-            it = c._travel(*at(c, leg, 0.0), 1.2, fine=None)
+            it = c._travel(*at(c, leg, 0.0), t_tap + 0.1, fine=None)
         self.assertEqual((it.state, it.action), ("TRAVEL", None))   # under the rope but moving: wait
         with mock.patch.object(c, "_marker_still", return_value=True):
-            it = c._travel(*at(c, leg, 0.0), 1.3, fine=None)
+            it = c._travel(*at(c, leg, 0.0), t_tap + 0.2, fine=None)
             self.assertEqual((it.state, it.action), ("TRAVEL", None))   # 0.2 s after the tap: settling (review S3)
-            it = c._travel(*at(c, leg, 0.0), 1.1 + C.JG_SETTLE_S + 0.01, fine=None)
+            it = c._travel(*at(c, leg, 0.0), t_tap + C.JG_SETTLE_S + 0.01, fine=None)
         self.assertEqual((it.state, it.action), ("CLIMB", "up+jump"))
         self.assertIn("jump-grab at rope", it.reason)
 

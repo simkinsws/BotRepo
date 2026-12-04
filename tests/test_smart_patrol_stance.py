@@ -61,8 +61,15 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
     def test_identical_until_the_false_rope_reading_then_no_natural_entry(self):
         # (M1: the recording's one start-up step, 2.28 s, is now a rung of the recovery episode - the same key, then its
         # Response settles as RECOVER without a key where the recording paused without one; test_smart_patrol_probe)
+        # (M1b: the lining up under vine 10 before the false reading, 8.3-9.5 s, is the one intended difference - the
+        # platform-end bound turns a walk toward platform 13's left end into a tap or waits while the character still
+        # glides; the same rule as test_smart_patrol_probe)
+        def m1b(r, it):
+            return (8.3 <= r["t"] <= 9.5 and r["state"] == it.state == "TRAVEL"
+                    and ((r["action"], it.action) == ("left", "tap_left")
+                         or (it.action is None and ("settling" in it.reason or "jump-grab: standing still" in it.reason))))
         diff = [(r["t"], r["state"], r["action"], it.state, it.action) for r, it in self.out
-                if (r["state"], r["action"]) != (it.state, it.action)
+                if (r["state"], r["action"]) != (it.state, it.action) and not m1b(r, it)
                 and not (r["state"] == "PAUSED" and r["action"] is None and it.state == "RECOVER" and it.action is None
                          and "released: settling" in it.reason)]
         self.assertTrue(diff and abs(diff[0][0] - T_ROPE) < 0.05, diff[:2])      # live decisions reproduced until then

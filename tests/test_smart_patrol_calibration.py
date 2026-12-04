@@ -211,6 +211,14 @@ class TestCalibratedDescentDecisions(unittest.TestCase):
             if 3.7 <= r["t"] <= 4.4:
                 it = step(ctl, r, k, lambda leg: None)                       # the ladder top: no screen hit
                 out.append(it)
+                if it.state != "TRAVEL" or (it.action is None and "standing still" in it.reason):
+                    break
+        if out and out[-1].state == "TRAVEL" and out[-1].action is None:
+            # M1b: the press waits until the character stands still. The recording kept tapping (open loop); here the
+            # character rests where the bot stopped it (no key sent): the same frame on the next ticks
+            for j in range(1, 11):
+                it = step(ctl, dict(r, t=round(r["t"] + 0.1 * j, 3)), k + j, lambda leg: None)
+                out.append(it)
                 if it.state != "TRAVEL":
                     break
         return out
@@ -225,6 +233,7 @@ class TestCalibratedDescentDecisions(unittest.TestCase):
         self.assertFalse([i for i in out if i.recovered])
         self.assertEqual((out[-1].state, out[-1].action), ("CLIMB", "down"))
         self.assertIn("climb-calibrated estimate", out[-1].reason)
+        self.assertIn("down: standing still under rope 3", out[-2].reason)        # M1b: pressed from rest
 
 
 if __name__ == "__main__":

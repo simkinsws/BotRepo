@@ -12,6 +12,7 @@ still needs observed climbing on the leg's rope and the confirmed platform (D67)
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
@@ -82,13 +83,31 @@ def replay_o1_descent(a, b, validate, rope_override=None):
 
 @unittest.skipUnless(M2V.exists(), "M2-V session log not available")
 class TestRecordedM2VFailure(unittest.TestCase):
+    """M1b (2026-12-04): live, the rope-5 press came at 6.81 s two ticks after a tap (the marker had moved at 6.70);
+    M1b presses from rest. Open loop, the recording continues from its own press, so the replays of what followed keep
+    that press (Controller._at_rest) - their subject is the stacked reading after it."""
+
     def test_every_decision_before_the_stacked_reading_is_unchanged(self):
-        for r, it, _ in replay_m2v(True)[:-1]:
+        with mock.patch.object(Controller, "_at_rest", lambda self, now: True):
+            out = replay_m2v(True)
+        for r, it, _ in out[:-1]:
             self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
+
+    def test_the_press_now_waits_for_rest(self):
+        diff = [(r, it) for r, it, _ in replay_m2v(True) if (it.state, it.action) != (r["state"], r["action"])]
+        press = next(k for k, (r, _) in enumerate(diff) if r["state"] == "CLIMB")
+        for r, it in diff[:press]:          # before it: taps sent while the character still moved are withheld
+            self.assertEqual((r["state"], it.state, it.action), ("TRAVEL", "TRAVEL", None), r["t"])
+            self.assertTrue(r["action"].startswith("tap_") and "settling" in it.reason, r["t"])
+        r, it = diff[press]
+        self.assertEqual((round(r["t"], 2), r["state"], r["action"]), (6.81, "CLIMB", "down"))
+        self.assertEqual((it.state, it.action), ("TRAVEL", None))
+        self.assertIn("down: standing still under rope 5 (screen +0 px)", it.reason)
 
     def test_the_stacked_reading_at_the_start_no_longer_latches(self):
         for validate in (True, False):
-            r, it, loc = replay_m2v(validate)[-1]
+            with mock.patch.object(Controller, "_at_rest", lambda self, now: True):
+                r, it, loc = replay_m2v(validate)[-1]
             self.assertEqual(r["state"], "LATCHED")                                        # what happened live
             self.assertEqual((loc.status, loc.rope), ("ROPE", 3))                        # the stacked reading
             self.assertEqual((it.state, it.action), ("CLIMB", "down"), (validate, it.reason))

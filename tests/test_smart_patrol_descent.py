@@ -89,6 +89,12 @@ class TestLadderTopEntryOnRealStills(unittest.TestCase):
                 self.assertEqual(n.x, s.x, (d.name, r["frame"]))                    # the rope result is kept
 
 
+def withheld_tap(r, it):
+    """M1b: the recording tapped while the character still moved; M1b sends no key and waits for rest."""
+    return (r["state"] == it.state == "TRAVEL" and (r["action"] or "").startswith("tap_") and it.action is None
+            and "settling" in it.reason)
+
+
 def replay(run_dir, t0, t1, leg, platform, fine_at=None):
     """a recorded session through the REAL localizer; the logged screen hits are the fine measurement. fine_at(t, asked)
     may override the measurement at frames the original code did not probe. Returns [(row, intent, asked)]."""
@@ -126,9 +132,16 @@ class TestDescentAlignmentRecorded(unittest.TestCase):
         return Leg(5, r5["x"], "down", 4, 3, "down")
 
     def test_replay_matches_the_log_until_the_coarse_estimate_took_over(self):
+        """M1b (2026-12-04): a tap acts only from rest. Where the recording tapped again while the character still
+        moved, M1b withholds the tap (open loop: the recording moves on anyway) - never another key or direction."""
         out = replay(RUN_C, 4.97, 6.55, self.leg5(), 4)
+        withheld = 0
         for r, it, _ in out:
-            self.assertEqual((it.state, it.action), (r["state"], r["action"]), r["t"])
+            if (it.state, it.action) != (r["state"], r["action"]):
+                self.assertTrue(withheld_tap(r, it), (r["t"], r["action"], it.action, it.reason))
+                withheld += 1
+        self.assertGreater(withheld, 0)
+        self.assertGreater(len(out) - withheld, withheld)
 
     def test_after_the_screen_saw_the_rope_the_coarse_estimate_no_longer_turns_the_character(self):
         """6.62 s: logged tap_RIGHT by the coarse estimate (+1.4 px) one tick after the screen showed the rope 8 px LEFT."""
@@ -136,26 +149,53 @@ class TestDescentAlignmentRecorded(unittest.TestCase):
         r, it, asked = out[-1]
         self.assertEqual((round(r["t"], 2), r["action"]), (6.62, "tap_right"))     # what happened
         self.assertTrue(asked)                                                     # now the screen is asked
-        # ASSUMED measurement at 6.62 (not probed live): the rope inside +-4 px -> the descent starts here
+        # ASSUMED measurement at 6.62 (not probed live): the rope inside +-4 px -> the descent starts here, from rest
+        # (M1b: the press waits until the character stands still - the recording tapped on the tick before)
         out = replay(RUN_C, 4.97, 6.62, self.leg5(), 4, fine_at=lambda row: row["player_x"] - 2 if round(row["t"], 2) == 6.62 else None)
-        self.assertEqual((out[-1][1].state, out[-1][1].action), ("CLIMB", "down"))
-        # ASSUMED: the rope still left of the character -> a tap TOWARD it, never away
+        self.assertEqual((out[-1][1].state, out[-1][1].action), ("TRAVEL", None))
+        self.assertIn("down: standing still under rope 5 (screen -2 px)", out[-1][1].reason)
+        # ASSUMED: the rope still left of the character -> a tap TOWARD it once at rest (M1b), never away
         out = replay(RUN_C, 4.97, 6.62, self.leg5(), 4, fine_at=lambda row: row["player_x"] - 9 if round(row["t"], 2) == 6.62 else None)
-        self.assertEqual(out[-1][1].action, "tap_left")
+        self.assertIn(out[-1][1].action, (None, "tap_left"))
+        if out[-1][1].action is None:
+            self.assertIn("lining up on rope 5 by screen (-9 px): settling", out[-1][1].reason)
 
     def test_rope_2_descents_are_unchanged(self):
+        """M1b (2026-12-04): rope 2 hangs 3.0 px from platform 6's left end. The only differences allowed are the
+        platform-end bound's: a wait while the character still glides toward that end (a walk, then no room for a
+        momentum tap), and a walk where the SCREEN shows the rope beyond tap_px (both sources move alike); and the
+        fine phase from rest: a tap the recording sent while the character still moved is withheld, and where the
+        recording pressed while moving, M1b waits until it stands still (open loop: the recording then continues
+        from its own press, so the comparison ends there). No other key and no other direction is ever sent."""
         r2 = ropes("105050000")[2]
         leg = Leg(2, r2["x"], "down", 6, 7, "down")
-        checked = 0
+        checked = same = waited = 0
         for name in ("o3_runB3_session_20261130-131242", "o3_runC_session_20261130-131632", "o3_runB_session_20261130-130512"):
             rs = [r for r in map(json.loads, (OUT / name / "session.jsonl").read_text(encoding="utf8").splitlines()) if "t" in r]
             starts = [r["t"] for i, r in enumerate(rs) if r["state"] == "TRAVEL" and r["leg"] and r["leg"][0] == 2
                       and r["leg"][1] == "down" and (i == 0 or rs[i - 1]["state"] != "TRAVEL")]
             for t0 in starts:
                 for r, it, _ in replay(OUT / name, t0, t0 + 3.0, leg, 6):
-                    self.assertEqual((it.state, it.action), (r["state"], r["action"]), (name, r["t"]))
+                    if (it.state, it.action) == (r["state"], r["action"]):
+                        same += 1
+                        continue
+                    where = (name, r["t"], it.reason)
+                    if r["state"] == "CLIMB":                               # the live press, taken while moving
+                        self.assertEqual((it.state, it.action), ("TRAVEL", None), where)
+                        self.assertIn("down: standing still under rope 2", it.reason, where)
+                        waited += 1
+                        break
+                    self.assertEqual((it.state, r["state"]), ("TRAVEL", "TRAVEL"), where)
+                    if it.action is None:                                   # a tap withheld until rest
+                        self.assertTrue(withheld_tap(r, it) or r["action"] == "left", where)
+                        self.assertIn("settling", it.reason, where)
+                    else:                                                   # the screen saw the rope beyond tap_px
+                        self.assertEqual((r["action"], it.action), ("tap_left", "left"), where)
+                        self.assertIn("by screen (-3", it.reason, where)
                 checked += 1
         self.assertGreaterEqual(checked, 6)
+        self.assertGreater(same, 40)
+        self.assertGreater(waited, 0)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ marker BELOW the standing height over the current platform's own floor, no rope 
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from msbot import geometry_catalog as GC
 from msbot.farm.config import FarmConfig
@@ -101,7 +102,40 @@ class TestEstablishedHeightIsNotCorrupted(unittest.TestCase):
 class TestRecordedLadderDescentIsAccepted(unittest.TestCase):
     def test_the_operator_confirmed_ladder_descent_is_accepted_on_platform_5(self):
         """the ladder-1 leg as it ran (22.13-25.49 s), with the height this session had established (4.16) and the
-        climb offset it had learned (-1.4): every logged decision until the arrival, then the accepted 3 -> 5."""
+        climb offset it had learned (-1.4): every logged decision until the arrival, then the accepted 3 -> 5.
+        M1b (2026-12-04): live, the press came at 22.66 s while the character still moved; M1b presses from rest
+        (test_the_press_now_waits_for_rest). Open loop, the recording continues from its own press, so this replay
+        keeps that press (Controller._at_rest) - its subject is the arrival after it."""
+        with mock.patch.object(Controller, "_at_rest", lambda self, now: True):
+            self._replay()
+
+    def test_the_press_now_waits_for_rest(self):
+        for validate in (True, False):
+            ctl = Controller(geo(), FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True,
+                                                                     validate_transitions=validate))
+            r1 = ctl.world.links[1]
+            ctl.platform, ctl.cand = 3, (3, 3); ctl.nav.arrive(3); ctl.loc.gaps.extend([4.16] * 60)
+            ctl.climb_offsets = [-1.4] * 10
+            ctl.mode, ctl.mode_t, ctl.attempts, ctl.leg = "TRAVEL", 22.13, 0, Leg(1, r1["x"], "down", 3, 5, "down")
+            withheld = 0
+            for k, r in enumerate(rows()):
+                if r["t"] < 22.13:
+                    continue
+                it = ctl.tick(obs(k, r), (r["offset"][0], r["offset"][1], 0.9), None, r["t"], lambda leg: None)
+                if (it.state, it.action) == (r["state"], r["action"]):
+                    continue
+                if r["state"] == "CLIMB":
+                    break
+                # before it: a tap the recording sent while the character still moved is withheld (no other key)
+                self.assertEqual((r["state"], it.state, it.action), ("TRAVEL", "TRAVEL", None), (validate, r["t"]))
+                self.assertTrue(r["action"].startswith("tap_") and "settling" in it.reason, (validate, r["t"]))
+                withheld += 1
+            self.assertEqual((round(r["t"], 2), r["state"], r["action"]), (22.66, "CLIMB", "down"))   # the live press
+            self.assertEqual((it.state, it.action), ("TRAVEL", None), validate)
+            self.assertIn("down: standing still under rope 1", it.reason)
+            self.assertGreater(withheld, 0)
+
+    def _replay(self):
         for validate in (True, False):
             ctl = Controller(geo(), FarmConfig(), SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True,
                                                                      validate_transitions=validate))
