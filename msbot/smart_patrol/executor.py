@@ -233,7 +233,9 @@ class SmartPatrolSession:
 
         def screen_x(leg):
             hit = entry_hit(image, obs, offset, leg, self.ctl.farm_cfg.screen_px_per_minimap_px)
-            self.screen_measurement = {"rope": leg.rope, "x": hit.x if hit else None}
+            if self.screen_measurement is None:       # the leg's own probe (the tick's first ask); a second ask - the
+                #                                       M1b decoy cover beside the held hit - is not the measurement
+                self.screen_measurement = {"rope": leg.rope, "x": hit.x if hit else None}
             return hit.x if hit else None
 
         try:

@@ -121,14 +121,19 @@ class TestNoEndlessRetry(unittest.TestCase):
         g = S.SimGame(MAP, SEED); c = Controller(g.j, FarmConfig(), cfg); c.platform = 0
         return c
 
-    def test_a_rope_abandoned_twice_is_avoided_for_the_session(self):
+    def test_repeated_abandons_double_the_cooldown_never_for_the_session(self):
+        """M1b completion (F-A, 2026-12-04; replaces 240dfb3's 'abandoned twice = avoided for the rest of the session'):
+        no endless retry cycle - each abandon in a row doubles the rope's cooldown - but a reachable rope is never
+        unusable for the session (the mock stranded a one-exit platform for 220 s and avoided a rope it had climbed
+        both ways)."""
         c = self.ctl(PRODUCT)
-        for k, final in ((1, False), (2, True)):
+        for k, hold in ((1, 60.0), (2, 120.0), (3, 240.0), (4, 480.0), (5, 480.0), (12, 480.0)):
             c.mode, c.leg = "CLIMB", Leg(3, 10.0, "up", 0, 1, None)
-            it = c._climb_failed("stuck on rope 3: no progress while climbing", 100.0 * k)
+            it = c._climb_failed("stuck on rope 3: no progress while climbing", 1000.0 * k)
             self.assertEqual(it.recovered, "abandoned")
-            self.assertEqual(c.nav.blocked[3], float("inf") if final else 100.0 * k + PRODUCT.rope_cooldown_s)
-            self.assertIn("rest of the session" if final else "avoided for 60 s", it.reason)
+            self.assertEqual(c.nav.blocked[3], 1000.0 * k + hold)
+            self.assertIn(f"avoided for {hold:.0f} s", it.reason)
+            self.assertNotIn("rest of the session", it.reason)
 
     def test_strict_validation_keeps_the_cooldown(self):
         c = self.ctl(STRICT)

@@ -345,7 +345,8 @@ class TestReassessment(unittest.TestCase):
                                                                                         None, False))
             self.assertIn("interrupted by an occlusion recovery", it.reason)
             self.assertEqual(c.abandon_count[0], n)
-        self.assertEqual(c.nav.blocked[0], float("inf"))                       # avoided for the rest of the session
+        self.assertEqual(c.nav.blocked[0], 20.0 + 2 * c.cfg.rope_cooldown_s)   # the second in a row: twice the cooldown
+        #                                    (M1b completion F-A: never avoided for the rest of the session)
 
     def test_climb_is_failed_and_its_evidence_dropped(self):
         c = self.ctl()
