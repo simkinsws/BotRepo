@@ -1013,7 +1013,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           8. M5.
           9. V3.
         - Decisions requested: the order; applying the learned x bias to the platform end in the alignment; V1b.
-  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Unresolved; placement awaiting the user (recommendation above).
+      - M1b APPROVED (user, 2026-12-04): the revised order with M1b before M2; the same engineering discipline as M1.
+        Branch `ms/m1b-rope-alignment`, base tag `checkpoint-pre-m1b` = f3867ee (the M1 tag stays).
+        - A0 and M1b approved. Proceed with the refactor only if the evidence supports the architecture; escalate if
+          it contradicts it, the scope changes materially, or more authorization is needed.
+        - The platform-end offset correction is CONDITIONALLY approved: first establish whether the assumption is
+          supported by the evidence. Never promote an inferred offset into an established fact.
+        - V1b approved in principle after offline acceptance, subject to a separate lab authorization.
+        - P-1 stays open. No detector training or dataset collection for heavily obscured monsters.
+        - Product requirements: navigation stays INDEPENDENT of monster detection; the absence of detected monsters
+          must not, by itself, prevent normal navigation in the lab. Character occlusion stays a CRITICAL unresolved
+          issue: preventing unnecessary falls does not resolve it; keep its priority in M2 and M3. No Monkey
+          Swamp-specific workarounds.
+        - Sequence: root cause, decisive focused tests, architectural correction, targeted verification, independent
+          review, critical findings resolved, final acceptance measurements. No stop merely at an arbitrary cycle
+          limit while a critical defect remains; no blind tuning, unnecessary research or redundant measurement.
+        - No live session, no safety-permission change, no M2, no detector training. No live claim from simulation.
+          One consolidated M1b acceptance report with the remaining uncertainties and preserved M1 behaviour.
+  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Unresolved; addressed by M1b (approved 2026-12-04, above).
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
