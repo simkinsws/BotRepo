@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .located import LocatedTrack
+from .occlusion import OcclusionManager
 from .rope_screen import entry_hit
 
 
@@ -156,13 +156,15 @@ class SmartPatrolSession:
       - a controller WAIT with keep_walking keeps exactly that held walk key on its lease (farm loop parity);
       - S7 counts from a SENT burst: the controller's ATTACK mark is withdrawn when the gate sent none;
       - the gate's target tracking also resets on a displacement or an accepted level change.
-    P-10 option (b) (2026-12-03; OFF by default, SmartPatrolConfig.located_walk): a tick without a recognized character
-    on which the game's marker still locates it (msbot/smart_patrol/located.py) is LOCATED, never RECOGNIZED. The
-    controller then gets that observation (no character) and may only walk along the platform the marker confirms (in
-    patrol; never in a climb, leg or recovery handler). A LOCATED tick that ends in a pause ends the run until the next
-    recognition. lost_stop_s is UNCHANGED: it counts the time since the last RECOGNIZED tick, so 'character lost' fires
-    at the same moment with the switch on or off. Every other tick without a character pauses with every key released,
-    as before."""
+    P-10 (OFF by default, SmartPatrolConfig.located_walk): the Occlusion Recovery Manager (occlusion.py, 2026-12-04;
+    option (b) of 2026-12-03 is its patrol rung) owns the per-tick character state. A tick without a recognized
+    character on which the game's marker still locates it (located.py) is LOCATED, never RECOGNIZED: the navigation
+    intent is suspended and only the ORM's authorization table may send a key - the located walk in patrol, else its
+    bounded marker-verified ladder (walk, the other way, 'down' only if no walk moved; never up, a jump, an attack or a
+    potion). After a rung acted, the first RECOGNIZED tick reassesses (Controller.after_occlusion: an interrupted leg is
+    given up, nothing reached while hidden is verified). lost_stop_s is UNCHANGED: it counts the time since the last
+    RECOGNIZED tick, so 'character lost' fires at the same moment with the switch on or off. Every other tick without a
+    character (MISSING) pauses with every key released, as before."""
 
     def __init__(self, controller, engine, estop, log_dir=None, exec_cfg=ExecConfig(), limits=SessionLimits(),
                  clock=time.monotonic, attack_gate=None, notify=None):
@@ -186,10 +188,12 @@ class SmartPatrolSession:
         self.progress_ref = None; self.last_progress = clock()   # watchdog: last marker / level change / attack
         self.events = {"abandoned": 0, "displaced": 0, "late grab": 0, "edge": 0, "step back": 0, "startup step": 0,
                        "probe": 0}
-        self.located = LocatedTrack(limits.stale_s)              # P-10 (b): the LOCATED evidence chain
+        self.orm = OcclusionManager(limits.stale_s)              # P-10: the Occlusion Recovery Manager (occlusion.py)
+        self.located = self.orm.track                            # its LOCATED evidence chain (option (b), unchanged)
         self._located_now = False; self._located_note = None
         if controller.cfg.located_walk:
             self.events["located"] = 0                           # LOCATED ticks (only with the switch on)
+            self.events["occlusion rung"] = 0                    # ORM ladder rungs started (walks, 'down')
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
         self.profiler = None          # lab sessions: a msbot.stage_profile.StageProfiler (measurement only)
@@ -253,8 +257,12 @@ class SmartPatrolSession:
                     return self._w(now, None, self._stop("character lost", "character detection"))
             else:
                 self.lost_since = None
-                if self.ctl.cfg.located_walk:
-                    self.located.recognized(obs, offset)                  # P-10 (b): where a LOCATED run may begin
+                if self.ctl.cfg.located_walk:     # P-10: where a LOCATED run may begin; after a ladder rung acted, the
+                    it0 = self.orm.recognized(self.ctl, obs, offset, now)     # suspended intent is reassessed, not resumed
+                    if it0 is not None:
+                        if it0.recovered:
+                            self.events[it0.recovered] += 1
+                        self._located_note = "reacquired after an occlusion recovery: " + it0.reason
             if obs.foreground is not False:
                 if obs.hp is not None and obs.hp.percent < self.lim.min_hp_pct:
                     return self._w(now, None, self._stop(f"HP {obs.hp.percent:.0f}% below {self.lim.min_hp_pct:.0f}%"))
@@ -294,12 +302,10 @@ class SmartPatrolSession:
                                                          "monster recognition"))
             located = False
             if obs.player is None:
-                if self.ctl.cfg.located_walk:                # P-10 option (b), OFF by default: LOCATED, never RECOGNIZED
-                    ready = self.ctl.located_ready()
-                    located = ready and self.located.step(obs, offset)
+                if self.ctl.cfg.located_walk:                # P-10, OFF by default: LOCATED (never RECOGNIZED) or MISSING
+                    located = self.orm.unrecognized(self.ctl, obs, offset)
                     self._located_now = located
-                    self._located_note = ("located" if located else "no: " + (
-                        self.located.why if ready else f"not in this state ({self.ctl.mode})"))
+                    self._located_note = self.orm.note
                 if not located:             # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
                     self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
                     self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
@@ -326,15 +332,10 @@ class SmartPatrolSession:
             o_ctl = obs
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
-            if located:                     # no character, no monsters, no screen measurement: the marker only
-                it = self.ctl.tick(obs, offset, None, now, None, located=True)
-                if it.state != "LOCATED":   # not a walk or a turn on the confirmed platform (a pause): the LOCATED run
-                    self._located_now = False   # ends here, as at a missed character - until the next recognition
-                    self._located_note = "located, paused: run ended"        # (review M2, 9d7e091: a fall or another
-                    self.located.reset()                                     # platform is re-planned only after a
-                    self.ctl.interrupt_observation(keep_s=self.lim.stale_s)  # recognition, from fresh confirmations)
-                else:
-                    self.events["located"] += 1     # ticks that stayed LOCATED (re-check minor: not the ending pause)
+            if located:                     # no character, no monsters, no screen measurement: the marker only. The ORM
+                it = self.orm.act(self.ctl, obs, offset, now, self.lim.stale_s)    # suspends the intent; its table
+                self.events["located"] += 1                                        # authorizes walks / rung C 'down'
+                self.events["occlusion rung"] = self.orm.rungs
             else:
                 it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
             if it.recovered:

@@ -126,11 +126,12 @@ class SmartPatrolConfig:
     probe_cycles: int = 3             # probe cycles per pause episode (walk toward a spot the geometry explains, walk the
                                       # other way, then down only if neither walk moved the character); then the session
                                       # ends with a FUNCTIONAL stop - bounded, never a silent pause
-    located_walk: bool = False        # P-10 option (b) (2026-12-03; OFF until the user has reviewed it): on a tick the
-                                      # SESSION marks LOCATED (located.py: no recognition, the game's marker continuous
-                                      # since the last recognition) the patrol walks on along the platform the marker
-                                      # confirms. Patrol only (never a climb, leg or recovery handler); product mode
-                                      # only; the character-loss stop is unchanged (located_ready)
+    located_walk: bool = False        # P-10 (OFF by default): the Occlusion Recovery Manager (occlusion.py, 2026-12-04;
+                                      # option (b)'s located walk, 2026-12-03, is its patrol rung). On a tick the SESSION
+                                      # marks LOCATED (located.py: no recognition, the game's marker continuous since the
+                                      # last recognition) the navigation intent is suspended and only the ORM's bounded,
+                                      # marker-verified rungs may send a key (walks; 'down' only if no walk moved). Product
+                                      # mode only; the character-loss stop is unchanged (located_ready)
 
 
 @dataclass(frozen=True)
@@ -462,13 +463,71 @@ class Controller:
 
     # ------------------------------------------------------------------ main
     def located_ready(self):
-        """P-10 option (b): may a LOCATED tick (the session's evidence, located.py) run the controller at all? Only with
-        the switch on, in product mode, on a known platform, in patrol (mode FARM). Everything else pauses exactly as
-        before: travel to a rope, climbs, jump legs, start-up, recovery handlers.
-        Never in a climb (review B1, 9d7e091): the climb key would be released, and a character frozen on the rope a
-        little above the destination's standing height reads as 'settled' - an arrival the marker cannot verify."""
+        """P-10 (the Occlusion Recovery Manager, occlusion.py): may a tick without recognition be LOCATED at all? Only
+        with the switch on, in product mode, unlatched, once a platform is known (never at start-up). In EVERY mode:
+        the ORM suspends the navigation intent and applies its own authorization; only patrol (FARM) runs the located
+        walk through tick(located=True). A climb is never continued or accepted on a LOCATED tick (review B1, 9d7e091:
+        a character frozen on the rope a little above the destination's standing height reads as 'settled')."""
         return (self.cfg.enabled and self.cfg.located_walk and self._product() and not self.latched
-                and self.platform is not None and self.mode == "FARM")
+                and self.platform is not None)
+
+    # --- the Occlusion Recovery Manager's entry points (occlusion.py) ---------------------------------------------
+    def occlusion_position(self, obs, offset, now):
+        """a LOCATED ladder tick: where the game's marker puts the character - an uncertain estimate. Read WITHOUT a
+        calibration sample; nothing here confirms or changes a platform or advances the suspended intent. Returns
+        (loc, gx, gy, bounds): bounds = (left, right) turn points of the platform the marker reads (a PLATFORM reading
+        with no reason; the patrol's speed-aware margin), else None. now=None on purpose: the localizer's registration
+        carry-over clock is left exactly as a missed character leaves it (a LOCATED tick is always >= FLOOR_OK, so the
+        reading is the same)."""
+        loc = self.loc.locate(obs.marker, offset, prefer=self.platform, now=None, sample=False)
+        self.last_loc = loc
+        gx, gy = obs.marker[0] - offset[0], obs.marker[1] - offset[1]
+        bounds = None
+        if loc.status == "PLATFORM" and not loc.reason and loc.x is not None and loc.platform is not None:
+            a, b = self._span(loc.platform, loc.x)
+            la = max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
+            bounds = (a + la, b - la)
+        return loc, gx, gy, bounds
+
+    def occlusion_side(self, gx, gy, loc):
+        """(side, why) of the ladder's first walk: on a platform reading the bot's own last walk (the located walk's
+        rule), else toward the nearest spot the geometry explains (the Step 1 probe's side rule)."""
+        if loc.status == "PLATFORM" and not loc.reason:
+            if self._last_walk is not None:
+                return self._last_walk[0], "the bot's own last walk"
+            return self.planner.search_dir, "the patrol's search direction"
+        return self._probe_side(gx, gy)
+
+    def occlusion_intent(self, key, why):
+        """an Intent of the ORM: state LOCATED, the suspended leg kept for the log (never advanced here)."""
+        return Intent("LOCATED", key, why, self.platform, self.leg)
+
+    def after_occlusion(self, now, last_walk=None):
+        """the ORM's reassessment at the first RECOGNIZED tick after one of its ladder rungs sent a key: the suspended
+        intent is NOT resumed. Every confirmation restarts WITHOUT the old climb evidence (a transition the occlusion
+        interrupted can never be verified), the stance is unknown until a confirmed platform, and an interrupted leg is
+        given up through the existing failure paths (travel / climb: the rope's abandon count - twice and it is avoided
+        for the session; jump: one failed attempt of that edge). The unchanged localizer and confirmation then decide
+        where the character is; another platform is 'displaced' (re-planned, never verified). last_walk: the walk key
+        the ladder pressed last - it becomes the bot's own last walk (the rungs never pass through tick()), and no step
+        back may reverse a walk from before the occlusion until the next genuine platform reading (review m2, as the
+        Step 1 probe's SF1). Returns that Intent (for the log and the session's event counts) or None in patrol."""
+        self.interrupt_observation()                               # keep_s 0: no climb evidence survives
+        self.stance = None; self.walk = None
+        self._stepped = True
+        if last_walk is not None:
+            self._last_walk = (last_walk, now)
+        why = f"{self.mode.lower()} interrupted by an occlusion recovery - not resumed"
+        if self.mode == "CLIMB":
+            it = self._climb_failed(why, now)
+        elif self.mode == "TRAVEL":
+            it = self._abandon(why, now)
+        elif self.mode == "JUMP" and self.jleg is not None:
+            it = self._jump_attempt_failed(why, now, retry=False)
+        else:
+            return None
+        self.goal = None                                           # F1: a failed transition ends a goal
+        return it
 
     def tick(self, obs, offset, monsters, now, fine=None, located=False):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
@@ -478,8 +537,8 @@ class Controller:
         the only key such a tick may carry is a plain walk (left / right); anything else is turned into a pause. A
         LOCATED tick never changes the platform, starts a leg or runs a recovery handler."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
-        if located and not self.located_ready():
-            return self._pause("located, not recognized: nothing to do in this state")
+        if located and (not self.located_ready() or self.mode != "FARM"):   # the located walk: patrol only (the ORM
+            return self._pause("located, not recognized: nothing to do in this state")   # runs its ladder elsewhere)
         if located and self._prb is not None:                 # a Step 1 probe rung ends here and COUNTS, as at a missed
             self._probe_done(self._prb[0], self._prb[6])      # character (interrupt_observation; review M1, 9d7e091):
             self._prb = None                                  # else LOCATED ticks could repeat rung 0 without a bound

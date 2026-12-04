@@ -129,9 +129,13 @@ def parse(argv=None):
     ap.add_argument("--stand-jump-grab", action="store_true",
                     help="J2: ropes out of reach of 'up' by a STANDING jump-grab (implies --jump-grab)")
     ap.add_argument("--located-walk", action="store_true",
-                    help="P-10 option (b), OFF by default: while the character is hidden on screen but the game's "
-                         "minimap marker still locates it (LOCATED, never RECOGNIZED), the patrol walks on along the "
-                         "platform; the 3 s character-loss stop is unchanged. Product mode only (not with --validate)")
+                    help="P-10 Occlusion Recovery Manager, OFF by default: while the character is hidden on screen but "
+                         "the game's minimap marker still locates it (LOCATED, never RECOGNIZED), the navigation intent "
+                         "is suspended: in patrol the bot walks on along the platform; in travel / climb / jump legs, "
+                         "once the marker is still, bounded walks one way then the other, then 'down' only if neither "
+                         "walk moved (never up, jump, attack or potion); an interrupted leg is given up after "
+                         "reacquisition and never verified. The 3 s character-loss stop is unchanged. Product mode only "
+                         "(not with --validate)")
     ap.add_argument("--estop-test", action="store_true")
     ap.add_argument("--validate", action="store_true", help="strict validation mode (optional technical test)")
     ap.add_argument("--title", default=None)

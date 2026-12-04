@@ -79,10 +79,13 @@ def parse(argv=None):
                     help="passed to every session: rope / ladder entry by a STANDING jump + up where 'up' alone cannot "
                          "reach (J2; movement, no new capability)")
     ap.add_argument("--located-walk", action="store_true",
-                    help="passed to every session: P-10 option (b) - while the character is hidden on screen but the "
-                         "game's minimap marker locates it, the patrol walks on along the platform (movement keys only; "
-                         "it changes how a hidden character is handled, so live use needs the user's approval naming "
-                         "it; the 3 s character-loss stop is unchanged)")
+                    help="passed to every session: P-10 Occlusion Recovery Manager - while the character is hidden on "
+                         "screen but the game's minimap marker locates it, the navigation intent (patrol, travel, climb, "
+                         "jump leg) is suspended: in patrol the bot walks on along the platform; elsewhere, once the "
+                         "marker is still, bounded walks one way then the other, then 'down' only if neither walk "
+                         "moved (movement keys only; never up, jump, attack or potion; an interrupted leg is given up "
+                         "after reacquisition). It changes how a hidden character is handled, so live use needs the "
+                         "user's approval naming it; the 3 s character-loss stop is unchanged")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
