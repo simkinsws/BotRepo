@@ -266,8 +266,11 @@ class TestStartupCheck(unittest.TestCase):
         self.assertEqual((s["l1"], s["active_after_s"], s["l2"]), ("needs movement", None, "fail"))
         self.assertGreater(s["vertical_key_ticks_before_activation"], 0)
         self.assertEqual(s["descent_ticks_before_activation"], 0)
+        self.assertGreater(s["descent_px_before_activation"], 10.0)       # the vine descent into the grass (review:
+        #                                                                   no accepted transition marks it a level change)
         s = SC.startup(SC._rows(DIRECT_LOG))
         self.assertEqual((s["l1"], s["platform"], s["l2"]), ("direct", 7, "pass"))
+        self.assertLess(s["descent_px_before_activation"], 1.0)
 
     def test_descent_rungs_are_listed_apart(self):
         from msbot.smart_patrol import session_checks as SC
@@ -283,6 +286,8 @@ class TestStartupCheck(unittest.TestCase):
                           s["active_after_s"], s["l2"]), ("needs movement", 2, 0, 4.0, "pass"))
         rows[2]["reason"] = "probe 1.3: position rope for 2.0 s: down (neither walk moved the character)"
         self.assertEqual(SC.startup(rows)["l2"], "fail")                   # any other vertical key before activation
+        rows[2].update(reason="walking", action="right+jump", held=["right"])
+        self.assertEqual(SC.startup(rows)["l2"], "fail")                   # a jump too (review MINOR-4)
 
 
 if __name__ == "__main__":

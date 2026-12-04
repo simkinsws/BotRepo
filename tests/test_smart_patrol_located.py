@@ -299,6 +299,14 @@ class TestSessionLocated(unittest.TestCase):
                 for k in range(SETTLE_N):                                        # even a still, valid position later
                     resp.feed(0.0, 0.0, True, t + 0.1 * (k + 1))
                 self.assertEqual((resp.phase, resp.result), ("done", "unknown"))
+                r.ctl._judge_rung(ep)                                            # it COUNTS (review M1, the bound):
+                self.assertEqual((ep.retried, ep.cycles), (True, 0))             # the walk's one repeat is used ...
+                ep.resp = again = Response("left", 0.0, 0.0, t)
+                again.invalidate(t)
+                for k in range(SETTLE_N):
+                    again.feed(0.0, 0.0, True, t + 0.1 * (k + 1))
+                r.ctl._judge_rung(ep)
+                self.assertEqual((ep.retried, ep.cycles), (False, 1))            # ... and a second one ends the cycle
 
     def test_located_ticks_never_refine_the_calibration(self):
         import collections

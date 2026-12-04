@@ -183,7 +183,8 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
         ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
         r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9); mk = tuple(r["marker"])
         t = self.until_probe(ctl, PAUSE_T, mk, off)
-        for bad in ("background", "registration"):
+        c0 = ctl.episode.cycles
+        for n, bad in enumerate(("background", "registration")):
             resp = ctl.episode.resp
             t = round(t + 0.1, 3)
             if bad == "background":
@@ -194,17 +195,23 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
             self.assertFalse(resp.valid, bad)                                # the rung lost its evidence
             self.assertNotEqual(resp.phase, "acting", bad)
             t = self.until_probe(ctl, t, mk, off, resp)                    # the next rung after a valid pause
-            self.assertEqual(resp.result, "unknown", bad)                    # never read as 'no movement' (M1 1.4)
+            self.assertEqual(resp.result, "unknown", bad)                    # never read as 'no movement' (M1 1.3)
             self.assertIsNot(ctl.episode.resp, resp, bad)                    # the rung is used up
+            # ... and it COUNTS (review SF3, the bound): the first 'unknown' uses the walk's one repeat, the second
+            # closes the cycle - interruptions can never repeat a rung without a bound
+            self.assertEqual((ctl.episode.retried, ctl.episode.cycles), ((True, c0), (False, c0 + 1))[n], bad)
 
     def test_a_frame_gap_uses_up_the_rung(self):
         ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
         r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9); mk = tuple(r["marker"])
-        self.until_probe(ctl, PAUSE_T, mk, off)
-        resp = ctl.episode.resp
+        t = self.until_probe(ctl, PAUSE_T, mk, off)
+        resp, c0 = ctl.episode.resp, ctl.episode.cycles
         ctl.interrupt_observation()                                        # the executor: stale / character missing
         self.assertFalse(resp.valid)                                       # the rung lost its evidence: 'unknown'
         self.assertNotEqual(resp.phase, "acting")                          # its key counts as released
+        self.until_probe(ctl, t, mk, off, resp)                            # the next rung after a valid pause
+        self.assertEqual(resp.result, "unknown")
+        self.assertEqual((ctl.episode.retried, ctl.episode.cycles), (True, c0))   # the gap used the one repeat (SF3)
 
     def test_no_step_back_after_a_probe_in_the_episode(self):
         its = self.tail()

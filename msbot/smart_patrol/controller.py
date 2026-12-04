@@ -354,7 +354,7 @@ class Controller:
         self._interrupt_rung(self._seen_t)                  # M1: a rung in progress is released; its result is unknown
         self.stance = None if self.stance == ("stand", None) else self.stance   # M1: needs unbroken evidence
         self._run = []                                      # walking speed: consecutive frames only
-        self._kw_side = None                               # the session released the keys: no walk runs on
+        self._kw_side = None                                # the session released the keys: no walk runs on
         if self._cause_t is not None and self._seen_t is not None and self._seen_t - self._cause_t <= CAUSE_S:
             self.stance = None                              # Step 2: the response to the bot's own up / down / jump may
             #  fall into this gap unseen (a grab): the stance is unknown until the next confirmed platform (review M1)
@@ -636,7 +636,8 @@ class Controller:
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
         self._check_stand(obs, offset)                       # M1: the stance before a platform needs unbroken support
-        standing = self.stance == ("stand", None) and self.platform is None and self.loc.height() is None
+        standing = (self.stance == ("stand", None) and self.platform is None and self.loc.height() is None
+                    and obs.foreground is not False and obs.player is not None)   # never on an invalid frame (review)
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform, now=now,
                               sample=not self._located,      # P-10 (b): a LOCATED tick never refines the calibration
                               standing=standing)             # M1: a standing character's sample is valid at a rope
@@ -1180,7 +1181,7 @@ class Controller:
             return None
         mk = obs.marker if obs is not None else None
         if self._step is not None:                                                    # a step in progress
-            return self._continue_step(mk, offset, loc, now, "step back")
+            return self._continue_step(mk, offset, loc, now)
         if (self._stepped or self._pause_t is None or now - self._pause_t < self.cfg.step_after_s
                 or mk is None or offset is None or not self._marker_still()):
             return None
@@ -1213,7 +1214,7 @@ class Controller:
         self._step = (act, now, limit, mk, now)
         return Intent("RECOVER", act, why, self.platform, recovered="step back")
 
-    def _continue_step(self, mk, offset, loc, now, name):
+    def _continue_step(self, mk, offset, loc, now):
         """a bounded step in progress: keep its key until a platform reads, the marker stops moving (climb_no_move_s) or
         its limit expires; then the normal rules decide."""
         act, t0, limit, ref, tref = self._step
@@ -1224,7 +1225,7 @@ class Controller:
             self._step = None
             return None
         self._step = (act, t0, limit, ref, tref)
-        return Intent("RECOVER", act, f"{name} {act} ({now - t0:.1f} s, bounded)", self.platform)
+        return Intent("RECOVER", act, f"step back {act} ({now - t0:.1f} s, bounded)", self.platform)
 
     def _calibratable(self, gx, gy):
         """the start-up WALK TARGET: the nearest floor below lies within the a-priori range H_MIN..H_MAX and no rope
@@ -1315,15 +1316,17 @@ class Controller:
 
     def _recover(self, obs, offset, loc, now):
         """ONE recovery episode for 'valid sensing, position not explained' (start-up + the Step 1 probe; contract:
-        C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_STARTUP_READINESS_REPORT.md section 1). Opens on the former triggers
-        (startup: startup_wait_s without a sample, registration CONFIRMED, marker still; pause: probe_after_s, marker
-        still); never in strict validation, without recovery, on invalid sensing, LOCATED or during a step back. Rungs,
-        each after the previous Response is done: (1) startup, standing, a calibration floor under the marker: no key;
-        (2) startup, a verified rope's ROPE reading, nothing to stand on within H_MIN..H_MAX: 'down' (R-geo); (3) walk A
-        toward an explainable spot; (4) walk B the other way, only after A answered 'none'; (5) 'down' only after A and
-        B answered 'none' at the same spot, never while standing, at start-up only on that verified rope, once per
-        episode (R-walk), held only while the position moves down. 'moved' / 'fell' close the cycle; a walk's 'unknown'
-        repeats once, never counts as 'no movement'. probe_cycles cycles, then the FUNCTIONAL stop. Never a transition."""
+        C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_STARTUP_READINESS_REPORT.md section 1). Opens after startup_wait_s
+        without a sample (start-up) or probe_after_s (pause), the marker still (or within 1 px: a flicker must not keep the
+        bound from starting); never in strict validation, without recovery, on invalid sensing, LOCATED, during a step
+        back, nor at start-up on a merely carried registration. Rungs, each after the previous Response is done: (1)
+        startup, standing, a calibration floor under the marker: no key; (2) startup, a verified rope's ROPE reading,
+        nothing to stand on within H_MIN..H_MAX: 'down' (R-geo); (3) walk A toward an explainable spot; (4) walk B the
+        other way after A answered 'none'; (5) 'down' after A and B answered 'none' at the same spot, never while standing,
+        before a platform only on that verified rope, once per episode (R-walk). 'down' before a platform also needs the
+        registration confirmed and the marker strictly still; it is held only while the position moves down, and a
+        response proves a response, not hanging. Never 'up' or a jump. 'moved' / 'fell' close the cycle; a walk's
+        'unknown' repeats once. probe_cycles cycles, then the FUNCTIONAL stop. Never a transition."""
         if self.cfg.validate_transitions or not self.cfg.recovery or self._located or self._step is not None:
             return None
         ep = self.episode
@@ -1331,19 +1334,16 @@ class Controller:
             self._judge_rung(ep)
         if not self._sensing_ok(obs, offset, loc) or loc.status == "PLATFORM":
             return None
-        startup = self.platform is None and self.loc.height() is None
+        first, startup = self.platform is None, self.platform is None and self.loc.height() is None
+        confirmed, still = offset[2] >= FLOOR_OK, self._marker_still()
+        if (startup and not confirmed) or not ((startup and still) or self._probe_still()):
+            return None                    # start-up: a CONFIRMED registration (base parity); moving on its own: wait
         if ep is None:
-            if self._pause_t is None:
-                return None
-            st = self.loc.sample_t
-            if startup and (now - self._pause_t < self.cfg.startup_wait_s or offset[2] < FLOOR_OK
-                            or (st is not None and now - st < self.cfg.startup_wait_s) or not self._marker_still()):
-                return None
-            if not startup and (now - self._pause_t < self.cfg.probe_after_s or not self._probe_still()):
+            st, wait = self.loc.sample_t, self.cfg.startup_wait_s if startup else self.cfg.probe_after_s
+            if (self._pause_t is None or now - self._pause_t < wait
+                    or (startup and st is not None and now - st < self.cfg.startup_wait_s)):
                 return None
             ep = self.episode = Episode(now)
-        elif not (self._marker_still() if startup else self._probe_still()):
-            return None                    # still moving on its own: no new rung yet (the episode's own opening test)
         gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
         standing = self.stance == ("stand", None)   # walk evidence; Step 2's ('stand', p) survives a grab (probe test)
         if startup and standing and self.loc.calibration_floor(gx, gy) is not None:
@@ -1352,7 +1352,8 @@ class Controller:
         if ep.rung == "down":
             na = ep.none_at
             same = na is not None and abs(gx - na[0]) < MOVED_PX and abs(gy - na[1]) < MOVED_PX
-            if standing or not same or (startup and (ep.walk_down or rope is None or rope != na[2])):
+            if standing or not same or (first and (ep.walk_down or rope is None or rope != na[2] or not confirmed
+                                                    or not still)):
                 self._close_cycle(ep)                               # no 'down' here: the cycle ends without it
         where = f"{loc.status.lower()}" + (f" ({loc.reason})" if loc.reason else "")
         if ep.cycles >= self.cfg.probe_cycles:
@@ -1360,7 +1361,7 @@ class Controller:
                                f"unexplained after {ep.cycles} probe cycles with valid sensing")
         cause = "startup" if startup else "pause"
         tag = "start-up" if startup else f"probe {ep.cycles + 1}.{'AB'.find(ep.rung) + 1 or 3}"
-        if (startup and not standing and rope is not None and ep.rung == "A"
+        if (startup and still and not standing and rope is not None and ep.rung == "A"
                 and not [g for g, _ in self.loc.floors_below(gx, gy) if H_MIN <= g <= H_MAX]):
             r = self.world.links[rope]
             return self._start_rung(ep, cause, "down", rope, r["x"], self._climb_limit(r), gx, gy, now,
@@ -1370,12 +1371,10 @@ class Controller:
             q = (self.world.links[rope] if rope is not None else
                  next((q for q in self.loc.g["ropes"] if abs(gx - q["x"]) <= ROPE_X and q["top"] - 6 <= gy <= q["bottom"]),
                       None))
-            if startup:
-                ep.walk_down = True
-                why = (f"start-up: descent attempt on rope {rope} (neither walk moved; 'down' is held only while the "
-                       f"position answers by moving down)")
-            else:
-                why = f"{tag}: position {where} for {now - ep.t0:.1f} s: down (neither walk moved the character)"
+            ep.walk_down = ep.walk_down or first                    # R-walk: once per episode before a platform
+            why = (f"start-up: descent attempt on rope {rope} (neither walk moved; 'down' is held only while the "
+                   f"position answers by moving down)" if startup else
+                   f"{tag}: position {where} for {now - ep.t0:.1f} s: down (neither walk moved the character)")
             return self._start_rung(ep, cause, "down", rope, None if q is None else q["x"],
                                     self.cfg.climb_timeout_s if q is None else self._climb_limit(q), gx, gy, now, why)
         if ep.rung == "A" and not (ep.retried and ep.side_a is not None):

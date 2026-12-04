@@ -37,11 +37,12 @@ OPEN = OUT / "m3g_run6_product_session_20261130-213947"                  # FSoE,
 cat = GC.Catalog(GC.ROOT)
 
 
-def start_at(mid, marker, dx, dy, fe=0.9, seconds=4.0, cfg=CFG, move=False):
-    """a fresh controller fed the same (or a moving) frame: the first start-up step, calibration or nothing."""
+def start_at(mid, marker, dx, dy, fe=0.9, seconds=4.0, cfg=CFG, move=0.0):
+    """a fresh controller fed the same frame, or one whose x alternates by `move` px: the first start-up rung,
+    calibration or nothing."""
     c = Controller(geograph.load(GC.ROOT / cat.maps[mid]["json"]), FarmConfig(), cfg)
     for k in range(int(seconds / 0.1)):
-        mk = (marker[0] + (k % 2) if move else marker[0], marker[1])
+        mk = (marker[0] + move * (k % 2), marker[1])
         o = Observation(frame_id=k, t=0.1 * k, capture=CaptureStatus.OK, foreground=True,
                         player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
                         marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
@@ -91,7 +92,35 @@ class TestRules(unittest.TestCase):
         self.assertIsNone(start_at(mid, mk, dx, dy, fe=0.75)[1].recovered)                 # carried / unconfirmed
         strict = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
         self.assertIsNone(start_at(mid, mk, dx, dy, cfg=strict)[1].recovered)
-        self.assertIsNone(start_at(mid, mk, dx, dy, move=True)[1].recovered)             # marker not still
+        self.assertIsNone(start_at(mid, mk, dx, dy, move=2.0)[1].recovered)              # moving on its own
+        # a 1-px flicker is NOT movement: the episode opens as with a still marker (review MAJOR-1; the base reached it
+        # through the Step 1 probe's 1-px test, M1 through the episode's own opening test)
+        self.assertEqual(start_at(mid, mk, dx, dy, move=1.0)[1].recovered, "startup step")
+
+    def test_a_flickering_marker_ends_bounded_never_a_silent_pause(self):
+        """review MAJOR-1 (cycle 1): with the opening test 'marker strictly still' alone, a still character whose raw
+        marker alternates by 0.5 / 1 px paused for good (300 / 300 ticks over 30 s; live the watchdog counts any 0.5 px
+        change as progress). The episode opens and ends in the functional stop; never 'down' (not at a rope)."""
+        mid, mk, dx, dy = self.EDGE_MK
+        for amp in (0.5, 1.0):
+            c = Controller(geograph.load(GC.ROOT / cat.maps[mid]["json"]), FarmConfig(), CFG)
+            out = []
+            for k in range(300):
+                o = Observation(frame_id=k, t=0.1 * k, capture=CaptureStatus.OK, foreground=True,
+                                player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"),
+                                player_status=Status.OK, marker=(mk[0] + amp * (k % 2), mk[1]), marker_status=Status.OK,
+                                hp=VitalObs(100.0))
+                out.append((0.1 * k, c.tick(o, (dx, dy, 0.9), None, 0.1 * k)))
+                if out[-1][1].state == "LATCHED":
+                    break
+            last, gaps = 0.0, []
+            for t, it in out:                                    # the longest stretch without a rung's key
+                if it.action:
+                    gaps.append(t - last); last = t
+            self.assertEqual(out[-1][1].state, "LATCHED", amp)
+            self.assertTrue(out[-1][1].reason.startswith("recovery exhausted (functional stop"), amp)
+            self.assertLess(max(gaps + [out[-1][0] - last]), 6.0, amp)               # P1: never a 6 s silent pause
+            self.assertNotIn("down", [it.action for _, it in out], amp)
 
     def test_one_recovery_budget_and_a_settled_response_before_each_rung(self):
         """(formerly test_at_most_startup_steps_per_session_and_a_wait_before_each; M1 replaced the start-up step's own
@@ -197,14 +226,15 @@ HANG_MK, HANG_OFF = (87.5, 80.5), (1, -53)                                  # ru
 
 
 def feed(c, t0, seconds, marker=lambda t: HANG_MK, fe=0.9, stop=None):
-    """feed frames from t0 for seconds (or until stop(intent)); marker(t) gives the raw marker. Returns [(t, intent)]."""
+    """feed frames from t0 for seconds (or until stop(intent)); marker(t) gives the raw marker, fe a registration score
+    or fe(t). Returns [(t, intent)]."""
     out = []
     for k in range(int(round(seconds / 0.1))):
         t = round(t0 + 0.1 * k, 3)
         o = Observation(frame_id=k, t=t, capture=CaptureStatus.OK, foreground=True,
                         player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
                         marker=marker(t), marker_status=Status.OK, hp=VitalObs(100.0))
-        out.append((t, c.tick(o, (HANG_OFF[0], HANG_OFF[1], fe), None, t)))
+        out.append((t, c.tick(o, (HANG_OFF[0], HANG_OFF[1], fe(t) if callable(fe) else fe), None, t)))
         if stop is not None and stop(out[-1][1]):
             break
     return out
@@ -281,6 +311,49 @@ class TestDescentAttempt(unittest.TestCase):
         self.assertLessEqual(len(starts), RUNGS, starts)
         self.assertEqual(out[-1][1].state, "LATCHED")
         self.assertTrue(out[-1][1].reason.startswith("recovery exhausted (functional stop"), out[-1][1].reason)
+
+    def test_no_down_on_a_registration_only_carried_after_the_walks(self):
+        """review BLOCKER-1 (cycle 1): the registration CONFIRMED through both walks, then only carried over (same
+        offset, score 0.75 < FLOOR_OK) at the decision: no start-up rung, 'down' included (contract 1.1; the base's
+        start-up step refused on it too). The positive control presses 'down' on the same frames."""
+        ctl = fsoe()
+        t_down = next(t for t, it in feed(ctl, 0.0, 8.0) if it.action == "down")
+        cut = round(t_down - 0.3, 3)                             # carried from before the decision tick
+        out = feed(fsoe(), 0.0, 8.0, fe=lambda t: 0.9 if t < cut else 0.75)
+        self.assertTrue([t for t, it in out if t < cut and it.action in ("left", "right")])   # both walks ran
+        self.assertFalse([(t, it.action) for t, it in out if t >= cut and it.action], t_down)
+        self.assertFalse([it for _, it in out if it.state == "LATCHED"])                    # waits, as the base did
+
+    def test_no_down_on_a_flickering_marker_bounded(self):
+        """review MAJOR-1: a 1-px flicker opens the episode, but 'down' (R-geo and R-walk) needs the marker strictly
+        still; the episode still ends bounded in the functional stop."""
+        out = feed(fsoe(), 0.0, 30.0, marker=lambda t: (HANG_MK[0], HANG_MK[1] + int(round(t * 10)) % 2),
+                   stop=lambda it: it.state == "LATCHED")
+        self.assertTrue([it for _, it in out if it.recovered == "startup step"])
+        self.assertNotIn("down", [it.action for _, it in out])
+        self.assertEqual(out[-1][1].state, "LATCHED")
+        self.assertTrue(out[-1][1].reason.startswith("recovery exhausted (functional stop"), out[-1][1].reason)
+
+    def test_no_down_before_the_first_platform_off_a_verified_rope(self):
+        """review MINOR-3: the height established but no platform yet (the 'pause' cause): 'down' is allowed only as the
+        R-walk on a verified rope's ROPE reading, as at start-up (contract 1.1 I3). Run 8 start 1's frame, the height
+        set: an unexplained spot beyond platform 15's end - two 'none' walks never lead to 'down'."""
+        mid, mk, dx, dy = TestRules.EDGE_MK
+        c = Controller(geograph.load(GC.ROOT / cat.maps[mid]["json"]), FarmConfig(), CFG)
+        c.loc.gaps.extend([4.65] * 30)                           # the FSoE marker height, established (MIN_N 20)
+        self.assertIsNotNone(c.loc.height())
+        out = []
+        for k in range(400):
+            o = Observation(frame_id=k, t=0.1 * k, capture=CaptureStatus.OK, foreground=True,
+                            player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                            marker=(mk[0] - 3.0, mk[1]), marker_status=Status.OK, hp=VitalObs(100.0))
+            out.append(c.tick(o, (dx, dy, 0.9), None, 0.1 * k))
+            if out[-1].state == "LATCHED":
+                break
+        self.assertIsNone(c.platform)
+        self.assertTrue([it for it in out if it.recovered == "probe"])                # the pause cause ran
+        self.assertNotIn("down", [it.action for it in out])
+        self.assertEqual(out[-1].state, "LATCHED")
 
     def test_closed_loop_mock_hanging_low_descends_and_calibrates_standing_beside_is_unchanged(self):
         g0 = S.SimGame("100040000", 1)

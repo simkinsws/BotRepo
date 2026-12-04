@@ -44,13 +44,16 @@ Recovery (Step 1 of ARCHITECTURE_REVIEW_2026-12-03.md, 2026-12-03; measurement o
       says whether any of it had valid sensing (else only no-key pauses on invalid sensing, which never probe).
 
 Start-up (M1, ARCHITECTURE_DECISION_2026-12-04.md sections 6.1 and 8 step 7; measurement only, also on older logs):
-  L1 class  from the rows before the first key (a DRY log: all rows): 'direct' - a platform was established with no
-            key; 'needs movement' - valid sensing with a recognized character, but no platform before the first key;
-            'not startable' - never a valid-sensing row with the character (never recognized / never registered);
+  L1 class  from the rows before the first key (a DRY log records the intended keys too: the rows before the first
+            one): 'direct' - a platform was established with no key; 'needs movement' - valid sensing with a recognized
+            character, but no platform before the first key; 'not startable' - never a valid-sensing row with the
+            character (never recognized / never registered);
   L2        active_after_s: the session time of the first row with an established platform (None: never);
-            level changes and vertical (up / down) keys before it - a start-up descent rung on a rope (its reason
-            says so) is listed apart: legitimate for a hanging start, never for a standing one. 'pass' = active
-            within STARTUP_ACTIVE_S, no level change and no other vertical key before it."""
+            level changes and vertical (up / down / jump) keys before it - a start-up descent rung on a rope (its
+            reason says so) is listed apart: legitimate for a hanging start, never for a standing one. 'pass' = active
+            within STARTUP_ACTIVE_S, no level change and no other vertical key before it. A log marks level changes
+            only for ACCEPTED transitions, which need a platform: before activation a fall or descent shows as
+            descent_px_before_activation (the largest drop of the map position below the first valid reading)."""
 import json
 import re
 from collections import deque
@@ -314,15 +317,18 @@ def startup(rows):
     pre = [r for r in ticks if r["t"] < t_act]
     vertical, descent = [], []
     for r in pre:
-        if {"up", "down"} & _keys(r):
+        if {"up", "down", "jump"} & _keys(r):
             (descent if str(r.get("reason") or "").startswith(_DESCENT) else vertical).append(r["t"])
     changes = [r["t"] for r in pre if r.get("level_change")]
+    gys = [r["marker"][1] - r["offset"][1] for r in pre if sensing_valid(r) and r.get("marker") and r.get("offset")]
     after = None if act is None else round(act["t"], 3)                 # session time (the session starts at 0)
-    ok =after is not None and after <= STARTUP_ACTIVE_S and not changes and not vertical
+    ok = after is not None and after <= STARTUP_ACTIVE_S and not changes and not vertical
     return dict(l1=cls, l1_valid_rows=len(valid), l1_rope_rows=len(rope),
                 first_key_s=None if first_key is None else first_key["t"], active_after_s=after,
                 platform=None if act is None else act.get("platform"),
-                level_changes_before_activation=changes, vertical_keys_before_activation=vertical[:20],
+                level_changes_before_activation=changes,
+                descent_px_before_activation=round(max(gys) - gys[0], 1) if gys else None,
+                vertical_keys_before_activation=vertical[:20],
                 vertical_key_ticks_before_activation=len(vertical), descent_ticks_before_activation=len(descent),
                 l2="pass" if ok else "fail")
 
