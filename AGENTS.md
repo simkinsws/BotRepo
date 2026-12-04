@@ -930,6 +930,31 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - B: accept as a partial offline milestone;
       - C: another direction.
     - No M2, no live session, no grant. Live: NOT validated. V1 not ready before the decision.
+    - M1 COMPLETION (user: option A, 2026-12-04; stop rule relaxed for the two defects; OFFLINE; final bb67e9b, tag
+      `m1-startup-readiness-offline`; NOT integrated; report section 0 of the same file, the consolidated report):
+      - Root causes:
+        1. R-geo repeated, and its premise was invalid at a quantized platform end (missing floor evidence is no proof
+           of hanging). Removed (0be6f2e); every 'down' before the first platform follows R-walk.
+        2. The sample wait was checked only at the episode's opening, and it missed the tick the stance is set. Fixed
+           with one sample rule, `Localizer.samples_here`, for `locate` and the start-up wait (0be6f2e, 02c429b).
+        3. The stance judge read floors at the pixel centre only. Fixed with one pixel rule,
+           `Localizer.floors_in_pixel`, for `floors_at_height` and the judge (bb67e9b).
+      - Results (SIMULATED / REPLAY only):
+        - C1-C7 PASS;
+        - C2 100 % on every map at both delays;
+        - 0 vertical keys from standing starts (base 167 runs);
+        - hanging low 195 / 195 and high 40 / 40;
+        - 0 per-start regressions vs base and 07a21ff;
+        - strict replays identical;
+        - no calibration regression.
+      - Targeted (9 modules): 160 OK. Three reviews: blocker F1 fixed.
+      - AWAITING the user:
+        - acceptance;
+        - F2, one 'down' per episode before the first platform (keep: recommended);
+        - a pre-existing wrong calibration at a stored end over a lower floor (2 / 2,954 simulated runs; document and
+          observe at V1: recommended);
+        - V1 (not requested).
+      - Live: NOT validated. No M2.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
