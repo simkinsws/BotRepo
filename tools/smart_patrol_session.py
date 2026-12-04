@@ -382,9 +382,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     from msbot.farm.config import FarmConfig
     from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
     from msbot.smart_patrol import geograph as GG
+    from msbot.smart_patrol import profile as PROFILE
     from msbot.smart_patrol import session_keys as SK
     from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
-    from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession
+    from msbot.smart_patrol.executor import ExecConfig, SmartPatrolSession
     from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset, reference_marker
 
     cat = GC.Catalog(GC.ROOT)
@@ -527,13 +528,11 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     if combat and diag is None:                                               # no monster source: no combat (fail closed)
         combat = False; feat_notes.append(f"--combat off: R-B8 is not running ({rb8_err})"); print(feat_notes[-1])
         keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions)
-    ctl = Controller(GG.load(GC.ROOT / e["json"]), farm_cfg,
-                     SmartPatrolConfig(enabled=True, movement_only=not combat,
-                                       jump_grab=args.jump_grab or args.stand_jump_grab,
-                                       stand_jump_grab=args.stand_jump_grab, validate_transitions=args.validate,
-                                       located_walk=args.located_walk))
-    ses = SmartPatrolSession(ctl, engine, estop, out, ExecConfig(allow_attack=combat),
-                             SessionLimits(max_seconds=args.seconds))
+    sp_cfg, ex_cfg, limits = PROFILE.product(combat=combat, validate=args.validate, jump_grab=args.jump_grab,
+                                             stand_jump_grab=args.stand_jump_grab, located_walk=args.located_walk,
+                                             seconds=args.seconds)        # the ONE production profile (M1)
+    ctl = Controller(GG.load(GC.ROOT / e["json"]), farm_cfg, sp_cfg)
+    ses = SmartPatrolSession(ctl, engine, estop, out, ex_cfg, limits)
     if combat or potions:
         where = "injected frames" if source is not None else "real game window: approved and authorized"
         print(f"CAPABILITIES ON: combat={combat} potions={potions} ({where}); keys {keys}")
@@ -632,7 +631,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             release_ms = round((max(ups) - estop_t) * 1000, 1) if ups else None
         summary = dict(live=live, gate=why, gate_check=gate_check, map=args.map,
                        mode="validate" if args.validate else "product",
-                       jump_grab=args.jump_grab or args.stand_jump_grab, stand_jump_grab=args.stand_jump_grab,
+                       jump_grab=sp_cfg.jump_grab, stand_jump_grab=args.stand_jump_grab,
                        located_walk=args.located_walk,
                        seconds=round(time.monotonic() - t0, 1),
                        end=reason, counts=ses.counts, events=ses.events, cpu_cores=round((time.process_time() - cpu0) / max(0.1, time.monotonic() - t0), 2),

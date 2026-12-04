@@ -41,7 +41,16 @@ Recovery (Step 1 of ARCHITECTURE_REVIEW_2026-12-03.md, 2026-12-03; measurement o
   episodes  every pause of at least EPISODE_MIN_S (paused, recovering, or an executor pause in between) and how it
       ended: 'recovered' (the next decision is normal activity), 'stopped' (the session stopped: the recovery bound, a
       watchdog or a safety stop - the reason says which) or 'unresolved' (still paused when the log ends); 'sensing'
-      says whether any of it had valid sensing (else only no-key pauses on invalid sensing, which never probe)."""
+      says whether any of it had valid sensing (else only no-key pauses on invalid sensing, which never probe).
+
+Start-up (M1, ARCHITECTURE_DECISION_2026-12-04.md sections 6.1 and 8 step 7; measurement only, also on older logs):
+  L1 class  from the rows before the first key (a DRY log: all rows): 'direct' - a platform was established with no
+            key; 'needs movement' - valid sensing with a recognized character, but no platform before the first key;
+            'not startable' - never a valid-sensing row with the character (never recognized / never registered);
+  L2        active_after_s: the session time of the first row with an established platform (None: never);
+            level changes and vertical (up / down) keys before it - a start-up descent rung on a rope (its reason
+            says so) is listed apart: legitimate for a hanging start, never for a standing one. 'pass' = active
+            within STARTUP_ACTIVE_S, no level change and no other vertical key before it."""
 import json
 import re
 from collections import deque
@@ -63,6 +72,9 @@ _INVALID = ("registration not confirmed", "no minimap", "no marker")   # localiz
 _SENSING_PAUSES = ("emergency stop", "no observation", "capture ", "observation is stale", "game window is not in front",
                    "character not found", "no minimap position", "monsters ")   # the farm planner's own pauses
 _ACTIVE = ("SEARCH", "WAIT", "APPROACH", "ATTACK", "TRAVEL", "CLIMB", "JUMP")
+STARTUP_ACTIVE_S = 15.0   # L2: a platform established within this (ARCHITECTURE_DECISION_2026-12-04.md 6.1; PROVISIONAL)
+_DESCENT = ("start-up: on rope", "start-up: descent attempt", "start-up descent attempt",   # the M1 'down' rungs and
+            "start-up step down")                                         # the former start-up step's continuation
 
 
 def _rows(path):
@@ -277,6 +289,44 @@ def recovery(rows):
     return dict(silent_pauses=silent, climbing_without_cause=uncaused, episodes=episodes, outcomes=n)
 
 
+def _keys(r):
+    """the keys a row held or pressed (its action may be a compound such as 'left+up+jump')."""
+    return set(r.get("held") or ()) | set(str(r.get("action") or "").split("+")) - {""}
+
+
+def startup(rows):
+    """L1 and L2 of one session log (see the module text). Measurement only."""
+    ticks = [r for r in rows if "t" in r]
+    act = next((r for r in ticks if r.get("platform") is not None), None)
+    first_key = next((r for r in ticks if _keys(r)), None)
+    t_key = first_key["t"] if first_key is not None else float("inf")
+    before_key = [r for r in ticks if r["t"] < t_key]
+    valid = [r for r in before_key if sensing_valid(r)]
+    rope = [r for r in valid if (r.get("loc") or [None])[0] == "ROPE"
+            or str(r.get("reason") or "").endswith("at a rope")]
+    if act is not None and act["t"] < t_key:
+        cls = "direct"
+    elif valid:
+        cls = "needs movement"
+    else:
+        cls = "not startable"
+    t_act = act["t"] if act is not None else float("inf")
+    pre = [r for r in ticks if r["t"] < t_act]
+    vertical, descent = [], []
+    for r in pre:
+        if {"up", "down"} & _keys(r):
+            (descent if str(r.get("reason") or "").startswith(_DESCENT) else vertical).append(r["t"])
+    changes = [r["t"] for r in pre if r.get("level_change")]
+    after = None if act is None else round(act["t"], 3)                 # session time (the session starts at 0)
+    ok =after is not None and after <= STARTUP_ACTIVE_S and not changes and not vertical
+    return dict(l1=cls, l1_valid_rows=len(valid), l1_rope_rows=len(rope),
+                first_key_s=None if first_key is None else first_key["t"], active_after_s=after,
+                platform=None if act is None else act.get("platform"),
+                level_changes_before_activation=changes, vertical_keys_before_activation=vertical[:20],
+                vertical_key_ticks_before_activation=len(vertical), descent_ticks_before_activation=len(descent),
+                l2="pass" if ok else "fail")
+
+
 def check(folder, max_age_ms=800.0, ctl=None):
     folder = Path(folder)
     rows = _rows(folder / "session.jsonl")
@@ -330,5 +380,5 @@ def check(folder, max_age_ms=800.0, ctl=None):
                 violations=[dict(rule=k, t=t, what=w) for k, t, w in bad],
                 coverage=dict(platforms_stood_on=sorted(platforms), platforms=len(platforms),
                               level_changes_verified=verified, level_changes_unverified=unverified),
-                engagement=engagement(rows, ctl), recovery=recovery(rows),
+                engagement=engagement(rows, ctl), recovery=recovery(rows), startup=startup(rows),
                 end=None if end is None else end.get("end"), blocker=None if end is None else end.get("blocker"))
