@@ -314,7 +314,7 @@ class Controller:
         self._up_leg = None                                # the up leg for which up was held in the final approach
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
         self._down_d = None                                # signed screen offset of the last down press (None: coarse)
-        self._cover = (None, {})                           # decoy cover of the current leg key: side -> room taken (px)
+        self._cover = {}                                   # decoy cover of the held target: side -> (target, room taken)
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
         self._s7_prev = None                               # S7 mark before the last ATTACK decision (no_burst restores it)
         self.drop_seen = set()                             # T2: platforms arrived on in this coverage round
@@ -1665,6 +1665,7 @@ class Controller:
         key = (leg, off[0], off[1])
         if key != self._anchor_key:
             self._anchor_key, self._anchor_bs, self.anchor = key, [], None
+            self._cover = {}                    # the decoy cover is reset with the held target (review N2)
         # J2 (2026-12-03): a rope / ladder out of reach of 'up' (entry jump_up) is entered by a STANDING jump-grab:
         # the stationary lining up of the descents, then up + jump from a standstill (standing jumps never failed
         # live; the walking jump-grab went 0/5 in O3)
@@ -1773,6 +1774,7 @@ class Controller:
         # needs room for its own stop on the live timing (F-B), else it becomes a tap
         span = self.world.span_at(leg.start, leg.x)
         room = la = None
+        unchecked = False                     # the room was taken with the identity tolerance (no cover result yet)
         v = max(self.walk_speed, self.walk_speed_steady)
         if span is not None:
             la = self._turn_margin()
@@ -1787,8 +1789,6 @@ class Controller:
                 at = leg.x - dist_                                   # the character, in the rope's geometry frame
                 return (at - span[0] if side == "left" else span[1] - at) - u
             room = room_at(dist)
-            if self._cover[0] != self._anchor_key:
-                self._cover = (self._anchor_key, {})
             if rx is not None and cal is None and fine is not None and room < need + (
                     CAL_WINDOW_MINIMAP_PX + 2 * DETECT_HALF_PX / scale):
                 # DECOY COVER (M1b completion, 2026-12-04): before this session's climb calibration a hit's identity is
@@ -1797,16 +1797,20 @@ class Controller:
                 # move's direction, the character may stand that much nearer the end: the bound takes the nearer one
                 # (simulated: a look-alike 35 px beyond the rope, 0.4 px inside the end, was held and a tap carried the
                 # character off; base GRAB, 4a03ede FELL). Never steers, never learns; the frozen detector, asked once
-                # more beside the held hit, only where the bound could bind. The result is kept for this leg and
-                # registration offset, per direction, for the ticks on which the screen sees nothing.
+                # more beside the held hit, only where the bound could bind. The result is kept, per direction, for
+                # the ticks on which the screen sees nothing - while the target stays on the same structure.
                 d2 = self._nearer_structure(obs, loc, leg, rx, side, fine)
-                self._cover[1][side] = 0.0 if d2 is None else abs(d - d2) / scale
-                room -= self._cover[1][side]
+                self._cover[side] = (b, 0.0 if d2 is None else abs(d - d2) / scale)
+                room -= self._cover[side][1]
             elif rx is None and cal is None and held == "screen":
                 # a tick without a screen hit, the target held from unproven hits (review M1, 2026-12-04): the nearer
-                # structure the cover found on this leg's last screen tick in this direction; none checked yet -> the
-                # identity check's own tolerance instead of one structure (the held hit may be any structure it admits)
-                k = self._cover[1].get(side)
+                # structure the cover found on this leg's last screen tick in this direction, for the same held
+                # structure (within one structure, CAL_WINDOW; review N2); none checked yet -> the identity check's
+                # own tolerance instead of one structure (the held hit may be any structure it admits). That one only
+                # turns a walk into a tap; it never gives a leg up (review N1): a tap waits for the screen instead
+                c = self._cover.get(side)
+                k = c[1] if c is not None and abs(c[0] - b) <= CAL_WINDOW_MINIMAP_PX else None
+                unchecked = k is None
                 room -= k if k is not None else TOP_COARSE_UNCERTAINTY_MINIMAP_PX - u
             if act == side and room < need:
                 act = "tap_" + side
@@ -1822,6 +1826,9 @@ class Controller:
             reach = v * TAP_REACH_S if v > 0 else la                 # a tap FROM REST (MEASURED); unmeasured: the margin
             if room is not None and room < reach:
                 self.walk = None
+                if unchecked:                 # no key until the screen measures the rope again (bounded by the leg's
+                    return Intent("TRAVEL", None, f"{why}: waiting for the screen - {room:.1f} px to the {side} end of "
+                                  f"platform {leg.start} on the identity tolerance", self.platform, leg)  # travel timeout)
                 return self._abandon(f"cannot line up under rope {leg.rope} without nearing the {side} end of "
                                      f"platform {leg.start} ({room:.1f} px left, a tap reaches {reach:.1f})", now)
             if self.last_tap is not None and act != self.last_tap:

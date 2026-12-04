@@ -224,19 +224,34 @@ class TestDecoyBesideTheEnd(unittest.TestCase):
         of the held target at 8 px/s: room 4.0 px with one structure, the walk needs 3.24."""
         leg = next(l for l, _ in H.legs("107000401") if l.rope == 10 and l.direction == "up")
         c = H.Run("107000401", leg, 2.0, 0.0, 0).ctl
-        mx = leg.x + 1 + 3.8
 
-        def tick(cover):
+        def tick(cover, away=3.8):
             c._anchor_key, c._anchor_bs, c.anchor = (leg, 1, 1), [0.0], None       # held from the screen, no anchor
-            c._cover = ((leg, 1, 1), cover)
+            c._cover = cover                                                         # side -> (held target, room taken)
+            mx = leg.x + 1 + away
             obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
                                                                             box=(393, 390, 407, 405)), t=11.0)
             loc = Loc("PLATFORM", platform=leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
             with mock.patch.object(c, "_at_rest", return_value=True):
                 return c._travel(obs, loc, 11.0, fine=lambda probe: None)
-        self.assertEqual(tick({"left": 0.0}).action, "left")          # checked: no nearer structure
-        self.assertEqual(tick({}).action, "tap_left")                 # unchecked: the identity tolerance
-        self.assertEqual(tick({"left": 2.0}).action, "tap_left")      # a nearer structure 2 px closer to the end
+        self.assertEqual(tick({"left": (0.0, 0.0)}).action, "left")       # checked: no nearer structure
+        self.assertEqual(tick({}).action, "tap_left")                     # unchecked: the identity tolerance
+        self.assertEqual(tick({"left": (0.0, 2.0)}).action, "tap_left")   # a nearer structure 2 px closer to the end
+        self.assertEqual(tick({"left": (2.2, 0.0)}).action, "tap_left")   # checked for ANOTHER held structure (N2)
+        # review N1: 2.3 px from the target (room 2.5 with one structure): checked -> a tap; unchecked -> the identity
+        # tolerance leaves 1.0 < a tap's 1.2 - no key until the screen measures again, the leg is NOT given up
+        self.assertEqual(tick({"left": (0.0, 0.0)}, 2.3).action, "tap_left")
+        it = tick({}, 2.3)
+        self.assertIsNone(it.action)
+        self.assertEqual((it.state, it.recovered), ("TRAVEL", None), it.reason)
+        self.assertIn("waiting for the screen", it.reason)
+
+    def test_a_calibrated_session_holds_the_rope_not_the_look_alike(self):
+        """the regression case once the session has a climb calibration: the +-1 px window around the calibrated target
+        cannot reach the look-alike 35 px (2.19 minimap px) away - the residual is limited to before calibration"""
+        leg, _ = leg_of(FSOE, 6, "up")
+        out, why = H.Run(FSOE, leg, 3.0, -0.9, 1, cal=-0.9, decoy_px=35.0, v=8.0).run()
+        self.assertEqual(out, "GRAB", why)
 
 
 if __name__ == "__main__":
