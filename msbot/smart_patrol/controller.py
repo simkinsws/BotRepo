@@ -81,12 +81,11 @@ NEXT_TICK_S = 0.24     # s: the next decision interval a walk must survive - two
 WALK_STOP_S = 0.125    # s: a released walk glides on at most this long (MEASURED runs 6 / 7: 0-1 px at 7-9 px/s)
 MARKER_LAG_S = 0.04    # s: the minimap marker trails the sprite of the same frame (MEASURED 0.02-0.04 s, 14 recorded
                        # walking episodes, poc_out/m1b/fb_marker_lag.log) - added when the position comes from the marker
-DETECT_HALF_PX = 24    # screen px: rope_screen.detect's own half window (J2's above-head search), for the decoy cover
-MAX_SHIFT_MINIMAP_PX = 4.0   # the farthest the decoy cover looks beside the held hit: one structure apart (CAL_WINDOW 16
-                             # screen px) + one detector window (2 x 24) = 64 screen px = 4 minimap px
-ROPE_COOLDOWN_MAX_X = 8      # product mode: abandons in a row double a rope's cooldown up to this multiple (60 s -> at
-                             # most 480 s), so every rope is tried again within a bounded time (PROVISIONAL: a failing
-                             # attempt costs about 10-25 s, so a rope that never works takes a few % of the session)
+DETECT_HALF_PX = 24    # screen px: rope_screen.detect's own half window (J2's above-head search), for the decoy cover;
+                       # the cover looks up to one structure apart (CAL_WINDOW) + one window (2 x 24 px) beside the hit
+ROPE_COOLDOWN_MAX_X = 8      # product mode: each abandon since the rope's last verified climb doubles its cooldown, up to
+                             # this multiple (60 s -> at most 480 s), so every rope is tried again within a bounded time
+                             # (PROVISIONAL: a failing attempt costs about 10-25 s, a few % of the session)
 
 
 @dataclass(frozen=True)
@@ -314,7 +313,8 @@ class Controller:
         self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
         self._up_leg = None                                # the up leg for which up was held in the final approach
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
-        self._down_d = None                                # |screen distance| at which the last down press was made
+        self._down_d = None                                # signed screen offset of the last down press (None: coarse)
+        self._cover = (None, {})                           # decoy cover of the current leg key: side -> room taken (px)
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
         self._s7_prev = None                               # S7 mark before the last ATTACK decision (no_burst restores it)
         self.drop_seen = set()                             # T2: platforms arrived on in this coverage round
@@ -1787,17 +1787,27 @@ class Controller:
                 at = leg.x - dist_                                   # the character, in the rope's geometry frame
                 return (at - span[0] if side == "left" else span[1] - at) - u
             room = room_at(dist)
-            if rx is not None and cal is None and fine is not None and room < need + MAX_SHIFT_MINIMAP_PX:
+            if self._cover[0] != self._anchor_key:
+                self._cover = (self._anchor_key, {})
+            if rx is not None and cal is None and fine is not None and room < need + (
+                    CAL_WINDOW_MINIMAP_PX + 2 * DETECT_HALF_PX / scale):
                 # DECOY COVER (M1b completion, 2026-12-04): before this session's climb calibration a hit's identity is
                 # unproven - rope_identity admits any structure within the coarse uncertainty, and the held target is the
                 # first one seen at rest. If another structure that identity accepts lies nearer the character in the
                 # move's direction, the character may stand that much nearer the end: the bound takes the nearer one
                 # (simulated: a look-alike 35 px beyond the rope, 0.4 px inside the end, was held and a tap carried the
                 # character off; base GRAB, 4a03ede FELL). Never steers, never learns; the frozen detector, asked once
-                # more beside the held hit, only where the bound could bind.
+                # more beside the held hit, only where the bound could bind. The result is kept for this leg and
+                # registration offset, per direction, for the ticks on which the screen sees nothing.
                 d2 = self._nearer_structure(obs, loc, leg, rx, side, fine)
-                if d2 is not None:
-                    room = room_at(d2 / scale)
+                self._cover[1][side] = 0.0 if d2 is None else abs(d - d2) / scale
+                room -= self._cover[1][side]
+            elif rx is None and cal is None and held == "screen":
+                # a tick without a screen hit, the target held from unproven hits (review M1, 2026-12-04): the nearer
+                # structure the cover found on this leg's last screen tick in this direction; none checked yet -> the
+                # identity check's own tolerance instead of one structure (the held hit may be any structure it admits)
+                k = self._cover[1].get(side)
+                room -= k if k is not None else TOP_COARSE_UNCERTAINTY_MINIMAP_PX - u
             if act == side and room < need:
                 act = "tap_" + side
         if act.startswith("tap_"):
@@ -2018,10 +2028,11 @@ class Controller:
             self.attempts = 1; self.mode, self.mode_t, self._nd = "TRAVEL", now, None
             return Intent("TRAVEL", None, f"{why} - walking through once more", self.platform, self.leg)
         if self.leg is not None and self.leg.direction == "down" and self.attempts == 0:
-            # a down press at the edge of the grab window failed: line up once more, closer than that press
-            # (O3 / O4 / O5: down grabs only within a few px of the object; recovery over perfection)
+            # a down press at the edge of the grab window failed: line up once more, from a spot nearer the rope's
+            # centre than that press or across it (_line_up's retry rule; O3 / O4 / O5: down grabs only within a few px
+            # of the object; recovery over perfection)
             self.attempts = 1; self.mode = "TRAVEL"
-            return Intent("TRAVEL", None, f"{why} - lining up again, closer", self.platform, self.leg)
+            return Intent("TRAVEL", None, f"{why} - lining up again, nearer the centre", self.platform, self.leg)
         loc = self.last_loc
         dx = None if loc is None or loc.x is None else self.leg.x - loc.x
         if self.attempts == 0 and dx is not None and abs(dx) > 1.0:
@@ -2055,7 +2066,8 @@ class Controller:
             self.nav.block(rope, now + hold)
             self.abandoned = self.leg if self.mode == "CLIMB" else None
             self.abandoned_t = now
-            tail = f", rope {rope} avoided for {hold:.0f} s" + (f" ({n} abandons in a row)" if n > 1 else "")
+            tail = f", rope {rope} avoided for {hold:.0f} s" + (f" ({n} abandons since its last verified climb)"
+                                                                 if n > 1 else "")
         self.mode, self.leg, self.attempts, self.walk = "FARM", None, 0, None
         self.flips, self.last_tap = 0, None; self.nav.reached = set()
         return Intent("WAIT", None, f"{why} - leg abandoned{tail}", self.platform, recovered="abandoned")

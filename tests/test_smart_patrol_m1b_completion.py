@@ -31,7 +31,7 @@ from msbot.smart_patrol.localize import Loc  # noqa: E402
 FSOE = "100040000"
 
 
-def mock_run(mid, seed, strict):
+def mock_run(mid, seed, strict, hook=None):
     """the M1b mock check's run (poc_readiness/m1b/m1b_mock_check.py): quantized marker, grab within 0.15 minimap px,
     the registration offset given to the controller biased by +1 px."""
     g = S.SimGame(mid, seed, quantize=True, grab_px=0.15)
@@ -39,7 +39,29 @@ def mock_run(mid, seed, strict):
     g.observe = lambda: (lambda o, off, mv: (o, (off[0] + 1, off[1], off[2]), mv))(*o0())
     cfg = SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True, validate_transitions=strict)
     lim = SessionLimits(max_seconds=1e9) if strict else SessionLimits(max_seconds=1e9, max_climb_attempts=None)
-    return T.run_keys(mid, seed, 300, cfg, game=g, limits=lim)[-1]
+    return T.run_keys(mid, seed, 300, cfg, game=g, limits=lim, hook=hook)[-1]
+
+
+def climbs(recs):
+    """(rope, verified) of every accepted climb: the leg of the tick before 'climb done'"""
+    out, leg = [], None
+    for r in recs:
+        if (r["reason"] or "").startswith("climb done") and leg is not None:
+            out.append((leg, r["verified"]))
+        leg = r["leg"][0] if r["leg"] else leg
+    return out
+
+
+def with_escalation(made):
+    """a Controller factory: every rope starts with three abandons behind it"""
+    real = T.Controller
+
+    def make(*a, **kw):
+        c = real(*a, **kw)
+        c.abandon_count = {r["i"]: 3 for r in c.loc.g["ropes"]}
+        made.append(c)
+        return c
+    return make
 
 
 def leg_of(mid, rope, direction):
@@ -98,31 +120,37 @@ class TestFAMockRuns(unittest.TestCase):
     def test_product_run_101040001_seed_2_is_not_stranded(self):
         recs = mock_run("101040001", 2, strict=False)
         reasons = [r["reason"] or "" for r in recs]
-        self.assertFalse([w for w in reasons if "rest of the session" in w])
-        self.assertFalse([w for w in reasons if "cannot line up under rope 6 on screen" in w])
+        self.assertFalse([w for w in reasons if "cannot line up under rope 6 on screen" in w])     # 4a03ede: twice
+        self.assertIn((6, True), climbs(recs))                     # rope 6 (platform 22's exit) climbed, verified
         self.assertGreaterEqual(sum(1 for r in recs if r["level_change"]), 3)            # base 3, 4a03ede 0
         self.assertFalse([r for r in recs if r["level_change"] and r["game_platform"] != r["level_change"][1]])
 
-    def test_a_climb_clears_the_ropes_escalation(self):
+    def test_a_verified_climb_clears_the_ropes_escalation(self):
         """the doubling cooldown counts abandons since the rope's last VERIFIED traversal: every rope starts with three
-        abandons behind it; the ropes the bot then climbs lose them, the others keep them."""
-        made, real = [], T.Controller
-
-        def make(*a, **kw):
-            c = real(*a, **kw)
-            c.abandon_count = {r["i"]: 3 for r in c.loc.g["ropes"]}
-            made.append(c)
-            return c
-        with mock.patch.object(T, "Controller", make):
+        abandons behind it; the ropes the bot then climbs (verified) lose them, the others keep them."""
+        made = []
+        with mock.patch.object(T, "Controller", with_escalation(made)):
             recs = mock_run("101040001", 2, strict=False)
-        c, leg, climbed = made[0], None, set()
-        for r in recs:
-            if (r["reason"] or "").startswith("climb done") and leg is not None:
-                climbed.add(leg)
-            leg = r["leg"][0] if r["leg"] else leg
+        c = made[0]
         cleared = {r["i"] for r in c.loc.g["ropes"] if c.abandon_count.get(r["i"], 0) < 3}
         self.assertTrue(cleared, "no climb cleared its rope's escalation")
-        self.assertLessEqual(cleared, climbed)
+        self.assertLessEqual(cleared, {q for q, ok in climbs(recs) if ok})
+
+    def test_an_unverified_climb_keeps_the_escalation(self):
+        """negative: the same run with the observed-climb evidence withheld - every accepted climb is unverified
+        (product mode records it, never counts it) and no rope's escalation is cleared"""
+        made = []
+
+        def withhold(k, g, es):
+            if made:
+                made[0].climb_advanced = False
+        with mock.patch.object(T, "Controller", with_escalation(made)):
+            recs = mock_run("101040001", 2, strict=False, hook=withhold)
+        c = made[0]
+        done = climbs(recs)
+        self.assertTrue(done, "no climb accepted - the negative case was not exercised")
+        self.assertFalse([q for q, ok in done if ok])
+        self.assertFalse([r["i"] for r in c.loc.g["ropes"] if c.abandon_count.get(r["i"], 0) < 3])
 
     def test_strict_run_104040000_seed_2_has_no_retry_cycle(self):
         recs = mock_run("104040000", 2, strict=True)
@@ -137,16 +165,16 @@ class TestFBLiveTiming(unittest.TestCase):
     def setUp(self):
         self.leg, _ = leg_of(FSOE, 1, "up")
 
-    def test_the_two_tick_marker_replay_does_not_fall(self):     # 4a03ede: FELL at 79.40 (end 79.2)
+    def test_the_two_tick_marker_replay_grabs(self):             # base and 4a03ede: FELL (end 79.2)
         out, why = H.Run(FSOE, self.leg, 4.0, -1.4, 1, v=11.5, marker_lag=2).run()
-        self.assertNotEqual(out, "FELL", why)
+        self.assertEqual(out, "GRAB", why)
 
-    def test_two_tick_old_frames_on_every_tick_do_not_fall(self):
-        """every frame 0.24 s old AND decided 0.24 s apart (the live two-tick case, on every tick)"""
+    def test_two_tick_old_frames_on_every_tick_grab(self):
+        """every frame 0.24 s old AND decided 0.24 s apart (the live two-tick case, on every tick): base FELL 8 / 8"""
         for s in range(4):
             for dx in (2.0, 4.0):
                 out, why = H.Run(FSOE, self.leg, dx, -1.4, s, v=11.5, timing=0.24).run(40.0)
-                self.assertNotEqual(out, "FELL", (s, dx, why))
+                self.assertEqual(out, "GRAB", (s, dx, why))
 
     def test_the_walk_room_includes_the_frames_actual_age(self):
         """Monkey Swamp I vine 10 (1.2 px inside platform 13's left end), the character 2.5 px right of it: room 3.2 px
@@ -170,18 +198,45 @@ class TestDecoyBesideTheEnd(unittest.TestCase):
     inside the end). Before the session's climb calibration a screen hit's identity is unproven, so the end bound must
     hold for every structure the identity check accepts, not only for the held one."""
 
-    def test_the_regression_run_does_not_fall(self):             # base GRAB, 4a03ede FELL at 199.52 (end 199.5)
+    def test_the_regression_run_does_not_fall(self):
+        """base GRAB, 4a03ede FELL at 199.52 (end 199.5). Now the end-bound ABANDON: the held target is the look-alike
+        (1.2 px from the end), the character stands between it and the rope, so a step toward the held target
+        approaches the end. An abandon is a failed attempt, never a traversal: which structure is the rope before the
+        session's calibration is the frozen detector / identity's question (escalated, report 0.9)."""
         leg, _ = leg_of(FSOE, 6, "up")
         out, why = H.Run(FSOE, leg, 3.0, -0.9, 1, decoy_px=35.0, v=8.0).run()
-        self.assertNotEqual(out, "FELL", why)
+        self.assertEqual(out, "ABANDON", why)
+        self.assertIn("without nearing the right end of platform 39", why)
 
-    def test_no_decoy_run_falls(self):
-        """the decoy sweep's cells at this leg (both starts, seeds 0-2): no fall"""
+    def test_the_decoy_cells_at_this_leg(self):
+        """the decoy sweep's cells at this leg (both starts, seeds 0-2): base 1 GRAB / 5 FELL; now no fall, and the
+        leg is grabbed in some cells (a later visit starts elsewhere)"""
         leg, _ = leg_of(FSOE, 6, "up")
-        for dx in (-3.0, 3.0):
-            for s in range(3):
-                out, why = H.Run(FSOE, leg, dx, -0.9, s, decoy_px=35.0, v=8.0).run()
-                self.assertNotEqual(out, "FELL", (dx, s, why))
+        outs = [H.Run(FSOE, leg, dx, -0.9, s, decoy_px=35.0, v=8.0).run() for dx in (-3.0, 3.0) for s in range(3)]
+        self.assertFalse([o for o in outs if o[0] == "FELL"], outs)
+        self.assertGreaterEqual(sum(1 for o, _ in outs if o == "GRAB"), 3, outs)
+        self.assertFalse([o for o in outs if o[0] == "ABANDON" and "without nearing the" not in o[1]], outs)
+
+    def test_a_tick_without_a_screen_hit_keeps_the_cover(self):
+        """review M1: on a tick without a screen hit (coarse), a target held from unproven hits keeps the nearer
+        structure the cover found on this leg's last screen tick; none checked yet -> the identity tolerance (2.5 px)
+        instead of one structure (1.0). MS1 vine 10, 1.2 px inside platform 13's left end, the character 3.8 px right
+        of the held target at 8 px/s: room 4.0 px with one structure, the walk needs 3.24."""
+        leg = next(l for l, _ in H.legs("107000401") if l.rope == 10 and l.direction == "up")
+        c = H.Run("107000401", leg, 2.0, 0.0, 0).ctl
+        mx = leg.x + 1 + 3.8
+
+        def tick(cover):
+            c._anchor_key, c._anchor_bs, c.anchor = (leg, 1, 1), [0.0], None       # held from the screen, no anchor
+            c._cover = ((leg, 1, 1), cover)
+            obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
+                                                                            box=(393, 390, 407, 405)), t=11.0)
+            loc = Loc("PLATFORM", platform=leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
+            with mock.patch.object(c, "_at_rest", return_value=True):
+                return c._travel(obs, loc, 11.0, fine=lambda probe: None)
+        self.assertEqual(tick({"left": 0.0}).action, "left")          # checked: no nearer structure
+        self.assertEqual(tick({}).action, "tap_left")                 # unchecked: the identity tolerance
+        self.assertEqual(tick({"left": 2.0}).action, "tap_left")      # a nearer structure 2 px closer to the end
 
 
 if __name__ == "__main__":

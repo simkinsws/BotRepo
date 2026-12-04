@@ -6,7 +6,8 @@ Before this change three ordinary climb failures also ended a product-mode sessi
 
 Change 1: climb timeout, no progress on the rope and a wrong rope abandon the leg in product mode through the existing
 mechanism (rope avoided, re-plan); a rope abandoned twice is avoided for the rest of the session (no endless retry cycle).
-Strict validation (--validate) still latches.
+Strict validation (--validate) still latches. (M1b completion, 2026-12-04: the session-long avoidance is replaced by a
+cooldown that doubles with each abandon since the rope's last verified climb, at most 480 s - TestNoEndlessRetry.)
 
 Change 2: a navigation pause is not permanent. After step_after_s of pause on consecutive fresh frames with the marker
 still, ONE bounded step back the way the bot came per episode (until the next genuine platform reading): on a KNOWN rope
