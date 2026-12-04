@@ -47,6 +47,29 @@ class TestV1ClassClosedLoop(unittest.TestCase):
         for why in out.get("ABANDON", []):                        # every give-up is the bound, bounded and explained
             self.assertIn("without nearing the left end of platform 13", why)
 
+    def test_once_a_target_is_held_no_move_heads_away_from_the_rope(self):
+        """review re-check m2 (2026-12-04): the closed-loop form of A4. Once a screen target is held (learned from a
+        hit at rest), no walk or tap goes AWAY from the true rope by more than half a marker pixel - in particular
+        never toward the biased prior. Marker lag 1 and 2 ticks (MEASURED live 1-2), every bias."""
+        leg, held_runs = vine10(), 0
+        for lag in (1, 2):
+            for bias in (-1.4, -0.9, 0.0, 0.7):
+                for dx in (2.0, 4.0, 6.0):
+                    for seed in range(3):
+                        r = H.Run(MS1, leg, dx, bias, seed, marker_lag=lag)
+                        r.run()
+                        rx = r.rope["x"]
+                        held = False
+                        for t, x, _mk, state, act, why, h in r.log:
+                            held = held or h
+                            side = "left" if "left" in (act or "") else "right" if "right" in (act or "") else None
+                            if not held or side is None or abs(rx - x) <= 0.5:
+                                continue
+                            toward = "right" if rx > x else "left"
+                            self.assertEqual(side, toward, (lag, bias, dx, seed, t, x, rx, act, why))
+                        held_runs += held
+        self.assertGreater(held_runs, 30)                         # most runs do hold a screen target
+
     def test_far_from_an_end_the_bound_never_intervenes(self):
         """a rope with room on both sides: no end-bound wait or abandon (the bound only acts near an end; ordinary
         waits for rest happen anywhere and are not asserted here)."""
@@ -128,6 +151,15 @@ class TestBoundRules(unittest.TestCase):
         for rest in (True, False):                                 # a walk does not wait for rest
             it = self.tick(-40.0, 11.0, rest=rest)                 # 2.5 px right of the vine, room 3.2 >= la 3
             self.assertEqual(it.action, "left")
+
+    def test_a_hit_is_learned_only_at_rest(self):
+        """review m1 (2026-12-04): the target compares the marker with the screen; while the character moves the
+        whole-pixel marker lags, so a hit then is used to steer but never learned."""
+        self.assertEqual((self.c._anchor_bs, self.c.anchor), ([], None))
+        self.tick(-12.0, 11.0, rest=False)
+        self.assertEqual(self.c._anchor_bs, [])
+        self.tick(-12.0, 11.5, rest=True)
+        self.assertEqual(len(self.c._anchor_bs), 1)
 
     def test_a_walk_without_room_becomes_a_tap(self):
         it = self.tick(-34.0, 11.0)                                # room 2.9 < la 3; from rest a tap reaches 1.2

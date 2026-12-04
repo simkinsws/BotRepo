@@ -157,7 +157,8 @@ class Run:
                 h = entry_hit(_img, _o, off, leg, SCALE)
                 return h.x if h else None
             it = c.tick(o, (off[0], off[1], 0.9), None, self.t, fine)
-            self.log.append((round(self.t, 2), round(self.x, 2), mk[0], it.state, it.action, it.reason))
+            self.log.append((round(self.t, 2), round(self.x, 2), mk[0], it.state, it.action, it.reason,
+                             bool(c._anchor_bs) or c.anchor is not None))     # (last: a screen-learned target held)
             if it.recovered == "abandoned" or c.mode not in ("TRAVEL", "CLIMB"):
                 return "ABANDON", it.reason
             if it.state == "CLIMB":
