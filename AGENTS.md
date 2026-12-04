@@ -1030,7 +1030,42 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           limit while a critical defect remains; no blind tuning, unnecessary research or redundant measurement.
         - No live session, no safety-permission change, no M2, no detector training. No live claim from simulation.
           One consolidated M1b acceptance report with the remaining uncertainties and preserved M1 behaviour.
-  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Unresolved; addressed by M1b (approved 2026-12-04, above).
+      - M1b COMPLETE OFFLINE (2026-12-04; tag `m1b-rope-alignment-offline` = 4a03ede; NOT integrated, NOT pushed;
+        report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1B_ROPE_ALIGNMENT_REPORT.md`, section 0). READY for the
+        user's acceptance; NOT live-validated.
+        - Root causes:
+          1. two targets with no end bound (A0, V1);
+          2. acting on measurements taken while the character moves: presses, the learned target and strict
+             validation (MEASURED: 16 of 51 live descent presses taken while moving missed).
+        - What: `Controller._line_up` / `_press` / `_at_rest` replace the stationary part of `_travel`.
+          - ONE held target: climb calibration > anchor > provisional median of hits taken at rest > prior.
+          - The fine phase, the target learning and strict validation's screen check act only from rest.
+          - Platform-end bound: a walk needs `_turn_margin()`, else it becomes a tap; a tap at rest needs walk
+            speed x `TAP_REACH_S` 0.15 s (PROVISIONAL), else the existing abandon.
+          - Removed: `_down_seen`, `_jg_move_t`, `_jump_grab`, the `look` rule. `rope_screen` unchanged.
+        - The platform-end offset was NOT adopted. Evidence supports a uniform bias but does not establish its size
+          at an end. The bound measures the end from the rope, so a uniform bias cancels (report 1.4).
+        - Results (SIMULATED / REPLAY):
+          - V1 class: FELL 60 / 120 -> 0;
+          - catalog 7,808 runs: FELL 365 -> 0, MISS 3,072 -> 259;
+          - decoy oscillation abandons 45 -> 0;
+          - lag 2: FELL 649 -> 1;
+          - strict: FELL 89 -> 0;
+          - 88 sessions differ only in stationary alignment (M1b sends no key there);
+          - the M1 start-up set is identical at 2,954 starts;
+          - mock: 0 wrong;
+          - targeted 16 modules: 201 OK (1 expected failure, the known top-entry case);
+          - review: no blocker / major.
+        - Residuals named in report 0.6:
+          - R1: a look-alike first hit is held (4 decoy falls / 732);
+          - R2: more end-bound abandons;
+          - R3: closer-retry 2-cycle;
+          - R4: the time cost of the waits; TRAVEL waits are not counted by P1;
+          - R6: no end bound for natural up entries;
+          - R8: the frozen J2 window is narrower than the prior's uncertainty (M4 candidate).
+        - P-10 stays CRITICAL and is untouched.
+        - Next: the user's acceptance; V1b needs its own grant (not requested). No M2.
+  - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tag `m1b-rope-alignment-offline`); live UNVALIDATED, so P-11 stays open until V1b.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
 
