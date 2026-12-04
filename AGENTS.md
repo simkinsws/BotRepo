@@ -955,6 +955,13 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           observe at V1: recommended);
         - V1 (not requested).
       - Live: NOT validated. No M2.
+      - ACCEPTED by the user (2026-12-04) as an OFFLINE engineering milestone, NOT live-validated. Decisions:
+        - keep the single-descent restriction (F2 option a); do not widen permissions;
+        - the wrong-platform calibration at a stored end and the interrupted-descent regression (F2 scenario) stay
+          EXPLICITLY OPEN: neither resolved nor deferred as noncritical;
+        - next: V1, ONE supervised integrated MS1 session (<= 300 s, full integrated configuration, continuous
+          video), after a lab grant. A confirmed wrong platform is a correctness failure even if start-up reports
+          success. No implementation changes, retries, broad sweeps or M2 during V1.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
