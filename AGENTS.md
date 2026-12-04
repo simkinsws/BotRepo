@@ -795,7 +795,31 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - The 3 s 'character lost' stop is unchanged.
         - Open loop, it acts within the 3 s in all four recorded stops (MS1 TRAVEL, CLIMB, SEARCH; FSoE). Reacquisition
           is unproven offline.
-        - Proposed: ONE offline milestone (one switch, OFF by default), then one MS1 grant. Awaiting the user's approval.
+        - Proposed: ONE offline milestone (one switch, OFF by default), then one MS1 grant.
+      - ORM IMPLEMENTED OFFLINE (user-approved 2026-12-04; commit b3a7e3f, tag `p10-orm-offline`; report
+        `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_ORM_IMPLEMENTATION.md`). Live: NOT validated.
+        - `msbot/smart_patrol/occlusion.py` (OcclusionManager), the same switch `located_walk` / `--located-walk`
+          (OFF by default, product only).
+        - Patrol: the located walk. In travel / climb / jump legs, no key until the marker is still for 5 ticks AND
+          START_S 0.8 s have passed since the last recognition. Then:
+          - walk A (<= RUNG_S 0.7 s, held only while the marker moves in x, turn margin, ends at a fall or knock-back);
+          - walk B, the other way;
+          - 'down' only if neither walk moved.
+          - Never up, jump, tap, attack or potion.
+        - After a rung acted, the first recognition reassesses (`Controller.after_occlusion`): the leg is given up
+          through the existing paths, no climb evidence survives, another platform = displaced, never verified.
+          Gaps without a rung resume unchanged.
+        - The 3 s stop (from the first unrecognized tick) and every other safety mechanism are unchanged.
+        - Evidence:
+          - tests occlusion + located 43 OK; tool + lab batch 79 OK (4 archived-video skips);
+          - recorded-session identity (`poc_readiness/p10/orm_identity.py`, 36 sessions): off 36 / 36 identical; on
+            33 / 36, the other 3 diverge only at or after a rung;
+          - MS1 A / C replays: rungs from +0.94 s, 'down' at +2.09 s, stop moment unchanged.
+        - One review: no blocker or major; m1-m3 and m7 fixed, m4-m6 documented.
+        - Known, documented: two reassessed occlusions on one rope (abandon twice) or one jump edge (`jump_tries` 2)
+          avoid it for the session.
+        - READY for ONE grant-bounded MS1 session with `--located-walk` (the approval must name the switch). Not
+          requested.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
