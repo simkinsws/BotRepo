@@ -189,6 +189,8 @@ class Localizer:
         self.j = geojson; self.g = GG.build(geojson)
         self.links = {r["i"] for r in self.g["ropes"] if r["top_state"] == r["bottom_state"] == "attached"}
         self.gaps = deque(maxlen=HIST)
+        self.sample_t = None                  # M1: when the last marker-height sample was taken (the owner of calibration
+        #                                       progress; the controller's start-up wait reads it)
         self._confirmed = None                # (dx, dy, t) of the last registration confirmed with floor-on-edge >= FLOOR_OK
         self._start = None                    # PROVISIONAL height: (start position, {other position: gap}) - see locate
 
@@ -260,12 +262,17 @@ class Localizer:
         top: a quantized marker can fall just outside a rope end)"""
         return any(abs(gx - q["x"]) <= ROPE_X and q["top"] - 6.5 <= gy <= q["bottom"] + 0.5 for q in self.g["ropes"])
 
-    def locate(self, marker, offset, prefer=None, now=None, sample=True):
+    def locate(self, marker, offset, prefer=None, now=None, sample=True, standing=False):
         """prefer: the platform the character is on now - kept when several floors are at marker height
         (overlapping floor chains, e.g. FSoE); otherwise the longest of them. now: monotonic s; only with it can a
         temporary confidence dip be carried over (CARRY_S); without it (recorders, replays) the strict rule applies.
         sample=False (P-10 option (b), a LOCATED tick): the reading is classified as usual, but it never becomes a
-        marker-height sample."""
+        marker-height sample.
+        standing=True (M1, start-up only): the CONTROLLER's evidence that the character stands (its stance 'standing,
+        surface not yet known': a walk that moved and settled; the controller passes it only before the height is
+        established). A standing character cannot hang, so a rope zone no longer blocks the calibration sample there,
+        and a reading at a rope is 'calibrating marker height', not ROPE. No constant changes; nothing changes once the
+        height is established."""
         if marker is None:
             return Loc("MISSING", reason="no marker")
         if offset is None:
@@ -295,10 +302,12 @@ class Localizer:
         # Unexplained or off-floor observations must not corrupt an established calibration; they are still
         # classified with BAND as before.
         cal = self.calibration_floor(gx, gy)                 # L2: the floor a standing sample measures (band)
-        ok = cal is not None and not near_rope_end and not carried and sample
+        ok = cal is not None and (standing or not near_rope_end) and not carried and sample
         pos = (int(gx // 1), int(gy // 1))
         if ok and (h0 is None or abs(cal[0] - h0) <= 0.5):
             self.gaps.append(cal[0])
+            if now is not None:
+                self.sample_t = now
             if h0 is None:
                 self._start = (pos, {})
         # PROVISIONAL START HEIGHT (M3-G runs 3/3b/3c, The Forest South of Ellinia): the height is established standing
@@ -323,7 +332,7 @@ class Localizer:
         if on:          # floors at marker height (a tiny floor piece just above it - HHG II boxes - is skipped)
             p = prefer if prefer in on else max(on, key=lambda q: (self.g["platform_len"][q], -q))
             return Loc("PLATFORM", platform=p, x=gx, reason="registration carried over" if carried else "", **kw)
-        if rope:
+        if rope and not (standing and h is None):
             q = min(rope, key=lambda q: abs(gx - q["x"]))
             return Loc("ROPE", rope=q["i"], y=gy, verified_link=q["i"] in self.links,
                        reason="registration carried over" if carried else "", **kw)

@@ -8,6 +8,8 @@ rope 10 (ending above it) and rope 11 (going down from it). The localizer read R
 calibration never took its 20 samples, the start-up steps and the Step 1 probe walked back and forth, and a probe 'down'
 on a false "neither walk moved" grabbed rope 11 into the swamp grass (the 3 s 'character lost' stop, correct). The mock
 without delay hides it; with one tick of marker or key delay today's code reproduces it (E3 of the decision report)."""
+import dataclasses
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -15,8 +17,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smart_patrol_sim as S  # noqa: E402
 import test_smart_patrol_stage2 as T  # noqa: E402
+from msbot.smart_patrol import profile as PROFILE  # noqa: E402
 from msbot.smart_patrol.controller import SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits  # noqa: E402
+from msbot.smart_patrol.localize import Localizer  # noqa: E402
+from msbot.smart_patrol.response import Response  # noqa: E402
 
 MS1, FSOE = "107000401", "100040000"
 MS1_MARKER_H = 3.66            # minimap px: the marker height the unchanged calibration establishes at the MS1 spawn
@@ -26,12 +31,11 @@ ACTIVE_S = 15.0                                         # a valid standing start
 
 
 def production(combat=True, located_walk=True, jump_grab=True, stand_jump_grab=True, validate=False, seconds=1e9):
-    """the session tool's configuration (tools/smart_patrol_session.py) as batch_20261204-074140 ran it: combat,
-    located walk, J2. (The farm configuration's potion keys come from the map's saved settings, not from this.)"""
-    return (SmartPatrolConfig(enabled=True, movement_only=not combat, jump_grab=jump_grab or stand_jump_grab,
-                              stand_jump_grab=stand_jump_grab, validate_transitions=validate,
-                              located_walk=located_walk),
-            ExecConfig(allow_attack=combat), SessionLimits(max_seconds=seconds))
+    """the ONE production profile (msbot/smart_patrol/profile.py, which the session tool calls) with the switches of
+    batch_20261204-074140: combat, located walk, J2. (The farm configuration's potion keys come from the map's saved
+    settings, not from the profile.)"""
+    return PROFILE.product(combat=combat, validate=validate, jump_grab=jump_grab, stand_jump_grab=stand_jump_grab,
+                           located_walk=located_walk, seconds=seconds)
 
 
 def run(mid, game, seconds, **prof):
@@ -135,11 +139,27 @@ class TestExhaustion(unittest.TestCase):
     """T4: no sample possible anywhere (the marker 7 px above its floor: outside the calibration band), both walks
     blocked, no rope reading: bounded cycles, then the FUNCTIONAL stop - never a vertical key."""
 
+    @staticmethod
+    def blocked_start(mid, h):
+        """the first open-ground spot of the mock region where NO floor lies in the calibration band below a marker h px
+        above its floor (a floor piece in the band would calibrate) and no rope is near."""
+        g = S.SimGame(mid, 1)
+        L = Localizer(g.j)
+        for p in sorted(g.region):
+            for a, b in g.w.spans[p]:
+                for k in range(int((b - a - 2.0) / 0.5) + 1):
+                    x = a + 1.0 + 0.5 * k
+                    gy = g.w.surface_y(p, x) - h
+                    if L.calibration_floor(x, gy) is None and not L.near_rope(x, gy) and L.floor_below(x, gy)[0] <= 10:
+                        return p, x
+        raise AssertionError("no blocked start")
+
     def test_functional_stop_without_a_vertical_key(self):
+        p, x = self.blocked_start(FSOE, 7.0)
         for ml, kl in ((0, 0), (1, 1)):
             with self.subTest(lag=(ml, kl)):
-                g = S.SimGame(FSOE, 1, quantize=True, marker_h=7.0, n_monsters=0, marker_lag=ml, key_lag=kl)
-                p, x = g.s.platform, g.s.x
+                g = S.SimGame(FSOE, 1, start=(p, x), quantize=True, marker_h=7.0, n_monsters=0, marker_lag=ml,
+                              key_lag=kl)
                 g.walls = {(p, "left"): x, (p, "right"): x}
                 g, ctl, ses, recs = run(FSOE, g, 40.0)
                 self.assertTrue((ctl.latched or "").startswith("recovery exhausted (functional stop"), ctl.latched)
@@ -147,6 +167,122 @@ class TestExhaustion(unittest.TestCase):
                 stop = next(r["t"] for r in recs if r["state"] == "LATCHED")
                 self.assertFalse([r["t"] for r in recs if r["t"] > stop and r["held"]])
                 self.assertIsNone(next((r for r in recs if r["platform"] is not None), None))
+
+
+class TestResponse(unittest.TestCase):
+    """S3 / T3: the action-result tracker on scripted marker sequences (map coordinates, one reading per 0.1 s tick).
+    A walk 'right' from x 50; the key is released at t 0.4."""
+
+    def walk(self, xs, valid=None, release_at=4, key="right"):
+        r = Response(key, 50.0, 30.0, 0.0)
+        for k, x in enumerate(xs, start=1):
+            r.feed(x, 30.0, True if valid is None else valid[k - 1], 0.1 * k)
+            if k == release_at:
+                r.release(0.1 * k)
+        return r
+
+    def test_i_first_change_on_the_rungs_last_tick_is_moved(self):
+        r = self.walk([50, 50, 50, 51, 51, 51, 51])
+        self.assertEqual((r.phase, r.result, r.settled), ("done", "moved", True))
+
+    def test_ii_first_change_one_or_two_ticks_after_the_release_is_moved(self):
+        for xs in ([50, 50, 50, 50, 51, 51, 51, 51], [50, 50, 50, 50, 50, 51, 51, 51, 51]):
+            with self.subTest(xs=xs):
+                r = self.walk(xs)
+                self.assertEqual((r.phase, r.result, r.settled), ("done", "moved", True))
+
+    def test_iii_a_one_pixel_flicker_that_returns_is_none(self):
+        r = self.walk([50, 51, 50, 50, 50, 50, 50])
+        self.assertEqual((r.phase, r.result, r.settled), ("done", "none", True))
+
+    def test_iv_a_sensing_gap_inside_the_rung_is_unknown_never_none(self):
+        r = self.walk([50, 50, 50, 50, 50, 50, 50], valid=[True, False, True, True, True, True, True])
+        self.assertEqual((r.phase, r.result), ("done", "unknown"))
+
+    def test_deadline_without_settling_is_unknown_and_against_the_key_is_unknown(self):
+        r = self.walk([50, 50, 50, 50] + [50 + 0.5 * k for k in range(1, 16)], key="left")   # drifts right: no settle
+        self.assertEqual((r.phase, r.result, r.settled), ("done", "unknown", False))
+
+    def test_a_walk_that_changes_the_height_fell_and_down_moves_down(self):
+        r = Response("right", 50.0, 30.0, 0.0)
+        for k, y in enumerate([30, 31, 32, 32, 32, 32], start=1):
+            r.feed(50.0, y, True, 0.1 * k)
+            if k == 2:
+                r.release(0.2)
+        self.assertEqual(r.result, "fell")
+        d = Response("down", 50.0, 30.0, 0.0)
+        for k, y in enumerate([30, 31, 31, 31, 31], start=1):
+            d.feed(50.0, y, True, 0.1 * k)
+            if k == 1:
+                d.release(0.1)
+        self.assertEqual(d.result, "moved")
+
+    def test_an_interruption_while_acting_releases_and_is_unknown(self):
+        r = Response("left", 50.0, 30.0, 0.0)
+        r.feed(49.0, 30.0, True, 0.1)
+        r.invalidate(0.15)
+        for k in range(2, 6):
+            r.feed(49.0, 30.0, True, 0.1 * k)
+        self.assertEqual((r.phase, r.result), ("done", "unknown"))
+
+
+class TestProductionProfile(unittest.TestCase):
+    """T5: msbot/smart_patrol/profile.product equals the session tool's former inline construction (its lines 530-536
+    and the summary's jump_grab), field by field, for every flag combination."""
+
+    def test_field_by_field_every_flag_combination(self):
+        for combat, validate, jg, sjg, lw in itertools.product((False, True), repeat=5):
+            for seconds in (60.0, 300.0):
+                with self.subTest(combat=combat, validate=validate, jump_grab=jg, stand_jump_grab=sjg, located=lw,
+                                  seconds=seconds):
+                    want = (SmartPatrolConfig(enabled=True, movement_only=not combat, jump_grab=jg or sjg,
+                                              stand_jump_grab=sjg, validate_transitions=validate, located_walk=lw),
+                            ExecConfig(allow_attack=combat), SessionLimits(max_seconds=seconds))
+                    got = PROFILE.product(combat=combat, validate=validate, jump_grab=jg, stand_jump_grab=sjg,
+                                          located_walk=lw, seconds=seconds)
+                    for w, g in zip(want, got):
+                        self.assertIs(type(g), type(w))
+                        for f in dataclasses.fields(w):
+                            self.assertEqual(getattr(g, f.name), getattr(w, f.name), f.name)
+        self.assertEqual(PROFILE.product(combat=False)[2], SessionLimits())
+
+
+LAB = Path(__file__).resolve().parents[1] / "data_lab/lab_batches"
+MS1_S2_LOG = LAB / "batch_20261203-194315/s01/session_20261203-194316/session.jsonl"   # beside vine 10, stepped
+FAILED_LOG = LAB / "batch_20261204-074140/s01/session_20261204-074141/session.jsonl"   # the failed MS1 start
+DIRECT_LOG = LAB / "batch_20261204-070255/s01/session_20261204-070256/session.jsonl"   # MS1 upper platform 7
+
+
+class TestStartupCheck(unittest.TestCase):
+    """Step 7: session_checks.startup - L1 class and L2 from a session log (measurement only)."""
+
+    @unittest.skipUnless(MS1_S2_LOG.exists() and FAILED_LOG.exists() and DIRECT_LOG.exists(), "lab logs not available")
+    def test_recorded_starts(self):
+        from msbot.smart_patrol import session_checks as SC
+        s = SC.startup(SC._rows(MS1_S2_LOG))
+        self.assertEqual((s["l1"], s["active_after_s"], s["platform"], s["l2"]), ("needs movement", 5.326, 13, "pass"))
+        self.assertEqual(s["l1_rope_rows"], s["l1_valid_rows"])           # every valid start row read 'at a rope'
+        s = SC.startup(SC._rows(FAILED_LOG))                               # the probe pressed 'down' while standing
+        self.assertEqual((s["l1"], s["active_after_s"], s["l2"]), ("needs movement", None, "fail"))
+        self.assertGreater(s["vertical_key_ticks_before_activation"], 0)
+        self.assertEqual(s["descent_ticks_before_activation"], 0)
+        s = SC.startup(SC._rows(DIRECT_LOG))
+        self.assertEqual((s["l1"], s["platform"], s["l2"]), ("direct", 7, "pass"))
+
+    def test_descent_rungs_are_listed_apart(self):
+        from msbot.smart_patrol import session_checks as SC
+        row = lambda t, **k: dict(dict(t=t, state="PAUSED", loc=["ROPE", None, None, 2, None, ""], held=[],  # noqa: E731
+                                       action=None, reason="calibrating marker height: the character is at a rope",
+                                       platform=None, level_change=None), **k)
+        rows = [row(0.1), row(2.1, state="RECOVER", action="down", held=["down"],
+                              reason="start-up: on rope 2 (nothing to stand on ...): climbing down to platform 0"),
+                row(2.2, state="RECOVER", action="down", held=["down"], reason="start-up descent attempt down (0.1 s)"),
+                row(4.0, state="WAIT", loc=["PLATFORM", 0, None, None, None, ""], platform=0, reason="no monster")]
+        s = SC.startup(rows)
+        self.assertEqual((s["l1"], s["descent_ticks_before_activation"], s["vertical_key_ticks_before_activation"],
+                          s["active_after_s"], s["l2"]), ("needs movement", 2, 0, 4.0, "pass"))
+        rows[2]["reason"] = "probe 1.3: position rope for 2.0 s: down (neither walk moved the character)"
+        self.assertEqual(SC.startup(rows)["l2"], "fail")                   # any other vertical key before activation
 
 
 if __name__ == "__main__":

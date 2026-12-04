@@ -59,8 +59,12 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
             _, cls.out_pre = replay(MS1_S2, "107000401", until=PAUSE_T + 0.01, **KW)    # the live decision path
 
     def test_identical_until_the_false_rope_reading_then_no_natural_entry(self):
+        # (M1: the recording's one start-up step, 2.28 s, is now a rung of the recovery episode - the same key, then its
+        # Response settles as RECOVER without a key where the recording paused without one; test_smart_patrol_probe)
         diff = [(r["t"], r["state"], r["action"], it.state, it.action) for r, it in self.out
-                if (r["state"], r["action"]) != (it.state, it.action)]
+                if (r["state"], r["action"]) != (it.state, it.action)
+                and not (r["state"] == "PAUSED" and r["action"] is None and it.state == "RECOVER" and it.action is None
+                         and "released: settling" in it.reason)]
         self.assertTrue(diff and abs(diff[0][0] - T_ROPE) < 0.05, diff[:2])      # live decisions reproduced until then
         self.assertEqual(diff[0][1:3], ("CLIMB", "up"))                           # live: the false natural entry
         self.assertEqual(diff[0][3], "TRAVEL")                                    # now: the J2 leg goes on

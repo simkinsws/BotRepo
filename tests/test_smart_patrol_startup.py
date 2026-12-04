@@ -3,11 +3,14 @@
 Real evidence: 22 recorded open-ground starts calibrate in ~2 s (unchanged). Starts where the unchanged height
 calibration can never sample stayed paused for good: a platform EDGE (run 8 start 1, FSoE: the marker 1.1 px beyond
 platform 15's stored end), NEXT TO a rope / ladder (O3 run B2, Ant Tunnel I: ladder 3 at 2.1 px), ON a rope, a floor
-piece at the marker's height (mock Land of Wild Boar seed 2). Rule (Controller._startup_step): after startup_wait_s
-without a sample (fresh frames, registration CONFIRMED, marker still) ONE bounded step, at most startup_steps per
-session: on a known rope with NOTHING to stand on within the calibration range -> climb down (no-movement is never taken
-as evidence of hanging); otherwise walk toward the nearest spot where the unchanged calibration rule would sample.
-Replays check decisions only (open loop); the physical start needs supervised validation."""
+piece at the marker's height (mock Land of Wild Boar seed 2). Rule (M1, C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/
+ARCHITECTURE_DECISION_2026-12-04.md section 8; it replaced Controller._startup_step and its startup_steps budget):
+after startup_wait_s without a sample (fresh frames, registration CONFIRMED, marker still) ONE recovery episode opens
+(Controller._recover): on a known rope with NOTHING to stand on within the calibration range -> climb down (no-movement
+is never taken as evidence of hanging); otherwise walk toward the nearest spot where the calibration rule would sample,
+then the other way; 'down' only after both walks answered 'none' on a verified rope, once per episode. Each rung waits
+for its Response to settle; probe_cycles cycles, then the functional stop. Replays check decisions only (open loop); the
+physical start needs supervised validation."""
 import json
 import sys
 import unittest
@@ -23,9 +26,11 @@ from msbot.smart_patrol import geograph  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
 from msbot.smart_patrol.localize import H_MAX, H_MIN  # noqa: E402
+from msbot.smart_patrol.response import SETTLE_N  # noqa: E402
 from test_smart_patrol_edge_recovery import OUT, replay  # noqa: E402
 
 CFG = SmartPatrolConfig(enabled=True, movement_only=True)
+RUNGS = 5 * CFG.probe_cycles       # M1: the ONE budget - per cycle at most walk, its repeat, other walk, its repeat, down
 EDGE = OUT / "run8_start1_calibration_session_20261130-222151"          # FSoE, platform 15's left end
 NEAR_LADDER = OUT / "o3_runB2_session_20261130-130958"                   # Ant Tunnel I, ladder 3 at 2.1 px
 OPEN = OUT / "m3g_run6_product_session_20261130-213947"                  # FSoE, the usual open-ground start
@@ -56,7 +61,8 @@ class TestRecordedStarts(unittest.TestCase):
         _, out = replay(EDGE, validate=False)                    # live: 8.9 s 'calibrating' until the operator stopped
         st = steps(out)
         self.assertTrue(st and st[0][0] >= CFG.startup_wait_s and st[0][1] == "right", st)   # platform 15 is right
-        self.assertLessEqual(len(st), CFG.startup_steps)          # open loop: the frames never change -> bounded
+        self.assertLessEqual(len(st), RUNGS)                      # open loop: the frames never change -> bounded
+        self.assertNotIn("down", [a for _, a in st])              # not at a rope: never 'down' (M1 R-walk)
 
     def test_start_next_to_a_ladder_walks_away_from_it(self):
         _, out = replay(NEAR_LADDER, map_id="105050000", validate=False)   # live: never localized
@@ -87,32 +93,35 @@ class TestRules(unittest.TestCase):
         self.assertIsNone(start_at(mid, mk, dx, dy, cfg=strict)[1].recovered)
         self.assertIsNone(start_at(mid, mk, dx, dy, move=True)[1].recovered)             # marker not still
 
-    def test_at_most_startup_steps_per_session_and_a_wait_before_each(self):
+    def test_one_recovery_budget_and_a_settled_response_before_each_rung(self):
+        """(formerly test_at_most_startup_steps_per_session_and_a_wait_before_each; M1 replaced the start-up step's own
+        budget and 2 s wait between steps with the ONE recovery episode: each rung starts only after the previous rung's
+        key was released and its Response settled, and the episode's probe_cycles budget ends in the functional stop.)"""
         mid, mk, dx, dy = self.EDGE_MK
         c, it = start_at(mid, mk, dx, dy, seconds=20.0)
-        n = 0; t_prev = None; after = []
+        self.assertEqual(it.recovered, "startup step")
+        out = [it]
         for k in range(400):                                    # keep feeding the unchanged frame
             o = Observation(frame_id=k, t=4.0 + 0.1 * k, capture=CaptureStatus.OK, foreground=True,
                             player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
                             marker=mk, marker_status=Status.OK, hp=VitalObs(100.0))
             it = c.tick(o, (dx, dy, 0.9), None, 4.0 + 0.1 * k)
-            if it.recovered == "startup step":
-                n += 1; after = []
-                if t_prev is not None:
-                    self.assertGreaterEqual(4.0 + 0.1 * k - t_prev, CFG.startup_wait_s)
-                t_prev = 4.0 + 0.1 * k
-            else:
-                after.append(it)
-        self.assertEqual(c._startup_n, CFG.startup_steps)
-        # then (Step 1, valid sensing, before Step 1 a silent pause): only bounded probes - never up / a jump - and
-        # finally the functional stop, safe termination and not success
-        self.assertFalse([a for a in after if a.state == "RECOVER"            # (the last step's own continuation, or
-                          and not a.reason.startswith(("probe", "start-up step"))])   # probes - nothing else)
-        self.assertFalse([a for a in after if a.state == "RECOVER" and ("up" in (a.action or "").split("+")
-                                                                         or "jump" in (a.action or ""))])
-        self.assertTrue([a for a in after if a.recovered == "probe"])
+            out.append(it)
+            if it.state == "LATCHED":
+                break
+        rungs = [k for k, a in enumerate(out) if a.recovered == "startup step"]
+        self.assertLessEqual(len(rungs), RUNGS)
+        for a, b in zip(rungs, rungs[1:]):
+            between = out[a + 1:b]
+            # only the rung's own continuation - nothing else takes the keys - then its Response settles keyless
+            self.assertFalse([x for x in between if x.state != "RECOVER" or not x.reason.startswith("start-up step")])
+            self.assertGreaterEqual(len([x for x in between if x.action is None]), SETTLE_N)
+        # never up / a jump; finally the functional stop, safe termination and not success (no silent pause)
+        self.assertFalse([a for a in out if a.state == "RECOVER" and ("up" in (a.action or "").split("+")
+                                                                     or "jump" in (a.action or ""))])
         self.assertEqual(it.state, "LATCHED")
         self.assertTrue(it.reason.startswith("recovery exhausted (functional stop"), it.reason)
+        self.assertEqual(c.episode.cycles, CFG.probe_cycles)
 
     def test_interruptions_restart_the_wait(self):
         mid, mk, dx, dy = self.EDGE_MK
@@ -218,8 +227,14 @@ class TestDescentAttempt(unittest.TestCase):
         for d, rope in ((LADDER_HANG, 2), (ROPE_HANG, 3)):
             _, out = replay(d, validate=False)
             st = steps(out)
-            self.assertEqual([a for _, a in st], [st[0][1], "down", st[0][1]], (d.name, st))   # walk, attempt, walk
-            self.assertIn(st[0][1], ("left", "right"))
+            seq = [a for _, a in st]
+            self.assertIn(seq[0], ("left", "right"))
+            other = "right" if seq[0] == "left" else "left"
+            # M1 (contract 1.1, R-walk): walk, the other walk, then the ONE attempt - only after both walks answered
+            # 'none' at the same spot (formerly walk, attempt, walk)
+            self.assertEqual(seq[:3], [seq[0], other, "down"], (d.name, st))
+            self.assertEqual(seq.count("down"), 1, (d.name, st))                 # once per episode
+            self.assertLessEqual(len(seq), RUNGS, (d.name, st))
             att = [(r["t"], it) for r, it, _ in out if it.state == "RECOVER" and it.action == "down"
                    and not it.reason.startswith("probe")]       # (Step 1's later bounded probes are not this attempt)
             self.assertIn(f"descent attempt on rope {rope}", att[0][1].reason)
@@ -259,12 +274,13 @@ class TestDescentAttempt(unittest.TestCase):
         # strict validation: never
         strict = SmartPatrolConfig(enabled=True, movement_only=True, validate_transitions=True)
         self.assertFalse([it for _, it in feed(fsoe(strict), 0.0, 8.0) if it.action])
-        # at most once per session, within the existing start-up step budget
+        # at most once per episode, within the ONE recovery budget (M1); then the functional stop, not a silent pause
         c = fsoe(); out = feed(c, 0.0, 20.0)
         starts = [it.action for _, it in out if it.recovered == "startup step"]
         self.assertEqual(starts.count("down"), 1, starts)
-        self.assertEqual(len(starts), CFG.startup_steps, starts)
-        self.assertEqual(out[-1][1].state, "PAUSED")
+        self.assertLessEqual(len(starts), RUNGS, starts)
+        self.assertEqual(out[-1][1].state, "LATCHED")
+        self.assertTrue(out[-1][1].reason.startswith("recovery exhausted (functional stop"), out[-1][1].reason)
 
     def test_closed_loop_mock_hanging_low_descends_and_calibrates_standing_beside_is_unchanged(self):
         g0 = S.SimGame("100040000", 1)

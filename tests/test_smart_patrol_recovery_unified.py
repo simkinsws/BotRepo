@@ -287,8 +287,11 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
             self.assertFalse([it for _, it, _ in out if it.recovered == "step back"], forget)
             # Step 1 (2026-12-03): no longer paused for good on the rope - the probe tries walking, then 'down' held
             # only while the character moves down; never 'up' on a rope the bot is not routed to
+            # (M1: None = a rung's Response settling with every key released)
             on_rope = [it for _, it, s in out if it.state == "RECOVER" and s.rope is not None]
-            self.assertTrue(on_rope and all(it.action in ("left", "right", "down") for it in on_rope), forget)
+            self.assertTrue(on_rope and all(it.action in ("left", "right", "down", None) for it in on_rope), forget)
+            self.assertTrue([it for _, it, _ in out if it.state == "RECOVER" and it.action == "down"], forget)
+            #   (the mock leaves the rope on the 'down' tick itself, so that tick is not in on_rope)
             self.assertIsNone(out[-1][2].rope, forget)                     # it climbed down off the rope
 
 

@@ -23,9 +23,10 @@ from test_smart_patrol_stage2 import rig  # noqa: E402
 
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import Status, VitalObs  # noqa: E402
-from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.controller import Controller, Episode, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.located import JX, LocatedTrack  # noqa: E402
+from msbot.smart_patrol.response import SETTLE_N, Response  # noqa: E402
 
 MAP = "100040000"                       # The Forest South of Ellinia (mock geometry)
 WALK = {"left", "right"}
@@ -279,18 +280,25 @@ class TestSessionLocated(unittest.TestCase):
     def test_a_located_tick_counts_an_interrupted_probe_rung(self):
         """Step 1: a probe rung interrupted by a LOCATED tick counts, exactly as at a missed character (review M1). A
         probe runs only while the platform is NOT confirmed, so the hidden tick reads an unexplained position (2 px
-        above the floor, inside the continuity bounds); a confirmed platform would end the episode either way."""
+        above the floor, inside the continuity bounds); a confirmed platform would end the episode either way.
+        M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8 step 6; contract 1.5): the rung of the ONE recovery episode
+        loses its evidence - its key counts as released and its Response can only answer 'unknown', never 'none'."""
         up = lambda o, off: hide(replace(o, marker=(o.marker[0], o.marker[1] - 2.0)), off)   # noqa: E731
         for on in (False, True):
             with self.subTest(on=on):
                 r = Rig(on=on)
-                r.ctl._prb = ("walk", None, None, None, None, None, False)      # rung 0 (a walk) in progress
-                r.ctl._probe_rung = 0; cyc = r.ctl._probe_cycle
+                t = r.g.t
+                ep = r.ctl.episode = Episode(t)                                  # a walk rung in progress
+                ep.act = ["pause", "walk", "left", t, 1.0, (0.0, 0.0), t, None, None]
+                ep.resp = resp = Response("left", 0.0, 0.0, t)
                 rec = r.step(up)
                 if on:
                     self.assertEqual(rec["located"], "located")
-                self.assertIsNone(r.ctl._prb)
-                self.assertEqual((r.ctl._probe_rung, r.ctl._probe_cycle), (1, cyc))
+                self.assertFalse(resp.valid)                                     # the rung lost its evidence
+                self.assertNotEqual(resp.phase, "acting")                        # its key counts as released
+                for k in range(SETTLE_N):                                        # even a still, valid position later
+                    resp.feed(0.0, 0.0, True, t + 0.1 * (k + 1))
+                self.assertEqual((resp.phase, resp.result), ("done", "unknown"))
 
     def test_located_ticks_never_refine_the_calibration(self):
         import collections

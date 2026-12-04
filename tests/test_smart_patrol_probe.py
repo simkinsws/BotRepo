@@ -58,6 +58,17 @@ def probes(out):
     return [(r, it) for r, it in out if it.recovered == "probe"]
 
 
+def settling(it):
+    """M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8 step 6): after a rung's key is released, the recovery episode
+    waits for its Response to settle - a RECOVER tick WITHOUT a key (the former code paused without a key there)."""
+    return it.state == "RECOVER" and it.action is None and "released: settling" in it.reason
+
+
+def in_rung(ctl):
+    """a rung of the recovery episode has started and its Response is not judged yet"""
+    return ctl.episode is not None and ctl.episode.resp is not None
+
+
 @unittest.skipUnless(MS1_S2.exists(), "Monkey Swamp I session 2 log not available")
 class TestMonkeySwampSessionTwo(unittest.TestCase):
     @classmethod
@@ -65,9 +76,13 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
         cls.ctl, cls.out = replay(MS1_S2, "107000401", **KW)
 
     def test_same_decisions_until_the_pause_then_a_probe_instead_of_silence(self):
+        # live decisions reproduced; the one start-up step of the recording (2.28 s) is now a rung of the recovery
+        # episode: the same key, then its Response settles without a key where the recording paused without one
         before = [(r["t"], r["state"], r["action"], it.state, it.action) for r, it in self.out
-                  if r["t"] < PAUSE_T + 1.9 and (r["state"], r["action"]) != (it.state, it.action)]
-        self.assertEqual(before, [])                                       # live decisions reproduced
+                  if r["t"] < PAUSE_T + 1.9 and (r["state"], r["action"]) != (it.state, it.action)
+                  and not (r["state"] == "PAUSED" and r["action"] is None and settling(it))]
+        self.assertEqual(before, [])
+        self.assertEqual([r["t"] for r, it in self.out if r["t"] < PAUSE_T and settling(it)], [2.578, 2.679, 2.783])
         r, it = probes(self.out)[0]
         self.assertGreaterEqual(r["t"], PAUSE_T + SmartPatrolConfig().probe_after_s - 0.01)
         self.assertLess(r["t"], PAUSE_T + 3.0)
@@ -77,7 +92,7 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
     def test_open_loop_bounded_then_a_functional_stop(self):
         # the recorded character never answers: every rung ends without movement, the cycles run out
         acts = {it.action for r, it in self.out if it.state == "RECOVER" and r["t"] >= PAUSE_T}
-        self.assertTrue(acts <= KEYS, acts)                                  # never up, never a jump
+        self.assertTrue(acts <= KEYS | {None}, acts)                         # never up, never a jump (None: settling)
         stop = [(r["t"], it.reason) for r, it in self.out if it.state == "LATCHED"]
         self.assertTrue(stop and "recovery exhausted (functional stop, not a safety stop)" in stop[0][1], stop)
         self.assertLess(stop[0][0], PAUSE_T + 40.0)                         # well before the 120 s watchdog
@@ -107,7 +122,7 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
             act = it.action; seen.append((it.state, it.action))
         self.assertEqual(ctl.platform, 13)
         self.assertIn(seen[-1][0], ("SEARCH", "WAIT", "APPROACH", "TRAVEL"))  # normal activity again
-        self.assertEqual((ctl._probe_cycle, ctl._probe_rung), (0, 0))        # the episode ended
+        self.assertIsNone(ctl.episode)                                      # the episode ended
         self.assertIsNone(ctl.latched)
 
     def test_session_log_checks(self):
@@ -157,10 +172,10 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
         self.assertTrue([it for it in its if it.recovered == "probe"])
 
     @staticmethod
-    def until_probe(ctl, t, mk, off):
+    def until_probe(ctl, t, mk, off, old=None):
         for _ in range(100):                                               # bounded: a probe within 10 s of pause
             t = round(t + 0.1, 3); ctl.tick(frame(t, mk), off, None, t)
-            if ctl._prb is not None:
+            if in_rung(ctl) and ctl.episode.resp is not old:               # a NEW rung (not the settling one)
                 return t
         raise AssertionError("no probe started")
 
@@ -169,25 +184,27 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
         r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9); mk = tuple(r["marker"])
         t = self.until_probe(ctl, PAUSE_T, mk, off)
         for bad in ("background", "registration"):
-            rung = (ctl._probe_cycle, ctl._probe_rung)
+            resp = ctl.episode.resp
             t = round(t + 0.1, 3)
             if bad == "background":
                 it = ctl.tick(frame(t, mk, fg=False), off, None, t)
             else:
                 it = ctl.tick(frame(t, mk), (7, 9, 0.5), None, t)          # another offset, low score: not carried
-            self.assertEqual((it.state, it.action), ("PAUSED", None), bad)
-            self.assertIsNone(ctl._prb, bad)
-            self.assertNotEqual((ctl._probe_cycle, ctl._probe_rung), rung, bad)   # the rung is used up
-            t = self.until_probe(ctl, t, mk, off)                          # the next rung after a valid pause
+            self.assertIsNone(it.action, bad)                                # the key is released at once
+            self.assertFalse(resp.valid, bad)                                # the rung lost its evidence
+            self.assertNotEqual(resp.phase, "acting", bad)
+            t = self.until_probe(ctl, t, mk, off, resp)                    # the next rung after a valid pause
+            self.assertEqual(resp.result, "unknown", bad)                    # never read as 'no movement' (M1 1.4)
+            self.assertIsNot(ctl.episode.resp, resp, bad)                    # the rung is used up
 
     def test_a_frame_gap_uses_up_the_rung(self):
         ctl, out = replay(MS1_S2, "107000401", until=PAUSE_T, **KW)
         r = out[-1][0]; off = (r["offset"][0], r["offset"][1], 0.9); mk = tuple(r["marker"])
         self.until_probe(ctl, PAUSE_T, mk, off)
-        before = (ctl._probe_cycle, ctl._probe_rung)
+        resp = ctl.episode.resp
         ctl.interrupt_observation()                                        # the executor: stale / character missing
-        self.assertIsNone(ctl._prb)
-        self.assertNotEqual((ctl._probe_cycle, ctl._probe_rung), before)
+        self.assertFalse(resp.valid)                                       # the rung lost its evidence: 'unknown'
+        self.assertNotEqual(resp.phase, "acting")                          # its key counts as released
 
     def test_no_step_back_after_a_probe_in_the_episode(self):
         its = self.tail()
@@ -248,7 +265,7 @@ class TestHangingOnARope(unittest.TestCase):
         ctl, out = run(MOVE, g, 60, hook=hook)
         pr = [(t, it, s) for t, it, s in out if it.recovered == "probe" or (it.state == "RECOVER" and s.rope is not None)]
         self.assertTrue(pr)
-        self.assertFalse([it for _, it, s in pr if it.action not in KEYS])   # never up / jump on the rope
+        self.assertFalse([it for _, it, s in pr if it.action not in KEYS | {None}])   # never up / jump on the rope
         down = [t for t, it, s in out if it.state == "RECOVER" and it.action == "down"]
         self.assertTrue(down)
         t_off = next(t for t, it, s in out if t > down[0] and s.rope is None)  # it left the rope
