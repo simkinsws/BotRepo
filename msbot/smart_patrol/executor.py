@@ -353,9 +353,10 @@ class SmartPatrolSession:
                 return self._w(now, it, "latched: keys released")
             if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
                 L = self.ctl.last_loc
-                on_platform = (self.ctl.mode in ("FARM", "TRAVEL") and L is not None and L.status == "PLATFORM"
-                               and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED") and not located)
-                #  (P-10 (b): while located a potion is judged, never sent - walking only)
+                walking = ((self.ctl.mode in ("FARM", "TRAVEL") and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED"))
+                           or (it.state == "JUMP" and self.ctl.before_take_off()))   # P-12: a jump leg's walk to its
+                on_platform = walking and L is not None and L.status == "PLATFORM" and not located   # take-off, never
+                #  (P-10 (b): while located a potion is judged, never sent - walking only)          # once pressed
                 self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
                                           if on_platform else "dry_run", now)      # not on a platform: judge, send nothing
                 if self.potion_gate.status.stopped_reason:

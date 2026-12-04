@@ -380,6 +380,15 @@ class Controller:
         return (self._product() and self.platform is not None and self.stance == ("stand", self.platform)
                 and not cause and (self.mode in ("FARM", "TRAVEL") or to_take_off))
 
+    def before_take_off(self):
+        """P-12 (2026-12-04): a jump leg that has NOT pressed yet, with this tick's position read on its start platform:
+        the character walks or stands there (the approach, the run-up, a walk-off before the fall shows). Once the jump
+        is pressed or the fall seen the phase is 'fly' / 'land' - set in the same tick as the press, so the press tick
+        is never included. Used by the session's potion gate only (H1 meant 'not jumping' = not airborne)."""
+        L = self.last_loc
+        return (self.mode == "JUMP" and self.jleg is not None and self.jphase in ("approach", "run")
+                and L is not None and L.status == "PLATFORM" and L.platform == self.jleg.start)
+
     def _stance(self, obs, loc, cause):
         """STEP 2 - a state estimate that needs evidence (ARCHITECTURE_REVIEW_2026-12-03.md section 8; STEP2 report).
         The localizer labels one frame from position alone; its ROPE is a fall-through ('no floor here, a rope within
