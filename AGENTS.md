@@ -820,6 +820,17 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           avoid it for the session.
         - READY for ONE grant-bounded MS1 session with `--located-walk` (the approval must name the switch). Not
           requested.
+      - ORM live validation, MS1 (user-approved; grant: 1 session, input / warp / combat / potions / native;
+        batch_20261204-064300; code b3a7e3f unchanged; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_LIVE_VALIDATION_REPORT.md`,
+        top): NOT EXERCISED; P-10 NOT resolved.
+        - The character started HANGING on rope 5. The start-up descent got a downward response (the first live rope
+          hanging start), then landed in the swamp grass before the calibration finished.
+        - 29 ticks / 3.11 s unrecognized with a valid, still marker. ORM: 0 LOCATED, 0 rungs; it refused with 'no
+          platform yet' (by design).
+        - The unchanged 'character lost' stop came at 6.3 s, with the keys released.
+        - New structural class: start-up occlusion (no calibrated height, so no platform to bound a walk).
+        - Next, the user's decision: one new MS1 session starting on a platform (ORM unchanged; recommended), or an
+          offline start-up occlusion path.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation between two screen hits (Ant Tunnel IV rope 0; the O3 rope 5 class). Unresolved, not investigated.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
