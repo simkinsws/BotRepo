@@ -7,7 +7,10 @@ stops. No real key is ever sent.
 Covered: the 3 s budget (the character-loss stop itself is unchanged); the authorization table (walks, 'down' only as
 rung C; never up, a jump, a tap, an attack or a compound); the ladder (no key while the marker moves; rung A / B bounded
 by time, by no movement and by the platform's turn margin; a side with no room is skipped; 'down' only after BOTH walks
-ran without moving, held only while the marker moves down; then no key); the reassessment runs only after a rung acted;
+ran without moving, held only while the marker moves down; then no key; no 'down' after a walk that fell or answered
+'unknown'; the table's 'down' permission lives only while rung C runs); ONE budget count per occlusion (the LOCATED
+cycle replaces an interrupted M1 cycle, counted at the reassessment; no key once the budget is used, never a latch on a
+LOCATED tick); the reassessment runs only after a rung acted;
 a MISSING tick ends the LOCATED run; brief gaps in travel / climb legs are decision-identical to the switch off (same
 keys, same climbs, same verification); a climb arrival reached while hidden is never verified; an interrupted travel /
 climb / jump leg is given up through the existing paths (a rope interrupted twice is avoided for the session); the
@@ -27,9 +30,10 @@ from test_smart_patrol_stage2 import run_keys  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import CaptureStatus, Observation, Status, VitalObs  # noqa: E402
 from msbot.smart_patrol import occlusion as O  # noqa: E402
-from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
+from msbot.smart_patrol.response import Response  # noqa: E402
 
 OFF = (2.0, 1.0, 0.9)                     # a confirmed registration
 TICK = 0.115                              # live median tick period (MS1, 2026-12-04)
@@ -232,6 +236,51 @@ class TestLadder(unittest.TestCase):
         acts, orm, _ = drive([(50.0, 40.0)] * (k + 1) + [(49.4, 42.5)] + [(49.4, 42.5)] * 3)   # no bounds: the
         self.assertIsNone(acts[k + 1])                                                         # step down alone
 
+    def test_no_down_after_a_walk_that_fell_or_is_unknown(self):
+        """review (b): rung C needs BOTH walks 'none'. A walk ended by a FALL_PX step ('fell'), or judged 'unknown' - a
+        y flicker under the key (fewer than SETTLE_N equal readings at its end), or a slow tick (> NO_MOVE_S: the
+        no-move rule ends it after one more reading) - is followed by NO 'down'."""
+        k = drive([(50.0, 40.0)] * 20)[0].index("left")                        # walk A starts on path[k]
+        s = [(50.0, 40.0)]
+        cases = [("fall step", s * (k + 1) + [(50.0, 40.0 + O.FALL_PX)] * 14, TICK, ["fell", False]),
+                 ("flicker under A", s * (k + 1) + [(50.0, 41.0), (50.0, 40.0)] * 2 + s * 14, TICK, ["unknown", False]),
+                 ("flicker under B", s * 14 + [(50.0, 41.0)] + s * 15, TICK, [False, "unknown"]),
+                 ("slow tick", s * 14, 0.55, ["unknown", "unknown"])]
+        for name, path, tick, results in cases:
+            with self.subTest(name):
+                acts, orm, _ = drive(path, tick=tick)
+                self.assertEqual([d[:3] for d in orm.done], [("A", "left", results[0]), ("B", "right", results[1])])
+                self.assertNotIn("down", acts)
+                self.assertIsNone(acts[-1])                                     # then no key
+        acts, orm, _ = drive(s * 30)                                            # control: both 'none' -> 'down'
+        self.assertIn("down", acts)
+
+    def test_the_rung_c_flag_lives_only_while_rung_c_runs(self):
+        """review (d): occ.down (the table's 'down' permission) is set only while rung C runs, cleared at the next
+        LOCATED ladder tick and at a recognition; no 'down' is authorized on a LOCATED tick outside rung C."""
+        for moving, n in ((False, 30), (True, 19)):                            # C ends by no movement / still moving
+            with self.subTest(moving=moving):
+                ctl = fake_ctl(); orm = O.OcclusionManager(0.8)
+                orm.recognized(ctl, ob(0.0, 50.0, 40.0, player=object()), OFF, 0.0)
+                x, y, rows = 50.0, 40.0, []
+                for k in range(1, n + 1):
+                    o = ob(k * TICK, x, y)
+                    self.assertTrue(orm.unrecognized(ctl, o, OFF))
+                    a = located_tick(orm, ctl, o, k * TICK).action
+                    ep = ctl.episode
+                    rows.append((a, orm.down, ep is not None and ep.resp is not None and ep.act[2] == "down"))
+                    y += 0.6 if moving and a == "down" else 0.0
+                self.assertTrue(any(c for _, _, c in rows))                     # rung C ran
+                self.assertEqual([d for _, d, _ in rows], [c for _, _, c in rows])        # the flag = rung C runs
+                self.assertEqual([a == "down" for a, _, _ in rows], [c for _, _, c in rows])   # 'down' only there
+                if moving:
+                    self.assertTrue(rows[-1][1])                                # still in rung C ...
+                    orm.recognized(ctl, ob(n * TICK + 0.1, x, y, player=object()), OFF, n * TICK + 0.1)
+                else:
+                    self.assertFalse(rows[-1][1])                               # rung C over: cleared on the next tick
+                self.assertFalse(orm.down)                                      # ... cleared at the recognition
+                self.assertIsNone(orm.authorize(Intent("LOCATED", "down")).action)
+
     def test_reassessment_only_after_a_rung_acted(self):
         acts, orm, ctl = drive([(50.0, 40.0)] * 3)                             # a brief gap: no rung
         self.assertIsNone(orm.recognized(ctl, ob(1.0, 50.0, 40.0, player=object()), OFF, 1.0))
@@ -243,6 +292,48 @@ class TestLadder(unittest.TestCase):
         self.assertEqual((orm.acted, orm.done), (False, []))                   # a new occlusion (M2.2: the episode
         self.assertEqual(ctl.episode.cycles, 1)                                # stays open; its LOCATED cycle counts)
         self.assertIsNone(orm.recognized(ctl, ob(2.1, 50.0, 40.0, player=object()), OFF, 2.1))
+
+    @staticmethod
+    def interrupted(variant, cycles=0):
+        """an M1 cycle the occlusion interrupts: walk A acting, walk A 'unknown' awaiting its one repeat, or between
+        rungs (A answered 'none', B next)."""
+        ctl = fake_ctl(); ep = ctl.episode = Episode(0.0, cycles=cycles, side_a="left")
+        if variant == "acting":
+            ep.act = ["pause", "walk", "left", 0.0, 1.0, (48.0, 39.0), 0.0, None, None]
+            ep.resp = Response("left", 48.0, 39.0, 0.0)
+        elif variant == "retry":
+            ep.retried = True
+        else:
+            ep.rung, ep.none_at = "B", (48.0, 39.0, None)
+        return ctl, ep
+
+    def test_the_interrupted_m1_cycle_is_counted_once(self):
+        """review Important 2: the LOCATED cycle takes the place of the M1 cycle the occlusion interrupted - ONE count
+        per occlusion, at the reassessment, whatever state that cycle was in (ec5857c: twice when acting)."""
+        for variant in ("acting", "retry", "between"):
+            with self.subTest(variant):
+                ctl, ep = self.interrupted(variant)
+                acts, orm, _ = drive([(50.0, 40.0)] * 12, ctl)
+                self.assertIn("left", acts)                                     # the LOCATED ladder acted
+                self.assertIs(ctl.episode, ep)
+                self.assertEqual(ep.cycles, 0, "nothing counted while hidden")
+                orm.recognized(ctl, ob(2.0, 50.0, 40.0, player=object()), OFF, 2.0)
+                self.assertIs(ctl.episode, ep)                                  # the episode stays open
+                self.assertEqual((ep.cycles, ep.rung, ep.side_a, ep.retried, ep.hid, ep.resp),
+                                 (1, "A", None, False, None, None))
+
+    def test_no_located_key_once_the_budget_is_used_and_never_a_latch(self):
+        n = SmartPatrolConfig().probe_cycles
+        for variant in ("acting", "retry"):
+            with self.subTest(variant):
+                ctl, ep = self.interrupted(variant, cycles=n)
+                acts, orm, _ = drive([(50.0, 40.0)] * 30, ctl)
+                self.assertEqual((set(acts), orm.acted, orm.rungs, ctl.latched), ({None}, False, 0, None))
+                ctl, ep = self.interrupted(variant, cycles=n - 1)               # the last cycle: replaced by the
+                acts, orm, _ = drive([(50.0, 40.0)] * 12, ctl)                  # LOCATED one
+                self.assertIn("left", acts)
+                orm.recognized(ctl, ob(2.0, 50.0, 40.0, player=object()), OFF, 2.0)
+                self.assertEqual((ep.cycles, ctl.latched), (n, None))          # (M1 decides on the next tick)
 
     def test_a_missing_tick_ends_the_located_run(self):
         ctl = fake_ctl(); orm = O.OcclusionManager(0.8)

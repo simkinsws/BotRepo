@@ -566,12 +566,12 @@ class Controller:
         ORM calls it): the suspended intent is NOT resumed. Every confirmation restarts WITHOUT the old climb evidence (a
         transition the occlusion interrupted can never be verified), the stance is unknown until a confirmed platform,
         and an interrupted leg is given up through the existing failure paths (travel / climb: the rope's abandon count
-        - its cooldown doubles; jump: one failed attempt of that edge). The episode's LOCATED cycle ends here (one
-        budget; its rung in progress is given up) and the episode stays open until a confirmed platform. The unchanged
-        localizer and confirmation then decide where the character is; another platform is 'displaced' (re-planned,
-        never verified). The walk rungs were the bot's own last walk (_hidden); no step back may reverse a walk from
-        before the occlusion until the next genuine platform reading (review m2, as the Step 1 probe's SF1). Returns
-        that Intent (for the log and the session's event counts) or None in patrol."""
+        - its cooldown doubles; jump: one failed attempt of that edge). The episode's LOCATED cycle ends here, its ONE
+        count (it replaced an interrupted M1 cycle; its rung in progress is given up); the episode stays open until a
+        confirmed platform. The unchanged localizer and confirmation then decide where the character is; another
+        platform is 'displaced' (re-planned, never verified). The walk rungs were the bot's own last walk (_hidden); no
+        step back may reverse a walk from before the occlusion until the next genuine platform reading (review m2, as
+        the Step 1 probe's SF1). Returns that Intent (for the log and the session's event counts) or None in patrol."""
         self.interrupt_observation()                               # keep_s 0: no climb evidence survives
         self.stance = None; self.walk = None
         self._sure = self.abandoned_t = None    # M2.1 (was the flag _stepped): the step back's anchors - a genuine
@@ -595,19 +595,19 @@ class Controller:
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything.
         located (P-10 option (b)): the session found NO character on screen but the game's marker locates it
-        (located.py): the session's OcclusionManager (its per-occlusion evidence; True: the located walk only). obs.player
+        (located.py): the session's OcclusionManager (its per-occlusion evidence), else False. obs.player
         is then None - the controller never receives a character it did not recognize. In patrol the located walk (a
         plain walk; anything else is turned into a pause); when it cannot go on, or in any other mode, the recovery
         episode's LOCATED ladder (_hidden, M2.2) - before any mode dispatch. A LOCATED tick never changes the platform,
         starts or advances a leg. keep_s: the missed-character interrupt's (the executor's stale_s)."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
-        occ = None if located is True or located is False else located
+        occ = located or None
         if located:                                           # M1: no valid response - a rung in progress ends 'unknown'
             self._interrupt_rung(now)                         # (not the episode's LOCATED rung); the stance before a
             self.stance = None if self.stance == ("stand", None) else self.stance   # platform is unsupported
-            if not self.located_ready() or (occ is None and self.mode != "FARM"):
+            if not self.located_ready():
                 return self._pause("located, not recognized: nothing to do in this state")
-            if occ is not None and (self.mode != "FARM" or occ.ladder):
+            if self.mode != "FARM" or occ.ladder:
                 return self._hidden(obs, offset, now, occ, keep_s)
         self._located = bool(located)
         try:
@@ -1519,8 +1519,8 @@ class Controller:
         walks ran and their Responses (judged at the release, K1 located rule) are 'none'; then no key. Walks are held
         while the marker moves in x, at most RUNG_S, and end after NO_MOVE_S without movement, at the platform's turn
         margin, when the reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
-        the marker moves down. One episode, one budget: an M1 cycle the occlusion interrupted is closed, at most one
-        LOCATED cycle per occlusion (closed by the reassessment), no latch here. No leg is given up while hidden."""
+        the marker moves down. One episode, one budget: at most one LOCATED cycle per occlusion; it replaces an M1 cycle
+        the occlusion interrupted and counts once, at the reassessment; no latch here. No leg is given up while hidden."""
         self.interrupt_observation(keep_s=keep_s)
         occ.down = False
         loc, gx, gy, bounds = self.occlusion_position(obs, offset, now)
@@ -1576,10 +1576,8 @@ class Controller:
 
     def _hidden_rung(self, ep, done, key, now, gx, gy, bounds, occ, why):
         """start a LOCATED rung in the episode (opened here if none); never a latch on a LOCATED tick."""
-        if ep is None or ep.hid is None:                                     # the first LOCATED rung of this occlusion
-            if ep is not None and (ep.resp is not None or ep.rung != "A"):  # an M1 cycle the occlusion interrupted:
-                self._close_cycle(ep); ep.act = ep.resp = None               # it counts (one budget)
-            if ep is not None and ep.cycles >= self.cfg.probe_cycles:
+        if ep is None or ep.hid is None:    # the first LOCATED rung of this occlusion: its cycle REPLACES an interrupted
+            if ep is not None and ep.cycles >= self.cfg.probe_cycles:   # M1 one - counted once, at the reassessment
                 return self.occlusion_intent(None, f"recovery budget used ({ep.cycles} cycles) - no key (the unchanged "
                                                    f"character-loss stop decides)")
             ep = self.episode = ep or Episode(now)

@@ -18,6 +18,7 @@ from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
+from msbot.smart_patrol.occlusion import OcclusionManager  # noqa: E402
 from msbot.smart_patrol.response import MOVED_PX, Response  # noqa: E402
 from msbot.smart_patrol.world import State  # noqa: E402
 
@@ -46,15 +47,29 @@ class Mock:
             real_apply(None if self.frozen else act)
         self.g.observe, self.g.apply = observe, apply
 
-    def run(self, cfg, seconds, hook=None, ctl=None):
-        """closed loop; returns the controller and [(t, intent, episode after the tick, Rung snapshot or None)]."""
+    def run(self, cfg, seconds, hook=None, ctl=None, hide=None):
+        """closed loop; returns the controller and [(t, intent, episode after the tick, Rung snapshot or None)]. hide(k):
+        the character is not recognized on tick k - the executor's P-10 routing (executor.py): every such tick must be
+        LOCATED (the ORM's one call path); a recognized tick first lets the ORM reassess (self.re: (t, Intent, episode,
+        its cycles then))."""
         ctl = ctl or Controller(self.g.j, FarmConfig(), cfg); sink = MockActionSink(); out = []
+        orm, self.re = OcclusionManager(0.8), []
         for k in range(int(seconds / S.TICK)):
             if hook:
                 hook(k, self, ctl)
             o, off, mv = self.g.observe()
             t = self.g.t
-            it = ctl.tick(o, off, mv, t)
+            if hide is not None and hide(k):
+                o = replace(o, player=None)
+                assert orm.unrecognized(ctl, o, off), orm.note
+                it = orm.authorize(ctl.tick(o, off, None, t, None, located=orm, keep_s=0.8))
+            else:
+                if cfg.located_walk:
+                    due = ctl.episode is not None and ctl.episode.hid is not None
+                    it0 = orm.recognized(ctl, o, off, t)
+                    if due:
+                        self.re.append((t, it0, ctl.episode, ctl.episode and ctl.episode.cycles))
+                it = ctl.tick(o, off, mv, t)
             ep = ctl.episode
             out.append((t, it, ep, None if ep is None or ep.act is None else
                         Rung(ep.resp, tuple(ep.act[:3]), ep.cycles, ep.side_a)))
@@ -376,6 +391,45 @@ class TestAfterOcclusion(unittest.TestCase):
                          and i.action in ("left", "right")])                       # the patrol walked
         self.assertEqual(len(sb), 1, [(round(u, 1), i.reason) for u, i, _, _ in sb])   # no second step back
         self.assertFalse([(u, i.action) for u, i, _, _ in out if u >= st["t2"] and i.action])   # nothing sent
+
+    def test_the_episode_stays_open_after_the_reassessment(self):
+        """review (c), M2.2 pinned: hidden at the unexplained reading past P's end in a travel leg (nothing answers), the
+        LOCATED ladder acts; recognized again with the position still unexplained, the episode STAYS OPEN with that
+        cycle counted ONCE - also when it replaced the step back's walk A in progress (ec5857c: twice) - the next M1 rung
+        follows at once (no probe_after_s opening wait), no edge or step back is chosen while it is open, and after the
+        budget the functional stop comes on a RECOGNIZED tick."""
+        cfg = replace(MOVE, located_walk=True)
+        for start in ("before the step back", "step back acting"):
+            with self.subTest(start):
+                st, hook0 = past_the_end(travel=True)
+
+                def hook(k, m, ctl, start=start, st=st, hook0=hook0):
+                    hook0(k, m, ctl)
+                    m.frozen = "k" in st
+                    ep = ctl.episode
+                    if "h" not in st and "k" in st and (k == st["k"] + 2 if start == "before the step back" else
+                                                        ep is not None and ep.act is not None and ep.act[0] == "step"):
+                        st["h"] = k
+                m = Mock()
+                ctl, out = m.run(cfg, 30.0, hook, hide=lambda k, st=st: "h" in st and st["h"] <= k < st["h"] + 28)
+                hid = [(u, i) for u, i, _, _ in out if i.state == "LOCATED"]
+                self.assertEqual(len(hid), 28)
+                self.assertTrue([i for _, i in hid if i.action])                # the LOCATED ladder acted
+                self.assertEqual(len(m.re), 1)
+                t_r, it0, ep, cycles = m.re[0]
+                self.assertEqual((it0 and it0.recovered, cycles),
+                                 ("abandoned" if start == "before the step back" else None, 1))   # counted once
+                stop = next(u for u, i, _, _ in out if i.state == "LATCHED")
+                self.assertTrue(all(e is ep for u, _, e, _ in out if t_r <= u < stop))   # the episode stays open
+                pr = [(u, i.reason.split(":")[0]) for u, i, _, _ in tagged(out, "probe") if u > t_r]
+                self.assertEqual([x for _, x in pr], [f"probe {c}.{r}" for c in (2, 3) for r in (1, 2, 3)])
+                self.assertLess(pr[0][0] - t_r, cfg.probe_after_s)               # no opening wait
+                self.assertEqual([i.recovered for u, i, _, _ in out if i.recovered in ("edge", "step back")],
+                                 [] if start == "before the step back" else ["step back"])   # none after t_r
+                self.assertTrue(stop > t_r and next(i for u, i, _, _ in out if u == stop).reason.startswith(
+                    f"recovery exhausted (functional stop, not a safety stop)"))
+                self.assertIn(f"after {cfg.probe_cycles} probe cycles", next(i for u, i, _, _ in out
+                                                                             if u == stop).reason)
 
     def test_no_climb_back_of_an_occlusion_interrupted_climb(self):
         m = Mock(start_rope=(ROPE, 89.0))
