@@ -138,6 +138,27 @@ class TestResponseUp(unittest.TestCase):
         self.assertEqual(resp.phase, "done")
         self.assertEqual(resp.result, "unknown")                      # (6fd1d32: 'fell', dy mixed two offsets)
 
+    def test_a_located_rung_is_judged_at_the_release(self):
+        """M2.2 (K1 evidence rule, LOCATED rungs only): 'none' at the release only after the no-move end with >= SETTLE_N
+        equal valid readings and an x that never moved; 'moved' settled only under the same stillness; an invalid tick
+        stays 'unknown'; the default Response is unchanged (it waits for the settle)."""
+        def rung(xs, still, valid=True, located=True):
+            r = Response("left", xs[0], 40.0, 0.0, located=located)
+            for k, x in enumerate(xs[1:], 1):
+                r.feed(x, 40.0, valid, 0.1 * k)
+            r.release(0.1 * len(xs), still)
+            return r
+        self.assertEqual((rung([50.0] * 4, True).result, rung([50.0] * 4, True).settled), ("none", True))
+        self.assertEqual(rung([50.0] * 2, True).result, "unknown")                 # < SETTLE_N equal readings
+        self.assertEqual(rung([50.0] * 4, False).result, "unknown")                # ended by another rule
+        self.assertEqual(rung([50.0, 49.0, 50.0, 50.0, 50.0], True).result, "unknown")   # x moved and came back
+        r = rung([50.0, 49.0, 48.0, 47.0], False)
+        self.assertEqual((r.result, r.settled), ("moved", False))
+        r = rung([50.0, 49.0, 49.0, 49.0, 49.0], True)
+        self.assertEqual((r.result, r.settled), ("moved", True))
+        self.assertEqual(rung([50.0] * 4, True, valid=False).result, "unknown")
+        self.assertEqual(rung([50.0] * 4, True, located=False).phase, "settling")  # M1: unchanged
+
     def test_up_and_down(self):
         self.assertEqual(self.judge("up", [80.0, 79.5, 79.0]).result, "moved")
         self.assertEqual(self.judge("down", [80.0, 80.5, 81.0]).result, "moved")

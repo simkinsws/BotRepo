@@ -34,6 +34,7 @@ END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixe
 CAUSE_S = 1.5            # Step 2: a stance change needs the bot's own up / down / jump within this window. The same
 #                          window as session_checks.CAUSE_S (the P2 check judges the controller by it; a test pins both)
 from .navigator import Leg, Navigator
+from .occlusion import FALL_PX, NO_MOVE_S, RUNG_S, START_S
 from .rope_screen import TOP_COARSE_UNCERTAINTY_MINIMAP_PX, TOP_ROWS
 from .world import World
 
@@ -190,6 +191,8 @@ class Episode:
     act: list = None                  # the rung in progress: [cause, kind, key, t0, limit, ref (gx, gy), tref, rope]
     resp: Response = None             # its Response (None once judged)
     seen_down: bool = False           # a 'down' rung saw the downward response
+    hid: list = None                  # M2.2: this occlusion's LOCATED rungs [(name, key, result or None = not run)];
+    #                                   set = a LOCATED rung acted (the ORM's 'acted'): the reassessment is due
 
 
 class Controller:
@@ -519,10 +522,11 @@ class Controller:
     # ------------------------------------------------------------------ main
     def located_ready(self):
         """P-10 (the Occlusion Recovery Manager, occlusion.py): may a tick without recognition be LOCATED at all? Only
-        with the switch on, in product mode, unlatched, once a platform is known (never at start-up). In EVERY mode:
-        the ORM suspends the navigation intent and applies its own authorization; only patrol (FARM) runs the located
-        walk through tick(located=True). A climb is never continued or accepted on a LOCATED tick (review B1, 9d7e091:
-        a character frozen on the rope a little above the destination's standing height reads as 'settled')."""
+        with the switch on, in product mode, unlatched, once a platform is known (never at start-up). In EVERY mode the
+        navigation intent is suspended: patrol (FARM) runs the located walk, anything else the recovery episode's
+        LOCATED ladder (_hidden); the ORM's table authorizes. A climb is never continued or accepted on a LOCATED tick
+        (review B1, 9d7e091: a character frozen on the rope a little above the destination's standing height reads as
+        'settled')."""
         return (self.cfg.enabled and self.cfg.located_walk and self._product() and not self.latched
                 and self.platform is not None)
 
@@ -554,25 +558,27 @@ class Controller:
         return self._probe_side(gx, gy)
 
     def occlusion_intent(self, key, why):
-        """an Intent of the ORM: state LOCATED, the suspended leg kept for the log (never advanced here)."""
-        return Intent("LOCATED", key, why, self.platform, self.leg)
+        """a LOCATED ladder Intent: state LOCATED, the suspended leg kept for the log (never advanced here)."""
+        return Intent("LOCATED", key, f"located, not recognized - occlusion recovery: {why}", self.platform, self.leg)
 
-    def after_occlusion(self, now, last_walk=None):
-        """the ORM's reassessment at the first RECOGNIZED tick after one of its ladder rungs sent a key: the suspended
-        intent is NOT resumed. Every confirmation restarts WITHOUT the old climb evidence (a transition the occlusion
-        interrupted can never be verified), the stance is unknown until a confirmed platform, and an interrupted leg is
-        given up through the existing failure paths (travel / climb: the rope's abandon count - twice and it is avoided
-        for the session; jump: one failed attempt of that edge). The unchanged localizer and confirmation then decide
-        where the character is; another platform is 'displaced' (re-planned, never verified). last_walk: the walk key
-        the ladder pressed last - it becomes the bot's own last walk (the rungs never pass through tick()), and no step
-        back may reverse a walk from before the occlusion until the next genuine platform reading (review m2, as the
-        Step 1 probe's SF1). Returns that Intent (for the log and the session's event counts) or None in patrol."""
+    def after_occlusion(self, now):
+        """the recovery episode's ONE reassessment, at the first RECOGNIZED tick after a LOCATED rung acted (M2.2; the
+        ORM calls it): the suspended intent is NOT resumed. Every confirmation restarts WITHOUT the old climb evidence (a
+        transition the occlusion interrupted can never be verified), the stance is unknown until a confirmed platform,
+        and an interrupted leg is given up through the existing failure paths (travel / climb: the rope's abandon count
+        - its cooldown doubles; jump: one failed attempt of that edge). The episode's LOCATED cycle ends here (one
+        budget; its rung in progress is given up) and the episode stays open until a confirmed platform. The unchanged
+        localizer and confirmation then decide where the character is; another platform is 'displaced' (re-planned,
+        never verified). The walk rungs were the bot's own last walk (_hidden); no step back may reverse a walk from
+        before the occlusion until the next genuine platform reading (review m2, as the Step 1 probe's SF1). Returns
+        that Intent (for the log and the session's event counts) or None in patrol."""
         self.interrupt_observation()                               # keep_s 0: no climb evidence survives
         self.stance = None; self.walk = None
         self._sure = self.abandoned_t = None    # M2.1 (was the flag _stepped): the step back's anchors - a genuine
         #   platform reading (set again by the next one) and an abandoned climb - never date from before the occlusion
-        if last_walk is not None:
-            self._last_walk = (last_walk, now)
+        ep = self.episode
+        if ep is not None and ep.hid is not None:
+            self._close_cycle(ep); ep.hid = ep.act = ep.resp = None
         why = f"{self.mode.lower()} interrupted by an occlusion recovery - not resumed"
         if self.mode == "CLIMB":
             it = self._climb_failed(why, now); self.abandoned_t = None   # (nor this interrupted climb: no climb back)
@@ -585,20 +591,25 @@ class Controller:
         self.goal = None                                           # F1: a failed transition ends a goal
         return it
 
-    def tick(self, obs, offset, monsters, now, fine=None, located=False):
+    def tick(self, obs, offset, monsters, now, fine=None, located=False, keep_s=0.0):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything.
         located (P-10 option (b)): the session found NO character on screen but the game's marker locates it
-        (located.py). obs.player is then None - the controller never receives a character it did not recognize - and
-        the only key such a tick may carry is a plain walk (left / right); anything else is turned into a pause. A
-        LOCATED tick never changes the platform, starts a leg or runs a recovery handler."""
+        (located.py): the session's OcclusionManager (its per-occlusion evidence; True: the located walk only). obs.player
+        is then None - the controller never receives a character it did not recognize. In patrol the located walk (a
+        plain walk; anything else is turned into a pause); when it cannot go on, or in any other mode, the recovery
+        episode's LOCATED ladder (_hidden, M2.2) - before any mode dispatch. A LOCATED tick never changes the platform,
+        starts or advances a leg. keep_s: the missed-character interrupt's (the executor's stale_s)."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
-        if located:                                           # M1: no valid response - a rung in progress ends
-            self._interrupt_rung(now)                         # 'unknown'; the stance before a platform is unsupported
-            self.stance = None if self.stance == ("stand", None) else self.stance
-        if located and (not self.located_ready() or self.mode != "FARM"):   # the located walk: patrol only (the ORM
-            return self._pause("located, not recognized: nothing to do in this state")   # runs its ladder elsewhere)
-        self._located = located
+        occ = None if located is True or located is False else located
+        if located:                                           # M1: no valid response - a rung in progress ends 'unknown'
+            self._interrupt_rung(now)                         # (not the episode's LOCATED rung); the stance before a
+            self.stance = None if self.stance == ("stand", None) else self.stance   # platform is unsupported
+            if not self.located_ready() or (occ is None and self.mode != "FARM"):
+                return self._pause("located, not recognized: nothing to do in this state")
+            if occ is not None and (self.mode != "FARM" or occ.ladder):
+                return self._hidden(obs, offset, now, occ, keep_s)
+        self._located = bool(located)
         try:
             it = self._tick(obs, offset, monsters, now, fine)
         finally:
@@ -634,6 +645,9 @@ class Controller:
             self._kw_side = it.action if it.state in ("APPROACH", "SEARCH") and it.action in ("left", "right") else None
         if self.platform is not None:
             self.drop_seen.add(self.platform)                # T2 coverage round
+        if occ is not None and it.state != "LOCATED":        # the located walk cannot go on here: the episode's ladder
+            occ.ladder = True                                # for the rest of this occlusion
+            return self._hidden(obs, offset, now, occ, keep_s)
         return it
 
     def no_burst(self):
@@ -1283,8 +1297,8 @@ class Controller:
     def _interrupt_rung(self, now):
         """a rung in progress lost its evidence (gap, LOCATED tick, another intent): released now, result 'unknown'."""
         ep = self.episode
-        if ep is not None and ep.resp is not None and ep.resp.phase != "done":
-            ep.resp.invalidate(now if now is not None else ep.resp.t0)
+        if ep is not None and ep.resp is not None and ep.resp.phase != "done" and not ep.resp.located:   # (M2.2: a
+            ep.resp.invalidate(now if now is not None else ep.resp.t0)   # LOCATED rung ends by its rules or the reassessment)
 
     def _check_stand(self, obs, offset):
         """('stand', None) - standing, surface not yet known (an ESTIMATE, never verified): cleared by any map-position
@@ -1495,6 +1509,88 @@ class Controller:
             ep.rung = "down"                                        # _recover checks the spot and the rules
         else:
             self._close_cycle(ep)
+
+    def _hidden(self, obs, offset, now, occ, keep_s):
+        """M2.2: a LOCATED tick outside the located walk goes to the ONE recovery episode before any mode dispatch (never
+        _climb, _jump or _travel: review B1) - the ORM's validated ladder and constants (occlusion.py docstring), on the
+        game's marker only. First the missed-character interrupt, as before (no confirmation is built on a LOCATED
+        tick). Before the first rung: STILL_FRAMES still ticks and START_S since the last RECOGNIZED tick; between
+        rungs 2 still ticks. A: a walk to occlusion_side; B: the other way (also after A moved); C: 'down' only if both
+        walks ran and their Responses (judged at the release, K1 located rule) are 'none'; then no key. Walks are held
+        while the marker moves in x, at most RUNG_S, and end after NO_MOVE_S without movement, at the platform's turn
+        margin, when the reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
+        the marker moves down. One episode, one budget: an M1 cycle the occlusion interrupted is closed, at most one
+        LOCATED cycle per occlusion (closed by the reassessment), no latch here. No leg is given up while hidden."""
+        self.interrupt_observation(keep_s=keep_s)
+        occ.down = False
+        loc, gx, gy, bounds = self.occlusion_position(obs, offset, now)
+
+        def at_end(side):
+            return loc.x is None or (loc.x >= bounds[1] if side == "right" else loc.x <= bounds[0])
+        ep = self.episode
+        if ep is not None and ep.resp is not None and ep.resp.located:       # the LOCATED rung in progress
+            _, kind, key, t0, _, ref, tref, plat, _ = ep.act
+            r = ep.resp
+            if kind == "walk":
+                fall = gy - r.last[1] >= FALL_PX                             # stepped down: falling (y grows down)
+                if abs(gx - ref[0]) >= MOVED_PX:                             # a walk responds in x only
+                    ref, tref = (gx, gy), now
+                still = now - tref > NO_MOVE_S
+                end = (still or now - t0 > RUNG_S or (bounds is not None and at_end(key)) or (plat and bounds is None)
+                       or fall)                                              # (left its platform reading: an end, a
+            else:                                                            # fall, a knock-back)
+                if gy >= ref[1] + MOVED_PX:
+                    ref, tref = (gx, gy), now
+                still = end = now - tref > NO_MOVE_S
+            r.feed(gx, gy, True, now)                                        # a LOCATED reading: valid (r.located)
+            name = "ABC"[len(ep.hid)]
+            if not end:
+                ep.act[5], ep.act[6] = ref, tref; occ.down = key == "down"
+                seen = (("moving" if r.far else "no movement yet") if kind == "walk" else
+                        ("moving down" if tref > t0 else "no response yet"))
+                return self.occlusion_intent(key, f"rung {name}: {key} ({now - t0:.1f} s, bounded; {seen})")
+            r.release(now, still)
+            ep.hid.append((name, key, r.result)); ep.act = ep.resp = None
+        done = [] if ep is None or ep.hid is None else ep.hid
+        if not done:
+            if not occ.still():
+                return self.occlusion_intent(None, "no key while the marker moves (in flight, falling, climbing or "
+                                                   "knocked back); the suspended intent waits for a recognition")
+            if occ.seen_t is None or now - occ.seen_t < START_S:
+                return self.occlusion_intent(None, f"no key in the first {START_S:.1f} s (a brief gap resumes exactly "
+                                                   f"as before)")
+        elif not occ.still(2):
+            return self.occlusion_intent(None, "no key while the marker moves (between rungs)")
+        while len(done) < 2 and [d[0] for d in done] == ["A"][:len(done)]:
+            side, why = (self.occlusion_side(gx, gy, loc) if not done else
+                         ("right" if done[0][1] == "left" else "left", "the other way"))
+            if bounds is None or not at_end(side):
+                return self._hidden_rung(ep, done, side, now, gx, gy, bounds, occ,
+                                         f"rung {'AB'[len(done)]}: walk {side} ({why}), held only while the marker "
+                                         f"moves, at most {RUNG_S:.1f} s; {self.mode} suspended")
+            done = done + [("AB"[len(done)], side, None)]                     # not run: no room this way
+        if [d[0] for d in done] == ["A", "B"] and all(d[2] == "none" for d in done):
+            return self._hidden_rung(ep, done, "down", now, gx, gy, bounds, occ, "rung C: neither walk moved the "
+                                     "character - down, held only while the marker moves down")
+        return self.occlusion_intent(None, "rungs done - no key (the unchanged character-loss stop decides)")
+
+    def _hidden_rung(self, ep, done, key, now, gx, gy, bounds, occ, why):
+        """start a LOCATED rung in the episode (opened here if none); never a latch on a LOCATED tick."""
+        if ep is None or ep.hid is None:                                     # the first LOCATED rung of this occlusion
+            if ep is not None and (ep.resp is not None or ep.rung != "A"):  # an M1 cycle the occlusion interrupted:
+                self._close_cycle(ep); ep.act = ep.resp = None               # it counts (one budget)
+            if ep is not None and ep.cycles >= self.cfg.probe_cycles:
+                return self.occlusion_intent(None, f"recovery budget used ({ep.cycles} cycles) - no key (the unchanged "
+                                                   f"character-loss stop decides)")
+            ep = self.episode = ep or Episode(now)
+        ep.hid = done
+        ep.act = ["located", "down" if key == "down" else "walk", key, now, RUNG_S, (gx, gy), now, bounds is not None,
+                  None]
+        ep.resp = Response(key, gx, gy, now, located=True)
+        occ.rungs += 1; occ.down = key == "down"
+        if key != "down":
+            self._last_walk = (key, now)                                     # the bot's own last walk
+        return self.occlusion_intent(key, why)
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset

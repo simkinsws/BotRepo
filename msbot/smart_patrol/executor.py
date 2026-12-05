@@ -336,9 +336,10 @@ class SmartPatrolSession:
             o_ctl = obs
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
-            if located:                     # no character, no monsters, no screen measurement: the marker only. The ORM
-                it = self.orm.act(self.ctl, obs, offset, now, self.lim.stale_s)    # suspends the intent; its table
-                self.events["located"] += 1                                        # authorizes walks / rung C 'down'
+            if located:                     # no character, no monsters, no screen measurement: the marker only. ONE call
+                it = self.orm.authorize(self.ctl.tick(obs, offset, None, now, None, located=self.orm,   # path (M2.2):
+                                                      keep_s=self.lim.stale_s))    # the intent is suspended; the
+                self.events["located"] += 1                                        # table authorizes walks / rung C
                 self.events["occlusion rung"] = self.orm.rungs
             else:
                 it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
