@@ -28,14 +28,22 @@ def geojson(mid):
 class SimGame:
     def __init__(self, mid, seed, n_monsters=6, offset=(2, 1), marker_h=4.5, scale=16.0, delay_ticks=5,
                  refuse_climb=False, start=None, grab_truth=1.0, jump_truth=6.0, monster_spans=None, walls=None,
-                 quantize=False, grab_px=None, rope_visible=1.0, start_rope=None, marker_lag=0, key_lag=0):
+                 quantize=False, grab_px=None, rope_visible=1.0, start_rope=None, marker_lag=0, key_lag=0, hidden=None):
         """marker_lag / key_lag (M1, ARCHITECTURE_DECISION_2026-12-04.md section 6.2; SIMULATOR ASSUMPTION, default 0 =
         the mock as before): the minimap marker shows the position of marker_lag ticks ago, and a key change takes
         effect key_lag ticks later. Measured live (batch_20261204-074140): the marker trails the recognized character by
         about 1-2 ticks, and the character keeps moving after the release. Subclasses inherit both through
-        SimGame.observe / SimGame.apply (PhysGame's own air handling reads its keys directly: no key lag there)."""
+        SimGame.observe / SimGame.apply (PhysGame's own air handling reads its keys directly: no key lag there).
+        hidden (M2, same section; SIMULATOR ASSUMPTION, default None = the mock as before): where the character is NOT
+        recognized - P-10's foreground cover (the Monkey Swamp I grass). Either world regions [(x0, x1, y0, y1)] in
+        geometry px, or a callable(gx, gy) -> bool, both of the TRUE game position (geo_pos: the feet on a platform, the
+        rope y on a rope; never the lagged marker - the cover hides the sprite where it is). There observe() reports no
+        character (player None, Status.NOT_FOUND, as the engine does) while the minimap marker, the registration, HP
+        and the monster picture stay exactly as elsewhere. Assumed, not measured: the cover is all-or-nothing per tick
+        (no partial head / name-tag reading) and has no other effect on the frame."""
         self.j = geojson(mid); self.w = World(self.j); self.rng = random.Random(seed)
         self.marker_lag, self.key_lag = marker_lag, key_lag
+        self.hidden = hidden
         self._markers = deque(maxlen=marker_lag + 1); self._keys = deque()
         self.off, self.h, self.scale, self.delay = offset, marker_h, scale, delay_ticks
         regs = {}
@@ -97,13 +105,20 @@ class SimGame:
             feet = SCREEN_FEET + (self.w.surface_y(q, x) - gy) * self.scale
             if 0 <= sx <= 800 and 0 <= feet <= 600:
                 mons.append(MonsterObs("mock", sx, feet, (int(sx) - 20, int(feet) - 40, int(sx) + 20, int(feet)), 0.95, "left"))
+        hid = self.hidden is not None and self.is_hidden(gx, gy)
         o = Observation(frame_id=self.fid, t=self.t, capture=CaptureStatus.OK, foreground=True,
-                        player=PlayerObs(SCREEN_X, SCREEN_FEET, (393, 390, 407, 405), 1.0, self.facing),
-                        player_status=Status.OK, minimap=MinimapObs((5, 72, 5 + int(self.j["w"]), 72 + int(self.j["h"])), "auto"),
+                        player=None if hid else PlayerObs(SCREEN_X, SCREEN_FEET, (393, 390, 407, 405), 1.0, self.facing),
+                        player_status=Status.NOT_FOUND if hid else Status.OK, minimap=MinimapObs((5, 72, 5 + int(self.j["w"]), 72 + int(self.j["h"])), "auto"),
                         minimap_status=Status.OK, marker=marker, marker_status=Status.OK, monsters_status=Status.SKIPPED,
                         hp=VitalObs(100.0), hp_status=Status.OK)
         mv = MonsterView("rb8", True, tuple(mons), self.t - self.delay * TICK, self.fid - self.delay) if snap is not None else None
         return o, (self.off[0], self.off[1], 0.9), mv
+
+    def is_hidden(self, gx, gy):
+        """the `hidden` option at the true game position (gx, gy)."""
+        if callable(self.hidden):
+            return bool(self.hidden(gx, gy))
+        return any(x0 <= gx <= x1 and y0 <= gy <= y1 for x0, x1, y0, y1 in self.hidden)
 
     def apply(self, act):
         if self.key_lag:
