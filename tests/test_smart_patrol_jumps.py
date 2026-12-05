@@ -145,7 +145,7 @@ class TestClosedLoop(unittest.TestCase):
         b = Body(0, 40.0, J=1.5)                                  # physically cannot reach piece 9 (2.8 px)
         c, recs, kb = run(b, 120.0)
         self.assertFalse(changes(recs))
-        self.assertIn((0, 9), c.jump_blocked)
+        self.assertIn((0, 9), c.jump_until)                       # M4.1: held back (60 s at ~58 s), never removed
         self.assertLessEqual(b.jumps, c.cfg.jump_tries)
         tail = recs[-50:]                                          # still patrolling afterwards, not paused
         self.assertTrue(any(r["held"] for r in tail), [r["reason"] for r in tail[-3:]])
@@ -196,7 +196,11 @@ class TestHarsherPhysics(unittest.TestCase):
         b = Body(0, 40.0, glide=True, unlandable={13})           # 9 -> 13 always falls back to the ground
         c, recs, kb = run(b, 400.0, latency=True)
         self.assertIn((9, 13), c.jump_blocked, (c.jump_fail, changes(recs)))
-        self.assertLessEqual(b.jumps, 2 * (c.cfg.jump_tries + 1), b.jumps)   # bounded, no endless jump-and-fall
+        holds = [r["reason"].split("held back for ")[1].split(" s")[0] for r in recs if "held back for" in (r["reason"] or "")]
+        self.assertEqual(holds, [str(60 * 2 ** i) for i in range(len(holds))], holds)   # M4.1: each hold doubles
+        # bounded, no endless jump-and-fall: 2 jumps (0 -> 9, 9 -> 13) per round; jump_tries rounds, then one per
+        # expired hold (M4.1 replaced the session-long avoidance, which allowed jump_tries + 1 rounds)
+        self.assertLessEqual(b.jumps, 2 * (c.cfg.jump_tries + len(holds) - 1), (b.jumps, holds))
         self.assertFalse([x for x, ok in changes(recs) if tuple(x) == (9, 13)])
 
 

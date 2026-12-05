@@ -86,9 +86,8 @@ MARKER_LAG_S = 0.04    # s: the minimap marker trails the sprite of the same fra
                        # walking episodes, poc_out/m1b/fb_marker_lag.log) - added when the position comes from the marker
 DETECT_HALF_PX = 24    # screen px: rope_screen.detect's own half window (J2's above-head search), for the decoy cover;
                        # the cover looks up to one structure apart (CAL_WINDOW) + one window (2 x 24 px) beside the hit
-ROPE_COOLDOWN_MAX_X = 8      # product mode: each abandon since the rope's last verified climb doubles its cooldown, up to
-                             # this multiple (60 s -> at most 480 s), so every rope is tried again within a bounded time
-                             # (PROVISIONAL: a failing attempt costs about 10-25 s, a few % of the session)
+ROPE_COOLDOWN_MAX_X = 8      # product: each failure of a route (rope, or jump edge: M4.1) since its last verified traversal
+                             # doubles its hold, up to x8 (60 -> 480 s) (PROVISIONAL: a failed attempt costs ~10-25 s)
 
 
 @dataclass(frozen=True)
@@ -129,7 +128,7 @@ class SmartPatrolConfig:
                                       # turns max(edge_lookahead_px, measured walking speed x this) before a platform end
     jump_up: bool = True              # T1: verified jump-up from platforms NO rope reaches (msbot/smart_patrol/jumps.py);
                                       # product / recovery mode only - never in strict validation
-    jump_tries: int = 2               # failed attempts per jump edge before it is avoided for the session
+    jump_tries: int = 2               # failed attempts per jump edge before it is held back (M4.1: the rope rule)
     jump_runup_px: float = 2.5        # side jump: run-up behind the take-off point (shortened to fit the platform)
     jump_leg_s: float = 12.0          # a whole jump leg (approach + jump + landing) - then abandoned
     drops: bool = True                # T2: planned drops (drop-through, walk-off; msbot/smart_patrol/jumps.py) - only into
@@ -350,7 +349,7 @@ class Controller:
         self.jrun = None                                   # marker x where the current side-jump run began
         self.jwin = None                                   # J1: (lo, hi) take-off interval of a standing side jump
         self._jg_t = None                                  # J2: when the standing jump-grab was pressed
-        self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
+        self.jump_fail, self.jump_blocked, self.jump_until = {}, set(), {}   # misses per jump edge; edges held back (until)
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
         self.stance = self._stand_t = self._run_t = None   # Step 2: ('stand', p) | ('hang', rope) | None (unknown); M1:
         #                                                    ('stand', None) = standing, surface not yet known - see
@@ -688,6 +687,7 @@ class Controller:
             return self._pause("smart patrol disabled")
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
+        self.jump_blocked -= {k for k, u in self.jump_until.items() if u <= now}   # M4.1: a held jump edge returns
         self._check_stand(obs, offset)                       # M1: the stance before a platform needs unbroken support
         sn = self.snap                                       # M3.1: identity and frame facts from the tick's snapshot
         standing = (self.stance == ("stand", None) and self.platform is None and self.loc.height() is None
@@ -1140,43 +1140,46 @@ class Controller:
             on = {q for d, q in self.loc.floors_below(loc.x, gy) if h is not None and abs(d - h) <= BAND}
             if on == {e.to}:
                 frm, self.platform = self.platform, stable
-                self.mode, self.jleg, self.jphase = "FARM", None, None
+                self.mode, self.jleg, self.jphase = "FARM", None, None; self.jump_fail.pop(self._ekey(e), None)   # M4.1
                 self.jump_chain = stable not in self.rope_platforms and e.kind in ("stand", "side")   # a drop target
                 self.planner.reset(); self.nav.arrive(stable)                                   # is patrolled (T2)
                 return Intent("WAIT", None, f"{'drop' if e.kind in ('drop', 'off') else 'jump'} done: platform {frm} "
                               f"-> {stable}", stable,
                               accepted_level_change=(frm, stable), verified=True)
-        if stable != e.to:                                  # during the leg any other landing is a FAILED attempt
-            k = self._ekey(e)
-            n = self.jump_fail[k] = self.jump_fail.get(k, 0) + 1
-            if n >= self.cfg.jump_tries:                    # (review: a missed side jump fell to the ground and the
-                self.jump_blocked.add(k)                    #  same path was jumped again forever)
-        self.mode, self.jleg, self.jphase = "FARM", None, None
+        tail = self._missed(e, now)[1] if stable != e.to else ""    # during the leg any other landing is a FAILED attempt
+        self.mode, self.jleg, self.jphase = "FARM", None, None      # (review: a missed side jump fell ... jumped forever)
         return self._displaced(stable, f"{self._what(e)} leg: landed on platform {stable}, not verified as platform "
-                                       f"{e.to}")
+                                       f"{e.to}{tail}")
+
+    def _missed(self, e, now):
+        """a miss on jump edge e; from jump_tries misses since its last verified jump the edge is HELD BACK by _hold, never
+        removed (M4.1: V2 FSoE, a session-long block stranded the bot on the ground). Returns (misses, the log's note)."""
+        k = self._ekey(e); n = self.jump_fail[k] = self.jump_fail.get(k, 0) + 1
+        if n < self.cfg.jump_tries:
+            return n, ""
+        hold = self._hold(n - self.cfg.jump_tries + 1); self.jump_blocked.add(k); self.jump_until[k] = now + hold
+        return n, f" (edge held back for {hold:.0f} s)"
+
+    def _hold(self, n):
+        """s a failed route (rope or jump edge) is held back after its n-th failure since its last verified traversal."""
+        return self.cfg.rope_cooldown_s * (1 if self.cfg.validate_transitions else min(2 ** (n - 1), ROPE_COOLDOWN_MAX_X))
 
     def _jump_attempt_failed(self, why, now, retry=True):
-        e = self.jleg
-        k = self._ekey(e)
-        n = self.jump_fail[k] = self.jump_fail.get(k, 0) + 1
+        n, tail = self._missed(self.jleg, now)
         if n >= self.cfg.jump_tries or not retry:
             if n < self.cfg.jump_tries:                     # leave JUMP mode, the edge may be tried again later
                 self.mode, self.jleg, self.jphase, self.walk = "FARM", None, None, None
                 return Intent("WAIT", None, f"{why} - attempt {n} of {self.cfg.jump_tries}, jump leg ended",
                               self.platform, recovered="abandoned")
-            return self._jump_failed(why, now)
+            return self._jump_failed(why + tail, now)
         self.jphase, self.jt, self.jt0 = "approach", None, now
         return Intent("JUMP", None, f"{why} - attempt {n} of {self.cfg.jump_tries}, trying again", self.platform)
 
     def _jump_failed(self, why, now):
-        """an ordinary failed operation (D70): the edge is avoided for the rest of the session, patrol continues."""
-        e = self.jleg
-        if e is not None:
-            self.jump_blocked.add(self._ekey(e))
+        """an ordinary failed operation (D70): the edge is held back (_missed), patrol continues."""
         self.mode, self.jleg, self.jphase, self.walk = "FARM", None, None, None
         self.nav.reached = set(); self.jump_chain = False
-        return Intent("WAIT", None, f"{why} - jump leg abandoned (edge avoided this session)", self.platform,
-                      recovered="abandoned")
+        return Intent("WAIT", None, f"{why} - jump leg abandoned", self.platform, recovered="abandoned")
 
     def _edge_choice(self, loc, now):
         """D68 bounded recovery (M3-G run 2, The Forest South of Ellinia): scanning to the far end of a platform, the
@@ -2174,9 +2177,7 @@ class Controller:
         tail = ""
         if rope is not None:
             n = self.abandon_count[rope] = self.abandon_count.get(rope, 0) + 1
-            hold = self.cfg.rope_cooldown_s * (1 if self.cfg.validate_transitions else
-                                               min(2 ** min(n - 1, 10), ROPE_COOLDOWN_MAX_X))
-            self.nav.block(rope, now + hold)
+            hold = self._hold(n); self.nav.block(rope, now + hold)
             self.abandoned = self.leg if self.mode == "CLIMB" else None
             self.abandoned_t = now
             tail = f", rope {rope} avoided for {hold:.0f} s" + (f" ({n} abandons since its last verified climb)"
