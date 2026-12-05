@@ -1304,6 +1304,31 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
               - Recommended, awaiting the user: no change from this measurement; do not repeat it on FSoE; continue
                 with M2.
             - M1c, D-1 and P-10 remain unresolved functional requirements.
+            - M1c CLOSED as INSUFFICIENT (user, 2026-12-05: option 1). No production change justified; B1 / B2 / B3 not
+              implemented; no repeat measurement. Session 2's blind video check is merged (5 of 8 verified, 3 unclear,
+              0 contradicted; report section 10).
+  - M2 "one recovery owner" (user, 2026-12-05; per ARCHITECTURE_DECISION_2026-12-04.md; OFFLINE; branch
+    `ms/m2-recovery-owner`, head d04cf2f, 11 commits from `checkpoint-pre-m2` = c2c7957; NOT tagged, integrated or
+    pushed; report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M2_RECOVERY_OWNER.md`, section 0).
+    - What: M1's recovery episode (`Controller._recover`) now also owns the step back, the edge recovery (M2.1) and the
+      occlusion ladder on LOCATED ticks (M2.2, `_hidden`): one episode, one budget, one Response judgement, one
+      reassessment. `_edge_recovery`, `_step_back`, `_step`, `_stepped` and the ORM's own ladder state are gone.
+    - Measurement (M2.3): `episode` / `stance` in the session log; `session_checks.recovery` (one outcome per episode)
+      and `session_checks.invariants` (I1-I8, four named exceptions); the mock's `hidden` zones (SIMULATOR ASSUMPTION);
+      S4 / S5 closed-loop scenarios (`tests/test_smart_patrol_m2_scenarios.py`); S9 smoke
+      (`poc_readiness/m2/s9_smoke.py`).
+    - Rule under I3 (lead's decision, reversible): no recovery 'down' (probe, start-up descent, LOCATED rung C) and no
+      climb back while `_upright()` (standing evidence dated from the confirming run's FIRST frame, after the bot's
+      last up / down / jump). Fewer keys only.
+    - Results (OFFLINE): strict replays identical (174); product 166 / 174 (listed settle ticks); ORM off 32 / 36, on
+      30 / 36, every session end identical; S4 / S5 7 / 7, 0 violations; S9 (9 maps x 2 seeds x 300 s, delay 1 + 1)
+      0 violations, 0 wrong, identical to the base; 17 acceptance modules 328 tests, 2 PRE-EXISTING failures, 4
+      skipped. controller + occlusion = 2,311 lines (the limit). Live: NOT validated.
+    - OPEN (report 0.4, AWAITING the user): standing evidence near rope bottoms. Position readings cannot tell standing
+      from hanging low; at d04cf2f the I3 rule is inactive on platforms reached by rope until the run breaks (base
+      behaviour; review MAJOR). The reviewer's 3-frame definition risks a functional stop for a hanging character.
+      Recommended: accept d04cf2f as M2 and move this to M3 (snapshot and action policy).
+    - Future (user): an offline read-only Classic compatibility checkpoint after M3; an integrated one after M5.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
