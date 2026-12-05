@@ -294,8 +294,8 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
                 if ctl.abandoned is not None and ctl.mode == "FARM":
                     if forget == "direction":
                         ctl.abandoned = None                              # which way it came is unknown
-                    elif ctl.abandoned_t > g.t - 1.0:
-                        ctl.abandoned_t -= 10.0                           # the abandon is older than CARRY_S
+                    elif ctl.abandoned_t is not None and ctl.abandoned_t > g.t - 1.0:   # (M2.1 review F1: a rung
+                        ctl.abandoned_t -= 10.0                           # consumes it) the abandon is older than CARRY_S
             g = S.SimGame(MAP, SEED); blocked_rope(g, both=False)
             ctl, out = run(MOVE, g, 40, hook=hook)
             self.assertTrue([it for _, it, _ in out if it.recovered == "abandoned"], forget)

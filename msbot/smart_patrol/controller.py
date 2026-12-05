@@ -1354,8 +1354,10 @@ class Controller:
                 if edge is not None:
                     self.edges[edge[0]] = edge[1]
                 ep = self.episode = Episode(now, side_a=key if kind == "walk" else None)
-                return self._start_rung(ep, cause, kind, rope, None, limit, obs.marker[0] - loc.offset[0],
-                                        obs.marker[1] - loc.offset[1], now, why, key=key)
+                it = self._start_rung(ep, cause, kind, rope, None, limit, obs.marker[0] - loc.offset[0],
+                                      obs.marker[1] - loc.offset[1], now, why, key=key)
+                ep.resp.valid = self._valid_tick(obs, offset, loc)   # K1 (review F2): opened on an invalid tick -> only
+                return it                                            # 'unknown' (its position mixes two offsets)
         if not self._sensing_ok(obs, offset, loc) or loc.status == "PLATFORM":
             return None
         first, startup = self.platform is None, self.platform is None and self.loc.height() is None
@@ -1416,9 +1418,11 @@ class Controller:
     def _start_rung(self, ep, cause, kind, rope, rope_x, limit, gx, gy, now, why, key="down"):
         ep.act = [cause, kind, key, now, limit, (gx, gy), now, rope, rope_x]
         ep.resp = Response(key, gx, gy, now); ep.seen_down = False
-        self.walk = None             # (review SF1: no step back after a rung - it only chooses an episode's first rung)
+        self.walk = None
         if self.mode == "TRAVEL":                                   # the leg cannot go on from an unknown position
             why += "; " + self._abandon("travel interrupted: position not established", now).reason
+        self._sure = self.abandoned_t = None   # SF1 (review F1): a rung CONSUMES the step back's anchors (also the abandon's
+        #  abandoned_t; a TRAVEL abandon leaves self.abandoned None) - no step back until the next GENUINE platform reading
         return Intent("RECOVER", key, why, self.platform,
                       recovered={"startup": "startup step", "pause": "probe", "step": "step back", "edge": "edge"}[cause])
 

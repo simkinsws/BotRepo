@@ -16,6 +16,7 @@ import smart_patrol_sim as S  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
 from msbot.smart_patrol.response import MOVED_PX, Response  # noqa: E402
 from msbot.smart_patrol.world import State  # noqa: E402
@@ -108,6 +109,34 @@ class TestResponseUp(unittest.TestCase):
         for k in range(1, 16):                                # past SETTLE_S: an invalid action is judged at the deadline
             r.feed(50.0, ys[-1], valid, 0.1 * (len(ys) + k))
         return r
+
+    def test_an_action_opened_on_an_invalid_tick_is_unknown(self):
+        """review F2 (K1): a step back opened on 'registration not confirmed' (the run 4 / 5 class), then valid ticks at
+        another offset (the dy -52 / -53 flip): dx / dy would mix two offsets - the result can only be 'unknown'. The
+        later ticks are a valid unexplained reading two rows off (the localizer stubbed: the mock re-establishes the
+        height, so its readings close the episode before the Response is judged); the character does not move."""
+        m = Mock(); ctl = Controller(m.g.j, FarmConfig(), MOVE); sink = MockActionSink()
+        lost = None
+        for k in range(200):                                          # until the step back opens
+            if lost is None and ready(ctl, k) and m.g.s.x < END - 6:
+                lost = m.score = 0.5                                  # registration not confirmed (opening tick)
+            o, off, mv = m.g.observe()
+            it = ctl.tick(o, off, mv, m.g.t)
+            m.g.apply(sink.apply(it))
+            if it.recovered == "step back":
+                break
+        self.assertEqual(it.recovered, "step back", it.reason)
+        resp = ctl.episode.resp
+        dx, dy = off[0], off[1] + 2                                   # valid again, at another offset
+        ctl.loc.locate = lambda *a, **kw: Loc("UNCERTAIN", reason="between surfaces (jump / fall?)", offset=(dx, dy))
+        for k in range(40):
+            m.g.apply(None)                                           # (the character does not move)
+            o, _off, mv = m.g.observe()
+            ctl.tick(o, (dx, dy, 0.95), mv, m.g.t)
+            if resp.phase == "done":
+                break
+        self.assertEqual(resp.phase, "done")
+        self.assertEqual(resp.result, "unknown")                      # (6fd1d32: 'fell', dy mixed two offsets)
 
     def test_up_and_down(self):
         self.assertEqual(self.judge("up", [80.0, 79.5, 79.0]).result, "moved")
@@ -299,6 +328,33 @@ class TestAfterOcclusion(unittest.TestCase):
         sb = tagged(out, "step back")
         self.assertEqual(len(sb), 1)                                                # after a genuine reading: again
         self.assertGreaterEqual(sb[0][0], st["t2"] + MOVE.step_after_s)
+
+    def test_no_second_step_back_on_a_carried_confirmation(self):
+        """review F1 (113ecf1 / SF1): after a step back (or any rung) no further step back until the next GENUINE
+        platform reading. Registration lost, the step back ('unknown'), a CARRIED confirmation (score 0.75 at the same
+        offset, < CARRY_S) closes the episode, the patrol walks, registration lost again < CARRY_S after the last
+        genuine reading -> no second step back, no key at all (invalid sensing)."""
+        st = {}
+
+        def hook(k, m, ctl):
+            if "k" not in st and ready(ctl, k) and m.g.s.x < END - 6:
+                st["k"], st["t"] = k, m.g.t
+                m.score = 0.5                                        # registration not confirmed
+            elif "k" in st and k == st["k"] + 20:
+                m.score = 0.75                                       # carried over (same offset, CARRY_MIN_FE)
+            elif "k" in st and k == st["k"] + 28:
+                st["t2"], st["closed"] = m.g.t, ctl.episode is None
+                st["carried"] = ctl.last_loc is not None and ctl.last_loc.reason == "registration carried over"
+                m.score = 0.5                                        # lost again
+        m = Mock()
+        ctl, out = m.run(MOVE, 14.0, hook)
+        sb = tagged(out, "step back")
+        self.assertTrue(sb and sb[0][0] < st["t2"])                                # the first step back ...
+        self.assertTrue(st["closed"] and st["carried"], st)                       # ... its episode closed (carried)
+        self.assertTrue([i for u, i, _, _ in out if sb[0][0] < u < st["t2"] and i.state in ("SEARCH", "WAIT", "TRAVEL")
+                         and i.action in ("left", "right")])                       # the patrol walked
+        self.assertEqual(len(sb), 1, [(round(u, 1), i.reason) for u, i, _, _ in sb])   # no second step back
+        self.assertFalse([(u, i.action) for u, i, _, _ in out if u >= st["t2"] and i.action])   # nothing sent
 
     def test_no_climb_back_of_an_occlusion_interrupted_climb(self):
         m = Mock(start_rope=(ROPE, 89.0))
