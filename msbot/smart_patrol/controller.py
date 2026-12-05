@@ -513,22 +513,22 @@ class Controller:
                     self.walk_speed_steady = statistics.median(self._steady)
 
     def _walk_proof(self, obs, loc, now):
-        """M3.3 standing evidence (K2) for _upright: the bot's own plain walk moved the map x >= MOVED_PX its key's way,
-        HELD on SETTLE_N consecutive frames of one run (each equal or further, height within FELL_PX; review MAJOR-1:
-        never one frame: marker flicker), valid RECOGNIZED ticks, one horizontal offset; dated by the run's 1st frame."""
+        """M3.3 standing evidence (K2) for _upright: the bot's plain walk moved the map x >= MOVED_PX its key's way from the
+        more forward of the run's first TWO readings, HELD on SETTLE_N later frames (each equal or further, |dy| < FELL_PX;
+        one bad frame, the anchor too, never counts), valid RECOGNIZED ticks, one x offset; dated by its 1st frame."""
         w, side = self._wrun, self._prev_walk
         if not self._valid_tick() or side not in ("left", "right"):
             self._wrun = None; return
-        gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
-        if w is None or w[3] != loc.offset[0] or w[4] != side:
-            self._wrun = w = [now, gx, gy, loc.offset[0], side, 0, 0.0]   # t0, x0, y0, offset x, side, held, last d
-        d = (gx - w[1]) * (1 if side == "right" else -1)
-        w[5:] = (w[5] + 1 if d >= max(MOVED_PX, w[6]) and abs(gy - w[2]) < FELL_PX else 0), d
+        gx, gy, s = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1], (1 if side == "right" else -1)
+        if w is None or w[3] != loc.offset[0] or w[4] != side:     # t0, x0, y0, offset x, side, held (None: 2nd due), last d
+            self._wrun = [now, gx, gy, loc.offset[0], side, None, 0.0]; return
+        if w[5] is None:
+            w[1], w[5] = s * max(s * w[1], s * gx), 0; return
+        d = (gx - w[1]) * s; w[5:] = (w[5] + 1 if d >= max(MOVED_PX, w[6]) and abs(gy - w[2]) < FELL_PX else 0), d
         self._walked_t = w[0] if w[5] >= SETTLE_N else self._walked_t
 
     def _turn_margin(self):
-        """the speed-aware turn margin (D72): a walk glides on after its release, so it turns / stops this far before a
-        platform end - max(edge_lookahead_px, measured walking speed x turn_stop_s)."""
+        """the speed-aware turn margin (D72: a walk glides on after release): max(edge_lookahead_px, speed x turn_stop_s)."""
         return max(self.farm_cfg.edge_lookahead_px, self.walk_speed * self.cfg.turn_stop_s)
 
     def _planner_cfg(self, p, gx, off):

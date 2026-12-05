@@ -180,11 +180,18 @@ class TestWalkProof(unittest.TestCase):
         self.assertEqual(self.feed([50.5, 50.0, 50.5, 50.0, 50.5, 50.0]), [None] * 6)     # alternating flicker
         self.assertFalse(self.c._upright())
 
+    def test_one_bad_anchor_frame_is_no_evidence(self):
+        """re-check of 2e57620 (fail-first there): the run's FIRST reading jittered 0.5 px against the walk, then the
+        true, unchanged position - no movement, so no evidence (the reference is the more forward of two readings)."""
+        self.assertEqual(self.feed([49.5, 50.0, 50.0, 50.0, 50.0, 50.0]), [None] * 6)
+        self.assertEqual(self.feed([50.5, 50.0, 50.0, 50.0, 50.0, 50.0], side="left"), [None] * 6)
+        self.assertFalse(self.c._upright())
+
     def test_a_held_walk_gives_evidence_after_settle_n_frames(self):
         t0 = round(self.t + 0.1, 3)
-        out = self.feed([50.0, 50.5, 51.0, 51.5, 52.0])
-        self.assertEqual(out[:SETTLE_N], [None] * SETTLE_N)            # frames 2..SETTLE_N: held, not enough yet
-        self.assertEqual(out[SETTLE_N], t0)                              # dated by the run's FIRST frame
+        out = self.feed([50.0, 50.5, 51.0, 51.5, 52.0, 52.5])
+        self.assertEqual(out[:SETTLE_N + 1], [None] * (SETTLE_N + 1))  # 2 reference readings + held, not enough yet
+        self.assertEqual(out[SETTLE_N + 1], t0)                          # dated by the run's FIRST frame
         self.assertTrue(self.c._upright())
 
     def test_a_flicker_back_restarts_the_count(self):
@@ -198,7 +205,7 @@ class TestWalkProof(unittest.TestCase):
         self.assertFalse(self.c._upright())
         self.feed([51.5, 52.0, 52.5, 53.0], side="left")                 # the key's way: none (moves right)
         self.assertFalse(self.c._upright())
-        self.feed([53.0, 53.5, 54.0, 54.5])                              # a new run after the cause
+        self.feed([53.0, 53.5, 54.0, 54.5, 55.0])                        # a new run after the cause
         self.assertTrue(self.c._upright())
         self.c.after_occlusion(self.t)                                   # (rung C's 'down' sets no _cause_t)
         self.assertIsNone(self.c._walked_t); self.assertFalse(self.c._upright())
@@ -206,7 +213,7 @@ class TestWalkProof(unittest.TestCase):
     def test_a_cause_clears_the_evidence_in_tick(self):
         """tick's post-processing: an Intent with 'down' (here the controller's own tick, scripted) clears it."""
         from msbot.smart_patrol.controller import Intent
-        self.feed([50.0, 50.5, 51.0, 51.5]); self.assertIsNotNone(self.c._walked_t)
+        self.feed([50.0, 50.5, 51.0, 51.5, 52.0]); self.assertIsNotNone(self.c._walked_t)
         self.c._tick = lambda *a, **k: Intent("RECOVER", "down", "probe")
         self.c.tick(SimpleNamespace(player=object(), marker=(52.0, 51.0), foreground=True, hp=None), (2, 1, 0.9), None,
                     round(self.t + 0.1, 3))
@@ -215,8 +222,8 @@ class TestWalkProof(unittest.TestCase):
     def test_a_horizontal_offset_change_restarts_the_run(self):
         self.feed([50.0, 50.5]); self.feed([51.0, 51.5], off=(3, 1))     # re-registration mid-walk: new reference
         self.assertIsNone(self.c._walked_t)
-        self.feed([52.0], off=(3, 1)); self.assertIsNone(self.c._walked_t)      # 2 held frames of the new run
-        self.feed([52.5], off=(3, 1)); self.assertIsNotNone(self.c._walked_t)   # 3 = SETTLE_N
+        self.feed([52.0, 52.5], off=(3, 1)); self.assertIsNone(self.c._walked_t)  # 2 held frames of the new run
+        self.feed([53.0], off=(3, 1)); self.assertIsNotNone(self.c._walked_t)     # 3 = SETTLE_N
 
     def test_a_located_tick_resets_the_run(self):
         """review MINOR-2 (fail-first: on 4b8ced2 the run and the recorded walk survived a LOCATED tick)."""
