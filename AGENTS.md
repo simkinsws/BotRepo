@@ -1350,10 +1350,24 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - ACCEPTED by the user (2026-12-05) as completed WITH DOCUMENTED LIMITATIONS, not an unconditional PASS. The
         B6 timing observation is recorded for later profiling (no timing work now). No live claim for the unexercised
         paths.
-  - M3 "snapshot and action policy" IN PROGRESS (user, 2026-12-05; OFFLINE; branch `ms/m3-policy` from 7801565, tag
-    `checkpoint-pre-m3`; plan `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_POLICY.md`): M3.1 Snapshot, M3.2 policy table,
-    M3.3 standing evidence (the OPEN MAJOR, mandatory), M3.4 composed mock + S6 / S7 / S8, M3.5 completion (tag
-    `m3-policy-offline`). Then the V2 lab plan and the offline, read-only Classic visual check.
+  - M3 "snapshot and action policy" COMPLETE OFFLINE (user, 2026-12-05; branch `ms/m3-policy` from 7801565 = tag
+    `checkpoint-pre-m3`; tag `m3-policy-offline` = d55b31d; NOT integrated, pushed or live-validated; report
+    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_POLICY.md`, section 0). Awaiting the user's acceptance.
+    - What: one per-tick `policy.Snapshot` (identity RECOGNIZED / LOCATED / MISSING, ONE sensing-validity definition,
+      `policy.finalize`); the policy table `policy.permit` (rows walk / vertical / jump / tap / attack / potion; it only
+      removes actions; every refusal is named, row key `refused`); M3.3 standing evidence: `_upright()` also accepts the
+      bot's own plain walk that moved >= MOVED_PX at an unchanged height, held on SETTLE_N frames after the more forward
+      of the run's first two readings (row key `walked`); S6 / S7 / S8 closed-loop scenarios; K6 attack fail-closed.
+    - Results (OFFLINE): replay identity 182 / 182, ORM off / on 36 / 36, S9 identical to M2 final, S10 2,954 / 2,954
+      starts identical to the base (100 % active <= 15 s, 0 level changes before activation), M3.3 gate (a) (the M2
+      OPEN MAJOR) passes by simulator truth. Reviews: no blocker; MAJOR-1 and its re-check finding fixed (2e57620,
+      d55b31d). controller 2,199 / executor 456 lines (the limits).
+    - Open: residuals R-a / R-b; the new evidence never fired on a recorded session; P-10 CRITICAL (P-10b UNVALIDATED,
+      P-10c DENY).
+    - Classic marker profiles (user request): separated, no regression (540 / 540 Classic profile-frames identical;
+      `poc_out/m3/classic/RESULT.md`).
+    - Next: V2 (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V2_LAB_VALIDATION_PLAN.md`, FSoE + HHG II; Monkey Swamp I is an
+      exceptional scenario, not a V1 blocker). Needs the user's storage decision and a grant.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
