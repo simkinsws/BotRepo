@@ -265,21 +265,31 @@ class TestStepBackIsTheFirstRung(unittest.TestCase):
         self.assertFalse([i for i in win if i.accepted_level_change or i.state == "LATCHED"])
         self.assertTrue([i for u, i, _, _ in out if closed < u <= closed + 2.0 and i.state in ("SEARCH", "WAIT")])
 
-    def test_one_budget_then_the_functional_stop(self):
-        """S4 (c): the same unexplained position, nothing answers -> ONE episode (no fresh budget after the step back):
-        the step back is walk A of cycle 1, then the ladder's walk B and 'down', cycles 2 and 3, the functional stop."""
+    def budget_run(self, cause=False):
+        """S4 (c): the same unexplained position past P's end, nothing answers; cause=True: a bot up / down / jump
+        after P's last confirmation (the clock Controller._cause_t, set as tick() sets it for those keys)."""
         st, hook0 = past_the_end(travel=True)
 
         def hook(k, m, ctl):
             hook0(k, m, ctl)
             m.frozen = m.frozen or ("k" in st and k > st["k"] + 1)
+            if cause and "k" in st and k == st["k"] + 2:
+                ctl._cause_t = m.g.t
         m = Mock()
         ctl, out = m.run(MOVE, 50.0, hook)
-        sb, pr = tagged(out, "step back"), tagged(out, "probe")
+        return ctl, out, tagged(out, "step back"), tagged(out, "probe")
+
+    def test_one_budget_then_the_functional_stop(self):
+        """ONE episode (no fresh budget after the step back): the step back is walk A of cycle 1, then the ladder's walk
+        B, cycles 2 and 3, the functional stop. M2.3c (I3): the stance is ('stand', P) with no up / down / jump since
+        P was confirmed - upright - so NO 'down' (was: B, down; then 2 x (A, B, down))."""
+        ctl, out, sb, pr = self.budget_run()
         self.assertEqual(len(sb), 1)
         ep = sb[0][2]
         self.assertEqual(sb[0][3].resp.result, "none")                              # judged: no movement
-        self.assertEqual(len(pr), 3 * MOVE.probe_cycles - 1)                       # B, down; then 2 x (A, B, down)
+        self.assertEqual(ctl.stance, ("stand", P))
+        self.assertEqual([i.action for _, i, _, _ in pr], ["right"] + ["left", "right"] * (MOVE.probe_cycles - 1))
+        self.assertFalse([i for _, i, _, _ in out if i.action == "down"])
         self.assertTrue(all(e is ep for _, _, e, _ in pr))                          # one episode, one budget
         self.assertEqual(pr[0][1].reason.split(":")[0], "probe 1.2")                # walk B of the SAME cycle 1
         self.assertEqual(pr[0][1].action, "right")                                  # the other way
@@ -289,6 +299,28 @@ class TestStepBackIsTheFirstRung(unittest.TestCase):
         self.assertFalse([i for u, i, _, _ in out if u > stop[0][0] and i.action])
         eps = {id(e) for u, _, e, _ in out if e is not None and u >= sb[0][0] and u < stop[0][0]}
         self.assertEqual(eps, {id(ep)})                                            # never a second episode
+
+    def test_a_cause_since_the_confirmation_allows_the_down(self):
+        """M2.3c: the same run with a bot vertical key after P's last confirmation: ('stand', P) is stale, the ladder
+        keeps its 'down' (B, down; then 2 x (A, B, down)), then the functional stop."""
+        ctl, out, sb, pr = self.budget_run(cause=True)
+        self.assertEqual(ctl.stance, ("stand", P))                                 # (stale: a cause since)
+        self.assertEqual([i.action for _, i, _, _ in pr], ["right", "down"] + ["left", "right", "down"] * 2)
+        self.assertTrue([i for _, i, _, _ in out if i.state == "LATCHED"
+                         and i.reason.startswith("recovery exhausted (functional stop")])
+
+    def test_upright(self):
+        """the one rule for both 'down' rungs (Controller._upright)."""
+        ctl = Controller(Mock().g.j, FarmConfig(), MOVE)
+        ctl.platform, ctl._stand_t = P, 5.0
+        for stance, cause, want in ((("stand", None), None, True), (("stand", P), None, True),
+                                    (("stand", P), 4.9, True), (("stand", P), 5.0, False), (("stand", P), 6.0, False),
+                                    (("stand", P + 1), None, False), (("hang", ROPE), None, False), (None, None, False)):
+            with self.subTest(stance=stance, cause=cause):
+                ctl.stance, ctl._cause_t = stance, cause
+                self.assertEqual(ctl._upright(), want)
+        ctl.platform, ctl.stance = None, ("stand", None)                           # start-up: = today's 'standing'
+        self.assertTrue(ctl._upright())
 
 
 class TestEdgeRung(unittest.TestCase):

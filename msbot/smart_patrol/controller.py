@@ -352,7 +352,7 @@ class Controller:
         self._jg_t = None                                  # J2: when the standing jump-grab was pressed
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
-        self.stance = None                                 # Step 2: ('stand', p) | ('hang', rope) | None (unknown); M1:
+        self.stance = self._stand_t = None                 # Step 2: ('stand', p) | ('hang', rope) | None (unknown); M1:
         #                                                    ('stand', None) = standing, surface not yet known - see
         self._cause_t = None                               # _stance; when the bot last sent up / down / a jump
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
@@ -747,7 +747,7 @@ class Controller:
         stable = self._confirm(loc)
         if stable is not None:                               # a confirmed platform closes the recovery episode (M1)
             self.episode = None
-            self.stance = ("stand", stable)                  # Step 2: confirmed standing
+            self.stance, self._stand_t = ("stand", stable), now   # Step 2: confirmed standing (M2.3c: when)
         if (stable is not None and not self.height_trusted and loc.status == "PLATFORM" and not loc.reason
                 and obs is not None and obs.marker is not None
                 and self._single_floor(loc.x, obs.marker[1] - loc.offset[1])):
@@ -1292,6 +1292,11 @@ class Controller:
         return len(xs) >= 5 and len(ys) >= 5 and max(xs) - min(xs) <= 1.0 and max(ys) - min(ys) <= 1.0
 
     # --- M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8): ONE recovery episode, one ladder, one budget ------------
+    def _upright(self):
+        """M2.3c (I3; both 'down' rungs): ('stand', None), or ('stand', platform) with no up / down / jump since."""
+        return self.stance == ("stand", None) or (self.stance == ("stand", self.platform)
+                                                  and (self._cause_t is None or self._cause_t < self._stand_t))
+
     def _valid_tick(self, obs, offset, loc):
         """a tick a Response may judge (M1 contract 1.5): valid sensing, a recognized character, not LOCATED."""
         return self._sensing_ok(obs, offset, loc) and obs.player is not None and not self._located
@@ -1341,9 +1346,9 @@ class Controller:
         the decision while it makes progress: no rung starts - at the opening or later - within startup_wait_s of its
         last sample (sample_t) or where its rule samples with the current stance (Localizer.samples_here).
         Rungs, each after the previous Response is done: walk A toward an explainable spot; walk B the other way after A
-        answered 'none'; 'down' after A and B answered 'none' at the same spot, never while standing, before a platform
-        only on that verified rope and once per episode (R-walk). No floor below the marker is NOT evidence of hanging
-        (a standing marker shows none at a platform end): every 'down' needs the two walks' behavioural evidence (I3).
+        answered 'none'; 'down' after A and B answered 'none' at the same spot, never upright (_upright), before a
+        platform only on that verified rope and once per episode (R-walk). No floor below the marker is NOT evidence of
+        hanging (a standing marker shows none at a platform end): every 'down' needs the walks' behavioural evidence.
         'down' before a platform also needs the registration confirmed and the marker strictly still; it is held only
         while the position moves down, and a response proves a response, not hanging. Never 'up' (but the step back's
         climb back after an abandoned 'down') or a jump. 'moved' / 'fell' close the cycle; a walk's 'unknown' repeats
@@ -1395,7 +1400,7 @@ class Controller:
         if ep.rung == "down":
             na = ep.none_at
             same = na is not None and abs(gx - na[0]) < MOVED_PX and abs(gy - na[1]) < MOVED_PX
-            if standing or not same or (first and (ep.walk_down or rope is None or rope != na[2] or not confirmed
+            if self._upright() or not same or (first and (ep.walk_down or rope is None or rope != na[2] or not confirmed
                                                     or not still)):
                 self._close_cycle(ep)                               # no 'down' here: the cycle ends without it
         where = f"{loc.status.lower()}" + (f" ({loc.reason})" if loc.reason else "")
@@ -1518,7 +1523,7 @@ class Controller:
         game's marker only. First the missed-character interrupt, as before (no confirmation is built on a LOCATED
         tick). Before the first rung: STILL_FRAMES still ticks and START_S since the last RECOGNIZED tick; between
         rungs 2 still ticks. A: a walk to occlusion_side; B: the other way (also after A moved); C: 'down' only if both
-        walks ran and their Responses (judged at the release, K1 located rule) are 'none'; then no key. Walks are held
+        walks ran, their Responses (judged at the release, K1) are 'none' and not _upright; then no key. Walks are held
         while the marker moves in x, at most RUNG_S, and end after NO_MOVE_S without movement, at the platform's turn
         margin, when the reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
         the marker moves down. One episode, one budget: at most one LOCATED cycle per occlusion; it replaces an M1 cycle
@@ -1571,7 +1576,7 @@ class Controller:
                                          f"rung {'AB'[len(done)]}: walk {side} ({why}), held only while the marker "
                                          f"moves, at most {RUNG_S:.1f} s; {self.mode} suspended")
             done = done + [("AB"[len(done)], side, None)]                     # not run: no room this way
-        if [d[0] for d in done] == ["A", "B"] and all(d[2] == "none" for d in done):
+        if [d[0] for d in done] == ["A", "B"] and all(d[2] == "none" for d in done) and not self._upright():
             return self._hidden_rung(ep, done, "down", now, gx, gy, bounds, occ, "rung C: neither walk moved the "
                                      "character - down, held only while the marker moves down")
         return self.occlusion_intent(None, "rungs done - no key (the unchanged character-loss stop decides)")
