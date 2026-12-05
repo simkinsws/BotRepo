@@ -5,7 +5,8 @@ ARCHITECTURE_DECISION_2026-12-04.md section 8 step 3; contract: M1_STARTUP_READI
 Facts only. A Response never sets a platform, a marker height, a stance, a transition or a verification: its owner
 decides what a result may support. 'unknown' is never 'no movement'.
 
-  Response(key, gx, gy, now)   the key ('left' / 'right' / 'down') is pressed now, at this map position
+  Response(key, gx, gy, now)   the key ('left' / 'right' / 'down' / 'up') is pressed now, at this map position ('up':
+                               M2.1, only the step back's climb back on a known rope)
   feed(gx, gy, valid, now)     EVERY tick, also after the release (once per tick). valid = the owner's validity flag
                                (M1: valid sensing AND a recognized character AND not LOCATED). M2 may later pass LOCATED
                                ticks as valid results tagged 'located' - not implemented
@@ -17,8 +18,8 @@ decides what a result may support. 'unknown' is never 'no movement'.
 Judged once, at done (settled, or the deadline after the release):
   unknown  any tick of the action or its settle window invalid
   fell     a walk whose net height change is >= FELL_PX
-  moved    net change >= MOVED_PX in the key's direction (a walk: x; 'down': y downward); `settled` says whether an
-           owner may build on it
+  moved    net change >= MOVED_PX in the key's direction (a walk: x; 'down': y downward; 'up': y upward); `settled`
+           says whether an owner may build on it
   none     settled, every tick valid, net change < MOVED_PX in both axes
   unknown  anything else (the deadline expired while the position still changed, or it moved against the key)"""
 
@@ -68,7 +69,8 @@ class Response:
             self.result = "unknown"
         elif walk and abs(self.dy) >= FELL_PX:
             self.result = "fell"
-        elif (walk and self.dx * sign >= MOVED_PX) or (self.key == "down" and self.dy >= MOVED_PX):
+        elif ((walk and self.dx * sign >= MOVED_PX) or (self.key == "down" and self.dy >= MOVED_PX)
+              or (self.key == "up" and self.dy <= -MOVED_PX)):
             self.result = "moved"
         elif self.settled and abs(self.dx) < MOVED_PX and abs(self.dy) < MOVED_PX:
             self.result = "none"

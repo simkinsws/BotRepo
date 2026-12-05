@@ -1,0 +1,317 @@
+"""M2.1 'one recovery owner' (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M2_RECOVERY_OWNER.md, increment 1;
+ARCHITECTURE_DECISION_2026-12-04.md K1 / K4, S4): the edge rule and the step back are CHOICES of the one recovery
+episode's first rung (Controller._recover); the rung runs through Response; one episode, one budget.
+
+Closed-loop mock (tests/smart_patrol_sim, Ant Tunnel I geometry, no input) with sensing disturbances injected into the
+mock's observations: a coarse x bias that puts the reading just past a platform end (M3-G run 2 class), a registration
+score below the carry-over (M3-G runs 4 / 5 class), a rope that stops answering. Decisions only - the physical effect
+needs lab evidence."""
+import sys
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import smart_patrol_sim as S  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.navigator import Leg  # noqa: E402
+from msbot.smart_patrol.response import MOVED_PX, Response  # noqa: E402
+from msbot.smart_patrol.world import State  # noqa: E402
+
+MAP, SEED = "105050000", 2
+MOVE = SmartPatrolConfig(enabled=True, movement_only=True, jump_grab=True)          # product mode
+STRICT = replace(MOVE, validate_transitions=True)
+P, END = 2, 141.1                  # platform 2 of the mock map: (84.9, 141.1)
+ROPE = 6                           # verified link 2 -> 8, x 124.6, y 79.5 .. 98.0
+
+
+class Mock:
+    """the mock game with injected sensing disturbances: bias (marker x), score (registration), frozen (no key moves)."""
+
+    def __init__(self, start=(P, 133.0), start_rope=None):
+        self.g = S.SimGame(MAP, SEED, start=start, start_rope=start_rope)
+        self.bias, self.score, self.frozen = 0.0, None, False
+        real_obs, real_apply = self.g.observe, self.g.apply
+
+        def observe():
+            o, off, mv = real_obs()
+            if self.bias:
+                o = replace(o, marker=(o.marker[0] + self.bias, o.marker[1]))
+            return o, (off if self.score is None else (off[0], off[1], self.score)), mv
+
+        def apply(act):
+            real_apply(None if self.frozen else act)
+        self.g.observe, self.g.apply = observe, apply
+
+    def run(self, cfg, seconds, hook=None, ctl=None):
+        """closed loop; returns the controller and [(t, intent, episode after the tick, Rung snapshot or None)]."""
+        ctl = ctl or Controller(self.g.j, FarmConfig(), cfg); sink = MockActionSink(); out = []
+        for k in range(int(seconds / S.TICK)):
+            if hook:
+                hook(k, self, ctl)
+            o, off, mv = self.g.observe()
+            t = self.g.t
+            it = ctl.tick(o, off, mv, t)
+            ep = ctl.episode
+            out.append((t, it, ep, None if ep is None or ep.act is None else
+                        Rung(ep.resp, tuple(ep.act[:3]), ep.cycles, ep.side_a)))
+            self.g.apply(sink.apply(it))
+        return ctl, out
+
+
+class Rung:
+    """the episode's rung as it was on that tick (the Episode object itself moves on)."""
+
+    def __init__(self, resp, act, cycles, side_a):
+        self.resp, self.act, self.cycles, self.side_a = resp, act, cycles, side_a
+
+
+def ready(ctl, k):
+    """calibrated and patrolling platform P, walking right (the bot's own last walk, as the step back needs)."""
+    w = ctl._last_walk
+    return (k > 30 and ctl.platform == P and ctl.loc.height() is not None and ctl.mode == "FARM" and w is not None
+            and w[0] == "right")
+
+
+def past_the_end(travel=False):
+    """hook: once ready (walking right on P), the character stands 0.5 px inside P's right end and the reading (a coarse
+    x bias of +2.5, beyond Step 2's END_TOL) lies past that end; travel=True: a rope leg from P is in progress there (the
+    edge rule is patrol-only). Records the last reading on P (`lp`) and the last genuine one (`sure`) before it."""
+    st = {}
+
+    def hook(k, m, ctl):
+        if "k" not in st and ready(ctl, k) and m.g.s.x > END - 8:          # (walking right, near that end)
+            st.update(k=k, t=m.g.t, lp=ctl._last_plat[1], sure=ctl._sure[1])
+            m.g.s = State(platform=P, x=END - 0.5)
+            m.bias = 2.5
+            if travel:
+                q = ctl.world.links[ROPE]
+                ctl.mode, ctl.mode_t = "TRAVEL", m.g.t
+                ctl.leg = Leg(ROPE, q["x"], "up", q["bottom_platform"], q["top_platform"], None)
+    return st, hook
+
+
+def tagged(out, tag):
+    return [(t, it, ep, r) for t, it, ep, r in out if it.recovered == tag]
+
+
+class TestResponseUp(unittest.TestCase):
+    """K1 for the climb back (M2.1): 'up' moved = map y decreasing by >= MOVED_PX; 'unknown' is never 'none'."""
+
+    def judge(self, key, ys, valid=True):
+        r = Response(key, 50.0, ys[0], 0.0)
+        for k, y in enumerate(ys[1:], 1):
+            r.feed(50.0, y, valid, 0.1 * k)
+        r.release(0.1 * len(ys))
+        for k in range(1, 16):                                # past SETTLE_S: an invalid action is judged at the deadline
+            r.feed(50.0, ys[-1], valid, 0.1 * (len(ys) + k))
+        return r
+
+    def test_up_and_down(self):
+        self.assertEqual(self.judge("up", [80.0, 79.5, 79.0]).result, "moved")
+        self.assertEqual(self.judge("down", [80.0, 80.5, 81.0]).result, "moved")
+        self.assertEqual(self.judge("up", [80.0, 80.0, 80.0]).result, "none")
+        self.assertEqual(self.judge("up", [80.0, 80.5, 81.0]).result, "unknown")      # against the key
+        self.assertEqual(self.judge("up", [80.0, 79.0, 78.0], valid=False).result, "unknown")
+        r = self.judge("up", [80.0, 80.0 - MOVED_PX * 0.8])
+        self.assertNotEqual(r.result, "moved")
+
+
+class TestClimbBackThroughResponse(unittest.TestCase):
+    """the step back's climb back on a KNOWN rope within CARRY_S of an abandoned climb (113ecf1's rule, unchanged): the
+    first rung of the episode, judged by Response ('up' and 'down'); it closes cycle 1 whatever its result."""
+
+    def go(self, abandoned_dir, answers):
+        q_y = 89.0
+        m = Mock(start_rope=(ROPE, q_y))
+        ctl = Controller(m.g.j, FarmConfig(), MOVE)
+        q = ctl.world.links[ROPE]
+        ctl.platform = q["bottom_platform"]
+        ctl.abandoned = Leg(ROPE, q["x"], abandoned_dir, q["bottom_platform"] if abandoned_dir == "up"
+                            else q["top_platform"], q["top_platform"] if abandoned_dir == "up" else q["bottom_platform"])
+        ctl.abandoned_t = 0.0
+        n = {"moves": 0}
+        real = m.g.apply
+
+        def apply(act):                                       # the rope answers `answers` climbing ticks, then stops
+            if act in ("up", "down") and m.g.s.rope is not None:
+                n["moves"] += 1
+                if n["moves"] > answers:
+                    act = None
+            real(act)
+        m.g.apply = apply
+        ctl, out = m.run(MOVE, 6.0, ctl=ctl)
+        return ctl, out
+
+    def check(self, abandoned_dir, answers, result):
+        ctl, out = self.go(abandoned_dir, answers)
+        st = tagged(out, "step back")
+        self.assertEqual(len(st), 1, [it.reason for _, it, _, _ in out[:40]])
+        t, it, ep, rung = st[0]
+        back = "down" if abandoned_dir == "up" else "up"
+        self.assertEqual((it.state, it.action), ("RECOVER", back))
+        self.assertIn(f"climbing back {back}", it.reason)
+        self.assertGreaterEqual(t, MOVE.step_after_s)
+        self.assertEqual((rung.act, rung.cycles), (("step", "climb", back), 0))   # the episode's first rung ...
+        resp = rung.resp
+        self.assertEqual(resp.key, back)                                    # ... through Response
+        self.assertEqual(resp.result, result)                               # judged once settled
+        if result == "moved":
+            self.assertGreaterEqual(resp.dy * (1 if back == "down" else -1), MOVED_PX)
+        later = [(i, e) for u, i, e, _r in out if u > t and i.recovered == "probe"]
+        self.assertTrue(later and all(e is ep for _i, e in later))          # the same episode goes on ...
+        self.assertTrue(later[0][0].reason.startswith("probe 2.1:"), later[0][0].reason)   # ... cycle 1 is used
+        self.assertFalse([i for u, i, e, _r in out if "up" in (i.action or "").split("+")
+                          and not (e is ep and _r.act[0] == "step")])                 # 'up': the climb back only
+
+    def test_climbing_back_down(self):
+        self.check("up", 3, "moved")
+
+    def test_climbing_back_up(self):
+        self.check("down", 3, "moved")
+
+    def test_a_rope_that_does_not_answer(self):
+        self.check("up", 0, "none")
+
+
+class TestStepBackIsTheFirstRung(unittest.TestCase):
+    """the walk form: a genuine confirmation <= CARRY_S ago, the marker on that floor, the bot's own walk <= CARRY_S
+    ago -> the reverse of that walk, step_s, an edge at the last confirmed spot, the travel leg abandoned."""
+
+    def test_recovered_in_one_episode(self):
+        st, hook = past_the_end(travel=True)
+        m = Mock()
+        ctl, out = m.run(MOVE, 20.0, hook)
+        t, it, ep, rung = tagged(out, "step back")[0]
+        self.assertGreaterEqual(t - st["t"], MOVE.step_after_s)
+        self.assertEqual((it.state, it.action), ("RECOVER", "left"))                # the reverse of its walk right
+        self.assertIn("leg abandoned", it.reason)                                   # travel: the existing abandon
+        self.assertEqual((rung.act, rung.resp.key, rung.side_a, rung.cycles),
+                         (("step", "walk", "left"), "left", "left", 0))           # walk A of the episode's cycle 1
+        self.assertAlmostEqual(ctl.edges.get((P, "right")), st["sure"], places=6)   # the last confirmed spot
+        held = [u for u, i, e, _ in out if e is ep and i.action]
+        self.assertLessEqual(max(held) - min(held), MOVE.step_s)
+        closed, plat = next((u, i.platform) for u, i, e, _ in out if u > t and e is None)   # a confirmed platform
+        self.assertEqual(plat, P)                                                   # closed it (recovered)
+        win = [i for u, i, _, _ in out if st["t"] <= u <= closed + 2.0]            # (the bias stays on afterwards)
+        self.assertEqual([i.recovered for i in win if i.recovered], ["step back"])  # no edge (patrol-only), no probe
+        self.assertFalse([i for i in win if i.accepted_level_change or i.state == "LATCHED"])
+        self.assertTrue([i for u, i, _, _ in out if closed < u <= closed + 2.0 and i.state in ("SEARCH", "WAIT")])
+
+    def test_one_budget_then_the_functional_stop(self):
+        """S4 (c): the same unexplained position, nothing answers -> ONE episode (no fresh budget after the step back):
+        the step back is walk A of cycle 1, then the ladder's walk B and 'down', cycles 2 and 3, the functional stop."""
+        st, hook0 = past_the_end(travel=True)
+
+        def hook(k, m, ctl):
+            hook0(k, m, ctl)
+            m.frozen = m.frozen or ("k" in st and k > st["k"] + 1)
+        m = Mock()
+        ctl, out = m.run(MOVE, 50.0, hook)
+        sb, pr = tagged(out, "step back"), tagged(out, "probe")
+        self.assertEqual(len(sb), 1)
+        ep = sb[0][2]
+        self.assertEqual(sb[0][3].resp.result, "none")                              # judged: no movement
+        self.assertEqual(len(pr), 3 * MOVE.probe_cycles - 1)                       # B, down; then 2 x (A, B, down)
+        self.assertTrue(all(e is ep for _, _, e, _ in pr))                          # one episode, one budget
+        self.assertEqual(pr[0][1].reason.split(":")[0], "probe 1.2")                # walk B of the SAME cycle 1
+        self.assertEqual(pr[0][1].action, "right")                                  # the other way
+        stop = [(u, i) for u, i, _, _ in out if i.state == "LATCHED"]
+        self.assertTrue(stop and stop[0][1].reason.startswith("recovery exhausted (functional stop"), stop[:1])
+        self.assertIn(f"after {MOVE.probe_cycles} probe cycles", stop[0][1].reason)
+        self.assertFalse([i for u, i, _, _ in out if u > stop[0][0] and i.action])
+        eps = {id(e) for u, _, e, _ in out if e is not None and u >= sb[0][0] and u < stop[0][0]}
+        self.assertEqual(eps, {id(ep)})                                            # never a second episode
+
+
+class TestEdgeRung(unittest.TestCase):
+    """the edge rule (ab53f16, unchanged conditions): at once, in patrol, the reading just past the end of the platform
+    read <= CARRY_S ago, standing still -> the end recorded at that reading, the walk back - now the episode's first
+    rung through Response (product); strict validation keeps its own SEARCH step and no episode."""
+
+    def test_product_records_the_edge_and_steps_back_in_one_episode(self):
+        st, hook = past_the_end()
+        m = Mock()
+        ctl, out = m.run(MOVE, 16.0, hook)
+        t, it, ep, rung = tagged(out, "edge")[0]
+        self.assertEqual((it.state, it.action), ("RECOVER", "left"))                # back toward the platform
+        self.assertIn(f"just beyond the right end of platform {P}", it.reason)
+        self.assertLess(t - st["t"], MOVE.step_after_s)                             # at once, not after a pause
+        self.assertEqual((rung.act, rung.resp.key, rung.cycles), (("edge", "walk", "left"), "left", 0))
+        self.assertAlmostEqual(ctl.edges.get((P, "right")), st["lp"], places=6)    # where P was last read
+        closed, plat = next((u, i.platform) for u, i, e, _ in out if u > t and e is None)   # closed by the confirmed
+        self.assertEqual(plat, P)                                                   # platform (recovered)
+        win = [i for u, i, _, _ in out if st["t"] <= u <= closed + 2.0]            # (the bias stays on afterwards)
+        self.assertEqual([i.recovered for i in win if i.recovered], ["edge"])       # one rung, no step back or probe
+        self.assertFalse([i for i in win if i.state == "LATCHED"])
+        self.assertAlmostEqual(ctl._span(P, 120.0)[1], st["lp"], places=6)        # the scan turns there now
+
+    def test_strict_keeps_its_own_step(self):
+        st, hook = past_the_end()
+        m = Mock()
+        ctl, out = m.run(STRICT, 16.0, hook)
+        ed = [x for x in tagged(out, "edge") if x[0] < st["t"] + 3.0]
+        self.assertTrue(ed)
+        self.assertTrue(all(it.state == "SEARCH" and it.action == "left" and ep is None for _, it, ep, _ in ed))
+        self.assertAlmostEqual(ctl.edges.get((P, "right")), st["lp"], places=6)
+        self.assertFalse([it for _, it, _, _ in out if it.state == "RECOVER"])
+        self.assertIsNone(ctl.episode)
+
+
+class TestAfterOcclusion(unittest.TestCase):
+    """after_occlusion (the ORM's reassessment, unchanged otherwise): no step back may reverse a walk from before the
+    occlusion until the next genuine platform reading (review m2) - kept without the flag _stepped."""
+
+    def scenario(self, occlusion, second_drop=False):
+        st = {}
+
+        def hook(k, m, ctl):
+            if "k" not in st and ready(ctl, k) and m.g.s.x < END - 6:
+                st["k"], st["t"] = k, m.g.t
+                if occlusion:
+                    ctl.after_occlusion(m.g.t)                       # the ORM acted; the first recognized tick
+                m.score = 0.5                                        # registration not confirmed (not carried)
+            if second_drop and "k" in st:
+                if k == st["k"] + 40:
+                    m.score = None                                   # confirmed again: genuine platform readings
+                elif k == st["k"] + 60:
+                    st["t2"] = m.g.t; m.score = 0.5
+        m = Mock()
+        ctl, out = m.run(MOVE, 20.0, hook)
+        return st, ctl, out
+
+    def test_positive_control(self):
+        st, ctl, out = self.scenario(False)
+        sb = tagged(out, "step back")
+        self.assertEqual(len(sb), 1)
+        t, it, ep, rung = sb[0]
+        self.assertGreaterEqual(t - st["t"], MOVE.step_after_s)
+        self.assertEqual(it.action, "left")                                        # the reverse of its walk right
+        self.assertEqual(rung.resp.result, "unknown")                              # K1: invalid sensing, never 'none'
+
+    def test_no_step_back_until_a_genuine_reading(self):
+        st, ctl, out = self.scenario(True)
+        self.assertFalse(tagged(out, "step back"))
+        self.assertFalse([it for u, it, _, _ in out if u >= st["t"] and it.action])   # invalid sensing: no key at all
+        st, ctl, out = self.scenario(True, second_drop=True)
+        sb = tagged(out, "step back")
+        self.assertEqual(len(sb), 1)                                                # after a genuine reading: again
+        self.assertGreaterEqual(sb[0][0], st["t2"] + MOVE.step_after_s)
+
+    def test_no_climb_back_of_an_occlusion_interrupted_climb(self):
+        m = Mock(start_rope=(ROPE, 89.0))
+        ctl = Controller(m.g.j, FarmConfig(), MOVE)
+        q = ctl.world.links[ROPE]
+        ctl.platform, ctl.mode, ctl.mode_t = q["bottom_platform"], "CLIMB", 0.0
+        ctl.leg = Leg(ROPE, q["x"], "up", q["bottom_platform"], q["top_platform"])
+        it = ctl.after_occlusion(0.0)
+        self.assertEqual(it.recovered, "abandoned")                                 # the leg given up as before
+        ctl, out = m.run(MOVE, 4.0, ctl=ctl)
+        self.assertFalse(tagged(out, "step back"))
+        self.assertTrue(tagged(out, "probe"))                                       # the probe after probe_after_s
+
+
+if __name__ == "__main__":
+    unittest.main()

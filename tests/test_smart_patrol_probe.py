@@ -85,15 +85,21 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
             return (8.3 <= r["t"] <= 9.5 and r["state"] == it.state == "TRAVEL"
                     and ((r["action"], it.action) == ("left", "tap_left")
                          or (it.action is None and ("settling" in it.reason or "jump-grab: standing still" in it.reason))))
-        before = [(r["t"], r["state"], r["action"], it.state, it.action) for r, it in self.out
-                  if r["t"] < PAUSE_T + 1.9 and (r["state"], r["action"]) != (it.state, it.action)
-                  and not (r["state"] == "PAUSED" and r["action"] is None and settling(it)) and not m1b(r, it)]
-        self.assertEqual(before, [])
-        self.assertTrue([r for r, it in self.out if m1b(r, it) and (r["action"], it.action) != (None, None)])
-        self.assertEqual([r["t"] for r, it in self.out if r["t"] < PAUSE_T and settling(it)], [2.578, 2.679, 2.783])
         r, it = probes(self.out)[0]
-        self.assertGreaterEqual(r["t"], PAUSE_T + SmartPatrolConfig().probe_after_s - 0.01)
-        self.assertLess(r["t"], PAUSE_T + 3.0)
+        # M2.1: the recording's step back (11.5-12.27 s, climbing back down vine 10) is the FIRST rung of the one
+        # recovery episode (its keys and reasons as live); after its Response settles the probe follows in the SAME
+        # episode as its cycle 2 - no second opening wait of probe_after_s (before: a fresh episode at the pause + 2 s)
+        before = [(q["t"], q["state"], q["action"], i.state, i.action) for q, i in self.out
+                  if q["t"] < r["t"] and (q["state"], q["action"]) != (i.state, i.action)
+                  and not (q["state"] == "PAUSED" and q["action"] is None and settling(i)) and not m1b(q, i)]
+        self.assertEqual(before, [])
+        self.assertTrue([q for q, i in self.out if m1b(q, i) and (q["action"], i.action) != (None, None)])
+        self.assertEqual([q["t"] for q, i in self.out if q["t"] < PAUSE_T and settling(i)], [2.578, 2.679, 2.783])
+        steps = [(q["t"], i.action) for q, i in self.out if i.recovered == "step back"]
+        self.assertEqual([a for _, a in steps], ["down"])                  # the live step back, unchanged
+        self.assertGreater(r["t"], PAUSE_T)
+        self.assertLess(r["t"], PAUSE_T + SmartPatrolConfig().probe_after_s)
+        self.assertTrue(it.reason.startswith("probe 2.1:"), it.reason)     # cycle 2 of the step back's episode
         self.assertEqual((it.state, it.action), ("RECOVER", "right"))       # toward platform 13
         self.assertIn("toward a spot the geometry explains", it.reason)
 
@@ -105,7 +111,10 @@ class TestMonkeySwampSessionTwo(unittest.TestCase):
         self.assertTrue(stop and "recovery exhausted (functional stop, not a safety stop)" in stop[0][1], stop)
         self.assertLess(stop[0][0], PAUSE_T + 40.0)                         # well before the 120 s watchdog
         cycles = SmartPatrolConfig().probe_cycles
-        self.assertEqual(len(probes(self.out)), 3 * cycles)                 # walk, other walk, down - each cycle
+        # walk, other walk, down - each cycle; M2.1: ONE budget - the step back (climb back) before the pause was
+        # cycle 1 of the same episode (before: a fresh budget of probe_cycles after it)
+        self.assertEqual(len(probes(self.out)), 3 * (cycles - 1))
+        self.assertEqual(len([it for r, it in self.out if it.recovered == "step back"]), 1)
         silent, t0 = 0.0, None                                              # no silent stretch beyond one wait
         for r, it in self.out:
             if r["t"] < PAUSE_T or it.state == "LATCHED":
@@ -156,13 +165,16 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
         return [ctl.tick(frame(PAUSE_T + 0.1 * k, tuple(r["marker"]) if marker else None, fg), off, None,
                          PAUSE_T + 0.1 * k) for k in range(1, 300)]
 
+    # M2.1: the replayed step back (a rung of the one episode since M2.1) settles first - RECOVER without a key
     def test_registration_not_confirmed(self):
         its = self.tail(offset=(5, 9, 0.5))                                  # another offset, low score: not carried
-        self.assertTrue(all(it.state == "PAUSED" and it.action is None for it in its))
+        self.assertTrue(all((it.state == "PAUSED" or settling(it)) and it.action is None for it in its))
+        self.assertEqual(its[-1].state, "PAUSED")
 
     def test_no_marker(self):
         its = self.tail(marker=False)
-        self.assertTrue(all(it.state == "PAUSED" and it.action is None for it in its))
+        self.assertTrue(all((it.state == "PAUSED" or settling(it)) and it.action is None for it in its))
+        self.assertEqual(its[-1].state, "PAUSED")
 
     def test_game_not_in_front(self):
         its = self.tail(fg=False)
@@ -186,8 +198,9 @@ class TestNoProbeWithoutValidSensing(unittest.TestCase):
     def until_probe(ctl, t, mk, off, old=None):
         for _ in range(100):                                               # bounded: a probe within 10 s of pause
             t = round(t + 0.1, 3); ctl.tick(frame(t, mk), off, None, t)
-            if in_rung(ctl) and ctl.episode.resp is not old:               # a NEW rung (not the settling one)
-                return t
+            if (in_rung(ctl) and ctl.episode.resp is not old               # a NEW rung (not the settling one) - a
+                    and ctl.episode.act[0] == "pause"):                    # PROBE (M2.1: the replayed step back is a
+                return t                                                   # rung of the same episode too)
         raise AssertionError("no probe started")
 
     def test_a_probe_in_progress_ends_on_invalid_sensing_and_counts(self):
@@ -296,7 +309,9 @@ class TestHangingOnARope(unittest.TestCase):
         ctl, out = run(MOVE, g, 90)
         self.assertTrue("recovery exhausted (functional stop, not a safety stop)" in (ctl.latched or ""), ctl.latched)
         rec = [it for _, it, _ in out if it.recovered == "probe"]
-        self.assertEqual(len(rec), 3 * MOVE.probe_cycles)
+        # M2.1: ONE budget - the step back (the climb back after the abandoned climb) is cycle 1 of the same episode
+        self.assertEqual(len(rec), 3 * (MOVE.probe_cycles - 1))
+        self.assertEqual(len([it for _, it, _ in out if it.recovered == "step back"]), 1)
         self.assertFalse([it for _, it, _ in out if it.recovered == "probe" and it.action not in KEYS])
 
 

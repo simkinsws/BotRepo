@@ -7,8 +7,9 @@ only onto the expected platform. The session executor consumes these intents.
 
 Safety rules:
   S1 disabled by default -> PAUSED, no action.            S2 position unknown / unconfirmed -> PAUSED (no grace).
-     Product mode, VALID sensing, no other handler: ONE bounded recovery episode (M1, _recover: start-up and the Step 1
-     probe) instead of a silent pause; invalid sensing (no marker, registration not confirmed) never sends a key.
+     Product mode: ONE bounded recovery episode (M1, _recover: start-up, the Step 1 probe; M2.1: the edge rule and
+     the step back choose its first rung) instead of a silent pause; invalid sensing (no marker, registration not
+     confirmed) sends no key but the step back anchored on a genuine platform reading (113ecf1, unchanged).
   S3 climb only verified links of the current region.     S4 unexpected landing -> latch in Stage 2 validation.
   S5 abandon a failed local grab in recovery mode. A stuck, overdue or wrong-rope climb latches in strict validation
      and is abandoned in product mode (D70); each abandon of a rope since its last verified traversal doubles its
@@ -176,8 +177,9 @@ class Intent:
 
 @dataclass
 class Episode:
-    """M1: ONE recovery episode for 'valid sensing, position not explained' (start-up and the Step 1 probe). Opened by
-    _recover, closed by a confirmed platform, the latch or reset(). One ladder, one budget (probe_cycles)."""
+    """M1: ONE recovery episode for a navigation pause (start-up, the Step 1 probe; M2.1: the edge rule's and the step
+    back's rung is its first). Opened by _recover, closed by a confirmed platform, the latch or reset(). One ladder, one
+    budget (probe_cycles)."""
     t0: float
     cycles: int = 0                   # closed cycles
     rung: str = "A"                   # next rung of the current cycle: 'A' | 'B' | 'down'
@@ -328,8 +330,8 @@ class Controller:
         self.abandon_count = {}                            # rope -> legs abandoned there since its last verified climb
         self.abandoned_t = None                            # when the last climb was abandoned
         self._sure = None                                  # (platform, x, marker y, t): last GENUINE platform reading
-        self._pause_t = None; self._step = None            # start of the current navigation pause; a step in progress
-        self._stepped = False; self._last_walk = None      # the episode's step is used; (side, t) of the last walk key
+        self._pause_t = None; self._last_walk = None       # start of the current navigation pause; (side, t) of the
+        #                                                    bot's last walk key
         self.mxs = []                                      # raw marker x of the last frames (with self.ys: marker still)
         self.walk_speed = 0.0                              # measured walking speed (minimap px/s), never assumed
         self._steady = []; self.walk_speed_steady = 0.0     # T1: median of FULL-window (>= 0.9 s) measurements - short
@@ -373,8 +375,8 @@ class Controller:
         self.last_loc = None
         self.cand = (None, 0)
         self.ys = []; self.gys = []; self.gxs = []; self.mxs = []
-        self._pause_t = None; self._step = None             # a step needs consecutive fresh frames; the start-up wait
-        #                                                     restarts (it counts from _pause_t)
+        self._pause_t = None                                # a step back needs consecutive fresh frames; the start-up
+        #                                                     wait restarts (it counts from _pause_t)
         self._interrupt_rung(self._seen_t)                  # M1: a rung in progress is released; its result is unknown
         self.stance = None if self.stance == ("stand", None) else self.stance   # M1: needs unbroken evidence
         self._run = []                                      # walking speed: consecutive frames only
@@ -567,12 +569,13 @@ class Controller:
         Step 1 probe's SF1). Returns that Intent (for the log and the session's event counts) or None in patrol."""
         self.interrupt_observation()                               # keep_s 0: no climb evidence survives
         self.stance = None; self.walk = None
-        self._stepped = True
+        self._sure = self.abandoned_t = None    # M2.1 (was the flag _stepped): the step back's anchors - a genuine
+        #   platform reading (set again by the next one) and an abandoned climb - never date from before the occlusion
         if last_walk is not None:
             self._last_walk = (last_walk, now)
         why = f"{self.mode.lower()} interrupted by an occlusion recovery - not resumed"
         if self.mode == "CLIMB":
-            it = self._climb_failed(why, now)
+            it = self._climb_failed(why, now); self.abandoned_t = None   # (nor this interrupted climb: no climb back)
         elif self.mode == "TRAVEL":
             it = self._abandon(why, now)
         elif self.mode == "JUMP" and self.jleg is not None:
@@ -617,7 +620,6 @@ class Controller:
         else:                                                 # step back / probe, as a missing character does not)
             self._pause_t = None
         if it.state != "RECOVER":
-            self._step = None
             self._interrupt_rung(now)                         # M1: another intent took the keys: the rung is unknown
         toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")   # (executor: jump_up
         #  holds up + one jump pulse; the controller does not emit it today - review minor 3)
@@ -679,7 +681,6 @@ class Controller:
         if (loc.status == "PLATFORM" and not loc.reason and self.platform is not None and loc.platform == self.platform
                 and obs is not None and obs.marker is not None):
             self._sure = (loc.platform, loc.x, obs.marker[1], now)   # genuine: registration confirmed, not carried
-            self._stepped = False                                    # a new episode may use one step
         if self._gap_keep is not None:                       # after a detection gap: was it short enough?
             if self._seen_t is None or now - self._seen_t > self._gap_keep:
                 self.climb_advanced = False
@@ -788,18 +789,8 @@ class Controller:
                                   f"no key", self.platform)
                 return self._pause(f"located, not recognized: position {loc.status.lower()}" +   # anything else ends
                                    (f": {loc.reason}" if loc.reason else "") + " - no recovery step")   # the run
-            ep = self.episode
-            if ep is not None and ep.resp is not None and ep.resp.phase != "done":
-                return self._recover_continue(obs, offset, loc, now)   # M1: the rung in progress goes first
-            rec = self._edge_recovery(loc, now)
-            if rec is not None:
-                self._stepped = True                         # shares the episode's one step back
-                return rec
-            rec = self._step_back(obs, offset, loc, now)
-            if rec is not None:
-                return rec
-            rec = self._recover(obs, offset, loc, now)       # M1: ONE recovery episode (start-up and Step 1 probe)
-            if rec is not None:
+            rec = self._recover(obs, offset, loc, now)       # ONE recovery episode (M1 start-up and Step 1 probe; M2.1
+            if rec is not None:                              # edge and step back: its first rung)
                 return rec
             if loc.status == "ROPE" and loc.height is None:
                 return self._pause("calibrating marker height: the character is at a rope")
@@ -1162,7 +1153,7 @@ class Controller:
         return Intent("WAIT", None, f"{why} - jump leg abandoned (edge avoided this session)", self.platform,
                       recovered="abandoned")
 
-    def _edge_recovery(self, loc, now):
+    def _edge_choice(self, loc, now):
         """D68 bounded recovery (M3-G run 2, The Forest South of Ellinia): scanning to the far end of a platform, the
         character stood where the coarse position falls just beyond the platform's stored end ('between surfaces');
         the pause then froze it (no keys -> no new evidence). Only a TEMPORARY platform ambiguity qualifies: the
@@ -1170,7 +1161,9 @@ class Controller:
         the map-space position is still in both axes (not a jump, fall or knock-back), the position lies beyond the
         stored end of the platform the character was last read on (not a gap inside it), patrol mode, and that last
         reading is at most CARRY_S old (never stale information). The end is recorded as a physical edge at that last
-        position - the existing edge mechanism, so the scan does not walk there again - and the character steps back."""
+        position - the existing edge mechanism, so the scan does not walk there again - and the character steps back.
+        M2.1: a CHOICE of the recovery episode's first rung (strict validation issues it directly, as before; _recover).
+        Keeps no state: returns (key back, why, edge record ((platform, side), x)) or None."""
         lp = self._last_plat
         if (self.mode != "FARM" or lp is None or lp[0] != self.platform or loc.status != "UNCERTAIN"
                 or not loc.reason.startswith("between surfaces") or loc.x is None or not self._still
@@ -1180,10 +1173,9 @@ class Controller:
         if a <= loc.x <= b:
             return None
         side = "left" if loc.x < a else "right"
-        back = "right" if side == "left" else "left"
-        self.edges[(self.platform, side)] = lp[1]; self.walk = None
-        return Intent("SEARCH", back, f"position unexplained just beyond the {side} end of platform {self.platform} "
-                      f"(standing still): edge recorded at {lp[1]:.1f}, stepping back", self.platform, recovered="edge")
+        why = (f"position unexplained just beyond the {side} end of platform {self.platform} (standing still): edge "
+               f"recorded at {lp[1]:.1f}, stepping back")
+        return ("right" if side == "left" else "left"), why, ((self.platform, side), lp[1])
 
     def _marker_still(self):
         """the raw minimap marker has not moved in EITHER axis over the last confirm_frames frames: not walking, jumping,
@@ -1192,28 +1184,26 @@ class Controller:
         xs, ys = self.mxs[-n:], self.ys[-n:]
         return len(xs) >= n and len(ys) >= n and max(xs) - min(xs) < 0.25 and max(ys) - min(ys) < 0.25
 
-    def _step_back(self, obs, offset, loc, now):
+    def _step_choice(self, obs, offset, loc, now):
         """D68/D70 unified recovery: a navigation pause must not become permanent (M3-G run 4: 'registration not
         confirmed' while standing still froze the session for good; on a known rope outside a climb the bot paused
-        until the watchdog). ONE bounded step back the way the bot came per episode (until the next genuine platform
-        reading), after step_after_s of pause on consecutive fresh frames with the marker still:
+        until the watchdog). ONE bounded step back the way the bot came per episode, after step_after_s of pause on
+        consecutive fresh frames with the marker still:
           - on a KNOWN rope (the localizer's own ROPE reading of a verified link) within CARRY_S of an abandoned climb:
             the reverse of that climb's direction (back where it came from), bounded by that rope's climb limit;
           - otherwise only if this platform was GENUINELY confirmed (registration confirmed, not carried) at most
             CARRY_S ago, the minimap marker is still on that floor (marker y within one pixel) and the bot itself walked
             within CARRY_S: the reverse of that walk for at most step_s, and the spot that failed becomes the scan's
             turn point there (the existing edge mechanism; partial coverage is acceptable). In travel the leg is
-            abandoned (existing mechanism: cooldown, avoided for the session the second time).
+            abandoned (_start_rung: the existing mechanism, cooldown).
         Never moves on: a low-confidence map match alone, stale or missing observations (the executor does not tick
         then), a missing marker or registration offset, an unknown rope or direction, strict validation, start-up.
-        Never a success: no level change is accepted from a step; a level change after it is 'displaced'. The step
-        ends as soon as a platform reads again, the marker stops moving (climb_no_move_s) or its limit expires."""
-        if self.cfg.validate_transitions or not self.cfg.recovery or self.platform is None:
-            return None
+        Never a success: no level change is accepted from a step; a level change after it is 'displaced'.
+        M2.1: a CHOICE of the recovery episode's first rung - the rung runs through Response and ends as soon as a
+        platform reads again, the marker stops moving (climb_no_move_s) or its limit expires (_recover_continue).
+        Keeps no state: returns ('step', kind 'walk' | 'climb', key, limit, rope, why, edge record or None) or None."""
         mk = obs.marker if obs is not None else None
-        if self._step is not None:                                                    # a step in progress
-            return self._continue_step(mk, offset, loc, now)
-        if (self._stepped or self._pause_t is None or now - self._pause_t < self.cfg.step_after_s
+        if (self.platform is None or self._pause_t is None or now - self._pause_t < self.cfg.step_after_s
                 or mk is None or offset is None or not self._marker_still()):
             return None
         if loc.status == "ROPE":
@@ -1222,41 +1212,18 @@ class Controller:
                     or now - self.abandoned_t > CARRY_S):
                 return None                                        # unknown rope or direction: never a blind climb
             act = "down" if ab.direction == "up" else "up"
-            limit = self._climb_limit(self.world.links[loc.rope])
-            why = f"on rope {loc.rope} after the abandoned climb on rope {ab.rope}: climbing back {act}"
-        elif loc.status == "UNCERTAIN":
-            s, w = self._sure, self._last_walk
-            if (s is None or s[0] != self.platform or now - s[3] > CARRY_S or abs(mk[1] - s[2]) > 1.0
-                    or w is None or now - w[1] > CARRY_S):
-                return None                                        # not reliably established: stay paused
-            act = "right" if w[0] == "left" else "left"
-            limit = self.cfg.step_s
-            a, b = self._span(self.platform, s[1])
-            if a < s[1] < b:
-                self.edges[(self.platform, w[0])] = s[1]           # the scan turns at the last confirmed spot
-            self.walk = None
-            why = (f"position not established ({loc.reason}); last confirmed on platform {self.platform} at "
-                   f"{s[1]:.1f} {now - s[3]:.1f} s ago: stepping back {act}")
-            if self.mode == "TRAVEL":
-                why += "; " + self._abandon("travel interrupted: position not established", now).reason
-        else:
-            return None
-        self._stepped = True
-        self._step = (act, now, limit, mk, now)
-        return Intent("RECOVER", act, why, self.platform, recovered="step back")
-
-    def _continue_step(self, mk, offset, loc, now):
-        """a bounded step in progress: keep its key until a platform reads, the marker stops moving (climb_no_move_s) or
-        its limit expires; then the normal rules decide."""
-        act, t0, limit, ref, tref = self._step
-        if mk is not None and abs(mk[0] - ref[0]) + abs(mk[1] - ref[1]) >= 0.5:
-            ref, tref = mk, now
-        if (mk is None or offset is None or loc.status in ("PLATFORM", "MISSING") or now - t0 > limit
-                or now - tref > self.cfg.climb_no_move_s):
-            self._step = None
-            return None
-        self._step = (act, t0, limit, ref, tref)
-        return Intent("RECOVER", act, f"step back {act} ({now - t0:.1f} s, bounded)", self.platform)
+            return ("step", "climb", act, self._climb_limit(self.world.links[loc.rope]), loc.rope,
+                    f"on rope {loc.rope} after the abandoned climb on rope {ab.rope}: climbing back {act}", None)
+        s, w = self._sure, self._last_walk
+        if (loc.status != "UNCERTAIN" or s is None or s[0] != self.platform or now - s[3] > CARRY_S
+                or abs(mk[1] - s[2]) > 1.0 or w is None or now - w[1] > CARRY_S):
+            return None                                            # not reliably established: stay paused
+        act = "right" if w[0] == "left" else "left"
+        a, b = self._span(self.platform, s[1])
+        why = (f"position not established ({loc.reason}); last confirmed on platform {self.platform} at "
+               f"{s[1]:.1f} {now - s[3]:.1f} s ago: stepping back {act}")
+        return "step", "walk", act, self.cfg.step_s, None, why, ((self.platform, w[0]), s[1]) if a < s[1] < b else None
+        #                                                          (the scan turns at the last confirmed spot)
 
     def _calibratable(self, gx, gy):
         """the start-up WALK TARGET: the nearest floor below lies within the a-priori range H_MIN..H_MAX and no rope
@@ -1346,26 +1313,49 @@ class Controller:
         return None
 
     def _recover(self, obs, offset, loc, now):
-        """ONE recovery episode for 'valid sensing, position not explained' (start-up + the Step 1 probe; contract:
-        C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_STARTUP_READINESS_REPORT.md section 1). Opens after startup_wait_s
-        (start-up) or probe_after_s (pause) of pause, the marker still (or within 1 px: a flicker must not keep the bound
-        from starting); never in strict validation, without recovery, on invalid sensing, LOCATED, during a step back,
-        nor at start-up on a merely carried registration. At start-up the calibration owns the decision while it makes
-        progress: no rung starts - at the opening or later - within startup_wait_s of its last sample (sample_t) or
-        where its rule samples with the current stance (Localizer.samples_here: the tick a walk's result sets it).
+        """ONE recovery episode for a navigation pause, the ONLY owner of its keys (start-up + the Step 1 probe; contract:
+        C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1_STARTUP_READINESS_REPORT.md section 1; M2.1: the edge rule and the step
+        back choose its FIRST rung - poc_readiness/M2_RECOVERY_OWNER.md). Opens at once with the edge rule's walk back
+        (_edge_choice), after step_after_s of pause with the step back (_step_choice: also on 'registration not
+        confirmed', anchored on a genuine reading), else after startup_wait_s (start-up) or probe_after_s (pause) of
+        pause, the marker still (or within 1 px: a flicker must not keep the bound from starting); never in strict
+        validation (there only the edge rule's own step, as before) or without recovery, on invalid sensing, LOCATED,
+        nor at start-up on a merely carried registration. ONE budget: a step back or edge walk is walk A of cycle 1, a
+        climb back closes cycle 1; nothing opens a second episode before it closes. At start-up the calibration owns
+        the decision while it makes progress: no rung starts - at the opening or later - within startup_wait_s of its
+        last sample (sample_t) or where its rule samples with the current stance (Localizer.samples_here).
         Rungs, each after the previous Response is done: walk A toward an explainable spot; walk B the other way after A
         answered 'none'; 'down' after A and B answered 'none' at the same spot, never while standing, before a platform
         only on that verified rope and once per episode (R-walk). No floor below the marker is NOT evidence of hanging
         (a standing marker shows none at a platform end): every 'down' needs the two walks' behavioural evidence (I3).
         'down' before a platform also needs the registration confirmed and the marker strictly still; it is held only
-        while the position moves down, and a response proves a response, not hanging. Never 'up' or a jump. 'moved' /
-        'fell' close the cycle; a walk's 'unknown' repeats once. probe_cycles cycles, then the FUNCTIONAL stop. Never a
-        transition."""
-        if self.cfg.validate_transitions or not self.cfg.recovery or self._located or self._step is not None:
+        while the position moves down, and a response proves a response, not hanging. Never 'up' (but the step back's
+        climb back after an abandoned 'down') or a jump. 'moved' / 'fell' close the cycle; a walk's 'unknown' repeats
+        once. probe_cycles cycles, then the FUNCTIONAL stop. Never a transition."""
+        if self.cfg.validate_transitions or not self.cfg.recovery:   # no episode: the edge rule's step as before
+            e = self._edge_choice(loc, now)
+            if e is None:
+                return None
+            self.edges[e[2][0]] = e[2][1]; self.walk = None
+            return Intent("SEARCH", e[0], e[1], self.platform, recovered="edge")
+        if self._located:
             return None
         ep = self.episode
         if ep is not None and ep.resp is not None:
+            if ep.resp.phase != "done":
+                return self._recover_continue(obs, offset, loc, now)   # the rung in progress goes first
             self._judge_rung(ep)
+        if ep is None:                                  # M2.1: the edge rule (at once) or the step back (step_after_s)
+            e = self._edge_choice(loc, now)             # chooses the first rung where it applies
+            ch = ("edge", "walk", e[0], self.cfg.step_s, None, e[1], e[2]) if e else self._step_choice(obs, offset,
+                                                                                                       loc, now)
+            if ch is not None:
+                cause, kind, key, limit, rope, why, edge = ch
+                if edge is not None:
+                    self.edges[edge[0]] = edge[1]
+                ep = self.episode = Episode(now, side_a=key if kind == "walk" else None)
+                return self._start_rung(ep, cause, kind, rope, None, limit, obs.marker[0] - loc.offset[0],
+                                        obs.marker[1] - loc.offset[1], now, why, key=key)
         if not self._sensing_ok(obs, offset, loc) or loc.status == "PLATFORM":
             return None
         first, startup = self.platform is None, self.platform is None and self.loc.height() is None
@@ -1426,23 +1416,29 @@ class Controller:
     def _start_rung(self, ep, cause, kind, rope, rope_x, limit, gx, gy, now, why, key="down"):
         ep.act = [cause, kind, key, now, limit, (gx, gy), now, rope, rope_x]
         ep.resp = Response(key, gx, gy, now); ep.seen_down = False
-        self.walk = None
-        self._stepped = True         # review SF1: no step back after a recovery rung in this episode (it would take the
-        #                              rung's walk for the bot's own and record a permanent turn point from it)
+        self.walk = None             # (review SF1: no step back after a rung - it only chooses an episode's first rung)
         if self.mode == "TRAVEL":                                   # the leg cannot go on from an unknown position
             why += "; " + self._abandon("travel interrupted: position not established", now).reason
-        return Intent("RECOVER", key, why, self.platform, recovered="startup step" if cause == "startup" else "probe")
+        return Intent("RECOVER", key, why, self.platform,
+                      recovered={"startup": "startup step", "pause": "probe", "step": "step back", "edge": "edge"}[cause])
 
     def _recover_continue(self, obs, offset, loc, now):
         """the rung in progress keeps its key until (start-up walk) the first step in its direction, or while standing a
-        calibration floor; (pause walk) a PLATFORM reading; ('down') PLATFORM or off the rope; always: climb_no_move_s
-        without movement, its limit, an invalid tick. Then it is released and its Response settles (_recover judges)."""
+        calibration floor; (pause, edge or step back walk; climb back) a PLATFORM reading; ('down') PLATFORM or off the
+        rope; always: climb_no_move_s without movement, its limit, an invalid tick (a step back: no marker, offset or
+        position - its own rule, the anchor is a genuine reading; its Response is then 'unknown'). Then it is released
+        and its Response settles (_recover judges)."""
         ep = self.episode; r = ep.resp
         cause, kind, key, t0, limit, ref, tref, rope, rope_x = ep.act
         name = ("start-up descent attempt" if kind == "down" and self.platform is None else   # before a platform: R-walk
-                ({"startup": "start-up step", "pause": "probe walk"}[cause] if kind == "walk" else "probe down"))
+                "probe down" if kind == "down" else
+                {"startup": "start-up step", "pause": "probe walk", "step": "step back", "edge": "edge step back"}[cause])
         if r.phase == "acting":
-            end = not r.valid or now - t0 > limit or not self._valid_tick(obs, offset, loc)
+            if cause == "step":
+                end = obs is None or obs.marker is None or offset is None or loc.offset is None or loc.status == "MISSING"
+            else:
+                end = not r.valid or not self._valid_tick(obs, offset, loc)
+            end = end or now - t0 > limit
             if not end:
                 gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
                 if kind == "down":
@@ -1452,7 +1448,7 @@ class Controller:
                 else:
                     if abs(gx - ref[0]) + abs(gy - ref[1]) >= MOVED_PX:
                         ref, tref = (gx, gy), now
-                    if cause == "pause":
+                    if cause != "startup":
                         end = loc.status == "PLATFORM"
                     elif self.stance == ("stand", None):
                         end = self.loc.calibration_floor(gx, gy) is not None

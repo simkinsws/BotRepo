@@ -167,11 +167,18 @@ class TestRunFourFreeze(unittest.TestCase):
         self.assertEqual((it.state, it.action), ("RECOVER", "left"))     # back the way it came (it walked right)
         self.assertIn("registration not confirmed", it.reason)
         self.assertLessEqual(r["t"] - SURE_T, 5.0)                       # anchored on a genuine reading <= CARRY_S old
-        rec = [r["t"] for r, it, _ in out if it.state == "RECOVER"]
+        # M2.1: the step back is the first rung of the ONE recovery episode - its key is bounded as before, then its
+        # Response settles without a key (RECOVER, 'released: settling'); on 'registration not confirmed' it can only
+        # be 'unknown' (K1), and no further rung starts on that invalid sensing
+        rec = [r["t"] for r, it, _ in out if it.state == "RECOVER" and it.action is not None]
         self.assertLessEqual(max(rec) - min(rec), MOVE.step_s)          # bounded
         self.assertEqual(ctl.edges.get((0, "right")), SURE_X)           # the scan turns at the last confirmed spot
         after = [it for r, it, _ in out if r["t"] > max(rec)]           # open-loop: the recorded picture never changes
-        self.assertTrue(after and all(it.state == "PAUSED" and it.action is None for it in after))
+        self.assertTrue(after and all(it.action is None for it in after))
+        self.assertTrue(all(it.state == "PAUSED" or "released: settling" in it.reason for it in after))
+        self.assertEqual(after[-1].state, "PAUSED")
+        self.assertEqual(ctl.episode.cycles, 0)                         # the one repeat of walk A is pending (unknown)
+        self.assertTrue(ctl.episode.retried)
         self.assertFalse([it for r, it, _ in out if r["t"] > FREEZE_T and it.accepted_level_change])
 
     def test_strict_validation_is_unchanged(self):
@@ -268,10 +275,12 @@ class TestRopeStepAfterAnAbandonedClimb(unittest.TestCase):
         # before Step 1 (2026-12-03) the bot then paused here for good; now bounded probes, then a FUNCTIONAL stop
         ctl, ses, recs = self.go(both=True)
         self.assertEqual(ses.events["step back"], 1)
-        step = [r["t"] for r in recs if r.get("recovered") == "step back" or (r["state"] == "RECOVER"
-                and "step back" in (r.get("reason") or ""))]
+        step = [r["t"] for r in recs if r.get("recovered") == "step back" or (r["state"] == "RECOVER" and r["held"]
+                and "step back" in (r.get("reason") or ""))]           # (M2.1: then its Response settles, no key)
         self.assertLessEqual(max(step) - min(step), MOVE.climb_no_move_s + 0.11)
-        self.assertEqual(ses.events["probe"], 3 * MOVE.probe_cycles)
+        # M2.1: ONE episode, ONE budget - the climb back is cycle 1, the probes run cycles 2 and 3 (before: a fresh
+        # budget of 3 probe cycles after the step back)
+        self.assertEqual(ses.events["probe"], 3 * (MOVE.probe_cycles - 1))
         self.assertFalse([r for r in recs if r["state"] == "RECOVER" and set(r["held"]) - {"left", "right", "down"}])
         stop = [r for r in recs if r["state"] == "LATCHED"]
         self.assertTrue(stop and stop[0]["reason"].startswith("recovery exhausted (functional stop"), stop[:1])
