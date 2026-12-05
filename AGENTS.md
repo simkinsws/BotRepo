@@ -1226,6 +1226,65 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
               - optional B3 reading stability;
               - acceptance A1-A5, with A5 live (FSoE + MS1) under a separate grant.
             - D-1 and P-10 stay mandatory open issues. No Phase B, grant or M2 started.
+          - M1c "evidence first" (user, 2026-12-05): the Phase A report is accepted, and gate C0 was not met. M1c-B is
+            NOT approved; B1, B2 and B3 wait for measurement results and review.
+            - Option B (the cross-map prior) is EXCLUDED from the current scope, with no switch.
+            - Preserved: the frozen detector; the demonstrated straight-rope, ladder and walk-through functionality.
+              No map-specific exceptions.
+            - None of these: M1c-B implementation, broad sweeps, blind tuning, detector change or training, Haste,
+              M2, merge or push.
+            - Evidence integrity (user): a controller state or a log message such as "climbing" never establishes a
+              traversal on its own. Success needs observed movement plus arrival evidence. Measured facts,
+              assumptions, hypotheses and unresolved questions are kept apart.
+            - Movement audit DONE (read-only; plan 2.1), with classifier v2 after an independent check.
+              - Files: `poc_readiness/m1c/movement_outcome.py` (the success rule `traversal()` is inside this hashed
+                file), `m1c/outcome_audit.py`, `m1c/test_vectors_v2.py` (17 / 17 pre-registered). Output:
+                `poc_out/m1c/v2/`.
+              - Data: 86 sessions, 147 presses, 96 accepted climbs.
+              - 95 of 96 accepted climbs are physically evidenced traversals: a keyed climb run on the leg's rope, no
+                fall, and a stable arrival on the destination floor by the geometry. That includes all 67 with
+                verified=True. The other one is a knock-back the controller marked verified=False. No fall was
+                counted.
+              - Common mode: 16 of the 95 moved only through the registration offset, the input the controller also
+                reads. Only video confirms those.
+              - The reason-string rule (census, Phase A) inflated 17 of 147 presses:
+                - 9 FSoE ladder-2 walk-through presses = 6 physical grabs of rope 3 (a wrong rope; rope identity, M4);
+                - the removed walking jump-grab;
+                - MS1 vines;
+                - 2 down presses.
+              - The Phase A tables are unchanged. The census is corrected.
+            - Independent audit check: NEEDS FIXES. Blocker B-1: the success rule lived in unhashed code, with no fall
+              check, and judged arrival by the localizer's label. All findings are fixed or pre-registered (plan
+              10.2). Re-check: READY, no blocker or major; minor fixes applied (attempt rules
+              with pre-registered vectors A1-A10, the leg-outcome mapping, the video reviewer's fixed answers; every
+              traversal needs the video check).
+            - Focused lab measurement PLAN, PROPOSED, NOT authorized:
+              `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1C_MEASUREMENT_PLAN.md`.
+              - FSoE at normal speed (no Haste); the c471dc1 controller unchanged; continuous video.
+              - Part A, 1 x 300 s: the existing tap probe (branch `ms/haste-tap-probe`, 7016a09 + e5957b8) at the warp
+                spawn.
+                - The camera is clamped there (MEASURED).
+                - The probe's tap-safe rule fails on FSoE's sloped rope platforms.
+              - Part B, 2 x 300 s: product movement-only sessions.
+              - Pre-registered rules, with hashes in the plan:
+                - integrity: success = `traversal()` + a blind video check; one category per physical attempt;
+                - validity and classification;
+                - the B1 / B2 / B3 decision rules: INSUFFICIENT first, then JUSTIFIED / NOT justified now / REJECTED /
+                  pending.
+                - The extraction code must reproduce attempt vectors A1-A10, gets an independent check, and is hashed
+                  before the grant request.
+              - Independent probe review: READY WITH FIXES, no blocker. Its major findings are handled by procedure and
+                analysis, with no code change:
+                - the watchdog end after the probe is done;
+                - the facing shift;
+                - the ladder-rail reference.
+              - Needs the user:
+                - the plan;
+                - the measurement branch `ms/m1c-measurement`: 31c4db8 + the two cherry-picks, tools / tests only;
+                - one grant: FSoE, 3 sessions, <= 300 s, 11 min, `--input --warp`.
+              - Readiness: the plan is READY for approval; the lab block is NOT ready until the extraction code is
+                checked and hashed.
+            - M1c, D-1 and P-10 remain unresolved functional requirements.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
