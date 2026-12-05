@@ -1329,6 +1329,13 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       behaviour; review MAJOR). The reviewer's 3-frame definition risks a functional stop for a hanging character.
       Recommended: accept d04cf2f as M2 and move this to M3 (snapshot and action policy).
     - Future (user): an offline read-only Classic compatibility checkpoint after M3; an integrated one after M5.
+    - ACCEPTED by the user (2026-12-05, option A) as the M2 OFFLINE checkpoint: tag `m2-recovery-owner-offline` =
+      d04cf2f. CONDITION: the standing vs hanging evidence issue stays OPEN as a MAJOR finding and a MANDATORY M3
+      requirement. Never downgrade it or claim it fixed; no patch cycle for it outside M3.
+    - Before M3: VM2, a focused lab validation of the M2 checkpoint (PLAN, NOT authorized:
+      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/VM2_LAB_VALIDATION_PLAN.md`). FSoE + HHG II, 1 DRY + 2 x 300 s input
+      each, production profile, pre-registered criteria and stops. The video storage needs a user action first. No
+      session before the user's authorization.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
