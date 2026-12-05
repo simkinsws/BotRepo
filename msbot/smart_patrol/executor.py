@@ -426,6 +426,8 @@ class SmartPatrolSession:
                else round(self.ctl.climb_offset(), 2),                            # this session's learned x offset
                "walk_speed": round(getattr(self.ctl, "walk_speed", 0.0), 2),     # measured walking speed (px/s)
                "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
+        ep, st = getattr(self.ctl, "episode", None), getattr(self.ctl, "stance", None)   # M2.3: the recovery episode
+        rec.update(episode=None if ep is None else [ep.id, ep.cycles], stance=None if st is None else list(st))
         if self.ctl.cfg.located_walk:                                     # P-10 (b): only with the switch on
             rec["located"] = getattr(self, "_located_note", None)
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)
