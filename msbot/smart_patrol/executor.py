@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .occlusion import OcclusionManager
-from .policy import LOCATED, MISSING, snapshot
+from .policy import LOCATED, MISSING, filtered, permit, snapshot
 from .rope_screen import entry_hit
 
 
@@ -148,9 +148,9 @@ class SmartPatrolSession:
     (FarmLoop._potions: one tap below the level, judged on later frames, 3 ineffective HP potions -> latched stop,
     MP -> MP potions off) runs through the same never-started FarmLoop helper and the same InputEngine (one sender).
     PLATFORM ONLY: a potion is sent only in FARM / TRAVEL with the position read on a platform, and (P-12,
-    2026-12-04) in a jump leg's approach to its take-off on its start platform (Controller.before_take_off - never
-    from the press on, never in a side jump's timed run-up); elsewhere the step still judges a pending potion but
-    sends nothing. Off by default (no key = nothing changes).
+    2026-12-04) in a jump leg's approach to its take-off on its start platform (never from the press on, never in a
+    side jump's timed run-up) - the policy's potion row (policy.permit on Controller.activity, M3.2); elsewhere the
+    step still judges a pending potion but sends nothing. Off by default (no key = nothing changes).
     C1 combat-path integration (2026-12-02):
       - perception failures end in a CONTROLLED stop with a blocker record (`blocker`, the log's end row) and ONE call of
         the optional `notify(text)`: character lost, HP unreadable, map not confirmed (texts unchanged), observations
@@ -162,7 +162,7 @@ class SmartPatrolSession:
     P-10 (OFF by default, SmartPatrolConfig.located_walk): the Occlusion Recovery Manager (occlusion.py, 2026-12-04;
     option (b) of 2026-12-03 is its patrol rung) owns the per-tick character state. A tick without a recognized
     character on which the game's marker still locates it (located.py) is LOCATED, never RECOGNIZED: the navigation
-    intent is suspended and only the ORM's authorization table may send a key - the located walk in patrol, else its
+    intent is suspended and only the policy's LOCATED row may send a key - the located walk in patrol, else its
     bounded marker-verified ladder (walk, the other way, 'down' only if no walk moved; never up, a jump, an attack or a
     potion). After a rung acted, the first RECOGNIZED tick reassesses (Controller.after_occlusion: an interrupted leg is
     given up, nothing reached while hidden is verified). lost_stop_s is UNCHANGED: it counts the time since the last
@@ -337,12 +337,13 @@ class SmartPatrolSession:
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
             if snap.identity == LOCATED:    # no character, no monsters, no screen measurement: the marker only. ONE call
-                it = self.orm.authorize(self.ctl.tick(obs, offset, None, now, None, located=self.orm,   # path (M2.2):
-                                                      keep_s=self.lim.stale_s, snap=snap))   # the intent is suspended;
-                self.events["located"] += 1                                  # the table authorizes walks / rung C
-                self.events["occlusion rung"] = self.orm.rungs
-            else:
+                it = self.ctl.tick(obs, offset, None, now, None, located=self.orm, keep_s=self.lim.stale_s, snap=snap)
+            else:                           # path (M2.2): the intent is suspended
                 it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine, snap=snap)
+            act = self.ctl.activity(it, combat=self.ex.cfg.allow_attack)   # M3.2: the controller's facts for the policy
+            if snap.identity == LOCATED:
+                it = filtered(it, snap, act)                                 # the policy's LOCATED row: walks / rung C
+                self.events["located"] += 1; self.events["occlusion rung"] = self.orm.rungs
             if it.recovered:
                 self.events[it.recovered] += 1
             if it.state == "ATTACK" or it.accepted_level_change:
@@ -357,16 +358,13 @@ class SmartPatrolSession:
                 self.engine.release_all(); self.stopped = self.stopped or it.reason
                 return self._w(now, it, "latched: keys released")
             if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
-                L = self.ctl.last_loc
-                walking = ((self.ctl.mode in ("FARM", "TRAVEL") and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED"))
-                           or (it.state == "JUMP" and self.ctl.before_take_off()))   # P-12: a jump leg's walk to its
-                on_platform = walking and L is not None and L.status == "PLATFORM" and snap.identity != LOCATED
-                #  take-off, never once pressed (P-10 (b): while located a potion is judged, never sent - walking only)
+                ok = permit(snap, "potion", act)[0]       # the policy's potion row (P-12 approach; never LOCATED)
                 self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
-                                          if on_platform else "dry_run", now)      # not on a platform: judge, send nothing
+                                          if ok else "dry_run", now)      # refused: judge, send nothing
                 if self.potion_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.potion_gate.status.stopped_reason))
-            if (it.action == "attack" and self.ex.cfg.allow_attack and self.attack_gate is not None
+            attack = permit(snap, "attack", act)[0]                     # the policy's attack row (the combat profile)
+            if (it.action == "attack" and attack and self.attack_gate is not None
                     and getattr(it, "decision", None) is not None):
                 self.engine.release_all()                                # no walking key during a turn tap / burst
                 bursts = self.attack_gate.status.attacks
@@ -384,7 +382,7 @@ class SmartPatrolSession:
                 kw = {"left": self.ex.cfg.key_left, "right": self.ex.cfg.key_right}.get(it.keep_walking)
                 if kw is not None and it.action is None and before == {kw}:  # C1: exactly that walk runs on its lease
                     sent = "still walking (no new information: the lease runs on, not renewed)"
-                elif self.ex.cfg.allow_attack and "attack" in toks:        # attacks ONLY through the gate above:
+                elif attack and "attack" in toks:                          # attacks ONLY through the gate above:
                     rest = "+".join(t for t in toks if t != "attack")       # no decision / no gate -> refused
                     if rest:
                         sent = self.ex.apply(replace(it, action=rest)) + "; attack refused: no farm-loop decision"

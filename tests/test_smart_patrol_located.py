@@ -23,6 +23,7 @@ from test_smart_patrol_stage2 import rig  # noqa: E402
 
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import Status, VitalObs  # noqa: E402
+from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.located import JX, LocatedTrack  # noqa: E402
@@ -218,7 +219,7 @@ class TestSessionLocated(unittest.TestCase):
         self.assertTrue(rec["located"].startswith("no: not in this state"))
         r = Rig()                                                              # patrol, ready - but the last
         r.step(lambda o, off: (o, (off[0], off[1], 0.75)))                     # recognition had an unconfirmed
-        self.assertTrue(r.ctl.located_ready())                                 # registration: no run to continue
+        self.assertTrue(P.located_allowed(r.ctl.activity()))                                 # registration: no run to continue
         rec = r.step(hide)
         self.assertEqual(rec["located"], "no: no unbroken run from a recognition")
         self.assertEqual(rec["sent"], "character missing: paused, keys released")
@@ -239,9 +240,9 @@ class TestSessionLocated(unittest.TestCase):
                 self.assertEqual(r.ctl.mode, mode)                             # suspended, not changed while hidden
         r = Rig()
         r.ctl.latched = "test latch"
-        self.assertFalse(r.ctl.located_ready())
+        self.assertFalse(P.located_allowed(r.ctl.activity()))
         r2 = Rig(cfg=SmartPatrolConfig(enabled=True, movement_only=True, located_walk=True, validate_transitions=True))
-        self.assertFalse(r2.ctl.located_ready())
+        self.assertFalse(P.located_allowed(r2.ctl.activity()))
         self.assertEqual(r2.step(hide)["sent"], "character missing: paused, keys released")
 
     def test_a_fall_while_located_sends_no_key(self):

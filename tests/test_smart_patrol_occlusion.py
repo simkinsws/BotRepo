@@ -30,6 +30,7 @@ from test_smart_patrol_stage2 import run_keys  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import CaptureStatus, Observation, Status, VitalObs  # noqa: E402
 from msbot.smart_patrol import occlusion as O  # noqa: E402
+from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
@@ -92,7 +93,14 @@ class View:
 
 def located_tick(orm, ctl, o, t):
     """the executor's one call path for a LOCATED tick (executor.py): the controller, then the table."""
-    return orm.authorize(ctl.tick(o, OFF, None, t, None, located=orm, keep_s=0.8))
+    it = ctl.tick(o, OFF, None, t, None, located=orm, keep_s=0.8)
+    return P.filtered(it, ctl.snap, ctl.activity(it))
+
+
+def authorize(orm, it):
+    """the policy's LOCATED row (M3.2; was OcclusionManager.authorize) with the ORM's rung-C flag."""
+    return P.filtered(it, P.Snapshot(P.LOCATED), P.Activity("patrol", verified=True, rung_down=orm.down,
+                                                            product=True, located_walk=True))
 
 
 def drive(path, ctl=None, orm=None, start=(50.0, 40.0), tick=TICK):
@@ -151,14 +159,14 @@ class TestBudgetAndTable(unittest.TestCase):
     def test_authorization_table(self):
         orm = O.OcclusionManager(0.8)
         for a in (None, "left", "right"):
-            self.assertEqual(orm.authorize(Intent("LOCATED", a)).action, a)
+            self.assertEqual(authorize(orm, Intent("LOCATED", a)).action, a)
         for a in ("down", "up", "jump", "jump_up", "tap_left", "tap_right", "attack", "right+up", "left+jump"):
-            it = orm.authorize(Intent("LOCATED", a, "x"))
+            it = authorize(orm, Intent("LOCATED", a, "x"))
             self.assertEqual((it.state, it.action, it.decision, it.keep_walking), ("PAUSED", None, None, None), a)
             self.assertIn("refused", it.reason)
         orm.down = True                                                          # (M2.2: rung C in progress)
-        self.assertEqual(orm.authorize(Intent("LOCATED", "down")).action, "down")
-        self.assertIsNone(orm.authorize(Intent("LOCATED", "up")).action)
+        self.assertEqual(authorize(orm, Intent("LOCATED", "down")).action, "down")
+        self.assertIsNone(authorize(orm, Intent("LOCATED", "up")).action)
 
 
 class TestLadder(unittest.TestCase):
@@ -279,7 +287,7 @@ class TestLadder(unittest.TestCase):
                 else:
                     self.assertFalse(rows[-1][1])                               # rung C over: cleared on the next tick
                 self.assertFalse(orm.down)                                      # ... cleared at the recognition
-                self.assertIsNone(orm.authorize(Intent("LOCATED", "down")).action)
+                self.assertIsNone(authorize(orm, Intent("LOCATED", "down")).action)
 
     def test_reassessment_only_after_a_rung_acted(self):
         acts, orm, ctl = drive([(50.0, 40.0)] * 3)                             # a brief gap: no rung
@@ -464,7 +472,7 @@ class TestReassessment(unittest.TestCase):
         self.assertEqual((it.recovered, c.mode, c.climb_advanced, c.stance), ("abandoned", "FARM", False, None))
         c2 = Controller(S.geojson("104030001"), FarmConfig(),
                         SmartPatrolConfig(enabled=True, located_walk=True, validate_transitions=True))
-        self.assertFalse(c2.located_ready())                                   # strict validation: never LOCATED
+        self.assertFalse(P.located_allowed(c2.activity()))                                   # strict validation: never LOCATED
 
     def test_jump_leg_ends_without_a_retry(self):
         c = self.ctl("100040000")

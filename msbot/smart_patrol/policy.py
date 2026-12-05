@@ -1,6 +1,7 @@
-"""M3.1 snapshot (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_POLICY.md; ARCHITECTURE_DECISION_2026-12-04.md 3.2, 4.1).
+"""M3 snapshot and policy table (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_POLICY.md; ARCHITECTURE_DECISION_2026-12-04.md
+3.2, 4.1, K5). Hard safety (the session's stops, InputEngine, release guard, grants, the Lie Detector rule) is NOT here.
 
-ONE record per tick of what is known about the observation, built ONCE by snapshot():
+M3.1 - ONE record per tick of what is known about the observation, built ONCE by snapshot():
   identity     RECOGNIZED  the unchanged recognition chain found the character (obs.player);
                LOCATED     no recognition, but the Occlusion Recovery Manager's evidence chain (located.LocatedTrack,
                            unchanged) locates it by the game's minimap marker - the session's verdict, passed in;
@@ -11,14 +12,30 @@ ONE record per tick of what is known about the observation, built ONCE by snapsh
                registration offset, and the localizer's verdict confirmed or carried (not 'no marker', 'no minimap' or
                'registration not confirmed'). Stale frames, a MISSING character and (combat sessions) unreadable HP
                never reach the controller: the session pauses first, every key released.
-Where: the session (executor.py) builds it at its identity decision, after its stops (unchanged order and clocks; the
-character-loss stop keeps its own clock), and passes it to Controller.tick; a direct caller of Controller.tick gets it
-from snapshot() on the same arguments. Sensing needs the localizer's verdict, so finalize() sets it ONCE per tick, in
-Controller._tick right after Localizer.locate; before that (and on ticks that never get there) it is None, read as
-not valid. Nothing here sends, permits or refuses an action."""
+Where: the session (executor.py) builds it MID-CHAIN, at its identity decision: after the stops up to the
+monster-picture stall; the 'character missing' pause, the D47 HP pause and the no-move / no-progress stops follow in
+their original order and clocks (the identity decides the missing pause; lead-accepted 2026-12-05). It is passed to
+Controller.tick; a direct caller of Controller.tick gets it from snapshot() on the same arguments. Sensing needs the
+localizer's verdict, so finalize() sets it ONCE per tick, in Controller._tick right after Localizer.locate; before
+that (and on ticks that never get there) it is None, read as not valid.
+
+M3.2 - permit(snap, action, act): ONE pure table of which action classes may go out; it can only remove actions.
+act is the controller's Activity (Controller.activity): the policy never reads modes, states or position labels.
+  row       RECOGNIZED                                        LOCATED (only if located_allowed)   MISSING
+  walk      yes                                               yes                                 no
+  vertical  yes                                               'down' only as the rung C in course no
+  jump/tap  yes                                               no                                  no
+  attack    the combat profile (the attack gate decides)      no                                  no
+  potion    patrol / travel / recover / jump approach, on a   no                                  no
+            platform (a jump approach: its start platform)
+located_allowed: the P-10 switch, product profile, not latched, a VERIFIED platform (P-10c: a candidate floor before
+a verified platform stays DENY). No key (None) is never refused. First version = the d04cf2f decisions on every tick."""
 from dataclasses import dataclass, replace
 
 RECOGNIZED, LOCATED, MISSING = "RECOGNIZED", "LOCATED", "MISSING"
+POTION_PHASES = ("patrol", "travel", "recover", "jump approach")
+ROWS = {"left": "walk", "right": "walk", "up": "vertical", "down": "vertical", "jump": "jump", "jump_up": "jump",
+        "tap_left": "tap", "tap_right": "tap", "attack": "attack", "potion": "potion"}
 
 
 @dataclass(frozen=True)
@@ -27,6 +44,18 @@ class Snapshot:
     foreground: object = None     # obs.foreground: True / False / None
     hp_readable: bool = False
     sensing: object = None        # None until finalize(); then True / False
+
+
+@dataclass(frozen=True)
+class Activity:
+    """the controller's facts for one tick (Controller.activity)."""
+    phase: str = "paused"         # patrol / travel / recover / climb / jump approach / jump air / paused / latched
+    on_platform: bool = False     # the tick's reading is a platform (a jump approach: the leg's start platform)
+    verified: bool = False        # a verified platform exists (Controller.platform)
+    rung_down: bool = False       # LOCATED: the recovery episode's rung C ('down') is in course
+    product: bool = False         # profile: product (recovery, no strict validation); False = strict
+    located_walk: bool = False    # profile: the P-10 switch (smart patrol enabled)
+    combat: bool = False          # profile: attacks authorised in this session; False = movement-only
 
 
 def snapshot(obs, located=False):
@@ -41,3 +70,34 @@ def finalize(snap, obs, offset, loc):
         obs is not None and snap.foreground is not False and obs.marker is not None and offset is not None
         and loc.offset is not None and loc.status != "MISSING"
         and not loc.reason.startswith("registration not confirmed")))
+
+
+def located_allowed(act):
+    """may a tick without recognition be LOCATED at all (the ORM asks before the tick; the LOCATED row again)."""
+    return act.located_walk and act.product and act.phase != "latched" and act.verified
+
+
+def permit(snap, action, act):
+    """(ok, why): may `action` (an Intent action, '+'-joined tokens, or 'potion') go out? why names the refused row."""
+    if action is None:
+        return True, ""
+    toks = action.split("+")
+    row = "+".join(ROWS.get(t, t) for t in toks)
+    if snap.identity == LOCATED:
+        if located_allowed(act) and (action in ("left", "right") or (action == "down" and act.rung_down)):
+            return True, ""
+        return False, f"located, not recognized: {row} refused ({action})"
+    if snap.identity != RECOGNIZED:
+        return False, f"not recognized: {row} refused ({action})"
+    if action == "potion" and not (act.on_platform and act.phase in POTION_PHASES):
+        return False, f"potion refused: {act.phase}" + ("" if act.on_platform else ", not read on a platform")
+    if "attack" in toks and not act.combat:
+        return False, "attack refused: movement-only profile"
+    return True, ""
+
+
+def filtered(it, snap, act):
+    """the Intent with a refused action removed: PAUSED, no key, the refusal named."""
+    ok, why = permit(snap, it.action, act)
+    return it if ok else replace(it, state="PAUSED", action=None, decision=None, keep_walking=None,
+                                 reason=f"{why} - {it.reason}")

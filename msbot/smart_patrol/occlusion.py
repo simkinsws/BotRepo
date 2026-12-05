@@ -13,11 +13,11 @@ The layers stay apart:
                               only - an uncertain estimate. No stance, no screen position, no transition;
                   MISSING     anything else: every key released, nothing sent (unchanged);
   intent        the controller's navigation (mode, leg, goal) - SUSPENDED while the character is not recognized;
-  authorization one table for every mode (authorize) and one recovery ladder (below).
+  authorization the policy table's LOCATED row (policy.permit, M3.2) and one recovery ladder (below).
 
 The ladder (LOCATED ticks only; M2.2: run by the ONE recovery episode, Controller._hidden - this module keeps the
-LOCATED evidence, the per-occlusion stillness history and ladder flag, the authorization row, the event counts and the
-ladder's constants; the session's unchanged 3 s character-loss stop bounds all of it):
+LOCATED evidence, the per-occlusion stillness history, ladder and rung-C flags, the event counts and the ladder's
+constants; the session's unchanged 3 s character-loss stop bounds all of it):
   - patrol (FARM): the located walk (Controller._located_walk) at once, as validated live (37 / 37 reacquired);
   - otherwise, or when that walk cannot go on: no key until the marker has been still for STILL_FRAMES LOCATED ticks
     (in flight, falling, knocked back or climbing: no key) AND START_S has passed since the last RECOGNIZED tick (a
@@ -42,8 +42,7 @@ evidence, makes the stance unknown and gives up an interrupted travel / climb / 
 paths; the episode's LOCATED cycle ends there (one budget) and the episode stays open until a confirmed platform.
 Whatever the unchanged localizer then confirms elsewhere is 'displaced' - never a verified transition. A gap in which
 no rung started resumes exactly as before (the short-gap rules are unchanged)."""
-from dataclasses import replace
-
+from . import policy as P
 from .located import LocatedTrack, world
 
 STILL_FRAMES = 5      # LOCATED ticks with the marker within STILL_PX in both axes before a ladder rung (the Step 1
@@ -54,12 +53,11 @@ RUNG_S = 0.7          # longest walk rung (both walks inside the 3 s stop at the
 NO_MOVE_S = 0.5       # a rung ends after this long without movement
 FALL_PX = 2.0         # a downward marker step this large in one tick ends a walk rung (a quantized marker on a
 #                       walkable slope steps at most 1 px per tick)
-LOCATED_KEYS = {None, "left", "right", "down"}     # the authorization table's LOCATED row ('down': rung C only)
 
 
 class OcclusionManager:
     """per session: the LOCATED evidence chain, the per-occlusion evidence the episode's ladder reads (consecutive ticks
-    without recognition), the authorization row and the event counts."""
+    without recognition) and the event counts."""
 
     def __init__(self, max_gap_s):
         self.track = LocatedTrack(max_gap_s)
@@ -86,7 +84,7 @@ class OcclusionManager:
 
     def unrecognized(self, ctl, obs, offset):
         """True = LOCATED, False = MISSING (self.note says why)."""
-        if not ctl.located_ready():
+        if not P.located_allowed(ctl.activity()):        # M3.2: the policy (was located_ready)
             self.track.reset()
             self.note = f"no: not in this state ({ctl.mode}" + (", no platform yet" if ctl.platform is None else "") + ")"
             return False
@@ -102,11 +100,3 @@ class OcclusionManager:
         h = self.hist[-n:]
         return (len(h) >= n and max(p[0] for p in h) - min(p[0] for p in h) <= STILL_PX
                 and max(p[1] for p in h) - min(p[1] for p in h) <= STILL_PX)
-
-    # ------------------------------------------------------------------ authorization
-    def authorize(self, it):
-        """the LOCATED row of the table: a walk, no key, or 'down' as rung C - anything else is refused (no key)."""
-        if it.action in LOCATED_KEYS and (it.action != "down" or self.down):
-            return it
-        return replace(it, state="PAUSED", action=None, decision=None, keep_walking=None,
-                       reason=f"located, not recognized: {it.action} refused - {it.reason}")

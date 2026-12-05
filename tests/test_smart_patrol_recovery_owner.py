@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smart_patrol_sim as S  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.smart_patrol.actions import MockActionSink  # noqa: E402
+from msbot.smart_patrol import policy as PL  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
@@ -64,7 +65,8 @@ class Mock:
             if hide is not None and hide(k):
                 o = replace(o, player=None)
                 assert orm.unrecognized(ctl, o, off), orm.note
-                it = orm.authorize(ctl.tick(o, off, None, t, None, located=orm, keep_s=0.8))
+                it = ctl.tick(o, off, None, t, None, located=orm, keep_s=0.8)
+                it = PL.filtered(it, ctl.snap, ctl.activity(it))       # the executor's call path (M3.2)
             else:
                 if cfg.located_walk:
                     due = ctl.episode is not None and ctl.episode.hid is not None

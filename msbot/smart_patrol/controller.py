@@ -157,7 +157,7 @@ class SmartPatrolConfig:
                                       # marks LOCATED (located.py: no recognition, the game's marker continuous since the
                                       # last recognition) the navigation intent is suspended and only the ORM's bounded,
                                       # marker-verified rungs may send a key (walks; 'down' only if no walk moved). Product
-                                      # mode only; the character-loss stop is unchanged (located_ready)
+                                      # mode only (policy.located_allowed); the character-loss stop is unchanged
 
 
 @dataclass(frozen=True)
@@ -361,7 +361,7 @@ class Controller:
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
-        self.snap = P.snapshot(None)                       # M3.1: this tick's policy.Snapshot (set by tick)
+        self.snap, self._occ = P.snapshot(None), None      # M3.1: this tick's policy.Snapshot; its ORM (LOCATED)
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -421,19 +421,22 @@ class Controller:
         return (self._product() and self.platform is not None and self.stance == ("stand", self.platform)
                 and not cause and (self.mode in ("FARM", "TRAVEL") or to_take_off))
 
-    def before_take_off(self):
-        """P-12 (2026-12-04): a jump leg in its APPROACH, with this tick's position read on its start platform (the
-        controller's own reading, Step 2 stance included): the character walks, taps or stands there before the jump.
-        Used by the session's potion gate only (H1 meant 'not jumping' = not airborne).
-          - Never from the press on: every press sets 'fly' in the same controller tick, before the gate runs.
-          - Never in a side jump's 'run' (its run-up): a blocking potion pulse there delays the tick's own key by
-            potion_tap_s and could skip the ~2 px press window (review, 2026-12-04).
-          - A walk-off is included until its fall SHOWS (map y >= start + 1 px); with the coarse x bias at an end, the
-            1-2 ticks just past the edge can still read the start platform, so a potion may go out at the start of
-            the fall there (no safety mechanism involved; the landing range already assumes the walk)."""
-        L = self.last_loc
-        return (self.mode == "JUMP" and self.jleg is not None and self.jphase == "approach"
-                and L is not None and L.status == "PLATFORM" and L.platform == self.jleg.start)
+    def activity(self, it=None, combat=False):
+        """M3.2: this tick's facts for the policy table (policy.Activity), after the tick from its Intent (before it,
+        it=None: profile, latch and platform only). 'jump approach' (P-12, 2026-12-04): a jump leg's APPROACH with this
+        tick's reading on its start platform (Step 2 stance included) - never from the press on (every press sets 'fly'
+        in the same tick), never in a side jump's 'run' (a potion pulse could skip the ~2 px press window); a walk-off
+        counts until its fall SHOWS (1-2 ticks past the edge can still read the start platform)."""
+        s, m, L, j = None if it is None else it.state, self.mode, self.last_loc, self.jleg
+        ph = ("latched" if s == "LATCHED" or (s is None and self.latched) else "paused" if s == "PAUSED" else
+              "climb" if s == "CLIMB" else
+              ("jump approach" if m == "JUMP" and j is not None and self.jphase == "approach" else "jump air")
+              if s == "JUMP" else
+              ("recover" if s == "RECOVER" else "patrol" if m == "FARM" else "travel") if m in ("FARM", "TRAVEL")
+              else "climb" if m == "CLIMB" else "jump air")
+        on = L is not None and L.status == "PLATFORM" and (ph != "jump approach" or L.platform == j.start)
+        return P.Activity(ph, on, self.platform is not None, self._occ is not None and self._occ.down, self._product(),
+                          self.cfg.enabled and self.cfg.located_walk, combat)
 
     def _stance(self, obs, loc, cause):
         """STEP 2 - a state estimate that needs evidence (ARCHITECTURE_REVIEW_2026-12-03.md section 8; STEP2 report).
@@ -522,16 +525,6 @@ class Controller:
                        left_bound_y=ya + off[1], right_bound_y=yb + off[1], edge_lookahead_px=la)
 
     # ------------------------------------------------------------------ main
-    def located_ready(self):
-        """P-10 (the Occlusion Recovery Manager, occlusion.py): may a tick without recognition be LOCATED at all? Only
-        with the switch on, in product mode, unlatched, once a platform is known (never at start-up). In EVERY mode the
-        navigation intent is suspended: patrol (FARM) runs the located walk, anything else the recovery episode's
-        LOCATED ladder (_hidden); the ORM's table authorizes. A climb is never continued or accepted on a LOCATED tick
-        (review B1, 9d7e091: a character frozen on the rope a little above the destination's standing height reads as
-        'settled')."""
-        return (self.cfg.enabled and self.cfg.located_walk and self._product() and not self.latched
-                and self.platform is not None)
-
     # --- the Occlusion Recovery Manager's entry points (occlusion.py) ---------------------------------------------
     def occlusion_position(self, obs, offset, now):
         """a LOCATED ladder tick: where the game's marker puts the character - an uncertain estimate. Read WITHOUT a
@@ -603,21 +596,21 @@ class Controller:
         is then None - the controller never receives a character it did not recognize. In patrol the located walk (a
         plain walk; anything else is turned into a pause); when it cannot go on, or in any other mode, the recovery
         episode's LOCATED ladder (_hidden, M2.2) - before any mode dispatch. A LOCATED tick never changes the platform,
-        starts or advances a leg. keep_s: the missed-character interrupt's (the executor's stale_s)."""
+        starts, continues or accepts a leg or a climb (review B1). Only where policy.located_allowed; the policy's
+        LOCATED row filters the result. keep_s: the missed-character interrupt's (the executor's stale_s)."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
         self.snap = snap if snap is not None else P.snapshot(obs, bool(located))
-        occ = located if self.snap.identity == P.LOCATED else None
+        occ = self._occ = located if self.snap.identity == P.LOCATED else None
         if occ is not None:                                   # M1: no valid response - a rung in progress ends 'unknown'
             self._interrupt_rung(now)                         # (not the episode's LOCATED rung); the stance before a
             self.stance = None if self.stance == ("stand", None) else self.stance   # platform is unsupported
-            if not self.located_ready():
+            if not P.located_allowed(self.activity()):
                 return self._pause("located, not recognized: nothing to do in this state")
             if self.mode != "FARM" or occ.ladder:
                 return self._hidden(obs, offset, now, occ, keep_s)
         it = self._tick(obs, offset, monsters, now, fine)
-        if occ is not None and it.action is not None and it.action not in ("left", "right"):
-            it = replace(it, state="PAUSED", action=None, decision=None, keep_walking=None,
-                         reason=f"located, not recognized: {it.action} released (walking only) - {it.reason}")
+        if occ is not None:                                   # the policy's LOCATED row: walks only (no rung C here)
+            it = P.filtered(it, self.snap, replace(self.activity(it), rung_down=False))
         if (self.n1_home and self.goal is not None and it.accepted_level_change and it.verified is not False
                 and it.accepted_level_change[0] in self.n1_home and it.accepted_level_change[1] not in self.n1_home):
             self.n1_trip = True                               # N1: a goal route left n1_home (verified): an excursion

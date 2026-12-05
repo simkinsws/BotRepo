@@ -26,6 +26,15 @@ POT = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=50.0, mp_potio
 BLANK = np.zeros((600, 800, 3), np.uint8)
 WALK = Intent("SEARCH", "right", "searching", 3)
 STAND = Intent("WAIT", None, "waiting", 3)            # standing: the session's 3 s no-movement watchdog stays out
+
+
+def approach(c):
+    """M3.2 (was Controller.before_take_off): the activity facts the potion row reads for a jump-leg tick - its
+    approach, read on its start platform."""
+    a = c.activity(Intent("JUMP"))
+    return a.phase == "jump approach" and a.on_platform
+
+
 UNREAD = object()
 
 
@@ -277,15 +286,15 @@ class TestJumpLegPotions(unittest.TestCase):
         self.assertIsNotNone(e, "the live failure's drop-through edge 9 -> 6")
         c._begin_drop(e, 9, Loc("PLATFORM", platform=9, x=107.5), 0.0, e.x)
         it = self.at(c, 107.5, 0.1)                                          # the live failure's walk back to x 79
-        self.assertIn(it.action, ("left", "tap_left")); self.assertTrue(c.before_take_off())
+        self.assertIn(it.action, ("left", "tap_left")); self.assertTrue(approach(c))
         x = (e.lo + e.hi) / 2
         it = self.at(c, x, 2.0)                                               # inside the interval, still moving
-        self.assertIsNone(it.action); self.assertTrue(c.before_take_off())
+        self.assertIsNone(it.action); self.assertTrue(approach(c))
         for other in (Loc("PLATFORM", platform=6, x=x), Loc("UNCERTAIN", x=x), Loc("ROPE", rope=5, x=x)):
-            c.last_loc = other; self.assertFalse(c.before_take_off(), other)  # approach, but not on the start
+            c.last_loc = other; self.assertFalse(approach(c), other)  # approach, but not on the start
         it = self.at(c, x, 2.1, still=True)                                   # the press tick: never
-        self.assertEqual(it.action, "down+jump"); self.assertFalse(c.before_take_off())
-        self.at(c, x, 2.2); self.assertFalse(c.before_take_off())             # in the air
+        self.assertEqual(it.action, "down+jump"); self.assertFalse(approach(c))
+        self.at(c, x, 2.2); self.assertFalse(approach(c))             # in the air
 
     def test_the_real_fsoe_side_jump_9_to_13_approach_only_never_the_run_up_or_its_press(self):
         c = self.real("100040000"); c.platform, c.height_trusted, c.walk_speed_steady = 9, True, 8.0
@@ -294,11 +303,11 @@ class TestJumpLegPotions(unittest.TestCase):
         s = 1 if e.direction == "right" else -1
         c._begin_jump(e, 9, Loc("PLATFORM", platform=9, x=tx + s * 3.0), 0.0, tx)
         it = self.at(c, tx + s * 3.0, 0.1)                                    # past it: walk to the run-up start
-        self.assertEqual(c.jphase, "approach"); self.assertTrue(c.before_take_off(), it.reason)
+        self.assertEqual(c.jphase, "approach"); self.assertTrue(approach(c), it.reason)
         it = self.at(c, tx - s * 1.0, 0.5)                                    # behind it: the run-up starts
-        self.assertEqual(c.jphase, "run"); self.assertFalse(c.before_take_off(), it.reason)
+        self.assertEqual(c.jphase, "run"); self.assertFalse(approach(c), it.reason)
         it = self.at(c, tx - s * 0.3, 0.6)                                    # under way, at the take-off: press
-        self.assertEqual(it.action, f"{e.direction}+jump"); self.assertFalse(c.before_take_off())
+        self.assertEqual(it.action, f"{e.direction}+jump"); self.assertFalse(approach(c))
 
     def test_a_real_walk_off_counts_until_its_fall_shows(self):
         from msbot.smart_patrol import jumps as JM
@@ -310,9 +319,9 @@ class TestJumpLegPotions(unittest.TestCase):
                 continue
             c._begin_drop(e, e.start, Loc("PLATFORM", platform=e.start, x=e.x), 0.0, e.x)
             it = self.at(c, e.x, 0.1, y=50.0)                                 # walking off, still on the platform
-            self.assertEqual(it.action, e.direction); self.assertTrue(c.before_take_off(), mid)
+            self.assertEqual(it.action, e.direction); self.assertTrue(approach(c), mid)
             it = self.at(c, e.x, 0.2, y=51.5)                                 # the fall shows: never
-            self.assertEqual(c.jphase, "fly"); self.assertFalse(c.before_take_off(), mid)
+            self.assertEqual(c.jphase, "fly"); self.assertFalse(approach(c), mid)
             return
         self.skipTest("no walk-off edge in the catalog maps tried")
 
