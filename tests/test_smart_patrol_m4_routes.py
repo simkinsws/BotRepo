@@ -12,7 +12,18 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import smart_patrol_sim as S  # noqa: E402
 import test_smart_patrol_jumps as J  # noqa: E402
+import test_smart_patrol_stage2 as T  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
+from msbot.smart_patrol.navigator import Leg  # noqa: E402
+from msbot.smart_patrol.world import State  # noqa: E402
+
+FSOE = "100040000"
+PRODUCT = SmartPatrolConfig(enabled=True)
+STRICT = SmartPatrolConfig(enabled=True, validate_transitions=True)
 
 
 class MissFirst(J.Body):
@@ -77,6 +88,85 @@ class TestJumpEdgeIsHeldNotRemoved(unittest.TestCase):
         self.assertIn((0, 9), c.jump_blocked)                             # held again (120 s) at the end
         tail = recs[-50:]
         self.assertTrue(any(r["held"] for r in tail), [r["reason"] for r in tail[-3:]])
+
+
+class LadderTwoTakesRopeThree(S.SimGame):
+    """SIMULATOR ASSUMPTION encoding the live SEQUENCE for FSoE ladder 2 / rope 3 (3.1 px apart, both 14 <-> 8): the M1c
+    audit's 6 video-confirmed grabs of rope 3 on ladder-2 legs, and all 11 recorded live 'on rope 3 instead of rope 2'
+    abandons ('reached rope 2 walking', 'grabbing rope 2 walking' x 2-3, then a rope-3 reading; e.g. batch_20261205-
+    182037 s02 at 52-55 s). The mock's walk-through turns back at the rope and never reaches rope 3, so the outcome is
+    encoded, not its dynamics: a walk-through never takes ladder 2; after up has been held within 1 px of it on 2
+    walk-through ticks in a row, the character is on rope 3, at its bottom. Single 'up' / 'down' presses, other ropes
+    and the rest of the mock physics are unchanged."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.near = self.swapped = 0
+
+    def _compound(self, act):
+        if self.s.rope is not None or "up" not in act.split("+") or self.s.platform != 14:
+            self.near = 0
+            return super()._compound(act)
+        ladder, x0, links = self.w.links[2]["x"], self.s.x, self.w.links
+        self.w.links = {k: v for k, v in links.items() if k != 2}
+        try:
+            out = super()._compound(act)
+        finally:
+            self.w.links = links
+        if self.s.rope is None and min(abs(x0 - ladder), abs(self.s.x - ladder)) <= 1.0:
+            self.near += 1
+            if self.near >= 2:
+                self.s = self.w.step(State(platform=14, x=links[3]["x"]), "CLIMB_UP"); self.swapped += 1; self.near = 0
+        else:
+            self.near = 0
+        return out
+
+
+def fsoe_climb(cfg, seconds):
+    """the real session, executor and InputEngine (fake keyboard) from FSoE platform 14 left of ladder 2; the supervised
+    test profile's climb cap (10) stays on, so the attempt count is the executor's own."""
+    g = LadderTwoTakesRopeThree(FSOE, 1, start=(14, 72.0))
+    return T.run_keys(FSOE, 1, seconds, cfg, game=g, limits=SessionLimits(max_seconds=1e9))
+
+
+class TestEquivalentRope(unittest.TestCase):
+    """M4.2: another VERIFIED rope linking the SAME two platforms as the leg's rope is the same transition."""
+
+    def test_rope_3_on_a_ladder_2_leg_climbs_to_8_verified(self):
+        """base: 'did not get onto rope 2' / 'on rope 3 instead of rope 2' - the leg is abandoned, rope 2 cools down."""
+        g, ctl, ses, kb, eng, recs = fsoe_climb(PRODUCT, 12.0)                   # one climb (the goal leg at ~6 s)
+        climb = [r["leg"] for r in recs if r["state"] == "CLIMB"]
+        self.assertEqual(climb[0][:2], [2, "up"], climb[:1])                     # the plan: ladder 2
+        self.assertEqual(g.swapped, 1, g.grabs)                                  # one grab, onto rope 3 (assumption)
+        self.assertEqual(climb[-1][:2], [3, "up"], climb[-1:])                   # the leg continued on rope 3
+        self.assertFalse([r["reason"] for r in recs if r["recovered"] or "instead of rope" in (r["reason"] or "")])
+        self.assertTrue([r for r in recs if "equivalent to rope 2" in (r["reason"] or "")])
+        self.assertEqual(J.changes(recs), [((14, 8), True)])                     # verified: observed climb + arrival
+        self.assertEqual((g.s.platform, g.s.rope), (8, None))                    # the mock's truth
+        self.assertEqual(ses.attempts, 1, ses.attempts)                          # the switch is NOT another attempt
+        self.assertFalse(ses.early, ses.early)                                   # no stop before the run's end
+
+    def test_no_climb_offset_sample_after_the_switch(self):
+        """a 3 px pair's identity is ambiguous: the climb that continued on rope 3 teaches no calibration."""
+        g, ctl, ses, kb, eng, recs = fsoe_climb(PRODUCT, 12.0)
+        self.assertTrue(J.changes(recs))
+        self.assertEqual(ctl.climb_offsets, [], ctl.climb_offsets)
+
+    def test_an_abandon_after_the_switch_holds_both_ropes(self):
+        """a climb that failed after continuing on rope 3 holds back rope 3 AND the planned rope 2 (otherwise the next
+        ladder-2 leg is planned at once and its walk-through lands on the same rope)."""
+        g = S.SimGame(FSOE, 1); c = Controller(g.j, FarmConfig(), PRODUCT); c.platform = 14
+        c.mode, c.leg = "CLIMB", Leg(3, 90.9, "up", 14, 8, "up", via=2)
+        it = c._abandon("stuck on rope 3: no progress while climbing", 10.0)
+        self.assertEqual(it.recovered, "abandoned")
+        self.assertEqual({k: c.nav.blocked.get(k) for k in (2, 3)}, {2: 70.0, 3: 70.0})
+        self.assertIn("rope 3 (and rope 2) avoided for 60 s", it.reason)
+
+    def test_strict_validation_still_latches(self):
+        g, ctl, ses, kb, eng, recs = fsoe_climb(STRICT, 60.0)
+        self.assertGreaterEqual(g.swapped, 1, g.grabs)
+        self.assertIn("on rope 3 instead of rope 2", ctl.latched or "", [r["reason"] for r in recs][-3:])
+        self.assertFalse(J.changes(recs))
 
 
 if __name__ == "__main__":

@@ -2077,8 +2077,9 @@ class Controller:
             if self.progress is None or abs(loc.y - self.progress[0]) >= 0.5:
                 if self.progress is not None and (loc.y > self.progress[0]) == (leg.direction == "down"):
                     self.climb_advanced = True
-                if self.progress is not None and obs.marker is not None and loc.offset is not None:
-                    # climbing on the leg's own rope: the game holds the character at the rope's x (calibration sample)
+                if self.progress is not None and obs.marker is not None and loc.offset is not None and leg.via is None:
+                    # climbing on the leg's own rope: the game holds the character at the rope's x (calibration sample;
+                    # never on an equivalent rope (M4.2): which of a 3 px pair holds the character is not established)
                     self.climb_offsets = (self.climb_offsets + [obs.marker[0] - (leg.x + loc.offset[0])])[-60:]
                 self.progress = (loc.y, now)
             elif now - self.progress[1] > self.cfg.climb_no_move_s:
@@ -2099,6 +2100,17 @@ class Controller:
                          or (other["top_platform"] if up else other["bottom_platform"]) == leg.start)):
                 return Intent("CLIMB", leg.direction, f"junction of rope {leg.rope} and stacked rope {loc.rope} "
                               f"(ambiguous: not progress, not arrival)", self.platform, leg)
+            alt = self.world.links.get(loc.rope)
+            if (not self.cfg.validate_transitions and loc.verified_link and alt is not None
+                    and (alt["bottom_platform"], alt["top_platform"]) == (mine["bottom_platform"], mine["top_platform"])):
+                # M4.2 (product): another VERIFIED rope linking the SAME two platforms is the same transition (FSoE ladder
+                # 2 / rope 3, 3.1 px apart: 11 live 'on rope 3 instead of rope 2' abandons, 6 grabs of rope 3 seen on
+                # video). The leg continues on that rope: start, destination and arrival rules unchanged; progress starts
+                # again; no calibration sample (`via`). Strict validation and every other rope: unchanged below.
+                self.leg = replace(leg, rope=loc.rope, x=alt["x"], via=leg.rope if leg.via is None else leg.via)
+                self.progress = None
+                return Intent("CLIMB", leg.direction, f"on rope {loc.rope}, equivalent to rope {leg.rope} (platforms "
+                              f"{leg.start} -> {leg.to}): the leg continues", self.platform, self.leg)
             return self._climb_failed(f"on rope {loc.rope} instead of rope {leg.rope}", now)
         if loc.status == "PLATFORM" and loc.platform == leg.start:
             started = self.progress[1] if self.progress else self.mode_t
@@ -2178,10 +2190,12 @@ class Controller:
         if rope is not None:
             n = self.abandon_count[rope] = self.abandon_count.get(rope, 0) + 1
             hold = self._hold(n); self.nav.block(rope, now + hold)
+            if self.leg.via is not None:                # M4.2: the planned rope leads onto this one - held back with it
+                self.nav.block(self.leg.via, now + hold)
             self.abandoned = self.leg if self.mode == "CLIMB" else None
             self.abandoned_t = now
-            tail = f", rope {rope} avoided for {hold:.0f} s" + (f" ({n} abandons since its last verified climb)"
-                                                                 if n > 1 else "")
+            tail = (f", rope {rope}" + (f" (and rope {self.leg.via})" if self.leg.via is not None else "")
+                    + f" avoided for {hold:.0f} s" + (f" ({n} abandons since its last verified climb)" if n > 1 else ""))
         self.mode, self.leg, self.attempts, self.walk = "FARM", None, 0, None
         self.flips, self.last_tap = 0, None; self.nav.reached = set()
         return Intent("WAIT", None, f"{why} - leg abandoned{tail}", self.platform, recovered="abandoned")

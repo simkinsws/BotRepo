@@ -351,7 +351,9 @@ class SmartPatrolSession:
             if self.ctl.mode != "CLIMB":
                 self._leg = None  # a new approach to the same rope is another attempt
             if it.leg is not None and it.leg != self._leg and it.state == "CLIMB":
-                self._leg = it.leg; self.attempts += 1
+                if self._leg is None or it.leg.via is None:    # M4.2: going on along an equivalent rope = the same attempt
+                    self.attempts += 1
+                self._leg = it.leg
                 if self.lim.max_climb_attempts is not None and self.attempts > self.lim.max_climb_attempts:
                     return self._w(now, it, self._stop(f"climb attempt limit {self.lim.max_climb_attempts}"))
             if it.state == "LATCHED":
