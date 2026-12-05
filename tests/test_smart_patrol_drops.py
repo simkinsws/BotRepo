@@ -104,14 +104,15 @@ class TestDropClosedLoop(unittest.TestCase):
         c, ses, kb, recs = run_phys(g, 120, SmartPatrolConfig(enabled=True, movement_only=True, drops=False))
         self.assertEqual({r["game_platform"] for r in recs if r["game_platform"] is not None}, {8, 14})
 
-    def test_a_down_jump_the_game_ignores_is_avoided_after_two_failures_and_nothing_counts(self):
+    def test_a_down_jump_the_game_ignores_is_held_back_after_two_failures_and_nothing_counts(self):
         g = game(drop_through=False)
         c, ses, kb, recs = run_phys(g, 240, CFG)
         t = transitions(recs)
         self.assertTrue(all(v for _, v, _ in t), t)
         self.assertFalse([x for x in g.landings if x[1] == "drop"])                  # the game never dropped
-        self.assertTrue(any(k[0] == 14 and k[1] == 0 for k in c.jump_blocked) or
-                        not [r for r in recs if "drop-through 14 -> 0" in (r["reason"] or "")])
+        tried = [r for r in recs if "drop-through 14 -> 0" in (r["reason"] or "")]
+        self.assertTrue(not tried or any(k[0] == 14 and k[1] == 0 for k in c.jump_until),   # M4.1: held back (a
+                        [r["reason"] for r in tried][-3:])                                    # hold, not a session block)
         self.assertIn((14, 0), [x for x, _, why in t if why.startswith("drop done")])  # the walk-off took over
         self.assertEqual(g.violations, [])
 

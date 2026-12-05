@@ -2102,13 +2102,15 @@ class Controller:
                               f"(ambiguous: not progress, not arrival)", self.platform, leg)
             alt = self.world.links.get(loc.rope)
             if (not self.cfg.validate_transitions and loc.verified_link and alt is not None
+                    and abs(alt["x"] - mine["x"]) <= 2 * ROPE_X
                     and (alt["bottom_platform"], alt["top_platform"]) == (mine["bottom_platform"], mine["top_platform"])):
-                # M4.2 (product): another VERIFIED rope linking the SAME two platforms is the same transition (FSoE ladder
-                # 2 / rope 3, 3.1 px apart: 11 live 'on rope 3 instead of rope 2' abandons, 6 grabs of rope 3 seen on
-                # video). The leg continues on that rope: start, destination and arrival rules unchanged; progress starts
-                # again; no calibration sample (`via`). Strict validation and every other rope: unchanged below.
+                # M4.2 (product): another VERIFIED rope linking the SAME two platforms, so close that the two ropes'
+                # reading zones (ROPE_X each) touch, is the same transition (FSoE ladder 2 / rope 3, 3.1 px apart: 11 live
+                # 'on rope 3 instead of rope 2' abandons, 6 grabs of rope 3 seen on video). The leg continues on that rope:
+                # start, destination and arrival rules unchanged; the progress baseline is kept (a ROPE reading's y is the
+                # marker's, whichever rope is named); `via` = the planned rope for the rest of the leg (no calibration
+                # sample). Strict validation, far twins and every other rope: unchanged below.
                 self.leg = replace(leg, rope=loc.rope, x=alt["x"], via=leg.rope if leg.via is None else leg.via)
-                self.progress = None
                 return Intent("CLIMB", leg.direction, f"on rope {loc.rope}, equivalent to rope {leg.rope} (platforms "
                               f"{leg.start} -> {leg.to}): the leg continues", self.platform, self.leg)
             return self._climb_failed(f"on rope {loc.rope} instead of rope {leg.rope}", now)
@@ -2190,11 +2192,12 @@ class Controller:
         if rope is not None:
             n = self.abandon_count[rope] = self.abandon_count.get(rope, 0) + 1
             hold = self._hold(n); self.nav.block(rope, now + hold)
-            if self.leg.via is not None:                # M4.2: the planned rope leads onto this one - held back with it
-                self.nav.block(self.leg.via, now + hold)
+            via = self.leg.via if self.leg.via != rope else None   # M4.2: the planned rope leads onto this one -
+            if via is not None:                                     # held back with it
+                self.nav.block(via, now + hold)
             self.abandoned = self.leg if self.mode == "CLIMB" else None
             self.abandoned_t = now
-            tail = (f", rope {rope}" + (f" (and rope {self.leg.via})" if self.leg.via is not None else "")
+            tail = (f", rope {rope}" + (f" (and rope {via})" if via is not None else "")
                     + f" avoided for {hold:.0f} s" + (f" ({n} abandons since its last verified climb)" if n > 1 else ""))
         self.mode, self.leg, self.attempts, self.walk = "FARM", None, 0, None
         self.flips, self.last_tap = 0, None; self.nav.reached = set()

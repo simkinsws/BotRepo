@@ -218,7 +218,10 @@ class TestExcursion(unittest.TestCase):
                      "the B0 / B1 recordings are not here")
 class TestRecorded(unittest.TestCase):
     def test_identical_up_to_the_first_n1_goal(self):
-        for d, mid, first in ((F.B0_FSOE, FSOE, "monster goal: platform 21"), (F.B1_S1, FSOE, "monster goal: platform 21"),
+        # B0 FSoE (M4.2, 2026-12-05): at 119.2 s both runs now continue on rope 3, equivalent to rope 2, instead of
+        # abandoning the leg, so the N1 goal toward 21 at 125.2 s no longer arises; the first difference is the N1 jump
+        # 8 -> 5 toward platform 26 at 200.5 s - still an N1 goal (base: 'monster goal: platform 21')
+        for d, mid, first in ((F.B0_FSOE, FSOE, "monster goal: platform 26"), (F.B1_S1, FSOE, "monster goal: platform 21"),
                               (F.B1_S2, FSOE, "monster goal: platform 5"), (F.B0_HHG2, HHG2, None)):
             _, on = F.replay(d, mid)
             _, off = F.replay(d, mid, rope_jumps=False)

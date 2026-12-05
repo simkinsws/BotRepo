@@ -146,6 +146,7 @@ class TestClosedLoop(unittest.TestCase):
         c, recs, kb = run(b, 120.0)
         self.assertFalse(changes(recs))
         self.assertIn((0, 9), c.jump_until)                       # M4.1: held back (60 s at ~58 s), never removed
+        self.assertTrue([r for r in recs if "(edge held back for 60 s)" in (r["reason"] or "")])   # (review: logged)
         self.assertLessEqual(b.jumps, c.cfg.jump_tries)
         tail = recs[-50:]                                          # still patrolling afterwards, not paused
         self.assertTrue(any(r["held"] for r in tail), [r["reason"] for r in tail[-3:]])

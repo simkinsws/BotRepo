@@ -18,6 +18,7 @@ import test_smart_patrol_stage2 as T  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
+from msbot.smart_patrol.localize import ROPE_X, Loc  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
 from msbot.smart_patrol.world import State  # noqa: E402
 
@@ -161,6 +162,39 @@ class TestEquivalentRope(unittest.TestCase):
         self.assertEqual(it.recovered, "abandoned")
         self.assertEqual({k: c.nav.blocked.get(k) for k in (2, 3)}, {2: 70.0, 3: 70.0})
         self.assertIn("rope 3 (and rope 2) avoided for 60 s", it.reason)
+
+    def direct(self, mid, rope):
+        """a product controller climbing `rope` up from its bottom platform (decision level, no game)."""
+        c = Controller(S.geojson(mid), FarmConfig(), PRODUCT); r = c.world.links[rope]
+        c.platform, c.mode, c.mode_t = r["bottom_platform"], "CLIMB", 0.0
+        c.leg = Leg(rope, r["x"], "up", r["bottom_platform"], r["top_platform"], "up")
+        return c
+
+    def test_the_switch_keeps_the_progress_baseline_and_a_switch_back_keeps_via(self):
+        """(review m4) a ROPE reading's y is the marker's whichever rope is named, so the baseline is kept; back on the
+        planned rope the leg still carries `via` (no calibration sample) and an abandon names one rope."""
+        c = self.direct(FSOE, 2); c.progress = (140.0, 0.5)
+        it = c._climb(None, Loc("ROPE", rope=3, y=139.0, verified_link=True), 1.0)
+        self.assertIn("equivalent to rope 2", it.reason)
+        self.assertEqual((c.leg.rope, c.leg.via, c.progress), (3, 2, (140.0, 0.5)))
+        c._climb(None, Loc("ROPE", rope=2, y=138.5, verified_link=True), 1.1)
+        self.assertEqual((c.leg.rope, c.leg.via), (2, 2))
+        it = c._abandon("stuck on rope 2: no progress while climbing", 10.0)
+        self.assertIn(", rope 2 avoided for 60 s", it.reason)
+        self.assertNotIn("and rope", it.reason)
+
+    def test_a_far_twin_is_still_a_wrong_rope(self):
+        """(review M2) the catalog has 4 pairs of verified ropes linking the same two platforms; only FSoE 2 / 3 lies
+        within 2 x ROPE_X (their reading zones touch). A reading of a far twin (MS1 vines 7 / 9, 11.3 px) is not the
+        measured confusion: the leg is abandoned as before."""
+        c = self.direct("107000401", 7)
+        a, b = c.world.links[7], c.world.links[9]
+        self.assertEqual((a["bottom_platform"], a["top_platform"]), (b["bottom_platform"], b["top_platform"]))
+        self.assertGreater(abs(a["x"] - b["x"]), 2 * ROPE_X)                         # 11.3 px: a far twin
+        it = c._climb(None, Loc("ROPE", rope=9, y=c.world.links[9]["bottom"] - 2, verified_link=True), 1.0)
+        self.assertEqual(it.recovered, "abandoned", it.reason)
+        self.assertIn("on rope 9 instead of rope 7", it.reason)
+        self.assertIsNone(c.leg)
 
     def test_strict_validation_still_latches(self):
         g, ctl, ses, kb, eng, recs = fsoe_climb(STRICT, 60.0)

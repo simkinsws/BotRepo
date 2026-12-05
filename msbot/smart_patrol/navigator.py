@@ -24,7 +24,7 @@ class Leg:
     to: int                  # platform it must end on
     entry: str = None        # "down" | "up" | "jump_up" - how the rope is entered
     window: float = None     # screen search half-width (minimap px) around x; None = the detector's own default
-    via: int = None          # M4.2: the planned rope, when the leg continues on an equivalent one (same two platforms)
+    via: int = None          # M4.2: the planned rope, once the leg continued on an equivalent one (kept for the leg)
 
 
 class Navigator:
