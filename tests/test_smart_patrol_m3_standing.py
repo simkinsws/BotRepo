@@ -92,7 +92,6 @@ class TestMajorStandingAfterARopeArrival(unittest.TestCase):
         self.assertEqual([r["action"] for r in rungs[:2]], ["left", "right"])     # walks A and B of cycle 1
         self.assertTrue(all(r["stance"] == ["stand", 8] for r in rungs))
 
-    @unittest.expectedFailure    # target M3.3: OBSERVED at 45d1879 - 'down' at 24.8 s (probe 1.3), truth: platform 8
     def test_a_no_vertical_key_while_standing(self):
         bad = [(r["t"], (r["reason"] or "")[:20], r["game_platform"]) for r in self.rows
                if r["t"] > self.st["arr"][0] and standing(r) and vertical(r)]

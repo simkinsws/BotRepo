@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .occlusion import OcclusionManager
-from .policy import LOCATED, MISSING, filtered, permit, snapshot
+from .policy import LOCATED, MISSING, asked, filtered, snapshot
 from .rope_screen import entry_hit
 
 
@@ -219,7 +219,7 @@ class SmartPatrolSession:
         return why
 
     def tick(self, obs, offset, monsters, fine=None, *, image=None):
-        self.snap = None; self._located_note = None
+        self.snap = self._located_note = None; self.refused = []   # refused: this tick's policy refusals (MINOR-4)
         rec = self._tick(obs, offset, monsters, fine, image=image)
         if getattr(obs, "player", None) is None and (self.snap is None or self.snap.identity != LOCATED):
             self.located.reset()          # P-10 (b): LOCATED is an UNBROKEN run of ticks that began at a recognition
@@ -340,10 +340,10 @@ class SmartPatrolSession:
                 it = self.ctl.tick(obs, offset, None, now, None, located=self.orm, keep_s=self.lim.stale_s, snap=snap)
             else:                           # path (M2.2): the intent is suspended
                 it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine, snap=snap)
-            act = self.ctl.activity(it, combat=self.ex.cfg.allow_attack)   # M3.2: the controller's facts for the policy
-            if snap.identity == LOCATED:
-                it = filtered(it, snap, act)                                 # the policy's LOCATED row: walks / rung C
+            if snap.identity == LOCATED:    # ONE record: the controller finalized this object in place (MINOR-1)
+                it = filtered(it, snap, self.ctl.activity(it, combat=self.ex.cfg.allow_attack))   # LOCATED row
                 self.events["located"] += 1; self.events["occlusion rung"] = self.orm.rungs
+            act = self.ctl.activity(it, combat=self.ex.cfg.allow_attack)   # M3.2: the FINAL intent's facts (MINOR-2)
             if it.recovered:
                 self.events[it.recovered] += 1
             if it.state == "ATTACK" or it.accepted_level_change:
@@ -358,12 +358,12 @@ class SmartPatrolSession:
                 self.engine.release_all(); self.stopped = self.stopped or it.reason
                 return self._w(now, it, "latched: keys released")
             if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
-                ok = permit(snap, "potion", act)[0]       # the policy's potion row (P-12 approach; never LOCATED)
+                ok = asked(snap, "potion", act, self.refused)   # the policy's potion row (P-12 approach; never LOCATED)
                 self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
                                           if ok else "dry_run", now)      # refused: judge, send nothing
                 if self.potion_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.potion_gate.status.stopped_reason))
-            attack = permit(snap, "attack", act)[0]                     # the policy's attack row (the combat profile)
+            attack = "attack" in (it.action or "").split("+") and asked(snap, "attack", act, self.refused)   # attack row
             if (it.action == "attack" and attack and self.attack_gate is not None
                     and getattr(it, "decision", None) is not None):
                 self.engine.release_all()                                # no walking key during a turn tap / burst
@@ -426,6 +426,7 @@ class SmartPatrolSession:
                "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
         ep, st = getattr(self.ctl, "episode", None), getattr(self.ctl, "stance", None)   # M2.3: the recovery episode
         rec.update(episode=None if ep is None else [ep.id, ep.cycles], stance=None if st is None else list(st))
+        rec.update({"refused": list(self.refused)} if getattr(self, "refused", None) else {})   # MINOR-4: refusals
         if self.ctl.cfg.located_walk:                                     # P-10 (b): only with the switch on
             rec["located"] = getattr(self, "_located_note", None)
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)

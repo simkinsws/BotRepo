@@ -107,8 +107,8 @@ class JumpProbe(Controller):
     def _goto(self, phase, now):
         self.phase, self.t_phase = phase, now
 
-    def tick(self, obs, offset, monsters, now, fine=None, snap=None):    # snap: the session's (M3.1); the probe's
-        mk = obs.marker if obs is not None else None                     # own rules below do not read it
+    def tick(self, obs, offset, monsters, now, fine=None, snap=None):    # snap: the session's (M3.1), kept as its ONE
+        self.snap = snap or self.snap; mk = obs.marker if obs is not None else None  # record; the probe's rules ignore it
         self.last_loc = self.loc.locate(mk, offset, now=now) if mk is not None else None
         if self.latched:
             return Intent("LATCHED", None, self.latched)

@@ -29,7 +29,7 @@ from . import policy as P
 from . import sightings as SG
 from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 from .monster_source import usable
-from .response import MOVED_PX, Response
+from .response import FELL_PX, MOVED_PX, Response
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 CAUSE_S = 1.5            # Step 2: a stance change needs the bot's own up / down / jump within this window. The same
@@ -345,6 +345,7 @@ class Controller:
         self.episode = None                                # M1: the recovery episode (Episode) or None
         self._stand_ref = None                             # M1: map position that supports the stance ('stand', None)
         self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
+        self._wrun = self._walked_t = None                 # M3.3: the plain-walk run's reference; its standing evidence
         self.height_trusted = False                        # T1: height confirmed at a spot with ONE floor height in range
         self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
         self.jrun = None                                   # marker x where the current side-jump run began
@@ -384,7 +385,7 @@ class Controller:
         #                                                     wait restarts (it counts from _pause_t)
         self._interrupt_rung(self._seen_t)                  # M1: a rung in progress is released; its result is unknown
         self.stance = None if self.stance == ("stand", None) else self.stance   # M1: needs unbroken evidence
-        self._run = []                                      # walking speed: consecutive frames only
+        self._run = []; self._wrun = None                   # walking speed / M3.3 walk evidence: consecutive frames only
         self._kw_side = None                                # the session released the keys: no walk runs on
         if self._cause_t is not None and self._seen_t is not None and self._seen_t - self._cause_t <= CAUSE_S:
             self.stance = None                              # Step 2: the response to the bot's own up / down / jump may
@@ -433,7 +434,7 @@ class Controller:
               ("jump approach" if m == "JUMP" and j is not None and self.jphase == "approach" else "jump air")
               if s == "JUMP" else
               ("recover" if s == "RECOVER" else "patrol" if m == "FARM" else "travel") if m in ("FARM", "TRAVEL")
-              else "climb" if m == "CLIMB" else "jump air")
+              else "climb" if m == "CLIMB" else "other")      # review MINOR-5: no row allows 'other' (as 'jump air')
         on = L is not None and L.status == "PLATFORM" and (ph != "jump approach" or L.platform == j.start)
         return P.Activity(ph, on, self.platform is not None, self._occ is not None and self._occ.down, self._product(),
                           self.cfg.enabled and self.cfg.located_walk, combat)
@@ -458,7 +459,7 @@ class Controller:
         if self.mode == "CLIMB" and self.leg is not None and self.climb_advanced:
             self.stance = ("hang", self.leg.rope)
         elif cause and (loc.offset is None or loc.reason.startswith("registration not confirmed")):
-            self.stance = None
+            self.stance = None      # deliberately NOT snap.sensing (MINOR-3): identity - this check ignores foreground
         if (not self._standing(cause) or obs is None or obs.marker is None or loc.offset is None
                 or not (loc.status == "ROPE" or loc.reason.startswith(("between surfaces", "no surface below")))):
             return None
@@ -511,6 +512,18 @@ class Controller:
                 self._steady = (self._steady + [self.walk_speed])[-60:]
                 if len(self._steady) >= 3:
                     self.walk_speed_steady = statistics.median(self._steady)
+
+    def _walk_proof(self, obs, loc, now):
+        """M3.3 standing evidence (K2) for _upright: the bot's own plain walk moved the map x >= MOVED_PX its key's way
+        at a map height within FELL_PX, valid RECOGNIZED ticks, one horizontal offset; dated by the run's FIRST frame."""
+        w, side = self._wrun, self._prev_walk
+        if not self._valid_tick() or side not in ("left", "right"):
+            self._wrun = None; return
+        gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
+        if w is None or w[3:] != (loc.offset[0], side):
+            self._wrun = w = (now, gx, gy, loc.offset[0], side)
+        if (gx - w[1]) * (1 if side == "right" else -1) >= MOVED_PX and abs(gy - w[2]) < FELL_PX:
+            self._walked_t = w[0]
 
     def _turn_margin(self):
         """the speed-aware turn margin (D72): a walk glides on after its release, so it turns / stops this far before a
@@ -568,7 +581,7 @@ class Controller:
         step back may reverse a walk from before the occlusion until the next genuine platform reading (review m2, as
         the Step 1 probe's SF1). Returns that Intent (for the log and the session's event counts) or None in patrol."""
         self.interrupt_observation()                               # keep_s 0: no climb evidence survives
-        self.stance = None; self.walk = None
+        self.stance = None; self.walk = None; self._walked_t = None     # M3.3: rung C's 'down' sets no _cause_t
         self._sure = self.abandoned_t = None    # M2.1 (was the flag _stepped): the step back's anchors - a genuine
         #   platform reading (set again by the next one) and an abandoned climb - never date from before the occlusion
         ep = self.episode
@@ -747,7 +760,7 @@ class Controller:
                 and obs is not None and obs.marker is not None
                 and self._single_floor(loc.x, obs.marker[1] - loc.offset[1])):
             self.height_trusted = True       # T1 dependency: never a jump leg on a height that is only ambiguous
-        self._track_speed(loc, stable, now)
+        self._track_speed(loc, stable, now); self._walk_proof(obs, loc, now)
         if loc.status == "PLATFORM" and self.platform is not None and loc.platform == self.platform:
             self._last_plat = (self.platform, loc.x, now)
         if stable is not None and self.platform is not None and stable != self.platform:      # S4
@@ -1279,9 +1292,10 @@ class Controller:
 
     # --- M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8): ONE recovery episode, one ladder, one budget ------------
     def _upright(self):
-        """M2.3c (I3: 'down' rungs, climb back): ('stand', None), or ('stand', platform), no up / down / jump since."""
-        return self.stance == ("stand", None) or (self.stance == ("stand", self.platform) and self._stand_t is not None
-                                                  and (self._cause_t is None or self._cause_t < self._stand_t))
+        """M2.3c (I3: 'down' rungs, climb back): ('stand', None), or ('stand', platform) or M3.3 the bot's own walk that
+        moved at an unchanged height (_walk_proof), each dated after the bot's last up / down / jump (_cause_t)."""
+        c, t = self._cause_t, self._stand_t if self.stance == ("stand", self.platform) else None
+        return self.stance == ("stand", None) or any(e is not None and (c is None or c < e) for e in (t, self._walked_t))
 
     def _valid_tick(self):
         """a tick a Response may judge (M1 contract 1.5): the tick's snapshot - valid sensing, a RECOGNIZED character."""

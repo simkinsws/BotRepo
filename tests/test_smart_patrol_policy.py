@@ -65,6 +65,13 @@ class TestRows(unittest.TestCase):
             good, why = P.permit(snap, action, replace(PATROL, phase="climb"))
             self.assertFalse(good, (snap, action)); self.assertIn(row, why)
 
+    def test_asked_records_the_refusal(self):
+        """review MINOR-4: the session's permission call keeps the refused row's reason for its session row."""
+        refused = []
+        self.assertTrue(P.asked(REC, "left", PATROL, refused)); self.assertEqual(refused, [])
+        self.assertFalse(P.asked(REC, "attack", PATROL, refused))
+        self.assertEqual(refused, ["attack refused: movement-only profile"])
+
     def test_located_allowed(self):
         self.assertTrue(P.located_allowed(PATROL))
         for k, v in (("located_walk", False), ("product", False), ("phase", "latched"), ("verified", False)):
@@ -86,7 +93,8 @@ class TestActivity(unittest.TestCase):
         c.platform, c.last_loc = 3, Loc("PLATFORM", platform=3, x=50.0)
         for mode, state, ph in (("FARM", "SEARCH", "patrol"), ("TRAVEL", "TRAVEL", "travel"),
                                 ("FARM", "RECOVER", "recover"), ("TRAVEL", "CLIMB", "climb"), ("CLIMB", "WAIT", "climb"),
-                                ("FARM", "PAUSED", "paused"), ("FARM", "LATCHED", "latched"), ("JUMP", "JUMP", "jump air")):
+                                ("FARM", "PAUSED", "paused"), ("FARM", "LATCHED", "latched"), ("JUMP", "JUMP", "jump air"),
+                                ("JUMP", "WAIT", "other")):                  # MINOR-5: a pair no row lists
             c.mode = mode
             a = c.activity(Intent(state))
             self.assertEqual((a.phase, a.on_platform, a.verified, a.product), (ph, True, True, True), (mode, state))
@@ -109,13 +117,24 @@ class TestStructure(unittest.TestCase):
                 parts.append(ast.unparse(n))                                   # the whole potion block
             elif isinstance(n, ast.If) and "'attack'" in ast.unparse(n.test):
                 parts.append(ast.unparse(n.test))                               # the attack permission conditions
-            elif isinstance(n, ast.Call) and getattr(n.func, "id", None) in ("permit", "filtered"):
+            elif isinstance(n, ast.Call) and getattr(n.func, "id", None) in ("permit", "filtered", "asked"):
                 parts.append(ast.unparse(n))
         self.assertGreaterEqual(len(parts), 5)
         for p in parts:
             for bad in ("ctl.mode", "it.state", "last_loc", "L.status", "loc.status", "before_take_off",
                         "located_ready"):
                 self.assertNotIn(bad, p, p)
+
+    def test_the_session_reads_one_finalized_record(self):
+        """review MINOR-1 / 2 / 4 (closed loop, M3.4 runner, no key leaves the fake keyboard): after the controller's
+        tick the session holds the controller's finalized snapshot, and a refused potion row is logged on its row."""
+        import test_smart_patrol_m2_scenarios as M2
+        import test_smart_patrol_m3_scenarios as M3
+        g = S.SimGame(M2.FSOE, 1, start=(14, 75.0), n_monsters=0, **M2.LAG)
+        ctl, ses, kb, ex, rows = M3.run(g, 4.0, combat=True)
+        self.assertIs(ses.snap, ctl.snap); self.assertIs(ses.snap.sensing, True)
+        ref = [w for r in rows for w in r.get("refused", [])]
+        self.assertTrue(ref and all(w.startswith("potion refused") for w in ref), ref[:3])
 
     def test_replaced_apis_are_gone(self):
         from msbot.smart_patrol.occlusion import OcclusionManager

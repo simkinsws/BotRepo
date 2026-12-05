@@ -17,7 +17,9 @@ monster-picture stall; the 'character missing' pause, the D47 HP pause and the n
 their original order and clocks (the identity decides the missing pause; lead-accepted 2026-12-05). It is passed to
 Controller.tick; a direct caller of Controller.tick gets it from snapshot() on the same arguments. Sensing needs the
 localizer's verdict, so finalize() sets it ONCE per tick, in Controller._tick right after Localizer.locate; before
-that (and on ticks that never get there) it is None, read as not valid.
+that (and on ticks that never get there) it is None, read as not valid. finalize() completes the session's OWN object
+in place, so the session and the controller hold ONE record (the same object, never a copy - review MINOR-1); a
+controller that does not finalize (a scripted test double) leaves it None.
 
 M3.2 - permit(snap, action, act): ONE pure table of which action classes may go out; it can only remove actions.
 act is the controller's Activity (Controller.activity): the policy never reads modes, states or position labels.
@@ -29,7 +31,11 @@ act is the controller's Activity (Controller.activity): the policy never reads m
   potion    patrol / travel / recover / jump approach, on a   no                                  no
             platform (a jump approach: its start platform)
 located_allowed: the P-10 switch, product profile, not latched, a VERIFIED platform (P-10c: a candidate floor before
-a verified platform stays DENY). No key (None) is never refused. First version = the d04cf2f decisions on every tick."""
+a verified platform stays DENY). No key (None) is never refused. First version = the d04cf2f decisions on every tick.
+The session asks its rows on the FINAL intent (after any filtering) and logs each refusal's reason (asked, the row's
+'refused'). M3.3: the vertical row's STANDING evidence is not a row input: Controller._upright decides which rung of
+the recovery ladder runs (a 'down' rung, a climb back) - a choice inside the episode; refusing its key here would
+leave the episode's rung started but never pressed."""
 from dataclasses import dataclass, replace
 
 RECOGNIZED, LOCATED, MISSING = "RECOGNIZED", "LOCATED", "MISSING"
@@ -38,8 +44,8 @@ ROWS = {"left": "walk", "right": "walk", "up": "vertical", "down": "vertical", "
         "tap_left": "tap", "tap_right": "tap", "attack": "attack", "potion": "potion"}
 
 
-@dataclass(frozen=True)
-class Snapshot:
+@dataclass
+class Snapshot:                   # not frozen: finalize() sets `sensing` once, in place (one shared record, MINOR-1)
     identity: str                 # RECOGNIZED / LOCATED / MISSING
     foreground: object = None     # obs.foreground: True / False / None
     hp_readable: bool = False
@@ -49,7 +55,8 @@ class Snapshot:
 @dataclass(frozen=True)
 class Activity:
     """the controller's facts for one tick (Controller.activity)."""
-    phase: str = "paused"         # patrol / travel / recover / climb / jump approach / jump air / paused / latched
+    phase: str = "paused"         # patrol / travel / recover / climb / jump approach / jump air / paused / latched /
+    #                               other (a mode / state pair no row lists: refused wherever a phase is required)
     on_platform: bool = False     # the tick's reading is a platform (a jump approach: the leg's start platform)
     verified: bool = False        # a verified platform exists (Controller.platform)
     rung_down: bool = False       # LOCATED: the recovery episode's rung C ('down') is in course
@@ -65,11 +72,13 @@ def snapshot(obs, located=False):
 
 
 def finalize(snap, obs, offset, loc):
-    """the snapshot with its sensing validity, from the localizer's verdict `loc` on this tick's (obs, offset)."""
-    return replace(snap, sensing=bool(
+    """sets the snapshot's sensing validity IN PLACE, from the localizer's verdict `loc` on this tick's (obs, offset);
+    returns the same object (the session's record, shared with the controller)."""
+    snap.sensing = bool(
         obs is not None and snap.foreground is not False and obs.marker is not None and offset is not None
         and loc.offset is not None and loc.status != "MISSING"
-        and not loc.reason.startswith("registration not confirmed")))
+        and not loc.reason.startswith("registration not confirmed"))
+    return snap
 
 
 def located_allowed(act):
@@ -94,6 +103,14 @@ def permit(snap, action, act):
     if "attack" in toks and not act.combat:
         return False, "attack refused: movement-only profile"
     return True, ""
+
+
+def asked(snap, action, act, refused):
+    """permit(...)[0]; a refusal's reason is appended to the list `refused` (the session row's record, MINOR-4)."""
+    ok, why = permit(snap, action, act)
+    if not ok:
+        refused.append(why)
+    return ok
 
 
 def filtered(it, snap, act):
