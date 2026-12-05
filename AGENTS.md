@@ -1284,6 +1284,25 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
                 - one grant: FSoE, 3 sessions, <= 300 s, 11 min, `--input --warp`.
               - Readiness: the plan is READY for approval; the lab block is NOT ready until the extraction code is
                 checked and hashed.
+            - M1c measurement DONE (user-approved plan, branch and grants, 2026-12-05; code c471dc1 unchanged; report
+              `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M1C_MEASUREMENT_REPORT.md`):
+              - Extraction FINAL (hashed): `measure_extract.py` 7ef247fb, tests 76 / 76. Session 2's blind video check
+                is PENDING; nothing in it counts as verified until merged.
+              - Lab:
+                - the first Part A was INVALID (no video: the cap was full; the lead's omission of C7);
+                - the guard blocked an archive move; the user authorized pruning of 3 f0-b0-baseline / f1-b1-fsoe videos
+                  instead;
+                - Part A (batch_20261205-132612) and Part B (batch_20261205-133146, 2 x 300 s): VALID;
+                - the grant was revoked.
+              - B1, B2 and B3 are all INSUFFICIENT (none justified, none rejected). The FSoE route used only the
+                ladder-2 / rope-3 close pair (9 / 9 presses). B2 had 2 at-rest presses without a reading (needs 8),
+                both grabbed. The spawn lies outside the static-camera zone, so Q1 / Q2 / Q6 have no screen measures.
+              - Verified traversals: 3 (session 1); one UNCLEAR; session 2's 4 claims PENDING. One wrong-rope grab
+                (rope 3 for ladder 2) was abandoned and re-planned: close-pair rope identity stays OPEN (M4).
+              - Bottom platform: ~60 % of ticks on the FSoE ground in a 5-platform loop. Largely expected for
+                movement-only (no monster goals), and also the known progress gap (M5). OPEN.
+              - Recommended, awaiting the user: no change from this measurement; do not repeat it on FSoE; continue
+                with M2.
             - M1c, D-1 and P-10 remain unresolved functional requirements.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
