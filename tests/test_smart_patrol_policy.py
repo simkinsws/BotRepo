@@ -136,6 +136,21 @@ class TestStructure(unittest.TestCase):
         ref = [w for r in rows for w in r.get("refused", [])]
         self.assertTrue(ref and all(w.startswith("potion refused") for w in ref), ref[:3])
 
+    def test_a_refused_attack_row_never_reaches_the_keyboard(self):
+        """K6 / fail closed (lead, M3.3 finding): an attack token the gate did not handle is refused - also when the
+        policy's attack row refuses it on a RECOGNIZED tick (simulated: no such refusal exists today). Before the fix a
+        refused row fell through to the plain executor, which pulses the attack key whenever allow_attack is set."""
+        from unittest import mock
+        import test_smart_patrol_m3_scenarios as M3
+        from msbot.smart_patrol import executor as E
+
+        def refuse_attack(snap, action, act, out=None):
+            return False if action == "attack" else P.asked(snap, action, act, out)
+        with mock.patch.object(E, "asked", refuse_attack):
+            ctl, ses, kb, ex, rows = M3.run(M3.s7_game(), 6.0, combat=True)
+        self.assertTrue(any(r.get("action") == "attack" for r in rows))          # attack intents were produced
+        self.assertNotIn(ex.key_attack, {key for e, key in kb.events if e == "down"})
+
     def test_replaced_apis_are_gone(self):
         from msbot.smart_patrol.occlusion import OcclusionManager
         self.assertFalse(hasattr(Controller, "before_take_off")); self.assertFalse(hasattr(Controller, "located_ready"))

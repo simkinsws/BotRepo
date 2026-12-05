@@ -382,7 +382,8 @@ class SmartPatrolSession:
                 kw = {"left": self.ex.cfg.key_left, "right": self.ex.cfg.key_right}.get(it.keep_walking)
                 if kw is not None and it.action is None and before == {kw}:  # C1: exactly that walk runs on its lease
                     sent = "still walking (no new information: the lease runs on, not renewed)"
-                elif attack and "attack" in toks:                          # attacks ONLY through the gate above:
+                elif self.ex.cfg.allow_attack and "attack" in toks:        # attacks ONLY through the gate above
+                    #  (K6: fail closed whatever the policy said - a refused row never reaches ex.apply's attack):
                     rest = "+".join(t for t in toks if t != "attack")       # no decision / no gate -> refused
                     if rest:
                         sent = self.ex.apply(replace(it, action=rest)) + "; attack refused: no farm-loop decision"
