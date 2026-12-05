@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .occlusion import OcclusionManager
+from .policy import LOCATED, MISSING, snapshot
 from .rope_screen import entry_hit
 
 
@@ -192,7 +193,7 @@ class SmartPatrolSession:
                        "probe": 0}
         self.orm = OcclusionManager(limits.stale_s)              # P-10: the Occlusion Recovery Manager (occlusion.py)
         self.located = self.orm.track                            # its LOCATED evidence chain (option (b), unchanged)
-        self._located_now = False; self._located_note = None
+        self.snap = None; self._located_note = None              # M3.1: this tick's policy.Snapshot (None: not built)
         if controller.cfg.located_walk:
             self.events["located"] = 0                           # LOCATED ticks (only with the switch on)
             self.events["occlusion rung"] = 0                    # ORM ladder rungs started (walks, 'down')
@@ -218,9 +219,9 @@ class SmartPatrolSession:
         return why
 
     def tick(self, obs, offset, monsters, fine=None, *, image=None):
-        self._located_now = False; self._located_note = None
+        self.snap = None; self._located_note = None
         rec = self._tick(obs, offset, monsters, fine, image=image)
-        if getattr(obs, "player", None) is None and not self._located_now:
+        if getattr(obs, "player", None) is None and (self.snap is None or self.snap.identity != LOCATED):
             self.located.reset()          # P-10 (b): LOCATED is an UNBROKEN run of ticks that began at a recognition
         return rec
 
@@ -305,14 +306,13 @@ class SmartPatrolSession:
                                                          f" s (recognition stalled, failed or too slow) - stopped",
                                                          "monster recognition"))
             located = False
-            if obs.player is None:
-                if self.ctl.cfg.located_walk:                # P-10, OFF by default: LOCATED (never RECOGNIZED) or MISSING
-                    located = self.orm.unrecognized(self.ctl, obs, offset)
-                    self._located_now = located
-                    self._located_note = self.orm.note
-                if not located:             # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
-                    self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
-                    self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
+            if obs.player is None and self.ctl.cfg.located_walk:   # P-10, OFF by default: LOCATED (never RECOGNIZED)
+                located = self.orm.unrecognized(self.ctl, obs, offset)   # or MISSING - the ORM's evidence (located.py)
+                self._located_note = self.orm.note
+            snap = self.snap = snapshot(obs, located)        # M3.1: the tick's ONE record (policy.py), built once here
+            if snap.identity == MISSING:    # a short miss keeps observed-climb evidence (bounded by stale_s); keys released
+                self.ctl.interrupt_observation(keep_s=self.lim.stale_s)
+                self.engine.release_all(); return self._w(now, None, "character missing: paused, keys released")
             if not self.ctl.cfg.movement_only and obs.foreground is not False and obs.hp is None:
                 # Combat sessions: the farm loop's rule (D47, msbot/farm/loop.py) - a foreground frame without an HP
                 # reading releases every key at once and pauses; no attack, potion or walk on it. The stop after
@@ -336,13 +336,13 @@ class SmartPatrolSession:
             o_ctl = obs
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
-            if located:                     # no character, no monsters, no screen measurement: the marker only. ONE call
+            if snap.identity == LOCATED:    # no character, no monsters, no screen measurement: the marker only. ONE call
                 it = self.orm.authorize(self.ctl.tick(obs, offset, None, now, None, located=self.orm,   # path (M2.2):
-                                                      keep_s=self.lim.stale_s))    # the intent is suspended; the
-                self.events["located"] += 1                                        # table authorizes walks / rung C
+                                                      keep_s=self.lim.stale_s, snap=snap))   # the intent is suspended;
+                self.events["located"] += 1                                  # the table authorizes walks / rung C
                 self.events["occlusion rung"] = self.orm.rungs
             else:
-                it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine)
+                it = self.ctl.tick(o_ctl, offset, monsters, now, screen_x if image is not None else fine, snap=snap)
             if it.recovered:
                 self.events[it.recovered] += 1
             if it.state == "ATTACK" or it.accepted_level_change:
@@ -360,8 +360,8 @@ class SmartPatrolSession:
                 L = self.ctl.last_loc
                 walking = ((self.ctl.mode in ("FARM", "TRAVEL") and it.state not in ("CLIMB", "JUMP", "PAUSED", "LATCHED"))
                            or (it.state == "JUMP" and self.ctl.before_take_off()))   # P-12: a jump leg's walk to its
-                on_platform = walking and L is not None and L.status == "PLATFORM" and not located   # take-off, never
-                #  (P-10 (b): while located a potion is judged, never sent - walking only)          # once pressed
+                on_platform = walking and L is not None and L.status == "PLATFORM" and snap.identity != LOCATED
+                #  take-off, never once pressed (P-10 (b): while located a potion is judged, never sent - walking only)
                 self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
                                           if on_platform else "dry_run", now)      # not on a platform: judge, send nothing
                 if self.potion_gate.status.stopped_reason:

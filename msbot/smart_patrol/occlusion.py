@@ -5,7 +5,7 @@ Report: C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/P10_OCCLUSION_RECOVERY_MANAGER.md
 
 The layers stay apart:
   observation   the engine's calibrated recognition (obs.player) and the game's minimap marker - unchanged;
-  state         ONE per-tick character state, decided here:
+  state         ONE per-tick character state, recorded in the tick's policy.Snapshot (M3.1; LOCATED: unrecognized):
                   RECOGNIZED  obs.player present (the unchanged recognition chain): the only state that verifies
                               anything and the only one that resets the session's character-loss timer;
                   LOCATED     no recognition, but located.LocatedTrack's evidence holds (unique marker, confirmed

@@ -25,6 +25,7 @@ from ..farm.planner import Planner, State
 from ..observation import Status
 from . import geograph as GG
 from . import jumps as JM
+from . import policy as P
 from . import sightings as SG
 from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 from .monster_source import usable
@@ -360,7 +361,7 @@ class Controller:
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
-        self._located = False                              # P-10 option (b): the current tick is LOCATED (session)
+        self.snap = P.snapshot(None)                       # M3.1: this tick's policy.Snapshot (set by tick)
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -592,9 +593,11 @@ class Controller:
         self.goal = None                                           # F1: a failed transition ends a goal
         return it
 
-    def tick(self, obs, offset, monsters, now, fine=None, located=False, keep_s=0.0):
+    def tick(self, obs, offset, monsters, now, fine=None, located=False, keep_s=0.0, snap=None):
         """obs: engine Observation (marker, player); offset: (dx, dy, floor_on_edge) or None; monsters: MonsterView or
         None; now: monotonic s. Returns an Intent. Never sends anything.
+        snap (M3.1): this tick's policy.Snapshot, the session's; without one it is built by the same policy.snapshot
+        from these arguments. Identity and sensing validity are read only from it (self.snap).
         located (P-10 option (b)): the session found NO character on screen but the game's marker locates it
         (located.py): the session's OcclusionManager (its per-occlusion evidence), else False. obs.player
         is then None - the controller never receives a character it did not recognize. In patrol the located walk (a
@@ -602,20 +605,17 @@ class Controller:
         episode's LOCATED ladder (_hidden, M2.2) - before any mode dispatch. A LOCATED tick never changes the platform,
         starts or advances a leg. keep_s: the missed-character interrupt's (the executor's stale_s)."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
-        occ = located or None
-        if located:                                           # M1: no valid response - a rung in progress ends 'unknown'
+        self.snap = snap if snap is not None else P.snapshot(obs, bool(located))
+        occ = located if self.snap.identity == P.LOCATED else None
+        if occ is not None:                                   # M1: no valid response - a rung in progress ends 'unknown'
             self._interrupt_rung(now)                         # (not the episode's LOCATED rung); the stance before a
             self.stance = None if self.stance == ("stand", None) else self.stance   # platform is unsupported
             if not self.located_ready():
                 return self._pause("located, not recognized: nothing to do in this state")
             if self.mode != "FARM" or occ.ladder:
                 return self._hidden(obs, offset, now, occ, keep_s)
-        self._located = bool(located)
-        try:
-            it = self._tick(obs, offset, monsters, now, fine)
-        finally:
-            self._located = False
-        if located and it.action is not None and it.action not in ("left", "right"):
+        it = self._tick(obs, offset, monsters, now, fine)
+        if occ is not None and it.action is not None and it.action not in ("left", "right"):
             it = replace(it, state="PAUSED", action=None, decision=None, keep_walking=None,
                          reason=f"located, not recognized: {it.action} released (walking only) - {it.reason}")
         if (self.n1_home and self.goal is not None and it.accepted_level_change and it.verified is not False
@@ -627,7 +627,7 @@ class Controller:
             #  goal (a jump leg's own retry within jump_tries is the same transition and keeps it)
         if it.state not in ("SEARCH", "WAIT", "APPROACH", "ATTACK"):
             self._idle_since = None                           # F1: idle time is counted on FARM ticks only
-        if it.state == "PAUSED" and not located:              # how long the bot has been paused (fresh frames only;
+        if it.state == "PAUSED" and occ is None:              # how long the bot has been paused (fresh frames only;
             self._pause_t = now if self._pause_t is None else self._pause_t   # a LOCATED tick never counts towards the
         else:                                                 # step back / probe, as a missing character does not)
             self._pause_t = None
@@ -682,12 +682,14 @@ class Controller:
         if self.latched:
             return Intent("LATCHED", None, self.latched, self.platform)
         self._check_stand(obs, offset)                       # M1: the stance before a platform needs unbroken support
+        sn = self.snap                                       # M3.1: identity and frame facts from the tick's snapshot
         standing = (self.stance == ("stand", None) and self.platform is None and self.loc.height() is None
-                    and obs is not None and obs.foreground is not False and obs.player is not None)   # valid frames only
+                    and sn.foreground is not False and sn.identity == P.RECOGNIZED)   # valid frames only
         loc = self.loc.locate(obs.marker if obs is not None else None, offset, prefer=self.platform, now=now,
-                              sample=not self._located,      # P-10 (b): a LOCATED tick never refines the calibration
+                              sample=sn.identity != P.LOCATED,   # P-10 (b): a LOCATED tick never refines the calibration
                               standing=standing)             # M1: a standing character's sample is valid at a rope
-        valid = self._valid_tick(obs, offset, loc)
+        self.snap = P.finalize(sn, obs, offset, loc)         # M3.1: sensing validity, set ONCE per tick, here
+        valid = self._valid_tick()
         self.stance = None if self.stance == ("stand", None) and not valid else self.stance
         ep = self.episode                                    # M1: every tick feeds the Response of a rung, also after
         if ep is not None and ep.resp is not None:           # its release (the marker trails the character)
@@ -756,7 +758,7 @@ class Controller:
         if loc.status == "PLATFORM" and self.platform is not None and loc.platform == self.platform:
             self._last_plat = (self.platform, loc.x, now)
         if stable is not None and self.platform is not None and stable != self.platform:      # S4
-            if self._located:                                # P-10 (b): another platform is re-planned only after a
+            if self.snap.identity == P.LOCATED:              # P-10 (b): another platform is re-planned only after a
                 return self._pause(f"located, not recognized: the marker reads platform {stable} - re-planned only "
                                    f"after a recognition")   # recognition (review M2, 9d7e091)
             if self.mode == "JUMP":
@@ -796,7 +798,7 @@ class Controller:
         if self.mode == "JUMP":
             return self._jump(obs, loc, stable, now)
         if self.platform is None or stable is None:                                             # S2
-            if self._located:                                # P-10 (b): no recovery step without recognition
+            if self.snap.identity == P.LOCATED:              # P-10 (b): no recovery step without recognition
                 self.walk = None
                 if loc.status == "PLATFORM" and loc.platform == self.platform and not loc.reason:
                     # the marker reads the current platform; its confirmation restarts after a gap: no key, the
@@ -1249,16 +1251,7 @@ class Controller:
         return b is not None and H_MIN <= b[0] <= H_MAX and not self.loc.near_rope(gx, gy)
 
     # --- Step 1 (poc_readiness/ARCHITECTURE_REVIEW_2026-12-03.md): no silent pause on valid sensing -----------------
-    @staticmethod
-    def _sensing_ok(obs, offset, loc):
-        """VALID sensing: a marker, a registration offset and the registration confirmed or carried, i.e. the localizer
-        read PLATFORM, ROPE or an UNCERTAIN POSITION - not 'registration not confirmed' / 'no minimap' - and the game in
-        front. Stale frames and a missing character never reach the controller, nor (combat sessions) unreadable HP: the
-        executor pauses with every key released."""
-        return (obs is not None and obs.foreground is not False and obs.marker is not None and offset is not None
-                and loc.offset is not None and loc.status != "MISSING"
-                and not loc.reason.startswith("registration not confirmed"))
-
+    # (valid sensing: the tick's policy.Snapshot, M3.1 - one definition, policy.finalize)
     def _probe_side(self, gx, gy):
         """(side, why) of the first walk of a probe cycle: toward the nearest spot (<= 6 px) where the geometry explains
         the marker - a floor at the established marker height (the localizer's own platform test), or before the height
@@ -1297,9 +1290,9 @@ class Controller:
         return self.stance == ("stand", None) or (self.stance == ("stand", self.platform) and self._stand_t is not None
                                                   and (self._cause_t is None or self._cause_t < self._stand_t))
 
-    def _valid_tick(self, obs, offset, loc):
-        """a tick a Response may judge (M1 contract 1.5): valid sensing, a recognized character, not LOCATED."""
-        return self._sensing_ok(obs, offset, loc) and obs.player is not None and not self._located
+    def _valid_tick(self):
+        """a tick a Response may judge (M1 contract 1.5): the tick's snapshot - valid sensing, a RECOGNIZED character."""
+        return self.snap.sensing is True and self.snap.identity == P.RECOGNIZED
 
     def _interrupt_rung(self, now):
         """a rung in progress lost its evidence (gap, LOCATED tick, another intent): released now, result 'unknown'."""
@@ -1359,7 +1352,7 @@ class Controller:
                 return None
             self.edges[e[2][0]] = e[2][1]; self.walk = None
             return Intent("SEARCH", e[0], e[1], self.platform, recovered="edge")
-        if self._located:
+        if self.snap.identity == P.LOCATED:
             return None
         ep = self.episode
         if ep is not None and ep.resp is not None:
@@ -1377,9 +1370,9 @@ class Controller:
                 ep = self.episode = Episode(now, side_a=key if kind == "walk" else None, id=self._ep_n + 1)
                 it = self._start_rung(ep, cause, kind, rope, None, limit, obs.marker[0] - loc.offset[0],
                                       obs.marker[1] - loc.offset[1], now, why, key=key)
-                ep.resp.valid = self._valid_tick(obs, offset, loc)   # K1 (review F2): opened on an invalid tick -> only
-                return it                                            # 'unknown' (its position mixes two offsets)
-        if not self._sensing_ok(obs, offset, loc) or loc.status == "PLATFORM":
+                ep.resp.valid = self._valid_tick()   # K1 (review F2): opened on an invalid tick -> only 'unknown'
+                return it                            # (its position mixes two offsets)
+        if not self.snap.sensing or loc.status == "PLATFORM":
             return None
         first, startup = self.platform is None, self.platform is None and self.loc.height() is None
         confirmed, still = offset[2] >= FLOOR_OK, self._marker_still()
@@ -1462,7 +1455,7 @@ class Controller:
             if cause == "step":
                 end = obs is None or obs.marker is None or offset is None or loc.offset is None or loc.status == "MISSING"
             else:
-                end = not r.valid or not self._valid_tick(obs, offset, loc)
+                end = not r.valid or not self._valid_tick()
             end = end or now - t0 > limit
             if not end:
                 gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
@@ -1599,7 +1592,7 @@ class Controller:
 
     def _farm(self, obs, loc, monsters, now, fine=None):
         p, off = self.platform, loc.offset
-        if self._located:                                            # P-10 (b): no planner, monsters, goals or legs
+        if self.snap.identity == P.LOCATED:                          # P-10 (b): no planner, monsters, goals or legs
             return self._located_walk(p, loc, now)
         self._goal_arrival(p); self._n1_arrival(p)
         self.planner.cfg = self._planner_cfg(p, loc.x, off)
