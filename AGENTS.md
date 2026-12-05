@@ -1336,6 +1336,18 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/VM2_LAB_VALIDATION_PLAN.md`). FSoE + HHG II, 1 DRY + 2 x 300 s input
       each, production profile, pre-registered criteria and stops. The video storage needs a user action first. No
       session before the user's authorization.
+    - VM2 DONE (user-approved plan and grant, 2026-12-05; 6 / 6 sessions, grant revoked; code d04cf2f; report
+      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/VM2_LAB_VALIDATION_REPORT.md`). No M2-attributed regression, but not a
+      clean PASS as pre-registered.
+      - Product: EXP FSoE +960 / +2,620, HHG II +8,350 / +7,200.
+      - Safety (A): passed in all 4 input sessions.
+      - Misses:
+        - B4, FSoE session 1: P-7, the platform-9 fall, then 190 s without goals (M5);
+        - B6, HHG II: tick p95 254 / 250 ms. 0 slow RECOVER ticks; OPEN P-8 class, not proven non-M2.
+      - M2 live: 2 episodes recovered, both video-checked (the climb back; the start-up walk beside a rope).
+      - NOT EXERCISED: the probe 'down' / upright rule (the OPEN MAJOR), the LOCATED rungs (P-10b stays UNVALIDATED),
+        the step back, the edge recovery.
+      - Next (user): M3 (recommended), or a B6 timing check first.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
