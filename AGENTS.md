@@ -1347,7 +1347,13 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - M2 live: 2 episodes recovered, both video-checked (the climb back; the start-up walk beside a rope).
       - NOT EXERCISED: the probe 'down' / upright rule (the OPEN MAJOR), the LOCATED rungs (P-10b stays UNVALIDATED),
         the step back, the edge recovery.
-      - Next (user): M3 (recommended), or a B6 timing check first.
+      - ACCEPTED by the user (2026-12-05) as completed WITH DOCUMENTED LIMITATIONS, not an unconditional PASS. The
+        B6 timing observation is recorded for later profiling (no timing work now). No live claim for the unexercised
+        paths.
+  - M3 "snapshot and action policy" IN PROGRESS (user, 2026-12-05; OFFLINE; branch `ms/m3-policy` from 7801565, tag
+    `checkpoint-pre-m3`; plan `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_POLICY.md`): M3.1 Snapshot, M3.2 policy table,
+    M3.3 standing evidence (the OPEN MAJOR, mandatory), M3.4 composed mock + S6 / S7 / S8, M3.5 completion (tag
+    `m3-policy-offline`). Then the V2 lab plan and the offline, read-only Classic visual check.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
