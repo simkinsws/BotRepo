@@ -351,7 +351,7 @@ class Controller:
         self._jg_t = None                                  # J2: when the standing jump-grab was pressed
         self.jump_fail = {}; self.jump_blocked = set()     # failed attempts per jump edge; edges avoided this session
         self.funnel = None                                 # F0: (tick time, funnel) of the last FARM tick (measurement)
-        self.stance = self._stand_t = None                 # Step 2: ('stand', p) | ('hang', rope) | None (unknown); M1:
+        self.stance = self._stand_t = self._run_t = None   # Step 2: ('stand', p) | ('hang', rope) | None (unknown); M1:
         #                                                    ('stand', None) = standing, surface not yet known - see
         self._cause_t = None                               # _stance; when the bot last sent up / down / a jump
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
@@ -743,10 +743,11 @@ class Controller:
             # passing a platform's height while still at the rope's x (e.g. MG rope 4 beside floating platform 5):
             # still climbing, not a level change
             loc = replace(loc, status="ROPE", rope=self.leg.rope, y=obs.marker[1] - loc.offset[1], verified_link=True)
-        stable = self._confirm(loc)
+        stable = self._confirm(loc); self._run_t = now if self.cand[1] == 1 else self._run_t   # the run's 1st frame
         if stable is not None:                               # a confirmed platform closes the recovery episode (M1)
             self.episode = None
-            self.stance, self._stand_t = ("stand", stable), now   # Step 2: confirmed standing (M2.3c: when)
+            self.stance, self._stand_t = ("stand", stable), self._run_t   # Step 2: confirmed standing (M2.3c: the
+            #   evidence dates from the run's FIRST frame - a run begun before an up / down / jump proves nothing after it)
         if (stable is not None and not self.height_trusted and loc.status == "PLATFORM" and not loc.reason
                 and obs is not None and obs.marker is not None
                 and self._single_floor(loc.x, obs.marker[1] - loc.offset[1])):
@@ -1293,7 +1294,7 @@ class Controller:
     # --- M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8): ONE recovery episode, one ladder, one budget ------------
     def _upright(self):
         """M2.3c (I3: 'down' rungs, climb back): ('stand', None), or ('stand', platform), no up / down / jump since."""
-        return self.stance == ("stand", None) or (self.stance == ("stand", self.platform)
+        return self.stance == ("stand", None) or (self.stance == ("stand", self.platform) and self._stand_t is not None
                                                   and (self._cause_t is None or self._cause_t < self._stand_t))
 
     def _valid_tick(self, obs, offset, loc):

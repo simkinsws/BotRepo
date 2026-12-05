@@ -502,5 +502,24 @@ class TestAfterOcclusion(unittest.TestCase):
         self.assertTrue(tagged(out, "probe"))                                       # the probe after probe_after_s
 
 
+class TestStandingEvidenceDatesFromTheRunStart(unittest.TestCase):
+    """M2.3c (S9 smoke, Ant Tunnel 105050000 seed 1, production profile, delay 1 + 1): the mock grabs rope 1 at its
+    bottom, the readings stay PLATFORM 5 through the 'up' presses, the leg is abandoned ('did not get onto rope 1')
+    and the reading turns ROPE. A confirmation run begun BEFORE the bot's own 'up' is no standing evidence after it:
+    the climb back (the character hangs) goes out as before 81664ba, and the session reaches no functional stop."""
+
+    def test_climb_back_while_hanging(self):
+        import test_smart_patrol_stage2 as T
+        from msbot.smart_patrol import profile
+        cfg, ecfg, lim = profile.product(combat=True, stand_jump_grab=True, located_walk=True, seconds=300.0)
+        g = S.SimGame("105050000", 1, quantize=True, marker_lag=1, key_lag=1)
+        g, ctl, ses, kb, eng, recs = T.run_keys("105050000", 1, 56.0, cfg=cfg, exec_cfg=ecfg, limits=lim, game=g)
+        back = [r for r in recs if "climbing back down" in (r.get("reason") or "")]
+        self.assertTrue(back, "no climb back")
+        self.assertIsNotNone(back[0]["game_rope"])                                  # the mock: hanging on the rope
+        self.assertEqual(back[0]["held"], ["down"])
+        self.assertFalse([r for r in recs if r["state"] == "LATCHED"])
+
+
 if __name__ == "__main__":
     unittest.main()

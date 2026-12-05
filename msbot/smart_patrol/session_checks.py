@@ -89,8 +89,9 @@ Invariants (ARCHITECTURE_DECISION_2026-12-04.md 6.4; measurement only; from logg
       'climb back'       the step back's climb on a known rope ('climbing back up / down').
       M2.3c: any 'down' rung start (the climb back included) is a violation where the row BEFORE it is upright (the
       'down' row's own stance is post-tick): its stance ['stand', None], or ['stand', p] with no vertical key on or
-      after the last row that confirmed p - confirm_frames consecutive PLATFORM p readings with no executor row,
-      LOCATED ladder row or occlusion reassessment between (the log's start if no such row).
+      after the FIRST row of the last run that confirmed p - confirm_frames consecutive PLATFORM p readings with no
+      executor row, LOCATED ladder row or occlusion reassessment between (the log's start if no such row); a run
+      begun before a vertical key proves nothing after it (the controller's _run_t).
       What the log cannot show: the walks' Response results (the log shows two walks with their key held at one
       position, not 'none' vs 'unknown'), the settle readings at full precision (the marker is rounded to 0.1 px),
       that a held key reached the game, the controller's stillness windows, its spot of the first walk's END (the check
@@ -545,7 +546,7 @@ def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
     v = {f"I{k}": [] for k in range(1, 9)}
     ex = {"step back on registration not confirmed": [], "ladder down": [], "start-up descent attempt": [],
           "climb back": []}
-    rungs, rung, stretch, run, sure, cause = [], None, 0, (None, 0), {}, -1
+    rungs, rung, stretch, run, sure, cause, run0 = [], None, 0, (None, 0), {}, -1, None
     stopped, lost0, prev_ep, lost_done, pot0 = False, None, None, False, None
     for i, r in enumerate(ticks):
         t, st, why, ep = r["t"], r.get("state"), str(r.get("reason") or ""), r.get("episode")
@@ -646,8 +647,9 @@ def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
             loc = r.get("loc") or [None, None]
             run = ((loc[1], run[1] + 1 if run[0] == loc[1] else 1) if loc[0] == "PLATFORM" and loc[1] is not None
                    else (None, 0))
+            run0 = i if run[1] == 1 else run0                           # the run's FIRST row (controller _run_t)
             if run[1] >= confirm_frames:
-                sure[run[0]] = i
+                sure[run[0]] = run0
         if keys & _VERTICAL:
             cause = i
     if any("episode" in r for r in ticks):
