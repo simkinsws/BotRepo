@@ -1204,8 +1204,8 @@ class Controller:
         confirmed' while standing still froze the session for good; on a known rope outside a climb the bot paused
         until the watchdog). ONE bounded step back the way the bot came per episode, after step_after_s of pause on
         consecutive fresh frames with the marker still:
-          - on a KNOWN rope (the localizer's own ROPE reading of a verified link) within CARRY_S of an abandoned climb:
-            the reverse of that climb's direction (back where it came from), bounded by that rope's climb limit;
+          - on a KNOWN rope (the localizer's own ROPE reading of a verified link) within CARRY_S of an abandoned climb,
+            never while _upright (I3, M2.3c): the reverse of that climb (back where it came from), its climb limit;
           - otherwise only if this platform was GENUINELY confirmed (registration confirmed, not carried) at most
             CARRY_S ago, the minimap marker is still on that floor (marker y within one pixel) and the bot itself walked
             within CARRY_S: the reverse of that walk for at most step_s, and the spot that failed becomes the scan's
@@ -1224,8 +1224,8 @@ class Controller:
         if loc.status == "ROPE":
             ab = self.abandoned
             if (not loc.verified_link or ab is None or self.abandoned_t is None
-                    or now - self.abandoned_t > CARRY_S):
-                return None                                        # unknown rope or direction: never a blind climb
+                    or now - self.abandoned_t > CARRY_S or self._upright()):
+                return None                    # unknown rope or direction, or standing: never a blind climb
             act = "down" if ab.direction == "up" else "up"
             return ("step", "climb", act, self._climb_limit(self.world.links[loc.rope]), loc.rope,
                     f"on rope {loc.rope} after the abandoned climb on rope {ab.rope}: climbing back {act}", None)
@@ -1292,7 +1292,7 @@ class Controller:
 
     # --- M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8): ONE recovery episode, one ladder, one budget ------------
     def _upright(self):
-        """M2.3c (I3; both 'down' rungs): ('stand', None), or ('stand', platform) with no up / down / jump since."""
+        """M2.3c (I3: 'down' rungs, climb back): ('stand', None), or ('stand', platform), no up / down / jump since."""
         return self.stance == ("stand", None) or (self.stance == ("stand", self.platform)
                                                   and (self._cause_t is None or self._cause_t < self._stand_t))
 

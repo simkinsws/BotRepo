@@ -190,7 +190,7 @@ class TestClimbBackThroughResponse(unittest.TestCase):
     """the step back's climb back on a KNOWN rope within CARRY_S of an abandoned climb (113ecf1's rule, unchanged): the
     first rung of the episode, judged by Response ('up' and 'down'); it closes cycle 1 whatever its result."""
 
-    def go(self, abandoned_dir, answers):
+    def go(self, abandoned_dir, answers, cause_t=None, stand=False):
         q_y = 89.0
         m = Mock(start_rope=(ROPE, q_y))
         ctl = Controller(m.g.j, FarmConfig(), MOVE)
@@ -199,6 +199,8 @@ class TestClimbBackThroughResponse(unittest.TestCase):
         ctl.abandoned = Leg(ROPE, q["x"], abandoned_dir, q["bottom_platform"] if abandoned_dir == "up"
                             else q["top_platform"], q["top_platform"] if abandoned_dir == "up" else q["bottom_platform"])
         ctl.abandoned_t = 0.0
+        if stand:                                             # M2.3c: Step 2's stance confirmed at -1.0 s
+            ctl.stance, ctl._stand_t, ctl._cause_t = ("stand", ctl.platform), -1.0, cause_t
         n = {"moves": 0}
         real = m.g.apply
 
@@ -241,6 +243,20 @@ class TestClimbBackThroughResponse(unittest.TestCase):
 
     def test_a_rope_that_does_not_answer(self):
         self.check("up", 0, "none")
+
+    def test_never_while_upright(self):
+        # M2.3c (I3): standing confirmed with no up / down / jump since - the character cannot hang, so neither climb
+        # back is chosen and no vertical key is sent (the probe's walks only, its 'down' refused as well)
+        for d in ("up", "down"):
+            ctl, out = self.go(d, 3, cause_t=None, stand=True)
+            self.assertEqual(tagged(out, "step back"), [], d)
+            self.assertFalse([i for _u, i, _e, _r in out if {"up", "down"} & set((i.action or "").split("+"))], d)
+
+    def test_a_cause_since_leaves_the_stance_stale(self):
+        # the same stance with the bot's own up after its confirmation (the abandoned climb): the climb back as before
+        ctl, out = self.go("up", 3, cause_t=0.0, stand=True)
+        st = tagged(out, "step back")
+        self.assertEqual([(i.state, i.action) for _t, i, _e, _r in st], [("RECOVER", "down")])
 
 
 class TestStepBackIsTheFirstRung(unittest.TestCase):
