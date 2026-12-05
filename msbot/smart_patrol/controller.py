@@ -20,7 +20,6 @@ Safety rules:
 import statistics
 from collections import deque
 from dataclasses import dataclass, replace
-from itertools import count
 
 from ..farm.planner import Planner, State
 from ..observation import Status
@@ -260,7 +259,7 @@ class Controller:
                     if v not in seen:
                         seen.add(v); dq.append(v)
             self.n1_home = frozenset(seen)
-        self.planner = Planner(farm_cfg); self._ep_ids = count(1)    # M2.3: episode ids, per controller (never reset)
+        self.planner = Planner(farm_cfg); self._ep_n = 0    # M2.3: the last episode id, per controller (a plain int)
         self.reset()
 
     def _exit_drops(self, de, g):
@@ -1374,7 +1373,7 @@ class Controller:
                 cause, kind, key, limit, rope, why, edge = ch
                 if edge is not None:
                     self.edges[edge[0]] = edge[1]
-                ep = self.episode = Episode(now, side_a=key if kind == "walk" else None, id=next(self._ep_ids))
+                ep = self.episode = Episode(now, side_a=key if kind == "walk" else None, id=self._ep_n + 1)
                 it = self._start_rung(ep, cause, kind, rope, None, limit, obs.marker[0] - loc.offset[0],
                                       obs.marker[1] - loc.offset[1], now, why, key=key)
                 ep.resp.valid = self._valid_tick(obs, offset, loc)   # K1 (review F2): opened on an invalid tick -> only
@@ -1395,7 +1394,7 @@ class Controller:
             if self._pause_t is None or now - self._pause_t < (self.cfg.startup_wait_s if startup
                                                                else self.cfg.probe_after_s):
                 return None
-            ep = self.episode = Episode(now, id=next(self._ep_ids))
+            ep = self.episode = Episode(now, id=self._ep_n + 1)
         rope = loc.rope if loc.status == "ROPE" and loc.verified_link and loc.rope in self.world.links else None
         if ep.rung == "down":
             na = ep.none_at
@@ -1438,7 +1437,7 @@ class Controller:
 
     def _start_rung(self, ep, cause, kind, rope, rope_x, limit, gx, gy, now, why, key="down"):
         ep.act = [cause, kind, key, now, limit, (gx, gy), now, rope, rope_x]
-        ep.resp = Response(key, gx, gy, now); ep.seen_down = False
+        ep.resp = Response(key, gx, gy, now); ep.seen_down = False; self._ep_n = max(self._ep_n, ep.id)   # (its id: taken)
         self.walk = None
         if self.mode == "TRAVEL":                                   # the leg cannot go on from an unknown position
             why += "; " + self._abandon("travel interrupted: position not established", now).reason
@@ -1587,12 +1586,12 @@ class Controller:
             if ep is not None and ep.cycles >= self.cfg.probe_cycles:   # M1 one - counted once, at the reassessment
                 return self.occlusion_intent(None, f"recovery budget used ({ep.cycles} cycles) - no key (the unchanged "
                                                    f"character-loss stop decides)")
-            ep = self.episode = ep or Episode(now, id=next(self._ep_ids))
+            ep = self.episode = ep or Episode(now, id=self._ep_n + 1)
         ep.hid = done
         ep.act = ["located", "down" if key == "down" else "walk", key, now, RUNG_S, (gx, gy), now, bounds is not None,
                   None]
         ep.resp = Response(key, gx, gy, now, located=True)
-        occ.rungs += 1; occ.down = key == "down"
+        occ.rungs += 1; occ.down = key == "down"; self._ep_n = max(self._ep_n, ep.id)   # (its id: taken)
         if key != "down":
             self._last_walk = (key, now)                                     # the bot's own last walk
         return self.occlusion_intent(key, why)

@@ -6,6 +6,8 @@ Closed-loop mock (tests/smart_patrol_sim, Ant Tunnel I geometry, no input) with 
 mock's observations: a coarse x bias that puts the reading just past a platform end (M3-G run 2 class), a registration
 score below the carry-over (M3-G runs 4 / 5 class), a rope that stops answering. Decisions only - the physical effect
 needs lab evidence."""
+import copy
+import pickle
 import sys
 import unittest
 from dataclasses import replace
@@ -308,6 +310,14 @@ class TestStepBackIsTheFirstRung(unittest.TestCase):
         self.assertEqual([i.action for _, i, _, _ in pr], ["right", "down"] + ["left", "right", "down"] * 2)
         self.assertTrue([i for _, i, _, _ in out if i.state == "LATCHED"
                          and i.reason.startswith("recovery exhausted (functional stop")])
+
+    def test_episode_ids_survive_a_copy(self):
+        """M2.3c: the episode number is a plain int (Python 3.14 can neither copy nor pickle itertools.count): a
+        copied or pickled controller numbers its next episode on from the last one."""
+        ctl, _, sb, _ = self.budget_run()
+        self.assertEqual((sb[0][2].id, ctl._ep_n), (1, 1))
+        for twin in (copy.deepcopy(ctl), pickle.loads(pickle.dumps(ctl))):
+            self.assertEqual((twin._ep_n, twin.episode.id), (1, 1))
 
     def test_upright(self):
         """the one rule for both 'down' rungs (Controller._upright)."""

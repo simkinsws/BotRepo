@@ -52,28 +52,58 @@ Recovery (Step 1 of ARCHITECTURE_REVIEW_2026-12-03.md, 2026-12-03; measurement o
       leg abandoned  an abandon in the episode or at its close: an 'abandoned' row, a rung that gave up the travel leg
                      ('leg abandoned' in its reason) or the occlusion reassessment that gave up a leg ('reacquired after
                      an occlusion recovery' in the located note);
-      recovered      closed by a confirmed platform;
-      unresolved     still open at a stop or the end of the log ('end' names the stop).
-  'candidates' lists every outcome that matched (one episode can show two: a reassessment abandon, then its close).
+      recovered      closed by a confirmed platform on a row with the character recognized;
+      unresolved     open at a stop or at the end of the log, or closed on a LOCATED row (player_x None).
+  M2.3c: an episode still open at a stop or at the end of the log is 'unresolved' ('exhausted' when that stop is the
+  functional stop) - 'leg abandoned' / 'recovered' are then candidates only; 'end' names the stop (the log's end reason
+  when no stop row). An episode closed on a LOCATED row is 'unresolved', end 'closed while located (not recognized)',
+  and is listed in I5 (the production close there is the pre-existing M2.2 Minor 9, recorded as open). 'candidates'
+  lists every outcome that matched (one episode can show two: a reassessment abandon, then its close).
   I5 (also in invariants): an id never reopens or goes back, never replaced by another on one tick without a close,
-  every closed episode has an outcome, cycles <= probe_cycles.
+  every closed episode has an outcome, cycles <= probe_cycles, at most RUNGS_PER_CYCLE x (cycles + 1) + 1 rung starts
+  (a cycle: A and B, each repeated once after an 'unknown' result, 'down'; plus the LOCATED A, B, C of an occlusion that
+  replaced it - one count at the reassessment; plus the first rung), and the LOCATED closes above.
 
 Invariants (ARCHITECTURE_DECISION_2026-12-04.md 6.4; measurement only; from logged fields only): invariants(rows) ->
-  {'I1'..'I8': [(t, detail)], 'exceptions': {name: [t]}}. A key = a row's held keys or its action's tokens.
-  I1  no key on a row with invalid sensing (sensing_valid). Exception 'step back on registration not confirmed': the
-      step back's walk (walk keys only, its start tagged 'step back') - preserved base rule 113ecf1.
-  I2  while not recognized (a logged player_x of None): walk keys only, plus 'down' on a LOCATED rung C row.
-  I3  no vertical key (up / down / jump) outside a TRAVEL / CLIMB / JUMP row, except:
-      'ladder down'      the M1 probe's 'down' ('probe N.3') or LOCATED rung C, whose two rung starts before it in the
-                         same episode were walks at the same map position (< MOVED_PX + the log's 0.1 px rounding);
-                         the walks' Response results are not logged - this is the log's evidence for two 'none' walks;
-      'start-up descent attempt' (R-walk) and 'climb back' (the step back's climb on a known rope).
-      Any 'down' outside a leg on a row whose logged stance is standing is a violation (pre-existing, M2.2 Minor 9).
+  {'I1'..'I8': [(t, detail)], 'exceptions': {name: [t]}}. A key = a row's held keys, its action's tokens, or a potion
+  (a rise of the logged hp_potions / mp_potions on that row). A rung RUNS from its start (a row tagged as above) over
+  the next rows of the same episode that hold its key: the first row without it ends the rung.
+  I1  no key on a row with invalid sensing (sensing_valid). Exception 'step back on registration not confirmed': a row
+      whose localizer reason is 'registration not confirmed' (never a MISSING / no-marker / no-minimap reading or an
+      executor row), in the step back's own episode while the step back's rung runs, with its key only - the walk at
+      most step_s plus one tick after its start; the climb back ('climbing back') bounded by its own rung. Preserved
+      base rule (113ecf1, unchanged): the step back ends only without a marker, an offset or a position.
+  I2  while not recognized (a logged player_x of None): walk keys only (raw tokens: a tap or a potion is not a walk),
+      plus 'down' on a LOCATED rung C row.
+  I3  EVERY row with a vertical key (up / down / jump) outside a TRAVEL / CLIMB / JUMP row is judged. It is excused
+      only as the key of a running rung whose start was excused (one finding per rung whose start was not; one per
+      other row). Excused starts:
+      'ladder down'      the M1 probe's 'down' ('probe N.3') or LOCATED rung C, 'down' only: in its cycle (the logged
+                         [id, cycles]) the last rung start before it is a walk and the last walk start before that one
+                         goes the OPPOSITE way (LOCATED rungs for rung C, M1 rungs otherwise); each walk's key was held
+                         on one of its rows; every row of the first walk (to the next rung start) and every row from the
+                         second walk's start to the 'down' has valid sensing (and the character recognized for M1
+                         rungs; LOCATED rows: a marker); both walk starts and the 'down' at one map position (<
+                         MOVED_PX + the log's 0.1 px rounding);
+      'start-up descent attempt' (R-walk, 'down' only): the same evidence, and at most once per episode;
+      'climb back'       the step back's climb on a known rope ('climbing back up / down').
+      M2.3c: any 'down' rung start (the climb back included) is a violation where the row BEFORE it is upright (the
+      'down' row's own stance is post-tick): its stance ['stand', None], or ['stand', p] with no vertical key on or
+      after the last row that confirmed p - confirm_frames consecutive PLATFORM p readings with no executor row,
+      LOCATED ladder row or occlusion reassessment between (the log's start if no such row).
+      What the log cannot show: the walks' Response results (the log shows two walks with their key held at one
+      position, not 'none' vs 'unknown'), the settle readings at full precision (the marker is rounded to 0.1 px),
+      that a held key reached the game, the controller's stillness windows, its spot of the first walk's END (the check
+      uses the start positions), and a confirmation made on another reading than the logged one (a climb passing
+      another platform's height reads PLATFORM in the log, ROPE in the controller).
   I4  no accepted level change on a row whose episode, or the previous row's, is open; each records verified True /
       False.
   I5  as above.
-  I6  P1 counted only on rows without an open episode (identical to P1 on logs without the field).
-  I7  from the first stop on (a stop row, 'stopped: ...', an 'error:' row or a LATCHED decision): no key.
+  I6  P1 counted only on rows without an open episode (identical to P1 on logs without the field); inside an open
+      episode, more than SILENT_S of valid-sensing time (tick-weighted as P1) with no rung start and no key.
+  I7  from the first stop on (a stop row, 'stopped: ...', an 'error:' row, a LATCHED decision, or a decision row that
+      carries the stop - its 'sent' is the session's end reason: the climb attempt limit, the potion / attack gate
+      stops, the input-owner refusal): no key (a potion counts from the row after the stop row).
   I8  every run of unrecognized rows (player_x None) that reaches lost_s after its first row must end on that row
       with the 'character lost' stop (or an earlier stop): the limit plus one tick.
 
@@ -121,6 +151,9 @@ _PROBE_DOWN = re.compile(r"^probe \d+\.3: ")                                    
 _LEG = ("TRAVEL", "CLIMB", "JUMP")
 _WALK, _VERTICAL = {"left", "right"}, {"up", "down", "jump"}
 LOG_PX = 0.1                   # the log rounds the marker to 0.1 px
+RUNGS_PER_CYCLE = 8            # I5: a cycle's M1 rungs (A, B, each repeated once, 'down') + an occlusion's A, B, C
+_STOP_SENT = ("stopped", "error:", "climb attempt limit", "game input is owned by another controller")
+_HIDDEN_TICK = "located, not recognized - occlusion recovery"   # a LOCATED ladder tick (controller._hidden)
 
 
 def _rows(path):
@@ -347,11 +380,18 @@ def recovery(rows, probe_cycles=3):
     return dict(silent_pauses=silent, climbing_without_cause=uncaused, episodes=episodes, outcomes=n, source="spans")
 
 
-def _stop_row(r):
-    """a row that stops the session (the executor's stop, 'stopped: ...', 'error:') or a controller latch."""
+def _stop_row(r, end=None):
+    """a row that stops the session: the executor's stop (a row without a decision that is not a pause, or a decision
+    row that carries it - its 'sent' is the session's end reason: the climb attempt limit, the potion / attack gate
+    stops, the input-owner refusal), 'stopped: ...', 'error:' or a controller latch."""
     sent = str(r.get("sent") or "")
-    return (r.get("state") == "LATCHED" or sent.startswith(("stopped", "error:"))
-            or (r.get("state") is None and not _exec_pause(r)))
+    return (r.get("state") == "LATCHED" or sent.startswith(_STOP_SENT)
+            or (r.get("state") is None and not _exec_pause(r)) or (end is not None and sent == str(end)))
+
+
+def _stop_why(r):
+    """the stop a stop row names: a latch's reason, else what the executor wrote."""
+    return str(r.get("reason") or "") if r.get("state") == "LATCHED" else r.get("sent")
 
 
 def _tag(r):
@@ -380,12 +420,15 @@ def _episodes(ticks, end, probe_cycles):
         if cur is not None:
             eps[cur]["rows"].append(r)
         prev = cur
-    stop = next((r for r in ticks if _stop_row(r)), None)
+    stop = next((r for r in ticks if _stop_row(r, end)), None)
     out = []
     for n in order:
         rows, close = eps[n]["rows"], eps[n]["close"]
         seen = rows + ([close] if close is not None else [])
         why = lambda q: str(q.get("reason") or "")                      # noqa: E731
+        hidden = close is not None and "player_x" in close and close["player_x"] is None   # closed on a LOCATED row
+        st = (stop if stop is not None and stop["t"] >= rows[0]["t"] and (close is None or stop["t"] < close["t"])
+              else None)                                                # the stop came while it was open
         cand = []
         if any(q.get("state") == "LATCHED" and why(q).startswith("recovery exhausted") for q in seen):
             cand.append("exhausted")
@@ -394,13 +437,21 @@ def _episodes(ticks, end, probe_cycles):
         if any(q.get("recovered") == "abandoned" or "leg abandoned" in why(q)
                or str(q.get("located") or "").startswith("reacquired after an occlusion recovery") for q in seen):
             cand.append("leg abandoned")
-        if close is not None and close.get("state") not in (None, "LATCHED") and close.get("platform") is not None:
+        if (close is not None and close.get("state") not in (None, "LATCHED") and close.get("platform") is not None
+                and not hidden):
             cand.append("recovered")
-        if close is None:
+        if close is None or st is not None or hidden:
             cand.append("unresolved")
-        outcome = next((o for o in OUTCOMES if o in cand), None)
-        if outcome is None:
-            i5.append((close["t"], f"episode {n} closed without an outcome"))
+        if close is None or st is not None:                             # open at a stop or the log's end (M2.3c)
+            outcome, stop_why = ("exhausted" if "exhausted" in cand else "unresolved"), (end if st is None
+                                                                                      else _stop_why(st))
+        elif hidden:                                                    # (pre-existing M2.2 Minor 9, open)
+            outcome, stop_why = "unresolved", "closed while located (not recognized)"
+            i5.append((close["t"], f"episode {n} closed on a LOCATED row (not recognized): reported unresolved"))
+        else:
+            outcome, stop_why = next((o for o in OUTCOMES if o in cand), None), None
+            if outcome is None:
+                i5.append((close["t"], f"episode {n} closed without an outcome"))
         cyc = max(q["episode"][1] for q in rows)
         if cyc > probe_cycles:
             i5.append((rows[-1]["t"], f"episode {n}: {cyc} cycles > {probe_cycles}"))
@@ -408,9 +459,9 @@ def _episodes(ticks, end, probe_cycles):
         for q in rows:
             if _tag(q):
                 rungs[_tag(q)] = rungs.get(_tag(q), 0) + 1
-        st = stop if stop is not None and stop["t"] >= rows[0]["t"] else None
-        stop_why = None if outcome != "unresolved" else (end if st is None else (st.get("sent") if st.get(
-            "state") is None else why(st)))
+        cap = RUNGS_PER_CYCLE * (cyc + 1) + 1
+        if sum(rungs.values()) > cap:
+            i5.append((rows[-1]["t"], f"episode {n}: {sum(rungs.values())} rung starts > {cap} ({cyc} cycles)"))
         sens = ("valid" if any(sensing_valid(q) and q.get("player_x") is not None for q in rows) else
                 "located" if any(sensing_valid(q) for q in rows) else "invalid")
         t1 = (close or rows[-1])["t"]
@@ -424,10 +475,14 @@ def _keys(r):
     return set(r.get("held") or ()) | set(str(r.get("action") or "").split("+")) - {""}
 
 
+def _act(r):
+    """the decision's action read as the controller reads it (tap_left = left, jump_up = jump + up)."""
+    return set(str(r.get("action") or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")) - {""}
+
+
 def _toks(r):
-    """_keys with the controller's own token reading (tap_left = left, jump_up = jump + up)."""
-    a = str(r.get("action") or "").replace("tap_", "").replace("jump_up", "jump+up")
-    return set(r.get("held") or ()) | set(a.split("+")) - {""}
+    """_keys with the controller's own token reading."""
+    return set(r.get("held") or ()) | _act(r)
 
 
 def _pos(r):
@@ -439,84 +494,166 @@ def _near(a, b):
     return a is not None and b is not None and all(abs(a[i] - b[i]) < MOVED_PX + LOG_PX for i in (0, 1))
 
 
-def invariants(rows, probe_cycles=3, lost_s=3.0):
+def _ladder_evidence(ticks, rungs, k, located):
+    """what the 'ladder down' evidence of rung k (a 'down' start) lacks (see the module text), or None."""
+    d = rungs[k]
+    prior = [j for j in range(k) if rungs[j]["grp"] == d["grp"] and (rungs[j]["tag"] == "located") == located]
+
+    def walk(j):
+        return next(iter(rungs[j]["keys"])) if len(rungs[j]["keys"]) == 1 and rungs[j]["keys"] <= _WALK else None
+    if not prior or walk(prior[-1]) is None:
+        return "its cycle's last rung start before it is not a walk"
+    j2 = prior[-1]
+    j1 = next((j for j in reversed(prior[:-1]) if walk(j) not in (None, walk(j2))), None)
+    if j1 is None:
+        return "no walk the opposite way before its cycle's last walk"
+    if not (rungs[j1]["held"] and rungs[j2]["held"]):
+        return "a walk's key was never held"
+    span = ticks[rungs[j1]["i"]:rungs[j1 + 1]["i"]] + ticks[rungs[j2]["i"]:d["i"] + 1]
+    bad = next((q for q in span if not sensing_valid(q) or (q.get("marker") is None if located
+                                                            else q.get("player_x", 0) is None)), None)
+    if bad is not None:
+        return f"a row without valid evidence at {bad['t']} between its first walk and the 'down'"
+    a, b, c = _pos(ticks[rungs[j1]["i"]]), _pos(ticks[rungs[j2]["i"]]), _pos(ticks[d["i"]])
+    return None if _near(a, b) and _near(b, c) else "the walks and the 'down' not at one map position"
+
+
+def _silent_open(ticks):
+    """I6 inside an open episode: valid-sensing time (tick-weighted, <= 1 s a tick) with no rung start and no key."""
+    out, cur = [], None
+    for i, r in enumerate(ticks + [None]):
+        eid = (r.get("episode") or [None])[0] if r is not None else None
+        busy = r is not None and (_tag(r) or _toks(r))
+        if cur is not None and (eid != cur[0] or busy):
+            if cur[2] > SILENT_S:
+                out.append((cur[1], f"open episode {cur[0]}: {round(cur[2], 1)} s on valid sensing without a rung or "
+                                    f"a key"))
+            cur = None
+        if eid is None or busy:
+            continue
+        cur = cur or [eid, r["t"], 0.0]
+        if sensing_valid(r) and i + 1 < len(ticks):
+            cur[2] += min(ticks[i + 1]["t"] - r["t"], 1.0)
+    return out
+
+
+def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
     """I1-I8 of one session log (see the module text): {'I1'..'I8': [(t, detail)], 'exceptions': {name: [t]}}.
-    Measurement only, from logged fields only."""
+    Measurement only, from logged fields only. step_s / confirm_frames: the controller's (SmartPatrolConfig)."""
     ticks = [r for r in rows if "t" in r]
     end = next((r.get("end") for r in rows if "end" in r), None)
     v = {f"I{k}": [] for k in range(1, 9)}
     ex = {"step back on registration not confirmed": [], "ladder down": [], "start-up descent attempt": [],
           "climb back": []}
-    owner, starts, done, stretch, stopped, lost0, prev_ep, lost_done = None, {}, set(), 0, False, None, None, False
-    for r in ticks:
-        t, keys, st, why = r["t"], _toks(r), r.get("state"), str(r.get("reason") or "")
-        ep = r.get("episode")
+    rungs, rung, stretch, run, sure, cause = [], None, 0, (None, 0), {}, -1
+    stopped, lost0, prev_ep, lost_done, pot0 = False, None, None, False, None
+    for i, r in enumerate(ticks):
+        t, st, why, ep = r["t"], r.get("state"), str(r.get("reason") or ""), r.get("episode")
+        eid = ep[0] if ep else None
+        keys, raw, sent = _toks(r), _keys(r), str(r.get("sent") or "")
+        pot = (r.get("hp_potions") or 0) + (r.get("mp_potions") or 0) if "hp_potions" in r else None
+        drank = pot is not None and pot0 is not None and pot > pot0
+        pot0 = pot if pot is not None else pot0
+        if drank:
+            keys, raw = keys | {"potion"}, raw | {"potion"}
         if st in _ACTIVE:
             stretch += 1
-        group = ("episode", ep[0] if ep else None) if "episode" in r else ("stretch", stretch)
-        if _tag(r):
-            owner = r; starts.setdefault(group, []).append(r)
-        elif st in _ACTIVE or st == "LATCHED":
-            owner = None
-        o = owner or {}
-        o_why = str(o.get("reason") or "")
+        tag = _tag(r)
+        if tag:                                                         # a rung starts here
+            k = _act(r)
+            rung = dict(i=i, tag=tag, keys=k, ep=eid, why=why, held=bool(k & set(r.get("held") or ())),
+                        epk=eid if "episode" in r else ("stretch", stretch))
+            rung["grp"] = (rung["epk"], ep[1] if ep else None)
+            rungs.append(rung)
+        elif rung is not None:                                          # it runs while its episode's rows hold its key
+            if eid == rung["ep"] and rung["keys"] and rung["keys"] <= keys:
+                rung["held"] = rung["held"] or bool(rung["keys"] & set(r.get("held") or ()))
+            else:
+                rung = None
         if keys and not sensing_valid(r):                                                   # I1
-            if o.get("recovered") == "step back" and keys <= _WALK:
+            loc = r.get("loc") or []
+            rnc = (st is not None and len(loc) > 5 and loc[0] != "MISSING"
+                   and str(loc[5] or "").startswith("registration not confirmed"))
+            sb = (rung is not None and rung["tag"] == "step back" and rung["ep"] == eid and keys <= rung["keys"]
+                  and (i == rung["i"] or ticks[i - 1]["t"] - ticks[rung["i"]]["t"] <= step_s + 0.002
+                       if rung["keys"] <= _WALK else "climbing back" in rung["why"]))
+            if rnc and sb:
                 ex["step back on registration not confirmed"].append(t)
             else:
                 v["I1"].append((t, f"keys {sorted(keys)} on invalid sensing: {st} {why[:80]}"))
         hidden = "player_x" in r and r["player_x"] is None             # (older logs without the field: not checked)
         if hidden:                                                                           # I2
             rung_c = st == "LOCATED" and "occlusion recovery: rung C:" in why
-            if keys - _WALK - ({"down"} if rung_c else set()):
-                v["I2"].append((t, f"keys {sorted(keys)} while not recognized: {st} {why[:80]}"))
+            if raw - _WALK - ({"down"} if rung_c else set()):
+                v["I2"].append((t, f"keys {sorted(raw)} while not recognized: {st} {why[:80]}"))
         vert = keys & _VERTICAL
-        if vert and st not in _LEG and (owner is None or id(owner) not in done):            # I3
-            if owner is not None:
-                done.add(id(owner))
-            if "down" in vert and r.get("stance") and r["stance"][0] == "stand":
-                v["I3"].append((t, f"'down' with the stance standing {r['stance']} (pre-existing, M2.2 Minor 9)"))
-            if o.get("recovered") == "step back" and _toks(o) & {"up", "down"}:
-                ex["climb back"].append(t)
-            elif o_why.startswith("start-up: descent attempt"):
-                ex["start-up descent attempt"].append(t)
-            elif _PROBE_DOWN.match(o_why) or (o.get("state") == "LOCATED" and "rung C: neither" in o_why):
-                g = next((g for g, ss in starts.items() if any(q is owner for q in ss)), None)
-                ss = starts.get(g, [])
-                i = next((i for i, q in enumerate(ss) if q is owner), 0)
-                walks = ss[max(0, i - 2):i]
-                if (len(walks) == 2 and all(_toks(w) & _WALK and not _toks(w) & _VERTICAL for w in walks)
-                        and _near(_pos(walks[0]), _pos(walks[1])) and _near(_pos(walks[1]), _pos(owner))):
-                    ex["ladder down"].append(t)
+        if vert and st not in _LEG:                                                         # I3
+            if tag:                                                     # the rung's start: judged once
+                rk, bad, name = rung["keys"], [], None
+                s = ticks[i - 1].get("stance") if i else None
+                if "down" in rk and s and s[0] == "stand" and (s[1] is None or cause < sure.get(s[1], 0)):
+                    bad.append(f"'down' while upright: stance {list(s)} on the row before" +
+                               ("" if s[1] is None else ", no vertical key since its last confirmation"))
+                if tag == "step back" and len(rk) == 1 and rk <= {"up", "down"} and "climbing back" in why:
+                    name = "climb back"
+                elif rk == {"down"} and why.startswith("start-up: descent attempt"):
+                    name = "start-up descent attempt"
+                    if any(q["why"].startswith("start-up: descent attempt") and q["epk"] == rung["epk"]
+                           for q in rungs[:-1]):
+                        bad.append("a second start-up descent attempt in its episode")
+                elif rk == {"down"} and (_PROBE_DOWN.match(why) or (tag == "located" and "rung C: neither" in why)):
+                    name = "ladder down"
+                if name in ("ladder down", "start-up descent attempt"):
+                    miss = _ladder_evidence(ticks, rungs, len(rungs) - 1, tag == "located")
+                    if miss:
+                        bad.append(f"{name} without its evidence: {miss}")
+                if name is None:
+                    bad.append(f"vertical key {sorted(vert)} outside a leg: {st} {why[:80]}")
+                elif vert - rk:
+                    bad.append(f"vertical key {sorted(vert - rk)} beside its rung's key: {st} {why[:80]}")
+                if bad:
+                    v["I3"].append((t, "; ".join(bad)))
                 else:
-                    v["I3"].append((t, f"ladder 'down' without two walks at its position before it in its episode: "
-                                       f"{o_why[:80]}"))
-            else:
-                v["I3"].append((t, f"vertical key {sorted(vert)} outside a leg: {st} {why[:80]}"))
+                    ex[name].append(t)
+            elif rung is None or not vert <= rung["keys"]:              # (a running rung's key: its start judged it)
+                v["I3"].append((t, f"vertical key {sorted(vert)} outside a leg and outside a running rung of that "
+                                   f"key: {st} {why[:80]}"))
         if r.get("level_change"):                                                           # I4
             if ep or prev_ep:
                 v["I4"].append((t, f"level change {r['level_change']} accepted in episode {(ep or prev_ep)[0]}"))
             if r.get("verified") not in (True, False):
                 v["I4"].append((t, f"level change {r['level_change']} without verified true / false"))
         prev_ep = ep
-        stopped = stopped or _stop_row(r)                                                   # I7 (from the stop on)
-        if stopped and (r.get("held") or "key-down sent" in str(r.get("sent") or "")
-                        or ": sent" in str(r.get("sent") or "")):
-            v["I7"].append((t, f"key after the stop: held {r.get('held')}, sent {r.get('sent')}"))
+        was, stopped = stopped, stopped or _stop_row(r, end)                                # I7 (from the stop on)
+        if (stopped and (r.get("held") or "key-down sent" in sent or ": sent" in sent)) or (was and drank):
+            v["I7"].append((t, f"key after the stop: held {r.get('held')}, sent {r.get('sent')}"
+                               + (", a potion" if drank else "")))
         if not lost_done:                                                                   # I8
             if not hidden:
                 lost0 = None
             else:
                 lost0 = t if lost0 is None else lost0
-                if not _stop_row(r) and t - lost0 > lost_s + 0.002:      # the stop is due on the first row >= lost_s
+                if not _stop_row(r, end) and t - lost0 > lost_s + 0.002:  # the stop is due on the first row >= lost_s
                     v["I8"].append((t, f"unrecognized for {t - lost0:.3f} s (since {lost0}) without the 'character "
                                        f"lost' stop"))
                     lost0 = float("inf")                                 # one report per run
-            lost_done = _stop_row(r)                                     # any stop ends the check
+            lost_done = _stop_row(r, end)                                # any stop ends the check
+        if st is None or why.startswith(_HIDDEN_TICK):                  # the confirmation run (for the NEXT row's
+            run = (None, 0)                                             # upright check): the controller's _confirm
+        elif st != "LATCHED" and not why.startswith("located, not recognized: nothing to do"):
+            if str(r.get("located") or "").startswith("reacquired after an occlusion recovery"):
+                run = (None, 0)                                         # (after_occlusion restarts it)
+            loc = r.get("loc") or [None, None]
+            run = ((loc[1], run[1] + 1 if run[0] == loc[1] else 1) if loc[0] == "PLATFORM" and loc[1] is not None
+                   else (None, 0))
+            if run[1] >= confirm_frames:
+                sure[run[0]] = i
+        if keys & _VERTICAL:
+            cause = i
     if any("episode" in r for r in ticks):
         v["I5"] = _episodes(ticks, end, probe_cycles)[1]
     v["I6"] = [(s["t"], f"silent pause {s['seconds']} s on valid sensing without an open episode")
-               for s in _silent(ticks, episodes=True)]
+               for s in _silent(ticks, episodes=True)] + _silent_open(ticks)
     return dict(v, exceptions=ex)
 
 
