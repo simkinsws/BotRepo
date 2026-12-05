@@ -399,8 +399,10 @@ class TestS4RecoveryCompletion(Checks):
 
     def test_c_the_same_unexplained_position_until_the_functional_stop(self):
         """(c) as (b) at 2.5 px, but nothing the ladder does moves the character (frozen): the edge rung is walk A of
-        cycle 1, then B, 'down'; cycles 2 and 3; the functional stop - ONE episode, ONE budget (probe_cycles), no other
-        handler opens a second episode or resets it."""
+        cycle 1, then B; cycles 2 and 3 (A, B); the functional stop at the same spot - ONE episode, ONE budget
+        (probe_cycles), no other handler opens a second episode or resets it. The lead's I3 decision (b1ec5b1): no
+        recovery 'down' while the stance is upright - here ('stand', 8), no up / down / jump since its confirmation -
+        so each cycle ends after its two walks (before b1ec5b1: a third rung, 'down', in every cycle; M2.2 Minor 9)."""
         st = {}
         hook0 = at_the_end(st, 2.5)
 
@@ -414,7 +416,7 @@ class TestS4RecoveryCompletion(Checks):
         e, a, b, oc = eps[0]
         self.assertEqual(oc, ["exhausted"])
         tags = [q["reason"].split(":")[0] for q in rows if q["recovered"] in ("edge", "probe", "step back")]
-        self.assertEqual(tags[1:], [f"probe {c}.{r}" for c in (1, 2, 3) for r in (1, 2, 3)][1:])
+        self.assertEqual(tags[1:], [f"probe {c}.{r}" for c in (1, 2, 3) for r in (1, 2)][1:])   # A and B only
         self.assertEqual(rows[a]["recovered"], "edge")                                # walk A of cycle 1
         stop = next(q for q in rows if q["state"] == "LATCHED")
         self.assertTrue(stop["reason"].startswith("recovery exhausted (functional stop, not a safety stop)"))
@@ -423,16 +425,14 @@ class TestS4RecoveryCompletion(Checks):
         self.assertTrue(all(q["ep"] is e for q in rows[a:] ))                         # never a second episode
         self.assertEqual(max(q["cycles"] for q in rows[a:]), ctl.cfg.probe_cycles)
         self.assertFalse([q for q in rows if q["t"] > stop["t"] and q["downs"]])
-        # PRE-EXISTING, listed (M2.2 review Minor 9; I3 read literally): each cycle's 'down' (after two 'none' walks in
-        # this episode) is pressed while the stance still says ('stand', 8) - M1's 'down' checks only the stance before
-        # a platform. Pinned so that M2.3a's checker and any later fix see it; not changed here.
-        downs = [q for q in rows if "down" in q["downs"]]
-        self.assertEqual(len(downs), ctl.cfg.probe_cycles)
-        self.assertTrue(all(q["stance"] == ["stand", 8] for q in downs))
-        # M2.3a's checker reports exactly those three as I3 (its listed pre-existing class); asserted as 0 violations
-        # per the lead's instruction - this subTest FAILS until the lead decides (expectedFailure only with the lead's OK)
+        upright = [q for q in rows[a:] if q["stance"] == ["stand", 8]]
+        self.assertEqual(len(upright), len(rows[a:]))                                 # upright the whole episode ...
+        self.assertFalse([q["t"] for q in upright if "down" in q["downs"] or "down" in q["held"]
+                          or "down" in (q["action"] or "").split("+")])              # ... so never a 'down' key (I3)
+        self.assertFalse([q["t"] for q in rows if "down" in q["downs"]])              # (none at all in the run)
+        self.assertEqual(stop["marker"], rows[a]["marker"])                           # the stop at the same spot
         inv, rec = self.checker(rows, [("exhausted", ["exhausted", "unresolved"])])
-        self.assertEqual(rec["episodes"][0]["rungs"], {"edge": 1, "probe": 8})
+        self.assertEqual(rec["episodes"][0]["rungs"], {"edge": 1, "probe": 5})
 
 
 if __name__ == "__main__":
