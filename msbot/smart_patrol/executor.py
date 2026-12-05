@@ -427,13 +427,13 @@ class SmartPatrolSession:
                "reg_score": None if getattr(self, "_reg_score", None) is None else round(self._reg_score, 3)}   # I1a map guard
         ep, st = getattr(self.ctl, "episode", None), getattr(self.ctl, "stance", None)   # M2.3: the recovery episode
         rec.update(episode=None if ep is None else [ep.id, ep.cycles], stance=None if st is None else list(st))
-        rec.update({"refused": list(self.refused)} if getattr(self, "refused", None) else {})   # MINOR-4: refusals
+        rec.update({"refused": list(self.refused)} if getattr(self, "refused", None) else {})   # MINOR-4; M3.3 evidence:
+        rec.update({} if (wt := getattr(self.ctl, "_walked_t", None)) is None else {"walked": round(wt - self.t0, 3)})
         if self.ctl.cfg.located_walk:                                     # P-10 (b): only with the switch on
             rec["located"] = getattr(self, "_located_note", None)
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)
         rec["funnel"] = f[1] if it is not None and f is not None and f[0] == now else None
-        g = getattr(self.ctl, "goal", None)                               # F1: the monster goal of a route in progress
-        rec["goal"] = g[0] if g else None
+        rec["goal"] = (getattr(self.ctl, "goal", None) or (None,))[0]    # F1: the monster goal of a route in progress
         if getattr(self, "potion_gate", None) is not None:                # H1: only when potions are configured
             g = self.potion_gate.status
             rec.update(potion=g.potion, hp_potions=g.hp_potions, mp_potions=g.mp_potions,

@@ -29,7 +29,7 @@ from . import policy as P
 from . import sightings as SG
 from .localize import BAND, CARRY_S, FLOOR_OK, H_MAX, H_MIN, ROPE_X, Localizer
 from .monster_source import usable
-from .response import FELL_PX, MOVED_PX, Response
+from .response import FELL_PX, MOVED_PX, SETTLE_N, Response
 
 END_MARKER_PX = 0.5      # marker quantization at a rope end: whole minimap pixels
 CAUSE_S = 1.5            # Step 2: a stance change needs the bot's own up / down / jump within this window. The same
@@ -344,8 +344,7 @@ class Controller:
                                                            # quantized readings high (model 12.9 vs 11.5)
         self.episode = None                                # M1: the recovery episode (Episode) or None
         self._stand_ref = None                             # M1: map position that supports the stance ('stand', None)
-        self._run = []; self._prev_walk = None             # the current valid walking run; the last decision's plain walk
-        self._wrun = self._walked_t = None                 # M3.3: the plain-walk run's reference; its standing evidence
+        self._run = []; self._prev_walk = self._wrun = self._walked_t = None   # speed run, last walk; M3.3 evidence
         self.height_trusted = False                        # T1: height confirmed at a spot with ONE floor height in range
         self.jleg = None; self.jphase = None; self.jt = None; self.jt0 = None; self.jx = None   # the jump leg in progress
         self.jrun = None                                   # marker x where the current side-jump run began
@@ -514,16 +513,18 @@ class Controller:
                     self.walk_speed_steady = statistics.median(self._steady)
 
     def _walk_proof(self, obs, loc, now):
-        """M3.3 standing evidence (K2) for _upright: the bot's own plain walk moved the map x >= MOVED_PX its key's way
-        at a map height within FELL_PX, valid RECOGNIZED ticks, one horizontal offset; dated by the run's FIRST frame."""
+        """M3.3 standing evidence (K2) for _upright: the bot's own plain walk moved the map x >= MOVED_PX its key's way,
+        HELD on SETTLE_N consecutive frames of one run (each equal or further, height within FELL_PX; review MAJOR-1:
+        never one frame: marker flicker), valid RECOGNIZED ticks, one horizontal offset; dated by the run's 1st frame."""
         w, side = self._wrun, self._prev_walk
         if not self._valid_tick() or side not in ("left", "right"):
             self._wrun = None; return
         gx, gy = obs.marker[0] - loc.offset[0], obs.marker[1] - loc.offset[1]
-        if w is None or w[3:] != (loc.offset[0], side):
-            self._wrun = w = (now, gx, gy, loc.offset[0], side)
-        if (gx - w[1]) * (1 if side == "right" else -1) >= MOVED_PX and abs(gy - w[2]) < FELL_PX:
-            self._walked_t = w[0]
+        if w is None or w[3] != loc.offset[0] or w[4] != side:
+            self._wrun = w = [now, gx, gy, loc.offset[0], side, 0, 0.0]   # t0, x0, y0, offset x, side, held, last d
+        d = (gx - w[1]) * (1 if side == "right" else -1)
+        w[5:] = (w[5] + 1 if d >= max(MOVED_PX, w[6]) and abs(gy - w[2]) < FELL_PX else 0), d
+        self._walked_t = w[0] if w[5] >= SETTLE_N else self._walked_t
 
     def _turn_margin(self):
         """the speed-aware turn margin (D72): a walk glides on after its release, so it turns / stops this far before a
@@ -615,10 +616,10 @@ class Controller:
         self.snap = snap if snap is not None else P.snapshot(obs, bool(located))
         occ = self._occ = located if self.snap.identity == P.LOCATED else None
         if occ is not None:                                   # M1: no valid response - a rung in progress ends 'unknown'
-            self._interrupt_rung(now)                         # (not the episode's LOCATED rung); the stance before a
+            self._interrupt_rung(now); self._wrun = None      # (not the episode's LOCATED rung); the stance before a
             self.stance = None if self.stance == ("stand", None) else self.stance   # platform is unsupported
-            if not P.located_allowed(self.activity()):
-                return self._pause("located, not recognized: nothing to do in this state")
+            if not P.located_allowed(self.activity()):        # (M3.3 MINOR-2: no walk run; no key recorded below)
+                self._prev_walk = None; return self._pause("located, not recognized: nothing to do in this state")
             if self.mode != "FARM" or occ.ladder:
                 return self._hidden(obs, offset, now, occ, keep_s)
         it = self._tick(obs, offset, monsters, now, fine)
@@ -642,7 +643,7 @@ class Controller:
         toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")   # (executor: jump_up
         #  holds up + one jump pulse; the controller does not emit it today - review minor 3)
         if {"up", "down", "jump"} & set(toks):
-            self._cause_t = now                               # Step 2: the bot's own up / down / jump - a cause
+            self._cause_t, self._walked_t = now, None         # Step 2: the bot's own up / down / jump - a cause
             self.stance = None if self.stance == ("stand", None) else self.stance   # M1: ends with a vertical key
         side = "left" if "left" in toks else "right" if "right" in toks else None
         if side is not None:
@@ -1292,8 +1293,7 @@ class Controller:
 
     # --- M1 (ARCHITECTURE_DECISION_2026-12-04.md section 8): ONE recovery episode, one ladder, one budget ------------
     def _upright(self):
-        """M2.3c (I3: 'down' rungs, climb back): ('stand', None), or ('stand', platform) or M3.3 the bot's own walk that
-        moved at an unchanged height (_walk_proof), each dated after the bot's last up / down / jump (_cause_t)."""
+        """I3 ('down' rungs, climb back): ('stand', None), or ('stand', platform) / _walk_proof after _cause_t."""
         c, t = self._cause_t, self._stand_t if self.stance == ("stand", self.platform) else None
         return self.stance == ("stand", None) or any(e is not None and (c is None or c < e) for e in (t, self._walked_t))
 
@@ -1528,7 +1528,7 @@ class Controller:
         margin, when the reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
         the marker moves down. One episode, one budget: at most one LOCATED cycle per occlusion; it replaces an M1 cycle
         the occlusion interrupted and counts once, at the reassessment; no latch here. No leg is given up while hidden."""
-        self.interrupt_observation(keep_s=keep_s)
+        self.interrupt_observation(keep_s=keep_s); self._prev_walk = None    # M3.3 MINOR-2: the rung's key is not it
         occ.down = False
         loc, gx, gy, bounds = self.occlusion_position(obs, offset, now)
 

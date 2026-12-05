@@ -18,16 +18,24 @@ delay 1 + 1). Judged by SIMULATOR TRUTH - the mock's own state: standing on a fl
     come from hanging. Not asserted elsewhere (tests/test_smart_patrol_recovery_owner.py's climb-back tests use rope
     keys only).
 Also gate (c) of M3.3, the S9 105050000 seed 1 climb back: tests/test_smart_patrol_recovery_owner.py
-TestStandingEvidenceDatesFromTheRunStart.test_climb_back_while_hanging (cited, not duplicated)."""
+TestStandingEvidenceDatesFromTheRunStart.test_climb_back_while_hanging (cited, not duplicated).
+(d) Controller._walk_proof unit rules (M3.3 review MAJOR-1 / MINOR-2): one frame of marker flicker is no evidence; the
+    displacement must hold on response.SETTLE_N consecutive frames of one run; dated after the last cause, cleared by
+    a cause / after_occlusion; a horizontal offset change restarts the run; a LOCATED tick resets it."""
 import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smart_patrol_sim as S  # noqa: E402
 import test_smart_patrol_m2_scenarios as M2  # noqa: E402
 import test_smart_patrol_m3_scenarios as M3  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.smart_patrol import policy as P  # noqa: E402
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.response import SETTLE_N  # noqa: E402
 
 FSOE, LAG = M2.FSOE, M2.LAG
 VERTICAL = {"up", "down"}
@@ -146,6 +154,80 @@ class TestMockRopeWalks(unittest.TestCase):
         for act in ["left"] * 5 + ["right"] * 5:
             g.apply(act)
         self.assertEqual((g.s, g.observe()[0].marker), (s0, m0))
+
+
+class TestWalkProof(unittest.TestCase):
+    """(d) the evidence rule alone: a plain walk 'right' on valid RECOGNIZED ticks, map x readings one per frame."""
+
+    def setUp(self):
+        self.c = Controller(S.geojson("104040001"), FarmConfig(), SmartPatrolConfig(enabled=True))
+        self.c.snap = P.Snapshot(P.RECOGNIZED, True, True, sensing=True)
+        self.t = 10.0
+
+    def feed(self, xs, side="right", off=(2, 1)):
+        """one frame per x (map y fixed) under the walk key `side`; returns _walked_t after each frame."""
+        out = []
+        for x in xs:
+            self.t = round(self.t + 0.1, 3)
+            self.c._prev_walk = side
+            self.c._walk_proof(SimpleNamespace(marker=(x + off[0], 50.0 + off[1])), SimpleNamespace(offset=off), self.t)
+            out.append(self.c._walked_t)
+        return out
+
+    def test_one_frame_of_flicker_is_no_evidence(self):
+        """fail-first: on 4b8ced2 the single +0.5 px frame set the evidence (review MAJOR-1)."""
+        self.assertEqual(self.feed([50.0, 50.5, 50.0, 50.0, 50.0, 50.0]), [None] * 6)
+        self.assertEqual(self.feed([50.5, 50.0, 50.5, 50.0, 50.5, 50.0]), [None] * 6)     # alternating flicker
+        self.assertFalse(self.c._upright())
+
+    def test_a_held_walk_gives_evidence_after_settle_n_frames(self):
+        t0 = round(self.t + 0.1, 3)
+        out = self.feed([50.0, 50.5, 51.0, 51.5, 52.0])
+        self.assertEqual(out[:SETTLE_N], [None] * SETTLE_N)            # frames 2..SETTLE_N: held, not enough yet
+        self.assertEqual(out[SETTLE_N], t0)                              # dated by the run's FIRST frame
+        self.assertTrue(self.c._upright())
+
+    def test_a_flicker_back_restarts_the_count(self):
+        out = self.feed([50.0, 50.5, 51.0, 50.5, 51.0, 51.0, 51.5])
+        self.assertEqual(out[:6], [None] * 6)                            # 50.5 after 51.0: back -> count from 0
+        self.assertIsNotNone(out[6])                                     # 51.0, 51.0, 51.5: equal or further, held
+
+    def test_dated_after_the_last_cause_and_cleared_by_after_occlusion(self):
+        self.c._cause_t = round(self.t + 0.25, 3)                        # a cause inside the run: before its 3rd frame
+        self.feed([50.0, 50.5, 51.0, 51.5])                              # run began BEFORE the cause
+        self.assertFalse(self.c._upright())
+        self.feed([51.5, 52.0, 52.5, 53.0], side="left")                 # the key's way: none (moves right)
+        self.assertFalse(self.c._upright())
+        self.feed([53.0, 53.5, 54.0, 54.5])                              # a new run after the cause
+        self.assertTrue(self.c._upright())
+        self.c.after_occlusion(self.t)                                   # (rung C's 'down' sets no _cause_t)
+        self.assertIsNone(self.c._walked_t); self.assertFalse(self.c._upright())
+
+    def test_a_cause_clears_the_evidence_in_tick(self):
+        """tick's post-processing: an Intent with 'down' (here the controller's own tick, scripted) clears it."""
+        from msbot.smart_patrol.controller import Intent
+        self.feed([50.0, 50.5, 51.0, 51.5]); self.assertIsNotNone(self.c._walked_t)
+        self.c._tick = lambda *a, **k: Intent("RECOVER", "down", "probe")
+        self.c.tick(SimpleNamespace(player=object(), marker=(52.0, 51.0), foreground=True, hp=None), (2, 1, 0.9), None,
+                    round(self.t + 0.1, 3))
+        self.assertIsNone(self.c._walked_t); self.assertFalse(self.c._upright())
+
+    def test_a_horizontal_offset_change_restarts_the_run(self):
+        self.feed([50.0, 50.5]); self.feed([51.0, 51.5], off=(3, 1))     # re-registration mid-walk: new reference
+        self.assertIsNone(self.c._walked_t)
+        self.feed([52.0], off=(3, 1)); self.assertIsNone(self.c._walked_t)      # 2 held frames of the new run
+        self.feed([52.5], off=(3, 1)); self.assertIsNotNone(self.c._walked_t)   # 3 = SETTLE_N
+
+    def test_a_located_tick_resets_the_run(self):
+        """review MINOR-2 (fail-first: on 4b8ced2 the run and the recorded walk survived a LOCATED tick)."""
+        self.feed([50.0, 50.5, 51.0])
+        self.assertIsNotNone(self.c._wrun)
+        snap = P.Snapshot(P.LOCATED, True, True)
+        self.c.tick(SimpleNamespace(player=None, marker=(53.5, 51.0), foreground=True, hp=None), (2, 1, 0.9), None,
+                    round(self.t + 0.1, 3), located=SimpleNamespace(down=False, ladder=False), snap=snap)
+        self.assertEqual((self.c._wrun, self.c._prev_walk), (None, None))
+        self.c.snap = P.Snapshot(P.RECOGNIZED, True, True, sensing=True)
+        self.feed([51.5, 52.0]); self.assertIsNone(self.c._walked_t)    # the old run never continues
 
 
 if __name__ == "__main__":
