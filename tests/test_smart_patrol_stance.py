@@ -252,45 +252,60 @@ class TestJumpLegApproach(unittest.TestCase):
             self.assertIn("to the take-off interval", x[3])
 
 
+def standing_read_hanging(cat, mids, h=4.5):
+    """(map, platform, x, coarse x bias, stand fit) of every standing position on `mids` that reads ROPE and whose
+    floor fit is missing or above BAND - the sizing table's failures (see TestSizingTable)."""
+    bad = []
+    for mid in mids:
+        gj = geograph.load(GC.ROOT / cat.maps[mid]["json"])
+        L = Localizer(gj)
+        L.gaps = deque([h] * MIN_N, maxlen=HIST)
+        rx = [q["x"] for q in L.g["ropes"]]
+        for i, (a, b, c, d) in enumerate(gj["floors"]):
+            if a == c:
+                continue
+            p = L.g["platform_of"][i]
+            lo, hi = (a, c) if a < c else (c, a)
+            for k in range(int((hi - lo) / 0.5) + 1):
+                x = lo + 0.5 * k
+                if not any(abs(x - q) <= 5.0 for q in rx):            # ROPE needs a rope within ROPE_X + bias
+                    continue
+                fy = b + (d - b) * (x - a) / (c - a)
+                for bias in (-1.4, -0.7, 0.0, 0.7, 1.4):
+                    mk = (math.floor(x + bias) + 0.5, math.floor(fy - h) + 0.5)
+                    if abs(mk[0] - x) > END_TOL:                      # bias + whole-pixel marker beyond the
+                        continue                                      # tolerance: the table's residual
+                    if L.locate(mk, (0, 0, 1.0), prefer=p).status != "ROPE":
+                        continue
+                    f = L.stand_fit(p, mk[0], mk[1], h)
+                    if f is None or f > BAND:
+                        bad.append((mid, p, x, bias, f))
+    return bad
+
+
 class TestSizingTable(unittest.TestCase):
     """the review's baseline, reduced to its acceptance statement: on every development catalog map, a character
     standing on a platform (stance known, no up / down / jump) is never read as hanging while the marker is within
     END_TOL of the platform's floor - for any coarse x bias in the measured range (+-1.4 px; marker on whole pixels).
     Map coverage (2026-12-06): the bulk-imported maps are excluded - the statement was established on the development
     maps; over all 299 maps it takes ~6 min and finds 4 positions on 3 imported maps (fit 1.6-1.7 > BAND; documented
-    in MAP_COVERAGE_IMPORT_REPORT.md, not a regression: the stance code is unchanged)."""
+    in MAP_COVERAGE_IMPORT_REPORT.md, not a regression: the stance code is unchanged). Those 4 are pinned below so the
+    limitation stays visible."""
 
     def test_no_standing_position_reads_hanging_inside_the_tolerance(self):
         from msbot.map_import import IMPORT_DIR
         cat = GC.Catalog(GC.ROOT)
-        h = 4.5
-        bad = []
-        for mid in sorted(m for m, e in cat.maps.items() if not e["json"].startswith(f"source/{IMPORT_DIR}/")):
-            gj = geograph.load(GC.ROOT / cat.maps[mid]["json"])
-            L = Localizer(gj)
-            L.gaps = deque([h] * MIN_N, maxlen=HIST)
-            rx = [q["x"] for q in L.g["ropes"]]
-            for i, (a, b, c, d) in enumerate(gj["floors"]):
-                if a == c:
-                    continue
-                p = L.g["platform_of"][i]
-                lo, hi = (a, c) if a < c else (c, a)
-                for k in range(int((hi - lo) / 0.5) + 1):
-                    x = lo + 0.5 * k
-                    if not any(abs(x - q) <= 5.0 for q in rx):            # ROPE needs a rope within ROPE_X + bias
-                        continue
-                    fy = b + (d - b) * (x - a) / (c - a)
-                    for bias in (-1.4, -0.7, 0.0, 0.7, 1.4):
-                        mk = (math.floor(x + bias) + 0.5, math.floor(fy - h) + 0.5)
-                        if abs(mk[0] - x) > END_TOL:                      # bias + whole-pixel marker beyond the
-                            continue                                      # tolerance: the table's residual
-                        if L.locate(mk, (0, 0, 1.0), prefer=p).status != "ROPE":
-                            continue
-                        f = L.stand_fit(p, mk[0], mk[1], h)
-                        if f is None or f > BAND:
-                            bad.append((mid, p, x, bias, f))
-        self.assertEqual(bad, [])
+        dev = sorted(m for m, e in cat.maps.items() if not e["json"].startswith(f"source/{IMPORT_DIR}/"))
+        self.assertEqual(standing_read_hanging(cat, dev), [])
 
+    def test_the_known_imported_map_limitation_is_exactly_four_positions(self):
+        """KNOWN LIMITATION (map coverage review m5), not accepted as correct: on these 3 imported maps 4 standing
+        positions read ROPE with a floor fit of 1.6-1.7 px (> BAND 1.5). A change here means the limitation changed."""
+        cat = GC.Catalog(GC.ROOT)
+        got = [(m, p, round(x, 1), b, round(f, 2)) for m, p, x, b, f in
+               standing_read_hanging(cat, ["101030101", "102000000", "105090312"])]
+        self.assertEqual(got, [("101030101", 3, 12.3, 0.7, 1.6), ("101030101", 3, 12.3, 1.4, 1.6),
+                               ("102000000", 14, 47.8, -1.4, 1.62), ("105090312", 6, 105.9, -1.4, 1.7)])
 
 if __name__ == "__main__":
     unittest.main()
