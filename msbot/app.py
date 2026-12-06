@@ -23,6 +23,8 @@ def main(argv=None):
         QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time "
                              "(two could both send keys). Use the open one, or close it first.")
         return 1
+    from . import release
+    release.migrate_user_data()                   # release, first start: copy the user's set-up (development: nothing)
     w = MainWindow(store)
     w.show()
     rc = app.exec()

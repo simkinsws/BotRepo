@@ -9,8 +9,6 @@ import sys
 
 import numpy as np
 
-from .config import PROJECT_DIR
-
 log = logging.getLogger("msbot.ui")
 
 
@@ -274,7 +272,8 @@ class MapSession:
 def main(argv=None):
     from .farm import release_guard
     release_guard.dispatch()                      # a frozen single-EXE build runs its key-release guard as this EXE
-    os.environ["MSBOT_DATA_DIR"] = str(PROJECT_DIR / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))   # before anything reads the data folder
+    from . import release                         # beside the program from source; the per-user folder in release
+    os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))   # before anything reads the data folder
     from .capture import WindowSource, enable_dpi_awareness
     from .diagnostics import setup_logging
     from . import maplib
@@ -287,6 +286,7 @@ def main(argv=None):
     if not single_instance.acquire():                              # same lock as the old launcher: never two bots
         QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
         return 1
+    release.migrate_user_data()                   # release, first start: copy the user's set-up (development: nothing)
     if not prepare_data(store):
         return 1
     settings, old = store.load_app(), maplib.old_store()
