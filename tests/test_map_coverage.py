@@ -1,8 +1,9 @@
 """Generic map coverage (2026-12-06): the WZ cross-check and enrichment (msbot.wz_map), the importer's WZ classes
 (msbot.map_import with cosmic_root), the catalog's WZ semantics (msbot.geometry_catalog) and Smart Patrol's use of them
 (msbot.smart_patrol.map_data: the map scale, ladder flags on the graph's ropes, no drop-through over a forbidFallDown
-floor or anywhere on a map whose fieldLimit forbids down-jumps). Synthetic WZ files are written from catalog geometry (no Cosmic folder needed); the lab server's real WZ data
-is used where present. Temp catalogs only - the repository catalog is only read."""
+floor or anywhere on a map whose fieldLimit forbids down-jumps). Synthetic WZ files are written from catalog geometry
+(no Cosmic folder needed); the lab server's real WZ data is used where present. Temp catalogs only - the repository
+catalog is only read."""
 import hashlib
 import json
 import shutil
@@ -92,6 +93,21 @@ def fake_wz(geo, png_size, path, mag=4, cx=2000, cy=400, ladders=(), flags=None,
 
 def png_size(mid):
     im = cv2.imread(str(src(mid).with_suffix(".png"))); return im.shape[1], im.shape[0]
+
+
+def one_map_catalog(d, mid, mutate=None, **wz_kw):
+    """a temp catalog holding map `mid` (its folder must hold only it, e.g. MG) and a sidecar generated from a synthetic
+    WZ with the right source bindings; mutate(sidecar) may change it first (a returned str is written as is)."""
+    (d / "source").mkdir(); shutil.copytree(src(mid).parent, d / "source" / "m")
+    fake_wz(geo_of(mid), png_size(mid), WZ.wz_file(d / "cosmic", mid), **wz_kw)
+    wz = WZ.read(WZ.wz_file(d / "cosmic", mid)); c = WZ.cross_check(geo_of(mid), png_size(mid), wz)
+    j, png = d / "source" / "m" / f"{mid}.json", d / "source" / "m" / f"{mid}.png"
+    sc = WZ.enrichment(mid, wz, c, "p", "a", WZ.sha256(j), WZ.sha256(png))
+    r = mutate(sc) if mutate else None
+    sc = r if isinstance(r, str) else sc
+    (d / GC.ENRICH_DIR).mkdir()
+    (d / GC.ENRICH_DIR / f"{mid}.json").write_text(sc if isinstance(sc, str) else json.dumps(sc), encoding="utf-8")
+    return GC.build(d), GC.Catalog(d)
 
 
 class _Tmp(unittest.TestCase):
@@ -313,6 +329,53 @@ class TestSmartPatrolUse(unittest.TestCase):
         self.assertEqual((fc.screen_px_per_minimap_px, info["scale_source"]), (32.0, "wz"))
         ctl = Controller(geo, fc, SmartPatrolConfig(enabled=True))
         self.assertAlmostEqual(ctl.jump_px, JM.JUMP_WORLD_PX / 32.0)
+
+    def test_a_sidecar_that_parses_but_is_wrong_degrades_to_no_wz_data_with_a_warning(self):
+        """review m4: wrong types or values in a sidecar never reach map_data.load - the catalog ignores that sidecar
+        (reported, warning on the map) and the map loads as a map without WZ semantics (default scale, warning)."""
+        def put(k, v):
+            return lambda sc: sc.__setitem__(k, v)
+        for name, mutate in (("scale text", put("scale", "x")), ("scale bool", put("scale", True)),
+                             ("scale vs mag", put("scale", 8.0)), ("ladder index", lambda sc: sc["ropes"].append(
+                                 dict(wz=1, ladder=True, uf=1, page=1))),
+                             ("floor flag key", put("floor_flags", {"x": {"forbidFallDown": 1}})),
+                             ("floor flag range", put("floor_flags", {"99999": {"forbidFallDown": 1}})),
+                             ("field limit", put("field_limit", "big")), ("not json", lambda sc: "{not json")):
+            with self.subTest(name):
+                d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+                idx, cat = one_map_catalog(d, MG, mutate)
+                self.assertNotIn("wz", cat.maps[MG])
+                self.assertEqual([r[0] for r in idx["report"]["enrichment_unreadable"]], [f"{GC.ENRICH_DIR}/{MG}.json"])
+                self.assertTrue(any(w.startswith("WZ enrichment ignored: unreadable")
+                                    for w in cat.maps[MG]["warnings"]))
+                self.assertIsNone(cat.scale(MG)); self.assertIsNone(cat.field_limit(MG))
+                with self.assertLogs("msbot.smart_patrol", "WARNING"):
+                    j, fc, info = map_data.load(cat, MG, FarmConfig())
+                self.assertEqual((fc, info["scale_source"]), (FarmConfig(), "default")); self.assertNotIn("ladder", j)
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        idx, cat = one_map_catalog(d, MG)                                    # the unchanged sidecar is served
+        self.assertEqual((idx["report"]["enrichment_unreadable"], cat.scale(MG)), ([], 16.0))
+
+    def test_an_unknown_field_limit_applies_no_map_wide_limit_and_says_unknown(self):
+        """review m3: a schema-1 sidecar (no field_limit) keeps its scale, ladder and foothold flags; the unknown
+        fieldLimit is None in info (wz_map.summary's name for unknown), warned, and adds no map-wide drop limit."""
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        def schema_1(sc):
+            del sc["field_limit"]
+        _, cat = one_map_catalog(d, MG, schema_1, flags=(2,), field_limit=0x20000)
+        self.assertIsNone(cat.field_limit(MG)); self.assertEqual(cat.scale(MG), 16.0)   # the rest of the WZ data stays
+        with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+            j, fc, info = map_data.load(cat, MG, FarmConfig())
+        self.assertTrue(any("fieldLimit is unknown" in m for m in lg.output))
+        self.assertEqual((info["scale_source"], info["no_jump_down"], j["no_fall_down"]), ("wz", None, [2]))
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        _, cat = one_map_catalog(d, MG, flags=(2,), field_limit=0x20000)    # known: every floor
+        j, _, info = map_data.load(cat, MG, FarmConfig())
+        self.assertEqual((info["no_jump_down"], j["no_fall_down"]), (True, list(range(len(j["floors"])))))
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        _, cat = one_map_catalog(d, MG, flags=(2,))                          # known 0: the floor flag only
+        j, _, info = map_data.load(cat, MG, FarmConfig())
+        self.assertEqual((info["no_jump_down"], j["no_fall_down"]), (False, [2]))
 
     def test_no_drop_through_take_off_over_a_forbid_fall_down_floor(self):
         """every map with the flag (real WZ data): the raw drop-through candidates never start over a flagged floor;

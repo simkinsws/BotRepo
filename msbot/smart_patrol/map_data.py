@@ -35,12 +35,19 @@ def load(catalog, mid, farm_cfg):
         log.info(info["notes"][-1])
     farm_cfg = replace(farm_cfg, screen_px_per_minimap_px=scale)
     j["ladder"] = catalog.ladders(mid)
-    no_jump_down = bool((catalog.field_limit(mid) or 0) & CANNOT_JUMP_DOWN)
+    # the map's fieldLimit: None = UNKNOWN (a schema-1 sidecar, which did not carry it; wz_map.summary). Unknown applies
+    # no map-wide limit - exactly what such a map got before fieldLimit was carried (9825d69) - while the WZ data the
+    # sidecar does carry (scale, ladder and foothold flags) stays in use; info says None (unknown), never False
+    fl = catalog.field_limit(mid)
+    no_jump_down = None if fl is None else bool(fl & CANNOT_JUMP_DOWN)
     j["no_fall_down"] = (list(range(len(j["floors"]))) if no_jump_down else
                          sorted(i for i, f in catalog.floor_flags(mid).items() if f.get(NO_FALL_DOWN)))
     if no_jump_down:
         info["notes"].append(f"map {mid}: the WZ fieldLimit forbids down-jumps on the whole map - no drop-through")
         log.info(info["notes"][-1])
+    elif no_jump_down is None:
+        info["notes"].append(f"map {mid}: the WZ fieldLimit is unknown (old sidecar) - no map-wide down-jump limit")
+        log.warning(info["notes"][-1])
     info.update(scale=scale, scale_source="wz", ladders=sum(j["ladder"]), no_fall_down=len(j["no_fall_down"]),
                 no_jump_down=no_jump_down)
     return j, farm_cfg, info

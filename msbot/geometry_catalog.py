@@ -169,6 +169,32 @@ def build(root=ROOT, write=True):
     return index
 
 
+def _summary_problems(w, e):
+    """why a sidecar's catalog summary (msbot.wz_map.summary) cannot be served for map entry e ([] = usable): the
+    types and ranges the Catalog API relies on, so a sidecar that parses but is wrong degrades to "no WZ data"."""
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def idx(v, n):
+        return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < n
+    out = []
+    if not (num(w["scale"]) and w["scale"] > 0):
+        out.append(f"scale {w['scale']!r}")
+    if not idx(w["mag"], 64):
+        out.append(f"mag {w['mag']!r}")
+    elif num(w["scale"]) and w["scale"] != 2.0 ** w["mag"]:
+        out.append(f"scale {w['scale']!r} != 2 ** mag {w['mag']!r}")
+    if not (isinstance(w["ladders"], list) and all(idx(i, e.get("ropes", 0)) for i in w["ladders"])):
+        out.append("ladders")
+    ff = w["floor_flags"]
+    if not (isinstance(ff, dict) and all(isinstance(k, str) and k.isdigit() and int(k) < e.get("floors", 0)
+                                         and isinstance(v, dict) for k, v in ff.items())):
+        out.append("floor_flags")
+    if not (w["field_limit"] is None or idx(w["field_limit"], 2 ** 63)):
+        out.append(f"field_limit {w['field_limit']!r}")
+    return out
+
+
 def _join_enrichment(root, enr, maps, report, rel):
     """index key "wz" (msbot.wz_map.summary) for every VALID map whose sidecar was generated from its CURRENT source
     bytes. A sidecar without a valid map, unreadable, or generated from other bytes is reported and ignored."""
@@ -181,8 +207,12 @@ def _join_enrichment(root, enr, maps, report, rel):
         try:
             sc = json.loads(p.read_text(encoding="utf-8"))
             ds, summ = sc["provenance"]["dataset"], WZ.summary(sc)
+            bad = _summary_problems(summ, e)
+            if bad:
+                raise ValueError("wrong types or values: " + ", ".join(bad))
         except Exception as err:                                     # noqa: BLE001 - reported, never loaded
-            report["enrichment_unreadable"].append([rel(p), f"{type(err).__name__}: {err}"]); continue
+            report["enrichment_unreadable"].append([rel(p), f"{type(err).__name__}: {err}"])
+            e["warnings"].append(f"WZ enrichment ignored: unreadable ({type(err).__name__})"); continue
         if (sc.get("map_id") != mid or ds.get("json_sha256") != WZ.sha256(root / e["json"])
                 or ds.get("png_sha256") != WZ.sha256(root / e["png"])):
             report["enrichment_stale"].append(rel(p))
