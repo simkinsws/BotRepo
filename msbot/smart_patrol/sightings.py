@@ -13,6 +13,9 @@ nothing blocked this session. Way-back guard: every platform on the path, the go
 bot's platform over today's FALLBACK machinery (rope legs, the T1 escape, kept drops), recomputed with the current
 blocked edges at every decision. Choice: more monsters, then fewer transitions, at most MAX_TRANSITIONS. A platform
 is not a goal again for TRIP_WINDOW_S after MAX_TRIPS trips there without an attack decision.
+M5 (M5_PLAN.md): after STALL_S without session progress (an attack decision, or standing on a platform not stood on for
+NEW_W s) an idle bot with no plannable monster goal takes a PROGRESS goal - a platform not stood on for NEW_W s - over
+the same transitions, guard, feasibility check and trips rule.
 Every number here is an initial, generic value - never tuned to make a map pass."""
 from collections import deque
 
@@ -27,6 +30,8 @@ MAX_TRANSITIONS = 4
 MAX_TRIPS = 2
 TRIP_WINDOW_S = 120.0
 SCREEN_HALF_W = 400.0         # client px: half the 800 px lab client window (what "on screen" means for clearing)
+STALL_S = 60.0                # M5, PROVISIONAL: above every healthy recorded stretch without progress (max 44.5 s)
+NEW_W = 120.0                 # M5, PROVISIONAL: a platform not stood on for this long counts as new (= TRIP_WINDOW_S)
 
 
 def place(world, gx, gy, tol):

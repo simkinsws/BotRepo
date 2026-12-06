@@ -118,13 +118,22 @@ Start-up (M1, ARCHITECTURE_DECISION_2026-12-04.md sections 6.1 and 8 step 7; mea
             reason says so) is listed apart: legitimate for a hanging start, never for a standing one. 'pass' = active
             within STARTUP_ACTIVE_S, no level change and no other vertical key before it. A log marks level changes
             only for ACCEPTED transitions, which need a platform: before activation a fall or descent shows as
-            descent_px_before_activation (the largest drop of the map position below the first valid reading)."""
+            descent_px_before_activation (the largest drop of the map position below the first valid reading).
+
+Session progress (M5, M5_PLAN.md; measurement only, also on older logs):
+  stretches  between progress marks - the session's first row, an attack burst sent, a confirmed platform not stood on
+             for NEW_W s (not the first platform: the first row stands for the start), the last row; reported: the
+             longest, and every one longer than STALL_S. The controller's own clock counts the ATTACK decision and the
+             first platform (a burst follows the decision within the tick; the first platform within the start-up);
+  goals      progress goals (a 'progress goal: platform q' row starts one): started, reached (q confirmed before the
+             route's goal changed), ended without arrival."""
 import json
 import re
 from collections import deque
 from pathlib import Path
 
 from .response import MOVED_PX
+from .sightings import NEW_W, STALL_S
 
 FUTURE_TOL_MS = 50.0
 DOUBLE_TAP_S = 0.2
@@ -154,6 +163,7 @@ _WALK, _VERTICAL = {"left", "right"}, {"up", "down", "jump"}
 LOG_PX = 0.1                   # the log rounds the marker to 0.1 px
 RUNGS_PER_CYCLE = 8            # I5: a cycle's M1 rungs (A, B, each repeated once, 'down') + an occlusion's A, B, C
 _STOP_SENT = ("stopped", "error:", "climb attempt limit", "game input is owned by another controller")
+_PROGRESS_GOAL = re.compile(r"progress goal: platform (\d+)")                # M5: a progress route
 _HIDDEN_TICK = "located, not recognized - occlusion recovery"   # a LOCATED ladder tick (controller._hidden)
 
 
@@ -334,6 +344,35 @@ def _silent(ticks, episodes=False):
         cur = None
     return silent
 
+
+def progress(rows, stall_s=STALL_S, new_w=NEW_W):
+    """M5 session progress of one session's rows (see the module text)."""
+    ticks = [r for r in rows if "t" in r and r.get("state") is not None]
+    if not ticks:
+        return dict(longest=None, over=0, stretches=[], goals=dict(started=0, reached=0, ended=0))
+    last_on, marks = {}, [ticks[0]["t"]]
+    started = reached = ended = 0
+    cur = None
+    for r in ticks:
+        p, sent = r.get("platform"), str(r.get("sent") or "")
+        if (sent.startswith("attack burst") and ": sent" in sent) or (
+                p is not None and last_on and r["t"] - last_on.get(p, -1e9) > new_w):
+            marks.append(r["t"])
+        if p is not None:
+            last_on[p] = r["t"]
+        m = _PROGRESS_GOAL.search(str(r.get("reason") or ""))
+        if cur is None and m:
+            cur = int(m.group(1)); started += 1
+        if cur is not None:
+            if p == cur:
+                reached += 1; cur = None
+            elif r.get("goal") != cur:
+                ended += 1; cur = None
+    marks.append(ticks[-1]["t"])
+    gaps = [(b - a, a) for a, b in zip(marks, marks[1:])]
+    return dict(longest=round(max(g for g, _ in gaps), 1), over=sum(1 for g, _ in gaps if g > stall_s),
+                stretches=[dict(t=round(a, 1), seconds=round(g, 1)) for g, a in gaps if g > stall_s],
+                goals=dict(started=started, reached=reached, ended=ended))
 
 def recovery(rows, probe_cycles=3):
     """P1, P2 and the recovery episodes of one session log (see the module text): the controller's episodes when the
@@ -749,4 +788,5 @@ def check(folder, max_age_ms=800.0, ctl=None):
                 coverage=dict(platforms_stood_on=sorted(platforms), platforms=len(platforms),
                               level_changes_verified=verified, level_changes_unverified=unverified),
                 engagement=engagement(rows, ctl), recovery=recovery(rows), startup=startup(rows),
+                progress=progress(rows),
                 end=None if end is None else end.get("end"), blocker=None if end is None else end.get("blocker"))

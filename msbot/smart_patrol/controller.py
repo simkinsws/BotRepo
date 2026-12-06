@@ -357,6 +357,7 @@ class Controller:
         self.sightings = SG.Memory(); self.goal = None     # F1: recent sightings; (goal platform, since) of a route
         self._hist = deque(maxlen=48); self._sight_fid = None   # F1: bot positions of the last FARM ticks; last picture
         self._idle_since = None                            # F1: (platform, since) of the current idle stretch
+        self._progress_t, self._stood = None, {}           # M5: last session progress; platform -> last tick stood on
         self.jump_chain = False                            # arrived by a verified jump: a rope-less stepping stone is
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
@@ -631,6 +632,7 @@ class Controller:
                 or (it.accepted_level_change and it.verified is False)):
             self.goal = None                                  # F1: a failed, unexpected or unverified transition ends a
             #  goal (a jump leg's own retry within jump_tries is the same transition and keeps it)
+        self._progress(it, now)
         if it.state not in ("SEARCH", "WAIT", "APPROACH", "ATTACK"):
             self._idle_since = None                           # F1: idle time is counted on FARM ticks only
         if it.state == "PAUSED" and occ is None:              # how long the bot has been paused (fresh frames only;
@@ -925,6 +927,17 @@ class Controller:
         if self.goal is not None and p == self.goal[0]:
             self.goal = None; self.jump_chain = False
 
+    def _progress(self, it, now):
+        """M5: the session's progress clock - an ATTACK decision, or standing on a platform not stood on for SG.NEW_W s
+        (the first one included). A transition between recently stood platforms is not progress (A11: repetitive
+        traversal). Kills are not observable per tick; the attack decision is the observable engagement."""
+        p = self.platform
+        if self._progress_t is None or it.state == "ATTACK" or (
+                p is not None and now - self._stood.get(p, -1e9) > SG.NEW_W):
+            self._progress_t = now
+        if p is not None:
+            self._stood[p] = now
+
     def _n1_arrival(self, p):
         """N1: standing in n1_home again ends the excursion (the patrol keeps today's drop set from here)."""
         if self.n1_trip and p in self.n1_home:
@@ -985,32 +998,45 @@ class Controller:
 
     def _goal_step(self, p, loc, obs, now, fine):
         """F1: on an idle tick (no target on this platform), go toward a platform with recent sightings - or continue a
-        goal route already started. None: today's behaviour runs unchanged."""
+        goal route already started. M5: with no monster goal plannable after SG.STALL_S without session progress, a
+        PROGRESS goal (self.goal[2] 'progress'): a platform not stood on for SG.NEW_W s, over the same transitions,
+        way-back guard, feasibility check and trips rule. None: today's behaviour runs unchanged."""
         en_route = self.goal is not None
         if not en_route and now - self._idle_since[1] < SG.LEAVE_AFTER_S:
             return None
+        progress = en_route and self.goal[2:] == ("progress",)
         seen = {q: n for q, n in self.sightings.live(now).items() if q != p}
-        if en_route:                                             # the route in progress: not cut by the trips rule
+        if progress:
+            live = {self.goal[0]: 0}                             # a progress route needs no sightings
+        elif en_route:                                           # the route in progress: not cut by the trips rule
             live = {q: n for q, n in seen.items() if q == self.goal[0]}
             if not live:
                 self.goal = None                                     # its sightings expired: today's behaviour
                 return None
         else:
             live = {q: n for q, n in seen.items() if not self.sightings.suppressed(q, now)}
-        if not live:
+        stalled = not en_route and self._progress_t is not None and now - self._progress_t >= SG.STALL_S
+        if not live and not stalled:
             return None
         fwd, back = SG.edges(self, now, n1=self.n1_trip or p in self.n1_home)   # (reads `now` itself: the navigator's
         #  clock is untouched; N1's drops only where the patrol will take them)
-        res = SG.plan(p, live, fwd, back, feasible=lambda kind, e: self._goal_feasible(kind, e, p, loc))
+        feasible = lambda kind, e: self._goal_feasible(kind, e, p, loc)                                # noqa: E731
+        res = SG.plan(p, live, fwd, back, feasible=feasible) if live else None
+        if res is None and stalled:                              # M5: nothing to fight within reach - move on
+            progress = True
+            res = SG.plan(p, {q: 0 for q in self.world.spans if q != p and now - self._stood.get(q, -1e9) > SG.NEW_W
+                              and not self.sightings.suppressed(q, now)}, fwd, back, feasible=feasible)
         if res is None:
             self.goal = None
             return None
         q, n = res["goal"], res["monsters"]
         if not en_route:
             self.sightings.trip(q, now)
-            self.goal = (q, now)
+            self.goal = (q, now, "progress") if progress else (q, now)
         nxt, kind, e = res["first"]
-        why = f"monster goal: platform {q} ({n} seen, {res['transitions']} transitions) - "
+        why = (f"progress goal: platform {q} (no progress for {now - self._progress_t:.0f} s, "
+               f"{res['transitions']} transitions) - " if progress else
+               f"monster goal: platform {q} ({n} seen, {res['transitions']} transitions) - ")
         if kind == "rope":
             rope, d = e
             r = self.world.links[rope]
