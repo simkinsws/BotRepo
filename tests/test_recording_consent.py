@@ -232,14 +232,36 @@ class TestConsentCannotBeForged(_Base):
         from msbot.ui.command_bridge import CommandBridge
         self.assertNotIn("diagnostic_recording", CommandBridge.SETTINGS)
 
-    def test_no_code_path_gives_consent_yet(self):
-        """Until a consent control exists (not built: a UI decision), nothing in the program passes the token - so a
-        release build cannot record at all. Adding the control must change this test on purpose."""
+    def test_only_the_consent_service_passes_the_token_and_no_ui_binds_it_yet(self):
+        """The token is named only where it is defined (release), checked (settings_model) and passed after the user
+        was asked (consent, the UI-independent ConsentService of R2). Until the consent control exists (M8: the UI
+        decision), no other module imports msbot.consent or calls the service - so a release build still cannot
+        record at all. The UI binding must change this test on purpose."""
+        import ast
         root = Path(release.__file__).resolve().parents[1]
-        users = sorted(str(f.relative_to(root)).replace(os.sep, "/")
-                       for folder in ("msbot", "rb8") for f in (root / folder).rglob("*.py")
-                       if "USER_CONSENT" in f.read_text(encoding="utf-8"))
-        self.assertEqual(users, ["msbot/release.py", "msbot/settings_model.py"])    # its definition and its check
+        files = {str(f.relative_to(root)).replace(os.sep, "/"): f
+                 for folder in ("msbot", "rb8") for f in (root / folder).rglob("*.py")}
+        users = sorted(rel for rel, f in files.items() if "USER_CONSENT" in f.read_text(encoding="utf-8"))
+        self.assertEqual(users, ["msbot/consent.py", "msbot/release.py", "msbot/settings_model.py"])
+
+        def imports_consent(rel, tree):
+            package = rel[:-3].split("/")[:-1]                     # msbot/ui/x.py -> ["msbot", "ui"]
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    base = ".".join(package[:len(package) - node.level + 1] if node.level else [])
+                    mod = ".".join(p for p in (base, node.module or "") if p)
+                    names = [mod] + [f"{mod}.{a.name}" for a in node.names]
+                else:
+                    continue
+                if any(n == "msbot.consent" or n.startswith("msbot.consent.") for n in names):
+                    return True
+            return False
+        binders = sorted(rel for rel, f in files.items() if rel != "msbot/consent.py"
+                         and (imports_consent(rel, ast.parse(f.read_text(encoding="utf-8")))
+                              or any(s in f.read_text(encoding="utf-8") for s in ("msbot.consent", "ConsentService"))))
+        self.assertEqual(binders, [])                                # no UI (or other module) binds consent yet
 
 
 class TestRecordingBudget(unittest.TestCase):
