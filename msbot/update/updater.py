@@ -156,12 +156,16 @@ class Updater:
         application (keys.py; none before M9, so every manifest is refused); otherwise Verifier instances only.
         `staging_parent`: where staging folders are made (default: the user's temporary folder), resolved once here.
         `withheld`: versions never offered or staged (A5: msbot.update.startup.failed_versions(data), the versions a
-        rollback recorded); a newer version is offered as usual."""
+        rollback recorded); a newer version is offered as usual.
+
+        PRODUCTION builds its Updater with verifiers=None ONLY (R4 section 6 item 10; a static test pins that no
+        non-test module passes verifiers): any other value means "verified by the caller's keys", not the built-in
+        ones. The verifiers are fixed at construction and read-only afterwards."""
         parse_version(current_version)
         self.current_version = current_version
         self.source = source
-        self.verifiers = trusted_verifiers() if verifiers is None else tuple(verifiers)
-        if not all(isinstance(v, Verifier) for v in self.verifiers):
+        self._verifiers = trusted_verifiers() if verifiers is None else tuple(verifiers)
+        if not all(isinstance(v, Verifier) for v in self._verifiers):
             raise SignatureError("every update verifier must be a signature Verifier")
         self.staging_parent = Path(tempfile.gettempdir() if staging_parent is None else staging_parent).resolve()
         if isinstance(withheld, str):
@@ -169,6 +173,11 @@ class Updater:
         self.withheld = frozenset(withheld)
         for v in self.withheld:
             parse_version(v)
+
+    @property
+    def verifiers(self):
+        """The signature verifiers fixed at construction (a tuple; read-only: assigning raises AttributeError)."""
+        return self._verifiers
 
     def check(self):
         """Read and verify the manifest; compare its versions with the installed one. Downloads nothing. A withheld

@@ -470,6 +470,45 @@ class Flow(unittest.TestCase):
                 source.open_package(name)
 
 
+class ProductionVerifiers(unittest.TestCase):
+    """R4 section 6 item 10: the production Updater uses the built-in keys only (verifiers=None), and an Updater's
+    verifiers cannot be replaced after construction."""
+    ROOT = Path(update_pkg.__file__).resolve().parent.parent.parent       # the checkout
+    SCANNED = ("msbot", "tools", "release_build")                          # every non-test code folder
+
+    def non_test_modules(self):
+        files = sorted(self.ROOT.glob("*.py"))
+        for folder in self.SCANNED:
+            files += sorted((self.ROOT / folder).rglob("*.py"))
+        return [f for f in files if "tests" not in f.relative_to(self.ROOT).parts]
+
+    def test_no_non_test_module_passes_verifiers(self):
+        files = self.non_test_modules()
+        self.assertIn(Path(U.__file__).resolve(), [f.resolve() for f in files])
+        for path in files:
+            tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                where = f"{path.relative_to(self.ROOT)}:{node.lineno}"
+                self.assertNotIn("verifiers", [k.arg for k in node.keywords], f"{where} passes verifiers=")
+                name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+                if name == "Updater":
+                    self.assertLessEqual(len(node.args), 2, f"{where} passes verifiers positionally")
+                    self.assertFalse(any(isinstance(a, ast.Starred) for a in node.args), f"{where} uses *args")
+                    self.assertNotIn(None, [k.arg for k in node.keywords], f"{where} uses **kwargs")
+
+    def test_verifiers_are_read_only(self):
+        u = U.Updater("1.0.0", LocalFileSource("."), staging_parent=tempfile.gettempdir())
+        self.assertEqual(u.verifiers, ())
+        self.assertIsInstance(u.verifiers, tuple)
+        with self.assertRaises(AttributeError):
+            u.verifiers = (object(),)
+        with self.assertRaises(AttributeError):
+            del u.verifiers
+        self.assertEqual(u.verifiers, ())
+
+
 class NoNetworkCode(unittest.TestCase):
     """R4 has a local file source only: no module of msbot.update imports networking."""
     NETWORK = {"socket", "ssl", "http", "urllib", "urllib3", "requests", "httpx", "ftplib", "smtplib", "asyncio",

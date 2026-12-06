@@ -11,9 +11,10 @@ What apply does, in order. Any refusal raises an UpdateError and leaves current.
 unchanged:
   1. Quiescence (A2): `quiesced` must be a Quiesced made by the caller within QUIESCE_MAX_AGE_S, with all three facts
      exactly True. Apply never asks the bot runtime itself. Refused here, the staged package is NOT consumed.
-  2. Input (A1): only a StagedPackage from Updater.run(), whose manifest is a VerifiedManifest. The install state must be
-     settled (pending null: the running version has proven that it starts), the offer newer than `current`, `current`
-     at or above min_version, and `current` a complete folder.
+  2. Input (A1): only a StagedPackage from Updater.run(), whose manifest is a VerifiedManifest. The install state must
+     be settled (pending null: the running version has proven that it starts), the offer newer than `current`,
+     `current` at or above min_version, `current` a complete folder, and the offer not a version that a rollback
+     recorded as failed (A5, startup.failed_versions).
   3. ONE handle (R4 section 6 item 9): the staged file is opened once with CreateFile, share mode read only (no write,
      no delete or rename by any other program while it is open), and never through a link. Its size and SHA-256 are
      checked against the signed manifest from that handle, and the ZIP is extracted from that SAME handle.
@@ -28,7 +29,8 @@ unchanged:
      (cleanup.remove_version_folder's rules).
   5. os.rename(<new>.partial, <new>), then current.json is replaced atomically (install_layout.write_state):
      current = new, previous = the old current, pending = new. If that write fails the new folder is removed.
-  6. Success or failure after step 1, the staging folder is removed (a staged package is used once).
+  6. Success or failure after step 1 and the StagedPackage type check, the staging folder is removed (a staged
+     package is used once).
 
 NOT here (M9 / the user's): the Authenticode check of the executables (A1, needs the certificate decision), manifest
 freshness, the relaunch itself, any UI. A program running as the same user can change files in a per-user install
