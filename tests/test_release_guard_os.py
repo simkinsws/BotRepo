@@ -8,7 +8,8 @@ this module adds the one thing record mode cannot show: the real key-up reaching
 TestRealKeyRelease - opt-in ONLY (MSBOT_OS_INPUT_TEST=1, Windows), like tests/test_os_input.py; a normal run skips it
 and sends nothing. The test key is PageDown (KEY), a navigation key: no text, no game binding, harmless if left down.
 Before anything is sent the test checks (else it SKIPS, nothing sent): no game client window exists (Cosmic lab client
-or Classic by process name, or any visible window titled ...MapleStory...), the session-wide input owner is free,
+or Classic by process name, a visible window titled exactly 'MapleStory', or a window whose process name cannot be read
+and whose title contains 'MapleStory'), the session-wide input owner is free,
 PageDown does not already read down. The host (tests/c16_host.py, a child process in its own process group) prints its
 pid; the parent calls AllowSetForegroundWindow for it. The host then refuses unless its OWN test window reached the
 foreground (a skip; no key-down, at most a harmless key-up); its only key-down goes through
