@@ -13,8 +13,8 @@ gives None for that value: a value is either read with certainty or absent, neve
 nothing is written anywhere.
 
 Level tiles: references exist only for the digits seen in the recordings (`glyphs.json` "tile"); a level with any
-other digit reads None. The row must also sit where the client draws it (centred, `TILE_CENTRE2`) on a plain box
-background, so a covered or dimmed tile gives None instead of a shorter level.
+other digit reads None. The row must also sit where the client draws it (centred, `TILE_CENTRE2`) with the plain
+dark-grey box on both sides; see `level_tiles` for which covers that is shown to reject.
 
 Scale: the label templates and glyphs are the client's art at 1:1. A resized or DPI-scaled capture finds no label or
 no exact glyph, so every value reads None (fails closed).
@@ -47,14 +47,20 @@ GLYPH_TOP, GLYPH_ROWS = 4, 7   # glyph rows relative to the EXP label template's
 TILE_SPAN = 42           # px right of the LV label that hold the level tiles (3 tiles = 35 px)
 TILE_LIT = 140           # a tile column has >= 8 pixels with V >= this
 TILE_BG_V = 140          # outside the tiles no pixel of the span may reach this V (plain box background; recorded <= 86
-                         # on 22,394 video frames)
+                         # on 22,394 video frames). The only check on each tile's 1 px shadow column (BOX_* skip it)
 TILE_W = (10, 12)        # one level tile: 11 x 13 px in every recording
 TILE_H = (12, 14)
 TILE_PITCH = (11, 13)    # left edge to left edge of adjacent tiles (recorded 12)
 TILE_CENTRE2 = (39, 41)  # the row is centred: first tile's left + last tile's right edge, in px right of the LV label
-                         # (twice the row centre). Recorded 39 (lab client, 3 tiles at +2/+14/+26) and 41 (other
+                         # (twice the row centre). RECORDED: 39 (lab client, 3 tiles at +2/+14/+26) and 41 (other
                          # client, 1 tile at +15). DERIVED, not recorded: 1 tile at +14/+15, 2 tiles at +8/+9, 3 at
-                         # +2/+3. No part of a row that a single box covers from one side is centred there.
+                         # +2/+3. For the two recorded rows, no part left by one cover from one side is centred. For
+                         # a derived row that holds only if the client really centres it; a cover is then rejected
+                         # by the box colour (BOX_GREY, BOX_V) unless it looks like the box itself (dark grey).
+BOX_GREY = 30            # beside the row (except each tile's own 1 px shadow) every pixel is grey: brightest minus
+                         # darkest channel <= this. Recorded <= 19 (video), 0 (other client); the recorded tooltip
+                         # over the box gives 44
+BOX_V = (4, 70)          # ... and its brightest channel lies in this range: recorded 6-48 (video), 27-43 (other client)
 LEVEL_MAX = 250
 EXP_TEXT = re.compile(r"^(0|[1-9][0-9]{0,9})\[([0-9]{1,2})\.([0-9]{2})%\]$")
 
@@ -184,8 +190,9 @@ def level_tiles(frame, label_xy, label_shape):
     """[(x, bitmap, offset)] of the level tiles right of the LV label (bitmap = the tile's light strokes cropped to
     their box; offset = that box's position in the tile), or None when the span is not ONE anchored row of tiles:
     every tile 11 x 13, adjacent tiles one pitch apart, the row centred where the client draws it (TILE_CENTRE2), and
-    nothing light elsewhere in the span. A tile hidden or dimmed by an overlay leaves an off-centre row: None, never a
-    shorter level."""
+    the plain dark-grey box on both sides of it (TILE_BG_V, BOX_GREY, BOX_V). Shown to give None, not a shorter level:
+    covers that hide tiles of the two recorded rows; coloured (tooltip), black or lighter covers beside any row. Not
+    detectable: a cover that itself looks like the dark-grey box, over a row the client does not centre."""
     lx, ly = label_xy
     th, tw = label_shape
     x0, y0 = lx + tw, max(0, ly - 2)
@@ -224,6 +231,13 @@ def level_tiles(frame, label_xy, label_shape):
         outside[i:j] = False
     if (val[:, outside] >= TILE_BG_V).any():
         return None                                   # something light beside the tiles: not the plain box
+    box = outside.copy()
+    for i, j in spans:
+        box[j:j + 1] = False                          # each tile's own 1 px shadow (dark red in the lab client)
+    c = crop[:, box].astype(np.int16)
+    hi = c.max(axis=-1)
+    if ((hi - c.min(axis=-1)) > BOX_GREY).any() or ((hi < BOX_V[0]) | (hi > BOX_V[1])).any():
+        return None                                   # coloured, black or grey cover beside the row: not the box
     if not TILE_CENTRE2[0] <= spans[0][0] + spans[-1][1] <= TILE_CENTRE2[1]:
         return None                                   # off-centre: a tile is missing (covered, dimmed) or misplaced
     return tiles
@@ -348,6 +362,9 @@ class ExpTracker:
       unresolved; the figures are None from then on until reset().
     Once any step rests on an assumption, exp_gained and levels_gained are None and only the range is given, with the
     assumption named in `assumptions`.
+    Exception: a level-less stretch of rises needs no assumption when the SAME level is read on the confirmed values
+    just before and just after it (levels never fall, so no level-up happened inside it); every step in it is within
+    GAP_MAX_S by the rule above. While such a stretch is still open, the assumption counts.
 
     Not detectable: a change of character with both levels read and the same level (or one level higher) reads like
     a death (or a level-up). The host must call reset() at every session start and character change."""
@@ -361,6 +378,8 @@ class ExpTracker:
         self.lo = self.hi = 0
         self.ups_read = self.ups_inferred = 0
         self.assumed = set()
+        self._lv = None                      # level read on the last confirmed value that had one (None: unknown)
+        self._open = False                   # since then a level-less stretch of rises, not yet verified
         self.need = None                     # need bounds of the current level
         self.unresolved = None
 
@@ -408,12 +427,16 @@ class ExpTracker:
         level, exp, pct_h, t = new
         if self.current is None:
             self.start = self.current = new
+            self._lv = level
             if not self._bound(exp, pct_h, fresh=True):
                 self.unresolved = "inconsistent EXP percentage"
             return
         plevel, pexp, ppct, pt = self.current
         self.current = new                               # the latest confirmed reading, whatever the accounting says
-        if self.unresolved is not None or (exp, pct_h) == (pexp, ppct):
+        if self.unresolved is not None:
+            return
+        if (exp, pct_h) == (pexp, ppct) and (level is None or plevel is None or level == plevel):
+            self._close(level)                           # the same value read again: nothing to account
             return
         gap = self._cand_t - pt                          # last read of P -> first read of N
         why, fresh = None, False
@@ -431,8 +454,14 @@ class ExpTracker:
         elif exp >= pexp and pct_h >= ppct and _meet(self.need, need_bounds(exp, pct_h)):
             self.lo += exp - pexp
             self.hi += exp - pexp
-            self.assumed.add(ASSUME_SAME_LEVEL)
+            if self._lv is None:
+                self.assumed.add(ASSUME_SAME_LEVEL)
+            else:
+                self._open = True                        # verified if the same level is read at the stretch's end
         elif ppct - pct_h >= LEVELUP_DROP_H:
+            if self._open:
+                self.assumed.add(ASSUME_SAME_LEVEL)
+            self._open, self._lv = False, None
             why, fresh = self._level_up(pexp, exp, inferred=True), True
         else:
             why = f"EXP {pexp} [{ppct / 100:.2f}%] -> {exp} [{pct_h / 100:.2f}%] without a readable level"
@@ -440,6 +469,17 @@ class ExpTracker:
             why = "inconsistent EXP percentage"
         if why is not None:
             self.unresolved = why
+            return
+        self._close(level)
+
+    def _close(self, level):
+        """A confirmed value with a read level ends a level-less stretch: its rises are verified as same-level when
+        this is the level read before the stretch; otherwise they stay an assumption."""
+        if level is None:
+            return
+        if self._open and level != self._lv:
+            self.assumed.add(ASSUME_SAME_LEVEL)
+        self._open, self._lv = False, level
 
     def reset(self):
         self.__init__(self.confirm)
@@ -447,7 +487,8 @@ class ExpTracker:
     def summary(self):
         elapsed = 0.0 if self.t0 is None else float(self.t_last - self.t0)
         ok = self.start is not None and self.unresolved is None
-        certain = ok and not self.assumed
+        assumed = self.assumed | ({ASSUME_SAME_LEVEL} if self._open else set())
+        certain = ok and not assumed
         exact = self.lo if certain and self.lo == self.hi else None
 
         def show(v):
@@ -455,6 +496,6 @@ class ExpTracker:
         why = None if ok else (self.unresolved or "no confirmed EXP reading yet")
         return ExpSummary(
             elapsed, self.frames, self.frames_read, self.frames_level, show(self.start), show(self.current), exact,
-            (self.lo, self.hi) if ok else None, tuple(sorted(self.assumed)),
+            (self.lo, self.hi) if ok else None, tuple(sorted(assumed)),
             exact * 3600.0 / elapsed if exact is not None and elapsed > 0 else None,
             self.ups_read if certain else None, self.ups_read, self.ups_inferred, why)

@@ -101,6 +101,23 @@ class TileScene:
         g[box] = self.bg if alpha is None else (g[box] * alpha).astype(np.uint8)
         return g
 
+    def row(self, digits, start):
+        """The lab box with its tiles removed (a box column repeated), then recorded tiles '1' / '0' (each with its
+        1 px shadow) drawn as `digits` from `start` px right of the label: any layout, recorded or hypothetical."""
+        rows, x0 = slice(self.ly - 3, self.ly + self.th + 3), self.lx + self.tw
+        g = self.f100.copy()
+        g[rows, x0:x0 + stats.TILE_SPAN + 4] = self.f100[rows, x0 + 39:x0 + 40]
+        cells = {"1": self.f100[rows, self.tx[0]:self.tx[0] + 12], "0": self.f100[rows, self.tx[1]:self.tx[1] + 12]}
+        for k, d in enumerate(digits):
+            g[rows, x0 + start + 12 * k:x0 + start + 12 * k + 12] = cells[d]
+        return g
+
+    def paint(self, frame, xa, xb, colour, alpha=1.0):
+        g = frame.copy()
+        box = (slice(self.ly - 3, self.ly + self.th + 3), slice(xa, xb))
+        g[box] = np.clip(np.round(alpha * np.array(colour, float) + (1 - alpha) * g[box]), 0, 255).astype(np.uint8)
+        return g
+
 
 class TestAssets(unittest.TestCase):
     def test_references_are_unique_and_named(self):
@@ -198,9 +215,37 @@ class TestLevelAnchor(TileScene, unittest.TestCase):
                 with self.subTest(level=level, box=name):
                     self.assertIsNone(self.level(self.cover(frame, xa, xb, alpha)))
 
+    def test_cover_beside_a_hypothetical_row_gives_none(self):
+        # N1: if a 2-digit row were drawn right- or left-aligned, one cover would leave a single centred tile; the
+        # box colour beside it rejects it. The recorded tooltip turns the box's (19, 19, 19) into (53, 9, 13).
+        x0 = self.lx + self.tw
+        self.assertEqual(self.level(self.row("1", 14)), 1)          # a centred single tile reads
+        tooltip = lambda a: (np.array([53, 9, 13], float) - (1 - a) * 19) / a       # noqa: E731
+        cases = {"10 right-aligned, tile 2 covered": ("10", 14, x0 + 26, x0 + 50),
+                 "11 left-aligned, tile 1 covered": ("11", 2, x0, x0 + 14),
+                 "11 left-aligned, label and tile 1 covered": ("11", 2, self.lx - 5, x0 + 14)}
+        for name, (digits, start, xa, xb) in cases.items():
+            plain = self.row(digits, start)
+            self.assertIsNone(self.level(plain), name)              # off-centre as drawn
+            for cover, (colour, alpha) in {"tooltip a=0.8": (tooltip(0.8), 0.8), "tooltip opaque": ((53, 9, 13), 1.0),
+                                           "black opaque": ((0, 0, 0), 1.0),
+                                           "mid grey opaque": ((100, 100, 100), 1.0)}.items():
+                with self.subTest(name, cover=cover):
+                    self.assertIsNone(self.level(self.paint(plain, xa, xb, colour, alpha)))
+
+    def test_narrower_last_tile_gives_none(self):
+        # TILE_W admits 10-12 px: a last tile measured 10 px wide moves the sum to 38, outside (39, 41)
+        g = self.f100.copy()
+        rows, last = slice(self.ly - 3, self.ly + self.th + 3), self.tx[2] + 10
+        g[rows, last] = self.f100[rows, last + 1]        # the tile's last column becomes its shadow ...
+        g[rows, last + 1] = self.f100[rows, last + 3]    # ... and the shadow column becomes box
+        self.assertIsNone(self.level(g))
+
     def test_light_mark_beside_the_tiles_gives_none(self):
         x0 = self.lx + self.tw
-        for x in (x0, x0 + 39):                      # between the label and tile 1; right of the last tile
+        # between the label and tile 1; right of the last tile; the last tile's own shadow column (which only
+        # TILE_BG_V checks: the box colour check skips the shadows)
+        for x in (x0, x0 + 39, self.tx[2] + 11):
             with self.subTest(x=x - x0):
                 g = self.f110.copy()
                 g[self.ly + 4:self.ly + 7, x] = 255  # 3 light pixels: too few for a tile column
@@ -420,6 +465,44 @@ class TestTracker(unittest.TestCase):
         self.assertIsNotNone(s.unresolved)
         self.assertIsNone(s.exp_gained)
         self.assertEqual(s.current, (None, 4600, 55.2))
+
+    def test_same_value_at_another_level_takes_the_level_path(self):
+        # 100 -> 99 -> 100 on one EXP value: never a read level-up with an exact gain
+        tr = stats.ExpTracker()
+        seq = ([(827, 9845, 100)] * 2 + [(835, 9940, 100)] * 2 + [(1, 1, 100)] + [(835, 9940, 99)] * 2
+               + [(1, 1, 100)] + [(26, 209, 100)] * 2)
+        for t, item in enumerate(seq):
+            tr.update(float(t) * 0.5, reading(*item))
+        s = tr.summary()
+        self.assertEqual((s.exp_gained, s.levels_gained, s.levels_read), (None, None, 0))
+        self.assertIsNotNone(s.unresolved)
+
+    def test_level_less_stretch_between_the_same_level_stays_exact(self):
+        s = self.feed([(4160, 5, 100), (4180, 5, None), (4200, 5, None), (4220, 5, 100), (4300, 5, 100)])
+        self.assertEqual((s.exp_gained, s.levels_gained, s.assumptions), (140, 0, ()))
+        self.assertIsNotNone(s.exp_per_hour)
+
+    def test_level_less_stretch_otherwise_stays_a_range(self):
+        cases = {
+            "still open at the end": [(4160, 5, 100), (4180, 5, None)],
+            "no level read before it": [(4160, 5, None), (4180, 5, None), (4200, 5, 100)],
+            "another level read after it": [(4160, 5, 100), (4180, 5, None), (4200, 5, 101)],
+            "an inferred level-up inside it": [(827, 9845, 8), (835, 9940, None), (26, 209, None), (77, 620, 9)],
+        }
+        for name, seq in cases.items():
+            with self.subTest(name):
+                s = self.feed(seq)
+                self.assertIsNone(s.unresolved)
+                self.assertIsNone(s.exp_gained)
+                self.assertIsNone(s.levels_gained)
+                self.assertIn(stats.ASSUME_SAME_LEVEL, s.assumptions)
+        tr = stats.ExpTracker()                          # a step longer than GAP_MAX_S inside it: no figures at all
+        for t, item in ((0, (4160, 5, 100)), (0.5, (4160, 5, 100)), (1, (4180, 5, None)), (1.5, (4180, 5, None)),
+                        (10, (4200, 5, None)), (10.5, (4200, 5, None)), (11, (4220, 5, 100)), (11.5, (4220, 5, 100))):
+            tr.update(float(t), reading(*item))
+        s = tr.summary()
+        self.assertEqual((s.exp_gained, s.exp_gained_range), (None, None))
+        self.assertIsNotNone(s.unresolved)
 
     def test_impossible_first_reading_is_unresolved(self):
         s = self.feed([(0, 5, 100), (10, 5, 100)])
