@@ -381,7 +381,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     from msbot.engine import PerceptionEngine
     from msbot.farm.config import FarmConfig
     from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
-    from msbot.smart_patrol import geograph as GG
+    from msbot.smart_patrol import map_data as MAP_DATA
     from msbot.smart_patrol import profile as PROFILE
     from msbot.smart_patrol import session_keys as SK
     from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
@@ -531,7 +531,12 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     sp_cfg, ex_cfg, limits = PROFILE.product(combat=combat, validate=args.validate, jump_grab=args.jump_grab,
                                              stand_jump_grab=args.stand_jump_grab, located_walk=args.located_walk,
                                              seconds=args.seconds)        # the ONE production profile (M1)
-    ctl = Controller(GG.load(GC.ROOT / e["json"]), farm_cfg, sp_cfg)
+    # the map's geometry with its WZ semantics (map coverage): the WZ map scale, ladder and foothold flags; a map
+    # without them keeps the default scale (logged)
+    geo, farm_cfg, map_info = MAP_DATA.load(cat, args.map, farm_cfg)
+    for n_ in map_info["notes"]:
+        print(n_)
+    ctl = Controller(geo, farm_cfg, sp_cfg)
     ses = SmartPatrolSession(ctl, engine, estop, out, ex_cfg, limits)
     if combat or potions:
         where = "injected frames" if source is not None else "real game window: approved and authorized"
@@ -629,7 +634,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         if estop_t is not None:
             ups = [t for k, t in kb.ups if t >= estop_t]                   # key-ups caused by the E-stop
             release_ms = round((max(ups) - estop_t) * 1000, 1) if ups else None
-        summary = dict(live=live, gate=why, gate_check=gate_check, map=args.map,
+        summary = dict(live=live, gate=why, gate_check=gate_check, map=args.map, map_data=map_info,
                        mode="validate" if args.validate else "product",
                        jump_grab=sp_cfg.jump_grab, stand_jump_grab=args.stand_jump_grab,
                        located_walk=args.located_walk,

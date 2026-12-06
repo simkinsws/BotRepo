@@ -1,5 +1,7 @@
 """FROZEN copy of MAPLE_BOT_CONTEXT/geo_proto/geograph.py (static geometry baseline, accepted 2026-11-29).
-Do not tune: tolerances are part of the frozen baseline. Original docstring follows."""
+Do not tune: tolerances are part of the frozen baseline. Map coverage (2026-12-06), pass-through only: when the input
+carries "ladder" (per rope index, from the WZ flag l; smart_patrol.map_data), each rope object gets "ladder" (True /
+False / None); without it the rope objects are exactly as before. Original docstring follows."""
 """Isolated offline map-geometry prototype (static geometry only; no engine, no game, no inputs).
 
 Builds, from one map JSON of the existing catalog (w, h, floors [x1,y1,x2,y2], ropes [x, y_top, y_bottom, v4]):
@@ -98,6 +100,7 @@ def build(j):
         return out
 
     ropes = []
+    lad = j.get("ladder")
     for k, r in enumerate(j["ropes"]):
         x, top, bot = float(r[0]), float(min(r[1], r[2])), float(max(r[1], r[2]))
         s = surfaces(x)
@@ -110,6 +113,8 @@ def build(j):
         bn = min(((y - bot, p) for y, p in n_ if y >= bot - 0.5), default=(None, None))
         rope["top_state"], rope["top_platform"] = _state(t, TOP_OK, tn)
         rope["bottom_state"], rope["bottom_platform"] = _state(b, BOTTOM_OK, bn)
+        if lad is not None:
+            rope["ladder"] = None if k >= len(lad) or lad[k] is None else bool(lad[k])
         ropes.append(rope)
 
     # regions: platforms joined by ropes attached at both ends (walk along a platform, climb a rope)

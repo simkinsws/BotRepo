@@ -137,7 +137,9 @@ def drop_edges(world, jump):
             runs, x = [], a + INSIDE
             while x <= b - INSIDE:
                 y = _surface(world, p, x)
-                f = _first_below(world, p, x, y) if y is not None else None
+                # map coverage (2026-12-06): never a drop-through take-off over a floor whose WZ foothold forbids the
+                # down-jump (forbidFallDown; World.no_fall_at is False everywhere on maps without WZ semantics)
+                f = _first_below(world, p, x, y) if y is not None and not world.no_fall_at(p, x) else None
                 # y None (x in a joined gap of p's span): no take-off there anyway (f is None). Guarded so a rope top
                 # beside such a gap no longer raises (8 of the imported maps crashed the controller's construction)
                 near_top = y is not None and any(abs(r["x"] - x) <= ROPE_CLEAR and abs(r["top"] - y) <= 2.0 for r in tops)
