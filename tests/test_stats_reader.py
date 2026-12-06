@@ -1,8 +1,9 @@
 """R5: the status-bar statistics reader (msbot/perception/stats.py).
 
 - Fixture tests (committed files only, never skipped): small crops of lab video frames (tests/fixtures/stats, text
-  read by eye in cases.json) and lossless captures of ANOTHER client and character (tests/fixtures/live/perion_*.png,
-  levels 8 and 9). Negative cases: altered glyphs, a covered label, degraded frames, unknown level digits.
+  read by eye in cases.json), lossless captures of ANOTHER client and character (tests/fixtures/live/perion_*.png,
+  levels 8 and 9), and the user's lab-client level captures (tests/fixtures/stats/levels, levels 2-7, 23, 45, 67, 123,
+  145, 167; levels.json). Negative cases: altered glyphs, a covered label, degraded frames, unknown level digits.
 - Fail-closed guards (review fix cycle 1): covered or dimmed level tiles, vanished text glyphs, malformed strings,
   partly covered or duplicated labels; each guard has a test that fails when the guard is weakened.
 - Tracker tests: synthetic reading sequences, plus the real fixture readings across a level-up.
@@ -21,6 +22,7 @@ from msbot.perception import stats
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
 STATS_FIX = FIX / "stats"
+LEVELS_FIX = STATS_FIX / "levels"
 VIDEO = HERE.parent / "data_lab" / "lab_videos" / "batch_20261206-085950_v3-fsoe.mp4"
 
 # lossless captures of another client (1366x768) and character; text read by eye
@@ -123,7 +125,7 @@ class TestAssets(unittest.TestCase):
     def test_references_are_unique_and_named(self):
         small, tile = stats.load_glyphs()
         self.assertEqual(sorted(small.values()), sorted("0123456789.%"))
-        self.assertEqual(sorted(tile.values()), ["0", "1", "8", "9"])     # only digits seen in recordings
+        self.assertEqual(sorted(tile.values()), list("0123456789"))     # every digit (2-7: the user's captures)
         data = json.loads((stats.ASSETS / "glyphs.json").read_text())
         for table in ("small", "tile"):
             for ch, g in data[table].items():
@@ -339,7 +341,76 @@ class TestOtherClientFixtures(unittest.TestCase):
                 r = reader.read(cv2.imread(str(FIX / "real" / name)))
                 self.assertIn(r.exp, (None, exp))
                 self.assertIn(r.pct_h, (None, pct_h))
-                self.assertIsNone(r.level)               # '4' has no recorded reference: never guessed
+                self.assertIn(r.level, (None, 4))        # never a wrong level (blurred: reads None today)
+
+
+class TestLevelReferences(unittest.TestCase):
+    """The user's lab-client level captures (2026-12-06): every digit 0-9, and the 1-, 2- and 3-tile row layouts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = json.loads((LEVELS_FIX / "levels.json").read_text())
+        cls.tile = stats.load_glyphs()[1]
+        cls.by_bitmap = {bm: ch for (bm, _), ch in cls.tile.items()}
+        cls.offset = {ch: off for (_, off), ch in cls.tile.items()}
+
+    def test_level_boxes_read_their_level(self):
+        # the level box of a full status bar, at the bottom of an 800x600 frame: read end to end; the tiles sit at
+        # the recorded centred positions (+14; +8 / +20; +2 / +14 / +26)
+        boxes = {n: c for n, c in self.cases.items() if c["kind"].startswith("level box")}
+        self.assertEqual(sorted(c["level"] for c in boxes.values()), [2, 23, 123])
+        for name, case in boxes.items():
+            with self.subTest(name):
+                box = cv2.imread(str(LEVELS_FIX / name))
+                frame = np.full((600, 800, 3), 38, np.uint8)
+                frame[600 - box.shape[0]:, :box.shape[1]] = box
+                reader = stats.StatsReader()
+                r = reader.read(frame)
+                self.assertEqual(r.level, case["level"], r.detail)
+                tiles = stats.level_tiles(frame, reader._lv_at, reader.lv_tpl.shape)
+                edge = reader._lv_at[0] + reader.lv_tpl.shape[1]
+                self.assertEqual([x - edge for x, _, _ in tiles], case["tile_x"])
+
+    def test_tile_crops_give_their_digits(self):
+        # tight crops of the tiles (no label): each run is one digit; a whole tile (11 x 13) matches its reference
+        # exactly, a tile the crop cut on one side still matches its bitmap and its offset along the whole dimension
+        crops = {n: c for n, c in self.cases.items() if c["kind"] == "tile crop"}
+        self.assertEqual(len(crops), 12)
+        for name, case in crops.items():
+            with self.subTest(name):
+                cells = stats.tile_cells(cv2.imread(str(LEVELS_FIX / name)))
+                digits = "".join(self.by_bitmap.get(bm, "?") for _, _, _, bm, _ in cells)
+                self.assertEqual(digits, str(case["level"]))
+                for (i, j, h, bm, off), ch in zip(cells, digits):
+                    if j - i == 11:
+                        self.assertEqual(off[0], self.offset[ch][0])
+                    if h == 13:
+                        self.assertEqual(off[1], self.offset[ch][1])
+                    if (j - i, h) == (11, 13):
+                        self.assertEqual(self.tile[(bm, off)], ch)
+
+    def test_every_digit_is_seen_whole_in_each_dimension(self):
+        # every reference offset is measured, not assumed: each digit appears in some fixture with a whole width and
+        # in some fixture with a whole height (the '4' only in two different crops)
+        seen = {}
+        for name, case in self.cases.items():
+            img = cv2.imread(str(LEVELS_FIX / name))
+            if case["kind"] == "tile crop":
+                cells = stats.tile_cells(img)
+            else:
+                frame = np.full((600, 800, 3), 38, np.uint8)
+                frame[600 - img.shape[0]:, :img.shape[1]] = img
+                reader = stats.StatsReader()
+                reader.read(frame)
+                lx, ly = reader._lv_at
+                th, tw = reader.lv_tpl.shape
+                cells = stats.tile_cells(frame[ly - 2:ly + th + 2, lx + tw:lx + tw + stats.TILE_SPAN])
+            for (i, j, h, bm, off), ch in zip(cells, str(case["level"])):
+                s = seen.setdefault(ch, [False, False])
+                s[0] |= j - i == 11
+                s[1] |= h == 13
+        self.assertEqual({ch: s for ch, s in seen.items() if s != [True, True]}, {})
+        self.assertEqual(sorted(seen), list("1234567"))
 
 
 class TestNeedBounds(unittest.TestCase):

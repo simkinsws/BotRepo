@@ -12,9 +12,10 @@ frames; its `sources` name them). A glyph without an exact match, a malformed st
 gives None for that value: a value is either read with certainty or absent, never guessed. CPU-only and in RAM;
 nothing is written anywhere.
 
-Level tiles: references exist only for the digits seen in the recordings (`glyphs.json` "tile"); a level with any
-other digit reads None. The row must also sit where the client draws it (centred, `TILE_CENTRE2`) with the plain
-dark-grey box on both sides; see `level_tiles` for which covers that is shown to reject.
+Level tiles: references exist for every digit 0-9 (`glyphs.json` "tile": 0, 1, 8, 9 from recordings; 2-7 from the
+user's lab-client level captures of 2026-12-06), so every level 1-250 can read. The row must also sit where the
+client draws it (centred, `TILE_CENTRE2`) with the plain dark-grey box on both sides; see `level_tiles` for which
+covers that is shown to reject.
 
 Scale: the label templates and glyphs are the client's art at 1:1. A resized or DPI-scaled capture finds no label or
 no exact glyph, so every value reads None (fails closed).
@@ -53,11 +54,12 @@ TILE_W = (10, 12)        # one level tile: 11 x 13 px in every recording
 TILE_H = (12, 14)
 TILE_PITCH = (11, 13)    # left edge to left edge of adjacent tiles (recorded 12)
 TILE_CENTRE2 = (39, 41)  # the row is centred: first tile's left + last tile's right edge, in px right of the LV label
-                         # (twice the row centre). RECORDED: 39 (lab client, 3 tiles at +2/+14/+26) and 41 (other
-                         # client, 1 tile at +15). DERIVED, not recorded: 1 tile at +14/+15, 2 tiles at +8/+9, 3 at
-                         # +2/+3. For the two recorded rows, no part left by one cover from one side is centred. For
-                         # a derived row that holds only if the client really centres it; a cover is then rejected
-                         # by the box colour (BOX_GREY, BOX_V) unless it looks like the box itself (dark grey).
+                         # (twice the row centre). RECORDED: 39 on the lab client for 1 tile at +14, 2 tiles at
+                         # +8/+20 and 3 tiles at +2/+14/+26 (3 tiles on the videos, all three on the user's level
+                         # captures), and 41 on the other client (1 tile at +15). DERIVED, not recorded: the other
+                         # client's 2- and 3-tile rows (+9, +3). No part of a recorded row left by one cover from one
+                         # side is centred. For a derived row that holds only if the client really centres it; a cover
+                         # is then rejected by the box colour (BOX_GREY, BOX_V) unless it looks like the box itself.
 BOX_GREY = 30            # beside the row (except each tile's own 1 px shadow) every pixel is grey: brightest minus
                          # darkest channel <= this. Recorded <= 19 (video), 0 (other client); the recorded tooltip
                          # over the box gives 44

@@ -1,0 +1,137 @@
+{
+ "level_2.png": {
+  "level": 2,
+  "kind": "tile crop",
+  "source": "levels/level_2.png",
+  "source_sha256": "a19db7e9ecb6d982a0c2f8b8e9d69945fd448a059607dbbe2e2cd559f574f792",
+  "sha256": "a19db7e9ecb6d982a0c2f8b8e9d69945fd448a059607dbbe2e2cd559f574f792"
+ },
+ "level_3.png": {
+  "level": 3,
+  "kind": "tile crop",
+  "source": "levels/level_3.png",
+  "source_sha256": "acc52821888e1eb7e03936e1885d05b2e69b9766a48093a07e19b13e90fe2774",
+  "sha256": "acc52821888e1eb7e03936e1885d05b2e69b9766a48093a07e19b13e90fe2774"
+ },
+ "level_4.png": {
+  "level": 4,
+  "kind": "tile crop",
+  "source": "levels/level_4.png",
+  "source_sha256": "3c066f8470a1fb2391b8953bfd2def80828fcbbdb84219c2d412d8f54a07862f",
+  "sha256": "3c066f8470a1fb2391b8953bfd2def80828fcbbdb84219c2d412d8f54a07862f"
+ },
+ "level_5.png": {
+  "level": 5,
+  "kind": "tile crop",
+  "source": "levels/level_5.png",
+  "source_sha256": "7403a63b5f6306a3fa031ce044cb578870c1849de93d59dc3665aa18b0cf0037",
+  "sha256": "7403a63b5f6306a3fa031ce044cb578870c1849de93d59dc3665aa18b0cf0037"
+ },
+ "level_6.png": {
+  "level": 6,
+  "kind": "tile crop",
+  "source": "levels/level_6.png",
+  "source_sha256": "553c4e08e120ddf8d3332043d51fee17389e17fa98ad2d7b68279f35c8ac13d4",
+  "sha256": "553c4e08e120ddf8d3332043d51fee17389e17fa98ad2d7b68279f35c8ac13d4"
+ },
+ "level_7.png": {
+  "level": 7,
+  "kind": "tile crop",
+  "source": "levels/level_7.png",
+  "source_sha256": "f5c8bc7f7613afa697b5e1fcae47c039832c78afa71d06e3e27aef7bcdedd013",
+  "sha256": "f5c8bc7f7613afa697b5e1fcae47c039832c78afa71d06e3e27aef7bcdedd013"
+ },
+ "level_23.png": {
+  "level": 23,
+  "kind": "tile crop",
+  "source": "levels/level_23.png",
+  "source_sha256": "68204f5c69edc6b5a231533a40dddbdab7356b2a0e19465721d3c22de766236e",
+  "sha256": "68204f5c69edc6b5a231533a40dddbdab7356b2a0e19465721d3c22de766236e"
+ },
+ "level_45.png": {
+  "level": 45,
+  "kind": "tile crop",
+  "source": "levels/level_45.png",
+  "source_sha256": "d9e5a927aa9a760e411108c89a6fdcaaffb0981da09d47f188768b3a123b981a",
+  "sha256": "d9e5a927aa9a760e411108c89a6fdcaaffb0981da09d47f188768b3a123b981a"
+ },
+ "level_67.png": {
+  "level": 67,
+  "kind": "tile crop",
+  "source": "levels/level_67.png",
+  "source_sha256": "9761570e525f9dda98e652a27d23b0afffceec0b9ec1524294100a1e7cc8938e",
+  "sha256": "9761570e525f9dda98e652a27d23b0afffceec0b9ec1524294100a1e7cc8938e"
+ },
+ "level_123.png": {
+  "level": 123,
+  "kind": "tile crop",
+  "source": "levels/level_123.png",
+  "source_sha256": "017151ea5e7aac29b04ad2b4fdd25bdf179a4fa3d97c5a376efc75cd6d70c13f",
+  "sha256": "017151ea5e7aac29b04ad2b4fdd25bdf179a4fa3d97c5a376efc75cd6d70c13f"
+ },
+ "level_145.png": {
+  "level": 145,
+  "kind": "tile crop",
+  "source": "levels/level_145.png",
+  "source_sha256": "eb19bd4c3b78187af4098ede131363494a379eeedf806deb14762d95e4619378",
+  "sha256": "eb19bd4c3b78187af4098ede131363494a379eeedf806deb14762d95e4619378"
+ },
+ "level_167.png": {
+  "level": 167,
+  "kind": "tile crop",
+  "source": "levels/level_167.png",
+  "source_sha256": "783fe106fe097c4370332e8ed49ab439d5774569a87099121b73f8498e5b9495",
+  "sha256": "783fe106fe097c4370332e8ed49ab439d5774569a87099121b73f8498e5b9495"
+ },
+ "level_2_box.png": {
+  "level": 2,
+  "kind": "level box of a full status bar",
+  "source": "levels/level_2_full_bar.png",
+  "source_sha256": "31c5124b8b95063b40ada05312687367014b154e7383707384e8444e2a04926f",
+  "box": [
+   0,
+   0,
+   82,
+   37
+  ],
+  "tile_x": [
+   14
+  ],
+  "sha256": "1100c05b55a9b7185a06ad7200530babdd362da734ebc44c98c15c112ec4dc0f"
+ },
+ "level_23_box.png": {
+  "level": 23,
+  "kind": "level box of a full status bar",
+  "source": "levels/level_23_full_bar.png",
+  "source_sha256": "282f179bf2d5376e83eb67c27113eaba009a7175f13d31924b8c52b492beaab6",
+  "box": [
+   0,
+   0,
+   82,
+   38
+  ],
+  "tile_x": [
+   8,
+   20
+  ],
+  "sha256": "fc5671a0e71e1400450e8b8aa8f41adf1687dc04fc9817d9fc97203bd3ce5ea9"
+ },
+ "level_123_box.png": {
+  "level": 123,
+  "kind": "level box of a full status bar",
+  "source": "levels/level_123_full_bar.png",
+  "source_sha256": "a1382b0293fa46d3224754949cf8442df418dbfebaed52a89fd27cd66f2ebec9",
+  "box": [
+   0,
+   0,
+   82,
+   38
+  ],
+  "tile_x": [
+   2,
+   14,
+   26
+  ],
+  "sha256": "2aa08e4cd2a90edacf7e245609866b8e7e680bafb1185c41b2b335cc842b9763"
+ }
+}
