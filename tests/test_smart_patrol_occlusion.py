@@ -15,7 +15,9 @@ a MISSING tick ends the LOCATED run; brief gaps in travel / climb legs are decis
 keys, same climbs, same verification); a climb arrival reached while hidden is never verified; an interrupted travel /
 climb / jump leg is given up through the existing paths (a rope interrupted twice is avoided for the session); the
 recorded MS1 TRAVEL stop and the FSoE patrol stop: the ORM acts inside the 3 s, only authorized keys, the stop moment is
-unchanged (MS1 CLIMB and patrol stops: test_smart_patrol_located.TestRecordedStops)."""
+unchanged (MS1 CLIMB and patrol stops: test_smart_patrol_located.TestRecordedStops). M6 (P-10c): hidden before the first
+platform - walk rungs A / B only (A toward the start-up walk's side), never 'down'; no first platform confirmed on a
+LOCATED tick; the reassessment; every negative MISSING; the recorded MS1 start-up stop (batch_20261204-064300)."""
 import sys
 import types
 import unittest
@@ -24,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import smart_patrol_sim as S  # noqa: E402
-from test_smart_patrol_located import ROOT, WALK, replay_session  # noqa: E402
+from test_smart_patrol_located import ROOT, WALK, Rig, hide, replay_session  # noqa: E402
 from test_smart_patrol_stage2 import run_keys  # noqa: E402
 
 from msbot.farm.config import FarmConfig  # noqa: E402
@@ -33,6 +35,7 @@ from msbot.smart_patrol import occlusion as O  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import SessionLimits  # noqa: E402
+from msbot.smart_patrol.located import JX  # noqa: E402
 from msbot.smart_patrol.navigator import Leg  # noqa: E402
 from msbot.smart_patrol.response import Response  # noqa: E402
 
@@ -489,8 +492,114 @@ class TestReassessment(unittest.TestCase):
         self.assertFalse(c.climb_advanced)
 
 
+class TestStartupOcclusion(unittest.TestCase):
+    """M6, P-10c (user-approved 2026-12-06): hidden BEFORE the first platform. Only on LOCATED ticks (the unchanged
+    LocatedTrack evidence) and only the recovery episode's WALK rungs A / B (rung A toward the start-up walk's side);
+    never 'down', up, a jump, a tap, an attack or a potion; nothing on a LOCATED tick confirms the first platform; the
+    3 s 'character lost' stop is unchanged. Every negative (no prior recognition, discontinuity, registration < 0.80,
+    an ambiguous marker, stale data, strict validation, the switch off) is MISSING: no key."""
+
+    def startup(self, on=True, cfg=None):
+        r = Rig(on=on, warm=False, cfg=cfg)                                   # the session's first tick: recognized,
+        rec = r.step()                                                         # no platform yet
+        self.assertIsNone(r.ctl.platform); self.assertTrue(rec["player_x"] is not None)
+        return r
+
+    def test_walk_rungs_only_and_the_3_s_stop_is_unchanged(self):
+        stops = {}
+        for on in (False, True):
+            r = self.startup(on)
+            n0 = len(r.kb.events)
+            recs = r.run(5.0, hide)
+            stop = next(x for x in recs if x["sent"] == "character lost")
+            stops[on] = round(stop["t"] - recs[0]["t"], 3)
+            hidden = recs[:recs.index(stop)]
+            downs = {k for e, k in r.kb.events[n0:] if e == "down"}
+            self.assertTrue(all(x["platform"] is None for x in recs))         # nothing confirmed while hidden
+            self.assertFalse(any(x["level_change"] or x["verified"] for x in recs))
+            if not on:
+                self.assertEqual(downs, set()); continue
+            self.assertTrue(all(x["located"] == "located" and x["state"] == "LOCATED" for x in hidden))
+            self.assertLessEqual(downs, WALK)                                  # walk keys only: never a vertical key
+            self.assertTrue(downs, "a walk rung inside the 3 s")
+            self.assertTrue(all(set(x["held"]) <= WALK for x in recs))
+            self.assertTrue(any("rung A: walk" in x["reason"] for x in hidden))
+            self.assertEqual(r.ses.events["occlusion rung"], 2)               # rungs A and B, no C
+        self.assertEqual(stops[False], stops[True])                            # same tick: lost_stop_s unchanged
+
+    def test_no_down_before_the_first_platform(self):
+        """both walks answer 'none' (a hanging-like stillness): rung C would follow on a platform - never before one."""
+        for platform, want in ((1, ["left", "right", "down"]), (None, ["left", "right"])):
+            ctl = fake_ctl(mode="FARM"); ctl.platform = platform
+            acts, orm, _ = drive([(50.0, 40.0)] * 30, ctl)
+            self.assertEqual([a for k, a in enumerate(acts) if a and a != acts[k - 1]], want, platform)
+            self.assertEqual(ctl.platform, platform)
+        self.assertEqual([d[:3] for d in orm.done], [("A", "left", False), ("B", "right", False)])
+        act = replace(ctl.activity(), rung_down=True)                          # and the table refuses it there too
+        self.assertFalse(P.permit(P.Snapshot(P.LOCATED), "down", act)[0])
+
+    def test_rung_a_takes_the_start_up_walk_side(self):
+        c = Controller(S.geojson("100040000"), FarmConfig(), SmartPatrolConfig(enabled=True, located_walk=True))
+        gx, gy = 89.3, c.world.surface_y(8, 89.3) - 4.5                         # beside ropes 2 / 3 (S5c's start)
+        loc = types.SimpleNamespace(status="ROPE", reason="")
+        side, dist = c._startup_side(gx, gy, False)
+        self.assertEqual(c.occlusion_side(gx, gy, loc)[0], side)
+        self.assertIn("a sample is possible", c.occlusion_side(gx, gy, loc)[1])
+        c.platform = 8                                                         # after the first platform: unchanged
+        self.assertNotIn("a sample is possible", c.occlusion_side(gx, gy, loc)[1])
+
+    def test_a_located_tick_never_confirms_the_first_platform(self):
+        r = self.startup()
+        while r.ctl.cand[1] < r.ctl.cfg.confirm_frames - 1:                    # one PLATFORM frame short
+            r.step(); self.assertIsNone(r.ctl.platform)
+        rec = r.step(hide)
+        self.assertEqual((rec["located"], r.ctl.platform, r.ctl.cand), ("located", None, (None, 0)))
+        r.step()
+        self.assertIsNone(r.ctl.platform)                                      # the confirmation restarted
+
+    def test_reassessment_before_the_first_platform(self):
+        ctl = fake_ctl(mode="FARM"); ctl.platform = None
+        acts, orm, _ = drive([(50.0, 40.0)] * 9, ctl)
+        self.assertIn("left", acts)
+        self.assertIsNone(orm.recognized(ctl, ob(2.0, 50.0, 40.0, player=object()), OFF, 2.0))   # no leg to give up
+        self.assertEqual((ctl.reassessed, ctl.episode.cycles, ctl.platform, ctl.stance), (1, 1, None, None))
+
+    def test_negatives_are_missing(self):
+        miss = "character missing: paused, keys released"
+        cases = {
+            "discontinuity": lambda o, off: (replace(o, marker=(o.marker[0] + JX + 1, o.marker[1])), off),
+            "registration < 0.80": lambda o, off: (o, (off[0], off[1], 0.79)),
+            "more than one marker": lambda o, off: (replace(o, marker_status=Status.AMBIGUOUS), off),
+            "frame gap": lambda o, off: (replace(o, t=o.t + 1.0), off),
+        }
+        for why, m in cases.items():
+            with self.subTest(why):
+                r = self.startup()
+                rec = r.step(lambda o, off: m(*hide(o, off)))
+                self.assertEqual((rec["sent"], r.eng.held), (miss, set()), why)
+                self.assertTrue(rec["located"].startswith("no: "), why)
+        r = Rig(warm=False)                                                    # no prior recognition
+        rec = r.step(hide)
+        self.assertEqual((rec["sent"], rec["located"]), (miss, "no: no unbroken run from a recognition"))
+        r = self.startup()                                                     # stale data
+        rec = r.step(lambda o, off: (replace(o, t=o.t - 2.0, player=None), off))
+        self.assertEqual((rec["sent"], r.eng.held), ("stale observation: paused, keys released", set()))
+        for name, cfg in (("validate", SmartPatrolConfig(enabled=True, movement_only=True, located_walk=True,
+                                                         validate_transitions=True)),
+                          ("switch off", SmartPatrolConfig(enabled=True, movement_only=True))):
+            with self.subTest(name):
+                r = self.startup(cfg=cfg)
+                n0 = len(r.kb.events)
+                recs = r.run(4.0, hide)
+                self.assertTrue(all(x["sent"].startswith(("character missing", "character lost", "stopped"))
+                                    for x in recs), name)
+                self.assertEqual(r.eng.held, set(), name)
+                self.assertFalse([k for e, k in r.kb.events[n0:] if e == "down"], name)   # no key at all
+
+
 STOP_C = ROOT / "data_lab/lab_batches/batch_20261204-011308/s01/session_20261204-011309"     # MS1 TRAVEL, rope 5
 STOP_F = ROOT / "data_lab/lab_batches/batch_20261202-094928/s01/session_20261202-094929"     # FSoE patrol, platform 14
+STOP_G = ROOT / "data_lab/lab_batches/batch_20261204-064300/s01/session_20261204-064302"     # MS1 start-up (P-10c)
 
 
 class TestRecordedStops(unittest.TestCase):
@@ -527,6 +636,17 @@ class TestRecordedStops(unittest.TestCase):
     @unittest.skipUnless(STOP_F.exists(), "the recorded FSoE stop is not available")
     def test_stop_fsoe_patrol(self):
         self.check(STOP_F, 204.187, "100040000", dict(movement_only=True))
+
+    @unittest.skipUnless(STOP_G.exists(), "the recorded MS1 start-up occlusion is not available")
+    def test_stop_g_startup_before_a_platform(self):
+        """M6 (P-10c): batch_20261204-064300, hidden in the swamp grass before any platform (was: no key, 'no platform
+        yet'). Rungs A (the start-up walk's side) and B inside the 3 s; walk keys only; no platform while hidden."""
+        hidden = self.check(STOP_G, 3.174, "107000401", dict(movement_only=True, jump_grab=True, stand_jump_grab=True))
+        walks = [x for x in hidden if x["downs"]]
+        self.assertEqual([sorted(x["downs"]) for x in walks], [["right"], ["left"]])
+        self.assertIn("rung A: walk right (toward the nearest spot where a sample is possible", walks[0]["reason"])
+        self.assertLess(walks[-1]["t"] - 3.174, 3.0)
+        self.assertTrue(all(set(x["held"]) <= WALK and x["platform"] is None for x in hidden))
 
 
 if __name__ == "__main__":
