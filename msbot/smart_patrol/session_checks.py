@@ -125,8 +125,10 @@ Session progress (M5, M5_PLAN.md; measurement only, also on older logs):
              for NEW_W s (not the first platform: the first row stands for the start), the last row; reported: the
              longest, and every one longer than STALL_S. The controller's own clock counts the ATTACK decision and the
              first platform (a burst follows the decision within the tick; the first platform within the start-up);
-  goals      progress goals (a 'progress goal: platform q' row starts one): started, reached (q confirmed before the
-             route's goal changed), ended without arrival."""
+  goals      progress goals (a 'progress goal: platform q' row starts one): started; reached (the first row on q is
+             neither an unverified level change nor a displacement, as the controller's own goal clearing); ended
+             without arrival (the route's goal changed first, or the first row on q was unverified / displaced); open
+             at the session's end."""
 import json
 import re
 from collections import deque
@@ -349,7 +351,7 @@ def progress(rows, stall_s=STALL_S, new_w=NEW_W):
     """M5 session progress of one session's rows (see the module text)."""
     ticks = [r for r in rows if "t" in r and r.get("state") is not None]
     if not ticks:
-        return dict(longest=None, over=0, stretches=[], goals=dict(started=0, reached=0, ended=0))
+        return dict(longest=None, over=0, stretches=[], goals=dict(started=0, reached=0, ended=0, open=0))
     last_on, marks = {}, [ticks[0]["t"]]
     started = reached = ended = 0
     cur = None
@@ -365,14 +367,19 @@ def progress(rows, stall_s=STALL_S, new_w=NEW_W):
             cur = int(m.group(1)); started += 1
         if cur is not None:
             if p == cur:
-                reached += 1; cur = None
+                if r.get("recovered") is None and r.get("verified") is not False:
+                    reached += 1
+                else:
+                    ended += 1                                     # an unverified or displaced arrival is no success
+                cur = None
             elif r.get("goal") != cur:
                 ended += 1; cur = None
     marks.append(ticks[-1]["t"])
     gaps = [(b - a, a) for a, b in zip(marks, marks[1:])]
     return dict(longest=round(max(g for g, _ in gaps), 1), over=sum(1 for g, _ in gaps if g > stall_s),
                 stretches=[dict(t=round(a, 1), seconds=round(g, 1)) for g, a in gaps if g > stall_s],
-                goals=dict(started=started, reached=reached, ended=ended))
+                goals=dict(started=started, reached=reached, ended=ended, open=int(cur is not None)))
+
 
 def recovery(rows, probe_cycles=3):
     """P1, P2 and the recovery episodes of one session log (see the module text): the controller's episodes when the

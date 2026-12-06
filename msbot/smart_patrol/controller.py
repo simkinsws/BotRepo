@@ -632,7 +632,7 @@ class Controller:
                 or (it.accepted_level_change and it.verified is False)):
             self.goal = None                                  # F1: a failed, unexpected or unverified transition ends a
             #  goal (a jump leg's own retry within jump_tries is the same transition and keeps it)
-        self._progress(it, now)
+        self._progress(now)
         if it.state not in ("SEARCH", "WAIT", "APPROACH", "ATTACK"):
             self._idle_since = None                           # F1: idle time is counted on FARM ticks only
         if it.state == "PAUSED" and occ is None:              # how long the bot has been paused (fresh frames only;
@@ -927,16 +927,20 @@ class Controller:
         if self.goal is not None and p == self.goal[0]:
             self.goal = None; self.jump_chain = False
 
-    def _progress(self, it, now):
-        """M5: the session's progress clock - an ATTACK decision, or standing on a platform not stood on for SG.NEW_W s
-        (the first one included). A transition between recently stood platforms is not progress (A11: repetitive
-        traversal). Kills are not observable per tick; the attack decision is the observable engagement."""
+    def _progress(self, now):
+        """M5: the session's progress clock, position part - the session's start, and standing on a platform not stood
+        on for SG.NEW_W s (the first one included; any confirmed platform: a position signal, never a claim that a
+        transition succeeded). A transition between recently stood platforms is not progress (A11: repetitive
+        traversal). The attack part is last_attack_t: the S7 mark, withdrawn by no_burst() when no burst went out
+        (kills are not observable per tick) - see _last_progress."""
         p = self.platform
-        if self._progress_t is None or it.state == "ATTACK" or (
-                p is not None and now - self._stood.get(p, -1e9) > SG.NEW_W):
+        if self._progress_t is None or (p is not None and now - self._stood.get(p, -1e9) > SG.NEW_W):
             self._progress_t = now
         if p is not None:
             self._stood[p] = now
+
+    def _last_progress(self):
+        return None if self._progress_t is None else max(self._progress_t, self.last_attack_t)
 
     def _n1_arrival(self, p):
         """N1: standing in n1_home again ends the excursion (the patrol keeps today's drop set from here)."""
@@ -1005,6 +1009,10 @@ class Controller:
         if not en_route and now - self._idle_since[1] < SG.LEAVE_AFTER_S:
             return None
         progress = en_route and self.goal[2:] == ("progress",)
+        if progress and self.last_attack_t > self.goal[1]:     # M5: fought since the route began - farm here
+            self.goal = None; self.jump_chain = False            # normally (as on arrival: no stepping-stone escape)
+            return None
+        last = self._last_progress()
         seen = {q: n for q, n in self.sightings.live(now).items() if q != p}
         if progress:
             live = {self.goal[0]: 0}                             # a progress route needs no sightings
@@ -1015,7 +1023,7 @@ class Controller:
                 return None
         else:
             live = {q: n for q, n in seen.items() if not self.sightings.suppressed(q, now)}
-        stalled = not en_route and self._progress_t is not None and now - self._progress_t >= SG.STALL_S
+        stalled = not en_route and last is not None and now - last >= SG.STALL_S
         if not live and not stalled:
             return None
         fwd, back = SG.edges(self, now, n1=self.n1_trip or p in self.n1_home)   # (reads `now` itself: the navigator's
@@ -1034,7 +1042,7 @@ class Controller:
             self.sightings.trip(q, now)
             self.goal = (q, now, "progress") if progress else (q, now)
         nxt, kind, e = res["first"]
-        why = (f"progress goal: platform {q} (no progress for {now - self._progress_t:.0f} s, "
+        why = (f"progress goal: platform {q} (no progress for {now - last:.0f} s, "
                f"{res['transitions']} transitions) - " if progress else
                f"monster goal: platform {q} ({n} seen, {res['transitions']} transitions) - ")
         if kind == "rope":

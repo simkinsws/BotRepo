@@ -25,8 +25,9 @@ from msbot.observation import CaptureStatus, Observation, PlayerObs, Status, Vit
 from msbot.smart_patrol import geograph as GG  # noqa: E402
 from msbot.smart_patrol import session_checks as SC  # noqa: E402
 from msbot.smart_patrol import sightings as SG  # noqa: E402
-from msbot.smart_patrol.controller import Controller, Intent, SmartPatrolConfig  # noqa: E402
+from msbot.smart_patrol.controller import Controller, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
+from msbot.observation import MonsterObs  # noqa: E402
 from msbot.smart_patrol.monster_source import MonsterView  # noqa: E402
 
 FSOE = "100040000"
@@ -45,8 +46,9 @@ def ready(c, p, progress_t=0.0):
     return c
 
 
-def run_combat(body, seconds, cfg=COMBAT):
-    """J.run with the combat session: an R-B8-like source that never recognises a monster (fresh, empty pictures)."""
+def run_combat(body, seconds, cfg=COMBAT, monsters=None):
+    """J.run with the combat session: an R-B8-like source with fresh pictures - empty (never a monster) unless
+    monsters(t, k) gives the screen monsters of a picture."""
     kb, es, clk, eng = T.rig(True)
     c = J.ctl(cfg)
     ses = SmartPatrolSession(c, eng, es, tempfile.mkdtemp(), ExecConfig(allow_attack=False),
@@ -57,7 +59,8 @@ def run_combat(body, seconds, cfg=COMBAT):
         o = Observation(frame_id=k, t=clk.t, capture=CaptureStatus.OK, foreground=True,
                         player=PlayerObs(400.0, 450.0, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
                         marker=body.marker(), marker_status=Status.OK, hp=VitalObs(100.0))
-        rec = ses.tick(o, (J.OFF[0], J.OFF[1], 0.9), MonsterView("rb8", True, (), clk.t, k))
+        mons = () if monsters is None else tuple(monsters(clk.t, k))
+        rec = ses.tick(o, (J.OFF[0], J.OFF[1], 0.9), MonsterView("rb8", True, mons, clk.t, k))
         rec["body"] = body.plat; recs.append(rec)
         eng.check_leases()
         new = kb.events[n:]; n = len(kb.events)
@@ -88,25 +91,25 @@ def goal_starts(recs):
 
 
 class TestProgressClock(unittest.TestCase):
-    def it(self, state="SEARCH"):
-        return Intent(state, None, "x", None)
-
     def test_first_tick_attack_and_new_platform_are_progress_a_repeat_is_not(self):
         c = ctl()
-        c._progress(self.it("PAUSED"), 1.0)
-        self.assertEqual(c._progress_t, 1.0)                                  # the session's start
-        c.platform = 0; c._progress(self.it(), 2.0)
-        self.assertEqual(c._progress_t, 2.0)                                  # the first platform
-        c._progress(self.it(), 50.0)
-        self.assertEqual(c._progress_t, 2.0)                                  # standing on it is not
-        c.platform = 9; c._progress(self.it("JUMP"), 51.0)
-        self.assertEqual(c._progress_t, 51.0)                                 # a platform not stood on before
-        c.platform = 0; c._progress(self.it(), 60.0)
-        self.assertEqual(c._progress_t, 51.0)                                 # back on 0 within NEW_W: not progress
-        c._progress(self.it("ATTACK"), 70.0)
-        self.assertEqual(c._progress_t, 70.0)                                 # an attack decision
-        c.platform = 9; c._progress(self.it(), 51.0 + SG.NEW_W + 1)
-        self.assertEqual(c._progress_t, 51.0 + SG.NEW_W + 1)                  # 9 again after NEW_W: progress
+        self.assertIsNone(c._last_progress())                                 # no clock before the first tick
+        c._progress(1.0)
+        self.assertEqual(c._last_progress(), 1.0)                             # the session's start
+        c.platform = 0; c._progress(2.0)
+        self.assertEqual(c._last_progress(), 2.0)                             # the first platform
+        c._progress(50.0)
+        self.assertEqual(c._last_progress(), 2.0)                             # standing on it is not
+        c.platform = 9; c._progress(51.0)
+        self.assertEqual(c._last_progress(), 51.0)                            # a platform not stood on before
+        c.platform = 0; c._progress(60.0)
+        self.assertEqual(c._last_progress(), 51.0)                            # back on 0 within NEW_W: not progress
+        c.last_attack_t = 70.0                                                # an attack (the S7 mark) ...
+        self.assertEqual(c._last_progress(), 70.0)
+        c._s7_prev = 51.0; c.no_burst()                                       # ... withdrawn: no burst went out
+        self.assertEqual(c._last_progress(), 51.0)
+        c.platform = 9; c._progress(51.0 + SG.NEW_W + 1)
+        self.assertEqual(c._last_progress(), 51.0 + SG.NEW_W + 1)             # 9 again after NEW_W: progress
 
     def test_the_constants_are_the_planned_ones(self):
         self.assertEqual((SG.STALL_S, SG.NEW_W), (60.0, 120.0))
@@ -155,12 +158,20 @@ class TestProgressGoal(unittest.TestCase):
         self.assertNotEqual(c.goal[0], 21)
 
     def test_the_way_back_guard_is_kept(self):
-        c = ready(ctl(), 0)
-        for q in c.world.spans:
-            if q not in (0, 21, 5):
-                c._stood[q] = 95.0                                            # only 21 and 5 qualify: no way back
-        self.assertIsNone(c._goal_step(0, SimpleNamespace(x=60.0), None, 100.0, None))
-        self.assertIsNone(c.goal)
+        """from 15 (drop) and 2 (rope 0 down), platform 5 is ONE feasible transition away; only the way-back guard
+        rejects it (P-3: no way back from 5)."""
+        for start, x in ((15, 74.9), (2, 30.8)):
+            c = ready(ctl(), start)
+            loc = SimpleNamespace(x=x)
+            for q in c.world.spans:
+                if q not in (start, 5):
+                    c._stood[q] = 95.0                                        # only 5 qualifies
+            self.assertIsNone(c._goal_step(start, loc, None, 100.0, None), start)
+            self.assertIsNone(c.goal)
+            fwd, _ = SG.edges(c, 100.0, n1=False)                             # counter-check: without the guard
+            anyway = {q: set(c.world.spans) for q in c.world.spans}           # 5 is planned
+            res = SG.plan(start, {5: 0}, fwd, anyway, feasible=lambda k, e: c._goal_feasible(k, e, start, loc))
+            self.assertEqual((res["goal"], res["transitions"]), (5, 1), start)
 
     def test_the_trips_rule_moves_on(self):
         c = ready(ctl(), 0)
@@ -183,9 +194,17 @@ class TestProgressGoal(unittest.TestCase):
         c._goal_arrival(q[0])
         self.assertIsNone(c.goal)
 
-    def test_off_in_strict_movement_only_and_without_recovery(self):
-        for kw in (dict(validate_transitions=True), dict(movement_only=True), dict(recovery=False)):
-            self.assertFalse(ctl(**kw)._goals_on(), kw)                       # _goal_step is never reached
+    def test_a_fight_on_a_stepping_stone_ends_the_route(self):
+        """review MAJOR-1: a route (24 -> 26) whose stepping stone 24 had an attack after the route began is ended:
+        24 is farmed normally (no stepping-stone escape either)."""
+        c = ready(ctl(), 24); c.goal, c.jump_chain = (26, 90.0, "progress"), True
+        c._idle_since = (24, 110.0)
+        c.last_attack_t = 85.0                                                # before the route: it continues
+        self.assertIsNotNone(c._goal_step(24, SimpleNamespace(x=110.0), None, 110.0, None))
+        c.mode, c.goal, c.jump_chain = "FARM", (26, 90.0, "progress"), True
+        c.last_attack_t = 109.0                                               # fought on 24 since the route began
+        self.assertIsNone(c._goal_step(24, SimpleNamespace(x=110.0), None, 110.0, None))
+        self.assertEqual((c.goal, c.jump_chain), (None, False))
 
 
 class TestClosedLoop(unittest.TestCase):
@@ -216,6 +235,25 @@ class TestClosedLoop(unittest.TestCase):
                              cfg=SmartPatrolConfig(enabled=True, movement_only=False, validate_transitions=True))
         self.assertFalse(goal_starts(recs))
 
+    def test_movement_only_and_no_recovery_never_start_one(self):
+        """the same stall as (a), where the product combat session leaves after ~117 s: movement-only (the jumps
+        harness's own session) and a session without recovery stay."""
+        c, recs, kb = J.run(J.Body(0, 40.0, unlandable={13}), 200.0)
+        self.assertFalse(goal_starts(recs))
+        c, recs = run_combat(J.Body(0, 40.0, unlandable={13}), 200.0,
+                             cfg=SmartPatrolConfig(enabled=True, movement_only=False, recovery=False))
+        self.assertFalse(goal_starts(recs))
+
+    def test_never_while_engaged(self):
+        """a monster stands in front of the character for the whole run and no burst ever goes out (attacks not
+        allowed: every ATTACK mark is withdrawn, so the clock sees no attack): the stall time passes, but an engaged
+        bot never starts a progress goal."""
+        mon = MonsterObs("m", 440.0, 450.0, (420, 410, 460, 450), 0.9, "left")
+        c, recs = run_combat(J.Body(0, 40.0, unlandable={13}), 150.0, monsters=lambda t, k: (mon,))
+        engaged = [r for r in recs if r["state"] in ("APPROACH", "ATTACK")]
+        self.assertGreater(len(engaged), 0.8 * len(recs), {r["state"] for r in recs})
+        self.assertFalse(goal_starts(recs))
+
 
 class TestMeasure(unittest.TestCase):
     def test_stretches_and_goal_outcomes(self):
@@ -229,7 +267,17 @@ class TestMeasure(unittest.TestCase):
         m = SC.progress(rows)
         self.assertEqual(m["over"], 1)
         self.assertAlmostEqual(m["longest"], 72.0)                           # session start -> 72.0 (24 is new)
-        self.assertEqual(m["goals"], dict(started=1, reached=1, ended=0))
+        self.assertEqual(m["goals"], dict(started=1, reached=1, ended=0, open=0))
+
+    def test_unverified_displaced_abandoned_and_open_routes_are_not_reached(self):
+        start = dict(t=1.0, state="TRAVEL", platform=14, goal=8, reason="progress goal: platform 8 (x) - to rope 2")
+        for arrival in (dict(level_change=[14, 8], verified=False), dict(recovered="displaced")):
+            rows = [start, dict(t=2.0, state="WAIT", platform=8, goal=None, **arrival)]
+            self.assertEqual(SC.progress(rows)["goals"], dict(started=1, reached=0, ended=1, open=0), arrival)
+        rows = [start, dict(t=2.0, state="WAIT", platform=14, goal=None, recovered="abandoned")]
+        self.assertEqual(SC.progress(rows)["goals"], dict(started=1, reached=0, ended=1, open=0))
+        rows = [start, dict(t=2.0, state="CLIMB", platform=14, goal=8)]
+        self.assertEqual(SC.progress(rows)["goals"], dict(started=1, reached=0, ended=0, open=1))
 
 
 if __name__ == "__main__":
