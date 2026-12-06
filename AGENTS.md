@@ -1443,10 +1443,16 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           bar rule, with a capture-time S7 test; then re-score offline. The user decides.
         - User decision (2026-12-06): K1 is recorded as a specification and validation mismatch, not a demonstrated
           product defect; the V3 FAIL verdict is preserved.
-        - Minimal offline correction PROPOSED, NOT implemented:
-          `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/K1_ALIGNMENT_PROPOSAL.md` (checks, tests and docstring only; no
-          runtime change).
-      - Next: the user's review. No implementation; the V1 inventory is not updated before it.
+        - Minimal offline correction APPROVED and IMPLEMENTED OFFLINE (b0e1c19, tag `k1-alignment-offline`, branch
+          `ms/k1-alignment`; not merged or pushed; result: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/K1_ALIGNMENT_PROPOSAL.md`,
+          section 0). Checks, tests and the S6 / S7 docstring only; no runtime change.
+          - `session_checks.burst_evidence`, one rule for K1 and the rehearsal:
+            - case A: a usable fresh picture, captured after the previous burst;
+            - case B: the planner's in-reach HP bar on a cached list, only when every item is logged and consistent.
+          - Missing, unreadable, future-dated or contradictory evidence fails.
+          - Re-score of 24 sessions: the 4 known bursts are case B, 0 new violations. One review: no blocker or major.
+          - The V3 verdict stays FAIL. Awaiting the user's acceptance.
+      - Next: the user's acceptance of the K1 alignment, then the V1 inventory prioritization. No other implementation.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
