@@ -22,7 +22,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import library
+from . import library, release
 from .config import (UNKNOWN_MAP_ID, PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
                      _build, monster_key)
 
@@ -349,8 +349,9 @@ def build_profile(store, pack, enabled=None, old_store=None):
 
 
 def user_data_dir():
-    """data_maps (normal) or data_lab (Cosmic lab launcher: isolated, never mixed with the Classic set-ups)."""
-    return PROJECT_DIR / ("data_lab" if lab_mode() else "data_maps")
+    """data_maps (normal) or data_lab (Cosmic lab launcher: isolated, never mixed with the Classic set-ups), below
+    msbot.release.data_root(): beside the program from source (unchanged), the per-user folder in release."""
+    return release.data_root() / ("data_lab" if lab_mode() else "data_maps")
 
 
 def user_store(root=None):
@@ -361,5 +362,5 @@ def user_store(root=None):
 def old_store():
     """Read-only source of an existing character set-up: data/ (normal) or data_test800/ (the Cosmic test client's
     calibration, lab only)."""
-    d = PROJECT_DIR / ("data_test800" if lab_mode() else "data")
+    d = release.data_root() / ("data_test800" if lab_mode() else "data")
     return ConfigStore(d) if (d / "profiles").exists() else None

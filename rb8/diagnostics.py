@@ -25,8 +25,19 @@ import numpy as np
 from . import catalog as RC
 
 log = logging.getLogger("msbot.rb8")
-DEFAULT_CATALOG = Path(r"C:\GIT\MAPLE_BOT_CONTEXT\MONSTER_INDEX_TEST\Monster_test")
+DEV_CATALOG = Path(r"C:\GIT\MAPLE_BOT_CONTEXT\MONSTER_INDEX_TEST\Monster_test")     # development / lab (unchanged)
 THRESHOLD = 0.85                                   # the validated R-B8 threshold (not changed)
+
+
+def default_catalog(frozen=None):
+    """The R-B8 catalog folder: from source the lab's folder, exactly as before; in a frozen build its bundled copy
+    (msbot.release.RB8_CATALOG, resolved by msbot.release.resource_path). Callers that read RB8_CATALOG from the
+    environment still let it override this."""
+    from msbot import release
+    return release.resource_path(release.RB8_CATALOG, frozen) if release.is_frozen(frozen) else DEV_CATALOG
+
+
+DEFAULT_CATALOG = default_catalog()
 
 
 @dataclass(frozen=True)

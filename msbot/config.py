@@ -19,9 +19,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import release
+
 log = logging.getLogger("msbot.config")
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
+# The program's own READ-ONLY files (maps, library, lab titles): the checkout from source - unchanged - and the bundle
+# in a frozen build (msbot.release.resource_root). The user's writable data is NOT here: see data_dir().
+PROJECT_DIR = release.resource_root()
 GAME_W, GAME_H = 1366, 768
 TEST_SIZE = (800, 600)          # test-only window size, accepted only with MSBOT_TEST_800X600=1 (run_test_800.cmd)
 
@@ -38,7 +42,9 @@ UNKNOWN_MAP_ID = "unknown_map"   # Phase 3: the profile of a map without a pack 
 
 
 def data_dir():
-    return Path(os.environ.get("MSBOT_DATA_DIR") or PROJECT_DIR / "data")
+    """The classic launcher's data folder: MSBOT_DATA_DIR when set, else data/ below msbot.release.data_root() -
+    beside the program from source (unchanged), the per-user folder in the release configuration."""
+    return Path(os.environ.get("MSBOT_DATA_DIR") or release.data_root() / "data")
 
 
 @dataclass(frozen=True)
