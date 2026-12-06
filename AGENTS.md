@@ -1451,8 +1451,14 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
             - case B: the planner's in-reach HP bar on a cached list, only when every item is logged and consistent.
           - Missing, unreadable, future-dated or contradictory evidence fails.
           - Re-score of 24 sessions: the 4 known bursts are case B, 0 new violations. One review: no blocker or major.
-          - The V3 verdict stays FAIL. Awaiting the user's acceptance.
-      - Next: the user's acceptance of the K1 alignment, then the V1 inventory prioritization. No other implementation.
+          - ACCEPTED by the user (2026-12-06) as an OFFLINE checkpoint, including the disclosed fixture corrections;
+            NOT live-validated. Final run on the closing commit: the 5 targeted modules 184 OK, 14 skipped (archived
+            recordings, every integration-rehearsal test among them).
+          - Kept open (V1 inventory A-22): case B has no R-B8 picture-age bound (only the 30 s stall stop), and its
+            frame age is not logged (the planner guarantees it; a test pins it). Skipped tests: E-12.
+          - The V3 verdict stays FAIL.
+      - Next: the user's V1 prioritization of `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_READINESS_INVENTORY.md`
+        (addendum 2 records V3 and K1). No implementation before it.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
