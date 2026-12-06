@@ -382,10 +382,10 @@ class TestStagedBundle(_Bundle):
         self.assertFalse(any("outside" in p or "linked/data_lab" in p for p in problems))
 
     def test_tests_lab_tools_and_build_tooling_are_never_bundled_as_modules(self):
-        bad = ["tests", "tests.test_x", "tools.lab_batch", "rb8.tests.test_frozen", "release_build.build", "unittest",
-               "unittest.mock", "pytest"]
+        bad = ["tests", "tests.test_x", "tools.lab_batch", "rb8.tests.test_frozen", "release_build.build",
+               "release_build", "pytest", "pytest.mark"]
         good = ["msbot", "msbot.release", "msbot.farm.release_guard", "rb8.catalog", "rb8.diagnostics", "cv2",
-                "numpy", "toolsx", "testsuite", "PySide6.QtCore"]
+                "numpy", "toolsx", "testsuite", "PySide6.QtCore", "unittest", "unittest.mock"]
         self.assertEqual(BM.check_modules(good), [])
         self.assertEqual(BM.check_modules(bad), [f"module must not be bundled: {n}" for n in sorted(bad)])
 

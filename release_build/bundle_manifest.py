@@ -68,7 +68,8 @@ EXCLUDED_NAMES = frozenset({
 EXCLUDED_PREFIXES = ("data_",)                                       # data_*.bak-* backups and any other data folder
 RECORDING_SUFFIXES = frozenset({".mp4", ".mkv", ".avi", ".mov", ".gif", ".jsonl", ".log", ".tmp"})
 SETTINGS_FILES = frozenset({"config.json", "profile.json", "farm.json", "character.json", "record.json"})
-EXCLUDED_MODULES = ("tests", "tools", "rb8.tests", "release_build", "unittest", "pytest")
+EXCLUDED_MODULES = ("tests", "tools", "rb8.tests", "release_build", "pytest")     # the standard library's own
+                                                                                  # unittest stays: libraries may need it
 
 
 class ManifestError(Exception):
