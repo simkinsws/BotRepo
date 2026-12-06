@@ -372,10 +372,31 @@ class Flow(unittest.TestCase):
         self.assertTrue(U._remove_staging(empty, self.parent))
         self.assertEqual(self.staging_left(), [])
 
+    def test_a_partly_removed_staging_folder_keeps_its_marker(self):
+        """A file held open elsewhere stops the removal half-way; the marker is put back, so cleanup() (or the next
+        sweep) can finish once the file is free."""
+        self.publish()
+        staged = self.staged_package()
+        with open(staged.path, "rb"), self.assertLogs("msbot.update", "WARNING"):
+            self.assertFalse(staged.cleanup())
+            self.assertTrue(U._marked(staged.folder))
+        self.assertTrue(staged.cleanup())
+        self.assertEqual(self.staging_left(), [])
+
     def test_marker_write_failure_leaves_no_folder(self):
         self.publish()
-        with mock.patch.object(U.Path, "write_bytes", side_effect=PermissionError(13, "Access is denied")):
+        with mock.patch.object(U, "_write_marker", side_effect=PermissionError(13, "Access is denied")):
             self.assert_refused()
+
+    def test_the_marker_is_created_exclusively(self):
+        """Review m7: an existing name under MARKER (or a link planted there) is refused, never written through."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        (folder / U.MARKER).write_bytes(b"other")
+        with self.assertRaises(FileExistsError):
+            U._write_marker(folder)
+        self.assertEqual((folder / U.MARKER).read_bytes(), b"other")
 
     # -- m3: links are never followed -------------------------------------------------------------------------
     def make_target(self, name):
@@ -457,6 +478,45 @@ class Flow(unittest.TestCase):
         for name in ("../staging/secret.bin", "..\\staging\\secret.bin", str(self.parent / "secret.bin"), "C:x"):
             with self.assertRaises(PackageError, msg=name):
                 source.open_package(name)
+
+
+class ProductionVerifiers(unittest.TestCase):
+    """R4 section 6 item 10: the production Updater uses the built-in keys only (verifiers=None), and an Updater's
+    verifiers cannot be replaced after construction."""
+    ROOT = Path(update_pkg.__file__).resolve().parent.parent.parent       # the checkout
+    SCANNED = ("msbot", "tools", "release_build")                          # every non-test code folder
+
+    def non_test_modules(self):
+        files = sorted(self.ROOT.glob("*.py"))
+        for folder in self.SCANNED:
+            files += sorted((self.ROOT / folder).rglob("*.py"))
+        return [f for f in files if "tests" not in f.relative_to(self.ROOT).parts]
+
+    def test_no_non_test_module_passes_verifiers(self):
+        files = self.non_test_modules()
+        self.assertIn(Path(U.__file__).resolve(), [f.resolve() for f in files])
+        for path in files:
+            tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                where = f"{path.relative_to(self.ROOT)}:{node.lineno}"
+                self.assertNotIn("verifiers", [k.arg for k in node.keywords], f"{where} passes verifiers=")
+                name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+                if name == "Updater":
+                    self.assertLessEqual(len(node.args), 2, f"{where} passes verifiers positionally")
+                    self.assertFalse(any(isinstance(a, ast.Starred) for a in node.args), f"{where} uses *args")
+                    self.assertNotIn(None, [k.arg for k in node.keywords], f"{where} uses **kwargs")
+
+    def test_verifiers_are_read_only(self):
+        u = U.Updater("1.0.0", LocalFileSource("."), staging_parent=tempfile.gettempdir())
+        self.assertEqual(u.verifiers, ())
+        self.assertIsInstance(u.verifiers, tuple)
+        with self.assertRaises(AttributeError):
+            u.verifiers = (object(),)
+        with self.assertRaises(AttributeError):
+            del u.verifiers
+        self.assertEqual(u.verifiers, ())
 
 
 class NoNetworkCode(unittest.TestCase):
