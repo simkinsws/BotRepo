@@ -19,3 +19,8 @@ class ManifestError(UpdateError):
 
 class PackageError(UpdateError):
     """The package is missing, has the wrong size or SHA-256, is not newer, or could not be staged."""
+
+
+class ApplyError(UpdateError):
+    """Apply, rollback or a removal was refused or failed (install layout, state, quiescence, confinement). The
+    installed version that the launcher starts is unchanged."""
