@@ -377,7 +377,8 @@ class ExpSummary:
     exp_per_hour_range: tuple | None  # exp_gained_range per hour of elapsed_s (hi None while partial)
     levels_gained: int | None     # level-ups, only when every step is determined (not partial, no open fall)
     levels_gained_min: int        # level-ups the EXP establishes: a lower bound, the exact count when levels_gained is
-    partial: bool                 # no upper bound: a stretch was not accounted (until reset())
+    partial: bool                 # no upper bound now: a stretch was not accounted. Not latched: it can clear when a
+                                  # later reading decides an open fall (a host must not latch it either)
     excluded: int                 # steps not (fully) accounted
     unresolved: str | None        # the open fall, or why the last step not accounted was not; None: none
 
@@ -413,7 +414,10 @@ class ExpTracker:
     GAP_MAX_S after a death: the respawn), and less than one whole level; S6 REQ_GROWTH_PCT. MEASURED: S4 (see
     LEVELUP_DROP_H). Exact figures and ranges hold under these; a break's lower bound needs S1 and S2 only. Known
     exception to S6: Cosmic's 162 -> 163, where a level-up with a fall under 50 points (one step gaining over 111 M
-    EXP) would read as a death. No level-up was recorded, so level-up steps are verified only on composed values.
+    EXP) would read as a death: an exact UNDER-count with a level missing. S4 is server data (the v83 / Cosmic death
+    penalty): a server whose death costs 50 % or more of a level could read a death as a level-up, so the supported
+    servers are a packaging assumption. No level-up was recorded, so level-up steps are verified only on composed
+    values.
 
     Host requirements: call reset() at every session start and character change (not detectable: another character
     reads like a death or a level-up); feed readings at about 1 Hz or more (a value needs `confirm` readings, and a
