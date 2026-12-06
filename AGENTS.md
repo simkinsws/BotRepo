@@ -1368,6 +1368,25 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       `poc_out/m3/classic/RESULT.md`).
     - Next: V2 (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V2_LAB_VALIDATION_PLAN.md`, FSoE + HHG II; Monkey Swamp I is an
       exceptional scenario, not a V1 blocker). Needs the user's storage decision and a grant.
+    - V2 DONE (2026-12-05; 6 / 6 sessions, grant revoked; code d55b31d; report
+      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V2_LAB_VALIDATION_REPORT.md`). ACCEPTED by the user as completed WITH
+      DOCUMENTED LIMITATIONS, NOT a clean PASS.
+      - Safety: PASS. No M3-attributed regression.
+      - FSoE B4 / B5 missed: P-7 plus the session-long jump-edge block stranded both sessions on the ground.
+      - The M3 recovery decisions were NOT EXERCISED (report section 5).
+  - M4 "navigation on the estimate" (OFFLINE engineering milestone; branch `ms/m4-navigation`, tag
+    `m4-navigation-estimate-offline` = a5e5c63; NOT integrated, pushed or live-validated; plan / report
+    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M4_PLAN.md`, `M4_REPORT.md`). ACCEPTED by the user (2026-12-06) with its
+    documented limitations.
+    - M4.1: a jump or drop edge that missed `jump_tries` times is held back 60 s, doubled per later miss up to 480 s;
+      never removed for the session.
+    - M4.2: product mode, a verified rope linking the same two platforms within 2 x ROPE_X (only FSoE ladder 2 / rope
+      3) is the same transition. Arrival is still verified; no climb-offset sample from it.
+    - M4.3: P-11's AT4 decision-level check is NOT demonstrated; P-11 stays OPEN.
+    - Open: P-7, P-10 (CRITICAL), P-11, the residuals m6-m8, decoy identity, D-1 / M5, M1c, P-12 live, P-9, R-a / R-b,
+      the V2 NOT EXERCISED paths.
+    - Next: VM4, a focused FSoE lab validation (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/VM4_LAB_VALIDATION_PLAN.md`;
+      1 DRY + 2 x 300 s, production profile; storage ready). NOT authorized: it needs the user's grant.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
