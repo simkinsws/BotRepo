@@ -7,7 +7,7 @@ client, Classic or a browser tab with a similar title is never recorded. Xbox Ga
 its record shortcut (Win+Alt+R) includes Alt, the game's jump key. Game Bar recordings are never touched here.
 
 Retention (data_lab/lab_videos/; manifest.json lists the agent-generated videos and their milestone status):
-  - at most 10 GB (GiB) of test videos (5 GB until 2026-12-03, then 6, 6.8, 7.5; EVERY .mp4 in the folder counts, listed or not) and at least
+  - at most 15 GB (GiB) of test videos (5 GB until 2026-12-03, then 6, 6.8, 7.5, 10; EVERY .mp4 in the folder counts, listed or not) and at least
     15 GB free disk;
   - when needed, the OLDEST videos of APPROVED milestones are deleted, and only those: plain .mp4 file names inside
     the video folder, never anything else;
@@ -31,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VIDEO_DIR = ROOT / "data_lab" / "lab_videos"
-MAX_TOTAL_BYTES, MIN_FREE_BYTES = 10 * 1024 ** 3, 15 * 1024 ** 3   # 10 GiB: user-approved 2026-12-05 (5 -> 6 -> 6.8 -> 7.5 -> 10); free disk unchanged
+MAX_TOTAL_BYTES, MIN_FREE_BYTES = 15 * 1024 ** 3, 15 * 1024 ** 3   # 15 GiB: user-approved 2026-12-06 (5 -> 6 -> 6.8 -> 7.5 -> 10 -> 15); free disk unchanged
 FPS, MAX_W, MAX_H = 30, 1280, 720
 EST_BYTES_PER_MIN = 100 * 1024 ** 2          # budget estimate before recording (measured live 2026-12-01: 7.5 MB / 5 s
 #                                               at 800x600 H.264 = ~90 MB/min, so 5 GB ~ 55 minutes of footage)
@@ -82,7 +82,7 @@ def usage(disk_free=None):
 
 
 def prune(expected_bytes=0, disk_free=None):
-    """delete the oldest APPROVED agent videos until the total (+ expected) <= 10 GB and free (- expected) >= 15 GB.
+    """delete the oldest APPROVED agent videos until the total (+ expected) <= 15 GB and free (- expected) >= 15 GB.
     Deletes nothing if even deleting every approved video would not meet the limits. Returns (ok, deleted names)."""
     m = _manifest()
     total, free = usage(disk_free)
@@ -171,7 +171,7 @@ def start(batch_dir, milestone, total_minutes, parent_pid):
         return f"invalid milestone name {milestone!r}"
     ok, _ = prune(int(EST_BYTES_PER_MIN * total_minutes))
     if not ok:
-        return "retention limits (10 GB of videos / 15 GB free) cannot be met without deleting unreviewed or failure videos"
+        return "retention limits (15 GB of videos / 15 GB free) cannot be met without deleting unreviewed or failure videos"
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
     out = VIDEO_DIR / f"{Path(batch_dir).name}_{milestone}.mp4"
     stopf = Path(batch_dir) / "video_stop"
@@ -243,7 +243,7 @@ def main(argv=None):
         print(json.dumps(dict(ok=ok, deleted=deleted)))
     total, free = usage()
     print(json.dumps(dict(videos=len(list(VIDEO_DIR.glob('*.mp4'))), total_gb=round(total / 1024 ** 3, 2),
-                          free_gb=round(free / 1024 ** 3, 1), limits="<= 10 GB videos, >= 15 GB free")))
+                          free_gb=round(free / 1024 ** 3, 1), limits="<= 15 GB videos, >= 15 GB free")))
     return 0
 
 
