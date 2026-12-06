@@ -26,6 +26,9 @@ constants; the session's unchanged 3 s character-loss stop bounds all of it):
               geometry explains (the Step 1 probe's side rule); held only while the marker moves in x, at most RUNG_S,
               never past that platform's speed-aware turn margin; it ends at once when the reading leaves the
               platform it started on or the marker steps down FALL_PX (a fall or knock-back: no key while falling);
+              before the first platform (M6) there is no platform, so no turn margin or platform reading bounds it:
+              only RUNG_S, NO_MOVE_S, FALL_PX and the LOCATED continuity (JX / JY) do (a walk-off is a recoverable
+              fall, D68 / D70);
       rung B: the other way, with the same bounds, once the marker is still again (2 ticks);
       rung C: only if both walks ran and their Responses (judged at the release, response.py located=True) are 'none'
               (a standing character walks; a hanging one does not): 'down', held only while the marker moves down -

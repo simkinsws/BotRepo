@@ -614,8 +614,9 @@ class Controller:
         located (P-10 option (b)): the session found NO character on screen but the game's marker locates it
         (located.py): the session's OcclusionManager (its per-occlusion evidence), else False. obs.player
         is then None - the controller never receives a character it did not recognize. In patrol the located walk (a
-        plain walk; anything else is turned into a pause); when it cannot go on, or in any other mode, the recovery
-        episode's LOCATED ladder (_hidden, M2.2) - before any mode dispatch. A LOCATED tick never changes the platform,
+        plain walk; anything else is turned into a pause); when it cannot go on, in any other mode, or before the first
+        platform (M6, P-10c: walk rungs only), the recovery episode's LOCATED ladder (_hidden, M2.2) - before any mode
+        dispatch. A LOCATED tick never changes or establishes the platform,
         starts, continues or accepts a leg or a climb (review B1). Only where policy.located_allowed; the policy's
         LOCATED row filters the result. keep_s: the missed-character interrupt's (the executor's stale_s)."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
@@ -1565,10 +1566,11 @@ class Controller:
         _climb, _jump or _travel: review B1) - the ORM's validated ladder and constants (occlusion.py docstring), on the
         game's marker only. First the missed-character interrupt, as before (no confirmation is built on a LOCATED
         tick). Before the first rung: STILL_FRAMES still ticks and START_S since the last RECOGNIZED tick; between
-        rungs 2 still ticks. A: a walk to occlusion_side; B: the other way (also after A moved); C: 'down' only if both
-        walks ran, their Responses (judged at the release, K1) are 'none' and not _upright; then no key. Walks are held
-        while the marker moves in x, at most RUNG_S, and end after NO_MOVE_S without movement, at the platform's turn
-        margin, when the reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
+        rungs 2 still ticks. A: a walk to occlusion_side; B: the other way (also after A moved); C: 'down' only on a
+        verified platform (never before the first one, M6), if both walks ran, their Responses (judged at the release,
+        K1) are 'none' and not _upright; then no key. Walks are held while the marker moves in x, at most RUNG_S, and
+        end after NO_MOVE_S without movement, at the platform's turn margin (none before the first platform), when the
+        reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
         the marker moves down. One episode, one budget: at most one LOCATED cycle per occlusion; it replaces an M1 cycle
         the occlusion interrupted and counts once, at the reassessment; no latch here. No leg is given up while hidden."""
         self.interrupt_observation(keep_s=keep_s); self._prev_walk = None    # M3.3 MINOR-2: the rung's key is not it
