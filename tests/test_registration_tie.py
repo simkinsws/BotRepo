@@ -35,6 +35,13 @@ def provider(mid):
     return RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
 
 
+def development_maps():
+    """the catalog maps placed by hand for development (not bulk-imported by msbot.map_import, 2026-12-06): the
+    wrong-map evidence below was established on them; the imported maps' wrong-map rejection is not measured here."""
+    from msbot.map_import import IMPORT_DIR
+    return [m for m, e in GC.Catalog(GC.ROOT).maps.items() if not e["json"].startswith(f"source/{IMPORT_DIR}/")]
+
+
 def noisy(crop, sigma, seed):
     n = np.random.default_rng(seed).normal(0, sigma, crop.shape)
     return np.clip(crop.astype(np.float32) + n, 0, 255).astype(np.uint8)
@@ -119,7 +126,7 @@ class TestSpawnTie(unittest.TestCase):
     def test_unconfirmed_result_is_unchanged_when_no_region_confirms(self):
         """wrong maps: nothing confirms, and the returned (dx, dy, score) is exactly the old single-winner result (the
         registration continuity carry-over and the logs see the same values as before)."""
-        for other in GC.Catalog(GC.ROOT).maps:
+        for other in development_maps():
             if other == MS1:
                 continue
             for crop in (self.crop, noisy(self.crop, 1.0, 17)):
@@ -185,7 +192,7 @@ class TestEdgeNotDiscriminative(unittest.TestCase):
 
     def test_wrong_maps_are_not_confirmed_and_unchanged_on_these_frames(self):
         for name, crop in self.frames[::5]:
-            for other in GC.Catalog(GC.ROOT).maps:
+            for other in development_maps():
                 if other != MS1:
                     new = provider(other)(crop)
                     self.assertLess(new[2], FLOOR_OK, (name, other))
