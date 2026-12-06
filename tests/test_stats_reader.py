@@ -662,7 +662,7 @@ class TestTracker(unittest.TestCase):
     def test_unexplained_changes_are_excluded(self):
         cases = {
             "small fall at the same read level, but another requirement": [(5000, 60, 50), (4500, 90, 50)],
-            "two levels": [(100, 9000, 8), (5, 50, 10)],
+            "two levels, with the % fall of a level-up": [(100, 8000, 8), (5, 50, 10)],
             "level drop": [(100, 50, 9), (120, 60, 8)],
             "inconsistent percentage": [(1000, 1000, 50), (2000, 1000, 50)],
             "character switch without reset": [(800, 8000, None), (50, 500, None)],
@@ -759,8 +759,9 @@ class TestGrossProperties(unittest.TestCase):
             for t, exp, pct_h, level in readings:
                 tr.update(t, reading(exp, pct_h, level))
             s = tr.summary()
-            base = truth[int(tr.start[3])]               # the session counts from the first confirmed reading
-            gross, ups = truth[-1][0] - base[0], truth[-1][1] - base[1]
+            # the figures run from the first confirmed reading to the latest one (a value read once is not yet in)
+            base, end = truth[int(tr.start[3])], truth[int(tr.current[3])]
+            gross, ups = end[0] - base[0], end[1] - base[1]
             with self.subTest(session=k):
                 lo, hi = s.exp_gained_range
                 self.assertLessEqual(lo, gross)
