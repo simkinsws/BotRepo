@@ -1457,8 +1457,12 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - Kept open (V1 inventory A-22): case B has no R-B8 picture-age bound (only the 30 s stall stop), and its
             frame age is not logged (the planner guarantees it; a test pins it). Skipped tests: E-12.
           - The V3 verdict stays FAIL.
-      - Next: the user's V1 prioritization of `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_READINESS_INVENTORY.md`
-        (addendum 2 records V3 and K1). No implementation before it.
+      - V1 prioritization approved by the user as the next milestone (planning only; no implementation). Proposal
+        delivered: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_PRIORITIZATION_PROPOSAL.md`.
+        - Contents: Q1-Q8 answers, V3 findings, P0-P3 for every row, the roadmap D0 / M6 / V4 / M7 / V5 / M8 / M9,
+          and the branch plan.
+        - Auto Update is a MANDATORY V1 requirement (user, 2026-12-06), recorded as F-14.
+        - Awaiting the user's decisions; recommended first implementation milestone: M6 (occlusion completion).
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
