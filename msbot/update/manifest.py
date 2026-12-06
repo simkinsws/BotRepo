@@ -15,7 +15,10 @@ Payload (UTF-8 JSON object), parsed ONLY after the signature verified:
     sha256       the package's SHA-256, 64 lowercase hex digits
     notes        release notes, plain text (at most MAX_NOTES_CHARS; no control characters except tab and newlines)
 Every field is required. Unknown payload fields are ignored, so a later release may add fields without locking out
-older updaters; the envelope is exact. Duplicate keys, NaN / Infinity and a BOM are refused."""
+older updaters; the envelope is exact. Duplicate keys, NaN / Infinity and a BOM are refused.
+
+Two types: `Manifest` is a validated payload with NO trust (encode_manifest signs one); `VerifiedManifest` is one whose
+signature a trusted key verified, and parse_manifest is its only producer. The updater accepts nothing else."""
 import base64
 import binascii
 import json
@@ -23,7 +26,7 @@ import re
 from dataclasses import dataclass
 
 from .errors import ManifestError, SignatureError
-from .signature import SIGNATURE_BYTES
+from .signature import SIGNATURE_BYTES, Verifier
 
 FORMAT = "msbot-update-manifest/1"
 DOMAIN = FORMAT.encode("ascii") + b"\n"
@@ -92,6 +95,30 @@ class Manifest:
         return parse_version(self.min_version)
 
 
+_SIGNED = object()                         # module-private: only parse_manifest passes it to VerifiedManifest
+
+
+class VerifiedManifest(Manifest):
+    """A Manifest whose signature a trusted key verified. ONLY parse_manifest makes one: construction needs this
+    module's private token, so a hand-built object (or dataclasses.replace() of a verified one) raises ManifestError,
+    and copy / pickle are refused (re-verify the signed file instead). Check with is_verified(), which also refuses
+    subclasses. This stops API-level bypass; no Python check can stop code in the same process that sets out to forge
+    one (such code could equally patch the verifier)."""
+
+    def __init__(self, *args, _token=None, **kwargs):
+        if _token is not _SIGNED:
+            raise ManifestError("a VerifiedManifest is made only by parse_manifest, after its signature verified")
+        super().__init__(*args, **kwargs)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("a VerifiedManifest is not copied or serialised: re-verify the signed manifest file")
+
+
+def is_verified(manifest):
+    """True only for a manifest that parse_manifest produced (the exact type, never a subclass)."""
+    return type(manifest) is VerifiedManifest
+
+
 def _strict_json(data, what):
     def pairs(items):
         out = {}
@@ -120,8 +147,9 @@ def _base64(value, what, error):
 
 
 def parse_manifest(data, verifiers):
-    """The Manifest in `data` (the file's bytes) if, and only if, one of `verifiers` accepts its signature and every
-    field is valid. The signature is checked BEFORE the payload is parsed. Raises SignatureError / ManifestError."""
+    """The VerifiedManifest in `data` (the file's bytes) if, and only if, one of `verifiers` (Verifier instances only)
+    returns exactly True for its signature and every field is valid. The signature is checked BEFORE the payload is
+    parsed. Raises SignatureError / ManifestError."""
     if not isinstance(data, (bytes, bytearray)):
         raise ManifestError("the manifest must be bytes")
     if len(data) > MAX_MANIFEST_BYTES:
@@ -138,8 +166,10 @@ def parse_manifest(data, verifiers):
     verifiers = tuple(verifiers)
     if not verifiers:
         raise SignatureError("no trusted update key is built in: every update is refused")
+    if not all(isinstance(v, Verifier) for v in verifiers):
+        raise SignatureError("a trusted key is not a signature Verifier")
     message = DOMAIN + payload
-    if not any(v.verify(message, signature) for v in verifiers):
+    if not any(v.verify(message, signature) is True for v in verifiers):
         raise SignatureError("the manifest is not signed by a trusted key")
     fields = _strict_json(payload, "manifest payload")
     if not isinstance(fields, dict):
@@ -147,7 +177,7 @@ def parse_manifest(data, verifiers):
     missing = [name for name in FIELDS if name not in fields]
     if missing:
         raise ManifestError(f"the manifest payload lacks {', '.join(missing)}")
-    return Manifest(**{name: fields[name] for name in FIELDS})
+    return VerifiedManifest(_token=_SIGNED, **{name: fields[name] for name in FIELDS})
 
 
 def seal(payload, sign):

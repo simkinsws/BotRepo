@@ -2,13 +2,34 @@
 
 CngTestSigner makes an EPHEMERAL ECDSA P-256 key pair with Windows CNG for one test run. The private key exists only
 inside this process (it is never exported or written to disk). It is NOT a release key and is never built into the
-application: tests.test_update_manifest pins msbot.update.keys.TRUSTED_PUBLIC_KEYS."""
+application: tests.test_update_manifest pins msbot.update.keys.TRUSTED_PUBLIC_KEYS.
+
+make_junction / make_symlink create links inside a test's temporary folder (skipping where the system forbids it)."""
 import ctypes
 import hashlib
+import os
 import struct
+import unittest
 
 _SYSTEM32 = 0x00000800
 _MAGIC_PUBLIC_P256 = 0x31534345
+
+
+def make_junction(target, link):
+    """A directory junction `link` -> `target` (no admin rights needed). SkipTest where junctions cannot be made."""
+    try:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    except (ImportError, AttributeError, OSError) as e:
+        raise unittest.SkipTest(f"no directory junction here: {e}")
+
+
+def make_symlink(target, link, directory):
+    """A symbolic link `link` -> `target`. SkipTest where this account may not create symbolic links."""
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError) as e:
+        raise unittest.SkipTest(f"no symbolic link here: {e}")
 
 
 class CngTestSigner:

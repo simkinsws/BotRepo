@@ -2,15 +2,20 @@
 
 Keys: ephemeral CNG test keys (tests.update_helpers), never a release key."""
 import base64
+import copy
+import dataclasses
 import json
+import pickle
 import sys
 import unittest
+from dataclasses import astuple
+from unittest import mock
 
 from msbot.update import keys
 from msbot.update.errors import ManifestError, SignatureError
 from msbot.update.manifest import (DOMAIN, FIELDS, FORMAT, MAX_MANIFEST_BYTES, MAX_NOTES_CHARS, MAX_PACKAGE_BYTES,
-                                   Manifest, encode_manifest, parse_manifest, parse_version, seal,
-                                   valid_package_name)
+                                   Manifest, VerifiedManifest, encode_manifest, is_verified, parse_manifest,
+                                   parse_version, seal, valid_package_name)
 from msbot.update.signature import CngEcdsaP256Verifier, Verifier
 
 SHA = "ab" * 32
@@ -74,6 +79,86 @@ class ManifestFields(unittest.TestCase):
         Manifest(**fields(size=1, notes="", min_version="1.0.1"))
 
 
+class _Accept(Verifier):
+    def verify(self, message, signature):
+        return True
+
+
+class _Truthy(Verifier):
+    """A double whose answer is truthy but not True."""
+
+    def __init__(self, answer):
+        self.answer = answer
+
+    def verify(self, message, signature):
+        return self.answer
+
+
+class _DuckTyped:
+    """Has verify() -> True but is not a Verifier."""
+
+    def verify(self, message, signature):
+        return True
+
+
+def unsigned():
+    """A manifest file with a dummy 64-byte signature: only a verifier double decides about it (no CNG needed)."""
+    return seal(payload_bytes(), lambda message: bytes(64))
+
+
+class VerifiedStatus(unittest.TestCase):
+    """M1: only parse_manifest makes a VerifiedManifest; a hand-built one cannot exist."""
+
+    def test_parse_manifest_returns_a_verified_manifest(self):
+        m = parse_manifest(unsigned(), (_Accept(),))
+        self.assertIs(type(m), VerifiedManifest)
+        self.assertTrue(is_verified(m))
+        self.assertEqual(astuple(m), astuple(Manifest(**fields())))
+
+    def test_hand_built_manifest_is_not_verified(self):
+        self.assertFalse(is_verified(Manifest(**fields())))
+        for bad in (None, "1.0.1", fields()):
+            self.assertFalse(is_verified(bad))
+
+    def test_verified_manifest_cannot_be_constructed_directly(self):
+        with self.assertRaises(ManifestError):
+            VerifiedManifest(**fields())
+        with self.assertRaises(ManifestError):
+            VerifiedManifest(_token=object(), **fields())
+
+    def test_replace_copy_and_pickle_are_refused(self):
+        m = parse_manifest(unsigned(), (_Accept(),))
+        with self.assertRaises(ManifestError):
+            dataclasses.replace(m, sha256="cd" * 32)
+        for clone in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(TypeError, msg=clone.__name__):
+                clone(m)
+
+    def test_a_subclass_is_never_verified(self):
+        class Forged(VerifiedManifest):
+            def __init__(self, **kw):                               # skips the token check
+                Manifest.__init__(self, **kw)
+
+        self.assertFalse(is_verified(Forged(**fields())))
+
+
+class VerifierResults(unittest.TestCase):
+    """m2: only Verifier instances, and only a result that is exactly True."""
+
+    def test_truthy_non_bool_results_refused(self):
+        for answer in (1, "yes", [True], object(), mock.MagicMock()):
+            with self.assertRaises(SignatureError, msg=repr(answer)):
+                parse_manifest(unsigned(), (_Truthy(answer),))
+
+    def test_non_verifier_objects_refused(self):
+        for bad in ((_DuckTyped(),), (_Accept(), _DuckTyped()), (mock.MagicMock(),), (None,)):
+            with self.assertRaises(SignatureError, msg=repr(bad)):
+                parse_manifest(unsigned(), bad)
+
+    def test_a_true_result_still_accepts(self):                       # control
+        self.assertEqual(parse_manifest(unsigned(), (_Truthy(False), _Truthy(True))).version, "1.0.1")
+
+
 @unittest.skipUnless(sys.platform == "win32", "Windows CNG")
 class Signed(unittest.TestCase):
     @classmethod
@@ -96,7 +181,9 @@ class Signed(unittest.TestCase):
     # -- the format -------------------------------------------------------------------------------------------
     def test_round_trip(self):
         m = Manifest(**fields(notes="Ünïcode notes ✓"))
-        self.assertEqual(parse_manifest(encode_manifest(m, self.signer.sign), self.trusted), m)
+        parsed = parse_manifest(encode_manifest(m, self.signer.sign), self.trusted)
+        self.assertTrue(is_verified(parsed))
+        self.assertEqual(astuple(parsed), astuple(m))
 
     def test_envelope_layout(self):
         env = json.loads(self.good())

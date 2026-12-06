@@ -10,29 +10,36 @@
 Statuses: UP_TO_DATE (the offer is not newer: a downgrade or a replayed old manifest is never offered or staged),
 MANUAL_REQUIRED (the installed version is below the offer's min_version), AVAILABLE (check only), DECLINED (the user
 did not confirm; nothing downloaded), STAGED. Every refusal raises an UpdateError, and a failed download leaves no
-staging folder behind."""
+staging folder behind.
+
+run() is the ONLY way to stage: there is no public download. Staging needs a VerifiedManifest (made only by
+parse_manifest) and runs only after confirm() returned exactly True; only the staging step makes a StagedPackage."""
 import hashlib
 import hmac
 import logging
 import os
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import PackageError
+from .errors import PackageError, SignatureError
 from .keys import trusted_verifiers
-from .manifest import MAX_MANIFEST_BYTES, Manifest, parse_manifest, parse_version
+from .manifest import MAX_MANIFEST_BYTES, Manifest, is_verified, parse_manifest, parse_version
+from .signature import Verifier
 
 log = logging.getLogger("msbot.update")
 
 UP_TO_DATE, MANUAL_REQUIRED, AVAILABLE, DECLINED, STAGED = (
     "up_to_date", "manual_required", "available", "declined", "staged")
 STAGING_PREFIX = "msbot-update-"
-MARKER = ".msbot-update-staging"           # written first into every staging folder; sweep_stale() requires it
+MARKER = ".msbot-update-staging"           # written first into every staging folder; removal requires it
 PART_SUFFIX = ".part"                      # the package's name until its size and SHA-256 are verified
 CHUNK_BYTES = 1024 * 1024
 FREE_MARGIN_BYTES = 64 * 1024 * 1024       # PROVISIONAL headroom kept free on the staging drive
+
+_STAGED = object()                         # module-private: only Updater._stage passes it to StagedPackage
 
 
 @dataclass(frozen=True)
@@ -65,16 +72,33 @@ def _is_link(path):
     return os.path.islink(path) or os.path.isjunction(path)
 
 
-def _remove_staging(folder):
-    """Remove ONE staging folder of this module (its name must carry STAGING_PREFIX; never a link). True if gone."""
-    folder = Path(folder)
-    if not folder.name.startswith(STAGING_PREFIX) or _is_link(folder):
+def _marked(folder):
+    """True if `folder` holds MARKER as a regular file (a link, a junction or a folder named MARKER is no marker)."""
+    try:
+        return stat.S_ISREG(os.lstat(os.path.join(folder, MARKER)).st_mode)
+    except OSError:
+        return False
+
+
+def _remove_staging(folder, parent):
+    """Remove ONE staging folder of this module. Nothing is removed (False) unless ALL hold: its name carries
+    STAGING_PREFIX; it is a direct child of `parent` (the updater's resolved staging parent); neither it nor `parent`
+    is a link or junction; it carries MARKER as a regular file. Exception: a folder that is still EMPTY (the marker
+    write itself failed) is removed with os.rmdir, which cannot remove anything else. True if the folder is gone."""
+    folder, parent = Path(folder), Path(parent)
+    if not folder.name.startswith(STAGING_PREFIX) or folder.parent != parent:
         log.error("refused to remove a folder that is not an update staging folder")
         return False
     if not os.path.lexists(folder):
         return True
+    if _is_link(folder) or _is_link(parent):
+        log.error("refused to remove an update staging folder through a link or junction")
+        return False
     try:
-        shutil.rmtree(folder)
+        if _marked(folder):
+            shutil.rmtree(folder)
+        else:
+            os.rmdir(folder)                                # only an empty folder; anything else raises
     except OSError as e:
         log.warning("update staging folder not removed: %s", e)
         return False
@@ -82,14 +106,21 @@ def _remove_staging(folder):
 
 
 class StagedPackage:
-    """A downloaded package whose size and SHA-256 matched the signed manifest, in its own staging folder."""
+    """A downloaded package whose size and SHA-256 matched the signed manifest, in its own staging folder. Made ONLY
+    by the updater's staging step (after the user confirmed): constructing one directly raises PackageError."""
 
-    def __init__(self, path, manifest, folder):
+    def __init__(self, path, manifest, folder, parent, *, _token=None):
+        if _token is not _STAGED or not is_verified(manifest):
+            raise PackageError("a StagedPackage is made only by Updater.run(), from a verified manifest")
         self.path, self.manifest, self.folder = Path(path), manifest, Path(folder)
+        self._parent = Path(parent)
 
     def verify(self):
-        """True only if the staged file still has the signed size and SHA-256. The apply step (M9) calls this right
-        before it uses the file: the staging folder is writable by the user's other programs."""
+        """True only if the manifest is a verified one and the staged file still has its signed size and SHA-256. The
+        apply step (M9) calls this right before it uses the file: the staging folder is writable by the user's other
+        programs."""
+        if not is_verified(self.manifest):
+            return False
         try:
             with open(self.path, "rb") as f:
                 size, digest = _hash_stream(f, self.manifest.size)
@@ -98,8 +129,8 @@ class StagedPackage:
         return size == self.manifest.size and hmac.compare_digest(digest, self.manifest.sha256)
 
     def cleanup(self):
-        """Remove the staging folder and everything in it. True if it is gone."""
-        return _remove_staging(self.folder)
+        """Remove the staging folder and everything in it (under _remove_staging's checks). True if it is gone."""
+        return _remove_staging(self.folder, self._parent)
 
     def __enter__(self):
         return self
@@ -112,13 +143,15 @@ class StagedPackage:
 class Updater:
     def __init__(self, current_version, source, verifiers=None, staging_parent=None):
         """`current_version`: the installed version (MAJOR.MINOR.PATCH). `verifiers`: None = the keys built into the
-        application (keys.py; none before M9, so every manifest is refused). `staging_parent`: where staging folders
-        are made (default: the user's temporary folder)."""
+        application (keys.py; none before M9, so every manifest is refused); otherwise Verifier instances only.
+        `staging_parent`: where staging folders are made (default: the user's temporary folder), resolved once here."""
         parse_version(current_version)
         self.current_version = current_version
         self.source = source
         self.verifiers = trusted_verifiers() if verifiers is None else tuple(verifiers)
-        self.staging_parent = Path(tempfile.gettempdir() if staging_parent is None else staging_parent)
+        if not all(isinstance(v, Verifier) for v in self.verifiers):
+            raise SignatureError("every update verifier must be a signature Verifier")
+        self.staging_parent = Path(tempfile.gettempdir() if staging_parent is None else staging_parent).resolve()
 
     def check(self):
         """Read and verify the manifest; compare its versions with the installed one. Downloads nothing."""
@@ -142,24 +175,32 @@ class Updater:
         if confirm(result.manifest) is not True:
             log.info("update %s declined by the user", result.manifest.version)
             return Result(DECLINED, result.manifest)
-        return Result(STAGED, result.manifest, self.download(result.manifest))
+        return Result(STAGED, result.manifest, self._stage(result.manifest))
 
     def _require_offer(self, manifest):
-        if not isinstance(manifest, Manifest):
-            raise PackageError("download needs a verified Manifest")
+        if not is_verified(manifest):
+            raise PackageError("staging needs a manifest whose signature verified (parse_manifest)")
         current = parse_version(self.current_version)
         if manifest.version_key <= current:
             raise PackageError("the offer is not newer than the installed version (no downgrade, no replay)")
         if manifest.min_version_key > current:
             raise PackageError("the installed version is below the offer's min_version: the installer is needed")
 
-    def download(self, manifest):
-        """Copy the package into a NEW staging folder, refusing any size or SHA-256 other than the signed ones. On
-        any failure the staging folder is removed before the error propagates."""
+    def _stage(self, manifest):
+        """Called only by run() after the user confirmed. Copy the package into a NEW staging folder, refusing any
+        size or SHA-256 other than the signed ones. On any failure the staging folder is removed before the error
+        propagates; an unusable staging parent is a PackageError."""
         self._require_offer(manifest)
-        if _free_bytes(self.staging_parent) < manifest.size + FREE_MARGIN_BYTES:
+        try:
+            free = _free_bytes(self.staging_parent)
+        except OSError as e:
+            raise PackageError(f"the staging folder is not usable ({e.strerror or e})") from e
+        if free < manifest.size + FREE_MARGIN_BYTES:
             raise PackageError("not enough free disk space to stage the update")
-        folder = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=self.staging_parent))
+        try:
+            folder = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=self.staging_parent))
+        except OSError as e:
+            raise PackageError(f"no staging folder could be made ({e.strerror or e})") from e
         try:
             (folder / MARKER).write_bytes(b"msbot update staging folder\n")
             part = folder / (manifest.package + PART_SUFFIX)
@@ -172,18 +213,18 @@ class Updater:
             final = folder / manifest.package
             os.replace(part, final)
         except OSError as e:
-            _remove_staging(folder)
+            _remove_staging(folder, self.staging_parent)
             raise PackageError(f"the package could not be staged ({e.strerror or e})") from e
         except BaseException:
-            _remove_staging(folder)
+            _remove_staging(folder, self.staging_parent)
             raise
         log.info("update %s staged and verified", manifest.version)
-        return StagedPackage(final, manifest, folder)
+        return StagedPackage(final, manifest, folder, self.staging_parent, _token=_STAGED)
 
     def sweep_stale(self):
         """Remove staging folders a crashed run left in the staging parent: only direct sub-folders named
-        STAGING_PREFIX* that carry MARKER (never a link). Call at start-up before any update runs: the application is
-        single-instance, so no other run's staging is in use. Returns the number removed."""
+        STAGING_PREFIX* that carry MARKER as a regular file (never a link). Call at start-up before any update runs:
+        the application is single-instance, so no other run's staging is in use. Returns the number removed."""
         removed = 0
         try:
             entries = list(os.scandir(self.staging_parent))
@@ -191,7 +232,7 @@ class Updater:
             return 0
         for entry in entries:
             if (entry.name.startswith(STAGING_PREFIX) and not _is_link(entry.path)
-                    and entry.is_dir(follow_symlinks=False) and os.path.isfile(os.path.join(entry.path, MARKER))
-                    and _remove_staging(entry.path)):
+                    and entry.is_dir(follow_symlinks=False) and _marked(entry.path)
+                    and _remove_staging(entry.path, self.staging_parent)):
                 removed += 1
         return removed

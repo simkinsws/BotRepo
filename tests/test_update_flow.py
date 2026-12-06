@@ -6,18 +6,21 @@ import base64
 import hashlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
+from dataclasses import astuple
 from pathlib import Path
 from unittest import mock
 
 import msbot.update as update_pkg
 from msbot.update import updater as U
 from msbot.update.errors import ManifestError, PackageError, SignatureError
-from msbot.update.manifest import Manifest, encode_manifest
-from msbot.update.signature import CngEcdsaP256Verifier
+from msbot.update.manifest import Manifest, encode_manifest, is_verified, parse_manifest
+from msbot.update.signature import CngEcdsaP256Verifier, Verifier
 from msbot.update.source import MANIFEST_NAME, LocalFileSource
+from tests.update_helpers import make_junction, make_symlink
 
 PACKAGE = bytes(range(256)) * 9000 + b"end"          # ~2.2 MB: several copy chunks
 NAME = "MapleBot-1.0.1-update.zip"
@@ -36,9 +39,10 @@ class Flow(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.src, self.parent = Path(tmp.name, "source"), Path(tmp.name, "staging")
-        self.src.mkdir()
-        self.parent.mkdir()
+        self.tmp = Path(tmp.name).resolve()
+        self.src, self.parent, self.outside = self.tmp / "source", self.tmp / "staging", self.tmp / "outside"
+        for folder in (self.src, self.parent, self.outside):
+            folder.mkdir()
 
     def publish(self, version="1.0.1", min_version="1.0.0", data=PACKAGE, name=NAME, signer=None, **kw):
         m = Manifest(version=version, min_version=min_version, package=name, size=kw.get("size", len(data)),
@@ -62,11 +66,19 @@ class Flow(unittest.TestCase):
             return answer
         return confirm, calls
 
+    def verified(self):
+        """The published manifest as parse_manifest returns it (a VerifiedManifest)."""
+        return parse_manifest((self.src / MANIFEST_NAME).read_bytes(), self.trusted)
+
+    def staged_package(self):
+        return self.updater().run(lambda m: True).staged
+
     # -- check and confirm ------------------------------------------------------------------------------------
     def test_check_reports_an_available_update_without_downloading(self):
         m = self.publish()
         result = self.updater().check()
-        self.assertEqual((result.status, result.manifest, result.staged), (U.AVAILABLE, m, None))
+        self.assertEqual((result.status, astuple(result.manifest), result.staged), (U.AVAILABLE, astuple(m), None))
+        self.assertTrue(is_verified(result.manifest))
         self.assertEqual(self.staging_left(), [])
 
     def test_confirmed_update_is_staged_and_verified(self):
@@ -74,7 +86,8 @@ class Flow(unittest.TestCase):
         confirm, calls = self.asker(True)
         result = self.updater().run(confirm)
         self.assertEqual(result.status, U.STAGED)
-        self.assertEqual(calls, [m])
+        self.assertEqual([astuple(c) for c in calls], [astuple(m)])
+        self.assertIs(calls[0], result.manifest)
         staged = result.staged
         self.assertEqual(staged.path.read_bytes(), PACKAGE)
         self.assertEqual(staged.path.name, NAME)
@@ -111,24 +124,80 @@ class Flow(unittest.TestCase):
 
     # -- versions ---------------------------------------------------------------------------------------------
     def test_same_or_older_version_is_never_offered_or_staged(self):
-        """A downgrade, or a replayed older manifest with a valid signature."""
+        """A downgrade, or a replayed older manifest with a valid signature. The staging step re-checks the versions
+        itself, also for a VERIFIED manifest (so the refusal below is the version rule, not the trust rule)."""
         for offered in ("1.0.0", "1.0.1", "0.9.9"):
-            m = self.publish(version=offered, min_version="0.0.1")
+            self.publish(version=offered, min_version="0.0.1")
             confirm, calls = self.asker(True)
             result = self.updater(current="1.0.1").run(confirm)
             self.assertEqual((result.status, calls), (U.UP_TO_DATE, []), offered)
-            with self.assertRaises(PackageError):
-                self.updater(current="1.0.1").download(m)
+            with self.assertRaisesRegex(PackageError, "not newer"):
+                self.updater(current="1.0.1")._stage(self.verified())
         self.assertEqual(self.staging_left(), [])
 
     def test_installed_version_below_min_version_needs_the_installer(self):
-        m = self.publish(version="2.0.0", min_version="1.5.0")
+        self.publish(version="2.0.0", min_version="1.5.0")
         confirm, calls = self.asker(True)
         result = self.updater(current="1.0.0").run(confirm)
         self.assertEqual((result.status, calls), (U.MANUAL_REQUIRED, []))
-        with self.assertRaises(PackageError):
-            self.updater(current="1.0.0").download(m)
+        with self.assertRaisesRegex(PackageError, "min_version"):
+            self.updater(current="1.0.0")._stage(self.verified())
         self.assertEqual(self.updater(current="1.5.0").check().status, U.AVAILABLE)
+        self.assertEqual(self.staging_left(), [])
+
+    # -- M1: trust and confirmation cannot be bypassed --------------------------------------------------------
+    def test_there_is_no_public_download(self):
+        self.assertFalse(hasattr(U.Updater, "download"))
+        self.assertEqual([n for n in vars(U.Updater) if "stage" in n or "download" in n], ["_stage"])
+
+    def test_staging_refuses_a_hand_built_manifest(self):
+        """Fields that match the published package exactly, but never signature-checked."""
+        m = self.publish()
+        with self.assertRaisesRegex(PackageError, "verified"):
+            self.updater()._stage(m)
+        self.assertEqual(self.staging_left(), [])
+
+    def test_hand_built_staged_package_refused(self):
+        hand = self.publish()                                            # the same fields, never signature-checked
+        folder = self.parent / (U.STAGING_PREFIX + "hand")
+        folder.mkdir()
+        (folder / U.MARKER).write_text("")
+        (folder / NAME).write_bytes(PACKAGE)
+        for manifest in (self.verified(), hand):
+            with self.assertRaises(PackageError, msg=type(manifest).__name__):
+                U.StagedPackage(folder / NAME, manifest, folder, self.parent)
+        with self.assertRaises(PackageError):                            # a hand-built manifest, even with the token
+            U.StagedPackage(folder / NAME, hand, folder, self.parent, _token=U._STAGED)
+        self.assertTrue((folder / NAME).is_file())
+
+    def test_staged_package_with_a_swapped_manifest_does_not_verify(self):
+        hand = self.publish()
+        with self.staged_package() as staged:
+            self.assertTrue(staged.verify())
+            staged.manifest = hand                                       # same fields, but not signature-checked
+            self.assertFalse(staged.verify())
+        self.assertEqual(self.staging_left(), [])
+
+    # -- m2: verifier objects ---------------------------------------------------------------------------------
+    def test_non_verifier_objects_refused_at_construction(self):
+        class Duck:
+            def verify(self, message, signature):
+                return True
+
+        for bad in ((Duck(),), (self.trusted[0], Duck()), (mock.MagicMock(),), (None,)):
+            with self.assertRaises(SignatureError, msg=repr(bad)):
+                self.updater(verifiers=bad)
+
+    def test_truthy_non_bool_verifier_result_refused(self):
+        class Truthy(Verifier):
+            def verify(self, message, signature):
+                return 1
+
+        self.publish()
+        confirm, calls = self.asker(True)
+        with self.assertRaises(SignatureError):
+            self.updater(verifiers=(Truthy(),)).run(confirm)
+        self.assertEqual((calls, self.staging_left()), ([], []))
 
     def test_malformed_installed_version_refused(self):
         with self.assertRaises(ValueError):
@@ -229,6 +298,18 @@ class Flow(unittest.TestCase):
         with mock.patch.object(U, "_free_bytes", return_value=len(PACKAGE) + U.FREE_MARGIN_BYTES - 1):
             self.assert_refused()
 
+    def test_unusable_staging_parent_is_a_package_error(self):
+        """m4: after confirmation, a missing staging parent or a failing mkdtemp is a PackageError (not raw OSError)."""
+        self.publish()
+        missing = self.tmp / "missing"
+        confirm, calls = self.asker(True)
+        with self.assertRaisesRegex(PackageError, "not usable"):
+            U.Updater("1.0.0", LocalFileSource(self.src), self.trusted, missing).run(confirm)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(missing.exists())
+        with mock.patch.object(U.tempfile, "mkdtemp", side_effect=PermissionError(13, "Access is denied")):
+            self.assert_refused()
+
     # -- after staging ----------------------------------------------------------------------------------------
     def test_staged_file_changed_later_fails_verify(self):
         self.publish()
@@ -259,14 +340,116 @@ class Flow(unittest.TestCase):
         self.assertFalse(crashed.exists())
         self.assertEqual(self.staging_left(), sorted([unmarked.name, other.name, loose.name]))
 
-    def test_cleanup_refuses_a_folder_that_is_not_staging(self):
-        keep = self.parent / "precious"
-        keep.mkdir()
-        (keep / "data.txt").write_text("x")
-        staged = U.StagedPackage(keep / "data.txt", None, keep)
+    def test_cleanup_spares_an_unmarked_staging_folder(self):
+        """m1: a prefixed folder in the right place whose marker is gone, or is not a regular file, is not removed."""
+        self.publish()
+        staged = self.staged_package()
+        (staged.folder / U.MARKER).unlink()
+        with self.assertLogs("msbot.update", "WARNING"):
+            self.assertFalse(staged.cleanup())
+        self.assertEqual(staged.path.read_bytes(), PACKAGE)
+        (staged.folder / U.MARKER).mkdir()                                 # a folder named like the marker
+        with self.assertLogs("msbot.update", "WARNING"):
+            self.assertFalse(staged.cleanup())
+        self.assertEqual(self.updater().sweep_stale(), 0)
+        self.assertEqual(staged.path.read_bytes(), PACKAGE)
+
+    def test_removal_needs_the_prefix_and_the_staging_parent(self):
+        keep = self.parent / "precious"                                    # not prefixed
+        elsewhere = self.outside / (U.STAGING_PREFIX + "elsewhere")       # prefixed and marked, wrong parent
+        for folder in (keep, elsewhere):
+            folder.mkdir()
+            (folder / U.MARKER).write_text("")
+            (folder / "data.txt").write_text("x")
+            with self.assertLogs("msbot.update", "ERROR"):
+                self.assertFalse(U._remove_staging(folder, self.parent))
+            self.assertTrue((folder / "data.txt").is_file())
+
+    def test_empty_unmarked_staging_folder_is_removed(self):
+        """The rmdir fallback: what a failed marker write leaves behind holds nothing."""
+        empty = self.parent / (U.STAGING_PREFIX + "empty")
+        empty.mkdir()
+        self.assertTrue(U._remove_staging(empty, self.parent))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_marker_write_failure_leaves_no_folder(self):
+        self.publish()
+        with mock.patch.object(U.Path, "write_bytes", side_effect=PermissionError(13, "Access is denied")):
+            self.assert_refused()
+
+    # -- m3: links are never followed -------------------------------------------------------------------------
+    def make_target(self, name):
+        target = self.outside / name
+        target.mkdir()
+        (target / U.MARKER).write_text("")
+        (target / "keep.txt").write_text("not ours")
+        return target
+
+    def assert_intact(self, folder, names):
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(names))
+
+    def test_sweep_and_cleanup_never_follow_a_junction(self):
+        target = self.make_target("target")
+        make_junction(target, self.parent / (U.STAGING_PREFIX + "junction"))
+        self.publish()
+        staged = self.staged_package()
+        moved = self.outside / "moved"
+        os.rename(staged.folder, moved)
+        make_junction(moved, staged.folder)                                # the staging folder is now a junction
         with self.assertLogs("msbot.update", "ERROR"):
             self.assertFalse(staged.cleanup())
-        self.assertTrue((keep / "data.txt").is_file())
+        self.assertEqual(self.updater().sweep_stale(), 0)
+        self.assert_intact(target, [U.MARKER, "keep.txt"])
+        self.assert_intact(moved, [U.MARKER, NAME])
+        self.assertEqual(len(self.staging_left()), 2)                     # both junctions left alone
+
+    def test_a_junction_inside_a_staging_folder_is_not_followed(self):
+        target = self.make_target("target")
+        self.publish()
+        crashed = self.staged_package().folder
+        make_junction(target, crashed / "inner")
+        self.assertEqual(self.updater().sweep_stale(), 1)
+        self.assertFalse(os.path.lexists(crashed))
+        self.assert_intact(target, [U.MARKER, "keep.txt"])
+
+    def test_a_junction_as_the_staging_parent(self):
+        """The updater resolves its staging parent once; removal through a parent that is a link is refused."""
+        link = self.tmp / "parent-link"
+        make_junction(self.parent, link)
+        self.publish()
+        u = U.Updater("1.0.0", LocalFileSource(self.src), self.trusted, link)
+        self.assertEqual(u.staging_parent, self.parent)
+        staged = u.run(lambda m: True).staged
+        self.assertEqual(staged.folder.parent, self.parent)
+        with self.assertLogs("msbot.update", "ERROR"):
+            self.assertFalse(U._remove_staging(link / staged.folder.name, link))
+        self.assertTrue(staged.verify())
+        self.assertTrue(staged.cleanup())
+        self.assertEqual(self.staging_left(), [])
+
+    def test_symlinks_are_never_followed(self):
+        target = self.make_target("target")
+        make_symlink(target, self.parent / (U.STAGING_PREFIX + "symlink"), directory=True)
+        marker_file = self.outside / "marker-file"
+        marker_file.write_text("")
+        linked_marker = self.parent / (U.STAGING_PREFIX + "linked-marker")
+        linked_marker.mkdir()
+        (linked_marker / "keep.txt").write_text("not ours")
+        make_symlink(marker_file, linked_marker / U.MARKER, directory=False)
+        self.publish()
+        staged = self.staged_package()
+        moved = self.outside / "moved"
+        os.rename(staged.folder, moved)
+        make_symlink(moved, staged.folder, directory=True)                # the staging folder is now a symlink
+        with self.assertLogs("msbot.update", "ERROR"):
+            self.assertFalse(staged.cleanup())
+        self.assertEqual(self.updater().sweep_stale(), 0)
+        with self.assertLogs("msbot.update", "WARNING"):                   # a linked marker is no marker
+            self.assertFalse(U._remove_staging(linked_marker, self.parent))
+        self.assert_intact(target, [U.MARKER, "keep.txt"])
+        self.assert_intact(moved, [U.MARKER, NAME])
+        self.assert_intact(linked_marker, [U.MARKER, "keep.txt"])
+        self.assertTrue(marker_file.is_file())
 
     def test_local_source_refuses_unsafe_names(self):
         (self.parent / "secret.bin").write_bytes(b"x")

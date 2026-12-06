@@ -7,9 +7,13 @@ Implemented (updater.py):
   2. confirm: only for an AVAILABLE update, the user-confirmation callback; only an answer of exactly True continues.
   3. download: into a NEW staging folder, refusing any size or SHA-256 other than the signed ones. A failure removes
      the staging folder; StagedPackage.cleanup() (or `with`) removes it after use; sweep_stale() removes a crashed
-     run's staging at start-up.
+     run's staging at start-up. Removal needs the prefix, the marker (a regular file) and the resolved staging parent,
+     and never goes through a link or junction.
+Trust is a type: only parse_manifest makes a VerifiedManifest; Updater.run() is the only way to stage (no public
+download), only after confirm() is exactly True, and only it makes a StagedPackage.
 Every refusal raises an UpdateError (errors.py). Verification is behind the `Verifier` interface (signature.py):
-Windows CNG now, replaceable by a library without changing the manifest format.
+Windows CNG now, replaceable by a library without changing the manifest format. Only Verifier instances are accepted,
+and only a result that `is True`.
 
 APPLY AND ROLLBACK: DESIGN ONLY, NOT IMPLEMENTED. Apply needs R1 (per-user data folder) and R3 (install layout); M9
 implements it. Rationale and open decisions: C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/R4_UPDATE_CORE.md, section 5.
@@ -39,7 +43,7 @@ implements it. Rationale and open decisions: C:/GIT/MAPLE_BOT_CONTEXT/poc_readin
      needs a kept copy of the previous version."""
 from .errors import ManifestError, PackageError, SignatureError, UpdateError, VerifierUnavailable
 from .keys import TRUSTED_PUBLIC_KEYS, trusted_verifiers
-from .manifest import Manifest, encode_manifest, parse_manifest, parse_version
+from .manifest import Manifest, VerifiedManifest, encode_manifest, is_verified, parse_manifest, parse_version
 from .signature import CngEcdsaP256Verifier, Verifier
 from .source import LocalFileSource, UpdateSource
 from .updater import (AVAILABLE, DECLINED, MANUAL_REQUIRED, STAGED, UP_TO_DATE, Result, StagedPackage, Updater)
@@ -47,4 +51,5 @@ from .updater import (AVAILABLE, DECLINED, MANUAL_REQUIRED, STAGED, UP_TO_DATE, 
 __all__ = ["AVAILABLE", "DECLINED", "MANUAL_REQUIRED", "STAGED", "UP_TO_DATE", "CngEcdsaP256Verifier",
            "LocalFileSource", "Manifest", "ManifestError", "PackageError", "Result", "SignatureError",
            "StagedPackage", "TRUSTED_PUBLIC_KEYS", "UpdateError", "UpdateSource", "Updater", "Verifier",
-           "VerifierUnavailable", "encode_manifest", "parse_manifest", "parse_version", "trusted_verifiers"]
+           "VerifiedManifest", "VerifierUnavailable", "encode_manifest", "is_verified", "parse_manifest",
+           "parse_version", "trusted_verifiers"]
