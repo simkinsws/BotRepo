@@ -138,7 +138,9 @@ def drop_edges(world, jump):
             while x <= b - INSIDE:
                 y = _surface(world, p, x)
                 f = _first_below(world, p, x, y) if y is not None else None
-                near_top = any(abs(r["x"] - x) <= ROPE_CLEAR and abs(r["top"] - y) <= 2.0 for r in tops)
+                # y None (x in a joined gap of p's span): no take-off there anyway (f is None). Guarded so a rope top
+                # beside such a gap no longer raises (8 of the imported maps crashed the controller's construction)
+                near_top = y is not None and any(abs(r["x"] - x) <= ROPE_CLEAR and abs(r["top"] - y) <= 2.0 for r in tops)
                 q = f[1] if f is not None and not near_top and _inside(world, f[1], x, EDGE_CLEAR) else None
                 if q is not None and runs and runs[-1][0] == q and abs(runs[-1][2] - (x - 0.5)) < 1e-6:
                     runs[-1][2] = x; runs[-1][3] = max(runs[-1][3], f[0])
