@@ -10,3 +10,4 @@ tools/standin_frame.txt
 data_test800/
 data_lab/
 data_*.bak-*/
+release_build/out/
