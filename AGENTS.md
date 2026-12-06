@@ -1525,6 +1525,33 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
              - So a marker is applied only with that explicit consent, which is still to be asked (D0 report).
         - Preserve every historical branch, tag, recording and piece of evidence.
         - Not authorized: M6, live sessions, runtime changes.
+      - **D0 CLOSED (2026-12-06).**
+        - Backup: encrypted, in `G:\My Drive\MapleBot_Backup\snapshots\20261206-120940`, the ONLY Drive folder the
+          agent may use.
+          - Tool: `C:/GIT/MAPLE_BOT_CONTEXT/backup/maplebot_backup.py` (replaces the USB script).
+          - CORE mode: 8 parts, 6.89 GiB, 39,809 files including every branch and tag. VERIFY PASS (every file's
+            SHA-256).
+          - The user confirmed 17 files in Drive. They also accepted the interim key limitation: the key has no
+            passphrase and stays on this PC until their `protect-key`.
+          - Not yet backed up: lab videos and the lab's guarded control files (the user's full run).
+        - Git: tag `checkpoint-pre-d0` = d887e7e; smart-patrol-v1 fast-forwarded to a070ec5; b259984 cherry-picked as
+          0f16f85. Targeted tests: `test_command_bridge` + `test_confirmations` 12 OK.
+        - Full regression baseline at 0f16f85 (logs `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/d0/`):
+          - about 1,620 tests, 5 failures, 20 skips, 1 expected failure (the known top-entry case);
+          - all 5 failures existed before D0 or depend on load:
+            - `test_f1_monster_goals.TestSwitch`;
+            - `test_smart_patrol_located.TestRecordedStops`;
+            - `test_geometry_layer.TestData` and `test_map_title_wizard`, which expect 8 catalog maps (there are 9);
+            - `test_smart_patrol_tool.TestRb8NativeLifecycle` native-failure test: it hits its 3 s limit under full
+              load and passes alone.
+          - The full-suite process exited (code 127) inside `test_modern_dialogs` after an overlay error 1400. The
+            module passes alone (23 OK), so the cause is test order or the unattended desktop. The modules after it
+            were run once to complete the baseline.
+          - Skips: recordings, profile or catalog not available 13; archived 2026-12-02 videos 4; manual measurement
+            1; real OS input 1; live desktop capture 1.
+          - Nothing was fixed.
+        - Video storage: 41 videos, 11.61 GiB of the 15 GiB cap. No marker and no deletion. The videos are NOT in the
+          Drive backup yet.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
