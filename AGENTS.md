@@ -1399,7 +1399,8 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - ACCEPTED by the user (2026-12-06) as completed with documented limitations. M4.1 / M4.2 are NOT live-validated.
   - M5 "session progress" (OFFLINE engineering milestone; branch `ms/m5-progress`, tag `m5-progress-offline` = c99f25f,
     production code 9e8865f; NOT integrated, pushed or live-validated; plan / report
-    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M5_PLAN.md`, `M5_REPORT.md`). Awaiting the user's acceptance.
+    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M5_PLAN.md`, `M5_REPORT.md`). ACCEPTED by the user (2026-12-06) as an
+    OFFLINE engineering milestone with its documented limitations; the residual A-21 stays open for the V1 assessment.
     - What: product mode with monster goals on only. After `STALL_S` 60 s (PROVISIONAL) without progress, an idle bot
       with no plannable monster goal takes a PROGRESS goal over the unchanged transitions and guards.
       - Progress means a sent attack burst, or standing on a platform not stood on for `NEW_W` 120 s.
