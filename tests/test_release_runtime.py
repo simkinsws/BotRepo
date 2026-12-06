@@ -431,6 +431,29 @@ class TestMigration(_Tmp):
         self.assertEqual((out["status"], out["copied"]), ("migrated", UNITS))
         self.assertEqual(data_files(self.user), self.copied_files())
 
+    def test_n1_a_staging_folder_that_is_a_junction_is_never_used_or_cleared(self):
+        outside = self.t / "outside"
+        theirs = put(outside, "1234-deadbeef/keep.txt", "not this program's")   # named like a run folder
+        self.user.mkdir(parents=True, exist_ok=True)
+        self.junction(self.staging, outside)
+        outside_before = tree(outside)
+        with self.assertLogs("msbot.release", "ERROR") as logs:
+            out = self.migrate()
+        self.assertEqual((out["status"], out["copied"]), ("incomplete", []))
+        self.assertIn("is a link or not a folder", logs.output[0])
+        self.assertTrue(theirs.exists())                                          # nothing removed outside
+        self.assertEqual(tree(outside), outside_before)                           # no lock, run folder or progress
+        self.assertFalse((self.user / release.MIGRATION_MARKER).exists())
+
+    def test_n2_a_dangling_junction_where_a_unit_goes_is_kept_not_retried(self):
+        gone = self.t / "gone"; gone.mkdir()
+        (self.user / "data_maps/profiles").mkdir(parents=True)
+        self.junction(self.user / "data_maps/profiles/100040000", gone)
+        gone.rmdir()                                                              # now dangling
+        out = self.migrate()
+        self.assertEqual((out["status"], out["failed"]), ("migrated", []))
+        self.assertIn("data_maps/profiles/100040000", out["kept"])                # the user's entry wins, no error
+
     def test_m1_a_staging_copy_left_by_a_killed_start_is_never_listed_or_used(self):
         left = self.staging / "4242-0badf00d"                                    # a start killed while copying
         put(left, "data_maps/profiles/100040000/profile.json", '{"name": "half"}')

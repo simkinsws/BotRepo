@@ -196,7 +196,8 @@ def _copy_unit(src, stage, dst):
     else:
         shutil.copy2(src, stage)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists() or dst.is_symlink():                     # appeared meanwhile: the user's data wins
+    if os.path.lexists(dst) or _is_link(dst):                # appeared meanwhile: the user's data wins (also a
+                                                             # dangling link or junction; review re-check n2)
         raise FileExistsError(f"{dst} exists")
     os.rename(stage, dst)
 
@@ -283,6 +284,8 @@ def _migrate(old, new, out):
     if marker.exists():
         out["status"] = "done before"; return
     staging.mkdir(parents=True, exist_ok=True)
+    if _is_link(staging) or not staging.is_dir():            # review re-check n1: never clear or copy through a link
+        log.error("user data: %s is a link or not a folder; nothing is copied or removed", staging); return
     with _locked(staging / "lock") as held:
         if not held:
             out["status"] = "busy"; log.info("user data: another start is copying; this one copies nothing"); return
@@ -298,7 +301,7 @@ def _migrate(old, new, out):
                         unit, dst = f"{folder}/{rel.as_posix()}", new / folder / rel
                         if unit in settled:
                             out["settled"].append(unit)
-                        elif dst.exists() or dst.is_symlink():
+                        elif os.path.lexists(dst) or _is_link(dst):
                             out["kept"].append(unit)
                         else:
                             try:
