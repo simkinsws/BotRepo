@@ -57,8 +57,8 @@ def replay(d, map_id, goals=True, until=None, **kw):
     for k, r in enumerate(rs):
         if until is not None and r["t"] > until:
             break
-        if not r.get("offset"):
-            ctl.interrupt_observation(keep_s=SessionLimits().stale_s); continue
+        if not r.get("offset") or r.get("player_x") is None:      # (M5: a row without a recognised character - a
+            ctl.interrupt_observation(keep_s=SessionLimits().stale_s); continue   # LOCATED one - as a missing frame)
         mv = vs.get(k, mv)
         o = Observation(frame_id=k, t=r["t"], capture=CaptureStatus.OK, foreground=True,
                         player=PlayerObs(r["player_x"], FEET, (int(r["player_x"]) - 7, 390, int(r["player_x"]) + 8, 405),
