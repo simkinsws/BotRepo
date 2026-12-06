@@ -375,7 +375,8 @@ class TestPackageContent(ApplyCase):
     def test_unsafe_names_are_refused(self):
         for name in ("/abs.txt", "\\abs.txt", "a\\b.txt", "C:/x.txt", "C:x.txt", "../evil.txt",
                      "_internal/../../evil.txt", "a/./b", "a//b", "./a", "file.txt:stream", "CON", "con.txt",
-                     "sub/NUL.dll", "Com1.log", "conin$", "trail.", "trail ", "dir./x", "bad<name", "bad?name",
+                     "sub/NUL.dll", "Com1.log", "COM¹", "lpt³.txt", "conin$", "trail.", "trail ", "dir./x",
+                     "bad<name", "bad?name",
                      "ctl\x01", "", "x" * 256):
             with self.subTest(name=name):
                 self.assert_refused([(L.APP_EXE, b"MZ"), (name, b"x")], "unsafe")

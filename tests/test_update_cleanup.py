@@ -118,6 +118,18 @@ class TestRemoveVersionFolder(Layout):
             C.remove_version_folder(self.root, "1.0.2", None)
         self.assertTrue((inside / L.APP_EXE).is_file())
 
+    def test_an_extended_length_path_form_does_not_defeat_the_data_root_protection(self):
+        """Review M1: realpath keeps a \\\\?\\ prefix, so both path forms must compare as one folder."""
+        inside = self.root / L.VERSIONS_DIR / "1.0.2" / "userdata"
+        inside.mkdir()
+        (inside / "settings.json").write_text("{}")
+        for root, data in ((self.root, "\\\\?\\" + str(inside)), (Path("\\\\?\\" + str(self.root)), inside)):
+            with self.subTest(root=str(root), data=str(data)):
+                with self.assertRaises(ApplyError):
+                    C.remove_version_folder(root, "1.0.2", data)
+        self.assertEqual((inside / "settings.json").read_text(), "{}")
+        self.assertEqual(self.names(), ["1.0.0", "1.0.1", "1.0.2"])
+
     def test_an_unreadable_state_refuses_every_removal(self):
         (self.root / L.STATE_FILE).write_text("not json")
         with self.assertRaises(ApplyError):

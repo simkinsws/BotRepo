@@ -385,8 +385,18 @@ class Flow(unittest.TestCase):
 
     def test_marker_write_failure_leaves_no_folder(self):
         self.publish()
-        with mock.patch.object(U.Path, "write_bytes", side_effect=PermissionError(13, "Access is denied")):
+        with mock.patch.object(U, "_write_marker", side_effect=PermissionError(13, "Access is denied")):
             self.assert_refused()
+
+    def test_the_marker_is_created_exclusively(self):
+        """Review m7: an existing name under MARKER (or a link planted there) is refused, never written through."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        (folder / U.MARKER).write_bytes(b"other")
+        with self.assertRaises(FileExistsError):
+            U._write_marker(folder)
+        self.assertEqual((folder / U.MARKER).read_bytes(), b"other")
 
     # -- m3: links are never followed -------------------------------------------------------------------------
     def make_target(self, name):

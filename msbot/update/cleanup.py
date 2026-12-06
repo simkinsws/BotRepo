@@ -8,7 +8,12 @@ of these hold:
   - the resolved target is none of the protected paths, contains none of them and is inside none of them.
 remove_version_folder() adds the install rules on top: the parent is <install root>\\versions; the user's data root is
 protected; and a version folder that current.json names as `current` or `previous` (read from disk at that moment) is
-never removed. shutil.rmtree itself never follows a link or junction below the target.
+never removed. Paths are compared in one form (resolved, case-folded, without the \\\\?\\ prefix).
+
+shutil.rmtree does not follow a link or junction that is already there below the target. On Windows it is not the
+fd-based variant, so a sub-folder swapped for a junction by another program, between the listing and the descent, is
+followed. That needs a concurrent program running as the same user, which this module (like apply) does not defend
+against.
 
 prune_versions() is the A7 cleanup: it keeps exactly the current version and at most one previous version (the ones
 current.json names) and removes every other version folder and every partial extraction. Names that are not
@@ -41,7 +46,14 @@ def is_link(path):
 
 
 def _norm(path):
-    return os.path.normcase(os.path.realpath(str(path))).rstrip("\\/")
+    """One comparable form of a path: resolved, case-folded, and without the Windows extended-length prefix
+    (realpath keeps a \\\\?\\ prefix when the input had one, so two forms of one folder would not compare equal)."""
+    p = os.path.normcase(os.path.realpath(str(path)))
+    if p.startswith("\\\\?\\unc\\"):
+        p = "\\\\" + p[len("\\\\?\\unc\\"):]
+    elif p.startswith("\\\\?\\"):
+        p = p[len("\\\\?\\"):]
+    return p.rstrip("\\/")
 
 
 def _overlap(a, b):

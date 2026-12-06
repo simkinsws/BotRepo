@@ -112,7 +112,9 @@ def _remove_staging(folder, parent):
 
 
 def _write_marker(folder):
-    (Path(folder) / MARKER).write_bytes(b"msbot update staging folder\n")
+    """Create MARKER; exclusive ("xb"), so an existing name, or a link planted under it, is refused, never followed."""
+    with open(Path(folder) / MARKER, "xb") as f:
+        f.write(b"msbot update staging folder\n")
 
 
 class StagedPackage:

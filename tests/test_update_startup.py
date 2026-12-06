@@ -96,6 +96,15 @@ class TestChooseVersion(Base):
         self.assert_rolled_back(d)
         self.assertEqual(self.versions(), ["1.0.0", "1.0.1"])             # removed once 1.0.0 runs (mark_started)
 
+    def test_a_pending_version_recorded_as_failed_rolls_back(self):
+        """Review m2: when an earlier rollback recorded the version as failed but could not move the pointer, the next
+        launch rolls back instead of starting it again (A5)."""
+        S._record_failed(self.data, "1.0.1")
+        with self.assertLogs("msbot.update", "ERROR"):
+            d = self.choose()
+        self.assertIn("recorded as a failed version", d.reason)
+        self.assert_rolled_back(d)
+
     def test_the_deadline_rolls_back(self):
         self.assertEqual(self.choose(now=1000.0).attempt, 1)
         self.assertEqual(self.choose(now=1000.0 + S.START_DEADLINE_S).attempt, 2)

@@ -169,7 +169,7 @@ def entry_parts(name):
             raise PackageError(f"unsafe package entry {name!r}: empty, '.' or '..' part")
         if len(p) > 255 or any(ord(c) < 32 or c in _FORBIDDEN for c in p) or p[-1] in ". ":
             raise PackageError(f"unsafe package entry {name!r}: a name Windows does not keep as written")
-        if p.split(".")[0].rstrip(" ").upper() in _DEVICE_NAMES:
+        if p.split(".")[0].rstrip(" ").upper() in _DEVICE_NAMES or os.path.isreserved(p):   # incl. COM¹ / LPT¹
             raise PackageError(f"unsafe package entry {name!r}: a Windows device name")
     return tuple(parts), is_dir
 

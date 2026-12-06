@@ -198,6 +198,8 @@ def choose_version(root, data, now=None):
     if back is None:
         log.warning("update: %s is not yet proven, but no previous version is kept to roll back to", state.current)
         return StartDecision(state.current, reason="pending, no previous version to roll back to")
+    if state.current in failed_versions(data):            # an earlier rollback recorded it as failed (A5)
+        return _roll_back(root, data, state, f"{state.current} is recorded as a failed version")
     try:
         record = _start_record(data)
     except (ApplyError, ValueError, UnicodeDecodeError, RecursionError) as e:
