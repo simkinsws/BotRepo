@@ -3,8 +3,10 @@
 - Fixture tests (committed files only, never skipped): small crops of lab video frames (tests/fixtures/stats, text
   read by eye in cases.json) and lossless captures of ANOTHER client and character (tests/fixtures/live/perion_*.png,
   levels 8 and 9). Negative cases: altered glyphs, a covered label, degraded frames, unknown level digits.
+- Fail-closed guards (review fix cycle 1): covered or dimmed level tiles, vanished text glyphs, malformed strings,
+  partly covered or duplicated labels; each guard has a test that fails when the guard is weakened.
 - Tracker tests: synthetic reading sequences, plus the real fixture readings across a level-up.
-- Video test: skipped when the lab recording is not on this machine.
+- Video test: skipped when the lab recording is not in this checkout's data_lab/lab_videos.
 """
 import json
 import unittest
@@ -19,7 +21,7 @@ from msbot.perception import stats
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
 STATS_FIX = FIX / "stats"
-VIDEO = Path("C:/GIT/MapleStoryFarmingBot/data_lab/lab_videos/batch_20261206-085950_v3-fsoe.mp4")
+VIDEO = HERE.parent / "data_lab" / "lab_videos" / "batch_20261206-085950_v3-fsoe.mp4"
 
 # lossless captures of another client (1366x768) and character; text read by eye
 PERION = {
@@ -48,6 +50,56 @@ def lab_frame(name):
 
 def reading(exp, pct_h, level):
     return stats.StatsReading(exp, pct_h, level, Status.OK if exp is not None else Status.NOT_FOUND, "")
+
+
+def erase_glyph(frame, reader, index):
+    """Paint the index-th inked run of the EXP text with the background column just left of it."""
+    x, y = reader._exp_at
+    th = reader.exp_tpl.shape[0]
+    gx, w = stats.exp_glyphs(frame, (x, y), reader.exp_tpl.shape)[index][:2]
+    frame[y:y + th, gx:gx + w] = frame[y:y + th, gx - 1:gx]
+    return frame
+
+
+def synthetic_runs(text, gaps=None, first_gap=2, x0=100):
+    """Runs as exp_glyphs gives them, for a text drawn with the recorded glyph bitmaps; gaps[i] = empty columns
+    after the i-th character (default 1)."""
+    small, _ = stats.load_glyphs()
+    bitmap = {ch: bm for bm, ch in small.items()}
+    runs, x = [], x0 + first_gap
+    for i, ch in enumerate(text):
+        if ch in "[]":
+            runs.append((x, 2, "green", None))
+            w = 2
+        else:
+            w = len(bitmap[ch].split("/")[0])
+            runs.append((x, w, "white", bitmap[ch]))
+        x += w + (gaps or {}).get(i, 1)
+    return runs
+
+
+class TileScene:
+    """lab_4160 (level 100) and the same row with its second tile replaced by the first: 110 (both recorded tiles)."""
+
+    def setUp(self):
+        self.f100, _ = lab_frame("lab_4160")
+        reader = stats.StatsReader()
+        reader.read(self.f100)
+        (self.lx, self.ly), (self.th, self.tw) = reader._lv_at, reader.lv_tpl.shape
+        self.tx = [x for x, _, _ in stats.level_tiles(self.f100, reader._lv_at, reader.lv_tpl.shape)]
+        self.f110 = self.f100.copy()
+        rows = slice(self.ly - 2, self.ly + self.th + 2)
+        self.f110[rows, self.tx[1]:self.tx[1] + 12] = self.f100[rows, self.tx[0]:self.tx[0] + 12]
+        self.bg = self.f100[self.ly + 5, self.lx + self.tw + 39].copy()      # the box right of the last tile
+
+    def level(self, frame):
+        return stats.StatsReader().read(frame).level
+
+    def cover(self, frame, xa, xb, alpha=None):
+        g = frame.copy()
+        box = (slice(self.ly - 3, self.ly + self.th + 3), slice(xa, xb))
+        g[box] = self.bg if alpha is None else (g[box] * alpha).astype(np.uint8)
+        return g
 
 
 class TestAssets(unittest.TestCase):
@@ -122,6 +174,109 @@ class TestLabFixtures(unittest.TestCase):
         self.assertEqual(stats.StatsReader().read(None).status, Status.SKIPPED)
 
 
+class TestLevelAnchor(TileScene, unittest.TestCase):
+    """B1: the level row is anchored (centred, plain box around it); any covered tile position gives None."""
+
+    def test_composed_row_reads(self):
+        self.assertEqual((self.level(self.f100), self.level(self.f110)), (100, 110))
+
+    def test_hidden_tiles_give_none(self):
+        t = self.tx
+        hides = {"tile 3": (t[2] - 1, t[2] + 12), "tiles 2-3": (t[1] - 1, t[2] + 12), "leading tile": (t[0] - 1, t[0] + 12),
+                 "tiles 1-2": (t[0] - 1, t[1] + 12), "middle tile": (t[1] - 1, t[1] + 12)}
+        for level, frame in ((100, self.f100), (110, self.f110)):
+            for name, (xa, xb) in hides.items():
+                with self.subTest(level=level, hidden=name):
+                    self.assertIsNone(self.level(self.cover(frame, xa, xb)))
+
+    def test_translucent_box_gives_none(self):
+        t, end = self.tx, self.lx + self.tw + stats.TILE_SPAN
+        boxes = {"edge between tiles 2 and 3": (t[2] - 1, end, 0.4), "edge between tiles 1 and 2": (t[1] - 1, end, 0.4),
+                 "over the label and tile 1": (self.lx - 5, t[0] + 12, 0.4), "light over tile 3": (t[2] - 1, end, 0.6)}
+        for level, frame in ((100, self.f100), (110, self.f110)):
+            for name, (xa, xb, alpha) in boxes.items():
+                with self.subTest(level=level, box=name):
+                    self.assertIsNone(self.level(self.cover(frame, xa, xb, alpha)))
+
+    def test_light_mark_beside_the_tiles_gives_none(self):
+        x0 = self.lx + self.tw
+        for x in (x0, x0 + 39):                      # between the label and tile 1; right of the last tile
+            with self.subTest(x=x - x0):
+                g = self.f110.copy()
+                g[self.ly + 4:self.ly + 7, x] = 255  # 3 light pixels: too few for a tile column
+                self.assertIsNone(self.level(g))
+
+
+class TestTextGuards(unittest.TestCase):
+    """Each fail-closed rule of the EXP text, on real fixture glyphs and on recorded glyph bitmaps."""
+
+    def test_vanished_glyph_gives_none(self):
+        cases = {"the '1' of 25910": ("lab_25910", 3), "the '1' of 0.31%": ("lab_25910", 9), "the '.'": ("lab_4160", 6),
+                 "the '['": ("lab_4160", 4), "the ']'": ("lab_4160", 10), "the leading '4'": ("lab_4160", 0)}
+        for name, (fixture, index) in cases.items():
+            with self.subTest(name):
+                frame, case = lab_frame(fixture)
+                reader = stats.StatsReader()
+                self.assertEqual(reader.read(frame).exp, case["exp"])
+                r = reader.read(erase_glyph(frame, reader, index))
+                self.assertEqual((r.exp, r.pct_h, r.status), (None, None, Status.NOT_FOUND), r.detail)
+
+    def test_recorded_gaps_read(self):
+        # a leading '1' starts 3 px after the label; two '1's are 4 px apart (both recorded)
+        runs = synthetic_runs("11[0.11%]", gaps={0: 4, 5: 4}, first_gap=3)
+        self.assertEqual(stats.parse_exp_text(runs, stats.load_glyphs()[0], 100)[:2], (11, 11))
+        self.assertEqual(stats.parse_exp_text(synthetic_runs("4160[0.05%]"), stats.load_glyphs()[0], 100)[:2],
+                         (4160, 5))
+
+    def test_a_wider_gap_ends_the_text(self):
+        # 5 px: what a vanished '.' leaves between two digits; the first glyph 5 px from the label
+        small = stats.load_glyphs()[0]
+        self.assertEqual(stats.parse_exp_text(synthetic_runs("4160[0.05%]", gaps={0: 5}), small, 100)[:2], (None, None))
+        self.assertEqual(stats.parse_exp_text(synthetic_runs("4160[0.05%]", first_gap=5), small, 100)[:2], (None, None))
+
+    def test_malformed_strings_give_none(self):
+        small = stats.load_glyphs()[0]
+        for text in ("4160[005%]", "4160[0.05]", "4160[0.05%", "04160[0.05%]", "4160[0.5%]", "4160[100.00%]",
+                     "4160[.05%]", "[0.05%]", "4160", "4160[0.05%%]", "4160[0..05%]"):
+            with self.subTest(text):
+                self.assertEqual(stats.parse_exp_text(synthetic_runs(text), small, 100)[:2], (None, None))
+
+
+class TestLabelGuards(unittest.TestCase):
+    def test_partly_covered_label_gives_none(self):
+        frame, _ = lab_frame("lab_4160")
+        reader = stats.StatsReader()
+        reader.read(frame)
+        (ex, ey), (lx, ly) = reader._exp_at, reader._lv_at
+        for w in (5, 7):                             # label scores 0.84 and 0.78 at the true position
+            with self.subTest(exp_label_cover=w):
+                g = frame.copy()
+                g[ey:ey + 17, ex:ex + w] = 38
+                r = stats.StatsReader().read(g)
+                self.assertEqual((r.exp, r.level), (None, 100))
+        g = frame.copy()
+        g[ly:ly + 17, lx:lx + 5] = 38                # score 0.77
+        r = stats.StatsReader().read(g)
+        self.assertEqual((r.exp, r.level), (4160, None))
+
+    def test_duplicated_label_gives_none(self):
+        frame, _ = lab_frame("lab_4160")
+        reader = stats.StatsReader()
+        reader.read(frame)
+        (ex, ey), (lx, ly) = reader._exp_at, reader._lv_at
+        for cover in (0, 5):                         # an exact copy (1.00) and a near copy (0.84)
+            with self.subTest(copy_cover=cover):
+                g = frame.copy()
+                g[500:517, 100:220] = frame[ey:ey + 17, ex:ex + 120]
+                g[500:517, 100:100 + cover] = 38
+                r = stats.StatsReader().read(g)
+                self.assertEqual((r.exp, r.level), (None, 100))
+        g = frame.copy()
+        g[500:521, 300:367] = frame[ly - 2:ly + 19, lx:lx + 67]
+        r = stats.StatsReader().read(g)
+        self.assertEqual((r.exp, r.level), (4160, None))
+
+
 class TestOtherClientFixtures(unittest.TestCase):
     """Lossless 1366x768 captures of a different client and character (levels 8 and 9)."""
 
@@ -150,6 +305,12 @@ class TestNeedBounds(unittest.TestCase):
         lo, hi = stats._meet(stats.need_bounds(26, 209), stats.need_bounds(77, 620))
         self.assertLessEqual(lo, hi)
         self.assertEqual(stats.need_bounds(0, 0), (1, None))
+
+    def test_impossible_pairs_have_no_bounds(self):
+        # 0 EXP cannot show 0.05 %; 5 EXP cannot show 99.99 % (no integer requirement fits): no inverted range
+        self.assertIsNone(stats.need_bounds(0, 5))
+        self.assertIsNone(stats.need_bounds(5, 9999))
+        self.assertIsNone(stats._meet(None, (1, None)))
 
 
 class TestTracker(unittest.TestCase):
@@ -190,7 +351,7 @@ class TestTracker(unittest.TestCase):
         # the other client's real readings, in value order: need(8) = 840 is pinned, so the gain is exact
         s = self.feed([(827, 9845, 8), (835, 9940, 8), (26, 209, 9), (77, 620, 9)])
         self.assertEqual(s.exp_gained, (840 - 827) + 26 + (77 - 26))
-        self.assertEqual((s.levels_gained, s.levels_inferred), (1, 0))
+        self.assertEqual((s.levels_gained, s.levels_read, s.levels_inferred, s.assumptions), (1, 1, 0, ()))
 
     def test_level_up_with_loose_requirement_gives_a_range_only(self):
         s = self.feed([(4160, 5, 100), (12, 0, 101)])
@@ -202,8 +363,69 @@ class TestTracker(unittest.TestCase):
 
     def test_level_up_inferred_from_a_percentage_fall_without_levels(self):
         s = self.feed([(827, 9845, None), (835, 9940, None), (26, 209, None)])
-        self.assertEqual(s.exp_gained, (840 - 827) + 26)
-        self.assertEqual((s.levels_gained, s.levels_inferred), (1, 1))
+        self.assertIsNone(s.exp_gained)                  # rests on assumptions: the range only, labelled
+        self.assertIsNone(s.levels_gained)
+        self.assertIsNone(s.exp_per_hour)
+        self.assertEqual(s.exp_gained_range, ((840 - 827) + 26,) * 2)
+        self.assertEqual((s.levels_read, s.levels_inferred), (0, 1))
+        self.assertEqual(s.assumptions, tuple(sorted((stats.ASSUME_LEVEL_UP, stats.ASSUME_SAME_LEVEL))))
+
+    def test_rise_without_level_is_labelled_as_assumed(self):
+        s = self.feed([(4160, 5, None), (4500, 5, None)])
+        self.assertIsNone(s.exp_gained)
+        self.assertIsNone(s.levels_gained)
+        self.assertEqual((s.exp_gained_range, s.assumptions), ((340, 340), (stats.ASSUME_SAME_LEVEL,)))
+
+    def test_value_read_again_adds_no_assumption(self):
+        tr = stats.ExpTracker()
+        for t, item in enumerate([(4160, 5, None)] * 2 + [(9999, 5, None)] + [(4160, 5, None)] * 2):
+            tr.update(float(t), reading(*item))
+        s = tr.summary()
+        self.assertEqual((s.exp_gained, s.levels_gained, s.assumptions), (0, 0, ()))
+
+    def test_long_gap_fall_without_level_is_unresolved(self):
+        # 300 s without a readable status bar, during which two level-ups happened: never one inferred level-up
+        tr = stats.ExpTracker()
+        for t in (0.0, 0.5):
+            tr.update(t, reading(800, 8000, None))
+        for k in range(600):
+            tr.update(1.0 + k * 0.5, reading(None, None, None))
+        for t in (301.0, 301.5):
+            tr.update(t, reading(300, 3000, None))
+        s = tr.summary()
+        self.assertEqual((s.exp_gained, s.exp_gained_range, s.levels_gained), (None, None, None))
+        self.assertIsNotNone(s.unresolved)
+        self.assertEqual(s.current, (None, 300, 30.0))
+
+    def test_character_switch_without_reset_never_gives_an_exact_figure(self):
+        # character A 800 [80%] -> character B 50 [5%], no reset(), levels not read
+        for gap, resolved in ((0.5, True), (20.0, False)):
+            with self.subTest(gap=gap):
+                tr = stats.ExpTracker()
+                for t in (0.0, 0.5):
+                    tr.update(t, reading(800, 8000, None))
+                for t in (0.5 + gap, 1.0 + gap):
+                    tr.update(t, reading(50, 500, None))
+                s = tr.summary()
+                self.assertIsNone(s.exp_gained)
+                self.assertIsNone(s.levels_gained)
+                self.assertIsNone(s.exp_per_hour)
+                self.assertEqual(s.unresolved is None, resolved)
+                if resolved:                             # only as a labelled assumption
+                    self.assertIn(stats.ASSUME_LEVEL_UP, s.assumptions)
+
+    def test_current_follows_the_readings_after_unresolved(self):
+        # a death with an unreadable level: the accounting stops, the current progress does not freeze
+        s = self.feed([(5000, 6000, None), (4500, 5400, None), (4600, 5520, None)])
+        self.assertIsNotNone(s.unresolved)
+        self.assertIsNone(s.exp_gained)
+        self.assertEqual(s.current, (None, 4600, 55.2))
+
+    def test_impossible_first_reading_is_unresolved(self):
+        s = self.feed([(0, 5, 100), (10, 5, 100)])
+        self.assertEqual((s.exp_gained, s.exp_gained_range), (None, None))
+        self.assertEqual(s.unresolved, "inconsistent EXP percentage")
+        self.assertEqual(s.current, (100, 10, 0.05))
 
     def test_loss_at_the_same_level_counts_negative(self):
         s = self.feed([(5000, 6, 100), (4500, 5, 100)])
@@ -228,7 +450,9 @@ class TestTracker(unittest.TestCase):
             tr = stats.ExpTracker()
             for t, exp in ((0, 4160), (1, 4160), (30, 4500), (31, 4500)):
                 tr.update(float(t), reading(exp, 5, level))
-            self.assertEqual(tr.summary().exp_gained is not None, resolved)
+            s = tr.summary()
+            self.assertEqual(s.unresolved is None, resolved)
+            self.assertEqual(s.exp_gained, 340 if resolved else None)
 
     def test_reset(self):
         tr = stats.ExpTracker()
@@ -238,9 +462,13 @@ class TestTracker(unittest.TestCase):
         self.assertIsNone(tr.summary().start)
 
 
-@unittest.skipUnless(VIDEO.exists(), "lab recording not available")
 class TestRecordedSession(unittest.TestCase):
     """V3 FSoE session 1: the report reads the game counter 4,160 -> 6,740 (+2,580)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not VIDEO.exists():
+            raise unittest.SkipTest("lab recording not in this checkout's data_lab/lab_videos")
 
     def test_session_gain_matches_the_report(self):
         cap = cv2.VideoCapture(str(VIDEO))

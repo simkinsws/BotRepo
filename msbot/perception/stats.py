@@ -13,7 +13,11 @@ gives None for that value: a value is either read with certainty or absent, neve
 nothing is written anywhere.
 
 Level tiles: references exist only for the digits seen in the recordings (`glyphs.json` "tile"); a level with any
-other digit reads None.
+other digit reads None. The row must also sit where the client draws it (centred, `TILE_CENTRE2`) on a plain box
+background, so a covered or dimmed tile gives None instead of a shorter level.
+
+Scale: the label templates and glyphs are the client's art at 1:1. A resized or DPI-scaled capture finds no label or
+no exact glyph, so every value reads None (fails closed).
 
 `ExpTracker` turns a sequence of readings into session figures (EXP gained, EXP/hour, levels gained) that survive the
 level-up reset of the EXP counter; see its docstring for exactly what it accounts and when it gives up."""
@@ -34,13 +38,22 @@ LABEL_SECOND_MAX = 0.75  # the best other position (beyond 3 px) stays below thi
 WHITE_MIN = 160          # glyph pixel: min(B, G, R) >= this (recorded digits 248-255 on a 43-100 background)
 GREEN_EXCESS = 20        # bracket pixel: G - max(B, R) >= this and G >= 90
 TEXT_SPAN = 120          # px right of the EXP label that may hold the text
-TEXT_FIRST_GAP = 4       # the first glyph starts within this many px of the label's right edge (recorded 2)
-TEXT_MAX_GAP = 4         # empty columns allowed between two glyphs (recorded 1-3)
+TEXT_FIRST_GAP = 4       # the first glyph starts within this many px of the label's right edge: recorded 2, and 3 for
+                         # a leading '1' (narrow, drawn 1 px into its cell); a vanished leading glyph leaves >= 8
+TEXT_MAX_GAP = 4         # empty columns allowed between two glyphs: recorded 1-4 (4 between two '1's, e.g. the
+                         # step1-probe video, frame 3174). A vanished '1' leaves >= 7 and a vanished '.' >= 5, so the
+                         # text breaks there; 4 is the only value that admits every recorded gap and still breaks
 GLYPH_TOP, GLYPH_ROWS = 4, 7   # glyph rows relative to the EXP label template's top
 TILE_SPAN = 42           # px right of the LV label that hold the level tiles (3 tiles = 35 px)
+TILE_LIT = 140           # a tile column has >= 8 pixels with V >= this
+TILE_BG_V = 140          # outside the tiles no pixel of the span may reach this V (plain box background; recorded <= 73)
 TILE_W = (10, 12)        # one level tile: 11 x 13 px in every recording
 TILE_H = (12, 14)
 TILE_PITCH = (11, 13)    # left edge to left edge of adjacent tiles (recorded 12)
+TILE_CENTRE2 = (39, 41)  # the row is centred: first tile's left + last tile's right edge, in px right of the LV label
+                         # (twice the row centre). Recorded 39 (lab client, 3 tiles at +2/+14/+26) and 41 (other
+                         # client, 1 tile at +15). DERIVED, not recorded: 1 tile at +14/+15, 2 tiles at +8/+9, 3 at
+                         # +2/+3. No part of a row that a single box covers from one side is centred there.
 LEVEL_MAX = 250
 EXP_TEXT = re.compile(r"^(0|[1-9][0-9]{0,9})\[([0-9]{1,2})\.([0-9]{2})%\]$")
 
@@ -168,7 +181,10 @@ def parse_exp_text(runs, small_glyphs, text_x0):
 
 def level_tiles(frame, label_xy, label_shape):
     """[(x, bitmap, offset)] of the level tiles right of the LV label (bitmap = the tile's light strokes cropped to
-    their box; offset = that box's position in the tile), or None when the area is not a well-formed row of tiles."""
+    their box; offset = that box's position in the tile), or None when the span is not ONE anchored row of tiles:
+    every tile 11 x 13, adjacent tiles one pitch apart, the row centred where the client draws it (TILE_CENTRE2), and
+    nothing light elsewhere in the span. A tile hidden or dimmed by an overlay leaves an off-centre row: None, never a
+    shorter level."""
     lx, ly = label_xy
     th, tw = label_shape
     x0, y0 = lx + tw, max(0, ly - 2)
@@ -177,10 +193,10 @@ def level_tiles(frame, label_xy, label_shape):
         return None
     hsv = cv2.cvtColor(np.ascontiguousarray(crop), cv2.COLOR_BGR2HSV)
     sat, val = hsv[..., 1].astype(np.int16), hsv[..., 2].astype(np.int16)
-    lit = val >= 140
+    lit = val >= TILE_LIT
     stroke = (sat <= 120) & (val >= 230)
     cols = lit.sum(axis=0) >= 8
-    tiles, i, n = [], 0, len(cols)
+    tiles, spans, i, n = [], [], 0, len(cols)
     while i < n:
         if not cols[i]:
             i += 1
@@ -196,9 +212,19 @@ def level_tiles(frame, label_xy, label_shape):
             return None
         bm = _rows(stroke[ys.min():ys.max() + 1, i + xs.min():i + xs.max() + 1])
         tiles.append((x0 + i, bm, (int(xs.min()), int(ys.min() - rows.min()))))
+        spans.append((i, j))
         i = j
     if any(not TILE_PITCH[0] <= b[0] - a[0] <= TILE_PITCH[1] for a, b in zip(tiles, tiles[1:])):
         return None
+    if not tiles:
+        return tiles
+    outside = np.ones(n, bool)
+    for i, j in spans:
+        outside[i:j] = False
+    if (val[:, outside] >= TILE_BG_V).any():
+        return None                                   # something light beside the tiles: not the plain box
+    if not TILE_CENTRE2[0] <= spans[0][0] + spans[-1][1] <= TILE_CENTRE2[1]:
+        return None                                   # off-centre: a tile is missing (covered, dimmed) or misplaced
     return tiles
 
 
@@ -258,19 +284,28 @@ class StatsReader:
 # ------------------------------------------------------------------------------------------------- session figures
 
 LEVELUP_DROP_H = 5000    # without a readable level: an EXP % fall of >= 50.00 points is taken as ONE level-up (inferred)
-GAP_MAX_S = 5.0          # without a readable level: a rise counts only between confirmed readings <= this far apart
+GAP_MAX_S = 5.0          # without a readable level: a rise or a fall counts only between confirmed readings <= this
+                         # far apart (last read of the one -> first read of the next)
+ASSUME_SAME_LEVEL = "same level across a rise read without the level"
+ASSUME_LEVEL_UP = "one level-up inferred from an EXP % fall read without the level"
 
 
 def need_bounds(exp, pct_h):
     """(lo, hi) integer bounds of the EXP the current level needs, from one displayed (exp, percentage); hi None =
-    unbounded. The display rounds to 0.01 (recorded: 77 of 1,242 shows 6.20, 7 of 92 shows 7.61); truncation is
-    admitted too, so the true value lies in [pct - 0.005, pct + 0.01)."""
+    unbounded; None when no requirement fits the pair (e.g. 0 [0.05%]). The display rounds to 0.01 (recorded: 77 of
+    1,242 shows 6.20, 7 of 92 shows 7.61); truncation is admitted too, so the true value lies in [pct - 0.005,
+    pct + 0.01). ASSUMED: the displayed percentage is taken against the same requirement as the level-up threshold
+    (consistent with every recording: the bounds of all level-100 readings meet, and the other client's 827 [98.45%]
+    and 835 [99.40%] both give 840); no level-up was recorded, so this is not observed directly."""
     lo = max(10000 * exp // (pct_h + 1) + 1, exp + 1)
     hi = None if pct_h == 0 else (20000 * exp) // (2 * pct_h - 1)
-    return lo, hi
+    return None if hi is not None and lo > hi else (lo, hi)
 
 
 def _meet(a, b):
+    """The intersection of two need bounds; None when they do not meet or either is None."""
+    if a is None or b is None:
+        return None
     hi = b[1] if a[1] is None else a[1] if b[1] is None else min(a[1], b[1])
     lo = max(a[0], b[0])
     return None if hi is not None and lo > hi else (lo, hi)
@@ -283,11 +318,15 @@ class ExpSummary:
     frames_read: int              # frames with EXP and percentage read
     frames_level: int             # frames with the level read
     start: tuple | None           # (level | None, exp, pct) of the first confirmed reading
-    current: tuple | None         # the latest confirmed (level | None, exp, pct): the current EXP progress
-    exp_gained: int | None        # exact net session EXP; None when not certain (see exp_gained_range / unresolved)
-    exp_gained_range: tuple | None  # (lo, hi); lo == hi when exact
-    exp_per_hour: float | None    # exp_gained / elapsed time, only when exp_gained is exact
-    levels_gained: int | None     # level-ups read from the tiles + inferred ones (see levels_inferred)
+    current: tuple | None         # the latest confirmed (level | None, exp, pct): the current EXP progress. Kept up to
+                                  # date also after the accounting stopped (unresolved)
+    exp_gained: int | None        # net session EXP, only when CERTAIN: exact, every step read, nothing assumed;
+                                  # otherwise None (see exp_gained_range, assumptions, unresolved)
+    exp_gained_range: tuple | None  # (lo, hi) under the listed assumptions; lo == hi when exact; None when unresolved
+    assumptions: tuple            # what exp_gained_range / levels_read + levels_inferred rest on (ASSUME_*); () = none
+    exp_per_hour: float | None    # exp_gained / elapsed time, only when exp_gained is given
+    levels_gained: int | None     # level-ups, only when CERTAIN (all read from the tiles, nothing assumed)
+    levels_read: int              # level-ups read from the tiles
     levels_inferred: int          # level-ups taken from an EXP % fall without a readable level: LABELLED, not read
     unresolved: str | None        # why the figures stopped (they stay None until reset())
 
@@ -301,11 +340,16 @@ class ExpTracker:
     - both levels read, equal: N.exp - P.exp (a loss, e.g. a death, counts negative);
     - both levels read, N = P + 1: a level-up (read): (need - P.exp) + N.exp, with `need` bounded by every percentage
       confirmed at P's level (`need_bounds`). Exact when the bounds meet in one integer, otherwise only the range;
-    - a level not read on either side:
-      - exp and percentage both rose (or stayed), within GAP_MAX_S, with consistent need bounds: N.exp - P.exp;
-      - the percentage fell by >= LEVELUP_DROP_H: ONE level-up, INFERRED (counted in levels_inferred);
-    - anything else (a level drop, two or more levels, a fall without levels, inconsistent percentages): unresolved;
-      the figures are None from then on until reset()."""
+    - a level not read on either side, only within GAP_MAX_S (else unresolved), and each an ASSUMPTION:
+      - exp and percentage both rose, with consistent need bounds: N.exp - P.exp (ASSUME_SAME_LEVEL);
+      - the percentage fell by >= LEVELUP_DROP_H: ONE level-up (ASSUME_LEVEL_UP, counted in levels_inferred);
+    - anything else (a level drop, two or more levels, a small fall without levels, inconsistent percentages):
+      unresolved; the figures are None from then on until reset().
+    Once any step rests on an assumption, exp_gained and levels_gained are None and only the range is given, with the
+    assumption named in `assumptions`.
+
+    Not detectable: a change of character with both levels read and the same level (or one level higher) reads like
+    a death (or a level-up). The host must call reset() at every session start and character change."""
 
     def __init__(self, confirm=2):
         self.confirm = confirm
@@ -315,6 +359,7 @@ class ExpTracker:
         self.start = self.current = None     # (level, exp, pct_h, t)
         self.lo = self.hi = 0
         self.ups_read = self.ups_inferred = 0
+        self.assumed = set()
         self.need = None                     # need bounds of the current level
         self.unresolved = None
 
@@ -342,7 +387,7 @@ class ExpTracker:
 
     def _bound(self, exp, pct_h, fresh=False):
         b = need_bounds(exp, pct_h)
-        self.need = b if fresh or self.need is None else _meet(self.need, b)
+        self.need = b if fresh else _meet(self.need, b)
         return self.need is not None
 
     def _level_up(self, pexp, exp, inferred):
@@ -353,13 +398,12 @@ class ExpTracker:
         self.hi += nhi - pexp + exp
         if inferred:
             self.ups_inferred += 1
+            self.assumed.add(ASSUME_LEVEL_UP)
         else:
             self.ups_read += 1
         return None
 
     def _accept(self, new):
-        if self.unresolved is not None:
-            return
         level, exp, pct_h, t = new
         if self.current is None:
             self.start = self.current = new
@@ -367,6 +411,9 @@ class ExpTracker:
                 self.unresolved = "inconsistent EXP percentage"
             return
         plevel, pexp, ppct, pt = self.current
+        self.current = new                               # the latest confirmed reading, whatever the accounting says
+        if self.unresolved is not None or (exp, pct_h) == (pexp, ppct):
+            return
         gap = self._cand_t - pt                          # last read of P -> first read of N
         why, fresh = None, False
         if level is not None and plevel is not None:
@@ -377,20 +424,21 @@ class ExpTracker:
                 why, fresh = self._level_up(pexp, exp, inferred=False), True
             else:
                 why = f"level {plevel} -> {level}"
-        elif exp >= pexp and pct_h >= ppct and gap <= GAP_MAX_S and _meet(self.need, need_bounds(exp, pct_h)):
+        elif gap > GAP_MAX_S:
+            why = (f"EXP {pexp} [{ppct / 100:.2f}%] -> {exp} [{pct_h / 100:.2f}%] after {gap:.1f} s "
+                   "without a readable level")
+        elif exp >= pexp and pct_h >= ppct and _meet(self.need, need_bounds(exp, pct_h)):
             self.lo += exp - pexp
             self.hi += exp - pexp
+            self.assumed.add(ASSUME_SAME_LEVEL)
         elif ppct - pct_h >= LEVELUP_DROP_H:
             why, fresh = self._level_up(pexp, exp, inferred=True), True
         else:
-            why = (f"EXP {pexp} [{ppct / 100:.2f}%] -> {exp} [{pct_h / 100:.2f}%] after {gap:.1f} s "
-                   "without a readable level")
+            why = f"EXP {pexp} [{ppct / 100:.2f}%] -> {exp} [{pct_h / 100:.2f}%] without a readable level"
         if why is None and not self._bound(exp, pct_h, fresh):
             why = "inconsistent EXP percentage"
         if why is not None:
             self.unresolved = why
-            return
-        self.current = new
 
     def reset(self):
         self.__init__(self.confirm)
@@ -398,13 +446,14 @@ class ExpTracker:
     def summary(self):
         elapsed = 0.0 if self.t0 is None else float(self.t_last - self.t0)
         ok = self.start is not None and self.unresolved is None
-        exact = self.lo if ok and self.lo == self.hi else None
+        certain = ok and not self.assumed
+        exact = self.lo if certain and self.lo == self.hi else None
 
         def show(v):
             return None if v is None else (v[0], v[1], v[2] / 100.0)
         why = None if ok else (self.unresolved or "no confirmed EXP reading yet")
         return ExpSummary(
             elapsed, self.frames, self.frames_read, self.frames_level, show(self.start), show(self.current), exact,
-            (self.lo, self.hi) if ok else None,
+            (self.lo, self.hi) if ok else None, tuple(sorted(self.assumed)),
             exact * 3600.0 / elapsed if exact is not None and elapsed > 0 else None,
-            self.ups_read + self.ups_inferred if ok else None, self.ups_inferred, why)
+            self.ups_read if certain else None, self.ups_read, self.ups_inferred, why)
