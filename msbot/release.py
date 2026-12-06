@@ -110,6 +110,18 @@ def is_release(env=None, frozen=None):
     return is_frozen(frozen) or env.get(RELEASE_ENV) == "1"
 
 
+LAB_ENV = "MSBOT_LAB"                 # set by the Cosmic lab launcher (run_modern_lab.cmd) in a development checkout
+
+
+def lab_mode(env=None, frozen=None):
+    """True only in the authorized Cosmic lab: a development checkout started by the lab launcher (MSBOT_LAB=1).
+    The ONE rule for every lab capability, game input included (msbot.farm.input's S1 gate). The customer / release
+    configuration - an installed (frozen) build, or MSBOT_RELEASE=1 from source - is NEVER lab mode, whatever the
+    environment says (user, 2026-12-06: lab capabilities stay separate from customer distribution)."""
+    env = os.environ if env is None else env
+    return not is_release(env, frozen) and env.get(LAB_ENV) == "1"
+
+
 # ------------------------------------------------------------------ where files live (see the module docstring)
 def resource_root(frozen=None):
     """The root of the program's READ-ONLY files: the checkout from source, the bundle in a frozen build."""

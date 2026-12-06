@@ -197,8 +197,8 @@ class TestFrozenBuild(_Tmp):
                 paths = {"root": release.data_root(), "classic": config.data_dir(), "maps": maplib.user_data_dir()}
                 self.assertEqual(paths, {"root": self.user, "classic": self.user / "data",
                                          "maps": self.user / "data_maps"})
-                with mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
-                    self.assertEqual(maplib.user_data_dir(), self.user / "data_lab")
+                with mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):          # user, 2026-12-06: ignored in an
+                    self.assertEqual(maplib.user_data_dir(), self.user / "data_maps")   # installed (customer) build
                 for p in paths.values():
                     for beside in (bundle, release.SOURCE_ROOT, exe_dir):
                         self.assertFalse(p.is_relative_to(beside), (p, beside))

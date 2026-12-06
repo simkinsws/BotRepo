@@ -196,5 +196,51 @@ class TestNativeInTheBundle(_Tmp):
         self.fallback(nn, "cannot be loaded")
 
 
+class TestNoLabModeInACustomerBuild(unittest.TestCase):
+    """User decision (2026-12-06, R3 review MAJOR-1): an installed (customer) build never enables lab mode or game
+    input through the lab variable. One rule, msbot.release.lab_mode; a development checkout is unchanged."""
+    LAB = {release.LAB_ENV: "1"}
+
+    def test_the_rule(self):
+        self.assertEqual(release.LAB_ENV, "MSBOT_LAB")
+        self.assertTrue(release.lab_mode(env=self.LAB, frozen=False))                       # the lab launcher
+        self.assertFalse(release.lab_mode(env=self.LAB, frozen=True))                       # installed build
+        self.assertFalse(release.lab_mode(env=dict(self.LAB, MSBOT_RELEASE="1"), frozen=False))   # release config
+        self.assertFalse(release.lab_mode(env=dict(self.LAB, MSBOT_RELEASE="0"), frozen=True))    # cannot be undone
+        self.assertFalse(release.lab_mode(env={}, frozen=False))
+
+    def test_a_development_checkout_is_unchanged(self):
+        for value in ("1", "0", "", "true", " 1", None):
+            env = {} if value is None else {release.LAB_ENV: value}
+            self.assertEqual(release.lab_mode(env=env, frozen=False), env.get(release.LAB_ENV) == "1", value)
+
+    def test_every_reader_follows_the_rule_in_a_frozen_build(self):
+        from msbot import maplib
+        with mock.patch.dict(os.environ, self.LAB), mock.patch.object(sys, "frozen", True, create=True):
+            self.assertFalse(maplib.lab_mode())
+            self.assertFalse(release.lab_mode())
+        with mock.patch.dict(os.environ, self.LAB):
+            os.environ.pop(release.RELEASE_ENV, None)
+            self.assertTrue(maplib.lab_mode())                                              # the lab, unchanged
+
+    @unittest.skipUnless(sys.platform == "win32", "the S1 gate refuses everything off Windows anyway")
+    def test_the_input_gate_refuses_a_customer_build_even_with_the_lab_variable(self):
+        from msbot.farm import input as INP
+        with mock.patch.dict(os.environ, self.LAB), mock.patch.object(sys, "frozen", True, create=True):
+            why = INP.environment_blocked_reason()
+        self.assertIsNotNone(why)
+        self.assertIn("customer build", why)
+        with mock.patch.dict(os.environ, self.LAB):
+            os.environ.pop(release.RELEASE_ENV, None)
+            self.assertIsNone(INP.environment_blocked_reason())                             # the lab, unchanged
+
+    def test_no_runtime_module_reads_the_lab_variable_itself(self):
+        import re
+        direct = re.compile(r"environ(?:\.get)?\s*[\[(]\s*['\"]" + release.LAB_ENV + r"['\"]")
+        hits = [str(p.relative_to(release.SOURCE_ROOT)) for d in ("msbot", "rb8", "release_build")
+                for p in (release.SOURCE_ROOT / d).rglob("*.py") if direct.search(p.read_text(encoding="utf-8"))]
+        self.assertEqual(hits, [])                       # every reader goes through release.lab_mode
+
+
 if __name__ == "__main__":
     unittest.main()
