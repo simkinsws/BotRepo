@@ -151,10 +151,12 @@ class StagedPackage:
 
 
 class Updater:
-    def __init__(self, current_version, source, verifiers=None, staging_parent=None):
+    def __init__(self, current_version, source, verifiers=None, staging_parent=None, *, withheld=()):
         """`current_version`: the installed version (MAJOR.MINOR.PATCH). `verifiers`: None = the keys built into the
         application (keys.py; none before M9, so every manifest is refused); otherwise Verifier instances only.
-        `staging_parent`: where staging folders are made (default: the user's temporary folder), resolved once here."""
+        `staging_parent`: where staging folders are made (default: the user's temporary folder), resolved once here.
+        `withheld`: versions never offered or staged (A5: msbot.update.startup.failed_versions(data), the versions a
+        rollback recorded); a newer version is offered as usual."""
         parse_version(current_version)
         self.current_version = current_version
         self.source = source
@@ -162,12 +164,18 @@ class Updater:
         if not all(isinstance(v, Verifier) for v in self.verifiers):
             raise SignatureError("every update verifier must be a signature Verifier")
         self.staging_parent = Path(tempfile.gettempdir() if staging_parent is None else staging_parent).resolve()
+        if isinstance(withheld, str):
+            raise TypeError("withheld is a collection of versions, not one string")
+        self.withheld = frozenset(withheld)
+        for v in self.withheld:
+            parse_version(v)
 
     def check(self):
-        """Read and verify the manifest; compare its versions with the installed one. Downloads nothing."""
+        """Read and verify the manifest; compare its versions with the installed one. Downloads nothing. A withheld
+        version (it failed to start and was rolled back) is reported as UP_TO_DATE: there is nothing to offer."""
         manifest = parse_manifest(self.source.read_manifest(MAX_MANIFEST_BYTES), self.verifiers)
         current = parse_version(self.current_version)
-        if manifest.version_key <= current:
+        if manifest.version_key <= current or manifest.version in self.withheld:
             status = UP_TO_DATE
         elif manifest.min_version_key > current:
             status = MANUAL_REQUIRED
@@ -193,6 +201,8 @@ class Updater:
         current = parse_version(self.current_version)
         if manifest.version_key <= current:
             raise PackageError("the offer is not newer than the installed version (no downgrade, no replay)")
+        if manifest.version in self.withheld:
+            raise PackageError("the offer failed to start before and was rolled back: it is withheld")
         if manifest.min_version_key > current:
             raise PackageError("the installed version is below the offer's min_version: the installer is needed")
 

@@ -50,6 +50,7 @@ from .. import install_layout as L
 from .cleanup import is_link, remove_version_folder
 from .errors import ApplyError, PackageError
 from .manifest import _DEVICES, MAX_PACKAGE_BYTES, is_verified, parse_version
+from .startup import failed_versions
 from .updater import FREE_MARGIN_BYTES, StagedPackage, _free_bytes, _hash_stream
 
 log = logging.getLogger("msbot.update")
@@ -289,6 +290,8 @@ def _require_settled(root, data, manifest):
         raise ApplyError("apply refused: the package is not newer than the installed version (no downgrade)")
     if manifest.min_version_key > current:
         raise ApplyError("apply refused: the installed version is below the package's min_version")
+    if manifest.version in failed_versions(data):
+        raise ApplyError(f"apply refused: {manifest.version} failed to start before and was rolled back (A5)")
     if not L.startable(root, state.current):
         raise ApplyError("apply refused: the current version's folder is incomplete, so no rollback would be possible")
     versions = Path(root) / L.VERSIONS_DIR
