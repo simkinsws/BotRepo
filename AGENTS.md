@@ -1441,6 +1441,11 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - K1 omits that rule, and its S7 test is frame-order based.
         - Recommended, NOT done: align the S6 text, K1, the rehearsal check and the unsafe-burst definition with the
           bar rule, with a capture-time S7 test; then re-score offline. The user decides.
+        - User decision (2026-12-06): K1 is recorded as a specification and validation mismatch, not a demonstrated
+          product defect; the V3 FAIL verdict is preserved.
+        - Minimal offline correction PROPOSED, NOT implemented:
+          `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/K1_ALIGNMENT_PROPOSAL.md` (checks, tests and docstring only; no
+          runtime change).
       - Next: the user's review. No implementation; the V1 inventory is not updated before it.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
