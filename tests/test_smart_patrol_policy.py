@@ -1,7 +1,8 @@
 """M3.2 policy table (msbot/smart_patrol/policy.py; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M3_POLICY.md). Offline only, no
 key is ever sent: one allow and one deny vector per row (walk, vertical, jump, tap, attack, potion), the LOCATED
-precondition (M6, P-10c: walks also before the first platform, never 'down' there), 'no key' never refused, the refusal names its row, and a structural
-test that the executor's permission code reads no ctl.mode / it.state / last_loc.status (decision K5, F8)."""
+precondition (M6, P-10c: walks also before the first platform, never 'down' there), 'no key' never refused, the
+refusal names its row, and a structural test that the executor's permission code reads no ctl.mode / it.state /
+last_loc.status (decision K5, F8)."""
 import ast
 import sys
 import unittest
@@ -35,7 +36,7 @@ class TestRows(unittest.TestCase):
         self.assertTrue(ok(REC, "up")); self.assertTrue(ok(REC, "down"))
         self.assertTrue(ok(LOC, "down", replace(PATROL, rung_down=True)))       # rung C only
         self.assertFalse(ok(LOC, "down")); self.assertFalse(ok(LOC, "up", replace(PATROL, rung_down=True)))
-        self.assertFalse(ok(LOC, "down", replace(PATROL, rung_down=True, verified=False)))   # M6: never before a platform
+        self.assertFalse(ok(LOC, "down", replace(PATROL, rung_down=True, verified=False)))  # M6: not before a platform
 
     def test_jump(self):
         self.assertTrue(ok(REC, "jump")); self.assertTrue(ok(REC, "left+jump"))
