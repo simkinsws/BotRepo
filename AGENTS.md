@@ -155,6 +155,38 @@ Rules:
    9. Evaluate integrated system functionality in the authorized private lab (separate approval).
    10. Validate overall stability.
    11. Only then: dashboard, UI, packaging and non-blocking performance work.
+   - Superseded for V1 by the approved V1 roadmap (2026-12-06): D0 / M6 / V4 / M7 / V5 / M8 / M9 (V6) in
+     `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_PRIORITIZATION_PROPOSAL.md`, section 0.
+
+## Execution efficiency (user, 2026-12-06; PERMANENT, every session, agent and approved milestone)
+
+Objective: practical V1 completion, a functional and stable product, with maximum useful progress and minimum wasted
+time. Not theoretical perfection, not an endless research exercise.
+
+- **Non-negotiable:** quality, correctness, stability and safety. Efficiency never overrides safety boundaries,
+  authorization, required validation, evidence quality or a mandatory V1 requirement.
+- **Fix and verify material blockers.** Do not prioritize speculative optimization or theoretical perfection.
+- **Reuse:** existing evidence, documentation, recordings, test results and proven results.
+  - Do not repeat completed investigations, validations, research, reviews or tests without a meaningful reason.
+  - Do not reopen accepted or resolved issues without new material evidence.
+  - Do not investigate non-blocking edge cases unless the user asks.
+- **Limitations:** accept reasonable non-blocking limitations, subject to the user's acceptance and the existing
+  mandatory criteria.
+- **Product judgment:** where practical product judgment is needed, ask the user for observations from the authorized
+  lab instead of automatically opening another investigation.
+- **Work packages:** group small related tasks into cohesive packages.
+  - Parallelize independent authorized tasks where safe and practical.
+  - Respect real dependencies and avoid conflicting code changes.
+  - Prefer the simplest sufficient approach.
+- **Tests and approvals:**
+  - consolidate tests and approval cycles where appropriate;
+  - targeted tests for isolated changes;
+  - full regression at integration and release gates;
+  - no unnecessary intermediate checkpoints or approval cycles.
+- **Approved scope:** once a milestone is approved, complete its authorized scope without unnecessary interruptions.
+  Escalate only material blockers, safety concerns or decisions that genuinely need the user.
+- **Documents:** reports concise, practical and decision-oriented. Never several documents with substantially the same
+  content: update the existing one. Preserve important evidence and project history.
 
 ## Unattended grant-bounded lab testing (D73, 2026-12-02, user; clarifies D69.6)
 
@@ -1462,7 +1494,37 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         - Contents: Q1-Q8 answers, V3 findings, P0-P3 for every row, the roadmap D0 / M6 / V4 / M7 / V5 / M8 / M9,
           and the branch plan.
         - Auto Update is a MANDATORY V1 requirement (user, 2026-12-06), recorded as F-14.
-        - Awaiting the user's decisions; recommended first implementation milestone: M6 (occlusion completion).
+      - Revision 2 ACCEPTED by the user (2026-12-06; proposal section 0). Decisions:
+        - Q1-Q8 as recommended. P-1 / P-2 are reconsidered if they materially prevent the core acceptance criteria.
+          Safety unchanged; Classic strictly offline / read-only; every mandatory V1 requirement kept.
+        - Roadmap D0 / M6 / V4 / M7 / V5 / M8 / M9 (V6):
+          - M8 includes F-15, the Dashboard and Mini Dashboard (HP / MP, cumulative session EXP, EXP/hour by elapsed
+            time, levels gained, current EXP progress, optional Mesos and Mesos/hour), and E-13, profiling.
+          - M9 includes F-14, Auto Update: notify, user-confirmed install, signature verification (not hash-only),
+            settings / profiles / calibration kept, relaunch, temporary-file cleanup, rollback; accepted on the user's
+            home laptop with a real V1.0.0 -> V1.0.1 update. Hosting is chosen at packaging.
+        - FA1-FA6 thresholds ACCEPTED as proposed (section 0.3). NEVER lower them retrospectively to obtain a PASS.
+        - E-06: the lab procedure is accepted. A batch stops only through its STOP file: never TaskStop, kill or
+          close the session that runs a batch.
+          - An ISOLATED verification of the real key-release mechanism (C-16) is REQUIRED before prolonged lab
+            validation (V4).
+          - No safety behaviour change is authorized.
+      - D0 APPROVED with conditions (2026-12-06). Inventory: addendum 3 (88 open, 23 resolved).
+        - **HARD PREREQUISITE: a VERIFIED off-machine backup before ANY git integration.**
+          - Script: `C:/GIT/MAPLE_BOT_CONTEXT/backup/Backup-MapleBot.ps1`. The user runs it from a USB drive; the agent
+            verifies the snapshot read-only.
+          - Until then: no fast-forward, no cherry-pick, no deletion, no video markers.
+        - After the verified backup:
+          1. tag `checkpoint-pre-d0` = smart-patrol-v1 (d887e7e);
+          2. fast-forward smart-patrol-v1 to ms/k1-alignment (`git merge --ff-only`);
+          3. cherry-pick b259984 (test-only, option a), then its targeted tests;
+          4. ONE full integration regression; record the existing failures and skips without starting fixes;
+          5. video storage: NO deletion without the user's explicit consent.
+             - CAUTION: an 'approved' marker (`lab_video --mark`) lets the next batch's prune DELETE those videos
+               when room is needed (`tools/lab_video.prune`).
+             - So a marker is applied only with that explicit consent, which is still to be asked (D0 report).
+        - Preserve every historical branch, tag, recording and piece of evidence.
+        - Not authorized: M6, live sessions, runtime changes.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
