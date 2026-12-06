@@ -560,8 +560,12 @@ class Controller:
         return loc, gx, gy, bounds
 
     def occlusion_side(self, gx, gy, loc):
-        """(side, why) of the ladder's first walk: on a platform reading the bot's own last walk (the located walk's
-        rule), else toward the nearest spot the geometry explains (the Step 1 probe's side rule)."""
+        """(side, why) of the ladder's first walk: before the first platform (M6, P-10c) the start-up walk's side where
+        it has one; on a platform reading the bot's own last walk (the located walk's rule), else toward the nearest
+        spot the geometry explains (the Step 1 probe's side rule)."""
+        s = self._startup_side(gx, gy, False) if self.platform is None and self.loc.height() is None else None
+        if s is not None:
+            return s[0], f"toward the nearest spot where a sample is possible ({s[1]:.1f} px)"
         if loc.status == "PLATFORM" and not loc.reason:
             if self._last_walk is not None:
                 return self._last_walk[0], "the bot's own last walk"
@@ -610,8 +614,9 @@ class Controller:
         located (P-10 option (b)): the session found NO character on screen but the game's marker locates it
         (located.py): the session's OcclusionManager (its per-occlusion evidence), else False. obs.player
         is then None - the controller never receives a character it did not recognize. In patrol the located walk (a
-        plain walk; anything else is turned into a pause); when it cannot go on, or in any other mode, the recovery
-        episode's LOCATED ladder (_hidden, M2.2) - before any mode dispatch. A LOCATED tick never changes the platform,
+        plain walk; anything else is turned into a pause); when it cannot go on, in any other mode, or before the first
+        platform (M6, P-10c: walk rungs only), the recovery episode's LOCATED ladder (_hidden, M2.2) - before any mode
+        dispatch. A LOCATED tick never changes or establishes the platform,
         starts, continues or accepts a leg or a climb (review B1). Only where policy.located_allowed; the policy's
         LOCATED row filters the result. keep_s: the missed-character interrupt's (the executor's stale_s)."""
         self.funnel = None                                    # F0: set only on a FARM tick (measurement, never read back)
@@ -622,8 +627,8 @@ class Controller:
             self.stance = None if self.stance == ("stand", None) else self.stance   # platform is unsupported
             if not P.located_allowed(self.activity()):        # (M3.3 MINOR-2: no walk run; no key recorded below)
                 self._prev_walk = None; return self._pause("located, not recognized: nothing to do in this state")
-            if self.mode != "FARM" or occ.ladder:
-                return self._hidden(obs, offset, now, occ, keep_s)
+            if self.mode != "FARM" or occ.ladder or self.platform is None:   # M6 (P-10c): before the first platform
+                return self._hidden(obs, offset, now, occ, keep_s)           # too - nothing here confirms a platform
         it = self._tick(obs, offset, monsters, now, fine)
         if occ is not None:                                   # the policy's LOCATED row: walks only (no rung C here)
             it = P.filtered(it, self.snap, replace(self.activity(it), rung_down=False))
@@ -1561,10 +1566,11 @@ class Controller:
         _climb, _jump or _travel: review B1) - the ORM's validated ladder and constants (occlusion.py docstring), on the
         game's marker only. First the missed-character interrupt, as before (no confirmation is built on a LOCATED
         tick). Before the first rung: STILL_FRAMES still ticks and START_S since the last RECOGNIZED tick; between
-        rungs 2 still ticks. A: a walk to occlusion_side; B: the other way (also after A moved); C: 'down' only if both
-        walks ran, their Responses (judged at the release, K1) are 'none' and not _upright; then no key. Walks are held
-        while the marker moves in x, at most RUNG_S, and end after NO_MOVE_S without movement, at the platform's turn
-        margin, when the reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
+        rungs 2 still ticks. A: a walk to occlusion_side; B: the other way (also after A moved); C: 'down' only on a
+        verified platform (never before the first one, M6), if both walks ran, their Responses (judged at the release,
+        K1) are 'none' and not _upright; then no key. Walks are held while the marker moves in x, at most RUNG_S, and
+        end after NO_MOVE_S without movement, at the platform's turn margin (none before the first platform), when the
+        reading leaves the platform reading it started on or steps down FALL_PX; 'down' is held while
         the marker moves down. One episode, one budget: at most one LOCATED cycle per occlusion; it replaces an M1 cycle
         the occlusion interrupted and counts once, at the reassessment; no latch here. No leg is given up while hidden."""
         self.interrupt_observation(keep_s=keep_s); self._prev_walk = None    # M3.3 MINOR-2: the rung's key is not it
@@ -1615,7 +1621,8 @@ class Controller:
                                          f"rung {'AB'[len(done)]}: walk {side} ({why}), held only while the marker "
                                          f"moves, at most {RUNG_S:.1f} s; {self.mode} suspended")
             done = done + [("AB"[len(done)], side, None)]                     # not run: no room this way
-        if [d[0] for d in done] == ["A", "B"] and all(d[2] == "none" for d in done) and not self._upright():
+        if ([d[0] for d in done] == ["A", "B"] and all(d[2] == "none" for d in done) and not self._upright()
+                and self.platform is not None):                              # M6: no vertical key before a platform
             return self._hidden_rung(ep, done, "down", now, gx, gy, bounds, occ, "rung C: neither walk moved the "
                                      "character - down, held only while the marker moves down")
         return self.occlusion_intent(None, "rungs done - no key (the unchanged character-loss stop decides)")

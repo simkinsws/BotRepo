@@ -213,10 +213,10 @@ class TestSessionLocated(unittest.TestCase):
         self.assertEqual(r.eng.held, set())
 
     def test_a_run_starts_only_at_a_confirmed_recognition(self):
-        r = Rig(warm=False)                                                    # session start: no platform yet
-        rec = r.step(hide)
-        self.assertEqual(rec["sent"], "character missing: paused, keys released")
-        self.assertTrue(rec["located"].startswith("no: not in this state"))
+        r = Rig(warm=False)                                                    # session start: no platform yet and
+        rec = r.step(hide)                                                     # no recognition (M6: no platform is
+        self.assertEqual(rec["sent"], "character missing: paused, keys released")   # no refusal any more)
+        self.assertEqual(rec["located"], "no: no unbroken run from a recognition")
         r = Rig()                                                              # patrol, ready - but the last
         r.step(lambda o, off: (o, (off[0], off[1], 0.75)))                     # recognition had an unconfirmed
         self.assertTrue(P.located_allowed(r.ctl.activity()))                                 # registration: no run to continue

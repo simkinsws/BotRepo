@@ -26,12 +26,13 @@ act is the controller's Activity (Controller.activity): the policy never reads m
   row       RECOGNIZED                                        LOCATED (only if located_allowed)   MISSING
   walk      yes                                               yes                                 no
   vertical  yes                                               'down' only as the rung C in course no
+                                                              on a verified platform (M6)
   jump/tap  yes                                               no                                  no
   attack    the combat profile (the attack gate decides)      no                                  no
   potion    patrol / travel / recover / jump approach, on a   no                                  no
             platform (a jump approach: its start platform)
-located_allowed: the P-10 switch, product profile, not latched, a VERIFIED platform (P-10c: a candidate floor before
-a verified platform stays DENY). No key (None) is never refused. First version = the d04cf2f decisions on every tick.
+located_allowed: the P-10 switch, product profile, not latched. M6 (user-approved 2026-12-06): also before the first
+platform (P-10c, was DENY) - there walks only. No key (None) is never refused. First version = the d04cf2f decisions.
 The session asks its rows on the FINAL intent (after any filtering) and logs each refusal's reason (asked, the row's
 'refused'). M3.3: the vertical row's STANDING evidence is not a row input: Controller._upright decides which rung of
 the recovery ladder runs (a 'down' rung, a climb back) - a choice inside the episode; refusing its key here would
@@ -83,7 +84,7 @@ def finalize(snap, obs, offset, loc):
 
 def located_allowed(act):
     """may a tick without recognition be LOCATED at all (the ORM asks before the tick; the LOCATED row again)."""
-    return act.located_walk and act.product and act.phase != "latched" and act.verified
+    return act.located_walk and act.product and act.phase != "latched"
 
 
 def permit(snap, action, act):
@@ -93,7 +94,8 @@ def permit(snap, action, act):
     toks = action.split("+")
     row = "+".join(ROWS.get(t, t) for t in toks)
     if snap.identity == LOCATED:
-        if located_allowed(act) and (action in ("left", "right") or (action == "down" and act.rung_down)):
+        if located_allowed(act) and (action in ("left", "right") or (action == "down" and act.rung_down
+                                                                     and act.verified)):   # M6: never before a platform
             return True, ""
         return False, f"located, not recognized: {row} refused ({action})"
     if snap.identity != RECOGNIZED:
