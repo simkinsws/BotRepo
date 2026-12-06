@@ -52,7 +52,8 @@ exe = EXE(                                                 # noqa: F821
     exclude_binaries=True,                                 # one folder: binaries go into COLLECT
     name=APP_NAME,
     console=False,
-    disable_windowed_traceback=True,   # no modal traceback dialog that keeps a crashed host (keys) or guard alive
+    disable_windowed_traceback=True,   # hides the traceback text only: PyInstaller still shows a modal message on an
+                                       # unhandled exception, which keeps the process alive (R3 MINOR-1, still OPEN)
     upx=False,
     contents_directory=L.BUNDLE_DIR,
 )
