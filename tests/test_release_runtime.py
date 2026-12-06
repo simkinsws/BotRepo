@@ -56,11 +56,30 @@ def put(root, rel, data=b"x"):
     return f
 
 
+LINK = ("link",)
+
+
 def tree(root):
-    """{relative file: (bytes, mtime_ns)} of every file below root."""
-    root = Path(root)
-    return {p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
-            for p in sorted(root.rglob("*")) if p.is_file()}
+    """{relative file: (bytes, mtime_ns)} of every file below root; a link or junction is LINK and is not entered."""
+    root, out = Path(root), {}
+
+    def walk(d):
+        for p in sorted(d.iterdir()):
+            if release._is_link(p):
+                out[p.relative_to(root).as_posix()] = LINK
+            elif p.is_dir():
+                walk(p)
+            elif p.is_file():
+                out[p.relative_to(root).as_posix()] = (p.read_bytes(), p.stat().st_mtime_ns)
+    if root.is_dir():
+        walk(root)
+    return out
+
+
+def data_files(root):
+    """tree() of the per-user folder without the copy's own bookkeeping (the marker and the staging folder)."""
+    return {rel: v for rel, v in tree(root).items()
+            if rel != release.MIGRATION_MARKER and not rel.startswith(release.MIGRATION_STAGING + "/")}
 
 
 class Stop(Exception):
@@ -134,7 +153,7 @@ class TestDevelopmentPathsUnchanged(_Tmp):
             self.assertTrue(path.exists(), rel)
             self.assertTrue(any(rel == b or rel.startswith(b + "/") for b in release.BUNDLED_RESOURCES), rel)
         self.assertEqual(str(RD.DEFAULT_CATALOG), r"C:\GIT\MAPLE_BOT_CONTEXT\MONSTER_INDEX_TEST\Monster_test")
-        with environment(MSBOT_RELEASE="1"):                    # release from source: the checkout's files, unchanged
+        with environment(MSBOT_RELEASE="1", LOCALAPPDATA=str(self.local)):    # release from source: the checkout's files
             self.assertEqual(release.resource_root(), release.SOURCE_ROOT)
             self.assertEqual(RD.default_catalog(), RD.DEV_CATALOG)
 
@@ -244,25 +263,38 @@ class TestMigration(_Tmp):
         for rel, data in OLD.items():
             put(self.old, rel, data)
         self.before = tree(self.old)
+        self.staging = self.user / release.MIGRATION_STAGING
 
     def migrate(self, **kw):
         return release.migrate_user_data(self.old, self.user, env={"MSBOT_RELEASE": "1"}, frozen=False, **kw)
 
     def copied_files(self):
         return {rel: data for rel, data in self.before.items() if any(rel == u or rel.startswith(u + "/") for u in UNITS)
-                and not rel.endswith(".tmp")}
+                and not rel.endswith(".tmp") and data != LINK}
+
+    def fail_copying(self, unit, error):
+        """shutil.copytree that gets far with `unit` (data_maps/profiles/<name>), then raises `error`."""
+        real = shutil.copytree
+
+        def copytree(src, dst, *a, **k):
+            real(src, dst, *a, **k)                                   # the copy got far ...
+            if Path(src).parent.as_posix().endswith("data_maps/profiles") and Path(src).name == unit:
+                raise error                                           # ... then failed
+            return dst
+        return mock.patch.object(release.shutil, "copytree", side_effect=copytree)
 
     def tearDown(self):
         self.assertEqual(tree(self.old), self.before)                # never moved, deleted or changed: bytes and times
 
     def test_the_first_start_copies_settings_profiles_and_calibration_only(self):
         out = self.migrate()
-        self.assertEqual((out["status"], out["copied"], out["kept"], out["failed"]), ("migrated", UNITS, [], []))
-        got = tree(self.user); marker = json.loads((self.user / release.MIGRATION_MARKER).read_bytes())
-        got.pop(release.MIGRATION_MARKER)
+        self.assertEqual((out["status"], out["copied"], out["kept"], out["settled"], out["failed"]),
+                         ("migrated", UNITS, [], [], []))
+        got = data_files(self.user); marker = json.loads((self.user / release.MIGRATION_MARKER).read_bytes())
         self.assertEqual(got, self.copied_files())                   # identical bytes and modification times
         self.assertFalse([rel for rel in got if any(x in rel for x in NOT_COPIED)])   # no recording, log or cache
         self.assertEqual((marker["status"], marker["copied"], marker["from"]), ("migrated", UNITS, str(self.old)))
+        self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ["lock"])    # no staging copy is left
 
     def test_the_users_data_always_wins_and_nothing_is_merged_into_it(self):
         put(self.user, "data_maps/config.json", "mine")
@@ -288,39 +320,150 @@ class TestMigration(_Tmp):
         out = self.migrate()
         self.assertEqual((out["copied"], out["kept"]), (["data_maps/profiles/later"], UNITS))
         got = tree(self.user)
-        for rel, v in after.items():
-            if rel != release.MIGRATION_MARKER:
-                self.assertEqual(got[rel], v, rel)
+        for rel, v in data_files(self.user).items():
+            if rel in after:
+                self.assertEqual(got[rel], after[rel], rel)
 
     def test_a_failed_unit_is_left_out_whole_and_tried_again(self):
-        real = shutil.copytree
-
-        def disk_full(src, dst, *a, **k):
-            real(src, dst, *a, **k)                                   # the copy got far ...
-            if Path(src).parent.as_posix().endswith("data_maps/profiles") and Path(src).name == "100040000":
-                raise OSError("disk full")                            # ... then failed
-            return dst
-
-        with mock.patch.object(release.shutil, "copytree", side_effect=disk_full), \
-                self.assertLogs("msbot.release", "ERROR"):
+        with self.fail_copying("100040000", OSError("disk full")), self.assertLogs("msbot.release", "ERROR"):
             out = self.migrate()
         self.assertEqual((out["status"], out["failed"]), ("incomplete", ["data_maps/profiles/100040000"]))
         profiles = self.user / "data_maps/profiles"
-        self.assertEqual(sorted(p.name for p in profiles.iterdir()), ["unknown_map"])   # no partial unit, no staging
+        self.assertEqual(sorted(p.name for p in profiles.iterdir()), ["unknown_map"])   # no partial unit
+        self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ["lock", release.MIGRATION_PROGRESS])
         self.assertFalse((self.user / release.MIGRATION_MARKER).exists())               # so the next start tries again
         out = self.migrate()
         self.assertEqual((out["status"], out["copied"]), ("migrated", ["data_maps/profiles/100040000"]))
-        self.assertEqual({k: v for k, v in tree(self.user).items() if k != release.MIGRATION_MARKER},
-                         self.copied_files())
+        self.assertEqual(out["settled"], [u for u in UNITS if u != "data_maps/profiles/100040000"])
+        self.assertEqual(data_files(self.user), self.copied_files())
 
-    def test_a_staging_copy_left_by_an_interrupted_start_is_replaced(self):
-        put(self.user, "data_maps/profiles/100040000" + release.STAGING + "/profile.json", "half")
+    # ---- review fix cycle 1 (2026-12-06)
+    def test_m2_a_unit_the_user_removed_after_an_incomplete_start_is_not_copied_again(self):
+        put(self.user, "data/config.json", "mine")                                # kept: the user's own
+        with self.fail_copying("100040000", OSError("disk full")), self.assertLogs("msbot.release", "ERROR"):
+            self.assertEqual(self.migrate()["status"], "incomplete")
+        shutil.rmtree(self.user / "data_maps/profiles/unknown_map")               # the user removes a copied unit
+        (self.user / "data/config.json").unlink()                                 # ... and their own one
         out = self.migrate()
-        self.assertEqual(out["status"], "migrated")
-        self.assertEqual(sorted(p.name for p in (self.user / "data_maps/profiles").iterdir()),
-                         ["100040000", "unknown_map"])
-        with self.assertRaises(ValueError):                          # it never removes anything else
-            release._discard_staging(self.user / "data_maps/profiles/100040000")
+        self.assertEqual((out["status"], out["copied"], out["kept"], out["failed"]),
+                         ("migrated", ["data_maps/profiles/100040000"], [], []))  # only the failed unit is retried
+        self.assertEqual(out["settled"], [u for u in UNITS if u != "data_maps/profiles/100040000"])
+        self.assertFalse((self.user / "data_maps/profiles/unknown_map").exists())
+        self.assertFalse((self.user / "data/config.json").exists())
+        self.assertEqual(self.migrate()["status"], "done before")
+
+    def test_m1_a_folder_that_cannot_be_listed_never_stops_the_start(self):
+        real, denied = Path.iterdir, self.old / "data_maps/profiles"
+
+        def iterdir(p):
+            if p == denied:
+                raise PermissionError(13, "Access is denied", str(p))
+            return real(p)
+        with mock.patch.object(Path, "iterdir", iterdir), self.assertLogs("msbot.release", "ERROR") as logs:
+            out = self.migrate()
+        self.assertEqual((out["status"], out["failed"]), ("incomplete", ["data_maps"]))
+        self.assertIn("could not be listed", logs.output[0])
+        self.assertEqual(out["copied"], ["data/config.json", "data/profiles/default", "data_maps/config.json",
+                                         "data_maps/character", "data_lab/profiles/100040000",
+                                         "data_test800/profiles/test"])          # every other folder is copied
+        self.assertFalse((self.user / release.MIGRATION_MARKER).exists())
+        out = self.migrate()                                                      # readable again: completed
+        self.assertEqual((out["status"], out["copied"]), ("migrated", [
+            "data_maps/profiles/100040000", "data_maps/profiles/unknown_map", "data_maps/map_settings/100040000",
+            "data_maps/map_titles/cosmic"]))
+        self.assertEqual(data_files(self.user), self.copied_files())
+
+    def test_m1_any_copy_error_leaves_the_unit_for_the_next_start(self):
+        with self.fail_copying("100040000", RecursionError("maximum recursion depth exceeded")), \
+                self.assertLogs("msbot.release", "ERROR") as logs:
+            out = self.migrate()                                                  # not an OSError: still no crash
+        self.assertEqual((out["status"], out["failed"]), ("incomplete", ["data_maps/profiles/100040000"]))
+        self.assertIn("RecursionError", logs.output[0])
+        self.assertEqual(out["copied"], [u for u in UNITS if u != "data_maps/profiles/100040000"])
+        self.assertFalse((self.user / "data_maps/profiles/100040000").exists())   # no partial unit
+        self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ["lock", release.MIGRATION_PROGRESS])
+
+    def test_m1_an_unusable_per_user_folder_never_stops_the_start(self):
+        put(self.local, release.APP_DIR_NAME, "a file where the folder should be")
+        with self.assertLogs("msbot.release", "ERROR") as logs:
+            out = self.migrate()
+        self.assertEqual((out["status"], out["copied"]), ("incomplete", []))
+        self.assertIn("the next start tries again", logs.output[0])
+        self.assertTrue(self.user.is_file())                                      # nothing written, nothing removed
+
+    def junction(self, link, target):
+        try:
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        except (ImportError, AttributeError, OSError) as e:
+            self.skipTest(f"no directory junction here ({e})")
+        self.addCleanup(os.rmdir, link)                              # the junction only, before the folder's removal
+
+    def test_m2_links_and_junctions_are_never_followed(self):
+        outside = self.t / "outside"
+        put(outside, "secret/profile.json", '{"name": "outside"}'); put(outside, "config.json", "outside")
+        unit = self.old / "data_maps/profiles/100040000"
+        self.junction(unit / "loop", unit)                                        # a loop inside a unit
+        self.junction(self.old / "data_maps/profiles/unknown_map/out", outside)  # inside a unit, to outside
+        self.junction(self.old / "data_maps/profiles/linked", outside)           # a unit that is a junction
+        self.junction(self.old / "data_lab/map_settings", outside)               # a 'name/*' folder that is one
+        self.junction(self.old / "data_test800/character", outside)              # a single unit that is one
+        self.before, outside_before = tree(self.old), tree(outside)
+        with self.assertLogs("msbot.release", "WARNING") as logs:
+            out = self.migrate()
+        self.assertEqual((out["status"], out["copied"], out["failed"]), ("migrated", UNITS, []))
+        self.assertEqual(len([m for m in logs.output if "is a link and is not followed" in m]), 5)
+        self.assertEqual(data_files(self.user), self.copied_files())             # nothing from outside, no loop
+        self.assertFalse([p for p in self.user.rglob("*") if release._is_link(p)])
+        self.assertEqual(tree(outside), outside_before)
+
+    def test_m2_symbolic_links_are_never_followed(self):
+        secret = put(self.t / "outside", "secret.json", "outside")
+        link = self.old / "data_maps/profiles/unknown_map/linked.json"
+        try:
+            os.symlink(secret, link)
+        except OSError as e:
+            self.skipTest(f"no symbolic links without the privilege ({e})")
+        self.addCleanup(link.unlink)                                              # the test's own link
+        self.before = tree(self.old)
+        with self.assertLogs("msbot.release", "WARNING"):
+            out = self.migrate()
+        self.assertEqual((out["status"], out["copied"]), ("migrated", UNITS))
+        self.assertEqual(data_files(self.user), self.copied_files())
+
+    def test_m1_a_staging_copy_left_by_a_killed_start_is_never_listed_or_used(self):
+        left = self.staging / "4242-0badf00d"                                    # a start killed while copying
+        put(left, "data_maps/profiles/100040000/profile.json", '{"name": "half"}')
+        put(left, "data_maps/profiles/halfway/profile.json", '{"name": "halfway"}')
+        note = put(self.staging, "notes/keep.txt", "not a staging copy")
+        stores = [config.ConfigStore(self.user / name) for name in release.STORE_FOLDERS]
+        self.assertEqual([s.list_profiles() for s in stores], [[], [], [], []])  # never listed as a profile
+        out = self.migrate()
+        self.assertEqual((out["status"], out["copied"]), ("migrated", UNITS))    # never treated as complete
+        self.assertEqual(data_files(self.user), self.copied_files())             # the old data, not the remnant
+        self.assertFalse(left.exists())                                           # cleared by the next start
+        self.assertTrue(note.exists())                                            # nothing else is removed
+        self.assertEqual(stores[1].list_profiles(), ["100040000", "unknown_map"])
+
+    def test_m3_one_start_copies_at_a_time_and_removes_only_its_own_staging(self):
+        theirs = put(self.staging, "4242-0badf00d/data_maps/config.json", "being copied by another start")
+        with release._locked(self.staging / "lock") as held:                   # another Windows session copies
+            self.assertTrue(held)
+            out = self.migrate()
+            self.assertEqual((out["status"], out["copied"]), ("busy", []))
+            self.assertEqual(theirs.read_text(), "being copied by another start")   # its staging is left alone
+        self.assertFalse((self.user / release.MIGRATION_MARKER).exists())
+        self.assertFalse((self.user / "data_maps").exists())
+        stages, real = set(), shutil.copy2
+
+        def copy2(src, dst, *a, **k):
+            stages.add(Path(dst).relative_to(self.staging).parts[0])
+            return real(src, dst, *a, **k)
+        with mock.patch.object(release.shutil, "copy2", side_effect=copy2):
+            self.assertEqual(self.migrate()["status"], "migrated")               # that start has ended (no lock)
+        self.assertEqual(len(stages), 1)
+        self.assertRegex(stages.pop(), rf"^{os.getpid()}-[0-9a-f]{{8}}$")       # process id + random part
+        self.assertEqual(sorted(p.name for p in self.staging.iterdir()), ["lock"])
 
     def test_the_default_folders(self):
         with environment(MSBOT_RELEASE="1", LOCALAPPDATA=str(self.local)), \
@@ -334,6 +477,10 @@ class TestMigration(_Tmp):
         self.assertTrue((self.user / release.MIGRATION_MARKER).is_file())
 
 
+STARTS = ((maps_app, "msbot.maps_app.prepare_data"), (modern_app, "msbot.maps_app.prepare_data"),
+          (classic_app, "msbot.ui.main_window.MainWindow"))
+
+
 class TestEntryPointsInRelease(_Tmp):
     """The three application entry points in the release configuration: the data folder is the per-user one, and the
     first-start copy is done before the program first uses its settings."""
@@ -343,6 +490,7 @@ class TestEntryPointsInRelease(_Tmp):
         self.old = self.t / "program"
         put(self.old, "data_maps/config.json", '{"active_profile": "mine"}')
         put(self.old, "data/config.json", '{"active_profile": "classic"}')
+        self.before = tree(self.old)
         self.seen = {}
 
     def start(self, mod, stop_at):
@@ -366,7 +514,6 @@ class TestEntryPointsInRelease(_Tmp):
         self.assertEqual(tree(self.old), self.before)              # the old location is never changed
 
     def test_map_launchers(self):
-        self.before = tree(self.old)
         for mod in (maps_app, modern_app):
             self.start(mod, "msbot.maps_app.prepare_data")
             self.assertEqual(self.seen["data_dir"], str(self.user / "data_maps"), mod.__name__)
@@ -375,11 +522,35 @@ class TestEntryPointsInRelease(_Tmp):
             self.assertEqual((self.user / "data_maps/config.json").read_text(), '{"active_profile": "mine"}')
 
     def test_classic_launcher(self):
-        self.before = tree(self.old)
         self.start(classic_app, "msbot.ui.main_window.MainWindow")
         self.assertEqual(self.seen["args"][0].root, self.user / "data")
         self.assertTrue(self.seen["migrated"])
         self.assertEqual((self.user / "data/config.json").read_text(), '{"active_profile": "classic"}')
+
+    def test_m1_a_failing_copy_never_stops_the_start(self):
+        for mod, stop_at in STARTS:
+            with mock.patch.object(release, "_migrate", side_effect=RecursionError("a junction loop")), \
+                    self.assertLogs("msbot.release", "ERROR") as logs:
+                self.start(mod, stop_at)                             # it goes on to its window / data check
+            self.assertIn("the next start tries again", logs.output[0], mod.__name__)
+            self.assertFalse(self.seen["migrated"], mod.__name__)
+
+    def test_m4_the_guard_is_dispatched_before_the_copy(self):
+        from msbot.farm import release_guard as RG
+        for mod, stop_at in STARTS:
+            calls = []
+            with mock.patch.object(RG, "dispatch", side_effect=lambda *a, **k: calls.append("guard")), \
+                    mock.patch.object(release, "migrate_user_data", side_effect=lambda *a, **k: calls.append("copy")):
+                self.start(mod, stop_at)
+            self.assertEqual(calls, ["guard", "copy"], mod.__name__)
+        argv = ["MSFarmBot.exe", RG.FROZEN_FLAG, "--pid", "4242", "--keys", "left,right"]
+        for mod, _ in STARTS:                                         # the EXE started as the guard never copies
+            with environment(MSBOT_RELEASE="1", LOCALAPPDATA=str(self.local)), mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(RG, "main", return_value=7), \
+                    mock.patch.object(release, "migrate_user_data", side_effect=AssertionError("copied")):
+                with self.assertRaises(SystemExit) as stop:
+                    mod.main()
+            self.assertEqual(stop.exception.code, 7, mod.__name__)
 
 
 # ---------------------------------------------------------------------------------------- F-05
