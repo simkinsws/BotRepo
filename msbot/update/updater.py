@@ -94,15 +94,25 @@ def _remove_staging(folder, parent):
     if _is_link(folder) or _is_link(parent):
         log.error("refused to remove an update staging folder through a link or junction")
         return False
+    marked = _marked(folder)
     try:
-        if _marked(folder):
+        if marked:
             shutil.rmtree(folder)
         else:
             os.rmdir(folder)                                # only an empty folder; anything else raises
     except OSError as e:
         log.warning("update staging folder not removed: %s", e)
+        if marked and os.path.isdir(folder) and not _is_link(folder) and not _marked(folder):
+            try:                                            # a partial removal took the marker: put it back, so
+                _write_marker(folder)                       # cleanup() or the next sweep_stale() can finish
+            except OSError:
+                pass
         return False
     return True
+
+
+def _write_marker(folder):
+    (Path(folder) / MARKER).write_bytes(b"msbot update staging folder\n")
 
 
 class StagedPackage:
@@ -202,7 +212,7 @@ class Updater:
         except OSError as e:
             raise PackageError(f"no staging folder could be made ({e.strerror or e})") from e
         try:
-            (folder / MARKER).write_bytes(b"msbot update staging folder\n")
+            _write_marker(folder)
             part = folder / (manifest.package + PART_SUFFIX)
             with self.source.open_package(manifest.package) as src, open(part, "xb") as dst:
                 size, digest = _hash_stream(src, manifest.size, dst)

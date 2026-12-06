@@ -372,6 +372,17 @@ class Flow(unittest.TestCase):
         self.assertTrue(U._remove_staging(empty, self.parent))
         self.assertEqual(self.staging_left(), [])
 
+    def test_a_partly_removed_staging_folder_keeps_its_marker(self):
+        """A file held open elsewhere stops the removal half-way; the marker is put back, so cleanup() (or the next
+        sweep) can finish once the file is free."""
+        self.publish()
+        staged = self.staged_package()
+        with open(staged.path, "rb"), self.assertLogs("msbot.update", "WARNING"):
+            self.assertFalse(staged.cleanup())
+            self.assertTrue(U._marked(staged.folder))
+        self.assertTrue(staged.cleanup())
+        self.assertEqual(self.staging_left(), [])
+
     def test_marker_write_failure_leaves_no_folder(self):
         self.publish()
         with mock.patch.object(U.Path, "write_bytes", side_effect=PermissionError(13, "Access is denied")):
