@@ -1396,6 +1396,28 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - Product: EXP +2,020 / +2,140 (V2 +180 / +100), 30 verified level changes. NOT attributable to M4: the side jump
         9 -> 13 landed at its 2nd try (P-7 variance).
       - B6 missed in S2 (tick p95 248 ms). Video storage 9.69 of 10 GiB.
+      - ACCEPTED by the user (2026-12-06) as completed with documented limitations. M4.1 / M4.2 are NOT live-validated.
+  - M5 "session progress" (OFFLINE engineering milestone; branch `ms/m5-progress`, tag `m5-progress-offline` = c99f25f,
+    production code 9e8865f; NOT integrated, pushed or live-validated; plan / report
+    `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/M5_PLAN.md`, `M5_REPORT.md`). Awaiting the user's acceptance.
+    - What: product mode with monster goals on only. After `STALL_S` 60 s (PROVISIONAL) without progress, an idle bot
+      with no plannable monster goal takes a PROGRESS goal over the unchanged transitions and guards.
+      - Progress means a sent attack burst, or standing on a platform not stood on for `NEW_W` 120 s.
+      - A fight on the way ends the route.
+      - Measure: `session_checks.progress`.
+    - Results (OFFLINE):
+      - closed-loop ground and rope-loop stalls leave by verified transitions (SIMULATED; base never);
+      - replay identity: strict 100 %; product 7 / 194 differ, only at progress-goal ticks;
+      - S9 18 / 18 identical to M4;
+      - targeted 254 tests, 2 PRE-EXISTING failures;
+      - one review: 3 MAJOR + 5 MINOR fixed; the re-check found no blocker.
+    - Open:
+      - P-2 measured, NOT implemented (OPEN);
+      - residual A-21: a refused attack outside the gate path still counts as progress;
+      - M4's identity had counted 9 unreadable replays as identical (helper fixed in c1d74cc).
+    - V1 readiness inventory (read-only): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_READINESS_INVENTORY.md`. Do not
+      implement any item before the user's prioritization after V3.
+    - Next (user): V3, the integrated M1-M5 lab assessment. It needs a plan and a grant; not requested.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
