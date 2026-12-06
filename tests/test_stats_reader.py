@@ -415,6 +415,42 @@ class TestLevelReferences(unittest.TestCase):
         self.assertEqual({ch: s for ch, s in seen.items() if s != [True, True]}, {})
         self.assertEqual(sorted(seen), list("1234567"))
 
+    def test_composed_crops_never_give_a_wrong_level(self):
+        # QA: each tight crop pasted into the real level box (its tile removed) at every placement over the tile
+        # span. Crops that cut the 11 x 13 tile border (3, 4, 5, 6, 45, 145) cannot read; none may give another level
+        box = cv2.imread(str(LEVELS_FIX / "level_2_box.png"))
+        frame = np.full((600, 800, 3), 38, np.uint8)
+        frame[600 - box.shape[0]:, :box.shape[1]] = box
+        reader = stats.StatsReader()
+        self.assertEqual(reader.read(frame).level, 2)
+        lx, ly = reader._lv_at
+        th, tw = reader.lv_tpl.shape
+        y0 = 600 - box.shape[0]
+        box, ly = box.copy(), ly - y0                    # work on the box alone
+        x0, rows = lx + tw, slice(ly - 3, ly + th + 3)
+        box[rows, x0:x0 + stats.TILE_SPAN + 2] = box[rows, x0 + 2:x0 + 3]       # plain box left of the tile
+        self.assertEqual(stats.level_tiles(box, (lx, ly), (th, tw)), [])
+        for name, case in self.cases.items():
+            if case["kind"] != "tile crop":
+                continue
+            crop = cv2.imread(str(LEVELS_FIX / name))
+            h, w = crop.shape[:2]
+            mid = ly - 2 + (th + 4 - h) // 2
+            for dy in range(-3, 4):
+                for dx in range(0, stats.TILE_SPAN - w + 1):
+                    g = box.copy()
+                    g[mid + dy:mid + dy + h, x0 + dx:x0 + dx + w] = crop
+                    level, _ = stats.parse_level(stats.level_tiles(g, (lx, ly), (th, tw)), self.tile)
+                    self.assertIn(level, (None, case["level"]), (name, dx, dy))
+
+    def test_unconfirmed_key_gives_none(self):
+        # every reference holds only at its measured offset: the same bitmap 1 px off (the '4' key is assembled from
+        # two partial crops, '4' and '5' are not confirmed end to end) has no reference, so the level reads None
+        for (bm, (ox, oy)), ch in self.tile.items():
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                with self.subTest(ch=ch, d=(dx, dy)):
+                    self.assertEqual(stats.parse_level([(0, bm, (ox + dx, oy + dy))], self.tile)[0], None)
+
 
 class TestNeedBounds(unittest.TestCase):
     def test_real_readings_pin_the_requirement(self):
