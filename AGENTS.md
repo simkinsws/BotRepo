@@ -1418,10 +1418,23 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - M4's identity had counted 9 unreadable replays as identical (helper fixed in c1d74cc).
     - V1 readiness inventory (read-only): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_READINESS_INVENTORY.md`. Do not
       implement any item before the user's prioritization after V3.
-    - Next (user): V3, the integrated M1-M5 lab assessment. PLANNED, NOT authorized:
-      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V3_INTEGRATION_VALIDATION_PLAN.md`.
-      - Blocks: FSoE, HHG II, Ant Tunnel IV; Monkey Swamp I optional.
-      - Storage NOT READY (9.69 of 10 GiB, 19.1 GiB free): the user's storage decision first, then one grant.
+    - V3, the integrated M1-M5 lab assessment (user-approved plan, storage decision and grant; code c99f25f;
+      report `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V3_INTEGRATION_VALIDATION_REPORT.md`): EXECUTED and STOPPED after
+      block B. Verdict FAIL by the pre-registered K1 rule; the user chose to stop. Block C (Ant Tunnel IV) not run;
+      grant revoked.
+      - Storage (user): video cap 15 GiB (ebb340f), free-disk floor 15 GiB unchanged.
+      - FSoE (2 x 300 s), safety PASS:
+        - EXP +2,580 / +3,340 (VM4 +2,020 / +2,140);
+        - M4.1 VALIDATED LIVE (a)-(c); M4.2 VALIDATED LIVE (one event).
+      - HHG II (2 x 300 s):
+        - the DRY ended at HP 81.6 %; the user restored HP by hand; the input started at 100 % with no second DRY
+          (user-approved);
+        - EXP +7,800 / +8,030 (baseline).
+      - K1 violation (HHG II S2): one burst on an in-reach HP bar (the planner's cached-scan path) while the R-B8 picture
+        was 1,004 ms old (limit 800). OPEN, the user's decision; not investigated.
+      - M1, M1b and M3 VALIDATED LIVE; M2, M5, P-12 and the ORM rungs NOT EXERCISED.
+      - B6 tick p95 256-274 ms in all 4 sessions (above the earlier maxima).
+      - Next: the user's review. No implementation; the V1 inventory is not updated before it.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
