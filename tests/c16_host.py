@@ -6,15 +6,20 @@ releases it through the real key-up primitive (Win32Keyboard.up).
 
 Real run (the test's TestRealKeyRelease, opt-in MSBOT_OS_INPUT_TEST=1 only):
   0. print "HOST <pid>" (this interpreter's pid: the one the guard watches; a venv python.exe launcher may sit above it)
-  1. refuse unless real OS input tests are enabled and no game client window exists (Cosmic lab client or Classic)
-  2. open OUR OWN Qt test window and bring it to the front (the tests/test_os_input.py loop); else refuse
+  1. refuse unless real OS input tests are enabled and no game client window exists (Cosmic lab client or Classic by
+     readable process name, or any visible window titled ...MapleStory...: fail closed)
+  2. open OUR OWN Qt test window and bring it to the front (the tests/test_os_input.py loop, ~3 s; the parent has
+     called AllowSetForegroundWindow for this pid); else refuse, naming the process whose window is in front
   3. --guard: start ReleaseGuard([KEY]) and wait until it is armed; no guard -> refuse (nothing sent)
   4. press KEY down ONLY through Win32Keyboard(authorize=<our own window is the foreground window>): the session-wide
      input owner and that foreground check are verified at the key-down, so the key-down can only reach this window
   5. print HELD and idle until the parent kills us, or until a STOP line / the end of stdin / --max-hold-s:
      then release KEY ourselves, disarm the guard, print CLEAN and exit 0 (a clean stop)
-Any refusal or error: print "REFUSED <code>: <reason>", send key-up for KEY (harmless) and exit with <code>. The guard
+Any refusal or error: FIRST send key-up for KEY (harmless when nothing is held), then print
+"REFUSED <code>: <reason> (<what was sent>)" (a broken stdout cannot skip the key-up) and exit with <code>. The guard
 is disarmed only after our own key-up succeeded; otherwise it stays armed and releases the key when we exit.
+The parent starts this host in its own process group (console Ctrl+C does not reach it); if the parent dies, the end of
+stdin is a clean stop (our own key-up).
 
 Offline run (--offline-fake, the test's offline class only): no window, no SendInput, no window enumeration; the key
 events go to a file and the guard must run in its existing --record mode (it then writes what it WOULD release)."""
@@ -32,6 +37,8 @@ KEY = "pagedown"     # the C-16 test key: a navigation key (scan 0x51 extended =
 VK = 0x22            # VK_NEXT: the virtual key GetAsyncKeyState reads for KEY
 TITLE = "msbot C-16 key-release test (not the game)"
 GAMES = (LAB_GAME_EXE, CLASSIC_GAME_EXE)                     # "no game active": neither client may have a window
+GAME_TITLE = "maplestory"     # fail closed by title too: a client whose process name cannot be read still matches
+FRONT_TRIES = 150             # the tests/test_os_input.py loop (50 x 20 ms there), here about 3 s
 EXIT_OK, EXIT_ARGS, EXIT_NO_FOREGROUND, EXIT_OWNED, EXIT_GAME, EXIT_NOT_ENABLED, EXIT_NO_GUARD, EXIT_ERROR = \
     0, 2, 4, 5, 6, 7, 8, 9
 SKIP_CODES = {EXIT_NO_FOREGROUND, EXIT_OWNED, EXIT_GAME, EXIT_NOT_ENABLED}    # a precondition, not a guard failure
@@ -40,24 +47,38 @@ HELD, CLEAN, REFUSED, STOP = "HELD", "CLEAN", "REFUSED", "STOP"
 
 # ---------------------------------------------------------------------------------------------- preconditions
 def top_level_windows():
-    """Every top-level window handle (visible or not)."""
+    """[(hwnd, visible, title)] for every top-level window (EnumWindows; reads only)."""
     from ctypes import wintypes
     u, out = ctypes.WinDLL("user32"), []
     proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def cb(hwnd, _):
-        out.append(int(hwnd or 0)); return True
+        n = u.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(max(n, 0) + 1)
+        if n > 0:
+            u.GetWindowTextW(hwnd, buf, n + 1)
+        out.append((int(hwnd or 0), bool(u.IsWindowVisible(hwnd)), buf.value)); return True
     if not u.EnumWindows(proto(cb), 0):
         raise OSError("EnumWindows failed")
     return out
 
 
 def game_windows(enum=None, process_name=None):
-    """Handles of top-level windows that belong to a game client. enum / process_name are injectable for tests."""
+    """Descriptions of top-level windows that may belong to a game client: the readable process name is either client,
+    OR the window is visible and its title contains GAME_TITLE (fail closed when a process name cannot be read).
+    enum / process_name are injectable for tests."""
     enum = enum or top_level_windows
     if process_name is None:
         from msbot.capture import window_process_name as process_name
-    return [h for h in enum() if (process_name(h) or "").strip().lower() in GAMES]
+    found = []
+    for hwnd, visible, title in enum():
+        try:
+            name = (process_name(hwnd) or "").strip().lower()
+        except Exception:
+            name = ""
+        if name in GAMES or (visible and GAME_TITLE in (title or "").lower()):
+            found.append(f"{name or 'process name unreadable'} {title!r}")
+    return found
 
 
 def owner_free(owner_factory=None):
@@ -78,7 +99,8 @@ def precondition_failure(games=game_windows, free=owner_free):
     except Exception as e:                                       # cannot verify -> do not start
         return f"cannot verify that no game client window exists ({e!r})"
     if found:
-        return f"a game client window is open ({len(found)} window(s)): close the game first"
+        return (f"a game client window may be open ({len(found)}: {'; '.join(found[:3])}): close both game clients "
+                f"and any window titled MapleStory first")
     try:
         ok = free()
     except Exception as e:
@@ -89,8 +111,26 @@ def precondition_failure(games=game_windows, free=owner_free):
 
 
 # ---------------------------------------------------------------------------------------------- windows and keyboards
+def foreground_process(user32=None, process_name=None):
+    """The foreground window's process name, for a refusal message (reads only), or 'unknown'."""
+    try:
+        u = user32 or ctypes.WinDLL("user32")
+        if process_name is None:
+            from msbot.capture import window_process_name as process_name
+        return process_name(u.GetForegroundWindow()) or "unknown"
+    except Exception:
+        return "unknown"
+
+
+class NoFront(Exception):
+    """The test window did not reach the front; .owner = the process name of the window that is in front."""
+
+    def __init__(self, owner):
+        super().__init__(owner); self.owner = owner
+
+
 class OwnWindow:
-    """OUR OWN Qt test window, brought to the front exactly like tests/test_os_input.py."""
+    """OUR OWN Qt test window, brought to the front with the tests/test_os_input.py loop (FRONT_TRIES times)."""
 
     def __init__(self):
         from PySide6.QtWidgets import QApplication, QWidget
@@ -98,7 +138,7 @@ class OwnWindow:
         self.w = QWidget(); self.w.setWindowTitle(TITLE); self.w.resize(420, 120); self.w.show()
         self.hwnd = int(self.w.winId())
         self.u = ctypes.WinDLL("user32")
-        for _ in range(50):
+        for _ in range(FRONT_TRIES):
             self.w.raise_(); self.w.activateWindow(); self.u.SetForegroundWindow(self.hwnd); self.app.processEvents()
             time.sleep(0.02)
             if self.u.GetForegroundWindow() == self.hwnd:
@@ -115,12 +155,14 @@ class OwnWindow:
 
 
 def own_window():
-    """The test window if it reached the foreground, else None (closed again)."""
+    """The test window if it reached the foreground; else it is closed again and NoFront is raised.
+    (No AttachThreadInput fallback: attaching to another process's input thread shares its key state.)"""
     w = OwnWindow()
     if w.is_foreground():
         return w
+    owner = foreground_process()
     w.close()
-    return None
+    raise NoFront(owner)
 
 
 class FakeWindow:
@@ -223,19 +265,26 @@ class _Refused(Exception):
 
 class _State:
     kb = guard = win = None
+    pressed = False
 
 
 def _refuse(st, code, why, say):
-    say(f"{REFUSED} {code}: {why}")
-    released = st.kb is None                                         # no keyboard: nothing can have been sent
+    """Key-up FIRST (a broken stdout must never skip it), then the guard, then the report, then the window."""
+    sent, released = "nothing was sent", st.kb is None               # no keyboard: nothing can have been sent
     if st.kb is not None:
         try:
             st.kb.up(KEY); released = True                           # harmless when nothing is held
-        except Exception:
-            pass
+            sent = ("the key was pressed, then released by our own key-up" if st.pressed
+                    else "no key-down; only a harmless key-up was sent")
+        except Exception as e:
+            sent = f"our key-up failed ({e!r}); an armed guard releases the key when this process ends"
     if st.guard is not None and st.guard.state == "armed" and released:
         st.guard.disarm()                                            # our key is up: a clean stop
     # own key-up failed: the guard stays armed and releases the key when this process ends
+    try:
+        say(f"{REFUSED} {code}: {why} ({sent})")
+    except Exception:
+        pass
     if st.win is not None:
         try:
             st.win.close()
@@ -253,36 +302,44 @@ def _start_guard(g, win):
     return bool(res and res[0])
 
 
-def _host(a, st, say, lines, env, games, window, keyboard, guard, clock):
+def _host(a, st, say, lines, env, games, window, keyboard, guard, clock, front_owner):
     fake = a.offline_fake is not None
     say(f"HOST {os.getpid()}")
     if not fake:
         if env.get("MSBOT_OS_INPUT_TEST") != "1":
-            raise _Refused(EXIT_NOT_ENABLED, "real OS input tests are not enabled: nothing was sent")
+            raise _Refused(EXIT_NOT_ENABLED, "real OS input tests are not enabled")
         try:
             found = (games or game_windows)()
         except Exception as e:
-            raise _Refused(EXIT_GAME, f"cannot verify that no game client window exists ({e!r}): nothing was sent")
+            raise _Refused(EXIT_GAME, f"cannot verify that no game client window exists ({e!r})")
         if found:
-            raise _Refused(EXIT_GAME, "a game client window is open: nothing was sent")
+            raise _Refused(EXIT_GAME, f"a game client window may be open ({'; '.join(found[:3])})")
     authorize = lambda: st.win is not None and st.win.is_foreground()               # noqa: E731
     st.kb = (keyboard or (lambda auth: FileKeyboard(a.offline_fake, auth) if fake else real_keyboard(auth)))(authorize)
-    st.win = (window or (FakeWindow if fake else own_window))()
+    try:
+        st.win = (window or (FakeWindow if fake else own_window))()
+    except NoFront as e:
+        raise _Refused(EXIT_NO_FOREGROUND, f"Windows did not bring the test window to the front (the foreground "
+                                           f"window belongs to {e.owner})")
     if st.win is None:
-        raise _Refused(EXIT_NO_FOREGROUND, "Windows did not bring the test window to the front: nothing was sent")
+        raise _Refused(EXIT_NO_FOREGROUND, "Windows did not bring the test window to the front")
     say(f"FOREGROUND {st.win.hwnd}")
     if a.guard:
         st.guard = (guard or guard_factory)([KEY], log=a.log, record=a.record)
         if not _start_guard(st.guard, st.win):
-            raise _Refused(EXIT_NO_GUARD, f"the release guard is not armed ({st.guard.state}): nothing was sent")
+            raise _Refused(EXIT_NO_GUARD, f"the release guard is not armed ({st.guard.state})")
         say(f"ARMED {getattr(getattr(st.guard, 'proc', None), 'pid', '')}".rstrip())
     try:
         st.kb.down(KEY)
     except InputOwnedElsewhere as e:
         raise _Refused(EXIT_OWNED, str(e))
     except InputRefused as e:
-        raise _Refused(EXIT_NO_FOREGROUND, f"{e} (the test window lost the front)")
-    say(HELD)
+        raise _Refused(EXIT_NO_FOREGROUND, f"{e} (the test window lost the front to {front_owner()})")
+    st.pressed = True
+    try:
+        say(HELD)
+    except Exception as e:                                           # -> _refuse: our key-up comes first
+        raise _Refused(EXIT_ERROR, f"could not report {HELD} ({e!r})")
     stop, end = stop_signal(lines), clock() + a.max_hold_s
     while not stop.is_set() and clock() < end:
         st.win.pump(); time.sleep(0.01)
@@ -294,13 +351,14 @@ def _host(a, st, say, lines, env, games, window, keyboard, guard, clock):
     return EXIT_OK if disarmed in (True, None) else EXIT_NO_GUARD
 
 
-def run(a, out=print, lines=None, env=None, games=None, window=None, keyboard=None, guard=None, clock=time.monotonic):
+def run(a, out=print, lines=None, env=None, games=None, window=None, keyboard=None, guard=None, clock=time.monotonic,
+        front_owner=foreground_process):
     """The host. Returns its exit code. Everything outside is injectable so the offline class can drive it with fakes."""
     say = (lambda s: out(s, flush=True)) if out is print else out
     st = _State()
     try:
         return _host(a, st, say, sys.stdin if lines is None else lines, os.environ if env is None else env,
-                     games, window, keyboard, guard, clock)
+                     games, window, keyboard, guard, clock, front_owner)
     except _Refused as r:
         return _refuse(st, r.code, r.why, say)
     except Exception as e:
