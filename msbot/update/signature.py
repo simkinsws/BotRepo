@@ -36,7 +36,8 @@ _LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800
 
 
 class Verifier:
-    """One trusted public key. verify() returns True only for a valid signature of `message` by that key."""
+    """One trusted public key. verify() returns True only for a valid signature of `message` by that key. Callers
+    accept only instances of this class and only a result that `is True` (a truthy non-bool counts as invalid)."""
 
     def verify(self, message: bytes, signature: bytes) -> bool:
         raise NotImplementedError
@@ -58,7 +59,10 @@ def _load():
                        ("BCryptImportKeyPair", (handle, handle, text, ctypes.POINTER(handle), buf, ulong, ulong)),
                        ("BCryptDestroyKey", (handle,)),
                        ("BCryptVerifySignature", (handle, ctypes.c_void_p, buf, ulong, buf, ulong, ulong))):
-        fn = getattr(dll, name)
+        try:
+            fn = getattr(dll, name)
+        except AttributeError as e:                       # an export missing: fail closed like a missing DLL
+            raise VerifierUnavailable(f"bcrypt.dll lacks {name}") from e
         fn.argtypes, fn.restype = args, ctypes.c_long
     return dll
 

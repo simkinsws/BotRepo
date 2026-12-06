@@ -2,7 +2,9 @@
 
 Known-answer test: RFC 6979 appendix A.2.5 (NIST P-256, SHA-256). Its private key is published in the RFC, so the
 key is a PUBLIC TEST VECTOR, never a trusted key. Other tests use ephemeral CNG keys (tests.update_helpers)."""
+import ctypes
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -114,6 +116,71 @@ class Keys(unittest.TestCase):
     def test_interface_is_abstract(self):
         with self.assertRaises(NotImplementedError):
             signature.Verifier().verify(b"m", bytes(64))
+
+
+class _StatusApi:
+    """The real CNG prototypes, except that BCryptVerifySignature returns a chosen NTSTATUS (signed, as the c_long
+    restype returns it)."""
+
+    def __init__(self, real, status):
+        self._real, self.status, self.calls = real, status, 0
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def BCryptVerifySignature(self, *args):
+        self.calls += 1
+        return ctypes.c_long(self.status).value
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows CNG")
+class FailClosed(unittest.TestCase):
+    """Only a definite STATUS_SUCCESS is valid; a CNG that cannot load gives False; bcrypt.dll comes from System32."""
+
+    def setUp(self):
+        self.v = CngEcdsaP256Verifier(RFC6979_PUBLIC)
+        self.sig = RFC6979_SIGNATURES[b"sample"]                    # a VALID signature: only the status decides
+
+    def verify_with_status(self, status):
+        api = _StatusApi(signature.cng(), status)
+        with mock.patch.object(signature, "cng", return_value=api):
+            result = self.v.verify(b"sample", self.sig)
+        self.assertEqual(api.calls, 1)
+        return result
+
+    def test_success_status_through_the_double_is_valid(self):     # control: the double is in the path
+        self.assertIs(self.verify_with_status(0), True)
+
+    def test_informational_and_error_statuses_are_invalid(self):
+        for status in (0x00000103,                                  # STATUS_PENDING: positive, informational
+                       0xC000000D,                                  # STATUS_INVALID_PARAMETER
+                       0xC000A000):                                 # STATUS_INVALID_SIGNATURE
+            with self.subTest(status=hex(status)):
+                if status == 0xC000A000:
+                    self.assertIs(self.verify_with_status(status), False)
+                else:
+                    with self.assertLogs("msbot.update.signature", "WARNING"):
+                        self.assertIs(self.verify_with_status(status), False)
+
+    def test_dll_load_failure_inside_verify_gives_false(self):
+        with mock.patch.object(signature, "_api", None), \
+                mock.patch.object(signature.ctypes, "WinDLL", side_effect=OSError("load failed")), \
+                self.assertLogs("msbot.update.signature", "WARNING"):
+            self.assertIs(self.v.verify(b"sample", self.sig), False)
+
+    def test_missing_export_fails_closed(self):
+        with mock.patch.object(signature, "_api", None), \
+                mock.patch.object(signature.ctypes, "WinDLL", return_value=types.SimpleNamespace()):
+            with self.assertRaises(VerifierUnavailable):
+                CngEcdsaP256Verifier(RFC6979_PUBLIC)
+            with self.assertLogs("msbot.update.signature", "WARNING"):
+                self.assertIs(self.v.verify(b"sample", self.sig), False)
+
+    def test_bcrypt_is_loaded_from_system32_only(self):
+        with mock.patch.object(signature, "_api", None), \
+                mock.patch.object(signature.ctypes, "WinDLL", wraps=ctypes.WinDLL) as windll:
+            signature.cng()
+        windll.assert_called_once_with("bcrypt.dll", winmode=0x00000800)   # LOAD_LIBRARY_SEARCH_SYSTEM32
 
 
 if __name__ == "__main__":
