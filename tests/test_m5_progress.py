@@ -46,9 +46,10 @@ def ready(c, p, progress_t=0.0):
     return c
 
 
-def run_combat(body, seconds, cfg=COMBAT, monsters=None):
+def run_combat(body, seconds, cfg=COMBAT, monsters=None, no_burst=False):
     """J.run with the combat session: an R-B8-like source with fresh pictures - empty (never a monster) unless
-    monsters(t, k) gives the screen monsters of a picture."""
+    monsters(t, k) gives the screen monsters of a picture. no_burst: after every tick the controller hears that no
+    burst went out (as from an attack gate that never sends), so no ATTACK decision counts as progress."""
     kb, es, clk, eng = T.rig(True)
     c = J.ctl(cfg)
     ses = SmartPatrolSession(c, eng, es, tempfile.mkdtemp(), ExecConfig(allow_attack=False),
@@ -62,6 +63,8 @@ def run_combat(body, seconds, cfg=COMBAT, monsters=None):
         mons = () if monsters is None else tuple(monsters(clk.t, k))
         rec = ses.tick(o, (J.OFF[0], J.OFF[1], 0.9), MonsterView("rb8", True, mons, clk.t, k))
         rec["body"] = body.plat; recs.append(rec)
+        if no_burst:
+            c.no_burst()
         eng.check_leases()
         new = kb.events[n:]; n = len(kb.events)
         pressed = {key for e, key in new if e == "down"}
@@ -245,13 +248,14 @@ class TestClosedLoop(unittest.TestCase):
         self.assertFalse(goal_starts(recs))
 
     def test_never_while_engaged(self):
-        """a monster stands in front of the character for the whole run and no burst ever goes out (attacks not
-        allowed: every ATTACK mark is withdrawn, so the clock sees no attack): the stall time passes, but an engaged
-        bot never starts a progress goal."""
+        """a monster stands in front of the character for the whole run and no burst ever goes out (every ATTACK mark
+        is withdrawn, so the clock sees no attack): the stall time passes, but an engaged bot never starts a progress
+        goal (re-check MINOR-5: the run must really pass STALL_S without progress)."""
         mon = MonsterObs("m", 440.0, 450.0, (420, 410, 460, 450), 0.9, "left")
-        c, recs = run_combat(J.Body(0, 40.0, unlandable={13}), 150.0, monsters=lambda t, k: (mon,))
+        c, recs = run_combat(J.Body(0, 40.0, unlandable={13}), 150.0, monsters=lambda t, k: (mon,), no_burst=True)
         engaged = [r for r in recs if r["state"] in ("APPROACH", "ATTACK")]
         self.assertGreater(len(engaged), 0.8 * len(recs), {r["state"] for r in recs})
+        self.assertGreaterEqual(recs[-1]["t"] - c._last_progress(), SG.STALL_S + 30.0)   # stalled for > 90 s
         self.assertFalse(goal_starts(recs))
 
 
