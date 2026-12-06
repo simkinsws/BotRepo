@@ -7,7 +7,8 @@ releases it through the real key-up primitive (Win32Keyboard.up).
 Real run (the test's TestRealKeyRelease, opt-in MSBOT_OS_INPUT_TEST=1 only):
   0. print "HOST <pid>" (this interpreter's pid: the one the guard watches; a venv python.exe launcher may sit above it)
   1. refuse unless real OS input tests are enabled and no game client window exists (Cosmic lab client or Classic by
-     readable process name, or any visible window titled ...MapleStory...: fail closed)
+     readable process name, a visible window titled exactly "MapleStory", or an unreadable process whose window title
+     contains "MapleStory": fail closed; see game_windows)
   2. open OUR OWN Qt test window and bring it to the front (the tests/test_os_input.py loop, ~3 s; the parent has
      called AllowSetForegroundWindow for this pid); else refuse, naming the process whose window is in front
   3. --guard: start ReleaseGuard([KEY]) and wait until it is armed; no guard -> refuse (nothing sent)
@@ -37,7 +38,7 @@ KEY = "pagedown"     # the C-16 test key: a navigation key (scan 0x51 extended =
 VK = 0x22            # VK_NEXT: the virtual key GetAsyncKeyState reads for KEY
 TITLE = "msbot C-16 key-release test (not the game)"
 GAMES = (LAB_GAME_EXE, CLASSIC_GAME_EXE)                     # "no game active": neither client may have a window
-GAME_TITLE = "maplestory"     # fail closed by title too: a client whose process name cannot be read still matches
+GAME_TITLE = "maplestory"     # by title too (game_windows): the exact game title, or contained when the name is unreadable
 FRONT_TRIES = 150             # the tests/test_os_input.py loop (50 x 20 ms there), here about 3 s
 EXIT_OK, EXIT_ARGS, EXIT_NO_FOREGROUND, EXIT_OWNED, EXIT_GAME, EXIT_NOT_ENABLED, EXIT_NO_GUARD, EXIT_ERROR = \
     0, 2, 4, 5, 6, 7, 8, 9
@@ -64,8 +65,11 @@ def top_level_windows():
 
 
 def game_windows(enum=None, process_name=None):
-    """Descriptions of top-level windows that may belong to a game client: the readable process name is either client,
-    OR the window is visible and its title contains GAME_TITLE (fail closed when a process name cannot be read).
+    """Descriptions of top-level windows that may belong to a game client (fail closed). A window matches when:
+      - its readable process name is either client; OR
+      - it is visible and its title, stripped and case-insensitive, EQUALS GAME_TITLE (the game's own window title, as
+        msbot/capture.py WindowSource prefers it: browser tabs, folders and consoles only CONTAIN the word); OR
+      - its process name is UNREADABLE (None or an error) and its title CONTAINS GAME_TITLE.
     enum / process_name are injectable for tests."""
     enum = enum or top_level_windows
     if process_name is None:
@@ -76,7 +80,8 @@ def game_windows(enum=None, process_name=None):
             name = (process_name(hwnd) or "").strip().lower()
         except Exception:
             name = ""
-        if name in GAMES or (visible and GAME_TITLE in (title or "").lower()):
+        t = (title or "").strip().lower()
+        if name in GAMES or (visible and t == GAME_TITLE) or (not name and GAME_TITLE in t):
             found.append(f"{name or 'process name unreadable'} {title!r}")
     return found
 
@@ -100,7 +105,7 @@ def precondition_failure(games=game_windows, free=owner_free):
         return f"cannot verify that no game client window exists ({e!r})"
     if found:
         return (f"a game client window may be open ({len(found)}: {'; '.join(found[:3])}): close both game clients "
-                f"and any window titled MapleStory first")
+                f"first")
     try:
         ok = free()
     except Exception as e:

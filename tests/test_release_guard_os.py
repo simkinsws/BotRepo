@@ -421,15 +421,27 @@ class TestHarnessOffline(unittest.TestCase):
                          ["heavenms-localhost-window.exe ''", "maplestory.exe 'MapleStory'"])   # by process name
         self.assertEqual(H.game_windows(enum=lambda: [w for w in wins if w[0] in (1, 4, 5)], process_name=names.get),
                          [])
-        # fail closed by title: the process name cannot be read (None or an error) but the visible title matches
-        titled = [(4, True, "MAPLESTORY v83"), (6, True, "Cosmic - maplestory"), (7, False, "MapleStory (hidden)")]
-        self.assertEqual(H.game_windows(enum=lambda: titled, process_name=names.get),
-                         ["process name unreadable 'MAPLESTORY v83'", "process name unreadable 'Cosmic - maplestory'"])
-        self.assertEqual(len(H.game_windows(enum=lambda: titled, process_name=unreadable)), 2)
+        # by title, the rule msbot/capture.py WindowSource uses for the game window
+        folder = r"C:\GIT\MapleStoryFarmingBot - PowerShell"
+        readable = {10: "explorer.exe", 11: "powershell.exe", 12: None, 13: "python.exe", 14: "claude.exe"}
+        cases = [((10, True, " MapleStory "), True),     # the exact title, readable non-client name: refused
+                 ((10, False, "MapleStory"), False),     # ... but not while the window is hidden
+                 ((11, True, folder), False),            # contains the word, readable name: allowed
+                 ((14, True, "MapleStoryFarmingBot - Claude"), False),
+                 ((12, True, folder), True),             # the same title, unreadable name (None): refused
+                 ((12, False, folder), True),            # ... visible or not
+                 ((13, True, H.TITLE), False),           # our own test window: allowed
+                 ((12, True, H.TITLE), False)]           # ... even with an unreadable name
+        for win, refused in cases:
+            with self.subTest(win=win):
+                self.assertEqual(bool(H.game_windows(enum=lambda: [win], process_name=readable.get)), refused)
+        self.assertEqual(H.game_windows(enum=lambda: [(11, True, folder)], process_name=unreadable),
+                         [f"process name unreadable {folder!r}"])                # unreadable by an error: refused
+        self.assertEqual(H.game_windows(enum=lambda: [(13, True, H.TITLE)], process_name=unreadable), [])
         self.assertNotIn(H.GAME_TITLE, H.TITLE.lower())                          # our own test window never matches
 
     def test_the_host_refuses_on_a_title_match(self):
-        names = {9: None}
+        names = {9: "explorer.exe"}                                              # readable, not a client: exact title
         games = lambda: H.game_windows(enum=lambda: [(9, True, "MapleStory")], process_name=names.get)  # noqa: E731
         code, out = self.run_host(games=games, keyboard=never, window=never, guard=never)
         self.assertEqual(code, H.EXIT_GAME); self.assertIn("'MapleStory'", out[-1])
