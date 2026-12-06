@@ -10,16 +10,17 @@ still has them. This module, the same code for every map (no map-specific value 
                           = one non-wall WZ foothold and every rope = one WZ ladderRope within TOL minimap px (both
                           ways, counts equal). Walls (vertical footholds) are not in the dataset: counted, not compared.
   enrichment(...)         the GENERATED per-map sidecar: scale, minimap / world frame, per-rope ladder flag and WZ id,
-                          per-floor WZ foothold (layer, group, id, prev, next) and flags, with provenance (the WZ file's
-                          path relative to the Cosmic root and its SHA-256, the dataset files' SHA-256, GENERATOR).
+                          per-floor WZ foothold (layer, group, id, prev, next) and flags, the map's fieldLimit bits
+                          (info; e.g. CANNOTJUMPDOWN), with provenance (the WZ file's path relative to the Cosmic root
+                          and its SHA-256, the dataset files' SHA-256, GENERATOR).
 Nothing here reads the game, sends input or writes anything; the WZ files are only read. A map whose data disagree is
 reported, never forced through (msbot.map_import)."""
 import hashlib
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
-GENERATOR = "msbot.wz_map 1"
-SCHEMA = 1
+GENERATOR = "msbot.wz_map 2"
+SCHEMA = 2                # 2: + field_limit
 TOL = 0.1                 # minimap px: the dataset stores 0.1 px (FSoE check: max error 0.05); a little float slack
 WZ_MAP_DIR = PurePosixPath("wz/Map.wz/Map")
 GEOMETRY_KEYS = ("x1", "y1", "x2", "y2", "prev", "next")
@@ -196,11 +197,14 @@ def enrichment(mid, wz, check, wz_rel, wz_sha, json_sha, png_sha):
                      canvas=mm["canvas"]),
         scale=float(2 ** mm["mag"]),                   # screen (= world) px per minimap px
         world=dict(left=-mm["centerX"], top=-mm["centerY"], width=mm["width"], height=mm["height"]),
-        ropes=ropes, floors=floors, floor_flags=flags, walls=check["stats"]["wz_walls"], check=check["stats"])
+        ropes=ropes, floors=floors, floor_flags=flags, walls=check["stats"]["wz_walls"], check=check["stats"],
+        field_limit=int(wz["info"].get("fieldLimit") or 0))    # the map's fieldLimit bits (0 when the WZ has none)
 
 
 def summary(sidecar):
-    """the compact per-map join for catalog.json: scale, mag, ladder rope indexes, flagged floors."""
+    """the compact per-map join for catalog.json: scale, mag, ladder rope indexes, flagged floors, fieldLimit bits
+    (None for a schema-1 sidecar, which did not carry them: unknown, not 0)."""
     return dict(scale=sidecar["scale"], mag=sidecar["minimap"]["mag"],
                 ladders=[i for i, r in enumerate(sidecar["ropes"]) if r["ladder"]],
-                floor_flags=sidecar["floor_flags"], walls=sidecar["walls"], generator=sidecar["generator"])
+                floor_flags=sidecar["floor_flags"], walls=sidecar["walls"], generator=sidecar["generator"],
+                field_limit=sidecar.get("field_limit"))

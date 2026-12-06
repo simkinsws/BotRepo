@@ -1,7 +1,7 @@
 """Generic map coverage (2026-12-06): the WZ cross-check and enrichment (msbot.wz_map), the importer's WZ classes
 (msbot.map_import with cosmic_root), the catalog's WZ semantics (msbot.geometry_catalog) and Smart Patrol's use of them
 (msbot.smart_patrol.map_data: the map scale, ladder flags on the graph's ropes, no drop-through over a forbidFallDown
-floor). Synthetic WZ files are written from catalog geometry (no Cosmic folder needed); the lab server's real WZ data
+floor or anywhere on a map whose fieldLimit forbids down-jumps). Synthetic WZ files are written from catalog geometry (no Cosmic folder needed); the lab server's real WZ data
 is used where present. Temp catalogs only - the repository catalog is only read."""
 import hashlib
 import json
@@ -58,7 +58,7 @@ def geo_of(mid):
 
 
 def fake_wz(geo, png_size, path, mag=4, cx=2000, cy=400, ladders=(), flags=None, walls=0, reverse=(), extra_rope=False,
-            no_minimap=False):
+            no_minimap=False, field_limit=None):
     """a WZ XML whose geometry converts back to `geo` within the dataset's rounding (world = px * 2^mag - center)."""
     s = 2 ** mag; w = lambda v, c: round(v * s - c)                                         # noqa: E731
     fh = []
@@ -82,8 +82,9 @@ def fake_wz(geo, png_size, path, mag=4, cx=2000, cy=400, ladders=(), flags=None,
         f'<imgdir name="miniMap"><canvas name="canvas" width="{png_size[0]}" height="{png_size[1]}"></canvas>'
         f'<int name="width" value="{round(geo["w"] * s)}"/><int name="height" value="{round(geo["h"] * s)}"/>'
         f'<int name="centerX" value="{cx}"/><int name="centerY" value="{cy}"/><int name="mag" value="{mag}"/></imgdir>')
+    fl = "" if field_limit is None else f'<int name="fieldLimit" value="{field_limit}"/>'
     xml = (f'<?xml version="1.0" encoding="UTF-8"?><imgdir name="x.img"><imgdir name="info"><int name="version" '
-           f'value="10"/></imgdir><imgdir name="foothold"><imgdir name="1"><imgdir name="0">{"".join(fh)}</imgdir>'
+           f'value="10"/>{fl}</imgdir><imgdir name="foothold"><imgdir name="1"><imgdir name="0">{"".join(fh)}</imgdir>'
            f'</imgdir></imgdir><imgdir name="ladderRope">{lr}</imgdir>{mm}</imgdir>')
     path.parent.mkdir(parents=True, exist_ok=True); path.write_text(xml, encoding="utf-8")
     return path
@@ -115,6 +116,15 @@ class TestCrossCheck(_Tmp):
         self.assertEqual(len(e["floors"]), len(geo["floors"])); self.assertEqual(e["walls"], 3)
         self.assertEqual(e["provenance"]["wz"], {"path": "wz/x.img.xml", "sha256": "a" * 64})
         self.assertEqual(WZ.summary(e)["ladders"], [2])
+        self.assertEqual((e["field_limit"], WZ.summary(e)["field_limit"]), (0, 0))      # no fieldLimit in the WZ: 0
+
+    def test_the_map_field_limit_is_carried(self):
+        geo = geo_of(MG); wz = self.wz(MG, field_limit=0x20000 | 0x2)
+        c = WZ.cross_check(geo, png_size(MG), wz)
+        e = WZ.enrichment(MG, wz, c, "p", "a", "b", "c")
+        self.assertEqual((e["field_limit"], WZ.summary(e)["field_limit"]), (0x20002, 0x20002))
+        old = dict(e); del old["field_limit"]                                # a schema-1 sidecar: unknown, not 0
+        self.assertIsNone(WZ.summary(old)["field_limit"])
 
     def test_the_scale_follows_mag(self):
         geo = geo_of(MG); wz = self.wz(MG, mag=5)
@@ -256,6 +266,7 @@ class TestRepositoryCatalog(unittest.TestCase):
             w = self.cat.maps[mid]["wz"]
             self.assertEqual(w["scale"], 2.0 ** w["mag"], mid)
             self.assertEqual(len(self.cat.ladders(mid)), self.cat.maps[mid]["ropes"], mid)
+            self.assertIsNotNone(self.cat.field_limit(mid), mid)
         self.assertEqual([i for i, v in enumerate(self.cat.ladders(FSOE)) if v], [2])
 
     def test_sidecars_name_no_developer_path(self):
@@ -321,6 +332,26 @@ class TestSmartPatrolUse(unittest.TestCase):
             removed += sum(1 for p, es in JM.drop_edges(plain, jump).items() for e in es
                            if e.kind == "drop" and any(w.no_fall_at(p, e.lo + 0.5 * k) for k in range(int((e.hi - e.lo) / 0.5) + 1)))
         self.assertGreater(removed, 0)
+
+    def test_a_map_whose_field_limit_forbids_down_jumps_plans_no_drop_through(self):
+        """every map whose WZ fieldLimit has CANNOTJUMPDOWN (real WZ data): no drop-through candidate at all, walk-off
+        candidates unchanged; the same geometry without the semantics has drop-throughs (the rule removes them)."""
+        maps = [m for m in self.cat.valid() if (self.cat.field_limit(m) or 0) & map_data.CANNOT_JUMP_DOWN]
+        self.assertTrue(maps)
+        self.assertFalse(set(maps) & set(DEV_MAPS))                         # the development maps are not affected
+        jump = JM.rise_px(16.0) - JM.MARGIN; removed = 0
+        edges = lambda w: {(p, e.to, e.kind, e.lo, e.hi) for p, es in JM.drop_edges(w, jump).items() for e in es}  # noqa: E731
+        for mid in maps:
+            j, _, info = map_data.load(self.cat, mid, FarmConfig())
+            self.assertTrue(info["no_jump_down"], mid)
+            a, b = edges(World(GG.load(src(mid)))), edges(World(j))
+            self.assertFalse([e for e in b if e[2] == "drop"], mid)
+            self.assertEqual({e for e in a if e[2] != "drop"}, {e for e in b if e[2] != "drop"}, mid)
+            removed += len(a - b)
+        self.assertGreater(removed, 0)
+        geo, fc, _ = map_data.load(self.cat, maps[0], FarmConfig())          # the controller's planned and exit drops
+        ctl = Controller(geo, fc, SmartPatrolConfig(enabled=True))
+        self.assertFalse([e for d in (ctl.drop_edges, ctl.exit_drops) for es in d.values() for e in es if e.kind == "drop"])
 
     def test_a_rope_top_beside_a_joined_gap_no_longer_crashes_the_drop_planner(self):
         """8 imported maps raised TypeError in jumps.drop_edges (a rope top next to a gap inside a joined span)."""

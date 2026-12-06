@@ -35,7 +35,7 @@ from . import wz_map as WZ
 
 log = logging.getLogger("msbot.geometry_catalog")
 ROOT = Path(__file__).resolve().parent.parent / "geometry_catalog"
-SCHEMA = 3                       # 3: optional per-map "wz" (enrichment sidecars, 2026-12-06)
+SCHEMA = 4                       # 3: optional per-map "wz" (enrichment sidecars, 2026-12-06); 4: + wz.field_limit
 ENRICH_DIR = "enrichment"        # geometry_catalog/enrichment/<map id>.json (GENERATED, msbot.wz_map)
 
 
@@ -244,6 +244,11 @@ class Catalog:
         """{floor index: {WZ foothold flag: value}} of the flagged floors (e.g. forbidFallDown), or None if unknown."""
         w = (self.maps.get(mid) or {}).get("wz")
         return None if w is None else {int(i): dict(f) for i, f in w["floor_flags"].items()}
+
+    def field_limit(self, mid):
+        """the map's WZ fieldLimit bits (info; e.g. 0x20000 CANNOTJUMPDOWN), or None if unknown."""
+        w = (self.maps.get(mid) or {}).get("wz")
+        return None if w is None or w.get("field_limit") is None else int(w["field_limit"])
 
     def enrichment(self, mid):
         """the map's full enrichment sidecar (msbot.wz_map.enrichment) or None; read on demand."""

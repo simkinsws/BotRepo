@@ -1,6 +1,6 @@
 {
- "schema": 3,
- "fingerprint": "a9214abd6b929edc666fe30181b3b980b5bfb013",
+ "schema": 4,
+ "fingerprint": "98ec0c57edbb210ed3c08dece7b0ebe6be5ee7bf",
  "clients": [
   "cosmic"
  ],
@@ -31,7 +31,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 2,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8260
    },
    "enrichment": "enrichment/000040000.json"
   },
@@ -62,7 +63,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 34,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/000040001.json"
   },
@@ -97,7 +99,8 @@
     ],
     "floor_flags": {},
     "walls": 35,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/000040002.json"
   },
@@ -127,7 +130,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/000050000.json"
   },
@@ -159,7 +163,8 @@
     ],
     "floor_flags": {},
     "walls": 47,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/000050001.json"
   },
@@ -192,7 +197,8 @@
     ],
     "floor_flags": {},
     "walls": 43,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8196
    },
    "enrichment": "enrichment/000060000.json"
   },
@@ -225,7 +231,8 @@
     ],
     "floor_flags": {},
     "walls": 23,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8196
    },
    "enrichment": "enrichment/001000000.json"
   },
@@ -260,7 +267,8 @@
     ],
     "floor_flags": {},
     "walls": 54,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/001000004.json"
   },
@@ -293,7 +301,8 @@
     ],
     "floor_flags": {},
     "walls": 58,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/001000005.json"
   },
@@ -324,7 +333,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 42,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8196
    },
    "enrichment": "enrichment/001000006.json"
   },
@@ -355,7 +365,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 18,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/001010000.json"
   },
@@ -386,7 +397,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 41,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8196
    },
    "enrichment": "enrichment/001010004.json"
   },
@@ -416,7 +428,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8260
    },
    "enrichment": "enrichment/001020000.json"
   },
@@ -447,7 +460,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 16,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/001020001.json"
   },
@@ -479,7 +493,8 @@
     ],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8196
    },
    "enrichment": "enrichment/002000000.json"
   },
@@ -513,7 +528,8 @@
     ],
     "floor_flags": {},
     "walls": 90,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100000000.json"
   },
@@ -546,7 +562,8 @@
     ],
     "floor_flags": {},
     "walls": 14,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100000001.json"
   },
@@ -577,7 +594,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 31,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/100000002.json"
   },
@@ -608,7 +626,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 35,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/100000003.json"
   },
@@ -645,7 +664,8 @@
     ],
     "floor_flags": {},
     "walls": 38,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/100000004.json"
   },
@@ -675,7 +695,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8264
    },
    "enrichment": "enrichment/100000005.json"
   },
@@ -708,7 +729,8 @@
     ],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/100000006.json"
   },
@@ -744,7 +766,8 @@
     ],
     "floor_flags": {},
     "walls": 63,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100000100.json"
   },
@@ -772,7 +795,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 10,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100000101.json"
   },
@@ -805,7 +829,8 @@
     ],
     "floor_flags": {},
     "walls": 68,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 524288
    },
    "enrichment": "enrichment/100000200.json"
   },
@@ -839,7 +864,8 @@
     ],
     "floor_flags": {},
     "walls": 119,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 2
    },
    "enrichment": "enrichment/100000202.json"
   },
@@ -887,7 +913,8 @@
     ],
     "floor_flags": {},
     "walls": 64,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/100000203.json"
   },
@@ -924,7 +951,8 @@
     ],
     "floor_flags": {},
     "walls": 62,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100010000.json"
   },
@@ -954,7 +982,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 36,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100010100.json"
   },
@@ -988,7 +1017,8 @@
     ],
     "floor_flags": {},
     "walls": 41,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100020000.json"
   },
@@ -1023,7 +1053,8 @@
     ],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 262216
    },
    "enrichment": "enrichment/100020100.json"
   },
@@ -1059,7 +1090,8 @@
     ],
     "floor_flags": {},
     "walls": 130,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100030000.json"
   },
@@ -1092,7 +1124,8 @@
     ],
     "floor_flags": {},
     "walls": 26,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100030001.json"
   },
@@ -1125,7 +1158,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040000.json"
   },
@@ -1222,7 +1256,8 @@
      }
     },
     "walls": 207,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040001.json"
   },
@@ -1314,7 +1349,8 @@
      }
     },
     "walls": 209,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040002.json"
   },
@@ -1403,7 +1439,8 @@
      }
     },
     "walls": 206,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040003.json"
   },
@@ -1480,7 +1517,8 @@
      }
     },
     "walls": 205,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040004.json"
   },
@@ -1511,7 +1549,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040100.json"
   },
@@ -1541,7 +1580,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 48,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040101.json"
   },
@@ -1634,7 +1674,8 @@
      }
     },
     "walls": 222,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040102.json"
   },
@@ -1665,7 +1706,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 68,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040103.json"
   },
@@ -1754,7 +1796,8 @@
      }
     },
     "walls": 228,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040104.json"
   },
@@ -1785,7 +1828,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 52,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040105.json"
   },
@@ -1816,7 +1860,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 48,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040106.json"
   },
@@ -1847,7 +1892,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 44,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100040110.json"
   },
@@ -1880,7 +1926,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/100050000.json"
   },
@@ -1910,7 +1957,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 218,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/101000100.json"
   },
@@ -1940,7 +1988,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 232,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/101000101.json"
   },
@@ -1973,7 +2022,8 @@
     ],
     "floor_flags": {},
     "walls": 232,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/101000102.json"
   },
@@ -2001,7 +2051,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 60,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/101000103.json"
   },
@@ -2029,7 +2080,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 168,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/101000104.json"
   },
@@ -2057,7 +2109,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 1,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101000300.json"
   },
@@ -2089,7 +2142,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101010000.json"
   },
@@ -2124,7 +2178,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101010100.json"
   },
@@ -2159,7 +2214,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101010101.json"
   },
@@ -2194,7 +2250,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101010102.json"
   },
@@ -2222,7 +2279,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 1,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101010103.json"
   },
@@ -2255,7 +2313,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020000.json"
   },
@@ -2349,7 +2408,8 @@
      }
     },
     "walls": 250,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020001.json"
   },
@@ -2423,7 +2483,8 @@
      }
     },
     "walls": 250,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020002.json"
   },
@@ -2503,7 +2564,8 @@
      }
     },
     "walls": 214,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020003.json"
   },
@@ -2547,7 +2609,8 @@
      }
     },
     "walls": 214,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020004.json"
   },
@@ -2597,7 +2660,8 @@
      }
     },
     "walls": 204,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020005.json"
   },
@@ -2719,7 +2783,8 @@
      }
     },
     "walls": 213,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020006.json"
   },
@@ -2805,7 +2870,8 @@
      }
     },
     "walls": 207,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020007.json"
   },
@@ -2891,7 +2957,8 @@
      }
     },
     "walls": 219,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020008.json"
   },
@@ -2938,7 +3005,8 @@
      }
     },
     "walls": 210,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020009.json"
   },
@@ -2985,7 +3053,8 @@
      }
     },
     "walls": 208,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101020010.json"
   },
@@ -3018,7 +3087,8 @@
     ],
     "floor_flags": {},
     "walls": 81,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030000.json"
   },
@@ -3048,7 +3118,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 30,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030001.json"
   },
@@ -3079,7 +3150,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 10,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030100.json"
   },
@@ -3114,7 +3186,8 @@
     ],
     "floor_flags": {},
     "walls": 1,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030101.json"
   },
@@ -3155,7 +3228,8 @@
     ],
     "floor_flags": {},
     "walls": 4,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030102.json"
   },
@@ -3187,7 +3261,8 @@
     ],
     "floor_flags": {},
     "walls": 1,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030103.json"
   },
@@ -3227,7 +3302,8 @@
     ],
     "floor_flags": {},
     "walls": 1,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030104.json"
   },
@@ -3261,7 +3337,8 @@
     ],
     "floor_flags": {},
     "walls": 5,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030105.json"
   },
@@ -3292,7 +3369,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 2,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030106.json"
   },
@@ -3325,7 +3403,8 @@
     ],
     "floor_flags": {},
     "walls": 6,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030107.json"
   },
@@ -3359,7 +3438,8 @@
     ],
     "floor_flags": {},
     "walls": 5,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030108.json"
   },
@@ -3392,7 +3472,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030109.json"
   },
@@ -3428,7 +3509,8 @@
     ],
     "floor_flags": {},
     "walls": 128,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030110.json"
   },
@@ -3463,7 +3545,8 @@
     ],
     "floor_flags": {},
     "walls": 125,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030111.json"
   },
@@ -3496,7 +3579,8 @@
     ],
     "floor_flags": {},
     "walls": 122,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030112.json"
   },
@@ -3527,7 +3611,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 10,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030200.json"
   },
@@ -3558,7 +3643,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 10,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030300.json"
   },
@@ -3590,7 +3676,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 19,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030400.json"
   },
@@ -3621,7 +3708,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 17,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030401.json"
   },
@@ -3653,7 +3741,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 19,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030402.json"
   },
@@ -3685,7 +3774,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 19,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030403.json"
   },
@@ -3716,7 +3806,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 21,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030404.json"
   },
@@ -3747,7 +3838,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 34,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030405.json"
   },
@@ -3781,7 +3873,8 @@
     ],
     "floor_flags": {},
     "walls": 25,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101030406.json"
   },
@@ -3814,7 +3907,8 @@
     ],
     "floor_flags": {},
     "walls": 50,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101040000.json"
   },
@@ -3845,7 +3939,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 70,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101040001.json"
   },
@@ -3878,7 +3973,8 @@
     ],
     "floor_flags": {},
     "walls": 30,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101040002.json"
   },
@@ -3908,7 +4004,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 33,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/101040003.json"
   },
@@ -3942,7 +4039,8 @@
     ],
     "floor_flags": {},
     "walls": 43,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102000000.json"
   },
@@ -3973,7 +4071,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 17,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102010000.json"
   },
@@ -4006,7 +4105,8 @@
     ],
     "floor_flags": {},
     "walls": 48,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102020000.json"
   },
@@ -4037,7 +4137,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 40,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102020100.json"
   },
@@ -4069,7 +4170,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 45,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102020200.json"
   },
@@ -4100,7 +4202,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 50,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102020300.json"
   },
@@ -4133,7 +4236,8 @@
     ],
     "floor_flags": {},
     "walls": 101,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102030000.json"
   },
@@ -4164,7 +4268,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 56,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102040000.json"
   },
@@ -4194,7 +4299,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 14,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102040001.json"
   },
@@ -4234,7 +4340,8 @@
     ],
     "floor_flags": {},
     "walls": 46,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/102050000.json"
   },
@@ -4267,7 +4374,8 @@
     ],
     "floor_flags": {},
     "walls": 14,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000003.json"
   },
@@ -4317,7 +4425,8 @@
     ],
     "floor_flags": {},
     "walls": 84,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000101.json"
   },
@@ -4361,7 +4470,8 @@
     ],
     "floor_flags": {},
     "walls": 128,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000102.json"
   },
@@ -4407,7 +4517,8 @@
     ],
     "floor_flags": {},
     "walls": 80,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000103.json"
   },
@@ -4459,7 +4570,8 @@
     ],
     "floor_flags": {},
     "walls": 94,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000104.json"
   },
@@ -4509,7 +4621,8 @@
     ],
     "floor_flags": {},
     "walls": 82,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000105.json"
   },
@@ -4556,7 +4669,8 @@
     ],
     "floor_flags": {},
     "walls": 84,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000200.json"
   },
@@ -4602,7 +4716,8 @@
     ],
     "floor_flags": {},
     "walls": 86,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000201.json"
   },
@@ -4650,7 +4765,8 @@
     ],
     "floor_flags": {},
     "walls": 86,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103000202.json"
   },
@@ -4681,7 +4797,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 1,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 270460
    },
    "enrichment": "enrichment/103000800.json"
   },
@@ -4712,7 +4829,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 2,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 270460
    },
    "enrichment": "enrichment/103000801.json"
   },
@@ -4740,7 +4858,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 270460
    },
    "enrichment": "enrichment/103000802.json"
   },
@@ -4770,7 +4889,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 54,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 270460
    },
    "enrichment": "enrichment/103000803.json"
   },
@@ -4807,7 +4927,8 @@
     ],
     "floor_flags": {},
     "walls": 46,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 270460
    },
    "enrichment": "enrichment/103000804.json"
   },
@@ -4845,7 +4966,8 @@
     ],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 270460
    },
    "enrichment": "enrichment/103000805.json"
   },
@@ -4891,7 +5013,8 @@
     ],
     "floor_flags": {},
     "walls": 600,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000900.json"
   },
@@ -4926,7 +5049,8 @@
     ],
     "floor_flags": {},
     "walls": 228,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000901.json"
   },
@@ -4959,7 +5083,8 @@
     ],
     "floor_flags": {},
     "walls": 58,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000902.json"
   },
@@ -4997,7 +5122,8 @@
     ],
     "floor_flags": {},
     "walls": 400,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000903.json"
   },
@@ -5027,7 +5153,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 526,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000904.json"
   },
@@ -5060,7 +5187,8 @@
     ],
     "floor_flags": {},
     "walls": 58,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000905.json"
   },
@@ -5097,7 +5225,8 @@
     ],
     "floor_flags": {},
     "walls": 486,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000906.json"
   },
@@ -5130,7 +5259,8 @@
     ],
     "floor_flags": {},
     "walls": 152,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000907.json"
   },
@@ -5160,7 +5290,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 418,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000908.json"
   },
@@ -5193,7 +5324,8 @@
     ],
     "floor_flags": {},
     "walls": 58,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139854
    },
    "enrichment": "enrichment/103000909.json"
   },
@@ -5230,7 +5362,8 @@
     ],
     "floor_flags": {},
     "walls": 114,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103010000.json"
   },
@@ -5261,7 +5394,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 14,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103010001.json"
   },
@@ -5292,7 +5426,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 97,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103020000.json"
   },
@@ -5323,7 +5458,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 83,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103020100.json"
   },
@@ -5354,7 +5490,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 129,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103020200.json"
   },
@@ -5388,7 +5525,8 @@
     ],
     "floor_flags": {},
     "walls": 50,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103030000.json"
   },
@@ -5423,7 +5561,8 @@
     ],
     "floor_flags": {},
     "walls": 30,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103030100.json"
   },
@@ -5461,7 +5600,8 @@
     ],
     "floor_flags": {},
     "walls": 34,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/103030200.json"
   },
@@ -5503,7 +5643,8 @@
     ],
     "floor_flags": {},
     "walls": 125,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104000000.json"
   },
@@ -5534,7 +5675,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 57,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104000100.json"
   },
@@ -5567,7 +5709,8 @@
     ],
     "floor_flags": {},
     "walls": 58,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104000200.json"
   },
@@ -5598,7 +5741,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 103,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104000300.json"
   },
@@ -5634,7 +5778,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104000400.json"
   },
@@ -5671,7 +5816,8 @@
     ],
     "floor_flags": {},
     "walls": 323,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104010000.json"
   },
@@ -5702,7 +5848,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 77,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104010001.json"
   },
@@ -5732,7 +5879,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 211,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104010002.json"
   },
@@ -5763,7 +5911,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 71,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104020000.json"
   },
@@ -5800,7 +5949,8 @@
     ],
     "floor_flags": {},
     "walls": 133,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104030000.json"
   },
@@ -5831,7 +5981,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 23,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104030001.json"
   },
@@ -5867,7 +6018,8 @@
     ],
     "floor_flags": {},
     "walls": 28,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104040000.json"
   },
@@ -5902,7 +6054,8 @@
     ],
     "floor_flags": {},
     "walls": 31,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104040001.json"
   },
@@ -5938,7 +6091,8 @@
     ],
     "floor_flags": {},
     "walls": 33,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/104040002.json"
   },
@@ -5970,7 +6124,8 @@
     ],
     "floor_flags": {},
     "walls": 190,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105030000.json"
   },
@@ -6003,7 +6158,8 @@
     ],
     "floor_flags": {},
     "walls": 101,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040000.json"
   },
@@ -6040,7 +6196,8 @@
     ],
     "floor_flags": {},
     "walls": 101,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040100.json"
   },
@@ -6080,7 +6237,8 @@
     ],
     "floor_flags": {},
     "walls": 47,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040200.json"
   },
@@ -6113,7 +6271,8 @@
     ],
     "floor_flags": {},
     "walls": 51,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040300.json"
   },
@@ -6147,7 +6306,8 @@
     ],
     "floor_flags": {},
     "walls": 28,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040301.json"
   },
@@ -6182,7 +6342,8 @@
     ],
     "floor_flags": {},
     "walls": 38,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040302.json"
   },
@@ -6217,7 +6378,8 @@
     ],
     "floor_flags": {},
     "walls": 34,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040303.json"
   },
@@ -6251,7 +6413,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040304.json"
   },
@@ -6286,7 +6449,8 @@
     ],
     "floor_flags": {},
     "walls": 72,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040305.json"
   },
@@ -6317,7 +6481,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 40,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105040306.json"
   },
@@ -6347,7 +6512,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 120,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040310.json"
   },
@@ -6382,7 +6548,8 @@
     ],
     "floor_flags": {},
     "walls": 166,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040311.json"
   },
@@ -6413,7 +6580,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 204,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040312.json"
   },
@@ -6446,7 +6614,8 @@
     ],
     "floor_flags": {},
     "walls": 166,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040313.json"
   },
@@ -6479,7 +6648,8 @@
     ],
     "floor_flags": {},
     "walls": 174,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040314.json"
   },
@@ -6516,7 +6686,8 @@
     ],
     "floor_flags": {},
     "walls": 124,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040315.json"
   },
@@ -6551,7 +6722,8 @@
     ],
     "floor_flags": {},
     "walls": 238,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 139846
    },
    "enrichment": "enrichment/105040316.json"
   },
@@ -6581,7 +6753,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 68,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 262216
    },
    "enrichment": "enrichment/105040320.json"
   },
@@ -6619,7 +6792,8 @@
     ],
     "floor_flags": {},
     "walls": 128,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105050000.json"
   },
@@ -6652,7 +6826,8 @@
     ],
     "floor_flags": {},
     "walls": 121,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105050100.json"
   },
@@ -6683,7 +6858,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 122,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 262216
    },
    "enrichment": "enrichment/105050101.json"
   },
@@ -6721,7 +6897,8 @@
     ],
     "floor_flags": {},
     "walls": 124,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105050200.json"
   },
@@ -6762,7 +6939,8 @@
     ],
     "floor_flags": {},
     "walls": 124,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105050300.json"
   },
@@ -6799,7 +6977,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105050400.json"
   },
@@ -6835,7 +7014,8 @@
     ],
     "floor_flags": {},
     "walls": 72,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105060000.json"
   },
@@ -6870,7 +7050,8 @@
     ],
     "floor_flags": {},
     "walls": 125,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105060100.json"
   },
@@ -6907,7 +7088,8 @@
     ],
     "floor_flags": {},
     "walls": 148,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105070000.json"
   },
@@ -6941,7 +7123,8 @@
     ],
     "floor_flags": {},
     "walls": 133,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105070001.json"
   },
@@ -6972,7 +7155,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 16,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8264
    },
    "enrichment": "enrichment/105070002.json"
   },
@@ -7010,7 +7194,8 @@
     ],
     "floor_flags": {},
     "walls": 217,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105070100.json"
   },
@@ -7045,7 +7230,8 @@
     ],
     "floor_flags": {},
     "walls": 186,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105070200.json"
   },
@@ -7081,7 +7267,8 @@
     ],
     "floor_flags": {},
     "walls": 192,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105070300.json"
   },
@@ -7115,7 +7302,8 @@
     ],
     "floor_flags": {},
     "walls": 183,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105070400.json"
   },
@@ -7148,7 +7336,8 @@
     ],
     "floor_flags": {},
     "walls": 76,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105080000.json"
   },
@@ -7179,7 +7368,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 300,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090000.json"
   },
@@ -7216,7 +7406,8 @@
     ],
     "floor_flags": {},
     "walls": 116,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090100.json"
   },
@@ -7247,7 +7438,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090200.json"
   },
@@ -7281,7 +7473,8 @@
     ],
     "floor_flags": {},
     "walls": 221,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090300.json"
   },
@@ -7314,7 +7507,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090301.json"
   },
@@ -7346,7 +7540,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 75,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090311.json"
   },
@@ -7383,7 +7578,8 @@
     ],
     "floor_flags": {},
     "walls": 9,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/105090312.json"
   },
@@ -7414,7 +7610,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 77,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/105090400.json"
   },
@@ -7444,7 +7641,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 10,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/105090500.json"
   },
@@ -7475,7 +7673,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 26,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/105090600.json"
   },
@@ -7505,7 +7704,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 30,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/105090700.json"
   },
@@ -7536,7 +7736,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 21,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 64
    },
    "enrichment": "enrichment/105090800.json"
   },
@@ -7568,7 +7769,8 @@
     ],
     "floor_flags": {},
     "walls": 10,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8264
    },
    "enrichment": "enrichment/105090900.json"
   },
@@ -7603,7 +7805,8 @@
     ],
     "floor_flags": {},
     "walls": 52,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000000.json"
   },
@@ -7636,7 +7839,8 @@
     ],
     "floor_flags": {},
     "walls": 13,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000001.json"
   },
@@ -7669,7 +7873,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000002.json"
   },
@@ -7700,7 +7905,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 30,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000100.json"
   },
@@ -7730,7 +7936,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 48,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000101.json"
   },
@@ -7761,7 +7968,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 28,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000110.json"
   },
@@ -7792,7 +8000,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000120.json"
   },
@@ -7823,7 +8032,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 28,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000130.json"
   },
@@ -7854,7 +8064,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000140.json"
   },
@@ -7884,7 +8095,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 14,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000200.json"
   },
@@ -7914,7 +8126,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106000300.json"
   },
@@ -7949,7 +8162,8 @@
     ],
     "floor_flags": {},
     "walls": 132,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010000.json"
   },
@@ -7979,7 +8193,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 117,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010100.json"
   },
@@ -8010,7 +8225,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 40,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010101.json"
   },
@@ -8041,7 +8257,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 11,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010102.json"
   },
@@ -8071,7 +8288,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 13,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010103.json"
   },
@@ -8102,7 +8320,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 8,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010104.json"
   },
@@ -8133,7 +8352,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 19,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010105.json"
   },
@@ -8164,7 +8384,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/106010106.json"
   },
@@ -8196,7 +8417,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 60,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000000.json"
   },
@@ -8228,7 +8450,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 82,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000001.json"
   },
@@ -8259,7 +8482,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 49,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000100.json"
   },
@@ -8291,7 +8515,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 88,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000200.json"
   },
@@ -8323,7 +8548,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 33,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000300.json"
   },
@@ -8354,7 +8580,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 52,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000400.json"
   },
@@ -8386,7 +8613,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 30,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000401.json"
   },
@@ -8417,7 +8645,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 26,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000402.json"
   },
@@ -8448,7 +8677,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 25,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000403.json"
   },
@@ -8479,7 +8709,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 53,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000500.json"
   },
@@ -8510,7 +8741,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/107000501.json"
   },
@@ -8543,7 +8775,8 @@
     ],
     "floor_flags": {},
     "walls": 42,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110000000.json"
   },
@@ -8574,7 +8807,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 48,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110010000.json"
   },
@@ -8605,7 +8839,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 58,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110020000.json"
   },
@@ -8636,7 +8871,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 15,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110020001.json"
   },
@@ -8666,7 +8902,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 24,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110030000.json"
   },
@@ -8696,7 +8933,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 40,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110030001.json"
   },
@@ -8727,7 +8965,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 18,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/110040000.json"
   },
@@ -8781,7 +9020,8 @@
     ],
     "floor_flags": {},
     "walls": 11,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4
    },
    "enrichment": "enrichment/120000000.json"
   },
@@ -8818,7 +9058,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8
    },
    "enrichment": "enrichment/120000100.json"
   },
@@ -8848,7 +9089,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8
    },
    "enrichment": "enrichment/120000200.json"
   },
@@ -8878,7 +9120,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8
    },
    "enrichment": "enrichment/120000201.json"
   },
@@ -8915,7 +9158,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8
    },
    "enrichment": "enrichment/120000300.json"
   },
@@ -8948,7 +9192,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8
    },
    "enrichment": "enrichment/120000301.json"
   },
@@ -8980,7 +9225,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 65,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222000000.json"
   },
@@ -9011,7 +9257,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 16,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222000001.json"
   },
@@ -9042,7 +9289,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 46,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010000.json"
   },
@@ -9073,7 +9321,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 45,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010001.json"
   },
@@ -9104,7 +9353,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 63,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010002.json"
   },
@@ -9135,7 +9385,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 8,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010100.json"
   },
@@ -9165,7 +9416,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 66,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010101.json"
   },
@@ -9196,7 +9448,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 39,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010102.json"
   },
@@ -9227,7 +9480,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 35,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010200.json"
   },
@@ -9257,7 +9511,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 4,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010201.json"
   },
@@ -9288,7 +9543,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 53,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010300.json"
   },
@@ -9318,7 +9574,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 16,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010310.json"
   },
@@ -9349,7 +9606,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 26,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010400.json"
   },
@@ -9377,7 +9635,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 2,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010401.json"
   },
@@ -9407,7 +9666,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222010402.json"
   },
@@ -9441,7 +9701,8 @@
     ],
     "floor_flags": {},
     "walls": 0,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222020000.json"
   },
@@ -9482,7 +9743,8 @@
      }
     },
     "walls": 187,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/222020100.json"
   },
@@ -9516,7 +9778,8 @@
     ],
     "floor_flags": {},
     "walls": 86,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800000000.json"
   },
@@ -9559,7 +9822,8 @@
     ],
     "floor_flags": {},
     "walls": 82,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800010000.json"
   },
@@ -9592,7 +9856,8 @@
     ],
     "floor_flags": {},
     "walls": 73,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800010001.json"
   },
@@ -9627,7 +9892,8 @@
     ],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8264
    },
    "enrichment": "enrichment/800010100.json"
   },
@@ -9667,7 +9933,8 @@
     ],
     "floor_flags": {},
     "walls": 64,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020000.json"
   },
@@ -9700,7 +9967,8 @@
     ],
     "floor_flags": {},
     "walls": 41,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020100.json"
   },
@@ -9740,7 +10008,8 @@
     ],
     "floor_flags": {},
     "walls": 64,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020101.json"
   },
@@ -9770,7 +10039,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 13,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020110.json"
   },
@@ -9800,7 +10070,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 8,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020120.json"
   },
@@ -9830,7 +10101,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 8,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020130.json"
   },
@@ -9861,7 +10133,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020200.json"
   },
@@ -9892,7 +10165,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020300.json"
   },
@@ -9923,7 +10197,8 @@
     "ladders": [],
     "floor_flags": {},
     "walls": 77,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800020400.json"
   },
@@ -9956,7 +10231,8 @@
     ],
     "floor_flags": {},
     "walls": 88,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 0
    },
    "enrichment": "enrichment/800030000.json"
   },
@@ -9990,7 +10266,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 8428
    },
    "enrichment": "enrichment/910000000.json"
   },
@@ -10025,7 +10302,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000001.json"
   },
@@ -10060,7 +10338,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000002.json"
   },
@@ -10095,7 +10374,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000003.json"
   },
@@ -10130,7 +10410,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000004.json"
   },
@@ -10165,7 +10446,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000005.json"
   },
@@ -10200,7 +10482,8 @@
     ],
     "floor_flags": {},
     "walls": 22,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000006.json"
   },
@@ -10235,7 +10518,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000007.json"
   },
@@ -10271,7 +10555,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000008.json"
   },
@@ -10307,7 +10592,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000009.json"
   },
@@ -10342,7 +10628,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000010.json"
   },
@@ -10377,7 +10664,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000011.json"
   },
@@ -10412,7 +10700,8 @@
     ],
     "floor_flags": {},
     "walls": 32,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000012.json"
   },
@@ -10449,7 +10738,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000013.json"
   },
@@ -10486,7 +10776,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000014.json"
   },
@@ -10523,7 +10814,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000015.json"
   },
@@ -10560,7 +10852,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000016.json"
   },
@@ -10597,7 +10890,8 @@
     ],
     "floor_flags": {},
     "walls": 20,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000017.json"
   },
@@ -10633,7 +10927,8 @@
     ],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000018.json"
   },
@@ -10669,7 +10964,8 @@
     ],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000019.json"
   },
@@ -10705,7 +11001,8 @@
     ],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000020.json"
   },
@@ -10741,7 +11038,8 @@
     ],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000021.json"
   },
@@ -10777,7 +11075,8 @@
     ],
     "floor_flags": {},
     "walls": 12,
-    "generator": "msbot.wz_map 1"
+    "generator": "msbot.wz_map 2",
+    "field_limit": 4202748
    },
    "enrichment": "enrichment/910000022.json"
   }

@@ -8,21 +8,23 @@ from . import geograph as GG
 
 log = logging.getLogger("msbot.smart_patrol")
 NO_FALL_DOWN = "forbidFallDown"          # the WZ foothold flag: no down-jump (drop-through) from this foothold
+CANNOT_JUMP_DOWN = 0x20000               # the WZ map fieldLimit bit: no down-jump anywhere on the map (the lab server's
+                                         # server/maps/FieldLimit.java names it CANNOTJUMPDOWN)
 
 
 def load(catalog, mid, farm_cfg):
     """(geojson, farm_cfg, info) for catalog map `mid`.
       geojson   the catalog source file as stored, plus - only when the map has WZ semantics - "ladder" (per rope index:
                 True ladder / False rope; geograph puts it on its rope objects, nothing decides on it yet) and
-                "no_fall_down" (floor indexes whose WZ foothold forbids a down-jump; jumps.drop_edges plans no
-                drop-through take-off over them)
+                "no_fall_down" (floor indexes whose WZ foothold forbids a down-jump - every floor when the map's
+                fieldLimit has CANNOT_JUMP_DOWN; jumps.drop_edges plans no drop-through take-off over them)
       farm_cfg  screen_px_per_minimap_px = the map's WZ scale (2 ** mag) when known, else unchanged (default 16.0)
       info      what was used, for the session record: scale, its source ('wz' | 'default'), counts, notes"""
     e = catalog.maps[mid]
     j = GG.load(catalog.root / e["json"])
     scale = catalog.scale(mid)
     info = dict(scale=farm_cfg.screen_px_per_minimap_px, scale_source="default", ladders=None, no_fall_down=None,
-                notes=[])
+                no_jump_down=None, notes=[])
     if scale is None:
         info["notes"].append(f"map {mid}: no WZ semantics in the catalog - map scale {farm_cfg.screen_px_per_minimap_px} "
                              f"(default), ladder and foothold flags unknown")
@@ -33,6 +35,12 @@ def load(catalog, mid, farm_cfg):
         log.info(info["notes"][-1])
     farm_cfg = replace(farm_cfg, screen_px_per_minimap_px=scale)
     j["ladder"] = catalog.ladders(mid)
-    j["no_fall_down"] = sorted(i for i, f in catalog.floor_flags(mid).items() if f.get(NO_FALL_DOWN))
-    info.update(scale=scale, scale_source="wz", ladders=sum(j["ladder"]), no_fall_down=len(j["no_fall_down"]))
+    no_jump_down = bool((catalog.field_limit(mid) or 0) & CANNOT_JUMP_DOWN)
+    j["no_fall_down"] = (list(range(len(j["floors"]))) if no_jump_down else
+                         sorted(i for i, f in catalog.floor_flags(mid).items() if f.get(NO_FALL_DOWN)))
+    if no_jump_down:
+        info["notes"].append(f"map {mid}: the WZ fieldLimit forbids down-jumps on the whole map - no drop-through")
+        log.info(info["notes"][-1])
+    info.update(scale=scale, scale_source="wz", ladders=sum(j["ladder"]), no_fall_down=len(j["no_fall_down"]),
+                no_jump_down=no_jump_down)
     return j, farm_cfg, info
