@@ -303,6 +303,7 @@ GAP_MAX_S = 5.0          # without a readable level: a rise or a fall counts onl
                          # far apart (last read of the one -> first read of the next)
 ASSUME_SAME_LEVEL = "same level across a rise read without the level"
 ASSUME_LEVEL_UP = "one level-up inferred from an EXP % fall read without the level"
+ASSUME_GAP_EXCLUDED = "stretches that could not be accounted are excluded (their EXP is unknown)"
 
 
 def need_bounds(exp, pct_h):
@@ -334,16 +335,18 @@ class ExpSummary:
     frames_level: int             # frames with the level read
     start: tuple | None           # (level | None, exp, pct) of the first confirmed reading
     current: tuple | None         # the latest confirmed (level | None, exp, pct): the current EXP progress. Kept up to
-                                  # date also after the accounting stopped (unresolved)
-    exp_gained: int | None        # net session EXP, only when CERTAIN: exact, every step read, nothing assumed;
-                                  # otherwise None (see exp_gained_range, assumptions, unresolved)
-    exp_gained_range: tuple | None  # (lo, hi) under the listed assumptions; lo == hi when exact; None when unresolved
+                                  # date on every confirmed reading, also across excluded stretches
+    exp_gained: int | None        # net session EXP, only when CERTAIN: exact, every step read, nothing assumed or
+                                  # excluded; otherwise None (see exp_gained_range, assumptions, unresolved)
+    exp_gained_range: tuple | None  # (lo, hi) under the listed assumptions; lo == hi when exact; after an exclusion
+                                  # the accounted stretches only (ASSUME_GAP_EXCLUDED); None before a confirmed reading
     assumptions: tuple            # what exp_gained_range / levels_read + levels_inferred rest on (ASSUME_*); () = none
     exp_per_hour: float | None    # exp_gained / elapsed time, only when exp_gained is given
     levels_gained: int | None     # level-ups, only when CERTAIN (all read from the tiles, nothing assumed)
     levels_read: int              # level-ups read from the tiles
     levels_inferred: int          # level-ups taken from an EXP % fall without a readable level: LABELLED, not read
-    unresolved: str | None        # why the figures stopped (they stay None until reset())
+    unresolved: str | None        # why the last stretch was excluded (None: none was); the accounting went on after it
+    excluded: int                 # stretches excluded from the figures
 
 
 class ExpTracker:
@@ -355,13 +358,16 @@ class ExpTracker:
     - both levels read, equal: N.exp - P.exp (a loss, e.g. a death, counts negative);
     - both levels read, N = P + 1: a level-up (read): (need - P.exp) + N.exp, with `need` bounded by every percentage
       confirmed at P's level (`need_bounds`). Exact when the bounds meet in one integer, otherwise only the range;
-    - a level not read on either side, only within GAP_MAX_S (else unresolved), and each an ASSUMPTION:
+    - a level not read on either side, only within GAP_MAX_S (else excluded), and each an ASSUMPTION:
       - exp and percentage both rose, with consistent need bounds: N.exp - P.exp (ASSUME_SAME_LEVEL);
       - the percentage fell by >= LEVELUP_DROP_H: ONE level-up (ASSUME_LEVEL_UP, counted in levels_inferred);
-    - anything else (a level drop, two or more levels, a small fall without levels, inconsistent percentages):
-      unresolved; the figures are None from then on until reset().
-    Once any step rests on an assumption, exp_gained and levels_gained are None and only the range is given, with the
-    assumption named in `assumptions`.
+    - anything else (a level drop, two or more levels, one value at two read levels, a small fall without levels,
+      inconsistent percentages): that stretch is EXCLUDED (ASSUME_GAP_EXCLUDED, counted in `excluded`, the reason in
+      `unresolved`). Nothing of it counts, and the accounting resumes at N (user, 2026-12-06: unreadable stretches are
+      acceptable, the figures recover once valid readings come back). N's level is not used for the next step (it
+      takes the level-less rules), so a doubtful level never gives a read level-up.
+    Once any step rests on an assumption or an exclusion, exp_gained and levels_gained are None (until reset()) and
+    only the range is given, with the assumptions named in `assumptions`.
     Exception: a level-less stretch of rises needs no assumption when the SAME level is read on the confirmed values
     just before and just after it (levels never fall, so no level-up happened inside it); every step in it is within
     GAP_MAX_S by the rule above. While such a stretch is still open, the assumption counts.
@@ -381,7 +387,9 @@ class ExpTracker:
         self._lv = None                      # level read on the last confirmed value that had one (None: unknown)
         self._open = False                   # since then a level-less stretch of rises, not yet verified
         self.need = None                     # need bounds of the current level
-        self.unresolved = None
+        self.unresolved = None               # why the last stretch was excluded
+        self.excluded = 0                    # stretches excluded (the accounting resumed after each)
+        self._untrusted = False              # the current value starts after an exclusion: its level is not used
 
     def update(self, t, reading):
         if self.t0 is None:
@@ -411,6 +419,8 @@ class ExpTracker:
         return self.need is not None
 
     def _level_up(self, pexp, exp, inferred):
+        if self.need is None:                            # only after an exclusion at an impossible value
+            return "level-up after an inconsistent EXP percentage"
         nlo, nhi = self.need
         if nhi is None:
             return "level-up after a 0.00 % reading: the previous level's requirement is unbounded"
@@ -429,18 +439,23 @@ class ExpTracker:
             self.start = self.current = new
             self._lv = level
             if not self._bound(exp, pct_h, fresh=True):
-                self.unresolved = "inconsistent EXP percentage"
+                self._exclude("inconsistent EXP percentage", None, exp, pct_h)
             return
         plevel, pexp, ppct, pt = self.current
         self.current = new                               # the latest confirmed reading, whatever the accounting says
-        if self.unresolved is not None:
-            return
+        if self._untrusted:
+            plevel = None                                # the first step after an exclusion: P's level is not used
         if (exp, pct_h) == (pexp, ppct) and (level is None or plevel is None or level == plevel):
-            self._close(level)                           # the same value read again: nothing to account
+            if not self._untrusted:
+                self._close(level)                       # the same value read again: nothing to account
             return
+        saved = (self.lo, self.hi, self.ups_read, self.ups_inferred, set(self.assumed), self._open, self._lv,
+                 self.need)
         gap = self._cand_t - pt                          # last read of P -> first read of N
         why, fresh = None, False
-        if level is not None and plevel is not None:
+        if (exp, pct_h) == (pexp, ppct):                 # review minor 2: one value at two read levels is no level-up
+            why = f"EXP {exp} [{pct_h / 100:.2f}%] read at level {plevel} and at level {level}"
+        elif level is not None and plevel is not None:
             if level == plevel:
                 self.lo += exp - pexp
                 self.hi += exp - pexp
@@ -468,9 +483,27 @@ class ExpTracker:
         if why is None and not self._bound(exp, pct_h, fresh):
             why = "inconsistent EXP percentage"
         if why is not None:
-            self.unresolved = why
+            self._exclude(why, saved, exp, pct_h)
             return
+        self._untrusted = False
         self._close(level)
+
+    def _exclude(self, why, saved, exp, pct_h):
+        """A step that cannot be accounted (or an impossible first value): that stretch is EXCLUDED and the accounting
+        resumes at the new value N (user, 2026-12-06: the figures recover once valid readings come back). Nothing of the
+        step counts; a level-less stretch cut here stays an assumption; N's level is not used for the next step."""
+        if saved is not None:
+            (self.lo, self.hi, self.ups_read, self.ups_inferred, self.assumed, self._open, self._lv,
+             self.need) = saved
+        if self._open:
+            self.assumed.add(ASSUME_SAME_LEVEL)
+        self.assumed.add(ASSUME_GAP_EXCLUDED)
+        self.excluded += 1
+        self.unresolved = why
+        self._open = False
+        if saved is not None:                            # a step (not the first value): N's level is not used next
+            self._lv, self._untrusted = None, True
+        self.need = need_bounds(exp, pct_h)
 
     def _close(self, level):
         """A confirmed value with a read level ends a level-less stretch: its rises are verified as same-level when
@@ -486,16 +519,16 @@ class ExpTracker:
 
     def summary(self):
         elapsed = 0.0 if self.t0 is None else float(self.t_last - self.t0)
-        ok = self.start is not None and self.unresolved is None
+        ok = self.start is not None
         assumed = self.assumed | ({ASSUME_SAME_LEVEL} if self._open else set())
-        certain = ok and not assumed
+        certain = ok and not assumed                     # an exclusion is always an assumption
         exact = self.lo if certain and self.lo == self.hi else None
 
         def show(v):
             return None if v is None else (v[0], v[1], v[2] / 100.0)
-        why = None if ok else (self.unresolved or "no confirmed EXP reading yet")
+        why = self.unresolved if ok else "no confirmed EXP reading yet"
         return ExpSummary(
             elapsed, self.frames, self.frames_read, self.frames_level, show(self.start), show(self.current), exact,
             (self.lo, self.hi) if ok else None, tuple(sorted(assumed)),
             exact * 3600.0 / elapsed if exact is not None and elapsed > 0 else None,
-            self.ups_read if certain else None, self.ups_read, self.ups_inferred, why)
+            self.ups_read if certain else None, self.ups_read, self.ups_inferred, why, self.excluded)
