@@ -1387,6 +1387,15 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       the V2 NOT EXERCISED paths.
     - Next: VM4, a focused FSoE lab validation (`C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/VM4_LAB_VALIDATION_PLAN.md`;
       1 DRY + 2 x 300 s, production profile; storage ready). NOT authorized: it needs the user's grant.
+    - VM4 DONE (2026-12-06; batch_20261206-065621; code a5e5c63; grant used 3 / 3 and revoked; report
+      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/VM4_LAB_VALIDATION_REPORT.md`). Attempt 1 stopped at two unverified
+      warps; the user checked the client and approved a new grant.
+      - Safety: PASS.
+      - M4.1 and M4.2: BOTH NOT EXERCISED (no edge missed twice; the ladder-2 leg grabbed ladder 2). Nothing in M4 is
+        live-validated.
+      - Product: EXP +2,020 / +2,140 (V2 +180 / +100), 30 verified level changes. NOT attributable to M4: the side jump
+        9 -> 13 landed at its 2nd try (P-7 variance).
+      - B6 missed in S2 (tick p95 248 ms). Video storage 9.69 of 10 GiB.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
