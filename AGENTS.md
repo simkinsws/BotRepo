@@ -1552,6 +1552,30 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           - Nothing was fixed.
         - Video storage: 41 videos, 11.61 GiB of the 15 GiB cap. No marker and no deletion. The videos are NOT in the
           Drive backup yet.
+      - **Parallel work package M6 / R1 / R5 / R4 / C-16 (user-approved 2026-12-06; OFFLINE; all from cd42d75; none
+        integrated or pushed; no live session).** Summary: `C:/GIT/MAPLE_BOT_CONTEXT/HANDOFF.md` (top). No file is
+        changed by more than one branch. The D0 test debt stays as recorded (user: not investigated).
+        - M6 (`ms/m6-occlusion`, tag `m6-occlusion-offline` = e447bd2; `poc_readiness/M6_OCCLUSION_REPORT.md`):
+          - P-10c: with `located_walk` on, a LOCATED tick before the first platform gets walk rungs A / B only (never
+            'down' or another vertical key; it never confirms a platform);
+          - N-1 closed with no change (release-on-hidden kept);
+          - QA A1-A8 PASS, review Ready; known limitations m2 / m3.
+          - Live NOT validated; the MS1 block (report section 4) needs a grant naming `--located-walk`.
+          - P-10 stays CRITICAL.
+        - R1 (`ms/r1-release-foundation`, tag `r1-release-foundation-offline` = 6c571df): per-user data root in
+          release, migration, frozen-build resources. R1 owns the shared start-up / configuration files.
+        - R5 (`ms/r5-stats-reader`, tag `r5-stats-reader-offline` = 5d97e57): status-bar EXP / level reader and
+          session tracker.
+          - Unknown on unreadable frames is acceptable (user).
+          - An unaccountable stretch is excluded and the figures recover, labelled and never exact.
+          - Residuals documented; D1-D3 open.
+        - R4 (`ms/r4-update-core`, tag `r4-update-core-offline` = 324a270): signed-manifest update core. No trusted
+          key yet; integration with R1 / R3 deferred.
+        - C-16 (`ms/c16-key-release`, tag `c16-key-release-offline` = c300330): isolated real key-up test (PageDown,
+          own window, unmodified guard). SAFE AND READY FOR THE OPERATOR RUN. The real run is the operator's, from
+          their own console with the game closed; agents cannot enable real OS input.
+        - Next (user): integration; the C-16 run before the M6 MS1 grant; R5 D1-D3, R4 hosting / key custody, R1
+          decisions.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
