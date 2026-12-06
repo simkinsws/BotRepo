@@ -46,7 +46,8 @@ TEXT_MAX_GAP = 4         # empty columns allowed between two glyphs: recorded 1-
 GLYPH_TOP, GLYPH_ROWS = 4, 7   # glyph rows relative to the EXP label template's top
 TILE_SPAN = 42           # px right of the LV label that hold the level tiles (3 tiles = 35 px)
 TILE_LIT = 140           # a tile column has >= 8 pixels with V >= this
-TILE_BG_V = 140          # outside the tiles no pixel of the span may reach this V (plain box background; recorded <= 73)
+TILE_BG_V = 140          # outside the tiles no pixel of the span may reach this V (plain box background; recorded <= 86
+                         # on 22,394 video frames)
 TILE_W = (10, 12)        # one level tile: 11 x 13 px in every recording
 TILE_H = (12, 14)
 TILE_PITCH = (11, 13)    # left edge to left edge of adjacent tiles (recorded 12)
