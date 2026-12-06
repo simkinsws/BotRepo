@@ -1418,7 +1418,10 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
       - M4's identity had counted 9 unreadable replays as identical (helper fixed in c1d74cc).
     - V1 readiness inventory (read-only): `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V1_READINESS_INVENTORY.md`. Do not
       implement any item before the user's prioritization after V3.
-    - Next (user): V3, the integrated M1-M5 lab assessment. It needs a plan and a grant; not requested.
+    - Next (user): V3, the integrated M1-M5 lab assessment. PLANNED, NOT authorized:
+      `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V3_INTEGRATION_VALIDATION_PLAN.md`.
+      - Blocks: FSoE, HHG II, Ant Tunnel IV; Monkey Swamp I optional.
+      - Storage NOT READY (9.69 of 10 GiB, 19.1 GiB free): the user's storage decision first, then one grant.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
