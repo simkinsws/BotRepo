@@ -7,7 +7,12 @@ Folder (no code change, no manual index editing, no map profile, no offsets need
   geometry_catalog/titles/<client>/<map id>.png                         optional minimap title evidence per client
   geometry_catalog/map_names.json                                       optional Cosmic map names (msbot.map_names;
                                                                         descriptive metadata only, NOT identity)
+  geometry_catalog/enrichment/<map id>.json                             optional GENERATED WZ semantics of a map
+                                                                        (msbot.wz_map: scale, ladder flags, foothold
+                                                                        flags and chains; msbot.map_import writes it)
   geometry_catalog/catalog.json                                         GENERATED index (build / refresh)
+An enrichment sidecar is joined (index key "wz") only when it was generated from the map's CURRENT source bytes (its
+recorded SHA-256 of the JSON and PNG); otherwise it is reported as stale and ignored. Maps without one have no "wz".
 Map ids are normalized to 9 digits (10000.json and 000010000.json are the same map). Names are joined by id when
 known; a map without a known name is still imported and previewable (name_status "unknown").
 
@@ -26,10 +31,12 @@ from pathlib import Path
 import cv2
 
 from . import map_names as MN
+from . import wz_map as WZ
 
 log = logging.getLogger("msbot.geometry_catalog")
 ROOT = Path(__file__).resolve().parent.parent / "geometry_catalog"
-SCHEMA = 2
+SCHEMA = 3                       # 3: optional per-map "wz" (enrichment sidecars, 2026-12-06)
+ENRICH_DIR = "enrichment"        # geometry_catalog/enrichment/<map id>.json (GENERATED, msbot.wz_map)
 
 
 def _files(root):
@@ -37,7 +44,8 @@ def _files(root):
     src = sorted(p for p in (root / "source").rglob("*") if p.is_file() and p.suffix.lower() in (".json", ".png"))
     tit = sorted(p for p in (root / "titles").glob("*/*.png") if p.is_file())
     names = [p for p in (root / "map_names.json",) if p.is_file()]
-    return src, tit, names
+    enr = sorted(p for p in (root / ENRICH_DIR).glob("*.json") if p.is_file())
+    return src, tit, names, enr
 
 
 def fingerprint(root=ROOT):
@@ -109,7 +117,7 @@ def validate_geometry(json_path, png_path):
 def build(root=ROOT, write=True):
     """Scan, validate and (re)generate catalog.json. Returns the index dict. Source files are only read."""
     root = Path(root); t0 = time.perf_counter()
-    src, tit, _ = _files(root)
+    src, tit, _, enr = _files(root)
     jsons, pngs = {}, {}
     for p in src:
         (jsons if p.suffix.lower() == ".json" else pngs).setdefault(MN.norm_id(p.stem) or p.stem, []).append(p)
@@ -149,14 +157,37 @@ def build(root=ROOT, write=True):
         e.update(name=n.get("name"), street=n.get("street"), category=n.get("category"),
                  name_status="known" if n.get("name") else "unknown")
         e["title_pending"] = [c for c in clients if c not in e["titles"]] if e["status"] == "VALID" else []
+    _join_enrichment(root, enr, maps, report, rel)
     index = dict(schema=SCHEMA, fingerprint=fingerprint(root), clients=clients, maps=maps, report=report,
                  summary=dict(valid=sum(e["status"] == "VALID" for e in maps.values()),
                               invalid=sum(e["status"] != "VALID" for e in maps.values()),
-                              with_title={c: sum(c in e["titles"] for e in maps.values()) for c in clients}))
+                              with_title={c: sum(c in e["titles"] for e in maps.values()) for c in clients},
+                              with_wz=sum("wz" in e for e in maps.values())))
     if write:
         (root / "catalog.json").write_text(json.dumps(index, indent=1) + "\n", encoding="utf-8")
     log.info("geometry catalog built in %.0f ms: %s", (time.perf_counter() - t0) * 1000, index["summary"])
     return index
+
+
+def _join_enrichment(root, enr, maps, report, rel):
+    """index key "wz" (msbot.wz_map.summary) for every VALID map whose sidecar was generated from its CURRENT source
+    bytes. A sidecar without a valid map, unreadable, or generated from other bytes is reported and ignored."""
+    for k in ("enrichment_without_valid_map", "enrichment_unreadable", "enrichment_stale"):
+        report[k] = []
+    for p in enr:
+        mid = MN.norm_id(p.stem) or p.stem; e = maps.get(mid)
+        if e is None or e["status"] != "VALID":
+            report["enrichment_without_valid_map"].append(rel(p)); continue
+        try:
+            sc = json.loads(p.read_text(encoding="utf-8"))
+            ds, summ = sc["provenance"]["dataset"], WZ.summary(sc)
+        except Exception as err:                                     # noqa: BLE001 - reported, never loaded
+            report["enrichment_unreadable"].append([rel(p), f"{type(err).__name__}: {err}"]); continue
+        if (sc.get("map_id") != mid or ds.get("json_sha256") != WZ.sha256(root / e["json"])
+                or ds.get("png_sha256") != WZ.sha256(root / e["png"])):
+            report["enrichment_stale"].append(rel(p))
+            e["warnings"].append("WZ enrichment ignored: generated from other source bytes (stale)"); continue
+        e["wz"] = summ; e["enrichment"] = rel(p)
 
 
 class Catalog:
@@ -194,6 +225,32 @@ class Catalog:
         from . import geometry as G
         e = self.maps[mid]
         return G.load_files(str(self.root / e["json"]), str(self.root / e["png"]), mid)
+
+    # --- WZ semantics (enrichment sidecars, msbot.wz_map). None = unknown for this map: a consumer keeps its default
+    def scale(self, mid):
+        """screen (= world) px per minimap px of the map (2 ** WZ mag), or None if unknown."""
+        w = (self.maps.get(mid) or {}).get("wz")
+        return None if w is None else float(w["scale"])
+
+    def ladders(self, mid):
+        """[True = ladder, False = rope] per rope index of the map's geometry (WZ flag l), or None if unknown."""
+        e = self.maps.get(mid) or {}
+        if "wz" not in e:
+            return None
+        lad = set(e["wz"]["ladders"])
+        return [i in lad for i in range(e.get("ropes", 0))]
+
+    def floor_flags(self, mid):
+        """{floor index: {WZ foothold flag: value}} of the flagged floors (e.g. forbidFallDown), or None if unknown."""
+        w = (self.maps.get(mid) or {}).get("wz")
+        return None if w is None else {int(i): dict(f) for i, f in w["floor_flags"].items()}
+
+    def enrichment(self, mid):
+        """the map's full enrichment sidecar (msbot.wz_map.enrichment) or None; read on demand."""
+        e = self.maps.get(mid) or {}
+        if "enrichment" not in e:
+            return None
+        return json.loads((self.root / e["enrichment"]).read_text(encoding="utf-8"))
 
     def label(self, mid):
         """Human-readable label ("Henesys Hunting Ground I (Victoria Road)") or "Unknown map <id>" - not identity."""
