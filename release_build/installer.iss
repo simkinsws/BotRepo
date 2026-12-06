@@ -58,7 +58,7 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
-SetupLogging=yes
+SetupLogging=no
 
 [InstallDelete]
 ; A full install is one clean version: earlier version folders and records under {app} only (program files, never

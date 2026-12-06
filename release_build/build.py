@@ -6,7 +6,7 @@ Developer tool, run from the checkout with the build environment's Python:
     .venv-ui\\Scripts\\python.exe -m release_build.build --distributable   only once the user recorded F-08
 
 It never downloads or installs anything. It stops with a clear message, and builds nothing, when:
-  - PyInstaller (6 or later, in this Python) or Inno Setup 6 (ISCC.exe) is missing                     exit 2
+  - PyInstaller (6.10 or later, in this Python) or Inno Setup 6 (ISCC.exe) is missing                  exit 2
   - --distributable while F-08 (release_build/decisions.py F08_UI_LIBRARY_DECISION) is unrecorded      exit 3
   - the bundle manifest cannot be resolved (for example the R-B8 catalog folder is missing)           exit 4
   - --distributable and the licence notices are incomplete                                           exit 5
@@ -36,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 SPEC, ISS = HERE / "msbot.spec", HERE / "installer.iss"
 NOTICES = "THIRD_PARTY_NOTICES.txt"
 APP_FOLDER, LAUNCHER = "MSFarmBot-app", "MSFarmBot-launcher.exe"
-MIN_PYINSTALLER = (6, 0)
+MIN_PYINSTALLER = (6, 10)          # the launcher relies on PYINSTALLER_RESET_ENVIRONMENT (honoured from 6.10)
 F08_REFUSAL = ("REFUSED: a DISTRIBUTABLE installer needs the user's F-08 decision (the UI library licence: "
                "PySide6-Fluent-Widgets is GPLv3 or a commercial licence). It is unrecorded: "
                "release_build/decisions.py F08_UI_LIBRARY_DECISION is None. Nothing was built.")
@@ -83,7 +83,7 @@ def tool_problems(iscc=None):
         out.append("PyInstaller is not installed in this Python. Installing it needs the user's approval; "
                    "nothing was downloaded.")
     elif v < MIN_PYINSTALLER:
-        out.append(f"PyInstaller {v[0]}.{v[1]} is too old: 6.0 or later is needed (one-folder _internal layout).")
+        out.append(f"PyInstaller {v[0]}.{v[1]} is too old: 6.10 or later is needed (the launcher resets the frozen environment).")
     if iscc is None:
         out.append("Inno Setup 6 (ISCC.exe) was not found. Installing it needs the user's approval; "
                    "nothing was downloaded.")

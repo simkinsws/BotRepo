@@ -52,6 +52,7 @@ exe = EXE(                                                 # noqa: F821
     exclude_binaries=True,                                 # one folder: binaries go into COLLECT
     name=APP_NAME,
     console=False,
+    disable_windowed_traceback=True,   # no modal traceback dialog that keeps a crashed host (keys) or guard alive
     upx=False,
     contents_directory=L.BUNDLE_DIR,
 )
@@ -71,5 +72,6 @@ launcher = EXE(                                            # noqa: F821
     lpyz, la.scripts, la.binaries, la.datas, [],
     name=LAUNCHER_NAME,
     console=False,
+    disable_windowed_traceback=True,
     upx=False,
 )

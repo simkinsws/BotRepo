@@ -82,6 +82,14 @@ class TestSpec(_Tmp):
             self.assertIn(heavy, la.kw["excludes"])
         self.assertNotIn("exclude_binaries", lexe.kw)                       # one file: binaries inside the EXE
         self.assertEqual((lexe.kw["name"] + ".exe", lexe.kw["console"], lexe.kw["upx"]), (B.LAUNCHER, False, False))
+        # review MINOR-1: a windowed traceback dialog would keep a crashed host (held keys) or a dead guard alive
+        self.assertIs(app_exe.kw["disable_windowed_traceback"], True)
+        self.assertIs(lexe.kw["disable_windowed_traceback"], True)
+
+    def test_build_tool_minimum_and_no_setup_log(self):
+        self.assertGreaterEqual(B.MIN_PYINSTALLER, (6, 10))                 # PYINSTALLER_RESET_ENVIRONMENT (launcher)
+        iss = (HERE / "installer.iss").read_text(encoding="utf-8")
+        self.assertIn("SetupLogging=no", iss)                               # no log with profile paths left in %TEMP%
 
     def test_the_spec_refuses_tests_and_lab_tools(self):
         for bad in ("tests.test_x", "tools.lab_batch", "rb8.tests.test_frozen"):
