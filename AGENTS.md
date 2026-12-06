@@ -1576,6 +1576,44 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           their own console with the game closed; agents cannot enable real OS input.
         - Next (user): integration; the C-16 run before the M6 MS1 grant; R5 D1-D3, R4 hosting / key custody, R1
           decisions.
+        - **INTEGRATED (user-approved, 2026-12-06), not pushed:** 7caba2b M6, 396ba5c R1, 5e51335 R4 core and
+          fc5ae51 C-16. Targeted tests at fc5ae51: M6 set 218 (1 known D0 failure, 4 skipped); R1 / R4 / C-16 set
+          227 OK (5 skipped). Classic B-09 offline re-check PASS. Evidence: `poc_out/integration_wp1/`.
+      - **Next offline round (user-approved plan, 2026-12-06; none integrated; no live session, no input, no grant).**
+        Summary: `C:/GIT/MAPLE_BOT_CONTEXT/HANDOFF.md` (top).
+        - R2 consent foundation (`ms/r2-consent-foundation`, tag `r2-consent-foundation-offline` = 30c0be4;
+          `poc_readiness/R2_CONSENT_FOUNDATION.md`):
+          - `msbot/consent.py` is UI-framework-independent and is the only path that passes `release.USER_CONSENT`.
+            No UI binds it yet, so a release build still cannot record.
+          - Review READY.
+          - MANDATORY before the M8 binding: withdrawing consent must stop a running R-B8 recording.
+        - R3 release build foundation (`ms/r3-installer-build`, tag `r3-release-build-offline` = 2ce5633;
+          `poc_readiness/R3_RELEASE_BUILD.md`, section 00):
+          - the install layout contract (173d886), the bundle manifest, licence notices, the PyInstaller spec, the
+            Inno Setup script, the launcher;
+          - review READY;
+          - no real build, because PyInstaller and Inno Setup are not installed (installing them needs the user's
+            approval).
+          - This is NOT release acceptance.
+          - The user decides, before any distributable build, whether a frozen build may honour `MSBOT_LAB` (MAJOR-1:
+            it is the only input switch).
+        - R4 apply / rollback (`ms/r4-apply-rollback`, on 173d886, tag `r4-apply-rollback-offline` = b414dd2;
+          `poc_readiness/R4_UPDATE_CORE.md`, top):
+          - review READY after lead fixes;
+          - not wired into the launcher or the application;
+          - M2, m3, m4 and m6 are M9 wiring prerequisites.
+        - R5 (`ms/r5-stats-reader`, 65ce3b3): NOT integrated, STOPPED at the stop rule
+          (`poc_readiness/R5_STATS_READER.md`, section 0.00).
+          - Two rare MATERIAL cases remain where a misread level shows an invented certain figure.
+          - Proposed one-rule fix: a read level change must agree with the EXP. It awaits the user.
+        - F-08 (user): the final UI is React. QFluentWidgets is needed only by the `msbot.modern_app` host. The licence
+          decision is deferred to M8; dependency licence compliance stays mandatory before V1.
+        - V4 + V5 consolidation (user-approved): REGISTERED before any test in `poc_readiness/V4_V5_PREREGISTRATION.md`.
+          - FA1-FA6 are copied verbatim; the helper `e2e/long_session.py` was checked independently; the hashes are in
+            Appendix B.
+          - MATERIAL BLOCKER: the session tool, the batch and the grant tool cap a session at 300 s and a batch or
+            grant at 60 min. Sessions of 30 minutes or more need the user's decision to raise these caps through a
+            reviewed commit, with the guards unchanged.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
 ## Phone notifications (user, 2026-12-01; agent lab workflow)
