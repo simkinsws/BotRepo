@@ -350,9 +350,9 @@ class TestLadder(unittest.TestCase):
         self.assertFalse(orm.unrecognized(ctl, ob(0.2, 50.0, 40.0, marker_status=Status.AMBIGUOUS), OFF))
         self.assertFalse(orm.unrecognized(ctl, ob(0.3, 50.0, 40.0), OFF))       # until the next recognition
         self.assertEqual(orm.note, "no: no unbroken run from a recognition")
-        ctl.platform = None                                                     # (not ready: no platform)
-        self.assertFalse(orm.unrecognized(ctl, ob(0.4, 50.0, 40.0), OFF))
-        self.assertTrue(orm.note.startswith("no: not in this state"))
+        ctl.platform = None                                    # M6 (P-10c): no platform is no refusal any more -
+        self.assertFalse(orm.unrecognized(ctl, ob(0.4, 50.0, 40.0), OFF))       # the broken run still is
+        self.assertEqual(orm.note, "no: no unbroken run from a recognition")
 
 
 def hiding(g, windows):

@@ -7,7 +7,7 @@ production profile (msbot/smart_patrol/profile.py). No game input of any kind.
 S4 recovery completion: (a) a displacement during a rope leg, (b) the reading just beyond a platform end while standing
 still (M3-G run 2), (c) the same unexplained position cycle after cycle -> the functional stop inside ONE budget.
 S5 recognition loss (located_walk on): (a) patrol walks into cover, (b) a travel leg's approach lies in cover, (c) no
-platform yet and the start-up walk enters cover (P-10c: the stop is legitimate today), (d) never recognized.
+platform yet and the start-up walk enters cover (P-10c; M6: the walk rungs act, no 'down'), (d) never recognized.
 Every S5 run is checked from the session's own rows and the fake keyboard: 'character lost' at its limit from the first
 unrecognized tick (I8); while not recognized only left / right and the ladder's 'down' (I2); nothing accepted or
 verified while hidden (I4); never an attack or a potion key."""
@@ -284,8 +284,11 @@ class TestS5RecognitionLoss(Checks):
         self.assertEqual(rec["episodes"][0]["rungs"], {"located": 1})                 # rung A walked out of cover
 
     def test_c_startup_walk_into_cover(self):
-        """(c) beside ropes 2 / 3 on platform 8 before any platform: the start-up walk left enters cover. No platform,
-        so nothing is LOCATED (P-10c): no key while hidden, the unchanged stop 3 s after the first unrecognized tick."""
+        """(c) beside ropes 2 / 3 on platform 8 before any platform: the start-up walk left enters cover. M6 (P-10c,
+        user-approved 2026-12-06; was: no key while hidden): LOCATED before the first platform too - the start-up
+        episode's ladder walks rung A (the start-up walk's side) and B the other way, walk keys only, never 'down'
+        before a platform. Here A goes deeper into the cover and B back, so the unchanged stop 3 s after the first
+        unrecognized tick ends the session; nothing is accepted or verified while hidden."""
         g = S.SimGame(FSOE, 1, start=(8, 89.3), hidden=[], **MONSTERS_8, **LAG)
         g.hidden = [cover(g, 8, 80.0, 88.8)]
         ctl, ses, kb, ex, rows = loop(g, 10.0, combat=True, located_walk=True, low_hp_hidden=True)
@@ -293,7 +296,13 @@ class TestS5RecognitionLoss(Checks):
         a, b = hid[0]
         self.assertTrue([r for r in rows[:a] if r["recovered"] == "startup step"])   # the start-up walk led there
         self.assertIsNone(rows[a]["platform"])
-        self.assertFalse([r for r in rows[a:] if r["downs"]])                         # no key while hidden
+        walks = [r for r in rows[a:] if r["downs"]]
+        self.assertEqual([(r["downs"], r["reason"].split(": ")[1][:6]) for r in walks],
+                         [(["left"], "rung A"), (["right"], "rung B")])             # walk keys only, A then B
+        self.assertIn("toward the nearest spot where a sample is possible", walks[0]["reason"])   # the start-up side
+        self.assertTrue(all(r["t"] - rows[a]["t"] < 3.0 for r in walks))             # inside the 3 s
+        self.assertFalse([r for r in rows[a:] if set(r["held"]) - WALK])            # never a vertical key
+        self.assertTrue(all(r["platform"] is None for r in rows[a:]))                # nothing confirmed while hidden
         self.assertEqual(ses.early, "character lost")
         self.assertAlmostEqual(next(r["t"] for r in rows if r["sent"] == "character lost") - rows[a]["t"], 3.0)
         inv, rec = self.checker(rows, [("unresolved", ["unresolved"])])   # the start-up episode, open at the stop
