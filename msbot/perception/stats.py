@@ -21,8 +21,9 @@ Scale: the label templates and glyphs are the client's art at 1:1. A resized or 
 no exact glyph, so every value reads None (fails closed).
 
 `ExpTracker` turns a sequence of readings into session figures (GROSS EXP gained: a death's EXP loss is never
-deducted; EXP/hour; levels gained; current level and EXP %) that survive the level-up reset of the EXP counter; see
-its docstring for exactly what it accounts, what it does not, and when the figures are only partial (lower bounds)."""
+deducted; EXP/hour; levels gained; current level and EXP %) that survive the level-up reset of the EXP counter. It
+accounts from the EXP text alone (the level tile is display only); see its docstring for exactly what it accounts,
+under which stated assumptions, and when the figures are a range or only partial (lower bounds)."""
 import json
 import re
 from dataclasses import dataclass
@@ -317,11 +318,13 @@ class StatsReader:
 
 # ------------------------------------------------------------------------------------------------- session figures
 
-LEVELUP_DROP_H = 5000    # an EXP % fall of >= 50.00 points is what a level-up shows (the EXP restarts near 0); a death
-                         # costs a few points. A read +1 level counts only with this fall, or when the new value cannot
-                         # lie at the previous level; a fall this large without a read +1 level is not determinable
+LEVELUP_DROP_H = 5000    # a fall of the EXP % by >= 50.00 points is a level-up: a death costs at most 10 % of the
+                         # level's requirement (MEASURED in Cosmic's source, Character.java: need / 10, need / 20 with
+                         # LUK >= 50, need / 100 in towns, or all the EXP when it is less)
+REQ_GROWTH_PCT = 2       # ASSUMED: every level needs at least 2 % more EXP than the one before. MEASURED in Cosmic's
+                         # ExpTable.java: >= 5.4 % at every level except 162 -> 163, whose requirements are equal
 GAP_MAX_S = 5.0          # a step whose EXP text went unread longer than this (last read of P -> first read of N) may
-                         # hide a death and the gains before it: its visible gain counts only as a lower bound
+                         # hide a death and the gains before it: only its visible rise counts, as a lower bound
 
 
 def need_bounds(exp, pct_h):
@@ -345,6 +348,11 @@ def _meet(a, b):
     return None if hi is not None and lo > hi else (lo, hi)
 
 
+def _can_follow(prev, nxt):
+    """True when a requirement in `nxt` can be the next level's after one in `prev` (REQ_GROWTH_PCT)."""
+    return nxt[1] is None or 100 * nxt[1] >= (100 + REQ_GROWTH_PCT) * prev[0]
+
+
 def _per_hour(v, elapsed):
     return None if v is None or elapsed <= 0 else v * 3600.0 / elapsed
 
@@ -352,63 +360,64 @@ def _per_hour(v, elapsed):
 @dataclass(frozen=True)
 class ExpSummary:
     """Session figures. GROSS EXP (user, 2026-12-06): the EXP earned, never reduced by a death's EXP loss.
-    Show None as unknown, never as 0. While `partial`, every EXP and level figure is a lower bound ("at least")."""
+    Show None as unknown, never as 0. A range is an honest interval: the true figure lies inside it."""
     elapsed_s: float              # session duration: first reading given to the tracker -> `now` (default: the latest)
     frames: int
     frames_read: int              # frames with EXP and percentage read
     frames_level: int             # frames with the level read
-    start: tuple | None           # (level | None, exp, pct) of the first confirmed reading
-    current: tuple | None         # the latest confirmed (level | None, exp, pct): the current level and EXP %
-    exp_gained: int | None        # gross session EXP, only when EXACT and COMPLETE (not partial, no range)
-    exp_gained_range: tuple | None  # (lo, hi): lo <= gross EXP <= hi; a range only across a level-up whose requirement
-                                  # the readings do not pin. hi None while partial: the stretches not accounted add an
-                                  # unknown, non-negative amount. None before the first confirmed reading
+    start: tuple | None           # (level | None, exp, pct) of the first confirmed reading (level: display only)
+    current: tuple | None         # the latest confirmed (level | None, exp, pct): the current level (the latest level
+                                  # read on that value; display only) and EXP %
+    exp_gained: int | None        # gross session EXP, only when EXACT (the range is one number)
+    exp_gained_range: tuple | None  # (lo, hi): lo <= gross EXP <= hi. A range across a level-up whose requirement the
+                                  # readings do not pin, or a fall not yet known to be a death or a level-up; hi None
+                                  # while partial (a stretch was not accounted: it adds an unknown, non-negative
+                                  # amount). None before the first confirmed reading
     exp_per_hour: float | None    # exp_gained per hour of elapsed_s, only when exp_gained is given
     exp_per_hour_range: tuple | None  # exp_gained_range per hour of elapsed_s (hi None while partial)
-    levels_gained: int | None     # verified level-ups, only when not partial
-    levels_gained_min: int        # verified level-ups: the exact count unless partial, then a lower bound
-    partial: bool                 # a stretch could not be accounted (until reset())
-    excluded: int                 # stretches not (fully) accounted
-    unresolved: str | None        # why the last such stretch was not accounted; None: none was
+    levels_gained: int | None     # level-ups, only when every step is determined (not partial, no open fall)
+    levels_gained_min: int        # level-ups the EXP establishes: a lower bound, the exact count when levels_gained is
+    partial: bool                 # no upper bound: a stretch was not accounted (until reset())
+    excluded: int                 # steps not (fully) accounted
+    unresolved: str | None        # the open fall, or why the last step not accounted was not; None: none
 
 
 class ExpTracker:
-    """Session figures from a sequence of `StatsReading`: GROSS EXP gained (the sum of verified positive increments;
-    a loss, e.g. a death's EXP penalty, is never deducted and never counted), EXP/hour over the elapsed session time,
-    levels gained, the current level and EXP %.
+    """Session figures from a sequence of `StatsReading`: GROSS EXP gained (the sum of positive increments; a loss,
+    e.g. a death's EXP penalty, is never deducted and never counted), EXP/hour over the elapsed session time, levels
+    gained, the current level and EXP %.
 
-    A value is CONFIRMED when `confirm` consecutive readings that carry it give the same (exp, percentage) and agree on
-    the level (readings without the EXP are skipped; a reading without the level agrees with any). Its level is the
-    level read, or None. A level tile redrawn later than the EXP text by less than one reading therefore confirms the
-    value at its new level. The tracker keeps the level L the next step is checked against and the need bounds of L
-    (`need_bounds`, intersected over every value seen at L). Each step between consecutive confirmed values P -> N:
-    - a value equal to P (re-confirmed after a transient, or with another level read on it): nothing changes, since
-      a level-up resets the EXP; its level is used only when L is unknown;
-    - N's read level is L + 1: a level-up, counted only when the EXP agrees (the percentage fell by >= LEVELUP_DROP_H,
-      or N cannot lie at L: its need bounds do not meet L's). Gain (need - P.exp) + N.exp: exact when L's bounds meet
-      in one integer, otherwise a range;
-    - N's read level is L, or a level is not known on either side: the EXP decides. N must fit the same requirement
-      (need bounds meet). A rise counts N.exp - P.exp; a fall of less than LEVELUP_DROP_H is a loss (a death): it
-      counts 0 and the next step starts from N;
-    - anything else is not determinable and is EXCLUDED: another level change (a drop, +2, a +1 the EXP contradicts:
-      e.g. a level misread on the value after a death), a fall of >= LEVELUP_DROP_H without a read +1 (e.g. the level
-      tile not yet redrawn at a level-up, or a level-up with the level unread), a value that does not fit one
-      requirement, an impossible value. Nothing of it counts; L becomes N's read level, the need bounds N's own.
-    A step longer than GAP_MAX_S counts its gain as above, but only as a lower bound (a death and the gains before it
-    may hide in the gap); so does a loss with any reading between P and N (not confirmed, or without the EXP): the
-    gain of a kill made just before the death may hide there.
-    Gross EXP never decreases, so a stretch that is not accounted holds an unknown NON-NEGATIVE amount: the figures
-    are then PARTIAL (until reset()): exp_gained, exp_per_hour and levels_gained are None and exp_gained_range has no
-    upper end; its lower end and levels_gained_min stay valid lower bounds.
+    The accounting reads the EXP text only. The level tile is DISPLAY ONLY (`current` / `start`): it never decides a
+    step, so a tile that lags the EXP text or is misread cannot change a figure.
 
-    ASSUMED (not observable): a step whose EXP rose, or that read a level-up, holds no loss (a death between kills
-    read as one rise, or right after a level-up, would hide EXP); no single step <= GAP_MAX_S gains a whole level while
-    both EXP and its percentage rise. Level-ups are verified on real values only in an assumed order (no recording
-    holds one).
+    A value is CONFIRMED when `confirm` consecutive readings that carry the EXP give the same (exp, percentage).
+    Values linked by rises share one level, so their need bounds (`need_bounds`) are intersected (a CHAIN). Each step
+    between consecutive confirmed values P -> N is either accounted or a BREAK:
+    - a BREAK: N first read more than GAP_MAX_S after P's last read; a fall with any reading between P and N (not
+      confirmed, or without the EXP: a kill just before a death may hide there); a rise whose value does not fit the
+      chain's requirement; a step across an impossible value; a fall the EXP contradicts as both a death and a
+      level-up. Only max(0, N.exp - P.exp) counts, a valid LOWER BOUND (gross >= net >= N - P, levels never
+      decrease); the figures are then PARTIAL (no upper bound, levels_gained None) until reset(), and N starts a new
+      chain;
+    - a rise: N.exp - P.exp, exact (S3: the same level);
+    - a fall of >= LEVELUP_DROP_H points: one level-up (S4). Gain need(L) - P.exp + N.exp, with need(L) inside the
+      chain's bounds: exact when they pin one integer, otherwise a range. N starts a new chain;
+    - a smaller fall: a death (gain 0) or a level-up (a single step that gained over half a level). It stays OPEN,
+      counted as the range [0, need_hi - P.exp + N.exp], while N's chain gathers bounds. It is a level-up as soon as
+      N's chain cannot share P's requirement; a death as soon as N's chain is below what the next level would need
+      (REQ_GROWTH_PCT); still open when the next fall or break comes: it then stays a range (levels_gained None).
 
-    Host requirements: call reset() at every session start and character change (not detectable: a change to a
-    character of the same level, or one level higher, reads like a death or a level-up); feed readings at about 1 Hz
-    or more (a value needs `confirm` readings, and a step over GAP_MAX_S counts only as a lower bound)."""
+    ASSUMED, stated: S1 confirmed values are the displayed values (a confirmed misread is kept: 5000 -> 4900 confirmed
+    -> 5000 counts 100, exactly); S2 levels never decrease, and the percentage is taken against the level's
+    requirement (`need_bounds`); S3 one accounted step holds either gains or one loss, never both (no EXP for over
+    GAP_MAX_S after a death: the respawn), and less than one whole level; S6 REQ_GROWTH_PCT. MEASURED: S4 (see
+    LEVELUP_DROP_H). Exact figures and ranges hold under these; a break's lower bound needs S1 and S2 only. Known
+    exception to S6: Cosmic's 162 -> 163, where a level-up with a fall under 50 points (one step gaining over 111 M
+    EXP) would read as a death. No level-up was recorded, so level-up steps are verified only on composed values.
+
+    Host requirements: call reset() at every session start and character change (not detectable: another character
+    reads like a death or a level-up); feed readings at about 1 Hz or more (a value needs `confirm` readings, and a
+    step over GAP_MAX_S counts only as a lower bound)."""
 
     def __init__(self, confirm=2):
         self.confirm = confirm
@@ -418,10 +427,12 @@ class ExpTracker:
         self._since = 0                      # readings since the current value was last read
         self._cand_after = 0                 # readings between the current value's last read and the candidate's first
         self.start = self.current = None     # (level, exp, pct_h, t): t = when the value was last read
-        self.lo, self.hi = 0, 0              # gross EXP of the accounted steps; hi None once partial
-        self.ups = 0                         # verified level-ups
-        self.lv = None                       # the level the next step is checked against (None: unknown)
-        self.need = None                     # need bounds of that level
+        self.lo, self.hi = 0, 0              # gross EXP of the settled steps; hi None once partial
+        self.ups = 0                         # level-ups the EXP established
+        self.levels_open = False             # a step may hold a level-up that is not counted
+        self.need = None                     # need bounds of the current value's chain
+        self.open = None                     # (P.exp, N.exp, P's chain bounds, why): the fall still open
+        self.broken = None                   # why the next step is a break (an impossible value was shown)
         self.excluded = 0
         self.unresolved = None
 
@@ -438,13 +449,14 @@ class ExpTracker:
         self.frames_read += 1
         key = (reading.exp, reading.pct_h)
         if self.current is not None and key == self.current[1:3]:
-            self.current = self.current[:3] + (t,)       # the time the current value was last read
+            level = self.current[0] if reading.level is None else reading.level
+            self.current = (level,) + key + (t,)         # the time the current value was last read
+            if self.start[0] is None and self.start[1:3] == key:
+                self.start = (level,) + self.start[1:]
             self._since = 0
         if key != self._cand:
             self._cand, self._cand_n, self._cand_level, self._cand_t = key, 0, None, t
             self._cand_after = self._since - 1
-        elif reading.level is not None and self._cand_level not in (None, reading.level):
-            self._cand_n, self._cand_level = 0, None     # the level changed on this value: confirm it again
         self._cand_n += 1
         if reading.level is not None:
             self._cand_level = reading.level
@@ -453,69 +465,92 @@ class ExpTracker:
             self._since = 0                              # this reading is the new current value's last read
 
     def _accept(self, level, exp, pct_h, t):
+        if self.current is not None and (exp, pct_h) == self.current[1:3]:
+            return                                       # re-confirmed after a transient (level kept by update)
         bounds = need_bounds(exp, pct_h)
+        if bounds is None:                               # S1 fails on it: never a value, the step across it a break
+            self.excluded += 1
+            self.unresolved = self.broken = f"EXP {exp} [{pct_h / 100:.2f}%] is impossible"
+            return
         if self.current is None:
             self.start = self.current = (level, exp, pct_h, t)
-            self.lv, self.need = level, bounds
-            if bounds is None:
-                self._exclude(f"EXP {exp} [{pct_h / 100:.2f}%] is impossible", level, bounds)
+            self.need, self.broken = bounds, None
             return
         _, pexp, ppct, pt = self.current
         self.current = (level, exp, pct_h, t)
-        if (exp, pct_h) == (pexp, ppct):
-            if self.lv is None:
-                self.lv = level
-            return
         step = f"EXP {pexp} [{ppct / 100:.2f}%] -> {exp} [{pct_h / 100:.2f}%]"
-        hidden = None                                    # why this step's gain is only a lower bound
-        fell = ppct - pct_h
-        same = _meet(self.need, bounds)
-        if bounds is None:
-            return self._exclude(f"{step}: an impossible value", level, bounds)
-        if level is not None and self.lv is not None and level != self.lv:
-            if level != self.lv + 1:
-                return self._exclude(f"{step}: level {self.lv} -> {level}", level, bounds)
-            if fell < LEVELUP_DROP_H and same is not None:
-                return self._exclude(f"{step}: level {self.lv} -> {level}, but the EXP fits level {self.lv}", level,
-                                     bounds)
-            if self.need is None or self.need[1] is None:
-                return self._exclude(f"{step}: level-up from a level whose requirement is not bounded", level, bounds)
-            lo, hi = self.need[0] - pexp + exp, self.need[1] - pexp + exp
-            ups, self.need = 1, bounds
-        else:
-            if same is None:
-                return self._exclude(f"{step}: not one level's requirement", level, bounds)
-            if exp >= pexp:
-                lo = hi = exp - pexp
-            elif fell < LEVELUP_DROP_H:
-                lo = hi = 0                              # a loss (a death): never deducted, never counted
-                if self._cand_after > 0:                 # readings between P and N: a kill just before the death
-                    hidden = f"{step}: a loss after {self._cand_after} reading(s) not confirmed or not read"
-            else:
-                return self._exclude(f"{step}: the % fell {fell / 100:.2f} points without a read level-up", level,
-                                     bounds)
-            ups, self.need = 0, same
-        self.lo += lo
-        self.ups += ups
-        if level is not None:
-            self.lv = level
+        why, self.broken = self.broken, None
         gap = self._cand_t - pt                          # last read of P -> first read of N
-        if gap > GAP_MAX_S:
-            hidden = f"{step} after {gap:.1f} s without a reading"
-        if hidden is not None:
-            self._partial(f"{hidden}: counted as a lower bound")
-        elif self.hi is not None:
-            self.hi += hi
+        if why is None and gap > GAP_MAX_S:
+            why = f"{gap:.1f} s without a reading"
+        if why is None and exp < pexp and self._cand_after > 0:
+            why = f"a fall after {self._cand_after} reading(s) not confirmed or not read"
+        if why is None and exp >= pexp and _meet(self.need, bounds) is None:
+            why = "a rise that does not fit one requirement"
+        if why is None and ppct - pct_h >= LEVELUP_DROP_H and not _can_follow(self.need, bounds):
+            why = "a level-up fall onto a smaller requirement"
+        if why is not None:
+            return self._break(f"{step}: {why}", max(0, exp - pexp), bounds)
+        if exp >= pexp:                                  # S3: the same level
+            self._add(exp - pexp, exp - pexp)
+            self.need = _meet(self.need, bounds)
+            return self._decide()
+        prev = self.need
+        self._settle()                                   # an earlier open fall stays a range
+        self.need = bounds
+        if ppct - pct_h >= LEVELUP_DROP_H:               # S4: one level-up
+            return self._level_up(prev, pexp, exp)
+        self.open = (pexp, exp, prev, f"{step}: a death or a level-up, not yet determined")
+        self._decide()
+
+    def _add(self, lo, hi):
+        self.lo += lo
+        if self.hi is not None:
+            self.hi = None if hi is None else self.hi + hi
+
+    def _level_up(self, prev, pexp, exp):
+        self.ups += 1
+        self._add(prev[0] - pexp + exp, None if prev[1] is None else prev[1] - pexp + exp)
+
+    def _decide(self):
+        """Decide the open fall from the EXP: a level-up once N's chain cannot share P's requirement (S2, S3); a death
+        once N's chain lies below the next level's (S6); a break when it can be neither."""
+        if self.open is None:
+            return
+        pexp, exp, prev, why = self.open
+        death, up = _meet(prev, self.need) is not None, _can_follow(prev, self.need)
+        if death and up:
+            return
+        self.open = None
+        if up:
+            self._level_up(prev, pexp, exp)
+        elif death:
+            self.need = _meet(prev, self.need)           # the same level: one chain
+        else:
+            self._partial(f"{why.split(':')[0]}: neither a death nor a level-up fits the EXP")
+
+    def _settle(self):
+        """The open fall is still open at the next fall or break: it stays the range [0, need_hi - P + N]."""
+        if self.open is not None:
+            pexp, exp, prev, why = self.open
+            self.open = None
+            self.excluded += 1
+            self.unresolved = why
+            self.levels_open = True
+            self._add(0, None if prev[1] is None else prev[1] - pexp + exp)
 
     def _partial(self, why):
         self.excluded += 1
         self.unresolved = why
         self.hi = None
+        self.levels_open = True
 
-    def _exclude(self, why, level, bounds):
-        """Nothing of the step counts; the next step starts from N, checked against N's read level and bounds."""
+    def _break(self, why, lo, bounds):
+        """Only the visible rise counts, as a lower bound; N starts a new chain."""
+        self._settle()
         self._partial(why)
-        self.lv, self.need = level, bounds
+        self.lo += lo
+        self.need = bounds
 
     def reset(self):
         """Session start or character change: clears everything."""
@@ -526,9 +561,16 @@ class ExpTracker:
         end = self.t_last if now is None else now
         elapsed = 0.0 if self.t0 is None else max(0.0, float(end - self.t0))
         ok = self.start is not None
-        partial = self.hi is None
-        rng = (self.lo, self.hi) if ok else None
-        exact = self.lo if ok and not partial and self.lo == self.hi else None
+        hi = self.hi
+        if self.open is not None and hi is not None:
+            pexp, exp, prev, _ = self.open
+            hi = None if prev[1] is None else hi + prev[1] - pexp + exp
+        rng = (self.lo, hi) if ok else None
+        exact = self.lo if ok and hi == self.lo else None
+        settled = ok and not self.levels_open and self.open is None
+        unresolved = self.open[3] if self.open is not None else self.unresolved
+        if not ok:
+            unresolved = unresolved or "no confirmed EXP reading yet"
 
         def show(v):
             return None if v is None else (v[0], v[1], v[2] / 100.0)
@@ -538,5 +580,5 @@ class ExpTracker:
             exp_per_hour=_per_hour(exact, elapsed),
             exp_per_hour_range=None if rng is None or elapsed <= 0 else (_per_hour(rng[0], elapsed),
                                                                          _per_hour(rng[1], elapsed)),
-            levels_gained=self.ups if ok and not partial else None, levels_gained_min=self.ups, partial=partial,
-            excluded=self.excluded, unresolved=self.unresolved if ok else "no confirmed EXP reading yet")
+            levels_gained=self.ups if settled else None, levels_gained_min=self.ups, partial=ok and hi is None,
+            excluded=self.excluded, unresolved=unresolved)

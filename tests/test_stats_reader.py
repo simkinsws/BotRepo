@@ -6,9 +6,10 @@
   145, 167; levels.json). Negative cases: altered glyphs, a covered label, degraded frames, unknown level digits.
 - Fail-closed guards (review fix cycle 1): covered or dimmed level tiles, vanished text glyphs, malformed strings,
   partly covered or duplicated labels; each guard has a test that fails when the guard is weakened.
-- Tracker tests (GROSS EXP, user 2026-12-06): synthetic reading sequences (the user's example, deaths, level
-  transitions, delayed level tiles, misreads, unreadable stretches), the real fixture readings across a level-up,
-  and a seeded property check that no figure exceeds the truth.
+- Tracker tests (GROSS EXP, user 2026-12-06; EXP-only accounting, review F1): synthetic reading sequences (the
+  user's example, deaths, level transitions, the review's F1 probes, deep single-step gains, delayed or misread level
+  tiles, open falls, unreadable stretches), the real fixture readings across a level-up, and seeded property checks
+  that no figure contradicts the truth (also with many deep gains at low and high levels).
 - Video test: skipped when the lab recording is not in this checkout's data_lab/lab_videos.
 """
 import json
@@ -432,6 +433,7 @@ class TestNeedBounds(unittest.TestCase):
 
 
 NEED_100 = 8_250_000                                     # a level-100 requirement inside the recorded bounds
+NEED_101 = 8_800_000
 
 
 def at(exp, need, level):
@@ -440,7 +442,8 @@ def at(exp, need, level):
 
 
 class TestTracker(unittest.TestCase):
-    """GROSS EXP (user, 2026-12-06): the sum of verified positive increments; a loss is never deducted."""
+    """GROSS EXP (user, 2026-12-06): the sum of positive increments; a loss is never deducted. The EXP decides every
+    step; the level tile is display only (review F1)."""
 
     def feed(self, seq, confirm=2, dt=0.5):
         tr = stats.ExpTracker(confirm)
@@ -458,6 +461,10 @@ class TestTracker(unittest.TestCase):
             tr.update(k * dt, reading(*item))
         return tr.summary()
 
+    def assert_exact(self, s, gained, levels):
+        self.assertEqual((s.exp_gained, s.exp_gained_range, s.partial), (gained, (gained, gained), False))
+        self.assertEqual((s.levels_gained, s.levels_gained_min), (levels, levels))
+
     def assert_partial(self, s, lo):
         self.assertTrue(s.partial)
         self.assertEqual(s.exp_gained_range, (lo, None))
@@ -465,6 +472,14 @@ class TestTracker(unittest.TestCase):
         self.assertIsNone(s.exp_per_hour_range[1])
         self.assertGreater(s.excluded, 0)
         self.assertIsNotNone(s.unresolved)
+
+    def assert_range(self, s, truth, levels):
+        """A bounded range that holds the truth; the level-ups exact."""
+        lo, hi = s.exp_gained_range
+        self.assertLessEqual(lo, truth)
+        self.assertGreaterEqual(hi, truth)
+        self.assertFalse(s.partial)
+        self.assertEqual((s.levels_gained, s.levels_gained_min), (levels, levels))
 
     def test_users_example(self):
         # earn 50,000, lose 10,000 by a death, earn 20,000: 70,000 gained; 30 minutes: 140,000 EXP/hour
@@ -475,16 +490,15 @@ class TestTracker(unittest.TestCase):
             tr.update(float(t), reading(*at(exp, 1_000_000, 50)))
         s = tr.summary()
         self.assertEqual(s.elapsed_s, 1800.0)
-        self.assertEqual((s.exp_gained, s.exp_gained_range, s.partial), (70_000, (70_000, 70_000), False))
+        self.assert_exact(s, 70_000, 0)
         self.assertEqual(s.exp_per_hour, 140_000.0)
         self.assertEqual(s.exp_per_hour_range, (140_000.0, 140_000.0))
-        self.assertEqual((s.levels_gained, s.levels_gained_min), (0, 0))
-        self.assertEqual((s.start, s.current), ((50, 100_000, 10.0), (50, 160_000, 16.0)))
+        self.assertEqual((s.start, s.current, s.unresolved), ((50, 100_000, 10.0), (50, 160_000, 16.0), None))
 
     def test_same_level_gains_and_rate(self):
         s = self.feed([(4160, 5, 100), (4180, 5, 100), (4500, 5, 100)])
-        self.assertEqual((s.exp_gained, s.exp_gained_range, s.partial, s.excluded), (340, (340, 340), False, 0))
-        self.assertEqual(s.levels_gained, 0)
+        self.assert_exact(s, 340, 0)
+        self.assertEqual(s.excluded, 0)
         self.assertAlmostEqual(s.exp_per_hour, 340 * 3600 / s.elapsed_s)
         self.assertEqual(s.current, (100, 4500, 0.05))
 
@@ -498,14 +512,14 @@ class TestTracker(unittest.TestCase):
         self.assertEqual(s.exp_per_hour, 340.0)
 
     def test_deaths_are_never_deducted(self):
-        # level 30, need 10,000: 50 % -> death 45 % -> 47 % -> death 42 % -> 43 %: gross 200 + 100
+        # level 30, need 10,000: 50 % -> death 45 % -> 47 % -> death 42 % -> 43 %: gross 200 + 100. Each death is
+        # decided at once: the value after it fits the same requirement and lies below the next level's
         need = 10_000
-        s = self.feed([at(e, need, 30) for e in (5000, 4500, 4700, 4200, 4300)])
-        self.assertEqual((s.exp_gained, s.partial, s.levels_gained), (300, False, 0))
+        self.assert_exact(self.feed([at(e, need, 30) for e in (5000, 4500, 4700, 4200, 4300)]), 300, 0)
         s = self.feed([at(e, need, 30) for e in (5000, 4500)])          # a death right after the start
-        self.assertEqual((s.exp_gained, s.exp_per_hour), (0, 0.0))
-        s = self.feed([at(e, need, None) for e in (5000, 4500, 4700)])  # level not read: the EXP decides
-        self.assertEqual((s.exp_gained, s.partial), (200, False))
+        self.assert_exact(s, 0, 0)
+        self.assertEqual(s.exp_per_hour, 0.0)
+        self.assert_exact(self.feed([at(e, need, None) for e in (5000, 4500, 4700)]), 200, 0)   # level never read
 
     def test_loss_after_hidden_readings_is_a_lower_bound(self):
         # a kill (5,100) seen once, then the death: the kill may be hidden in the step, so the figure is "at least"
@@ -514,8 +528,7 @@ class TestTracker(unittest.TestCase):
         self.assert_partial(s, 0)
         s = self.run_readings([at(5000, need, 30)] * 2 + [(None, None, None)] + [at(4500, need, 30)] * 2)
         self.assert_partial(s, 0)
-        s = self.run_readings([at(5000, need, 30)] * 2 + [at(4500, need, 30)] * 2)   # direct: exact
-        self.assertEqual((s.exp_gained, s.partial), (0, False))
+        self.assert_exact(self.run_readings([at(5000, need, 30)] * 2 + [at(4500, need, 30)] * 2), 0, 0)
 
     def test_single_frame_misread_is_not_counted(self):
         tr = stats.ExpTracker()
@@ -523,6 +536,14 @@ class TestTracker(unittest.TestCase):
                                   (4180, 5, 100), (4180, 5, 100)]):
             tr.update(float(t), reading(*item))
         self.assertEqual(tr.summary().exp_gained, 20)
+
+    def test_confirmed_misread_is_kept(self):
+        # stated assumption S1 (review M2): a confirmed value is taken as displayed. A misread confirmed on two
+        # readings is accounted like a real value: 5000 -> 4900 (read as a death) -> 5000 counts 100, exactly
+        need = 10_000
+        self.assert_exact(self.feed([at(e, need, 30) for e in (5000, 4900, 5000)]), 100, 0)
+        # at 0.05 % the same misread leaves the fall open: at least the 60, as a range
+        self.assertEqual(self.feed([(4160, 5, 100), (4100, 4, 100), (4160, 5, 100)]).exp_gained_range[0], 60)
 
     def test_unreadable_frames_do_not_break_confirmation(self):
         tr = stats.ExpTracker()
@@ -536,106 +557,136 @@ class TestTracker(unittest.TestCase):
     def test_level_up_with_real_values_is_exact(self):
         # the other client's real readings, in value order: need(8) = 840 is pinned, so the gain is exact
         s = self.feed([(827, 9845, 8), (835, 9940, 8), (26, 209, 9), (77, 620, 9)])
-        self.assertEqual(s.exp_gained, (840 - 827) + 26 + (77 - 26))
-        self.assertEqual((s.levels_gained, s.levels_gained_min, s.partial), (1, 1, False))
+        self.assert_exact(s, (840 - 827) + 26 + (77 - 26), 1)
 
     def test_level_up_with_a_loose_requirement_gives_a_range(self):
         # level 100 at 99.39 %: the requirement is known within ~1,250 EXP, so the level-up gain is a range
         s = self.feed([at(8_190_000, NEED_100, 100), at(8_200_000, NEED_100, 100), at(3000, 8_500_000, 101)])
+        self.assert_range(s, 10_000 + (NEED_100 - 8_200_000) + 3000, 1)
         lo, hi = s.exp_gained_range
         self.assertLess(lo, hi)
-        self.assertLessEqual(lo, 10_000 + (NEED_100 - 8_200_000) + 3000)
-        self.assertGreaterEqual(hi, 10_000 + (NEED_100 - 8_200_000) + 3000)
-        self.assertEqual((s.exp_gained, s.exp_per_hour, s.partial), (None, None, False))
+        self.assertEqual((s.exp_gained, s.exp_per_hour), (None, None))
         self.assertEqual(s.exp_per_hour_range, (lo * 3600 / s.elapsed_s, hi * 3600 / s.elapsed_s))
-        self.assertEqual(s.levels_gained, 1)
 
-    def test_level_up_without_a_large_fall_counts_when_the_exp_cannot_stay(self):
-        # level 8 (need 840) at 50 %, one gain of 500: level 9 (need 1,242) at 6.44 %, a fall of 43.56 points only.
-        # 80 [6.44%] cannot lie at level 8 (its bounds do not meet 840): a verified level-up
-        s = self.feed([(420, 5000, 8), at(80, 1242, 9)])
-        self.assertEqual((s.exp_gained, s.levels_gained), (840 - 420 + 80, 1))
+    def test_deep_gain_level_up_is_decided_by_the_exp(self):
+        # one step that gains over half a level lands near 0 %: the % falls less than LEVELUP_DROP_H, so the fall is
+        # open until the EXP shows another requirement. Level 8 (need 840) at 50 %, +500: 80 [6.44%] at level 9
+        # (need 1,242) cannot share 840: a level-up, decided at once
+        self.assert_exact(self.feed([(420, 5000, 8), at(80, 1242, 9)]), 840 - 420 + 80, 1)
+        # level 100 at 40 %, +65 % of a level: 4.68 % at level 101
+        s = self.feed([at(3_300_000, NEED_100, 100), at(412_500, NEED_101, 101)])
+        self.assert_range(s, NEED_100 - 3_300_000 + 412_500, 1)
+        # landing at 0 [0.00%]: open (a death or a level-up), the range holds both; the next kill decides it
+        s = self.feed([at(336, 840, 8), (0, 0, 9)])
+        self.assertEqual((s.exp_gained, s.exp_gained_range, s.partial), (None, (0, 840 - 336), False))
+        self.assertEqual((s.levels_gained, s.levels_gained_min), (None, 0))
+        self.assertIn("not yet determined", s.unresolved)
+        self.assert_exact(self.feed([at(336, 840, 8), (0, 0, 9), at(100, 1242, 9)]), 840 - 336 + 100, 1)
 
     def test_several_level_ups_and_levels_gained(self):
         seq = [(827, 9845, 8), (835, 9940, 8), (26, 209, 9), (1200, 9661, 9), (30, 172, 10), (900, 5172, 10)]
         s = self.feed(seq)                               # need(9) 1,242, need(10) 1,740 (pinned by the readings)
-        self.assertEqual(s.exp_gained, 8 + (840 - 835 + 26) + (1200 - 26) + (1242 - 1200 + 30) + (900 - 30))
-        self.assertEqual((s.levels_gained, s.levels_gained_min, s.partial), (2, 2, False))
+        self.assert_exact(s, 8 + (840 - 835 + 26) + (1200 - 26) + (1242 - 1200 + 30) + (900 - 30), 2)
 
-    def test_level_tile_redrawn_within_one_reading_confirms_the_new_level(self):
-        # delayed reading: the first reading of the new value still shows level 8; the next two show 9
-        s = self.run_readings([(835, 9940, 8)] * 2 + [(26, 209, 8), (26, 209, 9), (26, 209, 9)])
-        self.assertEqual((s.exp_gained, s.levels_gained, s.partial), (840 - 835 + 26, 1, False))
-        # the tile redrawn first, the EXP text one value later: the same value at level 9 changes nothing
-        s = self.run_readings([(835, 9940, 8)] * 2 + [(835, 9940, 9)] * 2 + [(26, 209, 9)] * 2)
-        self.assertEqual((s.exp_gained, s.levels_gained, s.partial), (840 - 835 + 26, 1, False))
+    def test_f1_probe_level_up_with_the_tile_a_value_late(self):
+        # review F1 probe 1 (need(8) 840, need(9) 1,242; each value read twice): the level-up's first value still
+        # shows level 8 (or no level), the next level 9. 5b0aea6 counted 940 EXACT; the truth is 440 + 100
+        for tile in (8, None):
+            with self.subTest(tile=tile):
+                s = self.run_readings([(400, 4762, 8)] * 2 + [(0, 0, tile)] * 2 + [(100, 805, 9)] * 2)
+                self.assert_exact(s, 540, 1)
+                self.assertEqual(s.current, (9, 100, 8.05))
 
-    def test_case_b_level_tile_lagging_a_whole_value_never_invents_a_loss(self):
-        # review 0.00 case B: a real level-up whose first value is confirmed at the OLD level. 5d97e57 showed about
-        # -8.3M as exact. Now nothing of the level-up is counted, the figures are partial lower bounds
+    def test_f1_probe_level_up_hidden_by_a_gap(self):
+        # review F1 probe 2: level 100 at 48.48 %, 38 s unread, then 900 [0.01%] read as level 100 and 90,000 at 101.
+        # 5b0aea6 gave the lower bound 8,338,224, above the truth 4,340,000. Now: a lower bound below the truth
+        truth = NEED_100 - 4_000_000 + 90_000
+        for tiles in ((100, 101), (None, None)):
+            with self.subTest(tiles=tiles):
+                tr = stats.ExpTracker()
+                for t, item in ((0, at(4_000_000, NEED_100, 100)), (0.5, at(4_000_000, NEED_100, 100)),
+                                (38.5, at(900, NEED_101, tiles[0])), (39, at(900, NEED_101, tiles[0])),
+                                (39.5, at(90_000, NEED_101, tiles[1])), (40, at(90_000, NEED_101, tiles[1]))):
+                    tr.update(t, reading(*item))
+                s = tr.summary()
+                self.assert_partial(s, 90_000 - 900)
+                self.assertLessEqual(s.exp_gained_range[0], truth)
+                self.assertEqual(s.levels_gained_min, 0)
+        # the same values without the gap: the fall is open at 900, a level-up from 90,000 on (another requirement)
+        seq = [at(4_000_000, NEED_100, 100), at(900, NEED_101, 100)]
+        s = self.feed(seq)
+        lo, hi = s.exp_gained_range
+        self.assertEqual((lo, s.levels_gained, s.levels_gained_min, s.partial), (0, None, 0, False))
+        self.assertGreaterEqual(hi, NEED_100 - 4_000_000 + 900)
+        self.assert_range(self.feed(seq + [at(90_000, NEED_101, None)]), truth, 1)
+
+    def test_loss_followed_by_a_read_plus_one(self):
+        # a real death, then the tile reads + 1: on a rise (a misread) it changes nothing; on a real level-up the
+        # level-up counts once, from the requirement of the death's own level
+        need = 10_000
+        s = self.feed([at(5000, need, 30), at(4500, need, 30), at(4600, need, 31), at(4700, need, 31)])
+        self.assert_exact(s, 200, 0)
+        s = self.feed([at(600, 840, 8), at(516, 840, 8), at(830, 840, 8), at(20, 1242, 9)])
+        self.assert_exact(s, (830 - 516) + (840 - 830 + 20), 1)
+
+    def test_level_tile_never_decides_a_step(self):
+        # delayed tile, tile first, tile unread: the same figures; the current level is the latest one read
+        for seq in ([(835, 9940, 8)] * 2 + [(26, 209, 8), (26, 209, 9), (26, 209, 9)],
+                    [(835, 9940, 8)] * 2 + [(835, 9940, 9)] * 2 + [(26, 209, 9)] * 2,
+                    [(835, 9940, None)] * 2 + [(26, 209, None)] * 2 + [(26, 209, 9)]):
+            with self.subTest(seq=seq):
+                s = self.run_readings(seq)
+                self.assert_exact(s, 840 - 835 + 26, 1)
+                self.assertEqual(s.current, (9, 26, 2.09))
+
+    def test_current_level_follows_the_tile(self):
+        # review M1: a value confirmed while the tile is unread takes the level read on it later (display only)
+        s = self.run_readings([(4160, 5, None)] * 2 + [(4160, 5, 100)] * 10)
+        self.assertEqual((s.start, s.current), ((100, 4160, 0.05), (100, 4160, 0.05)))
+        self.assert_exact(s, 0, 0)
+
+    def test_case_b_level_tile_lagging_a_whole_value(self):
+        # review 0.00 case B: a real level-up whose first value carries the OLD level. The EXP alone decides it
         pre = [at(e, NEED_100, 100) for e in (8_190_000, 8_200_000)]
         lag = [at(3000, 8_500_000, 100)] * 2 + [at(3000, 8_500_000, 101)] * 2
         post = [at(e, 8_500_000, 101) for e in (5000, 7000)]
         s = self.run_readings([v for v in pre for _ in range(2)] + lag + [v for v in post for _ in range(2)])
-        self.assert_partial(s, 10_000 + 2000)            # the level-up and the step after it: not counted
-        self.assertEqual(s.levels_gained_min, 0)
+        self.assert_range(s, 10_000 + (NEED_100 - 8_200_000) + 3000 + 4000, 1)
         self.assertEqual(s.current, (101, 7000, 0.08))
 
-    def test_case_a_level_misread_after_a_death_never_invents_a_gain(self):
-        # review 0.00 case A: a death (60 % -> 50 %) whose first value is read one level too high. 5d97e57 showed
-        # about +7.49M EXP and +1 level as exact. Now: no level, only the real gains, labelled partial
+    def test_case_a_level_misread_after_a_death(self):
+        # review 0.00 case A: a death (60 % -> 50 %) whose value is read one level too high: a death by the EXP
         pre = [at(e, NEED_100, 100) for e in (4_940_000, 4_950_000)]
-        death = at(4_125_000, NEED_100, 101)             # misread +1, confirmed
+        death = at(4_125_000, NEED_100, 101)
         after = [at(e, NEED_100, 100) for e in (4_125_000, 4_127_000, 4_130_000)]
-        s = self.feed(pre + [death] + after)
-        self.assert_partial(s, 10_000 + 3000)            # 4,125,000 -> 4,127,000 is the level-drop step: excluded
-        self.assertEqual(s.levels_gained_min, 0)
-        # the misread persists on every later value: the gains at the (wrong) same level still count
-        s = self.feed(pre + [death] + [at(e, NEED_100, 101) for e in (4_127_000, 4_130_000)])
-        self.assert_partial(s, 10_000 + 2000 + 3000)
-        self.assertEqual(s.levels_gained_min, 0)
+        self.assert_exact(self.feed(pre + [death] + after), 10_000 + 5000, 0)
+        self.assert_exact(self.feed(pre + [death] + [at(e, NEED_100, 101) for e in (4_127_000, 4_130_000)]),
+                          10_000 + 5000, 0)
 
-    def test_doubtful_level_never_gives_a_level_up(self):
-        # level 9 throughout (need 125; 100 / 110 / 115 / 120 EXP at 80 / 88 / 92 / 96 %), one level misread on
-        # confirmed values: no level-up, never more than the true gross 20
-        for seq in ([(100, 8000, 9), (110, 8800, 8), (115, 9200, 8), (120, 9600, 9)],
-                    [(100, 8000, 9), (110, 8800, 10), (115, 9200, 9), (120, 9600, 9)]):
-            with self.subTest(seq=seq):
-                s = self.feed(seq)
-                self.assert_partial(s, 5)
-                self.assertEqual(s.levels_gained_min, 0)
-
-    def test_level_up_needs_the_exp_to_agree(self):
-        s = self.feed([(100, 8000, 9), (110, 8800, 10)])        # % rose: fits level 9
-        self.assert_partial(s, 0)
-        self.assertIn("fits level 9", s.unresolved)
-        s = self.feed([(100, 8000, 9), (110, 8000, 10)])        # an impossible value
-        self.assert_partial(s, 0)
-        s = self.feed([(100, 8000, 9), (110, 80, 10)])          # % fell: a level-up, need 125 pinned
-        self.assertEqual((s.exp_gained, s.levels_gained), (25 + 110, 1))
-
-    def test_same_value_at_another_level_changes_nothing(self):
-        # one (exp, %) re-confirmed at level + 1 after a transient: no gain, no level; a later real level-up counts
-        seq = [(835, 9940, 100)] * 2 + [(1, 1, 100)] + [(835, 9940, 101)] * 2
-        s = self.run_readings(seq)
-        self.assertEqual((s.exp_gained, s.levels_gained, s.partial), (0, 0, False))
-        s = self.run_readings(seq + [(26, 209, 101)] * 2)
-        self.assertEqual((s.exp_gained, s.levels_gained, s.partial), (840 - 835 + 26, 1, False))
+    def test_open_fall_stays_a_range(self):
+        # level 100 at 0.05 % dies to 0: the requirement is too loose to tell a death from a level-up, so the step
+        # stays the range [0, need_hi - 4,160]; a second death closes it as that range
+        s = self.feed([(4160, 5, 100), (0, 0, 100), (20_000, 24, 100)])
+        lo, hi = s.exp_gained_range
+        self.assertEqual((lo, s.levels_gained, s.levels_gained_min, s.partial), (20_000, None, 0, False))
+        self.assertGreater(hi, 20_000 + NEED_100 - 4160)
+        s = self.feed([(4160, 5, 100), (0, 0, 100), (20_000, 24, 100), (0, 0, 100), (100, 0, 100)])
+        lo, hi = s.exp_gained_range
+        self.assertEqual((lo, s.levels_gained, s.levels_gained_min, s.partial), (20_100, None, 0, False))
+        self.assertGreater(hi, 20_100 + NEED_100)
+        self.assertGreaterEqual(s.excluded, 1)
+        # the same EXP from a level-up (a 99.95 % gain, synthetic): the open fall, closed by a later (decided) death,
+        # keeps its range, which holds the level-up's gain
+        s = self.feed([(4160, 5, 100), (0, 0, 101), at(20_000, NEED_101, 101), at(4_400_000, NEED_101, 101),
+                       at(3_520_000, NEED_101, 101)])
+        self.assertEqual((s.exp_gained_range[0], s.levels_gained, s.levels_gained_min, s.partial),
+                         (4_400_000, None, 0, False))
+        self.assertGreaterEqual(s.exp_gained_range[1], NEED_100 - 4160 + 4_400_000)
 
     def test_rise_without_level_counts(self):
-        s = self.feed([(4160, 5, None), (4500, 5, None)])
-        self.assertEqual((s.exp_gained, s.partial, s.levels_gained), (340, False, 0))
+        self.assert_exact(self.feed([(4160, 5, None), (4500, 5, None)]), 340, 0)
         s = self.feed([(4160, 5, 100), (4180, 5, None), (4200, 5, None), (4220, 5, 100), (4300, 5, 100)])
-        self.assertEqual((s.exp_gained, s.partial), (140, False))
-
-    def test_level_up_with_the_level_unread_is_partial(self):
-        # 8 -> 9 while the tiles are unread on the new value: not determinable (not one requirement); the
-        # accounting goes on at level 9
-        s = self.feed([(827, 9845, 8), (835, 9940, 8), (26, 209, None), (77, 620, 9), (100, 805, 9)])
-        self.assert_partial(s, 8 + 51 + 23)
-        self.assertEqual(s.levels_gained_min, 0)
-        s = self.feed([(5000, 6000, None), (40, 30, None)])     # a fall of >= 50 points, no level: not determinable
-        self.assert_partial(s, 0)
+        self.assert_exact(s, 140, 0)
 
     def test_unreadable_stretch_gives_a_lower_bound_and_recovers(self):
         tr = stats.ExpTracker()
@@ -651,34 +702,33 @@ class TestTracker(unittest.TestCase):
         self.assertEqual(s.current, (100, 4560, 0.05))
         self.assertEqual(s.exp_per_hour_range, (400 * 3600 / 23.5, None))
 
-    def test_long_gap_with_a_level_up_counts_as_a_lower_bound(self):
+    def test_long_gap_with_a_level_up_counts_nothing_of_it(self):
+        # a level-up across 29 s unread: deaths may hide there too, so neither its gain nor its level counts
         tr = stats.ExpTracker()
         for t, item in ((0, (835, 9940, 8)), (1, (835, 9940, 8)), (30, (26, 209, 9)), (31, (26, 209, 9))):
             tr.update(float(t), reading(*item))
         s = tr.summary()
-        self.assert_partial(s, 840 - 835 + 26)
-        self.assertEqual(s.levels_gained_min, 1)
+        self.assert_partial(s, 0)
+        self.assertEqual(s.levels_gained_min, 0)
 
-    def test_unexplained_changes_are_excluded(self):
+    def test_unexplained_changes_are_breaks(self):
         cases = {
-            "small fall at the same read level, but another requirement": [(5000, 60, 50), (4500, 90, 50)],
-            "two levels, with the % fall of a level-up": [(100, 8000, 8), (5, 50, 10)],
-            "level drop": [(100, 50, 9), (120, 60, 8)],
-            "inconsistent percentage": [(1000, 1000, 50), (2000, 1000, 50)],
-            "character switch without reset": [(800, 8000, None), (50, 500, None)],
+            "small fall onto another, smaller requirement": ([(5000, 60, 50), (4500, 90, 50)], 0),
+            "a level-up fall onto a smaller requirement": ([(100, 8000, 8), (5, 500, 10)], 0),
+            "a rise onto another requirement": ([(1000, 1000, 50), (2000, 1000, 50)], 1000),
+            "character switch without reset": ([(800, 8000, None), (50, 500, None)], 0),
         }
-        for name, seq in cases.items():
+        for name, (seq, lo) in cases.items():
             with self.subTest(name):
-                self.assert_partial(self.feed(seq), 0)
+                self.assert_partial(self.feed(seq), lo)
 
-    def test_impossible_first_reading_is_excluded(self):
-        s = self.feed([(0, 5, 100)])
-        self.assert_partial(s, 0)
+    def test_impossible_values(self):
+        s = self.feed([(0, 5, 100)])                     # never a value: no start
+        self.assertEqual((s.start, s.exp_gained_range, s.excluded), (None, None, 1))
         self.assertIn("impossible", s.unresolved)
-        s = self.feed([(0, 5, 100), (10, 5, 100)])      # the step from an impossible value is not accounted either
-        self.assert_partial(s, 0)
-        self.assertEqual((s.excluded, s.current), (2, (100, 10, 0.05)))
-        s = self.feed([(0, 5, 100), (10, 5, 100), (11, 5, 100)])     # resumes at the first consistent value
+        s = self.feed([(0, 5, 100), (10, 5, 100), (11, 5, 100)])     # the session starts at the first possible one
+        self.assertEqual((s.start, s.exp_gained), ((100, 10, 0.05), 1))
+        s = self.feed([(10, 5, 100), (0, 5, 100), (11, 5, 100)])     # the step across it: a break
         self.assert_partial(s, 1)
 
     def test_no_reading_yet(self):
@@ -688,7 +738,7 @@ class TestTracker(unittest.TestCase):
 
     def test_reset(self):
         tr = stats.ExpTracker()
-        for k, item in enumerate([(100, 8000, 9)] * 2 + [(110, 8800, 8)] * 2):
+        for k, item in enumerate([(1000, 1000, 50)] * 2 + [(2000, 1000, 50)] * 2):
             tr.update(k * 0.5, reading(*item))
         self.assertTrue(tr.summary().partial)
         tr.reset()
@@ -697,37 +747,47 @@ class TestTracker(unittest.TestCase):
             tr.update(k * 0.5, reading(*item))
             fresh.update(k * 0.5, reading(*item))
         self.assertEqual(tr.summary(), fresh.summary())
-        self.assertEqual((tr.summary().exp_gained, tr.summary().partial), (840 - 835 + 26, False))
+        self.assert_exact(tr.summary(), 840 - 835 + 26, 1)
 
 
-def simulate(rng, seconds=600):
-    """A synthetic session read at 1 Hz: (readings, true gross EXP and true level-ups so far, per second). Kills (<= 5 % of a level),
-    deaths (10 % of the level, floored at 0, never closer than 6 s after a kill: the tracker's stated assumption),
-    level-ups; the level tile lags 0-3 readings; single-reading level misreads; stretches of persistent +-1 level
-    misreads; unread levels; unread EXP texts and unreadable stretches up to 40 s; rounded or truncated %."""
-    def need(level):
+def need_of(level):
+    """A requirement table that grows >= 4.8 % per level (the tracker's REQ_GROWTH_PCT 2 % holds)."""
+    if level <= 50:
         return 15 + int(12 * level ** 2.4)
-    level, exp = int(rng.integers(1, 120)), 0
-    exp = int(rng.integers(0, need(level)))
+    return int(need_of(50) * 1.0545 ** (level - 50))
+
+
+def simulate(rng, seconds=600, levels=(1, 120), deep=0.03):
+    """A synthetic session read at 1 Hz: (readings, true gross EXP and true level-ups so far, per second). Kills
+    (<= 5 % of a level), DEEP single-step gains (50-99 % of a level, often landing near 0 % of the next; nothing else
+    happens for GAP_MAX_S + 1 s after one), deaths (10 % of the level, floored at 0; never within 6 s after a kill,
+    and no kill within 6 s after a death: the respawn), level-ups. The level tile lags 0-3 readings, is misread or
+    unread (the tracker never uses it to account). Unread EXP texts and unreadable stretches up to 40 s; rounded or
+    truncated %."""
+    level = int(rng.integers(*levels))
+    exp = int(rng.integers(0, need_of(level)))
     gross = ups = 0
     lag, rnd = int(rng.integers(0, 4)), bool(rng.integers(0, 2))
     history, readings, truth = [], [], []
-    last_kill = last_event = -99
+    last_kill = last_death = last_event = -99
     unread_until = misread_until = -1
     misread_by = 0
+    quiet = int(stats.GAP_MAX_S) + 2                     # nothing else this close to a deep gain, before or after
     for t in range(seconds):
         if t - last_event >= 3 and rng.random() < 0.3:
             if rng.random() < 0.05 and t - last_kill >= 6:
-                exp = max(0, exp - need(level) // 10)
-            else:
-                g = max(1, int(need(level) * rng.uniform(0.0005, 0.05)))
+                exp, last_death, last_event = max(0, exp - need_of(level) // 10), t, t
+            elif t - last_death >= 6:
+                if t - last_event >= quiet and rng.random() < deep:
+                    g, last_event = max(1, int(need_of(level) * rng.uniform(0.5, 0.99))), t + quiet
+                else:
+                    g, last_event = max(1, int(need_of(level) * rng.uniform(0.0005, 0.05))), t
                 gross, exp, last_kill = gross + g, exp + g, t
-                if exp >= need(level):
-                    exp, level, ups = exp - need(level), level + 1, ups + 1
-            last_event = t
+                if exp >= need_of(level):
+                    exp, level, ups = exp - need_of(level), level + 1, ups + 1
         history.append(level)
         truth.append((gross, ups))
-        pct = exp * 10000 / need(level)
+        pct = exp * 10000 / need_of(level)
         pct_h = min(9999, int(pct + 0.5)) if rnd else int(pct)
         shown = history[max(0, t - lag)]
         if t >= misread_until and rng.random() < 0.003:
@@ -747,33 +807,48 @@ def simulate(rng, seconds=600):
     return readings, truth
 
 
+def check_session(test, readings, truth):
+    """Run one session; assert the invariant (never an exact figure other than the truth, never a lower bound above
+    it, never an upper bound below it); returns the summary."""
+    tr = stats.ExpTracker()
+    for t, exp, pct_h, level in readings:
+        tr.update(t, reading(exp, pct_h, level))
+    s = tr.summary()
+    if tr.start is None:
+        return s
+    # the figures run from the first confirmed reading to the latest one (a value read once is not yet in)
+    base, end = truth[int(tr.start[3])], truth[int(tr.current[3])]
+    gross, ups = end[0] - base[0], end[1] - base[1]
+    lo, hi = s.exp_gained_range
+    test.assertLessEqual(lo, gross)
+    if hi is not None:
+        test.assertGreaterEqual(hi, gross)
+    if s.exp_gained is not None:
+        test.assertEqual(s.exp_gained, gross)
+    test.assertLessEqual(s.levels_gained_min, ups)
+    if s.levels_gained is not None:
+        test.assertEqual(s.levels_gained, ups)
+    return s
+
+
 class TestGrossProperties(unittest.TestCase):
     """Never invented precision, on seeded synthetic sessions (the tracker's stated assumptions hold in them)."""
 
-    def test_figures_never_exceed_the_truth(self):
+    def test_figures_never_contradict_the_truth(self):
         rng = np.random.default_rng(20261206)
-        partial = 0
+        exact = 0
         for k in range(150):
-            readings, truth = simulate(rng)
-            tr = stats.ExpTracker()
-            for t, exp, pct_h, level in readings:
-                tr.update(t, reading(exp, pct_h, level))
-            s = tr.summary()
-            # the figures run from the first confirmed reading to the latest one (a value read once is not yet in)
-            base, end = truth[int(tr.start[3])], truth[int(tr.current[3])]
-            gross, ups = end[0] - base[0], end[1] - base[1]
             with self.subTest(session=k):
-                lo, hi = s.exp_gained_range
-                self.assertLessEqual(lo, gross)
-                if hi is not None:
-                    self.assertGreaterEqual(hi, gross)
-                if s.exp_gained is not None:
-                    self.assertEqual(s.exp_gained, gross)
-                self.assertLessEqual(s.levels_gained_min, ups)
-                if s.levels_gained is not None:
-                    self.assertEqual(s.levels_gained, ups)
-            partial += s.partial
-        self.assertLess(partial, 150)                    # the regime is harsh, but not every session is partial
+                exact += check_session(self, *simulate(rng)).exp_gained is not None
+        self.assertGreater(exact, 0)                     # the regime is harsh, but not every session is inexact
+
+    def test_deep_gains_at_low_and_high_levels(self):
+        # review M3: many deep single-step gains (over half a level, landing near 0 %)
+        rng = np.random.default_rng(61206)
+        for levels in ((1, 30), (80, 150)):
+            for k in range(40):
+                with self.subTest(levels=levels, session=k):
+                    check_session(self, *simulate(rng, seconds=300, levels=levels, deep=0.3))
 
 
 class TestRecordedSession(unittest.TestCase):
