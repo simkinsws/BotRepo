@@ -337,8 +337,8 @@ class TestSessionChecks(unittest.TestCase):
         d = self.folder([row(0.1, sent=b, hp=80.0, mp=50.0, hp_potions=0, mp_potions=0),
                          row(0.2, hp=40.0, mp=50.0, hp_potions=1, mp_potions=0, level_change=[3, 4], verified=True),
                          row(0.3, sent=b, loc=("PLATFORM", 4), hp=60.0, mp=50.0, hp_potions=1, mp_potions=0)],
-                        [dict(t=0.1, age_ms=400.0, frame=10), dict(t=0.2, age_ms=300.0, frame=12),
-                         dict(t=0.3, age_ms=500.0, frame=13)])
+                        [dict(t=0.1, age_ms=400.0, frame=10, status="ok"), dict(t=0.2, age_ms=300.0, frame=12, status="ok"),
+                         dict(t=0.3, age_ms=150.0, frame=13, status="ok")])   # captured 0.15 s, after the 0.1 s burst
         r = SC.check(d)
         self.assertEqual((r["bursts"], r["potions"], r["violations"]), (2, 1, []))
         self.assertEqual(r["coverage"]["platforms_stood_on"], [3, 4]); self.assertEqual(r["coverage"]["level_changes_verified"], 1)
@@ -348,14 +348,118 @@ class TestSessionChecks(unittest.TestCase):
         b = "attack burst 1 on Pig: sent (not yet confirmed by the game)"
         d = self.folder([row(0.1, sent=b), row(0.2, sent=b), row(0.3, sent=b, state="CLIMB", loc=("ROPE", None)),
                          row(0.4, sent=b), row(0.5, hp=None, mp=50.0, hp_potions=1, mp_potions=0)],
-                        [dict(t=0.1, age_ms=900.0, frame=1), dict(t=0.2, age_ms=100.0, frame=2),
-                         dict(t=0.3, age_ms=100.0, frame=3), dict(t=0.4, age_ms=100.0, frame=3),
-                         dict(t=0.5, age_ms=100.0, frame=4)])
+                        [dict(t=0.1, age_ms=900.0, frame=1, status="ok"), dict(t=0.2, age_ms=100.0, frame=2, status="ok"),
+                         dict(t=0.3, age_ms=100.0, frame=3, status="ok"), dict(t=0.4, age_ms=100.0, frame=3, status="ok"),
+                         dict(t=0.5, age_ms=100.0, frame=4, status="ok")])
         rules = [(v["rule"], v["t"]) for v in SC.check(d)["violations"]]
         self.assertIn(("K1", 0.1), rules)                            # too old
         self.assertIn(("K2", 0.3), rules)                            # during a climb, not on a platform
         self.assertIn(("K1", 0.4), rules)                            # the same picture as the previous burst
         self.assertIn(("K3", 0.5), rules)                            # a potion without an HP reading
+
+
+PIG = "attack burst 1 on Pig: sent (not yet confirmed by the game)"
+BAR = "attack burst 1 on HP bar: sent (not yet confirmed by the game)"
+
+
+def pic(t, age, frame, status="ok"):
+    return dict(t=t, age_ms=age, frame=frame, status=status)
+
+
+def bar_row(t, fid, dx=31, reach=70, bars=1, fresh=False, **kw):
+    """the planner's cached-list HP-bar decision as the session logs it (V3 HHG II S2, t 206.36 s)"""
+    kw.setdefault("funnel", dict(rec=6, fid=fid, age=1004, fresh=fresh, own=5, ends=0, level=1, bars=bars, mons=[]))
+    kw.setdefault("player_x", 423.5); kw.setdefault("sent", BAR); kw.setdefault("reason", f"HP bar in range ({dx} <= {reach} px)")
+    return row(t, **kw)
+
+
+class TestK1Alignment(unittest.TestCase):
+    """K1 aligned with S6 / S7 and the planner's cached-list rule (2026-12-06, K1_ALIGNMENT_PROPOSAL.md): vectors
+    (i)-(viii) and the fail-closed cases. Case B is accepted only when every logged item supports it."""
+    folder = TestSessionChecks.folder
+
+    def k1(self, ticks, pics):
+        r = SC.check(self.folder(ticks, pics))
+        return [v["t"] for v in r["violations"] if v["rule"] == "K1"], r
+
+    def ev(self, r, p, prev=None):
+        return SC.burst_evidence(r, p, dict(t=1.0, frame=1) if prev is None else prev)
+
+    def test_i_fresh_picture_after_the_previous_burst(self):
+        bad, r = self.k1([row(1.0, sent=PIG), row(2.0, sent=PIG)], [pic(1.0, 300.0, 10), pic(2.0, 400.0, 12)])
+        self.assertEqual((bad, r["bursts"], r["bar_bursts"], r["bar_burst_max_age_ms"]), ([], 2, 0, None))
+
+    def test_ii_old_picture_without_a_bar_decision(self):
+        bad, _ = self.k1([row(1.0, sent=PIG)], [pic(1.0, 900.0, 10)])
+        self.assertEqual(bad, [1.0])
+
+    def test_iii_cached_list_in_reach_bar_is_case_b(self):
+        bad, r = self.k1([row(1.0, sent=PIG), bar_row(2.0, 12), bar_row(2.5, 13)],
+                         [pic(1.0, 300.0, 10), pic(2.0, 1004.1, 12), pic(2.5, 688.4, 13)])   # S6 / S7 failed
+        self.assertEqual((bad, r["bar_bursts"], r["bar_burst_max_age_ms"]), ([], 2, 1004.1))
+
+    def test_iv_bar_decision_evidence_must_hold(self):
+        p = pic(2.0, 1004.1, 12)
+        for r in (bar_row(2.0, 12, dx=75), bar_row(2.0, 12, bars=0), bar_row(2.0, 12, fresh=True),
+                  bar_row(2.0, 13), bar_row(2.0, 12, state="APPROACH"), bar_row(2.0, 12, player_x=None),
+                  bar_row(2.0, 12, sent=PIG), bar_row(2.0, 12, reason="HP bar in range (31 <= 70 px) or not"),
+                  bar_row(2.0, 12, reason="Pig in range (31 <= 70 px)")):
+            self.assertEqual(self.ev(r, p)[0], None, r)
+        self.assertEqual(self.ev(bar_row(2.0, 12), p), ("B", None))
+
+    def test_v_picture_captured_before_the_previous_burst(self):
+        # newer frame id, so the old frame-order rule passed it: captured 2.0 - 0.7 = 1.3 s, before the 1.5 s burst
+        bad, _ = self.k1([row(1.5, sent=PIG), row(2.0, sent=PIG)], [pic(1.5, 300.0, 10), pic(2.0, 700.0, 11)])
+        self.assertEqual(bad, [2.0])
+
+    def test_vi_no_funnel_stays_strict(self):
+        for f in (None, {"rec": None, "movement_only": True}):
+            bad, _ = self.k1([bar_row(2.0, 12, funnel=f)], [pic(2.0, 900.0, 12)])
+            self.assertEqual(bad, [2.0], f)
+        self.assertEqual(self.ev(bar_row(2.0, 12, funnel="{'fresh': False, 'bars': 1}"), pic(2.0, 900.0, 12))[0], None)
+
+    def test_vii_future_dated_picture(self):
+        for r in (row(2.0, sent=PIG), bar_row(2.0, 12)):
+            bad, _ = self.k1([r], [pic(2.0, -100.0, 12)])
+            self.assertEqual(bad, [2.0], r)
+        self.assertEqual(self.ev(row(2.0, sent=PIG), pic(2.0, -40.0, 12))[0], "A")    # within FUTURE_TOL_MS
+
+    def test_viii_no_picture(self):
+        for r in (row(2.0, sent=PIG), bar_row(2.0, 12)):
+            self.assertEqual(self.ev(r, None)[0], None)
+            bad, r2 = self.k1([r], [])                                   # no rb8 log: nothing joined
+            self.assertEqual((bad, r2["pictures_joined"]), ([2.0], False))
+
+    def test_unreadable_or_unusable_picture_is_never_accepted(self):
+        for p in (pic(2.0, None, 12), pic(None, 300.0, 12), pic(2.0, 300.0, 12, status=None), pic(2.0, float("nan"), 12),
+                  pic(2.0, True, 12),
+                  pic(2.0, 300.0, 12, status="error"), pic(2.0, 1004.1, 12, status="error")):
+            for r in (row(2.0, sent=PIG), bar_row(2.0, 12)):
+                self.assertEqual(self.ev(r, p)[0], None, (r, p))
+        for bars in (True, 1.0, "1", None):
+            self.assertEqual(self.ev(bar_row(2.0, 12, bars=bars), pic(2.0, 1004.1, 12))[0], None, bars)
+
+    def test_s7_cannot_hold_after_a_burst_of_unknown_time_or_frame(self):
+        bad, _ = self.k1([row(1.0, sent=PIG), row(2.0, sent=PIG)], [pic("x", 300.0, 10), pic(2.0, 300.0, 12)])
+        self.assertEqual(bad, [1.0, 2.0])
+        for prev in ({}, dict(t=1.0, frame=None), dict(t=1.0, frame=12), dict(t=1.0, frame=13)):
+            self.assertEqual(self.ev(row(2.0, sent=PIG), pic(2.0, 300.0, 12), prev)[0], None, prev)
+        self.assertEqual(self.ev(row(2.0, sent=PIG), pic(2.0, 300.0, 12), dict(t=1.0, frame=11))[0], "A")
+        self.assertEqual(self.ev(bar_row(2.0, 12), pic(2.0, 300.0, 12), {})[0], "B")   # S7 failed: the bar rule
+
+    def test_case_a_needs_the_rows_own_evidence_to_agree(self):
+        fun = lambda fid, fresh: dict(rec=1, fid=fid, age=300, fresh=fresh, bars=0)
+        p = pic(2.0, 300.0, 12)
+        self.assertEqual(self.ev(row(2.0, sent=PIG, funnel=fun(12, True)), p)[0], "A")
+        self.assertEqual(self.ev(row(2.0, sent=PIG, funnel=fun(11, True)), p)[0], None)       # shifted join
+        self.assertEqual(self.ev(row(2.0, sent=PIG, funnel=fun(12, False)), p)[0], None)      # planner saw it stale
+        self.assertEqual(self.ev(bar_row(2.0, 12), p)[0], "B")      # fresh by K1, not by the planner: the bar rule
+
+    def test_usable_statuses_are_the_runtime_ones(self):
+        from msbot.smart_patrol.monster_source import from_rb8
+        for st in ("ok", "partial", "error", "skipped", "stale", "", None):
+            res = types.SimpleNamespace(status=st, monsters=(), frame_t=1.0, frame_id=1)
+            self.assertEqual(from_rb8(res).ok, st in SC.USABLE_STATUS, st)
 
 
 # -------------------------------------------------------------------------------- the tool on recorded video

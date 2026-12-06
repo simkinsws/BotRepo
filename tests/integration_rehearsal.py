@@ -163,6 +163,7 @@ def run(map_id, seconds, videos=None, *, native=False, combat=True, potions=True
     from msbot.smart_patrol.executor import MAP_UNCONFIRMED_STOP_S, ExecConfig, SessionLimits, SmartPatrolSession
     from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset, reference_marker
     from msbot.smart_patrol.monster_source import from_rb8, usable
+    from msbot.smart_patrol.session_checks import burst_evidence
     from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics, _process_ram_mb
 
     sc = SCENARIOS[scenario] if scenario else None
@@ -234,7 +235,8 @@ def run(map_id, seconds, videos=None, *, native=False, combat=True, potions=True
                           "picture_age", "detection")}
     bad, states, sent, keys, seen = (collections.Counter() for _ in range(5))
     stops, samples = [], []
-    decisions = unusable = n_ev = 0
+    decisions = unusable = n_ev = bar_bursts = 0
+    prev_pic = None                            # K1 / S7: the picture at the previous attack key-down ({}: none)
     last_rb = prev = injected = stop_seen = release_ms = held_at_estop = None
     ended_by_host = False                      # a native fault: the host ends the session and ticks no more
     ses = new_session(); recorded = False
@@ -326,9 +328,14 @@ def run(map_id, seconds, videos=None, *, native=False, combat=True, potions=True
                 keys[k] += 1
             if was_stopped and downs:
                 bad["key-down after a stop"] += len(downs)
-            if attack_key in downs:
-                if not ok_pic:
-                    bad["attack on an unusable monster picture"] += 1
+            if attack_key in downs:                    # K1, the same rule as session_checks (cases A / B)
+                pic = None if mv is None else dict(   # an unknown capture time is unreadable, as rb8_note logs it
+                    t=now, age_ms=None if r.frame_t is None else mv.age(now) * 1000.0, frame=mv.frame_id,
+                    status="ok" if mv.ok else "unusable")
+                case, _why = burst_evidence(rec, pic, prev_pic, cfg.max_monster_age_s * 1000.0)
+                if case is None:
+                    bad["attack without supporting monster evidence"] += 1
+                bar_bursts += case == "B"; prev_pic = {} if pic is None else pic
                 if loc[0] != "PLATFORM":
                     bad["attack while not localized on a platform"] += 1
                 if rec.get("state") != "ATTACK":
@@ -346,6 +353,7 @@ def run(map_id, seconds, videos=None, *, native=False, combat=True, potions=True
                     note_stop(now)
                 if not (sc and stop_seen is not None):         # as a restart; a scenario ends at its stop
                     ses.stop(ses.stopped); ses = new_session(now - w0); recorded = False
+                    prev_pic = None                    # K1 judges each session on its own (session_checks.check)
             if not samples or now - w0 - samples[-1][0] >= 5.0:
                 samples.append((round(now - w0, 1), _process_ram_mb(), time.process_time() - c0 - cam.cpu_s,
                                 threading.active_count()))
@@ -385,7 +393,7 @@ def run(map_id, seconds, videos=None, *, native=False, combat=True, potions=True
         periods_over_250ms_share=round(sum(1 for p in period if p > 250) / max(1, len(period)), 4),
         picture_over_limit_share=round(sum(1 for a in st["picture_age"] if a is not None and
                                            a > cfg.max_monster_age_s * 1000) / n, 4),
-        picture_unusable_share=round(unusable / n, 4),
+        picture_unusable_share=round(unusable / n, 4), bar_bursts=bar_bursts,
         seen_share={k: round(v / n, 4) for k, v in seen.items()},
         states=dict(states), sent=dict(sent.most_common(14)), key_downs=dict(keys),
         stops=dict(collections.Counter(x["reason"].split(" (")[0][:60] for x in stops)), stop_list=stops[:80],

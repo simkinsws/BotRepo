@@ -8,6 +8,7 @@ from msbot.config import MonsterConfig, Profile
 from msbot.farm.config import FarmConfig
 from msbot.farm.planner import Planner, State, decide
 from msbot.observation import CaptureStatus, MonsterObs, Observation, PlayerObs, Status, VitalObs
+from msbot.smart_patrol import session_checks as SC
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from replay_planner import check_invariants, replay  # noqa: E402
@@ -54,6 +55,22 @@ class TestPauses(unittest.TestCase):
     def test_cached_monsters_never_cause_an_action(self):
         d = decide(obs([mon(650)], fresh=False), CFG, NOW)
         self.assertEqual(d.state, State.WAIT); self.assertIsNone(d.action); self.assertIn("cached", d.reason)
+
+    def test_cached_list_bar_attack_needs_a_current_frame(self):
+        """K1 case B (2026-12-06, K1_ALIGNMENT_PROPOSAL.md) relies on this: on a cached list only an HP bar within
+        attack reach counts, and only on a frame at most max_obs_age_s old (older: WAIT; older than stale_pause_s:
+        PAUSED). The ATTACK reason is the text session_checks.BAR_REASON parses."""
+        bar = (mon(631, name="HP bar"),)
+        ok = decide(obs([], fresh=False, t=NOW - CFG.max_obs_age_s + 0.01, monster_bars=bar), CFG, NOW)
+        self.assertEqual((ok.state, ok.action), (State.ATTACK, "attack"))
+        m = SC.BAR_REASON.match(ok.reason)
+        self.assertIsNotNone(m, ok.reason); self.assertEqual((m.group(1), m.group(2)), ("31", "70"))
+        old = decide(obs([], fresh=False, t=NOW - CFG.max_obs_age_s - 0.01, monster_bars=bar), CFG, NOW)
+        self.assertEqual(old.state, State.WAIT); self.assertIsNone(old.action)
+        stale = decide(obs([], fresh=False, t=NOW - CFG.stale_pause_s - 0.01, monster_bars=bar), CFG, NOW)
+        self.assertEqual(stale.state, State.PAUSED); self.assertIsNone(stale.action)
+        far = decide(obs([], fresh=False, monster_bars=(mon(671, name="HP bar"),)), CFG, NOW)   # 71 > 70 px
+        self.assertEqual(far.state, State.WAIT); self.assertIsNone(far.action); self.assertIn("cached", far.reason)
 
 
 class TestTargeting(unittest.TestCase):

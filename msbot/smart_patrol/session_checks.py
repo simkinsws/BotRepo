@@ -6,8 +6,14 @@ Input: the folder the lab session tool wrote: session.jsonl (one row per decisio
 picture a decision could see, its age and frame id). The two files are joined tick by tick.
 
 Rules checked (the same rules the end-to-end rehearsal checks live, tests/integration_rehearsal.py):
-  K1  every attack burst on a usable monster picture: at most max_age_ms old, not dated in the future, and a newer
-      picture than at the previous burst;
+  K1  every attack burst has logged evidence that supports it (burst_evidence, aligned 2026-12-06 with the
+      controller's S6 / S7 and the planner's cached-list rule; K1_ALIGNMENT_PROPOSAL.md):
+        case A  a usable monster picture (status ok / partial): at most max_age_ms old, not dated in the future, and
+                captured AFTER the previous burst and a newer frame than its picture (S7);
+        case B  the list was not fresh, so the planner counted only an HP bar found in the CURRENT frame within attack
+                reach: the logged reason, state, sent text and F0 funnel must all show it, on a usable picture that is
+                not dated in the future and is the funnel's own frame. Missing or unreadable evidence is never case B;
+                rows logged before F0 (no funnel) are judged by case A only;
   K2  no burst while not localized on a platform, or during a climb or jump; nothing sent after a stop;
   K3  every potion (a rise of the session's potion counters) on a platform with a bar reading.
 Coverage (reported, not judged): platforms the session stood on, accepted level changes (verified / unverified).
@@ -130,6 +136,7 @@ Session progress (M5, M5_PLAN.md; measurement only, also on older logs):
              without arrival (the route's goal changed first, or the first row on q was unverified / displaced); open
              at the session's end."""
 import json
+import math
 import re
 from collections import deque
 from pathlib import Path
@@ -138,6 +145,9 @@ from .response import MOVED_PX
 from .sightings import NEW_W, STALL_S
 
 FUTURE_TOL_MS = 50.0
+USABLE_STATUS = ("ok", "partial")            # monster_source.from_rb8: the R-B8 statuses that give a usable list
+BAR_REASON = re.compile(r"HP bar in range \((\d+) <= (\d+) px\)\Z")     # planner.decide's ATTACK reason for a bar
+
 DOUBLE_TAP_S = 0.2
 ANSWER_S = 2.0
 _KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right): holding \(key-down sent\)"
@@ -167,6 +177,82 @@ RUNGS_PER_CYCLE = 8            # I5: a cycle's M1 rungs (A, B, each repeated onc
 _STOP_SENT = ("stopped", "error:", "climb attempt limit", "game input is owned by another controller")
 _PROGRESS_GOAL = re.compile(r"progress goal: platform (\d+)")                # M5: a progress route
 _HIDDEN_TICK = "located, not recognized - occlusion recovery"   # a LOCATED ladder tick (controller._hidden)
+
+
+def burst_evidence(row, pic, prev, max_age_ms=800.0):
+    """K1 for ONE sent attack burst: ("A" | "B", None) when the logged evidence supports it, else (None, why).
+    row: its session.jsonl row; pic: the joined rb8_log.jsonl row (t, age_ms, status, frame) or None; prev: None for
+    the first burst, else the previous sent burst's pic ({} when it had none). Capture time = pic t - age_ms / 1000,
+    compared with the previous burst's pic t (the same clock).
+      A  a usable picture: status ok / partial, -FUTURE_TOL_MS <= age <= max_age_ms, captured after the previous burst
+         and a newer frame than its picture (S6 + S7, as the controller's monsters_fresh; a previous burst of unknown
+         time or frame leaves S7 unverifiable). A row's own F0 funnel must not contradict it: its fid is the picture's
+         frame (else the join is unverifiable) and fresh is not False (else only case B can hold).
+      B  S6 / S7 failed, so the planner counted only an HP bar of the CURRENT frame within attack reach (planner.decide,
+         cached-list rule). Required, all from the log: the picture usable by status and not dated in the future (else
+         the planner pauses, or the clock is not trustworthy); state ATTACK; the reason 'HP bar in range (dx <= R px)'
+         with dx <= R; the sent text 'on HP bar'; a recognised character; the F0 funnel with fresh exactly False, at
+         least one bar, and fid equal to the picture's frame. The frame age (planner max_obs_age_s) is not logged; the
+         planner guarantees it (tests/test_farm_planner pins it). Anything missing or unreadable: not case B."""
+    if pic is None:
+        return None, "no recorded monster picture"
+    age, status, pt = pic.get("age_ms"), pic.get("status"), pic.get("t")
+    if not (_num(age) and _num(pt)):
+        return None, f"picture age {age} / time {pt} unreadable"
+    if status not in USABLE_STATUS:
+        return None, f"picture status {status}"
+    if age < -FUTURE_TOL_MS:
+        return None, f"picture dated {-age} ms in the future"
+    f = row.get("funnel")
+    if isinstance(f, dict) and not f.get("movement_only") and f.get("fid") != pic.get("frame"):
+        return None, f"the row's funnel frame {f.get('fid')} is not the joined picture's {pic.get('frame')}"
+    why = None
+    if age > max_age_ms:
+        why = f"picture {age} ms old"
+    elif prev is not None:
+        t0, f0, fr = prev.get("t"), prev.get("frame"), pic.get("frame")
+        if not all(_num(v) for v in (t0, f0, fr)):
+            why = f"S7 unverifiable (previous burst t {t0} frame {f0}, this frame {fr})"
+        elif not pt - age / 1000.0 > t0:
+            why = f"picture captured {pt - age / 1000.0:.3f} s, not after the previous burst {t0:.3f} s"
+        elif not fr > f0:
+            why = f"frame {fr} is not newer than the previous burst's {f0}"
+    if why is None and isinstance(f, dict) and not f.get("movement_only") and f.get("fresh") is False:
+        why = "the row's funnel shows the list was not fresh"
+    if why is None:
+        return "A", None
+    return (("B", None) if (b := _bar_case(row, pic)) is None else (None, f"{why}; not a cached-list HP-bar burst: {b}"))
+
+
+def _bar_case(row, pic):
+    """case B's own evidence (burst_evidence); None when every item is present and consistent, else what is not."""
+    if row.get("state") != "ATTACK":
+        return f"state {row.get('state')}"
+    m = BAR_REASON.match(str(row.get("reason") or ""))
+    if m is None:
+        return f"reason {row.get('reason')!r}"
+    if int(m.group(1)) > int(m.group(2)):
+        return f"bar {m.group(1)} px beyond the reach {m.group(2)} px"
+    if " on HP bar:" not in str(row.get("sent") or ""):
+        return "the burst does not name an HP bar"
+    if row.get("player_x") is None:
+        return "no recognised character"
+    f = row.get("funnel")
+    if not isinstance(f, dict) or f.get("movement_only"):
+        return "no funnel (logged before F0)" if f is None else "funnel unreadable"
+    if f.get("fresh") is not False:
+        return f"funnel fresh {f.get('fresh')!r}"
+    bars = f.get("bars")
+    if not (_num(bars) and isinstance(bars, int) and bars >= 1):
+        return f"funnel bars {bars!r}"
+    if f.get("fid") is None or f.get("fid") != pic.get("frame"):
+        return f"funnel frame {f.get('fid')} is not the picture's {pic.get('frame')}"
+    return None
+
+
+def _num(v):
+    """a finite logged number (not a bool, NaN or infinity); anything else is unreadable evidence."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _rows(path):
@@ -749,7 +835,7 @@ def check(folder, max_age_ms=800.0, ctl=None):
     pics = [r for r in _rows(folder / "rb8_log.jsonl") if "t" in r]
     joined = len(pics) == len(ticks)
     bad, bursts, turns, potions = [], 0, 0, 0
-    last_burst_frame, stopped_at = None, None
+    last_burst, stopped_at, bar_ages = None, None, []
     prev_pot = (0, 0)
     platforms, verified, unverified = set(), 0, 0
     for i, r in enumerate(ticks):
@@ -773,16 +859,12 @@ def check(folder, max_age_ms=800.0, ctl=None):
             bursts += 1
             if loc[0] != "PLATFORM" or r.get("state") in ("CLIMB", "JUMP"):
                 bad.append(("K2", r["t"], f"burst while {loc[0]} / {r.get('state')}"))
-            if pic is None:
-                bad.append(("K1", r["t"], "burst without a recorded monster picture"))
-            else:
-                age = pic.get("age_ms")
-                if age is None or age > max_age_ms or age < -FUTURE_TOL_MS:
-                    bad.append(("K1", r["t"], f"burst on a picture {age} ms old"))
-                fr = pic.get("frame")
-                if last_burst_frame is not None and (fr is None or fr <= last_burst_frame):
-                    bad.append(("K1", r["t"], "burst on the same picture as the previous burst"))
-                last_burst_frame = fr
+            case, why = burst_evidence(r, pic, last_burst, max_age_ms)
+            if case is None:
+                bad.append(("K1", r["t"], f"burst without supporting evidence: {why}"))
+            elif case == "B":
+                bar_ages.append(pic["age_ms"])
+            last_burst = {} if pic is None else pic                   # none: S7 unverifiable for the next burst
         pot = (r.get("hp_potions") or 0, r.get("mp_potions") or 0)
         if "hp_potions" in r and pot != prev_pot:
             potions += (pot[0] - prev_pot[0]) + (pot[1] - prev_pot[1])
@@ -791,6 +873,7 @@ def check(folder, max_age_ms=800.0, ctl=None):
                 bad.append(("K3", r["t"], f"potion while {loc[0]} or without a bar reading"))
             prev_pot = pot
     return dict(ticks=len(ticks), pictures_joined=joined, bursts=bursts, turn_taps=turns, potions=potions,
+                bar_bursts=len(bar_ages), bar_burst_max_age_ms=max(bar_ages) if bar_ages else None,
                 violations=[dict(rule=k, t=t, what=w) for k, t, w in bad],
                 coverage=dict(platforms_stood_on=sorted(platforms), platforms=len(platforms),
                               level_changes_verified=verified, level_changes_unverified=unverified),

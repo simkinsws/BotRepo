@@ -14,8 +14,10 @@ Safety rules:
   S5 abandon a failed local grab in recovery mode. A stuck, overdue or wrong-rope climb latches in strict validation
      and is abandoned in product mode (D70); each abandon of a rope since its last verified traversal doubles its
      cooldown (M1b completion; never avoided for the rest of the session).
-  S6 monster data older than max_monster_age_s -> no new target / attack (planner WAIT, existing cached-list rule).
-  S7 after an attack, the next attack needs a monster picture captured AFTER it.
+  S6 monster data older than max_monster_age_s -> no new target / attack from that list (planner WAIT). Existing
+     cached-list rule (planner.decide): only a monster HP bar found in the CURRENT frame (at most max_obs_age_s old)
+     within attack reach may still be attacked.
+  S7 after an attack, the next attack needs a monster picture captured AFTER it (the same cached-list rule applies).
   S8 once latched, only reset() (a new Start) clears it."""
 import statistics
 from collections import deque
