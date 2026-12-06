@@ -1434,6 +1434,13 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
         was 1,004 ms old (limit 800). OPEN, the user's decision; not investigated.
       - M1, M1b and M3 VALIDATED LIVE; M2, M5, P-12 and the ORM rungs NOT EXERCISED.
       - B6 tick p95 256-274 ms in all 4 sessions (above the earlier maxima).
+      - K1 review (read-only, `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/K1_REVIEW_2026-12-06.md`; V3 verdict FAIL
+        unchanged):
+        - finding: a criterion / specification mismatch, not a demonstrated safety defect;
+        - the burst used a current-frame HP bar in reach, under the planner's cached-list rule, which S6 delegates to;
+        - K1 omits that rule, and its S7 test is frame-order based.
+        - Recommended, NOT done: align the S6 text, K1, the rehearsal check and the unsafe-burst definition with the
+          bar rule, with a capture-time S7 test; then re-score offline. The user decides.
       - Next: the user's review. No implementation; the V1 inventory is not updated before it.
   - P-11 (HIGH priority, separate from P-10): rope-alignment oscillation (Ant Tunnel IV rope 0, two screen hits; the O3 rope 5 class). V1 vine 10 (coarse vs screen, no end bound) is the second live case. Addressed OFFLINE by M1b (tags `m1b-rope-alignment-offline`, `m1b-completion-offline`). V1b: no oscillation fall at vine 10, but 0 verified traversals, so P-11 stays OPEN as a functional issue.
 
