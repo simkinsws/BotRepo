@@ -187,25 +187,18 @@ def parse_exp_text(runs, small_glyphs, text_x0):
     return int(m.group(1)), int(m.group(2)) * 100 + int(m.group(3)), text
 
 
-def level_tiles(frame, label_xy, label_shape):
-    """[(x, bitmap, offset)] of the level tiles right of the LV label (bitmap = the tile's light strokes cropped to
-    their box; offset = that box's position in the tile), or None when the span is not ONE anchored row of tiles:
-    every tile 11 x 13, adjacent tiles one pitch apart, the row centred where the client draws it (TILE_CENTRE2), and
-    the plain dark-grey box on both sides of it (TILE_BG_V, BOX_GREY, BOX_V). Shown to give None, not a shorter level:
-    covers that hide tiles of the two recorded rows; coloured (tooltip), black or lighter covers beside any row. Not
-    detectable: a cover that itself looks like the dark-grey box, over a row the client does not centre."""
-    lx, ly = label_xy
-    th, tw = label_shape
-    x0, y0 = lx + tw, max(0, ly - 2)
-    crop = frame[y0:ly + th + 2, x0:min(frame.shape[1], x0 + TILE_SPAN), :3]
-    if crop.size == 0:
-        return None
+def tile_cells(crop):
+    """The runs of lit columns in a BGR crop of the level box, [(i, j, height, bitmap, offset)] (columns i..j-1;
+    height = lit rows; bitmap = the run's light strokes cropped to their box; offset = that box's position in the run,
+    x from its first column, y from its first lit row), or None when a run holds no lit row or no light stroke.
+    `level_tiles` reads frames with it and the reference build (poc_readiness/r5/build_glyphs.py) cuts the tile
+    references with it, so a reference is cut exactly as a frame is read."""
     hsv = cv2.cvtColor(np.ascontiguousarray(crop), cv2.COLOR_BGR2HSV)
     sat, val = hsv[..., 1].astype(np.int16), hsv[..., 2].astype(np.int16)
     lit = val >= TILE_LIT
     stroke = (sat <= 120) & (val >= 230)
     cols = lit.sum(axis=0) >= 8
-    tiles, spans, i, n = [], [], 0, len(cols)
+    cells, i, n = [], 0, len(cols)
     while i < n:
         if not cols[i]:
             i += 1
@@ -217,12 +210,35 @@ def level_tiles(frame, label_xy, label_shape):
         ys, xs = np.nonzero(stroke[:, i:j])
         if len(rows) == 0 or len(ys) == 0:
             return None
-        if not (TILE_W[0] <= j - i <= TILE_W[1] and TILE_H[0] <= rows.max() - rows.min() + 1 <= TILE_H[1]):
-            return None
         bm = _rows(stroke[ys.min():ys.max() + 1, i + xs.min():i + xs.max() + 1])
-        tiles.append((x0 + i, bm, (int(xs.min()), int(ys.min() - rows.min()))))
-        spans.append((i, j))
+        cells.append((i, j, int(rows.max() - rows.min() + 1), bm, (int(xs.min()), int(ys.min() - rows.min()))))
         i = j
+    return cells
+
+
+def level_tiles(frame, label_xy, label_shape):
+    """[(x, bitmap, offset)] of the level tiles right of the LV label (bitmap = the tile's light strokes cropped to
+    their box; offset = that box's position in the tile), or None when the span is not ONE anchored row of tiles:
+    every tile 11 x 13, adjacent tiles one pitch apart, the row centred where the client draws it (TILE_CENTRE2), and
+    the plain dark-grey box on both sides of it (TILE_BG_V, BOX_GREY, BOX_V). Shown to give None, not a shorter level:
+    covers that hide tiles of the recorded rows; coloured (tooltip), black or lighter covers beside any row. Not
+    detectable: a cover that itself looks like the dark-grey box, over a row the client does not centre (the lab
+    client's 1-, 2- and 3-tile rows are all recorded centred; see TILE_CENTRE2)."""
+    lx, ly = label_xy
+    th, tw = label_shape
+    x0, y0 = lx + tw, max(0, ly - 2)
+    crop = frame[y0:ly + th + 2, x0:min(frame.shape[1], x0 + TILE_SPAN), :3]
+    if crop.size == 0:
+        return None
+    cells = tile_cells(crop)
+    if cells is None:
+        return None
+    if any(not (TILE_W[0] <= j - i <= TILE_W[1] and TILE_H[0] <= h <= TILE_H[1]) for i, j, h, _, _ in cells):
+        return None
+    tiles = [(x0 + i, bm, off) for i, _, _, bm, off in cells]
+    spans = [(i, j) for i, j, _, _, _ in cells]
+    n = crop.shape[1]
+    val = cv2.cvtColor(np.ascontiguousarray(crop), cv2.COLOR_BGR2HSV)[..., 2].astype(np.int16)
     if any(not TILE_PITCH[0] <= b[0] - a[0] <= TILE_PITCH[1] for a, b in zip(tiles, tiles[1:])):
         return None
     if not tiles:
