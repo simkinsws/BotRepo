@@ -33,7 +33,8 @@ DEV_RB8 = Path(r"C:\GIT\MAPLE_BOT_CONTEXT\MONSTER_INDEX_TEST\Monster_test")    #
 HAVE_RB8 = DEV_RB8.is_dir()
 RUNTIME = sorted(p for p in list((ROOT / "msbot").rglob("*.py")) + list((ROOT / "rb8").glob("*.py")))
 # The only Path(__file__) chains that name a ROOT (not an asset): the program folder and the guard's working folder.
-ROOT_ANCHORS = {("msbot/release.py", ""), ("msbot/farm/release_guard.py", "")}
+ROOT_ANCHORS = {("msbot/release.py", ""), ("msbot/farm/release_guard.py", ""),
+                ("msbot/consent.py", "")}      # R2: compares a folder with SOURCE_ROOT to name it, never reads a file
 # Hash-pinned library metadata that records where a template was cut from (provenance text, never opened at runtime).
 PROVENANCE_PATHS = {"library/orange_mushroom_pose1/template.json", "library/orange_mushroom_pose2/template.json"}
 DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\Users\\|/Users/|MAPLE_BOT_CONTEXT|MapleStoryFarmingBot")
