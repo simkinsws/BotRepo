@@ -182,6 +182,8 @@ def choose_version(root, data, now=None):
     """The version the launcher starts now (module docstring); rolls back when the pending version has failed to
     start. Raises LayoutError when nothing can be started safely."""
     now = time.time() if now is None else now
+    if data is None:
+        raise L.LayoutError("the user's data root is required (the start records live there)")
     state = L.read_state(root)
     L.separate(root, data)
     if state.pending is None:
@@ -249,6 +251,8 @@ def mark_started(root, data, version):
     when `version` is the current version and its start is recorded; False (logged) otherwise. Never raises for a
     layout, record or removal problem: the application keeps running."""
     try:
+        if data is None:
+            raise L.LayoutError("the user's data root is required")
         state = L.read_state(root)
         L.separate(root, data)
     except L.LayoutError as e:

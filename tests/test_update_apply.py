@@ -285,6 +285,10 @@ class TestApply(ApplyCase):
             A.apply_update(staged, self.root, self.root / "data", quiesced=self.quiet())
         self.assert_unchanged()
         staged = self.stage()
+        with self.assertRaisesRegex(ApplyError, "data root"):
+            A.apply_update(staged, self.root, None, quiesced=self.quiet())
+        self.assert_unchanged()
+        staged = self.stage()
         (self.root / L.STATE_FILE).unlink()
         with self.assertRaises(ApplyError):
             self.apply(staged)

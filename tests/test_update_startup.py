@@ -185,8 +185,12 @@ class TestChooseVersion(Base):
         with self.assertRaises(L.LayoutError):
             self.choose()
         self.state("1.0.1", "1.0.0", "1.0.1")
-        with self.assertRaises(L.LayoutError):
-            S.choose_version(self.root, self.root / "data")
+        for data in (self.root / "data", None):
+            with self.assertRaises(L.LayoutError):
+                S.choose_version(self.root, data)
+        with self.assertLogs("msbot.update", "WARNING"):
+            self.assertFalse(S.mark_started(self.root, None, "1.0.1"))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
 
     def test_an_unwritable_state_still_starts_the_previous_version(self):
         self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": N, "first": 999.0})

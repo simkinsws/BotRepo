@@ -66,7 +66,8 @@ def version_name(name):
 def remove_confined(parent, name, name_ok, protected=()):
     """Remove the folder <parent>\\<name> under the rules in the module docstring. True when it is gone (or was never
     there); ApplyError when a rule refuses; OSError when the removal itself fails."""
-    if not name_ok(name) or os.sep in name or (os.altsep and os.altsep in name) or name in ("", ".", ".."):
+    if (not isinstance(name, str) or name in ("", ".", "..") or os.sep in name or (os.altsep and os.altsep in name)
+            or not name_ok(name)):
         raise ApplyError(f"refused to remove {name!r}: not a folder name the updater owns")
     parent = Path(parent)
     if is_link(parent) or not parent.is_dir():

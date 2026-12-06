@@ -138,6 +138,9 @@ class TestRemoveConfined(Layout):
             C.remove_confined(parent, "a", lambda n: True, protected=(parent,))
         with self.assertRaisesRegex(ApplyError, "owns"):
             C.remove_confined(parent, "a", lambda n: False)
+        for bad in (None, 1, "", ".", "..", "a/b", "a\\b"):
+            with self.assertRaisesRegex(ApplyError, "owns", msg=repr(bad)):
+                C.remove_confined(parent, bad, lambda n: True)
         self.assertTrue((parent / "a").is_dir())
         self.assertTrue(C.remove_confined(parent, "a", lambda n: True, protected=(self.data,)))
         self.assertFalse((parent / "a").exists())

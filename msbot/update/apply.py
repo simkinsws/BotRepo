@@ -280,6 +280,8 @@ def _no_links(folder):
 
 # ------------------------------------------------------------------ apply
 def _require_settled(root, data, manifest):
+    if data is None:
+        raise ApplyError("apply refused: the user's data root is required")
     try:
         L.separate(root, data)
         state = L.read_state(root)
