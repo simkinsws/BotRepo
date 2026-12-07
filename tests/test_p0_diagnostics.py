@@ -5,7 +5,10 @@ Covered (brief C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/p0_installed/diag_
   4. stage_profile thread groups by name ("vision worker", "Qt main thread" only when the loop thread is named; the
      lab tool's groups unchanged) and 5. the read-only child-process CPU probe (None or numbers, never raises).
   3. VisionWorker statistics: VISION_STATS at the MONSTER_STATS period, frames / fps, non-negative grab / process /
-     draw ms that match the work done, bounded samples, stats()."""
+     draw ms that match the work done, bounded samples, stats().
+  1. / 2. The app's Smart Patrol run: obs_age_ms = decision time - observation time, facing and player_x on every
+     rb8_log row and the profile value; calibration facts in summary.json that match the profile; the app's thread
+     groups and the WebEngine keys in the summary; the release configuration still writes text only."""
 import os
 import subprocess
 import sys
@@ -221,6 +224,164 @@ class TestVisionWorkerStats(unittest.TestCase):
         s = w.stats()
         self.assertEqual((s["frames"], s["process_ms"] is not None), (26, True))
         self.assertEqual(len(w._vs["process"]), 0)                                  # a new window
+
+
+# --------------------------------------------------------- 1. / 2. the app run: tick rows, profile, summary.json
+def calibrated_profile(mirror=True, name=True, right=True):
+    import numpy as np
+    from msbot.config import CharacterConfig, Profile
+    left = np.random.RandomState(7).randint(0, 255, (8, 10, 3)).astype(np.uint8)
+    tpl = {"character_left": left}
+    if right:
+        tpl["character_right"] = left[:, ::-1].copy() if mirror else np.ascontiguousarray(np.roll(left, 1, axis=1))
+    if name:
+        tpl["character_name"] = np.zeros((12, 40, 3), np.uint8)
+    return Profile(name="p0_profile", character=CharacterConfig(feet_offset=57, name_dx=10, name_dy=66), templates=tpl)
+
+
+def rows_of(path):
+    import json
+    return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines()]
+
+
+class TestCalibrationFacts(unittest.TestCase):
+    def test_facts_match_the_profile(self):
+        import json
+        from msbot.smart_patrol import app_run as AR
+        f = AR.calibration_facts(calibrated_profile())
+        self.assertEqual(f, dict(profile="p0_profile", head_left="10x8", head_right="10x8",
+                                 right_is_mirror_of_left=True, feet_offset=57, name_dx=10, name_dy=66, name="40x12"))
+        self.assertEqual(json.loads(json.dumps(f)), f)                              # plain text values only
+        self.assertIs(AR.calibration_facts(calibrated_profile(mirror=False))["right_is_mirror_of_left"], False)
+        f = AR.calibration_facts(calibrated_profile(right=False, name=False))
+        self.assertEqual((f["head_right"], f["right_is_mirror_of_left"], f["name"]), (None, None, None))
+        self.assertIsNone(AR.calibration_facts(None))
+
+    def test_an_error_is_named_never_raised(self):
+        from msbot.smart_patrol import app_run as AR
+
+        class Broken:
+            name = "x"
+
+            def template(self, key):
+                raise KeyError(key)
+        self.assertIn("KeyError", AR.calibration_facts(Broken())["error"])
+
+
+def decided(test, ages, profile=None, hide=()):
+    """The input run with a FakeKeyboard behind a real InputEngine and a fake R-B8 (tests/test_smart_patrol_app_run_
+    input.py; nothing reaches the OS), prepared without its thread: one decision per age in `ages` on the closed-loop
+    mock's observation, delivered that late (the run's clock is a fake); `hide`: decisions without the character.
+    (rows of rb8_log.jsonl with a tick, the observations, summary.json, the evidence root)."""
+    from dataclasses import replace
+    from smart_patrol_sim_vitals import CombatGame
+    from test_smart_patrol_stage2 import FakeKeyboard, FastEStop
+    from msbot import geometry_catalog as GC
+    from msbot.farm.input import InputEngine
+    from msbot.smart_patrol import app_run as AR
+    from tests import test_smart_patrol_app_run_input as IN
+    root = IN.tmpdir(test)
+    now = [100.0]
+    clock = lambda: now[0]                                                            # noqa: E731
+    es = FastEStop()
+    eng = InputEngine(FakeKeyboard(), lambda: True, es, clock=clock)
+    run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), IN.FSOE, es, clock=clock, log_root=root,
+                            profile=profile)
+    rb8 = IN.FakeRb8(); rb8.mid = IN.FSOE
+    run.prepare(AR.INPUT_MODE, engine=eng, resolved=IN.resolved(IN.FSOE), rb8=rb8)
+    test.addCleanup(run.stop, "test cleanup")
+    g = CombatGame(IN.FSOE, 1, contact_dmg=0.0, **CombatGame.MEASURED)
+    seen = []
+    for k, age in enumerate(ages):
+        now[0] = 100.0 + 0.1 * k
+        o, off, _ = g.observe()
+        o = replace(o, t=now[0] - age, frame_id=k + 1)
+        if k in hide:
+            o = replace(o, player=None)
+        seen.append(o)
+        run.decide(o, None, offset=off)
+    run.stop("test end")
+    rows = [r for r in rows_of(run.log_dir / "rb8_log.jsonl") if "t" in r]
+    return rows, seen, IN.summary(run), root
+
+
+class TestAppRunDiagnostics(unittest.TestCase):
+    def test_obs_age_facing_and_player_x_per_row(self):
+        from msbot.smart_patrol import app_run as AR
+        ages = (0.0, 0.05, 0.3, 0.12, 0.2)
+        rows, seen, s, _ = decided(self, ages, hide=(3,))
+        self.assertEqual(len(rows), len(ages))                                      # one row per decision
+        for r, o, age in zip(rows, seen, ages):
+            self.assertAlmostEqual(r["obs_age_ms"], age * 1000.0, delta=0.06)       # t_dec - obs.t
+            if o.player is None:
+                self.assertEqual((r["facing"], r["player_x"]), (None, None))
+            else:
+                self.assertEqual((r["facing"], r["player_x"]), (o.player.facing, round(o.player.x, 1)))
+        v = s["profile"]["values"][AR.OBS_AGE]
+        self.assertEqual(v["n"], len(ages))
+        self.assertAlmostEqual(v["median"], 120.0, delta=0.06)
+        self.assertAlmostEqual(v["max"], 300.0, delta=0.06)
+
+    def test_summary_calibration_groups_and_webengine(self):
+        prof = calibrated_profile()
+        from msbot.smart_patrol import app_run as AR
+        _, _, s, _ = decided(self, (0.0, 0.1), profile=prof)
+        self.assertEqual(s["app"]["calibration"], AR.calibration_facts(prof))
+        cores = s["profile"]["threads_cpu_cores"]
+        self.assertIn("Qt main thread", cores)                                      # the test's main thread: not the loop
+        self.assertNotIn("vision worker", cores)                                    # no vision worker in this test
+        proc = s["profile"]["process"]
+        self.assertIn("webengine_cores", proc); self.assertIn("webengine_processes", proc)
+        if os.name == "nt":
+            self.assertEqual((proc["webengine_cores"], proc["webengine_processes"]), (0.0, 0))   # none in a test
+        _, _, s, _ = decided(self, (0.0,))
+        self.assertEqual(s["app"]["calibration"], {"error": "the caller gave the run no profile"})
+
+    def test_threaded_run_has_the_loop_thread_and_late_observations(self):
+        """The THREADED run (the lab harness, lock-step with the mock), every frame delivered 150 ms late: every row
+        carries 150 ms, and the run's own thread is the profile's loop thread (the run ended itself at its time cap)."""
+        from dataclasses import replace
+        from smart_patrol_sim_vitals import CombatGame
+        from msbot.smart_patrol import app_config as AC
+        from msbot.smart_patrol import app_run as AR
+        from tests import test_smart_patrol_app_run_input as IN
+        game = CombatGame(IN.FSOE, 1, contact_dmg=0.0, obs_age_s=0.15, **CombatGame.MEASURED)
+        lab = IN.Lab(self, IN.FSOE, 1, game=game, request=replace(AC.RunRequest(), seconds=60.0),
+                     root=IN.tmpdir(self))
+        lab.go(); lab.assert_clean_stop("session time limit 60 s")
+        rows = [r for r in rows_of(lab.run.log_dir / "rb8_log.jsonl") if "t" in r]
+        s = IN.summary(lab.run)
+        self.assertEqual(len(rows), s["app"]["ticks"])
+        self.assertTrue(all(abs(r["obs_age_ms"] - 150.0) <= 0.2 for r in rows), {r["obs_age_ms"] for r in rows})
+        self.assertTrue(all(r["facing"] in ("left", "right") and r["player_x"] == 400.0 for r in rows))
+        self.assertAlmostEqual(s["profile"]["values"][AR.OBS_AGE]["median"], 150.0, delta=0.2)
+        self.assertGreater(s["profile"]["threads_cpu_cores"].get("loop thread", 0.0), 0.0, s["profile"])
+
+
+class TestReleaseWritesNoImage(unittest.TestCase):
+    def test_release_run_writes_text_only(self):
+        """MSBOT_RELEASE=1 with recording asked for: the run's evidence (with the new fields and the calibration facts
+        of a profile WITH templates) is text only; no image call."""
+        import cv2
+        from contextlib import ExitStack
+        from msbot import release
+        calls = []
+        with ExitStack() as st:
+            st.enter_context(mock.patch.dict(os.environ, {"MSBOT_RELEASE": "1", "MSBOT_DIAGNOSTIC_RECORDING": "1",
+                                                          "MSBOT_RB8_EVIDENCE": "1"}))
+            for name in ("imwrite", "imencode", "VideoWriter"):
+                real = getattr(cv2, name)
+                st.enter_context(mock.patch.object(cv2, name, (lambda real, name: lambda *a, **k: (
+                    calls.append(name), real(*a, **k))[1])(real, name)))
+            self.assertFalse(release.may_write_screen_images())
+            rows, _, s, root = decided(self, (0.0, 0.1, 0.2), profile=calibrated_profile())
+        self.assertEqual(calls, [])                                                   # no image call
+        self.assertEqual(len(rows), 3); self.assertIn("obs_age_ms", rows[0])
+        self.assertEqual(s["app"]["calibration"]["head_left"], "10x8")              # sizes only
+        files = [p for p in root.rglob("*") if p.is_file()]
+        self.assertTrue(files)
+        for f in files:                                                               # only text files
+            self.assertIn(f.suffix, (".json", ".jsonl"), f)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,12 @@ INPUT_MODE "smart_patrol" (F-13 completion, package A3): the VALIDATED lab confi
     image, in any configuration). TEXT ONLY and BOUNDED: per-file byte caps (a capped file stops growing and says so;
     the summary names it) and evidence_room(root) for the caller's Start check when the folder is full. The program
     never deletes evidence.
+  - Measurement only (0.1.3 D-P0; no decision reads it): each rb8_log row also carries the age of the observation the
+    tick decided on (obs_age_ms = decision time - capture time) and the character's facing / player_x; the profile
+    has the value "decision: observation age ms", the thread groups of the app ("loop thread" = this run's thread,
+    "vision worker", "Qt main thread") and the React UI's WebEngine child processes' CPU (process: webengine_cores,
+    webengine_processes); summary.json's app.calibration holds the character calibration the run started with (sizes
+    and offsets only, never an image), when the caller gave the profile.
 
 Thread: one daemon thread ticks the session at most every TICK_S on NEW frames; a repeated frame is ticked again only
 once it is older than the session's stale_s, so the stale-observation pause and the capture-stall stop still work.
@@ -82,6 +88,45 @@ RUNS_TOTAL_CAP = 2 * 2**30      # the whole runs folder: a Start is refused once
 MIN_FREE_BYTES = 2**30          # free disk space kept beyond one session
 ROW_MARGIN = 64 * 2**10         # a tick's rows are written only while BOTH logs have this much room left (so the
                                 # two files always hold the same ticks: one row each, joined by session_checks)
+RUN_THREAD = "smart-patrol-app"  # the decision loop's thread (the profile's "loop thread")
+OBS_AGE = "decision: observation age ms"   # profile value: decision time - the observation's capture time
+
+
+def _ms_since(t, now):
+    """(now - t) in ms rounded to 0.1, or None when either is not a number (measurement only: never raises)."""
+    try:
+        return round((float(now) - float(t)) * 1000.0, 1)
+    except (TypeError, ValueError):
+        return None
+
+
+def _num(v):
+    try:
+        return None if v is None else round(float(v), 1)
+    except (TypeError, ValueError):
+        return None
+
+
+def calibration_facts(profile):
+    """The character calibration of `profile` (msbot.config.Profile) as text facts for summary.json - never an image:
+    the head template size per facing ("WxH", None when missing), whether the right head template is the exact mirror of
+    the left (None when one is missing), feet_offset, name_dx, name_dy and the name template size. None without a
+    profile; an error is named, never raised."""
+    if profile is None:
+        return None
+    try:
+        import numpy as np
+        from ..config import character_key
+        size = lambda a: None if a is None else f"{a.shape[1]}x{a.shape[0]}"           # noqa: E731
+        left, right = profile.template(character_key("left")), profile.template(character_key("right"))
+        name = profile.template(character_key("name"))
+        mirror = None if left is None or right is None else bool(
+            left.shape == right.shape and np.array_equal(right, left[:, ::-1]))
+        c = profile.character
+        return dict(profile=profile.name, head_left=size(left), head_right=size(right), right_is_mirror_of_left=mirror,
+                    feet_offset=c.feet_offset, name_dx=c.name_dx, name_dy=c.name_dy, name=size(name))
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
 class _Stopped(Exception):
@@ -198,17 +243,18 @@ class SmartPatrolStatus(FarmStatus):
 
 class SmartPatrolRun:
     def __init__(self, latest, catalog, map_id, estop, minimap_cfg=None, notify=None, clock=time.monotonic,
-                 log_root=None, rb8_interval_s=0.2, safety_age=None):
+                 log_root=None, rb8_interval_s=0.2, safety_age=None, profile=None):
         """latest() -> the capture's newest result (obs, image) or None (VisionWorker.latest); catalog: the geometry
         catalog; map_id: a catalog map id WITH geometry (the caller checked it); estop: the application's emergency
         stop; minimap_cfg: the profile's minimap settings (reference marker); notify(text): the panel's stop notice
         (farm-loop parity); log_root: a folder for the evidence (None: nothing written); rb8_interval_s: R-B8's
         detection period (the profile's monster_interval_s); safety_age() (input mode, optional): seconds since the
         panel's UI-side safety checks last ran, or None - older than the farm loop's SAFETY_STALE_S stops the run with
-        the farm loop's text (FarmLoop parity)."""
+        the farm loop's text (FarmLoop parity); profile (optional, measurement only): the perception profile, whose
+        character calibration summary.json records (calibration_facts) - nothing else reads it."""
         self.latest, self.catalog, self.map_id, self.estop = latest, catalog, str(map_id), estop
         self.minimap_cfg, self.notify, self.clock, self.log_root = minimap_cfg, notify, clock, log_root
-        self.rb8_interval_s, self.safety_age = rb8_interval_s, safety_age
+        self.rb8_interval_s, self.safety_age, self.profile = rb8_interval_s, safety_age, profile
         self.engine = self.session = self.ctl = self.map_info = self._reg = None
         self.mode = None; self.resolved = self.rb8 = None
         self._ld_image = None           # the frame on which the session's OWN Lie Detector check stopped the run
@@ -224,6 +270,7 @@ class SmartPatrolRun:
         self._rb8_started = False; self._rb8_err = None; self._rb8_alive = None; self._rb8_rec = None
         self._native_fault = None; self._native_t = None; self._ticks = 0
         self._wall0 = time.monotonic(); self._cpu0 = time.process_time(); self._ram = None
+        self._calibration = None
 
     # ---------------------------------------------------------------- control (UI thread)
     def prepare(self, mode=NO_KEY_MODE, engine=None, resolved=None, rb8=None):
@@ -291,7 +338,10 @@ class SmartPatrolRun:
             clock=self.clock)
         self._reg, self.engine, self.resolved, self.rb8, self.log_dir = reg, engine, resolved, rb8, log_dir
         self.mode = INPUT_MODE
-        self.profiler = sp = StageProfiler()
+        from ..stage_profile import WEBENGINE_EXE
+        self.profiler = sp = StageProfiler(loop_thread=RUN_THREAD, children={"webengine": WEBENGINE_EXE})
+        self._calibration = (calibration_facts(self.profile) if self.profile is not None else
+                             {"error": "the caller gave the run no profile"})
         self.session.profiler = sp
         if rb8 is not None:
             rb8.profiler = sp
@@ -342,7 +392,7 @@ class SmartPatrolRun:
                     raise RuntimeError(why) from e
                 log.warning("smart patrol run: R-B8 %s (no combat: the run goes on without it)", self._rb8_err)
         self._stop_ev.clear()
-        self._thread = threading.Thread(target=self._run, name="smart-patrol-app", daemon=True)
+        self._thread = threading.Thread(target=self._run, name=RUN_THREAD, daemon=True)
         self._thread.start()
         if self.mode == INPUT_MODE:
             log.info("smart patrol run started WITH GAME INPUT: map %s, %.0f s, keys %s", self.map_id,
@@ -408,8 +458,11 @@ class SmartPatrolRun:
                 rec = self._timed("decision: session tick", lambda: self.session.tick(obs, offset, mv, image=image))
                 if inp:
                     self._ticks += 1
+                    obs_age = _ms_since(getattr(obs, "t", None), t_dec)   # measurement only: the observation's age
+                    if self.profiler is not None:
+                        self.profiler.value(OBS_AGE, obs_age)
                     if self.rb8 is not None:
-                        self._timed("recording: R-B8 log", lambda: self._rb8_row(r8, t_dec))
+                        self._timed("recording: R-B8 log", lambda: self._rb8_row(r8, t_dec, obs, obs_age))
                 self._show(rec)
                 why = self.session.stopped
                 if why and not before and image is not None and str(why).startswith(LD_REASON):
@@ -460,9 +513,12 @@ class SmartPatrolRun:
                 if f is not None:
                     f.truncate(why)
 
-    def _rb8_row(self, r, now):
-        """one row per decision tick (the lab tool's rb8_note): what a decision at `now` could have seen."""
+    def _rb8_row(self, r, now, obs=None, obs_age=None):
+        """one row per decision tick (the lab tool's rb8_note): what a decision at `now` could have seen. Measurement
+        only (0.1.3 D-P0): obs_age_ms (the age of the observation the tick decided on, decision time - capture time),
+        and the character's facing / player_x (head template centre, screen px) on it, None when not found."""
         age = None if r is None or r.frame_t is None else now - r.frame_t
+        pl = getattr(obs, "player", None)
         with self._status_lock:
             self.status.rb8_age_ms = None if age is None else round(age * 1000, 1)
             self.status.monsters = None if r is None else dict(
@@ -478,7 +534,8 @@ class SmartPatrolRun:
                     "t": round(now - self.session.t0, 3), "age_ms": None if age is None else round(age * 1000, 1),
                     "status": None if r is None else r.status, "frame": None if r is None else r.frame_id,
                     "det_ms": None if r is None else round(r.ms, 1),
-                    "boxes": None if r is None else len(r.monsters)}) + "\n")
+                    "boxes": None if r is None else len(r.monsters), "obs_age_ms": obs_age,
+                    "facing": getattr(pl, "facing", None), "player_x": _num(getattr(pl, "x", None))}) + "\n")
         except Exception as e:
             self._rb8_err = self._rb8_err or f"log: {type(e).__name__}: {e}"
 
@@ -617,7 +674,7 @@ class SmartPatrolRun:
                    features=res.as_features(), blocker=ses.blocker,
                    app=dict(run=INPUT_MODE, ticks=self._ticks, verified=self.status.verified,
                             unverified=self.status.unverified, attacks=self.status.attacks,
-                            hp_potions=self.status.hp_potions,
+                            hp_potions=self.status.hp_potions, calibration=self._calibration,
                             evidence=dict(text_only=True, caps=dict(session_log=SESSION_LOG_CAP, rb8_log=RB8_LOG_CAP,
                                                                     rb8_metrics=RB8_METRICS_CAP),
                                           truncated={"session.jsonl": None if self._slog is None else self._slog.truncated,
