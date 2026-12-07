@@ -1,0 +1,475 @@
+"""Bridge commands of the React update screen (V1 Auto Update, F-14 / M9; 2026-12-07).
+
+handlers(ctx) -> {"update.check", "update.state", "update.install", "update.dismiss"}: fn(args: dict) -> detail str.
+The React shell registers them with CommandBridge.extend (prefix "update"), as it registers
+msbot.ui.calibration_commands, so the bridge's checks (local page, size, rate limit, JSON shape, a map open, no open
+prompt) and its audit apply. Every handler checks its own arguments strictly and raises Rejected for anything else.
+
+The update core (msbot.update) is used UNCHANGED, in the order its documentation gives (R4_UPDATE_CORE.md, the
+"application's calls"; M9_UPDATE_WIRING.md):
+  check    a background thread: Updater(version, source, withheld=failed_versions(data)).check(). The built-in keys
+           only: no verifiers argument anywhere in this module (R4 section 6 item 10).
+  install  only for the offer the page showed and the user confirmed there (update.install {version}). A background
+           thread runs Updater.run(confirm); confirm(manifest) is exactly True only when the manifest read again is
+           that same verified offer (the user never confirms an offer they were not shown). Then
+           StagedPackage.verify() (the re-hash, A1). Then, on the UI thread and in ONE call (no Qt event in between,
+           so no farm start can slip in): the quiescence facts read from the open map's farm panel, Quiesced(...)
+           and apply_update(...) (A2, A4, A7: apply removes the staging folder).
+  outcome  "ready" = installed and pending its first start (current.json names the new version as pending). The page
+           then closes the application through the normal close (app.quit). The launcher starts the new version on the
+           next start, counts the start and rolls back when it fails (startup.choose_version); the new version records
+           its start (startup.on_application_start, G-1 in msbot.modern_app). A rollback shows on the next start: a
+           version newer than the running one in startup.failed_versions() (state "failed", code "rolled_back").
+           There is no automatic relaunch: the core has none, and the launcher would see this process still running.
+
+Farming: update.install is REFUSED while the farm loop runs, its keys are held or its key-release guard lives ("stop
+farming first"). This module never stops the bot itself: refusing leaves every stop decision with the user and the
+farm panel's own stop, and nothing here acts on the bot. If farming starts during the download, the staged package is
+removed at the apply step and the page says so (state "failed", code "farming"); the installed version is unchanged.
+
+Not available (state "idle", error code "unavailable"; check and install refused): a run from source (no installed
+build: install_layout.running_install() is None), no update-signing key built in (keys.TRUSTED_PUBLIC_KEYS empty: the
+core would refuse every manifest), no update source, or no user data folder. The core has only a local file source:
+the network source comes with the hosting decision at packaging, so Build.current() has none and every build reports
+"Updates are not available in this build" until then. Nothing is faked; no endpoint or key is defined here.
+
+Channel "update" (a full payload on every change, and on update.state):
+  {state:             "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "installing" |
+                      "failed" | "up_to_date",
+   current_version:   the running version ("MAJOR.MINOR.PATCH"),
+   available_version: the offered version, or null,
+   notes:             the offer's release notes (plain text, signed with the manifest), or null,
+   progress:          0..1 while downloading, else null,
+   error:             null or {code, message}; codes: unavailable, farming, signature, manifest, package, apply,
+                      manual_required, changed, rolled_back, error}
+The worker threads never touch Qt or the page: they change the state under a lock, and a UI-thread timer pushes it."""
+import logging
+import threading
+
+from .. import install_layout as L
+from .. import release
+from ..update import keys as update_keys
+from ..update.apply import Quiesced, apply_update
+from ..update.errors import ApplyError, ManifestError, PackageError, SignatureError, UpdateError
+from ..update.manifest import is_verified, parse_version
+from ..update.source import UpdateSource
+from ..update.startup import failed_versions
+from ..update.updater import AVAILABLE, MANUAL_REQUIRED, STAGED, Updater
+from ..version import VERSION
+from .command_bridge import Rejected
+
+log = logging.getLogger("msbot.ui.update_commands")
+
+CHANNEL = "update"
+STATES = ("idle", "checking", "available", "downloading", "verifying", "ready", "installing", "failed", "up_to_date")
+BUSY = ("checking", "downloading", "verifying", "installing", "ready")    # no new check, install or dismiss
+POLL_MS = 200                        # the UI-thread timer that pushes a worker's progress
+APPLY_DELAY_MS = 300                 # lets the page show "installing" before the UI thread is busy with apply
+MESSAGE_MAX = 400
+NOT_AVAILABLE = "updates are not available in this build"
+COMMANDS = ("check", "state", "install", "dismiss")
+
+
+def production_updater(version, source, withheld):
+    """The production Updater: the keys built into the application only (no verifiers argument; R4 section 6 item 10,
+    pinned by tests.test_update_flow.ProductionVerifiers)."""
+    return Updater(version, source, withheld=withheld)
+
+
+class Build:
+    """What the update commands read from the running build. Production: Build.current(). Tests give a temporary
+    install root and data root, a local file source and an updater factory with their own keys."""
+
+    def __init__(self, found=None, data=None, source=None, trusted=False, updater=production_updater):
+        self.found = found          # (install root, running version), or None: a run from source
+        self.data = data            # the user's data root (release.data_root()), or None
+        self.source = source        # an msbot.update UpdateSource, or None: none in this build
+        self.trusted = bool(trusted)            # an update-signing key is built in
+        self.updater = updater      # updater(version, source, withheld) -> Updater
+
+    @classmethod
+    def current(cls):
+        """The running build. No update source: the core has none yet (the hosting is chosen at packaging)."""
+        found = L.running_install()
+        data = None
+        if found:
+            try:
+                data = release.data_root()
+            except (OSError, RuntimeError) as e:
+                log.warning("update: the user's data folder cannot be determined (%s)", e)
+        return cls(found, data, None, bool(update_keys.TRUSTED_PUBLIC_KEYS))
+
+    @property
+    def version(self):
+        return self.found[1] if self.found else VERSION
+
+    def unavailable(self):
+        """None when updates can work in this build, else the reason."""
+        if not self.found:
+            return "this is not an installed build"
+        if not self.trusted:
+            return "no update signing key is built in"
+        if self.source is None:
+            return "no update source is configured"
+        if self.data is None:
+            return "the user's data folder cannot be determined"
+        return None
+
+
+class _Counted(UpdateSource):
+    """The build's source, counting the package bytes the core reads (the progress bar only). The bytes pass through
+    unchanged: every check (size, SHA-256, bounds) stays the core's."""
+
+    def __init__(self, source, on_read):
+        self._source, self._on_read = source, on_read
+
+    def read_manifest(self, limit):
+        return self._source.read_manifest(limit)
+
+    def open_package(self, name):
+        return _CountedStream(self._source.open_package(name), self._on_read)
+
+
+class _CountedStream:
+    def __init__(self, stream, on_read):
+        self._stream, self._on_read = stream, on_read
+
+    def read(self, n=-1):
+        chunk = self._stream.read(n)
+        if chunk:
+            self._on_read(len(chunk))
+        return chunk
+
+    def close(self):
+        self._stream.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def _err(code, message):
+    return {"code": code, "message": str(message)[:MESSAGE_MAX]}
+
+
+def _core_error(e):
+    """The page's error for a refusal of the update core (the core's own reason in brackets)."""
+    if isinstance(e, SignatureError):
+        code, text = "signature", "The update was refused: it is not signed by the MS Farm Bot update key"
+    elif isinstance(e, ManifestError):
+        code, text = "manifest", "The update information could not be read"
+    elif isinstance(e, ApplyError):
+        code, text = "apply", "The update could not be installed; the installed version is unchanged"
+    elif isinstance(e, PackageError):
+        code, text = "package", "The update package was refused; nothing was installed"
+    else:
+        code, text = "error", "The update failed; nothing was installed"
+    return _err(code, f"{text} ({e}).")
+
+
+def _no_args(a):
+    if a:
+        raise Rejected("this command takes no arguments")
+
+
+def _qt_later(fn, ms=0):
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(ms, fn)
+
+
+def _qt_ticker(callback):
+    from PySide6.QtCore import QTimer
+    t = QTimer()
+    t.timeout.connect(callback)
+    return t
+
+
+def _thread(fn):
+    threading.Thread(target=fn, name="update", daemon=True).start()
+
+
+class Updates:
+    """The update screen's session (one per shell). Commands and pushes run on the UI thread; check and download in a
+    background thread (start); apply on the UI thread (later)."""
+
+    def __init__(self, ctx, build=None, later=None, ticker=None, start=None):
+        """later(fn, ms): fn on the UI thread after ms (default: a Qt timer). ticker(callback): an object with
+        start(ms) / stop() calling callback on the UI thread (default: a Qt timer; made here, on the UI thread).
+        start(fn): fn in a background thread."""
+        self.ctx = ctx
+        self.build = build if build is not None else Build.current()
+        self.later = later or _qt_later
+        self.ticker = (ticker or _qt_ticker)(self._poll)
+        self.start = start or _thread
+        self._lock = threading.Lock()
+        self._s = {"state": "idle", "available_version": None, "notes": None, "progress": None, "error": None}
+        self._offer = None                  # the VerifiedManifest the page shows (update.check's result)
+        self._job = False                   # a check, download or install runs
+        self._handover = None               # a verified StagedPackage for the UI thread to install
+        self._dirty = False
+        self._read = 0
+        reason = self.build.unavailable()
+        if reason:
+            self._s["error"] = _err("unavailable", f"Updates are not available in this build ({reason}).")
+            log.info("update: not available in this build (%s)", reason)
+        else:
+            self._rolled_back()
+
+    # ------------------------------------------------------------------ state
+    def payload(self):
+        with self._lock:
+            s = dict(self._s)
+        return {"state": s["state"], "current_version": self.build.version,
+                "available_version": s["available_version"], "notes": s["notes"], "progress": s["progress"],
+                "error": dict(s["error"]) if s["error"] else None}
+
+    def _set(self, **kw):
+        with self._lock:
+            self._s.update(kw)
+            self._dirty = True
+
+    def _push(self):
+        try:
+            self.ctx.push(CHANNEL, self.payload())
+        except Exception:
+            log.exception("update state could not be sent to the page")
+
+    def _rolled_back(self):
+        """A version newer than the running one that a rollback recorded as failed (A5): the last update could not
+        start and the launcher went back to this version."""
+        try:
+            current = parse_version(self.build.version)
+            newer = [v for v in failed_versions(self.build.data) if parse_version(v) > current]
+        except Exception as e:                                   # never into the shell's start
+            log.warning("update: the failed-versions record could not be read (%s)", e)
+            return
+        if newer:
+            v = max(newer, key=parse_version)
+            self._s.update(state="failed", error=_err(
+                "rolled_back", f"Version {v} could not start, so MS Farm Bot went back to version {self.build.version}."))
+            log.warning("update: %s was rolled back; running %s", v, self.build.version)
+
+    def _poll(self):
+        """UI thread: push what a worker changed; hand a verified package over to the install."""
+        with self._lock:
+            dirty, self._dirty = self._dirty, False
+            staged, self._handover = self._handover, None
+            running = self._job
+        if dirty:
+            self._push()
+        if staged is not None:
+            self._set(state="installing", progress=None, error=None)
+            self._push()
+            self.later(lambda: self._install(staged), APPLY_DELAY_MS)
+        elif not running:
+            self.ticker.stop()
+
+    def _begin(self, **kw):
+        """Start a job (caller holds no lock): refused while one runs or the state is busy."""
+        with self._lock:
+            if self._job or self._s["state"] in BUSY:
+                raise Rejected("busy - wait for the current update step")
+            self._job = True
+            self._s.update(kw)
+            self._dirty = False
+        self._push()
+        self.ticker.start(POLL_MS)
+
+    def _end(self, **kw):
+        """A worker's or the install's last change."""
+        with self._lock:
+            self._s.update(kw)
+            self._job = False
+            self._dirty = True
+
+    # ------------------------------------------------------------------ the farm panel's facts (A2)
+    def _facts(self):
+        """(loop_stopped, keys_released, guard_ended) read now from the open map's farm panel; None when they cannot be
+        read (no map open, or an error): fail closed."""
+        c = self.ctx.controller
+        f = getattr(c, "farm", None) if c is not None else None
+        if f is None:
+            return None
+        try:
+            loop = f.loop
+            stopped = loop is None or loop.snapshot().running is False
+            engine = getattr(loop, "engine", None) if loop is not None else None
+            released = engine is None or not engine.held()
+            guard = f.guard
+            ended = guard is None or guard.alive() is False
+        except Exception as e:
+            log.warning("update: the farm state could not be read (%s)", e)
+            return None
+        return bool(stopped), bool(released), bool(ended)
+
+    # ------------------------------------------------------------------ commands
+    def update_state(self, a):
+        _no_args(a)
+        self._push()
+        return self.payload()["state"]
+
+    def update_check(self, a):
+        _no_args(a)
+        if self.build.unavailable():
+            raise Rejected(NOT_AVAILABLE)
+        self._begin(state="checking", available_version=None, notes=None, progress=None, error=None)
+        with self._lock:
+            self._offer = None
+        self.start(self._check)
+        return "checking for updates"
+
+    def update_install(self, a):
+        if not isinstance(a, dict) or set(a) != {"version"} or not isinstance(a["version"], str):
+            raise Rejected("expected version")
+        try:
+            parse_version(a["version"])
+        except ValueError:
+            raise Rejected("bad version") from None
+        if self.build.unavailable():
+            raise Rejected(NOT_AVAILABLE)
+        facts = self._facts()
+        if facts is None:
+            raise Rejected("the bot's state cannot be read - open a map first")
+        if not all(facts):
+            raise Rejected("stop farming first - an update installs only while the bot is stopped")
+        with self._lock:
+            offer, state = self._offer, self._s["state"]
+        if state != "available" or offer is None:
+            raise Rejected("no update is offered - check for updates first")
+        if a["version"] != offer.version:
+            raise Rejected("the offered update changed - check again")
+        self._begin(state="downloading", progress=0.0, error=None)
+        self.start(lambda: self._download(offer))
+        return f"installing {offer.version}"
+
+    def update_dismiss(self, a):
+        _no_args(a)
+        with self._lock:
+            state, error = self._s["state"], self._s["error"]
+            if self._job or state in BUSY:
+                raise Rejected("an update step is running")
+            if state == "idle":
+                raise Rejected("nothing to dismiss")
+            self._offer = None
+            self._s.update(state="idle", available_version=None, notes=None, progress=None, error=None)
+        self._push()
+        return "dismissed"
+
+    # ------------------------------------------------------------------ background: check and download
+    def _updater(self, source):
+        return self.build.updater(self.build.version, source, failed_versions(self.build.data))
+
+    def _check(self):
+        try:
+            result = self._updater(self.build.source).check()
+            m = result.manifest
+            if result.status == AVAILABLE:
+                with self._lock:
+                    self._offer = m
+                self._end(state="available", available_version=m.version, notes=m.notes)
+            elif result.status == MANUAL_REQUIRED:
+                self._end(state="failed", available_version=m.version, notes=m.notes, error=_err(
+                    "manual_required", f"Version {m.version} needs the full installer: this version is too old to "
+                                       f"update directly."))
+            else:
+                self._end(state="up_to_date")
+        except UpdateError as e:
+            log.warning("update check refused: %s", e)
+            self._end(state="failed", error=_core_error(e))
+        except Exception as e:                                    # never into the bot
+            log.exception("update check failed")
+            self._end(state="failed", error=_core_error(e))
+
+    def _progress(self, total):
+        def read(n):
+            with self._lock:
+                self._read += n
+                p = round(min(1.0, self._read / total), 3)
+                if self._s["state"] == "downloading" and (p - (self._s["progress"] or 0.0) >= 0.01 or p == 1.0):
+                    self._s["progress"] = p
+                    self._dirty = True
+        return read
+
+    def _download(self, offer):
+        staged = None
+        try:
+            with self._lock:
+                self._read = 0
+            source = _Counted(self.build.source, self._progress(offer.size))
+            result = self._updater(source).run(lambda m: is_verified(m) and m == offer)
+            if result.status != STAGED:
+                log.warning("update %s not staged: the offer read again is not the confirmed one (%s)",
+                            offer.version, result.status)
+                self._end(state="failed", progress=None, error=_err(
+                    "changed", "The update offer changed after you confirmed it; nothing was installed. Check again."))
+                return
+            staged = result.staged
+            self._set(state="verifying", progress=None)
+            if not staged.verify():
+                staged.cleanup()
+                self._end(state="failed", error=_err(
+                    "package", "The downloaded update did not verify; nothing was installed."))
+                return
+            with self._lock:
+                self._handover = staged                           # the UI thread installs it (_poll)
+                self._dirty = True
+        except UpdateError as e:
+            log.warning("update download refused: %s", e)
+            if staged is not None:
+                staged.cleanup()
+            self._end(state="failed", progress=None, error=_core_error(e))
+        except Exception as e:
+            log.exception("update download failed")
+            if staged is not None:
+                staged.cleanup()
+            self._end(state="failed", progress=None, error=_core_error(e))
+
+    # ------------------------------------------------------------------ UI thread: apply
+    def _install(self, staged):
+        """The quiescence facts, Quiesced(...) and apply_update(...) in ONE UI-thread call: no Qt event runs in
+        between, so no farm start can slip in (A2)."""
+        try:
+            facts = self._facts()
+            if facts is None or not all(facts):
+                staged.cleanup()
+                self._end(state="failed", error=_err(
+                    "farming", "The update was not installed: farming started. Stop farming, then install again."))
+                return
+            if not staged.verify():
+                staged.cleanup()
+                self._end(state="failed", error=_err(
+                    "package", "The downloaded update changed on disk; nothing was installed."))
+                return
+            loop_stopped, keys_released, guard_ended = facts
+            proof = Quiesced(loop_stopped=loop_stopped, keys_released=keys_released, guard_ended=guard_ended)
+            root = self.build.found[0]
+            apply_update(staged, root, self.build.data, quiesced=proof)
+        except UpdateError as e:
+            log.error("update %s not installed: %s", staged.manifest.version, e)
+            staged.cleanup()
+            self._end(state="failed", error=_core_error(e))
+        except Exception as e:
+            log.exception("update install failed")
+            staged.cleanup()
+            self._end(state="failed", error=_core_error(e))
+        else:
+            log.info("update %s installed; pending its first start (the launcher starts it next)",
+                     staged.manifest.version)
+            with self._lock:
+                self._offer = None
+            self._end(state="ready", progress=None, error=None)
+        finally:
+            self._push()
+            with self._lock:
+                self._dirty = False
+            self.ticker.stop()
+
+
+def handlers(ctx, build=None, later=None, ticker=None, start=None):
+    """The update.* commands for CommandBridge.extend (one Updates per shell; the handlers are its bound methods, so
+    handler.__self__ is the Updates)."""
+    u = Updates(ctx, build, later, ticker, start)
+    return {f"update.{n}": getattr(u, f"update_{n}") for n in COMMANDS}

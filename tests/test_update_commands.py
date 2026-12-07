@@ -1,0 +1,440 @@
+"""The React update screen's bridge commands (msbot/ui/update_commands.py; V1 Auto Update, F-14 / M9) - OFFLINE.
+
+The update core runs UNCHANGED and for real: temporary install and data roots, a local file source, ephemeral CNG test
+keys (tests.update_helpers; never written to disk). No network, no Qt (the timers and the thread are injected and run
+by hand), no game, no input. The real %LOCALAPPDATA% and the real install are never used."""
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from io import BytesIO
+from pathlib import Path
+
+from msbot import install_layout as L
+from msbot.ui import update_commands as UC
+from msbot.ui.command_bridge import Rejected
+from msbot.update import keys as update_keys
+from msbot.update import startup as S
+from msbot.update.manifest import Manifest, encode_manifest
+from msbot.update.signature import CngEcdsaP256Verifier
+from msbot.update.source import MANIFEST_NAME, LocalFileSource
+from msbot.update.updater import Updater
+
+NAME = "MSFarmBot-1.0.1.zip"
+PAYLOAD_KEYS = {"state", "current_version", "available_version", "notes", "progress", "error"}
+
+
+def package(exe=b"MZ new"):
+    """A package as release_build.package_update writes one: APP_EXE and BUNDLE_DIR at the root, regular-file and
+    folder modes (apply refuses an entry without a file type)."""
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in ((L.APP_EXE, exe), (L.BUNDLE_DIR + "/", b""),
+                           (L.BUNDLE_DIR + "/data.bin", bytes(range(256)) * 4000)):     # ~1 MB: several progress steps
+            info = zipfile.ZipInfo(name, date_time=(2026, 12, 7, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = ((0o40755 << 16) | 0x10) if name.endswith("/") else (0o100644 << 16)
+            z.writestr(info, data)
+    return buf.getvalue()
+
+
+class Ctx:
+    """ExtensionContext stand-in: the open map's controller and the pushes to the page."""
+
+    def __init__(self, controller):
+        self.controller, self.pushed = controller, []
+
+    def push(self, channel, payload):
+        json.dumps(payload)                                   # JSON-safe, as runJavaScript needs it
+        self.pushed.append((channel, payload))
+
+
+class Ticker:
+    def __init__(self, callback):
+        self.callback, self.running = callback, False
+
+    def start(self, ms):
+        self.running = True
+
+    def stop(self):
+        self.running = False
+
+
+class Engine:
+    def __init__(self, held=()):
+        self.keys = set(held)
+
+    def held(self):
+        return set(self.keys)
+
+
+class Loop:
+    def __init__(self, running=False, held=()):
+        self.running, self.engine = running, Engine(held)
+
+    def snapshot(self):
+        return type("Snap", (), {"running": self.running})()
+
+
+class Guard:
+    def __init__(self, alive):
+        self._alive = alive
+
+    def alive(self):
+        return self._alive
+
+
+class Farm:
+    def __init__(self, loop=None, guard=None):
+        self.loop, self.guard = loop, guard
+
+
+class Controller:
+    def __init__(self, farm=None):
+        self.farm = farm if farm is not None else Farm()
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows CNG and CreateFile (the update core)")
+class UpdateCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from tests.update_helpers import CngTestSigner
+        cls.signer, cls.other = CngTestSigner(), CngTestSigner()
+        cls.addClassCleanup(cls.signer.close)
+        cls.addClassCleanup(cls.other.close)
+        cls.trusted = (CngEcdsaP256Verifier(cls.signer.public_key),)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = Path(tmp.name).resolve()
+        self.root, self.data = t / "Programs" / "MS Farm Bot", t / "MS Farm Bot"
+        self.src, self.parent = t / "source", t / "staging"
+        for d in (self.root / L.VERSIONS_DIR, self.data, self.src, self.parent):
+            d.mkdir(parents=True)
+        (self.data / "config.json").write_text('{"user": 1}')
+        old = self.root / L.VERSIONS_DIR / "1.0.0"
+        (old / L.BUNDLE_DIR).mkdir(parents=True)
+        (old / L.APP_EXE).write_bytes(b"MZ old")
+        L.write_state(self.root, L.InstallState("1.0.0"))
+        self.controller = Controller()
+        self.ctx = Ctx(self.controller)
+        self.laters = []
+
+    # -------------------------------------------------------------- helpers
+    def publish(self, version="1.0.1", min_version="1.0.0", data=None, signer=None, notes="What's new:\n- faster"):
+        data = package() if data is None else data
+        m = Manifest(version=version, min_version=min_version, package=NAME, size=len(data),
+                     sha256=hashlib.sha256(data).hexdigest(), notes=notes)
+        (self.src / MANIFEST_NAME).write_bytes(encode_manifest(m, (signer or self.signer).sign))
+        (self.src / NAME).write_bytes(data)
+        return data
+
+    def factory(self, version, source, withheld):            # tests only: the test key and staging parent
+        return Updater(version, source, self.trusted, self.parent, withheld=withheld)
+
+    def build(self, **kw):
+        args = dict(found=(self.root, "1.0.0"), data=self.data, source=LocalFileSource(self.src), trusted=True,
+                    updater=self.factory)
+        args.update(kw)
+        return UC.Build(**args)
+
+    def updates(self, **kw):
+        h = UC.handlers(self.ctx, self.build(**kw), later=lambda fn, ms=0: self.laters.append(fn), ticker=Ticker,
+                        start=lambda fn: fn())
+        self.h = h
+        self.u = h["update.check"].__self__
+        return h
+
+    def pump(self):
+        """Run the UI-thread timers by hand until nothing is left."""
+        for _ in range(50):
+            if self.laters:
+                self.laters.pop(0)()
+            elif self.u.ticker.running:
+                self.u.ticker.callback()
+            else:
+                return
+        self.fail("the update commands did not settle")
+
+    def last(self):
+        channel, payload = self.ctx.pushed[-1]
+        self.assertEqual(channel, "update")
+        self.assertEqual(set(payload), PAYLOAD_KEYS)
+        self.assertIn(payload["state"], UC.STATES)
+        return payload
+
+    def states(self):
+        return [p["state"] for c, p in self.ctx.pushed if c == "update"]
+
+    def state(self):
+        s = L.read_state(self.root)
+        return s.current, s.previous, s.pending
+
+    def staging_left(self):
+        return sorted(p.name for p in self.parent.iterdir())
+
+
+class TestNotAvailable(UpdateCase):
+    def test_a_run_from_source_reports_not_available_and_refuses_check_and_install(self):
+        h = self.updates(found=None)
+        h["update.state"]({})
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("idle", "unavailable"))
+        self.assertIn("not available in this build", p["error"]["message"])
+        self.assertIn("not an installed build", p["error"]["message"])
+        with self.assertRaisesRegex(Rejected, "not available"):
+            h["update.check"]({})
+        with self.assertRaisesRegex(Rejected, "not available"):
+            h["update.install"]({"version": "1.0.1"})
+        with self.assertRaisesRegex(Rejected, "nothing to dismiss"):
+            h["update.dismiss"]({})
+
+    def test_no_trusted_key_no_source_no_data_folder(self):
+        for kw, why in (({"trusted": False}, "signing key"), ({"source": None}, "update source"),
+                        ({"data": None}, "data folder")):
+            with self.subTest(why=why):
+                self.ctx.pushed.clear()
+                h = self.updates(**kw)
+                h["update.state"]({})
+                self.assertEqual(self.last()["error"]["code"], "unavailable")
+                self.assertIn(why, self.last()["error"]["message"])
+                with self.assertRaises(Rejected):
+                    h["update.check"]({})
+
+    def test_the_production_build_has_no_source_and_uses_the_built_in_keys(self):
+        b = UC.Build.current()                               # this checkout: a run from source
+        self.assertIsNone(b.found)
+        self.assertIsNone(b.source)                          # no endpoint invented: the hosting is chosen at packaging
+        self.assertEqual(b.trusted, bool(update_keys.TRUSTED_PUBLIC_KEYS))
+        self.assertIsNotNone(b.unavailable())
+        self.assertIs(b.updater, UC.production_updater)
+        u = UC.production_updater("1.0.0", LocalFileSource(self.src), ())
+        self.assertEqual(u.verifiers, ())                    # the built-in keys: none, so every manifest is refused
+
+
+class TestArguments(UpdateCase):
+    def test_commands_without_arguments_refuse_any(self):
+        h = self.updates()
+        for name in ("update.state", "update.check", "update.dismiss"):
+            with self.assertRaisesRegex(Rejected, "no arguments"):
+                h[name]({"x": 1})
+
+    def test_install_needs_exactly_a_valid_version_of_the_offer(self):
+        self.publish()
+        h = self.updates()
+        for bad in ({}, {"version": 1}, {"version": None}, {"version": "1.0.1", "x": 1}, {"v": "1.0.1"}):
+            with self.assertRaisesRegex(Rejected, "expected version"):
+                h["update.install"](bad)
+        for bad in ("1.0", "01.0.1", "1.0.1 ", "..", "1.0.1;"):
+            with self.assertRaisesRegex(Rejected, "bad version"):
+                h["update.install"]({"version": bad})
+        with self.assertRaisesRegex(Rejected, "no update is offered"):
+            h["update.install"]({"version": "1.0.1"})         # nothing checked yet
+        h["update.check"]({}); self.pump()
+        with self.assertRaisesRegex(Rejected, "changed"):
+            h["update.install"]({"version": "1.0.2"})         # not the version the page showed
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_handlers_are_the_four_update_commands(self):
+        self.assertEqual(sorted(self.updates()), ["update.check", "update.dismiss", "update.install", "update.state"])
+
+
+class TestCheck(UpdateCase):
+    def test_an_update_is_offered_with_its_version_and_notes(self):
+        self.publish()
+        h = self.updates()
+        self.assertEqual(h["update.check"]({}), "checking for updates")
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["current_version"], p["available_version"]), ("available", "1.0.0", "1.0.1"))
+        self.assertEqual(p["notes"], "What's new:\n- faster")
+        self.assertIsNone(p["error"])
+        self.assertEqual(self.states()[:1], ["checking"])
+        self.assertEqual(self.staging_left(), [])                 # a check downloads nothing
+        self.assertFalse(self.u.ticker.running)
+
+    def test_up_to_date_manual_required_and_a_withheld_version(self):
+        self.publish(version="1.0.0")
+        h = self.updates()
+        h["update.check"]({}); self.pump()
+        self.assertEqual(self.last()["state"], "up_to_date")
+        self.publish(version="2.0.0", min_version="1.5.0")
+        h["update.check"]({}); self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"], p["available_version"]), ("failed", "manual_required", "2.0.0"))
+        self.publish()
+        S._record_failed(self.data, "1.0.1")                     # a rollback recorded it (A5): never offered again
+        h2 = self.updates()
+        h2["update.check"]({}); self.pump()
+        self.assertEqual(self.last()["state"], "up_to_date")
+
+    def test_a_manifest_signed_by_another_key_is_refused(self):
+        self.publish(signer=self.other)
+        h = self.updates()
+        h["update.check"]({}); self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", "signature"))
+        with self.assertRaisesRegex(Rejected, "no update is offered"):
+            h["update.install"]({"version": "1.0.1"})
+
+    def test_a_missing_manifest_is_a_failed_check_and_a_new_check_is_allowed(self):
+        h = self.updates()
+        h["update.check"]({}); self.pump()
+        self.assertEqual((self.last()["state"], self.last()["error"]["code"]), ("failed", "manifest"))
+        self.publish()
+        h["update.check"]({}); self.pump()
+        self.assertEqual(self.last()["state"], "available")
+
+    def test_busy_states_refuse_a_second_check_and_dismiss(self):
+        self.publish()
+        h = self.updates(); held = []
+        self.u.start = held.append                               # the background job does not run yet
+        h["update.check"]({})
+        self.assertEqual(self.last()["state"], "checking")
+        with self.assertRaisesRegex(Rejected, "busy"):
+            h["update.check"]({})
+        with self.assertRaisesRegex(Rejected, "running"):
+            h["update.dismiss"]({})
+        held[0](); self.pump()
+        self.assertEqual(self.last()["state"], "available")
+        self.assertEqual(h["update.dismiss"]({}), "dismissed")
+        p = self.last()
+        self.assertEqual((p["state"], p["available_version"], p["notes"]), ("idle", None, None))
+        with self.assertRaisesRegex(Rejected, "no update is offered"):
+            h["update.install"]({"version": "1.0.1"})        # a dismissed offer cannot be installed
+
+
+class TestInstall(UpdateCase):
+    def offered(self, **kw):
+        data = self.publish(**kw)
+        h = self.updates()
+        h["update.check"]({}); self.pump()
+        self.assertEqual(self.last()["state"], "available")
+        return h, data
+
+    def test_install_downloads_verifies_and_applies_through_the_core(self):
+        h, _ = self.offered()
+        self.ctx.pushed.clear()
+        self.assertEqual(h["update.install"]({"version": "1.0.1"}), "installing 1.0.1")
+        self.pump()
+        states = self.states()
+        self.assertEqual(states[0], "downloading")
+        self.assertEqual(states[-3:], ["verifying", "installing", "ready"])
+        progress = [p["progress"] for c, p in self.ctx.pushed if p["state"] == "downloading"]
+        self.assertTrue(all(0.0 <= x <= 1.0 for x in progress))
+        self.assertEqual(self.last()["error"], None)
+        self.assertEqual(self.state(), ("1.0.1", "1.0.0", "1.0.1"))           # pending: the launcher proves it
+        self.assertEqual((self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE).read_bytes(), b"MZ new")
+        self.assertEqual((self.root / L.VERSIONS_DIR / "1.0.0" / L.APP_EXE).read_bytes(), b"MZ old")
+        self.assertEqual((self.data / "config.json").read_text(), '{"user": 1}')
+        self.assertEqual(self.staging_left(), [])                            # the staging folder is gone (A7)
+        for name in ("update.check", "update.install", "update.dismiss"):     # installed: nothing more to do here
+            with self.assertRaises(Rejected):
+                h[name]({"version": "1.0.1"} if name == "update.install" else {})
+
+    def test_install_is_refused_while_farming(self):
+        h, _ = self.offered()
+        for farm, why in ((Farm(Loop(running=True)), "loop running"), (Farm(Loop(held={"left"})), "a key held"),
+                          (Farm(None, Guard(True)), "the guard alive")):
+            with self.subTest(why=why):
+                self.controller.farm = farm
+                with self.assertRaisesRegex(Rejected, "stop farming first"):
+                    h["update.install"]({"version": "1.0.1"})
+        self.controller.farm = Farm(Loop(running=False), Guard(False))        # stopped, released, guard ended
+        self.ctx.controller = None
+        with self.assertRaisesRegex(Rejected, "cannot be read"):
+            h["update.install"]({"version": "1.0.1"})
+        self.assertEqual(self.last()["state"], "available")
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_farming_started_during_the_download_installs_nothing(self):
+        h, _ = self.offered()
+        h["update.install"]({"version": "1.0.1"})
+        self.u.ticker.callback()                                  # the hand-over: "installing", apply queued
+        self.assertEqual(self.last()["state"], "installing")
+        self.controller.farm = Farm(Loop(running=True))           # the user started farming meanwhile
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", "farming"))
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(sorted(x.name for x in (self.root / L.VERSIONS_DIR).iterdir()), ["1.0.0"])
+        self.assertEqual(self.staging_left(), [])
+
+    def test_no_map_open_at_the_apply_step_installs_nothing(self):
+        h, _ = self.offered()
+        h["update.install"]({"version": "1.0.1"})
+        self.ctx.controller = None                                # the map closed meanwhile: facts unknown
+        self.pump()
+        self.assertEqual((self.last()["state"], self.last()["error"]["code"]), ("failed", "farming"))
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_an_offer_that_changed_after_the_confirmation_is_not_staged(self):
+        h, _ = self.offered()
+        self.publish(version="1.0.2")                            # signed and newer, but NOT what the user confirmed
+        h["update.install"]({"version": "1.0.1"})
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", "changed"))
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_a_tampered_package_is_refused_by_the_core(self):
+        h, data = self.offered()
+        bad = bytearray(data); bad[len(bad) // 2] ^= 1
+        (self.src / NAME).write_bytes(bytes(bad))                # same size, one bit
+        h["update.install"]({"version": "1.0.1"})
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", "package"))
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_a_package_changed_on_disk_after_the_download_is_not_applied(self):
+        h, _ = self.offered()
+        h["update.install"]({"version": "1.0.1"})
+        self.u.ticker.callback()                                 # handed over, apply queued
+        staged = next(self.parent.iterdir())
+        f = staged / NAME
+        raw = bytearray(f.read_bytes()); raw[100] ^= 1
+        f.write_bytes(bytes(raw))
+        self.pump()
+        self.assertEqual((self.last()["state"], self.last()["error"]["code"]), ("failed", "package"))
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_an_unsettled_install_is_refused_by_apply(self):
+        h, _ = self.offered()
+        L.write_state(self.root, L.InstallState("1.0.0", None, "1.0.0"))      # pending: not proven to start
+        h["update.install"]({"version": "1.0.1"})
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", "apply"))
+        self.assertEqual(self.state(), ("1.0.0", None, "1.0.0"))
+        self.assertEqual(self.staging_left(), [])
+
+
+class TestRolledBack(UpdateCase):
+    def test_a_rolled_back_newer_version_is_reported_at_start(self):
+        S._record_failed(self.data, "1.0.1")
+        h = self.updates()
+        h["update.state"]({})
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"]), ("failed", "rolled_back"))
+        self.assertIn("1.0.1", p["error"]["message"])
+        self.assertEqual(h["update.dismiss"]({}), "dismissed")
+        self.assertEqual(self.last()["state"], "idle")
+
+    def test_an_older_failed_version_is_not_reported(self):
+        S._record_failed(self.data, "0.9.0")
+        self.updates()["update.state"]({})
+        self.assertEqual((self.last()["state"], self.last()["error"]), ("idle", None))
+
+
+if __name__ == "__main__":
+    unittest.main()
