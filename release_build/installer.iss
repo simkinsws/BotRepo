@@ -160,7 +160,8 @@ end;
   nothing here writes, moves or deletes. The folder Setup recorded for this AppId stays repairable even when an
   interrupted reinstall or a quarantined launcher left it incomplete. Known limit: paths are compared as text (case
   folded), so an 8.3 short name or a junction is not resolved here; the launcher and the updater still refuse an
-  overlapping layout at run time (msbot.install_layout.separate, resolved paths). *)
+  overlapping layout at run time (msbot.install_layout.separate, resolved paths). A FIRST install killed mid-copy
+  (nothing recorded yet) leaves a folder that is refused: choose another folder or clear it. *)
 const
   DataDirName = 'MS Farm Bot';         { msbot.release.APP_DIR_NAME: the per-user data folder %LOCALAPPDATA%\<this> }
   CheckoutMarker = 'msbot\release.py';  { a folder holding this file is a source checkout of this project }
