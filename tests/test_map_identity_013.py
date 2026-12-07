@@ -6,9 +6,14 @@ Plan: C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RELEASE_0_1_3_PLAN.md, section 2 (M
   top-left of an 800 x 600 game picture: HHG II = hhg1_to_hhg2_and_back_b_0045 / _0047, HHG I = d49_hhg1_static_0010 /
   _0012 (fixtures.json). FSoE has no recorded fixture: its linked lab title (lab_titles/forest_south_of_ellinia.png)
   is drawn into a frame, as tests/test_startup_identity draws Perion Street Corner.
-- The fake grab does what capture.WindowSource.grab does: client.observe(the measured client size), then the picture.
+- A map WITHOUT a title for the installed build: the recorded Mushroom Garden title (mg_title.png, the user's live
+  calibration) drawn where it was recorded (its place in mg_band.png, (48, 30)) - a real minimap title the release
+  catalog does not know (a real negative, not a black frame).
+- The fake grab does what capture.WindowSource.grab does: client.observe(the measured client size), then the picture;
+  a failed grab observes None (capture.py, WindowSource.grab).
 - The release configuration comes from this module's own patching (release.is_release), never from the environment;
-  then maplib.lab_mode() is False whatever the environment says."""
+  then maplib.lab_mode() is False whatever the environment says (the start-chain test of finding 6 uses the release
+  environment switch of tests/test_f13_app_wiring.TestReleaseStart instead)."""
 import json
 import os
 import re
@@ -16,6 +21,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -28,16 +34,23 @@ from msbot import geometry_catalog as GC  # noqa: E402
 from msbot import map_facts as MF  # noqa: E402
 from msbot import maplib, release  # noqa: E402
 from msbot.config import ConfigStore  # noqa: E402
+from msbot.farm import input as inp  # noqa: E402
+from msbot.maps_app import MapSession  # noqa: E402
 from msbot.ui import prompts as P  # noqa: E402
 from tests import synthetic as S  # noqa: E402
+from tests.test_f13_app_wiring import InjectedLab, _Panel  # noqa: E402
+from tests.test_lab_verification import good  # noqa: E402
 from tests.test_react_shell import FakeShell  # noqa: E402
+from tests.test_recording_consent import R, configuration  # noqa: E402
+from tests.test_ui import pump  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures" / "map_titles"
-HHG1, HHG2, MG, FSOE, TOWN = "104040000", "104040001", "104030001", "100040000", "100000000"
+HHG1, HHG2, MG, FSOE, TOWN, MS1 = "104040000", "104040001", "104030001", "100040000", "100000000", "107000401"
 LABEL = {HHG1: "Henesys Hunting Ground I (Victoria Road)", HHG2: "Henesys Hunting Ground II (Victoria Road)",
          MG: "Mushroom Garden (Hidden Street)", FSOE: "The Forest South of Ellinia (Victoria Road)"}
 COSMIC, CLASSIC = (800, 600), (1366, 768)
+MG_TITLE_AT = (48, 30)                     # where mg_title.png sits in the recorded band mg_band.png (pixel-exact)
 
 
 def app():
@@ -60,6 +73,13 @@ def game(crop=None, size=COSMIC):
 def fsoe():
     t = cv2.imread(str(ROOT / "lab_titles" / "forest_south_of_ellinia.png"))
     f = game(); f[40:40 + t.shape[0], 60:60 + t.shape[1]] = t
+    return f
+
+
+def mg():
+    """Mushroom Garden's recorded minimap title at its recorded place: a map without a title for the release build."""
+    t = img("mg_title"); x, y = MG_TITLE_AT
+    f = game(); f[y:y + t.shape[0], x:x + t.shape[1]] = t
     return f
 
 
@@ -117,6 +137,19 @@ class Base(unittest.TestCase):
     def texts(self, kind):
         return [p[3] if p[0] == "notify" else p[2] for p in self.prompts if p[0] == kind]
 
+    @staticmethod
+    def tiles(w):
+        """{tile key: (value, sub)} of the Dashboard's status model (AppFacade.view, the React shell's tiles)."""
+        from msbot.ui.shell.facade import AppFacade
+        return {t.key: (t.value, t.sub) for t in AppFacade(w).view().tiles}
+
+    @staticmethod
+    def maps_page(w):
+        """The Maps page's data (PageData.maps, the React Maps screen's source)."""
+        from msbot.ui.map_preview import MapPreview
+        from msbot.ui.page_data import PageData
+        return PageData(SimpleNamespace(classic=w), MapPreview()).maps()
+
 
 # ---------------------------------------------------------------------------------------------------------- M-1
 class TestM1AutomaticIdentityInRelease(Base):
@@ -139,8 +172,8 @@ class TestM1AutomaticIdentityInRelease(Base):
         self.assertEqual((mi["id"], mi["basis"], mi["live"]), (HHG2, "startup", False))
         (_, ww, text, current, title), = self.attached()
         self.assertIs(ww, w)
-        self.assertEqual((text, current, title), (f"Map: {LABEL[HHG2]} - recognised from the minimap title", HHG2,
-                                                  "MS Farm Bot - Henesys Hunting Ground II"))
+        self.assertEqual((text, current, title), (f"Map: {LABEL[HHG2]} - identified at start-up from the minimap title",
+                                                  HHG2, "MS Farm Bot - Henesys Hunting Ground II"))
         self.assertEqual(MF.sp_status(w)["state"], "recognised_startup")
         self.assertEqual(self.store.load_app()["active_profile"], maplib.UNKNOWN_MAP_ID)
 
@@ -161,8 +194,15 @@ class TestM1AutomaticIdentityInRelease(Base):
 
 # ---------------------------------------------------------------------------------------------------------- M-2
 class TestM2CatalogChooser(Base):
+    def test_the_negative_fixture_is_the_recorded_mushroom_garden_title(self):
+        band, t = img("mg_band"), img("mg_title")
+        x, y = MG_TITLE_AT
+        self.assertTrue(np.array_equal(band[y:y + t.shape[0], x:x + t.shape[1]], t))   # its recorded place
+        cat = GC.Catalog(GC.ROOT)
+        self.assertTrue(cat.has(MG)); self.assertNotIn(MG, MF.recognition_ids(cat, "cosmic"))   # geometry, no title
+
     def test_an_untitled_cosmic_frame_opens_the_catalog_chooser_with_the_corrected_note(self):
-        s = self.session([game()])
+        s = self.session([mg()])                                                    # Mushroom Garden's real title
         self.assertTrue(s.start())
         note, = self.chooser_notes()
         n = len(MF.recognition_ids(s.catalog, "cosmic"))
@@ -175,8 +215,9 @@ class TestM2CatalogChooser(Base):
         self.assertEqual(s.sleep.call_count, s.START_TRIES - 1)                     # the start-up rule's 6 pictures
 
     def test_rows_are_every_valid_catalog_map_with_their_facts_then_not_listed(self):
-        s = self.session([game()])
+        s = self.session([mg()])
         rows = s.chooser_rows()
+        self.assertEqual([r["id"] for r in rows if r["detected"]], [])               # its title is not known here
         cat, titled, rb8 = s.catalog, MF.recognition_ids(s.catalog, "cosmic"), MF.rb8_maps()
         maps = [r for r in rows if r["kind"] == "catalog"]
         self.assertEqual(sorted(r["id"] for r in maps), cat.valid())
@@ -214,7 +255,7 @@ class TestM2CatalogChooser(Base):
         self.assertEqual(self.shell.calls[-1], ("detected", HHG2))
         self.assertEqual(self.prompts[-1][1:], ("success", "Find my map",
                                                 f"The game shows {LABEL[HHG2]} (recognised from its minimap title)."))
-        s = self.session([game()])
+        s = self.session([mg()])                                                    # a map without a title
         s.chooser_rows(); self.assertIsNone(s.detect_map())
         self.assertEqual(self.shell.calls[-1], ("detected", None))
         t = self.prompts[-1][3]
@@ -269,7 +310,7 @@ class TestM3ManualChoice(Base):
                                      "geometry at Start, before any key")
         self.assertEqual(st["tile"], f"{w.farm._map_label(MG)} - chosen by hand, not verified")
         (_, _, text, current, title), = self.attached()
-        self.assertEqual((text, current, title), (f"Map: {LABEL[MG]} - chosen by hand, not verified", MG,
+        self.assertEqual((text, current, title), (f"Map: {LABEL[MG]} - chosen by hand", MG,
                                                   "MS Farm Bot - Mushroom Garden"))
         self.assertEqual(s.last_choice(), MG)
 
@@ -309,8 +350,7 @@ class TestM3ManualChoice(Base):
         self.assertEqual(s.window.farm.smart_patrol_map(), (None, s.window.farm.SP_NO_MAP))
         st = MF.sp_status(s.window)
         self.assertEqual((st["state"], st["facts"]), ("none", []))
-        self.assertEqual(self.attached()[0][2:4], ("Map: not listed - no map geometry, so Smart Patrol cannot run here",
-                                                   maplib.UNKNOWN_MAP_ID))
+        self.assertEqual(self.attached()[0][2:4], ("Map: not listed - chosen by hand", maplib.UNKNOWN_MAP_ID))
 
     def test_only_shown_catalog_rows_open(self):
         s = self.session([game()]); s.chooser_rows()
@@ -339,27 +379,68 @@ class TestM4ClassicAndUnknownClientKeepThePackPath(Base):
         self.assertIsNone(s.chooser_summary())
         return s
 
+    NO_WINDOW_CLASSIC = "The game window was not found. Start MapleStory (windowed 1366x768) and try again."
+    NO_WINDOW_BOTH = ("The game window was not found. Start MapleStory in a window (Cosmic 800x600, Classic 1366x768) "
+                      "and try again.")
+
+    def no_window(self, s):
+        """Find my map when the game window is gone - the real path: capture.WindowSource.grab finds no window,
+        observes None (no client size) and gives no picture. -> the notice's text."""
+        def grab():
+            game_client.observe(None)
+            return None
+        s.grab = grab
+        self.assertIsNone(s.detect_map())
+        return self.prompts[-1][3]
+
+    def old_lines(self, s, size):
+        """M-4 in a Smart Patrol mode (a release build always is): a set-up opened from the pack chooser (the game
+        window back, `size`) shows the legacy lines - the Maps page without a Smart Patrol map status (maps.tsx then
+        shows the selected set-up, as in 0.1.2), the Map check tile "Setup: <set-up> - not connected", the F-13 Smart
+        Patrol tile and the pack header."""
+        s.grab = lambda: (game_client.observe(size), game(size=size))[1]
+        pack = next(p for p in self.packs if not maplib.is_unknown(p) and s.monsters(p))
+        s.set_ticks(pack.id, [s.monsters(pack)[0]["id"]])
+        self.assertTrue(s.open_choice(pack.id))
+        w = s.window
+        self.assertEqual(w.settings_model.mode, "smart_patrol"); self.assertFalse(w.titles_on())
+        self.assertIsNone(w.map_id)
+        d = self.maps_page(w)
+        self.assertIsNone(d["smart_patrol"]); self.assertIsNone(d["identity"])
+        self.assertEqual((d["selected"]["id"], d["selected"]["name"]), (pack.id, pack.name))
+        self.assertIsNone(MF.sp_status(w))
+        t = self.tiles(w)
+        self.assertEqual(t["map"], ("Not checked", f"Setup: {pack.name} - not connected"))     # not "Classic profile"
+        self.assertEqual(t["area"], ("No map geometry", "Smart Patrol cannot run here"))       # F-13, as in 0.1.2
+        self.assertEqual(self.attached()[-1][2], f"Map: {pack.name} ({pack.region})" +
+                         (maplib.DRAFT_SUFFIX if pack.draft else ""))
+        return w
+
     def test_classic(self):
         s = self.check_pack_path(CLASSIC)
         self.assertEqual(game_client.client(), "classic")
-        s.grab = lambda: None
-        game_client.observe(CLASSIC)                                                # last measured: Classic
-        self.assertIsNone(s.detect_map())
-        self.assertEqual(self.prompts[-1][3], "The game window was not found. Start MapleStory (windowed 1366x768) and "
-                                              "try again.")                     # unchanged
+        self.assertEqual(self.no_window(s), self.NO_WINDOW_BOTH)    # Automatic: CHANGED in 0.1.3 (accepted) - with no
+        self.assertIsNone(game_client.client())                      # window the client is not identified: both sizes
+        game_client.set_manual(game_client.CLASSIC)                  # Settings > Game client = Classic
+        self.assertEqual(self.no_window(s), self.NO_WINDOW_CLASSIC)  # the Classic text, unchanged
+        game_client.set_manual(game_client.AUTO)
+        self.old_lines(s, CLASSIC)
+        self.assertEqual(game_client.client(), "classic")
 
     def test_an_unknown_client(self):
         s = self.check_pack_path((1024, 768))
         self.assertIsNone(game_client.client())
-        s.grab = lambda: None
-        self.assertIsNone(s.detect_map())                                           # 0.1.3: both real window sizes
-        self.assertEqual(self.prompts[-1][3], "The game window was not found. Start MapleStory in a window (Cosmic "
-                                              "800x600, Classic 1366x768) and try again.")
+        self.assertEqual(self.no_window(s), self.NO_WINDOW_BOTH)    # 0.1.3: both real window sizes
+        self.old_lines(s, (1024, 768))
+        self.assertIsNone(game_client.client())
 
     def test_a_manual_classic_choice_wins_over_an_800x600_window(self):
-        game_client.set_manual(game_client.CLASSIC)
-        s = self.session([game()])
+        game_client.save(self.store, game_client.CLASSIC)          # Settings > Game client = Classic (saved: the bot
+        s = self.check_pack_path(COSMIC)                            # window loads it when it opens)
         self.assertFalse(s.cosmic_catalog())
+        self.assertEqual(self.no_window(s), self.NO_WINDOW_CLASSIC)
+        self.old_lines(s, COSMIC)
+        self.assertEqual((game_client.client(), game_client.measured()), ("classic", COSMIC))
 
 
 # ---------------------------------------------------------------------------------------------------------- M-7
@@ -417,9 +498,11 @@ class TestD1FourIndependentFacts(unittest.TestCase):
         self.assertEqual(texts["validated"], "Not validated in the lab")
         self.assertEqual({x["key"]: x["text"] for x in MF.fact_texts(self.f(HHG2))},
                          {"geometry": "Map geometry: yes", "recognition": "Recognised automatically (minimap title)",
-                          "monsters": "Monster data: 4 monster types",
+                          "monsters": "Monster data: 4 monster types listed",
                           "validated": "Validated in the lab (with known limitations)"})
         self.assertFalse(self.f(maplib.UNKNOWN_MAP_ID)["geometry"])                 # "not listed": no geometry
+        one = {x["key"]: x["text"] for x in MF.fact_texts(dict(self.f(HHG2), monsters=1))}
+        self.assertEqual(one["monsters"], "Monster data: 1 monster type listed")
 
     def test_each_fact_follows_only_its_own_source(self):
         base = self.f(HHG2)
@@ -441,9 +524,59 @@ class TestD1FourIndependentFacts(unittest.TestCase):
             self.assertEqual(MF.rb8_maps(d / "missing"), {})                     # no catalog: no map has monster data
 
     def test_the_lab_validated_rule(self):
+        """The source is VM2 and V2 (accepted with documented limitations; FSoE also VM4). V3's verdict is FAIL (K1):
+        it is named only as NOT the source, never cited as the acceptance."""
         self.assertEqual(MF.LAB_VALIDATED, frozenset({FSOE, HHG2}))
         src = (ROOT / "msbot" / "map_facts.py").read_text(encoding="utf-8")
-        self.assertIn("V3_INTEGRATION_VALIDATION_REPORT.md", src)
+        for report in ("VM2_LAB_VALIDATION_REPORT.md", "V2_LAB_VALIDATION_REPORT.md", "VM4_LAB_VALIDATION_REPORT.md"):
+            self.assertIn(report, src)
+        self.assertNotIn("V3_INTEGRATION_VALIDATION_REPORT", src)
+        self.assertIn("FAIL (K1), so it is NOT a source", src)
+
+
+@unittest.skipUnless(MF.rb8_root().is_dir(), "R-B8 monster catalog not available")
+class TestD1MonsterFactAgainstTheR8Catalog(unittest.TestCase):
+    """Finding 3: the monster fact COUNTS LISTED monster types and says so. Cross-checked against the R-B8 catalog itself
+    (rb8.catalog: its map index and its reference rules, built once into a temporary cache - about 10 s; never the
+    lab's cache): a "partial" map (Monkey Swamp I: 2 listed, 1 with a usable reference) and a full one (Henesys
+    Hunting Ground II: 4 listed, 4 usable). Counting usable references would decode every sprite (no R-B8 cache in a
+    release build), so the text never claims recognition."""
+
+    @classmethod
+    def setUpClass(cls):
+        from rb8 import catalog as RC
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.rc = RC.Catalog(MF.rb8_root(), cls.tmp / "rb8_cache").load()
+        cls.cat = GC.Catalog(GC.ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, True)
+
+    def usable(self, mid):
+        status, refs = self.rc.references_for_map(mid)
+        return status, len(set().union(*(r["monsters"] for r in refs))) if refs else 0
+
+    def text(self, mid):
+        f = MF.facts(self.cat, mid, frozenset(), MF.rb8_maps())
+        return f["monsters"], next(x["text"] for x in MF.fact_texts(f) if x["key"] == "monsters")
+
+    def test_the_listed_counts_are_the_r8_map_index(self):
+        self.assertEqual(MF.rb8_maps(), {m: len(v) for m, v in self.rc.by_map.items()})
+
+    def test_a_partial_and_a_full_map(self):
+        for mid, (status, listed, usable) in ((MS1, ("partial", 2, 1)), (HHG2, ("ok", 4, 4))):
+            self.assertEqual(self.usable(mid), (status, usable), mid)
+            self.assertEqual(len(self.rc.by_map[mid]), listed, mid)
+            self.assertEqual(self.text(mid), (listed, f"Monster data: {listed} monster types listed"), mid)
+
+    def test_no_monster_text_claims_recognition(self):
+        partial = [m for m in self.rc.by_map if self.rc.references_for_map(m)[0] != "ok"]
+        self.assertGreaterEqual(len(partial), 2)                    # 11 partial + 1 without usable reference today
+        for mid in partial + [HHG2]:
+            n, t = self.text(mid)
+            self.assertTrue(t.endswith(" listed"), t)
+            self.assertNotRegex(t.lower(), r"recogni[sz]|usable|detect", mid)
 
 
 # ---------------------------------------------------------------------------------------------------------- M-6 / D-2
@@ -479,12 +612,108 @@ class TestM6D2Texts(Base):
             st = MF.sp_status(s.window)
             for t in [st["text"], st["tile"]] + [x["text"] for x in st["facts"]]:
                 self.check(t, f"status {mid}")
+            for key, (value, sub) in self.tiles(s.window).items():
+                self.check(f"{value} {sub}", f"tile {key} {mid}")
+
+    def test_the_map_check_and_smart_patrol_tiles_of_a_cosmic_window(self):
+        """Finding 2: a Cosmic window in Smart Patrol mode without a Smart Patrol map ("My map is not listed", no live
+        title) names its set-up ("Setup: Unknown map - not connected", the 0.1.2 line), never "Classic profile"; with a
+        map chosen by hand both tiles name it and the Smart Patrol tile says it is not verified."""
+        s = self.session([mg()]); s.chooser_rows()
+        self.assertTrue(s.open_choice(maplib.UNKNOWN_MAP_ID))
+        w = s.window
+        self.assertTrue(w.titles_on()); self.assertEqual(w.settings_model.mode, "smart_patrol")
+        self.assertEqual(w.farm.smart_patrol_map(), (None, w.farm.SP_NO_MAP))
+        t = self.tiles(w)
+        self.assertEqual(t["map"], ("Not checked", "Setup: Unknown map - not connected"))
+        self.assertEqual(t["area"], ("No map geometry", "Smart Patrol cannot run here"))
+        self.assertNotIn("Classic", " ".join(f"{v} {x}" for v, x in t.values()))
+        s.window = None; self.shell.phase = "choose_map"
+        self.assertTrue(s.open_choice(MG))
+        t = self.tiles(s.window); label = s.window.farm._map_label(MG)
+        self.assertEqual(t["map"], ("Not checked", f"Setup: {label} - not connected"))
+        self.assertEqual(t["area"], ("Map geometry: ready", f"{label} - chosen by hand, not verified"))
+
+    def test_window_headers_make_no_claim_about_the_current_map(self):
+        """Finding 7: the window header is set once, when the bot opens - it says how the window was opened for the map
+        and nothing that can turn false later (the current map, its verification, whether Smart Patrol can run)."""
+        stale = re.compile(r"verified|recognised from|Smart Patrol|cannot|can run|no map geometry", re.I)
+        s = self.session([game(img("hhg2_a")), game(img("hhg2_b"))])
+        self.assertTrue(s.start())
+        headers = [self.attached()[-1][2]]
+        for mid in (MG, maplib.UNKNOWN_MAP_ID):
+            s = self.session([mg()]); s.chooser_rows()
+            self.assertTrue(s.open_choice(mid), mid)
+            headers.append(self.attached()[-1][2])
+        self.assertEqual(headers, [f"Map: {LABEL[HHG2]} - identified at start-up from the minimap title",
+                                   f"Map: {LABEL[MG]} - chosen by hand", "Map: not listed - chosen by hand"])
+        for h in headers:
+            self.assertNotRegex(h, stale)
 
     def test_the_chooser_and_maps_screens_never_claim_verified(self):
         for name in ("chooser.tsx", "maps.tsx"):
             src = (ROOT / "webui" / "src" / "screens" / name).read_text(encoding="utf-8")
             for m in re.finditer(r"verified", src, re.I):
                 self.assertRegex(src[max(0, m.start() - 4):m.end()].lower(), r"not verified", name)
+
+
+# ---------------------------------------------------------------------------------------------------------- finding 6
+class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
+    """Review round 2, finding 6, through the REAL Smart Patrol start chain (FarmPanel.start_farm in the real MainWindow,
+    the release configuration; the real lab verification with its Windows values injected, the real S1 gate with the
+    window's process injected, the real SmartPatrolRun; fakes only for the capture (FakeApi), the keyboard (a recording
+    mock), the key-release guard (never a real one) and R-B8 - tests/test_f13_app_wiring._Panel).
+
+    Case: Henesys Hunting Ground II identified at start-up (apply_identity: the window's map = 104040001), then the user
+    sets Settings > Game client = Classic while the game window stays 800x600. titles_on() is then False, live_map() None,
+    and sp_identity (unchanged, section 2.3) answers 'off' for the window's map - so Smart Patrol HAS a map and the
+    registration start gate is the only map check. In 0.1.2 this Start was refused (no Smart Patrol map: map_id was never
+    set outside the lab, and the pack link already requires a Cosmic client).
+
+    OPEN - this test records what Start does TODAY; it is NOT the wanted behaviour. Refusing it needs FarmPanel._sp_chosen
+    to apply its Cosmic-client rule to the window's map id as it does to the pack link - FarmPanel is Smart Patrol's
+    identity rule / start chain (section 2.3), so it was not edited (the lead decides). When fixed, this test changes to
+    assert the refusal (SP_NO_MAP, nothing built)."""
+
+    def setUp(self):
+        super().setUp()
+        c = configuration(**{R: "1"}); c.start(); self.addCleanup(c.stop)          # the release configuration
+        self.addCleanup(lambda: (game_client.set_manual(game_client.AUTO), game_client.observe(None)))
+
+    def test_start_after_switching_the_game_client_setting_to_classic(self):
+        self.assertTrue(release.is_release()); self.assertFalse(maplib.lab_mode())
+        w = self.make(mid=HHG2, lab=InjectedLab(self.calls, **good()), size=COSMIC); f = w.farm
+        f.input_blocked = lambda hwnd: (self.calls.append("S1"),
+                                        inp.input_blocked_reason(hwnd, process_name=lambda h: inp.LAB_GAME_EXE))[1]
+        f.sp_run_factory = None                                                        # the REAL SmartPatrolRun
+        MapSession.apply_identity(SimpleNamespace(identity=("cosmic", HHG2, LABEL[HHG2], None), identity_chosen=False),
+                                  w)                                                   # identified at start-up
+        self.assertEqual((w.map_id, w.startup_map["chosen"]), (HHG2, False))
+        self.assertTrue(pump(lambda: game_client.client() == game_client.COSMIC, 5))  # Automatic, 800x600
+        # Cosmic: the title is not seen on the synthetic scene -> unconfirmed, Start refused (the existing rule)
+        self.assertEqual(f.sp_identity()[:2], ("unseen", HHG2))
+        f.start_farm()
+        self.assertIn("cannot confirm the map", self.warned.call_args[0][0]); self.nothing_built()
+        # Settings > Game client = Classic (the settings model -> msbot.client.save), the window stays 800x600
+        w.settings_model.set(game_client.KEY, game_client.CLASSIC)
+        self.assertEqual((game_client.client(), game_client.measured()), (game_client.CLASSIC, COSMIC))
+        self.assertFalse(w.titles_on()); self.assertIsNone(w.live_map())
+        self.assertEqual(f.sp_identity(), ("off", HHG2, None))
+        self.assertEqual(f.smart_patrol_map(), (HHG2, None))                          # 0.1.2: (None, SP_NO_MAP)
+        self.assertIsNone(MF.sp_status(w))                                            # the screens: legacy lines
+        self.calls.clear(); self.warned.reset_mock()
+        f.start_farm()
+        run = f.loop                                                                   # TODAY: not refused
+        self.warned.assert_not_called()
+        self.assertEqual(self.calls[:5], ["lab.verify", "guard.start", "confirm", "lab.begin", "S1"])
+        self.assertIn("keyboard", self.calls)                                          # the keyboard was built
+        self.assertEqual(run.map_id, HHG2)
+        self.assertTrue(pump(lambda: not run.snapshot().running, 20))
+        self.assertTrue(pump(lambda: f._sp is None, 5))
+        self.assertTrue(run.snapshot().stopped_reason.startswith("start gate: "),   # the registration start gate
+                        run.snapshot().stopped_reason)                                 # alone stopped it here
+        self.assertEqual(self.downs(), [])                                             # no key on this scene
+        self.assertIsNone(f.guard)
 
 
 if __name__ == "__main__":
