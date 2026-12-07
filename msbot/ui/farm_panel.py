@@ -770,14 +770,12 @@ class FarmPanel(QGroupBox):
     def _sp_chosen(self):
         """The map the window was opened for: main.map_id (the catalog id), else the reviewed pack link
         (geometry_catalog/pack_links.json) of the open map-library pack for the Cosmic client (lab launcher or an
-        identified Cosmic client; Classic has no links, D8). Both only for the lab or an identified Cosmic client (0.1.3
-        finding 6: a Classic or unidentified client has no Smart Patrol map). None when there is none."""
-        from .. import maplib
-        cosmic = maplib.lab_mode() or game_client.is_cosmic()
-        mid = getattr(self.main, "map_id", None) if cosmic else None
+        identified Cosmic client; Classic has no links, D8). None when there is none."""
+        mid = getattr(self.main, "map_id", None)
         if not mid:
+            from .. import maplib
             pack = self.expected_map()
-            if pack is not None and not maplib.is_unknown(pack) and cosmic:
+            if pack is not None and not maplib.is_unknown(pack) and (maplib.lab_mode() or game_client.is_cosmic()):
                 from .. import geometry_catalog as GC
                 mid = GC.pack_links(GC.ROOT).get(pack.id, {}).get("cosmic")
         return str(mid) if mid else None
