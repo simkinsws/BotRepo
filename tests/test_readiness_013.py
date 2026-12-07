@@ -369,6 +369,29 @@ class TestFeetNameDependency(unittest.TestCase):
         self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (62, 4))
         self.assertEqual(self.name_y(fl.profile, head_top), self.name_y(p, head_top))
 
+    def test_head_recrop_then_feet_needs_the_name_again(self):
+        """Review minor 1: a new head crop moves the reference of the feet and name offsets. Re-clicking the feet puts
+        the feet right again, but the stored name follows the feet change and ends up off by the crop shift: the rule
+        (readiness.redo_after) tells the wizard to redo the feet and then the name tag. Documented, not corrected."""
+        self.assertEqual(RD.redo_after("appearance"), ("feet", "name"))
+        self.assertEqual((RD.redo_after("feet"), RD.redo_after("name"), RD.redo_after("bars")), ((), (), ()))
+        frame = name_scene(self.CHAR)
+        p0 = replace(S.profile(), character=replace(S.profile().character, feet_offset=0))
+        fl = self.flow(p0, frame)
+        fl.target = "char_feet"; fl.select_point(*self.feet_point()); self.assertFalse(fl.apply().error)
+        fl.target = "char_name"; fl.select_rect(*self.name_rect()); self.assertFalse(fl.apply().error)
+        hx, hy = 640 + S.HEAD[0], 400 + S.HEAD[1]
+        feet_y0, name_y0 = hy + fl.profile.character.feet_offset, self.name_y(fl.profile, hy)
+        shift = 2                                                         # the new crop starts 2 px higher
+        fl.target = "char_left"; fl.select_rect(hx, hy - shift, hx + 15, hy + 15 - shift)
+        self.assertFalse(fl.apply().error)
+        fl.target = "char_feet"; fl.select_point(*self.feet_point())
+        say = fl.apply()
+        self.assertFalse(say.error, say.text)
+        c, top = fl.profile.character, hy - shift                         # the new head top on the screen
+        self.assertEqual(top + c.feet_offset, feet_y0)                    # the feet: right again
+        self.assertEqual(self.name_y(fl.profile, top), name_y0 - shift)   # the name: off by the crop shift -> redo it
+
     def test_feet_calibration_uses_the_readiness_range(self):
         """Review minor 3: one range (auto_template.FEET_RANGE) for the calibration and readiness; stricter only."""
         from msbot.perception.auto_template import FEET_RANGE

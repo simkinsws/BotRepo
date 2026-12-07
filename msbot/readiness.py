@@ -53,6 +53,19 @@ STEPS = ("welcome", "connection", "map", "appearance", "feet", "name", "bars", "
 STEP_TITLES = {"welcome": "Welcome", "connection": "Game connection", "map": "Map", "appearance": "Character head",
                "feet": "Character feet", "name": "Name tag", "bars": "HP and MP bars", "keys": "Keys",
                "final": "Final check"}
+# Calibration dependencies (review minor 1; for the wizard, W2). The feet offset is measured from the head template's
+# top; the name tag's stored offset from the head centre (name_dx) and from the feet (name_dy). A new head crop moves
+# that reference, so after the 'appearance' step both are stale: redo the feet, then the name tag. A feet change alone
+# keeps the name tag in place (calibration_flow moves name_dy with it); after a head re-crop that move is NOT a
+# correction (the feet moved because the head did). Nothing here changes a profile.
+REDO_AFTER = {"appearance": ("feet", "name")}
+
+
+def redo_after(step):
+    """The wizard steps whose stored values a change in `step` makes stale, in the order to redo them."""
+    return REDO_AFTER.get(step, ())
+
+
 CAP_IDS = {"combat": "cap_combat", "hp_potions": "cap_potions", "native": "cap_native",
            "stand_jump_grab": "cap_stand_jump_grab", "located_walk": "cap_located_walk"}
 # the items a capability needs beyond Smart Patrol itself (its "NOT READY" reason is the first of them not ready)
