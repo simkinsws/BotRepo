@@ -30,12 +30,35 @@ def answer(code=200, body=b"", headers=None, url=None):
     return {"code": code, "body": body, "headers": dict(headers or {}), "url": url}
 
 
-class FakeHTTPS(urllib.request.BaseHandler):
-    """Stands in for urllib's HTTPSHandler inside the REAL opener: serves `routes` {url: answer}; records every request.
-    An unknown URL is a test failure (nothing is ever fetched)."""
+class Body(io.BytesIO):
+    """A response body like http.client.HTTPResponse's: once closed it reads as b"". `unreadable`: any read while it is
+    open is a test failure (a redirect's body must never be read; GitHubRedirects closes it unread)."""
 
-    def __init__(self, routes, seen):
-        self.routes, self.seen = routes, seen
+    def __init__(self, data=b"", unreadable=False):
+        super().__init__(data)
+        self.unreadable = unreadable
+
+    def _check(self):
+        if not self.closed and self.unreadable:
+            raise AssertionError("a redirect's body was read")
+        return not self.closed
+
+    def read(self, *a):
+        return super().read(*a) if self._check() else b""
+
+    def read1(self, *a):
+        return super().read1(*a) if self._check() else b""
+
+
+REDIRECTS = (301, 302, 303, 307, 308)
+
+
+class FakeHTTPS(urllib.request.BaseHandler):
+    """Stands in for urllib's HTTPSHandler inside the REAL opener: serves `routes` {url: answer}; records every request
+    and every body served (`bodies`). An unknown URL is a test failure (nothing is ever fetched)."""
+
+    def __init__(self, routes, seen, bodies=None):
+        self.routes, self.seen, self.bodies = routes, seen, bodies if bodies is not None else []
 
     def https_open(self, req):
         self.seen.append((req.full_url, dict(req.header_items()), req.timeout))
@@ -45,22 +68,24 @@ class FakeHTTPS(urllib.request.BaseHandler):
         msg = email.message.Message()
         for k, v in a["headers"].items():
             msg[k] = v
-        r = urllib.response.addinfourl(io.BytesIO(a["body"]), msg, req.full_url, a["code"])
+        body = Body(a["body"], unreadable=a["code"] in REDIRECTS)
+        self.bodies.append((req.full_url, body))
+        r = urllib.response.addinfourl(body, msg, req.full_url, a["code"])
         r.msg = "OK" if a["code"] == 200 else "Redirect or error"       # as urllib's HTTPSHandler sets it
         return r
 
 
 class OpenerCase(unittest.TestCase):
     def setUp(self):
-        self.routes, self.seen = {}, []
+        self.routes, self.seen, self.bodies = {}, [], []
         real_proxy = urllib.request.ProxyHandler
-        for name, fake in (("HTTPSHandler", lambda context: FakeHTTPS(self.routes, self.seen)),
+        for name, fake in (("HTTPSHandler", lambda context: FakeHTTPS(self.routes, self.seen, self.bodies)),
                            ("ProxyHandler", lambda: real_proxy({}))):          # no proxy from this PC's settings
             p = mock.patch.object(urllib.request, name, fake)
             p.start(); self.addCleanup(p.stop)
 
-    def redirect(self, url, to, code=302):
-        self.routes[url] = answer(code, headers={"Location": to})
+    def redirect(self, url, to, code=302, body=b""):
+        self.routes[url] = answer(code, body, headers={"Location": to})
 
     def serve(self, name, body, tag="v1.0.1", headers=None):
         """GitHub's measured chain: latest/download -> download/<tag> -> the asset host."""
@@ -115,10 +140,12 @@ class TestUrls(unittest.TestCase):
     def test_a_redirect_elsewhere_is_refused_before_it_is_followed(self):
         h = G.GitHubRedirects()
         req = urllib.request.Request(G.BASE_URL + MANIFEST_NAME)
-        ok = h.redirect_request(req, io.BytesIO(), 302, "Found", {}, ASSET)
+        fp = Body(b"x" * 1000, unreadable=True)                  # a redirect's body: never read, closed
+        ok = h.redirect_request(req, fp, 302, "Found", {}, ASSET)
         self.assertEqual(ok.full_url, ASSET)
+        self.assertTrue(fp.closed)
         for to in ("https://evil.example/x", "http://github.com/x", "https://github.com:8443/x"):
-            fp = io.BytesIO()
+            fp = Body(b"x" * 1000, unreadable=True)
             with self.assertRaisesRegex(G.RedirectRefused, "refused"):
                 h.redirect_request(req, fp, 302, "Found", {}, to)
             self.assertTrue(fp.closed)
@@ -147,6 +174,18 @@ class TestThroughTheRealOpener(OpenerCase):
                     G.GitHubReleasesSource().read_manifest(MAX_MANIFEST_BYTES)
                 self.assertNotIn(to, self.urls())
                 self.assertEqual(len(self.seen), 2)
+
+    def test_a_redirects_body_is_never_read(self):
+        """urllib's http_error_302 reads a followed redirect's whole body, unbounded; it is closed unread first."""
+        latest, tagged = f"{REPO}/latest/download/{MANIFEST_NAME}", f"{REPO}/download/v1.0.1/{MANIFEST_NAME}"
+        self.redirect(latest, tagged, body=b"r" * 100_000)
+        self.redirect(tagged, ASSET, body=b"r" * 100_000)
+        self.routes[ASSET] = answer(200, b"{manifest}", {"Content-Length": "10"})
+        self.assertEqual(G.GitHubReleasesSource().read_manifest(MAX_MANIFEST_BYTES), b"{manifest}")
+        redirects = [b for u, b in self.bodies if u != ASSET]
+        self.assertEqual(len(redirects), 2)
+        for b in redirects:                                      # unreadable while open: a read would have failed
+            self.assertTrue(b.closed)
 
     def test_too_many_redirects_are_refused(self):
         urls = [f"https://github.com/r/{i}" for i in range(G.MAX_REDIRECTS + 2)]

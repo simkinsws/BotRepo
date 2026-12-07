@@ -14,10 +14,12 @@ and refuses early what can never be right:
   - TLS verified: ssl.create_default_context() (the certificate chain against the Windows certificate store, and the
     host name), TLS 1.2 or newer;
   - at most MAX_REDIRECTS redirects; a socket timeout of TIMEOUT_S for every connect and read; a total deadline for the
-    manifest (MANIFEST_DEADLINE_S) and for the package (PACKAGE_DEADLINE_S), checked before every read;
-  - bounded sizes: the manifest by the core's limit (at most limit + 1 bytes are read, so more is detected), the package
-    by its signed size (the core reads at most size + 1 bytes); a Content-Length above the limit is refused before the
-    body is read;
+    manifest (MANIFEST_DEADLINE_S) and for the package (PACKAGE_DEADLINE_S), counted from before the request (connects
+    and redirects included) and checked before every read of the body;
+  - bounded sizes: the body of a redirect is never read (it is closed before the redirect is followed, so urllib's
+    redirect handling reads nothing from it); the final response's body by the core's limit for the manifest (at most
+    limit + 1 bytes are read, so more is detected) and by its signed size for the package (the core reads at most
+    size + 1 bytes); the final response's Content-Length above that limit is refused before its body is read;
   - HTTP status 200 only, and no content encoding (the bytes read are the file's bytes);
   - no credentials, token or cookie is sent and nothing is kept between requests (a new opener per file, no cookie
     handler); one GET per file; nothing is written here (the core stages the package).
@@ -90,15 +92,17 @@ class RedirectRefused(urllib.error.URLError):
 
 
 class GitHubRedirects(urllib.request.HTTPRedirectHandler):
-    """urllib's redirect handling, limited to MAX_REDIRECTS and to allowed_url targets (checked before following)."""
+    """urllib's redirect handling, limited to MAX_REDIRECTS and to allowed_url targets (checked before following). The
+    redirect's body is closed here, unread, in both cases: urllib's http_error_302 reads the whole body (no bound)
+    before it follows a redirect, and a closed http.client.HTTPResponse reads as b""."""
     max_redirections = MAX_REDIRECTS
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            fp.close()
+        except Exception:
+            pass
         if not allowed_url(newurl):
-            try:
-                fp.close()
-            except Exception:
-                pass
             raise RedirectRefused(f"a redirect to {_host(newurl)} was refused (GitHub's hosts only)")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
