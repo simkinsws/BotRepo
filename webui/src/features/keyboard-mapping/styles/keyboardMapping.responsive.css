@@ -5,11 +5,23 @@
 /* ------------------------------------------------------------------------------------------------ condensed desktop */
 @media (max-width: 1279px) {
   .km-kb-grid { grid-template-columns: minmax(0, 1fr) 268px; gap: 12px; }
-  .km-ab-grid { grid-template-columns: minmax(0, 1fr) 290px; }
+  /* the inspector head keeps "Action Bindings" on one line; the switch keeps its own accessible name */
+  .km-insp__mode-label { display: none; }
+  /* the narrower inspector uses the short action names (full names stay in the accessible name and tooltip) */
+  .km-insp .km-long { display: none; }
+  .km-insp .km-short { display: inline; }
   .km-profiles-grid { grid-template-columns: 220px minmax(0, 1fr); }
   .km-profiles-grid > .km-profiles-side { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
-  .km-ab-cat { grid-template-columns: 160px minmax(0, 1fr); }
-  .km-ab-row { grid-template-columns: 18px minmax(110px, 1fr) minmax(0, 0.8fr) 58px auto; }
+  /* Actions & Bindings keeps its 320px side column (the mini keyboard legends need it) and gives the action rows the
+     full card width: the category header moves above its rows */
+  .km-ab-cat { grid-template-columns: minmax(0, 1fr); }
+  .km-ab-cat__side { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px 12px; border-right: 0;
+    border-bottom: 1px solid rgba(48, 52, 78, 0.6); padding: 8px 12px; }
+  .km-ab-cat__title { display: flex; align-items: center; gap: 10px; }
+  .km-ab-cat__title > svg { width: 22px; height: 22px; margin: 0; }
+  .km-ab-cat__desc { flex: 1 1 200px; }
+  .km-ab-cat__foot { margin: 0 0 0 auto; padding: 0; }
+  .km-ab-row { grid-template-columns: 18px minmax(110px, 1fr) minmax(0, 1fr) 58px auto; gap: 8px; }
   .km-hotbar-card { grid-template-columns: minmax(0, 1fr); }
   .km-hotbar-help { display: none; }
   .km-hotbar-note { display: block; }
@@ -40,8 +52,6 @@
   /* the five categories in one row of compact cards (reference 02); a row's name selects it, and the selected-key
      panel above the cards offers Edit / Clear, so the per-row pencil is not needed here */
   .km-insp__cats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: start; }
-  .km-insp .km-long { display: none; }
-  .km-insp .km-short { display: inline; }
   .km-insp__cats .km-row__edit { display: none; }
   .km-insp .km-cat__head { min-height: 30px; padding: 0 8px; gap: 6px; font-size: 13px; }
   .km-insp .km-cat__head > svg:first-child { width: 16px; height: 16px; }
@@ -54,16 +64,10 @@
   .km-slot { --slot: 46px; }
   .km-hotbar--wide .km-slot__box { max-width: 48px; }
 
+  .km-insp__mode-label { display: inline; }
   .km-ab-grid { grid-template-columns: minmax(0, 1fr); }
   .km-ab-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
-  .km-ab-cat { grid-template-columns: minmax(0, 1fr); }
-  .km-ab-cat__side { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px 12px; border-right: 0;
-    border-bottom: 1px solid rgba(48, 52, 78, 0.6); padding: 8px 12px; }
-  .km-ab-cat__title { display: flex; align-items: center; gap: 10px; }
-  .km-ab-cat__title > svg { width: 22px; height: 22px; margin: 0; }
-  .km-ab-cat__desc { flex: 1 1 200px; }
-  .km-ab-cat__foot { margin: 0 0 0 auto; padding: 0; }
-  .km-ab-row { grid-template-columns: 18px minmax(110px, 1fr) minmax(0, 1fr) 58px auto; min-height: 34px; gap: 8px; }
+  .km-ab-row { min-height: 34px; }
 
   .km-profiles-grid { grid-template-columns: minmax(0, 1fr); }
   .km-plib__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
@@ -79,9 +83,7 @@
   .km-add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
   .km-add__buttons { justify-content: flex-start; }
   .km-add__hint { display: flex; }
-  .km-demo-shot__box { width: 30px; height: 30px; }
-  .km-demo-shot__box > svg { width: 24px; height: 24px; }
-  .km-demo-shot__bar { gap: 4px; padding: 6px 8px 4px; }
+  .km-demo-shot__bar { grid-template-columns: repeat(10, minmax(0, 30px)); gap: 4px; padding: 6px 8px 4px; }
   .km-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .km-import-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 

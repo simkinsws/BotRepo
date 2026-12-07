@@ -23,7 +23,6 @@ body { background: #080A17; }
   padding: 0 10px 12px;
   border-right: 1px solid var(--border-subtle);
   background: linear-gradient(180deg, rgba(16, 17, 34, 0.96), rgba(16, 17, 34, 0.82));
-  transition: width 160ms ease;
   overflow: hidden;
 }
 .kmp-logo { display: flex; align-items: center; gap: 10px; height: 64px; min-width: 0; }

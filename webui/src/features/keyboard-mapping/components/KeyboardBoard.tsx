@@ -9,8 +9,12 @@ import type { KeyState } from "../state/keyboardMappingSelectors";
 import { ActionIcon } from "./icons";
 import { cx, tip } from "./primitives";
 
+/** Shorter legends for the mini previews, where a key unit is under 20px wide (the full name stays in the tooltip). */
+const MINI_LABEL: Record<string, string> = { Backspace: "Bksp", ContextMenu: "☰" };
+
 interface KeyProps {
   k: KeyDef;
+  mini: boolean;
   visual: KeyState["visual"];
   conflict: boolean;
   iconId: string | null;
@@ -21,12 +25,12 @@ interface KeyProps {
   onMenu?: (id: string, x: number, y: number) => void;
 }
 
-const KeyboardKey = memo(function KeyboardKey({ k, visual, conflict, iconId, tipText, selected, interactive, onSelect, onMenu }: KeyProps) {
+const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, conflict, iconId, tipText, selected, interactive, onSelect, onMenu }: KeyProps) {
   const assigned = visual !== "unassigned" && visual !== "reserved";
   const style = { gridColumn: `${k.x * 4 + 1} / span ${k.w * 4}`, gridRow: `${k.y === 0 ? 1 : k.y + 2} / span ${k.h}` };
   const content = (
     <>
-      <span className="km-key__label">{k.label}</span>
+      <span className="km-key__label">{(mini && MINI_LABEL[k.id]) || k.label}</span>
       {visual === "reserved" ? <span className="km-key__icon"><Lock aria-hidden="true" /></span>
         : assigned ? <span className="km-key__icon">{iconId && <ActionIcon iconId={iconId} />}</span>
           : k.sub ? <span className="km-key__sub">{k.sub}</span> : null}
@@ -56,8 +60,8 @@ const KeyboardKey = memo(function KeyboardKey({ k, visual, conflict, iconId, tip
   );
 });
 
-function Section({ section, keys, selected, interactive, onSelect, onMenu }: {
-  section: KeySection; keys: Map<string, KeyState>; selected: string | null; interactive: boolean;
+function Section({ section, keys, selected, interactive, mini, onSelect, onMenu }: {
+  section: KeySection; keys: Map<string, KeyState>; selected: string | null; interactive: boolean; mini: boolean;
   onSelect?: (id: string) => void; onMenu?: (id: string, x: number, y: number) => void;
 }) {
   const label = section === "main" ? "Main keys" : section === "nav" ? "Navigation keys" : "Numeric keypad";
@@ -65,7 +69,7 @@ function Section({ section, keys, selected, interactive, onSelect, onMenu }: {
     <div className="km-board-section" data-section={section} role="group" aria-label={label}>
       {keysIn(section).map((k) => {
         const s = keys.get(k.id)!;
-        return <KeyboardKey key={k.id} k={k} visual={s.visual} conflict={s.conflict} iconId={s.bindings[0]?.iconId ?? null}
+        return <KeyboardKey key={k.id} k={k} mini={mini} visual={s.visual} conflict={s.conflict} iconId={s.bindings[0]?.iconId ?? null}
           tipText={s.tip} selected={selected === k.id} interactive={interactive} onSelect={onSelect} onMenu={onMenu} />;
       })}
     </div>
@@ -78,13 +82,14 @@ export function KeyboardBoard({ keys, selected = null, variant = "full", section
 }) {
   const [open, setOpen] = useState(false);
   const interactive = variant === "full" && !!onSelect;
+  const mini = variant === "mini";
   const secondary = sections.filter((s) => s !== "main");
   const cols = sections.length === 3 ? undefined
     : { gridTemplateColumns: sections.map((s) => `minmax(0, ${s === "main" ? 15 : s === "nav" ? 3 : 4}fr)`).join(" ") };
   return (
     <div className="km-board-wrap">
       <div className={cx("km-board", variant === "mini" && "km-board--mini")} style={cols} role="group" aria-label={label}>
-        {sections.includes("main") && <Section section="main" keys={keys} selected={selected} interactive={interactive} onSelect={onSelect} onMenu={onMenu} />}
+        {sections.includes("main") && <Section section="main" keys={keys} selected={selected} interactive={interactive} mini={mini} onSelect={onSelect} onMenu={onMenu} />}
         {secondary.length > 0 && (
           <>
             <button type="button" className="km-btn km-btn--sm km-board-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -92,7 +97,7 @@ export function KeyboardBoard({ keys, selected = null, variant = "full", section
               {open ? "Hide navigation keys and keypad" : "Show navigation keys and keypad"}
             </button>
             <div className="km-board-secondary" data-open={open}>
-              {secondary.map((s) => <Section key={s} section={s} keys={keys} selected={selected} interactive={interactive} onSelect={onSelect} onMenu={onMenu} />)}
+              {secondary.map((s) => <Section key={s} section={s} keys={keys} selected={selected} interactive={interactive} mini={mini} onSelect={onSelect} onMenu={onMenu} />)}
             </div>
           </>
         )}

@@ -98,7 +98,7 @@ export function ActionBindingsPanel() {
         <Gamepad2 className="km-card-head__icon" aria-hidden="true" />
         <div className="km-card-head__text"><h2 className="km-card-title" id="km-insp-title">Action Bindings</h2></div>
         <label className="km-row-flex km-small" style={{ marginLeft: "auto", gap: 8 }}>
-          Edit Mode
+          <span className="km-insp__mode-label">Edit Mode</span>
           <Toggle checked={state.isEditMode} onChange={(on) => dispatch({ type: "editMode", on })} label="Edit mode (local editing controls only)" />
         </label>
       </div>

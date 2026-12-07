@@ -36,9 +36,24 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
   the footer note wraps its own text so the compact footer buttons stay on one row; the compact Step 1 hint keeps its
   icon on the text line.
 
+## Responsive matrix
+- Every tab at 1920x1080, 1280x800, 1200x800, 1100x800, 900x700, 900x600 and 760x600 (1440x900 and 1000x800 are the
+  eight screenshots), plus 1000x800 with the sidebar collapsed and 125 % scaling (1152x720 at device scale 1.25).
+  Captures in the scratch folder `km_matrix/`, not committed. Status file read IDLE on its own before every batch.
+- Fixes from the matrix:
+  - mini keyboard legends were cut off ("Backspa", "Mer"): the mini previews use "Bksp" and "☰" (full names stay in
+    the tooltip), and the Actions & Bindings side column keeps 320px at every desktop width;
+  - 1100-1279: the action rows get the full card width (the category header moves above its rows); the inspector
+    hides the "Edit Mode" text (the switch keeps its accessible name) and uses the short action names;
+  - 1280: the bindings footer buttons share the row instead of overlapping the note;
+  - 1100: the Step 1 demonstration bar scales its ten slots to the card;
+  - the preview sidebar's width transition is removed (captures caught it half-way, cutting "Keyboard Mapping");
+  - below 900: the action description gives way first; a conflict text moves under its row.
+- Accepted as is: at 1100x800 the bindings footer puts "Validate Bindings" on a second row.
+- 03-08 recaptured after these fixes.
+
 ## Next
-1. Responsive matrix (scratch folder, not committed).
-2. `npm test` and `npm run build` once; confirm only new paths changed.
+1. `npm test` and `npm run build` once; confirm only new paths changed.
 
 ## Decisions and deviations (kept up to date)
 - Heading and tabs span the full content width on every tab (spec 7.1: the Action Bindings panel aligns with the top of
