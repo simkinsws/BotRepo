@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path, PureWindowsPath
 from unittest import mock
@@ -196,6 +197,90 @@ class TestNativeInTheBundle(_Tmp):
             nn = NM.NativeNorm(dll=dll)
         load.assert_called_once_with(str(dll))
         self.fallback(nn, "cannot be loaded")
+
+
+class TestNoLabModeInACustomerBuild(unittest.TestCase):
+    """User decision (2026-12-06, R3 review MAJOR-1): an installed (customer) build never enables lab mode or game
+    input through the lab variable. One rule, msbot.release.lab_mode; a development checkout is unchanged."""
+    LAB = {release.LAB_ENV: "1"}
+
+    def test_the_rule(self):
+        self.assertEqual(release.LAB_ENV, "MSBOT_LAB")
+        self.assertTrue(release.lab_mode(env=self.LAB, frozen=False))                       # the lab launcher
+        self.assertFalse(release.lab_mode(env=self.LAB, frozen=True))                       # installed build
+        self.assertFalse(release.lab_mode(env=dict(self.LAB, MSBOT_RELEASE="1"), frozen=False))   # release config
+        self.assertFalse(release.lab_mode(env=dict(self.LAB, MSBOT_RELEASE="0"), frozen=True))    # cannot be undone
+        self.assertFalse(release.lab_mode(env={}, frozen=False))
+
+    def test_a_development_checkout_is_unchanged(self):
+        for value in ("1", "0", "", "true", " 1", None):
+            env = {} if value is None else {release.LAB_ENV: value}
+            self.assertEqual(release.lab_mode(env=env, frozen=False), env.get(release.LAB_ENV) == "1", value)
+
+    def test_every_reader_follows_the_rule_in_a_frozen_build(self):
+        from msbot import maplib
+        with mock.patch.dict(os.environ, self.LAB), mock.patch.object(sys, "frozen", True, create=True):
+            self.assertFalse(maplib.lab_mode())
+            self.assertFalse(release.lab_mode())
+        with mock.patch.dict(os.environ, self.LAB):
+            os.environ.pop(release.RELEASE_ENV, None)
+            self.assertTrue(maplib.lab_mode())                                              # the lab, unchanged
+
+    @unittest.skipUnless(sys.platform == "win32", "the S1 gate refuses everything off Windows anyway")
+    def test_the_input_gate_refuses_a_customer_build_even_with_the_lab_variable(self):
+        from msbot.farm import input as INP
+        with mock.patch.dict(os.environ, self.LAB), mock.patch.object(sys, "frozen", True, create=True):
+            why = INP.environment_blocked_reason()
+        self.assertIsNotNone(why)
+        self.assertIn("not available in this build", why)
+        self.assertNotIn(release.LAB_ENV, why)                                              # m2: no lab detail
+        self.assertNotRegex(why.lower(), r"\blab\b")
+        with mock.patch.dict(os.environ, self.LAB), mock.patch.object(sys, "frozen", False, create=True):
+            os.environ[release.RELEASE_ENV] = "1"                                           # release from source
+            why = INP.environment_blocked_reason()
+        self.assertIn("not available in this build", why)
+        self.assertNotIn("customer", why.lower())                                           # m2: true for both
+        with mock.patch.dict(os.environ, self.LAB):
+            os.environ.pop(release.RELEASE_ENV, None)
+            self.assertIsNone(INP.environment_blocked_reason())                             # the lab, unchanged
+
+    def test_no_runtime_module_reads_the_lab_variable_itself(self):
+        """m1: any QUOTED use of the variable's name outside msbot/release.py counts (environ.get, environ[...],
+        getenv, `in os.environ`, a local constant...), not only two read forms."""
+        import re
+        quoted = re.compile(r"['\"]" + release.LAB_ENV + r"['\"]")
+        own = release.SOURCE_ROOT / "msbot" / "release.py"
+        hits = [str(p.relative_to(release.SOURCE_ROOT)) for d in ("msbot", "rb8", "release_build")
+                for p in (release.SOURCE_ROOT / d).rglob("*.py")
+                if p != own and quoted.search(p.read_text(encoding="utf-8"))]
+        self.assertEqual(hits, [])                       # every reader goes through release.lab_mode
+
+    def test_the_entry_points_choose_the_customer_data_folder_with_the_lab_variable_set(self):
+        """m4: both customer entry points pick data_maps (never data_lab) in an installed build, even with the lab
+        variable set; a development checkout with it still picks data_lab. Each entry is stopped right after it
+        chooses the folder (the next import fails), so no window, capture or guard is started."""
+        from msbot import maps_app, modern_app
+        from msbot.farm import release_guard
+
+        class _Stop(Exception):
+            pass
+
+        class _NoCapture(types.ModuleType):
+            def __getattr__(self, name):
+                raise _Stop(name)
+
+        for entry in (modern_app, maps_app):
+            for frozen, want in ((True, "data_maps"), (False, "data_lab")):
+                with self.subTest(entry=entry.__name__, frozen=frozen), \
+                        mock.patch.dict(os.environ, self.LAB), \
+                        mock.patch.object(sys, "frozen", frozen, create=True), \
+                        mock.patch.object(release_guard, "dispatch", lambda: None), \
+                        mock.patch.dict(sys.modules, {"msbot.capture": _NoCapture("msbot.capture")}):
+                    os.environ.pop(release.RELEASE_ENV, None)
+                    os.environ.pop("MSBOT_DATA_DIR", None)
+                    with self.assertRaises((_Stop, ImportError)):
+                        entry.main([])
+                    self.assertEqual(Path(os.environ["MSBOT_DATA_DIR"]).name, want)
 
 
 if __name__ == "__main__":

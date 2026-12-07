@@ -62,7 +62,8 @@ ENTRIES = (
           why="map packs: msbot.maplib.MAPS_DIR / load_pack"),
     Entry("library", ("manifest.json", "*/template.json", "*/left.png", "*/right.png", "*/photo.png"),
           why="global monster library: msbot.library.LIBRARY_DIR / load_library (hash-checked against manifest.json)"),
-    Entry("lab_titles", ("*.png",), why="Cosmic lab minimap titles: msbot.maplib.LAB_TITLES (read with MSBOT_LAB=1)"),
+    Entry("lab_titles", ("*.png",), why="Cosmic lab minimap titles: msbot.maplib.LAB_TITLES (read only in lab mode, "
+                                            "msbot.release.lab_mode, which an installed build never is)"),
     Entry("geometry_catalog", ("catalog.json", "map_names.json", "pack_links.json", "source/*/*.json",
                                "source/*/*.png", "source/*/*/*.json", "source/*/*/*.png", "enrichment/*.json",
                                "titles/*/*.png", "title_bands/*/*.png"),

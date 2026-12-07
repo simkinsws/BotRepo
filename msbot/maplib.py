@@ -15,7 +15,6 @@ that ordinary profile, exactly as before.
 """
 import json
 import logging
-import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -44,8 +43,9 @@ LAB_TITLES = PROJECT_DIR / "lab_titles"   # Cosmic (v83) lab only: minimap title
 def lab_mode():
     """The Cosmic lab launcher (run_modern_lab.cmd) sets MSBOT_LAB=1: packs then use the lab's own minimap titles
     (lab_titles/<pack id>.png) instead of the Classic ones; a pack without a lab title has none (map not confirmed:
-    the farm panel then allows Dry run only). Normal launchers never set it."""
-    return os.environ.get("MSBOT_LAB") == "1"
+    the farm panel then allows Dry run only). Normal launchers never set it. An installed (customer) build is never
+    lab mode, whatever the environment says: the rule is msbot.release.lab_mode."""
+    return release.lab_mode()
 
 
 DRAFT_SUFFIX ="  ·  Draft - not tested in the game yet"

@@ -5,7 +5,6 @@ Cache rule: monster matching runs at most every `monster_interval_s`. Between ru
 list with monsters_fresh=False, the frame id it came from and its age. Anything that invalidates it (invalid
 capture, profile change, error) clears it instead of keeping an old target alive."""
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -25,6 +24,7 @@ from .config import UNKNOWN_MAP_ID, character_key, monster_key
 from .perception.name_tag import centre as name_centre, find_name
 from .scheduler import LookScheduler
 from .diag_record import DiagRecorder
+from . import release
 
 log = logging.getLogger("msbot.engine")
 LOCAL_HINT_S = 0.5             # (kept for reference) original hint age
@@ -215,7 +215,7 @@ class PerceptionEngine:
                 if not isinstance(r, Exception):
                     self.scheduler.seen(r[0], now)               # look names (before any merge) drive the rotation
                     self._count_monsters(sp, r[0])
-                    if os.environ.get("MSBOT_LAB") == "1":       # Cosmic lab: generic "monster" (D36/D42); Classic unchanged
+                    if release.lab_mode():                       # Cosmic lab: generic "monster" (D36/D42); Classic unchanged
                         r = (tuple(merge_species(r[0])),) + tuple(r[1:])
             elif self._lab_fallback is not None and self.fallback_enabled:
                 cp, always = self._with_fallback(p)       # pack looks every search + K rotating library looks

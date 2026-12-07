@@ -32,7 +32,7 @@ def _start_up(argv):
     from .farm import release_guard
     release_guard.dispatch()                      # a frozen single-EXE build runs its key-release guard as this EXE
     from . import release                         # beside the program from source; the per-user folder in release
-    os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))
+    os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if release.lab_mode() else "data_maps"))
     from .capture import enable_dpi_awareness
     from .diagnostics import setup_logging
     from . import maplib

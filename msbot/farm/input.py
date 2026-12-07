@@ -42,6 +42,9 @@ def environment_blocked_reason():
     """None only inside the authorized Cosmic lab environment (lab launcher on Windows); otherwise why not."""
     if sys.platform != "win32":
         return "automated input needs Windows: no input is sent"
+    from .. import release
+    if release.is_release():
+        return "automated input is not available in this build. No input is sent."
     from ..maplib import lab_mode
     if not lab_mode():
         return ("automated input is disabled: only the Cosmic lab launcher (run_modern_lab.cmd) may send keys. "

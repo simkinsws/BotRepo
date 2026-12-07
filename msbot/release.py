@@ -19,14 +19,16 @@ Customer / release - an installed, frozen build (V1 product decision of the user
 
 The rule lives in this one module, so the eventual installer needs no setting of its own and cannot forget one: a
 frozen build IS the release configuration, whatever the environment says. MSBOT_RELEASE=1 selects it from source, to
-exercise it in tests and by hand. Safety mechanisms, gates and authorization do not depend on this module.
+exercise it in tests and by hand. The release configuration only ever REMOVES capabilities: lab_mode() below is the
+one rule every lab capability reads (game input's environment gate included), and it is never true in the release
+configuration. No safety mechanism, gate or authorization is loosened by anything in this module.
 
 WHERE FILES LIVE (R1 runtime API, 2026-12-06). The installer, build and update work (R3, R4) calls these and never
 edits the start-up files (config, settings model, entry points):
 
   data_root()            The user's WRITABLE data. The data folders keep their names below it: data_maps (the
-                         map-library launchers; data_lab with MSBOT_LAB=1), data (the classic launcher) and
-                         data_test800. Settings, profiles, calibration and logs are inside them.
+                         map-library launchers; data_lab when lab_mode(), never in release), data (the classic
+                         launcher) and data_test800. Settings, profiles, calibration and logs are inside them.
                            development / lab: SOURCE_ROOT, the checkout - every path is exactly as before;
                            release: user_folder() = %LOCALAPPDATA%\\<APP_DIR_NAME>, never beside the program.
   resource_root()        The READ-ONLY files the program ships. From source: SOURCE_ROOT. A frozen build: its bundle
@@ -91,6 +93,18 @@ def is_release(env=None, frozen=None):
     or MSBOT_RELEASE=1 from source."""
     env = os.environ if env is None else env
     return is_frozen(frozen) or env.get(RELEASE_ENV) == "1"
+
+
+LAB_ENV = "MSBOT_LAB"                 # set by the Cosmic lab launcher (run_modern_lab.cmd) in a development checkout
+
+
+def lab_mode(env=None, frozen=None):
+    """True only in the authorized Cosmic lab: a development checkout started by the lab launcher (MSBOT_LAB=1).
+    The ONE rule for every lab capability, game input included (msbot.farm.input's S1 gate). The customer / release
+    configuration - an installed (frozen) build, or MSBOT_RELEASE=1 from source - is NEVER lab mode, whatever the
+    environment says (user, 2026-12-06: lab capabilities stay separate from customer distribution)."""
+    env = os.environ if env is None else env
+    return not is_release(env, frozen) and env.get(LAB_ENV) == "1"
 
 
 # ------------------------------------------------------------------ where files live (see the module docstring)
