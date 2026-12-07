@@ -416,8 +416,14 @@ class CalibrationFlow:
             off = int(self.point[1] - pl.box[1])
             if not 0 <= off <= 200:
                 raise ValueError(f"Feet offset {off}px is implausible: click just under the character.")
-            self.profile = replace(p, character=replace(p.character, feet_offset=off))
-            return f"Character feet offset = {off}px below the head template."
+            c, note = replace(p.character, feet_offset=off), ""
+            if p.template(character_key("name")) is not None and off != p.character.feet_offset:
+                # 0.1.3 C1: the name offset is stored relative to the feet (char_name above). The feet moved, so it
+                # moves by the same amount: the name tag keeps its calibrated place under the head, in any order.
+                c = replace(c, name_dy=p.character.name_dy - (off - p.character.feet_offset))
+                note = f" The name tag keeps its place ({c.name_dy:+d} px from the new feet)."
+            self.profile = replace(p, character=c)
+            return f"Character feet offset = {off}px below the head template." + note
         if key == "mon_feet":
             m = self._monster()
             if m is None or m.name not in self.last_monster_top:
