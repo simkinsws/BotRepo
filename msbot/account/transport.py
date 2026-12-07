@@ -5,6 +5,7 @@
   answer). HTTPS uses the default, certificate-verifying TLS context.
 - Answers are bounded (MAX_BYTES) and must be JSON.
 - Errors never carry a request body: NetworkError says only what kind of failure it was."""
+import http.client
 import json
 import ssl
 import urllib.error
@@ -17,7 +18,8 @@ USER_AGENT = "MSFarmBot-account/1"
 
 
 class NetworkError(Exception):
-    """No usable answer from the server (no connection, timeout, a redirect, not JSON)."""
+    """No usable answer from the server (no connection, timeout, a redirect, a broken HTTP answer such as
+    IncompleteRead / BadStatusLine / LineTooLong, not JSON)."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -65,8 +67,8 @@ class HttpTransport:
                 e.close()
             if 300 <= status < 400:
                 raise NetworkError("redirect refused") from None
-        except (urllib.error.URLError, OSError, ValueError) as e:      # no connection, TLS, timeout
-            raise NetworkError(type(e).__name__) from None
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+            raise NetworkError(type(e).__name__) from None             # no connection, TLS, timeout, a broken answer
         if len(body) > MAX_BYTES:
             raise NetworkError("answer too large")
         try:

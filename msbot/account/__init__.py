@@ -17,9 +17,10 @@ Modules:
 - commands.py     the bridge commands "account.*" and the "account" channel for the React screens.
 
 Rules (user requirements):
-- the trial is server-authoritative: Firestore trials/{uid}.startedAt is written ONCE with the server's REQUEST_TIME
-  (firebase/firestore.rules); remaining time = startedAt + 60 min minus SERVER time, taken from Firestore's own
-  responses and carried forward with time.monotonic - never the local wall clock;
+- the trial is server-authoritative and one-time per VERIFIED email address: Firestore trials/{email}.startedAt is
+  written ONCE with the server's REQUEST_TIME (firebase/firestore.rules); remaining time = startedAt + 60 min minus
+  SERVER time, taken from Firestore's own responses and carried forward with time.monotonic - never the local wall
+  clock;
 - roles/{uid} {role: "admin"} is written only in the Firebase Console; the client can only read its own;
 - no password is ever stored, logged, put in a reply, a push or an exception message;
 - network or Firebase failures never give NEW access; a running session may continue at most GRACE_S after its last

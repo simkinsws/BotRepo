@@ -13,9 +13,11 @@ talks to Firebase only through `msbot/account/` (REST, Python standard library).
 
 ## What the rules allow
 - Everything is denied by default. No collection is publicly readable or writable.
-- `trials/{uid}`: only its own signed-in user may read it (single-document reads; listing is denied). Only that user may
-  create it, only with a verified email, with exactly one field `startedAt` equal to the server's request time. Never
-  updated or deleted.
+- `trials/{email}`: the one-time trial is keyed by the VERIFIED email address in lower case (the ID token's `email`,
+  never typed input), not by the account's UID. Deleting the account and registering the same address again finds the
+  same trial: no reset. Only a signed-in user whose token carries that verified address may read it (single-document
+  reads; listing is denied) or create it, with exactly one field `startedAt` equal to the server's request time. Never
+  updated or deleted. No production trial data exists yet, so nothing is migrated from the earlier `trials/{uid}`.
 - `roles/{uid}`: only its own user may read it. No client may write it. The Firebase Console bypasses the rules, so the
   administrator role is assigned there.
 
@@ -55,6 +57,9 @@ Console: https://console.firebase.google.com/project/maplestorybot-5226d
    4. Any other value than exactly `admin` is no role.
 3. **Authentication settings.**
    - Sign-in method: Email/Password on. Email link sign-in is not needed.
+   - Settings > User actions: keep "Enable create (sign-up)" ticked and UNTICK "Enable delete". The program never
+     deletes accounts; with delete enabled, a user could delete their account and register again. The trial is keyed
+     by the verified email, so that alone does not reset it, but disabling delete removes the path entirely.
    - Settings > User actions: keep "Email enumeration protection" on.
    - Settings > Password policy (optional): require at least 8 characters. The program asks for 8 already.
 4. **Email templates and sender.**

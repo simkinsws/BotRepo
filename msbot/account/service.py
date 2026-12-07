@@ -56,7 +56,9 @@ MESSAGES = {
     "NOT_VERIFIED": "Your email address is not verified yet. Open the link in the email we sent you, then press "
                     "\"I have verified\".",
     "ALREADY_VERIFIED": "Your email address is already verified.",
-    "TRIAL_EXISTS": "This account's free trial has already been started. It is one-time and cannot be restarted.",
+    "TRIAL_EXISTS": "The free trial for this email address has already been started. It is one-time and cannot be "
+                    "restarted.",
+    "BAD_EMAIL": "The free trial is not available for this email address.",
     "ADMIN": "Administrator accounts need no trial.",
     "COOLDOWN": "Please wait a moment before sending another email.",
     "PERMISSION_DENIED": "The account server refused the request (permission denied).",
@@ -272,11 +274,9 @@ class AccountService:
                     claim = self._claim_verified
                 if not claim:
                     raise AccountError("NOT_VERIFIED")
-            with self._lock:
-                uid = self._uid
             t0 = self.clock()
             try:
-                started, server = self._server(gen, lambda tok: self.backend.create_trial(uid, tok))
+                started, server = self._server(gen, self.backend.create_trial)
             except AccountError as e:
                 if e.code in SIGNED_OUT_CODES:
                     raise
@@ -385,16 +385,20 @@ class AccountService:
         try:
             t0 = self.clock()
             user = self._server(gen, self.backend.lookup)
+            with self._lock:
+                lagging = user.verified and not self._claim_verified
+            if lagging:                               # the trial is keyed by the token's VERIFIED email: refresh first
+                self._refresh(gen)
             t1 = self.clock()
             status = self._server(gen, lambda tok: self.backend.read_status(uid, tok))
-        except NetworkError:
-            self._mark_failed(gen)
-            raise
         except AccountError as e:
             if e.code in SIGNED_OUT_CODES:
                 self._drop(gen)
                 raise AccountError("SIGNED_OUT") from None
             self._mark_failed(gen)
+            raise
+        except Exception:                             # anything else (NetworkError, an unexpected answer): a failed
+            self._mark_failed(gen)                    # check, retried after RETRY_S - never once per tick
             raise
         with self._lock:
             if gen != self._gen:

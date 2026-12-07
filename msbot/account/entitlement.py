@@ -29,7 +29,7 @@ class Facts:
     signed_in: bool
     verified: bool
     role: str | None
-    trial_started: float | None      # server epoch seconds (trials/{uid}.startedAt); None = no trial
+    trial_started: float | None      # server epoch seconds (trials/{email}.startedAt); None = no trial
     server_now: float | None         # the server time now (last server time + monotonic seconds since)
     check_age: float | None          # monotonic seconds since the last successful server check; None = never
     check_failed: bool               # the latest check attempt failed

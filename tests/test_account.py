@@ -82,8 +82,9 @@ class FakeFirebase:
         return f"projects/{self.PROJECT}/databases/(default)/documents"
 
     def _mint(self, uid):
-        tok = f"h.{_b64({'user_id': uid, 'email_verified': self.users[uid]['verified'], 'n': next(self._n)})}.s"
-        self.ids[tok] = (uid, self.now + 3600, self.users[uid]["verified"])
+        d = self.users[uid]
+        tok = f"h.{_b64({'user_id': uid, 'email': d['email'], 'email_verified': d['verified'], 'n': next(self._n)})}.s"
+        self.ids[tok] = (uid, self.now + 3600, d["verified"], d["email"])
         return tok
 
     def _tokens(self, uid):
@@ -173,17 +174,24 @@ class FakeFirebase:
         return 200, {"expires_in": "3600", "token_type": "Bearer", "refresh_token": form["refresh_token"],
                      "id_token": self._mint(u), "user_id": u, "project_id": "1"}
 
+    def _mine(self, coll, doc, uid, tok):
+        """firestore.rules: roles/{uid} by its own uid; trials/{email} by its own VERIFIED email (lower case)."""
+        _, _, verified, email = self.ids[tok]
+        if coll == "roles":
+            return doc == uid
+        return coll == "trials" and verified and doc == email.lower()
+
     def _fs_batchGet(self, b, uid, tok):
         out = []
         for name in b["documents"]:
-            coll, doc_uid = name[len(self.docs) + 1:].split("/")
-            if doc_uid != uid:                        # rules: only one's own documents
+            coll, doc_id = name[len(self.docs) + 1:].split("/")
+            if not self._mine(coll, doc_id, uid, tok):   # rules: only one's own documents
                 return 403, {"error": {"code": 403, "message": "Missing or insufficient permissions.",
                                        "status": "PERMISSION_DENIED"}}
             store = self.trials if coll == "trials" else self.roles
-            if doc_uid in store:
-                fields = ({"startedAt": {"timestampValue": _ts(store[doc_uid])}} if coll == "trials"
-                          else {"role": {"stringValue": store[doc_uid]}})
+            if doc_id in store:
+                fields = ({"startedAt": {"timestampValue": _ts(store[doc_id])}} if coll == "trials"
+                          else {"role": {"stringValue": store[doc_id]}})
                 out.append({"found": {"name": name, "fields": fields}, "readTime": _ts(self.now)})
             else:
                 out.append({"missing": name, "readTime": _ts(self.now)})
@@ -192,15 +200,15 @@ class FakeFirebase:
     def _fs_commit(self, b, uid, tok):
         w = b["writes"][0]
         name = w["update"]["name"]
-        doc_uid = name.split("/")[-1]
-        ok = (name == f"{self.docs}/trials/{doc_uid}" and doc_uid == uid and self.ids[tok][2]
-              and doc_uid not in self.trials and w["update"]["fields"] == {}
+        key = name.split("/")[-1]
+        ok = (name == f"{self.docs}/trials/{key}" and self._mine("trials", key, uid, tok)
+              and key not in self.trials and w["update"]["fields"] == {}
               and w.get("currentDocument") == {"exists": False}
               and w["updateTransforms"] == [{"fieldPath": "startedAt", "setToServerValue": "REQUEST_TIME"}])
         if not ok:
             return 403, {"error": {"code": 403, "message": "Missing or insufficient permissions.",
                                    "status": "PERMISSION_DENIED"}}
-        self.trials[uid] = self.now
+        self.trials[key] = self.now
         return 200, {"writeResults": [{"updateTime": _ts(self.now),
                                        "transformResults": [{"timestampValue": _ts(self.now)}]}],
                      "commitTime": _ts(self.now)}
@@ -312,22 +320,64 @@ class TestFlow(unittest.TestCase):
     def test_trial_is_one_time(self):
         fb, clock, svc = make()
         verified_user(fb, svc, trial=True)
-        uid = fb.uid_of(EMAIL)
-        started = fb.trials[uid]
+        started = fb.trials[EMAIL]
         advance(fb, clock, 10)
         with self.assertRaises(AccountError) as e:
             svc.start_trial()
         self.assertEqual(e.exception.code, "TRIAL_EXISTS")
         # even a direct second create (bypassing the service's own check) is refused by the server
         with self.assertRaises(AccountError) as e:
-            svc.backend.create_trial(uid, svc._id_token)
+            svc.backend.create_trial(svc._id_token)
         self.assertEqual(e.exception.code, "PERMISSION_DENIED")
-        self.assertEqual(fb.trials[uid], started)
+        self.assertEqual(fb.trials, {EMAIL: started})
         # a new login of the same account sees the same trial (no reset by signing in again)
         svc.sign_out()
         advance(fb, clock, 100)
         svc.sign_in(EMAIL, PASSWORD)
         self.assertEqual(svc.snapshot()["trial"]["remaining_s"], 3600 - 110)
+
+    def test_reregistering_the_same_email_does_not_reset_the_trial(self):
+        fb, clock, svc = make()
+        verified_user(fb, svc, trial=True)
+        started, old = fb.trials[EMAIL], fb.uid_of(EMAIL)
+        svc.sign_out()
+        del fb.users[old]                                          # the account is deleted...
+        advance(fb, clock, 100)
+        svc.register("Player@Example.COM", PASSWORD)              # ...and the same address registered again
+        self.assertNotEqual(svc._uid, old)
+        self.assertEqual(svc.snapshot()["state"], "verify_email")
+        fb.users[svc._uid]["verified"] = True
+        self.assertTrue(svc.check_verified())                     # the token is refreshed: the trial is readable
+        s = svc.snapshot()
+        self.assertEqual((s["state"], s["trial"]), ("trial", {"remaining_s": 3500, "expires_at": int(started + 3600)}))
+        with self.assertRaises(AccountError) as e:
+            svc.start_trial()
+        self.assertEqual(e.exception.code, "TRIAL_EXISTS")
+        with self.assertRaises(AccountError) as e:                 # past the client's check: refused by the server
+            svc.backend.create_trial(svc._id_token)
+        self.assertEqual(e.exception.code, "PERMISSION_DENIED")
+        self.assertEqual(fb.trials, {EMAIL: started})
+
+    def test_the_trial_key_is_the_tokens_verified_email(self):
+        from msbot.account.firebase import trial_key
+
+        def tok(**c):
+            return f"h.{_b64(c)}.s"
+        self.assertEqual(trial_key(tok(email="Player@Example.COM", email_verified=True)), EMAIL)
+        for bad in (tok(email=EMAIL, email_verified=False), tok(email=EMAIL), tok(email_verified=True),
+                    tok(email=["x"], email_verified=True), tok(email="a/b@example.com", email_verified=True),
+                    tok(email="__a@b.c__", email_verified=True), tok(email="no-at-sign", email_verified=True),
+                    "not-a-token", "h.W10.s"):
+            self.assertIsNone(trial_key(bad), bad)
+        fb, clock, svc = make()
+        fb.add_user(EMAIL, PASSWORD)                               # not verified: only the role is read
+        svc.sign_in(EMAIL, PASSWORD)
+        reads = [json.loads(r[2])["documents"] for r in fb.requests if r[1].endswith(":batchGet")]
+        self.assertEqual(reads, [[f"{fb.docs}/roles/{svc._uid}"]])
+        n = len(fb.requests)
+        with self.assertRaises(AccountError) as e:                 # no verified email in the token: no request
+            svc.backend.create_trial(svc._id_token)
+        self.assertEqual((e.exception.code, len(fb.requests)), ("NOT_VERIFIED", n))
 
     def test_wrong_password_and_disabled(self):
         fb, clock, svc = make()
@@ -480,6 +530,30 @@ class TestGraceAndFailures(unittest.TestCase):
         self.assertEqual((s["state"], s["entitled"]), ("offline", False))
         self.assertEqual(svc2.entitled(running=True), (False, "not checked with the server yet"))
         self.assertIsNotNone(store.data)                          # no answer is not a sign-out
+
+    def test_an_unexpected_failure_is_a_failed_check_retried_after_retry_s(self):
+        fb, clock, svc, ctx, cmds, h = make_cmds()
+        verified_user(fb, svc, trial=True)
+        advance(fb, clock, E.SYNC_S)
+
+        def broken(method, url):
+            if url.endswith(":batchGet"):
+                raise KeyError("an answer nobody expected")
+        fb.hook = broken
+        with self.assertLogs("msbot.account", "WARNING"):
+            cmds.tick()                                            # the periodic check fails unexpectedly
+        self.assertEqual((ctx.account()[-1]["offline"], ctx.account()[-1]["error"]["code"]), (True, "INTERNAL"))
+        n = len(fb.requests)
+        for _ in range(RETRY_S - 1):                               # once per second, as the ticker does
+            advance(fb, clock, 1)
+            cmds.tick()
+        self.assertEqual(len(fb.requests), n)                     # no request until RETRY_S has passed
+        self.assertEqual(svc.entitled(), (False, "the account server could not be reached"))
+        fb.hook = None
+        advance(fb, clock, 1)
+        cmds.tick()
+        self.assertGreater(len(fb.requests), n)
+        self.assertEqual(svc.entitled(), (True, "trial active"))
 
     def test_permission_denied_is_a_failed_check(self):
         fb, clock, svc = make()
@@ -975,6 +1049,37 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(hits, ["/target", "/redirect"])        # the redirect target was never requested
         finally:
             srv.shutdown(); srv.server_close()
+
+    def test_broken_http_answers_are_network_errors(self):
+        import socket
+        answers = [  # (the answer, the NetworkError's text)
+            (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10\r\n{\"a\"", "IncompleteRead"),
+            (b"GARBAGE\r\n\r\n", "BadStatusLine"),
+            (b"HTTP/1.1 200 OK\r\nX-Long: " + b"a" * 70000 + b"\r\n\r\n{}", "LineTooLong"),
+            (b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"a\"", "answer is not JSON")]   # cut short
+        srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(4)
+        port = srv.getsockname()[1]
+
+        def serve():
+            try:
+                for raw, _ in answers:
+                    conn, _ = srv.accept()
+                    with conn:
+                        conn.recv(65536)
+                        conn.sendall(raw)
+            except OSError:
+                pass
+        th = threading.Thread(target=serve, daemon=True)
+        th.start()
+        try:
+            t = HttpTransport({("http", "127.0.0.1", port)}, timeout=5)
+            for _, kind in answers:
+                with self.subTest(kind=kind):
+                    with self.assertRaises(NetworkError) as e:
+                        t.request("GET", f"http://127.0.0.1:{port}/x")
+                    self.assertEqual(str(e.exception), kind)
+        finally:
+            srv.close(); th.join(5)
 
     def test_error_codes(self):
         from msbot.account.firebase import _code

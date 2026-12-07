@@ -10,14 +10,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // The one-time free trial: created ONCE by its own signed-in user with a verified email, with exactly one
-    // field, startedAt, equal to the server's request time. Never updated, never deleted. Only its own user may
-    // read it (single-document reads; listing the collection is denied).
-    match /trials/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
+    // The one-time free trial, keyed by the VERIFIED email address (lower case), not by the account: deleting the
+    // account and registering the same address again finds the same trial (no reset). Created ONCE by a signed-in
+    // user whose token carries that verified address, with exactly one field, startedAt, equal to the server's
+    // request time. Never updated, never deleted. Only that address's user may read it (single-document reads;
+    // listing the collection is denied).
+    match /trials/{email} {
+      allow get: if request.auth != null
+                 && request.auth.token.email_verified == true
+                 && email == request.auth.token.email.lower();
       allow create: if request.auth != null
-                    && request.auth.uid == uid
                     && request.auth.token.email_verified == true
+                    && email == request.auth.token.email.lower()
                     && request.resource.data.keys().hasOnly(['startedAt'])
                     && request.resource.data.startedAt == request.time;
       allow update, delete: if false;

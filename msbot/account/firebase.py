@@ -6,10 +6,16 @@
     send_password_reset(email)                  accounts:sendOobCode PASSWORD_RESET
     lookup(id_token) -> User                    accounts:lookup (emailVerified from the server)
     refresh(refresh_token) -> Tokens            Secure Token: a new ID token
-    read_status(uid, id_token) -> Status        Firestore batchGet trials/{uid} + roles/{uid}; its readTime = server time
-    create_trial(uid, id_token) -> (started_at, server_time)
-                                                Firestore commit: currentDocument.exists = false and startedAt set to
-                                                the server's REQUEST_TIME (the rules accept nothing else)
+    read_status(uid, id_token) -> Status        Firestore batchGet roles/{uid} + trials/{email}; its readTime = server
+                                                time (the trial only when the token carries a verified email)
+    create_trial(id_token) -> (started_at, server_time)
+                                                Firestore commit of trials/{email}: currentDocument.exists = false
+                                                and startedAt set to the server's REQUEST_TIME (the rules accept
+                                                nothing else)
+
+The one-time trial is keyed by the VERIFIED email address (trial_key: the ID token's own email claim, lower case), so
+deleting the account and registering the same address again finds the same trial. The key comes from the token sent
+with the request (the rules compare exactly that token's claim), never from typed input.
 
 Stateless: the service keeps the tokens. A replacement backend (e.g. the user's own Web API) implements the same
 methods with the same results and errors. Errors:
@@ -55,7 +61,8 @@ class User:
 
 @dataclass(frozen=True)
 class Status:
-    started_at: float | None      # trials/{uid}.startedAt, server epoch seconds; None = no trial
+    started_at: float | None      # trials/{email}.startedAt, server epoch seconds; None = no trial (or not readable:
+                                  # the token has no verified email)
     role: str | None              # roles/{uid}.role ("admin"), None = no role document
     server_time: float            # Firestore's readTime of this answer (server epoch seconds)
 
@@ -72,12 +79,28 @@ def parse_time(s):
 
 def claims(id_token):
     """The ID token's payload WITHOUT checking its signature: only used to decide whether a refresh is needed (the
-    token's email_verified claim lags behind the account after verification). Never an access decision."""
+    token's email_verified claim lags behind the account after verification) and for trial_key. Never an access
+    decision: the server checks the token and the rules decide."""
     try:
         p = id_token.split(".")[1]
-        return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)).decode("utf-8"))
+        c = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)).decode("utf-8"))
+        return c if isinstance(c, dict) else {}
     except Exception:
         return {}
+
+
+def trial_key(id_token):
+    """The one-time trial's document id: the token's own email claim in lower case, when the token says it is
+    verified (the rules compare exactly this). None without a verified email, or when the address cannot be a
+    Firestore document id (then no trial can be read or started)."""
+    c = claims(id_token)
+    email = c.get("email")
+    if c.get("email_verified") is not True or not isinstance(email, str):
+        return None
+    key = email.lower()
+    if not 3 <= len(key) <= 254 or "@" not in key or "/" in key or (key.startswith("__") and key.endswith("__")):
+        return None
+    return key
 
 
 def _code(answer, status):
@@ -173,10 +196,15 @@ class FirebaseAccount:
         return Tokens(uid=uid, email=None, id_token=_str(a, "id_token"), refresh_token=_str(a, "refresh_token"),
                       expires_in=_seconds(a.get("expires_in")))
 
+    def _trial_doc(self, id_token):
+        key = trial_key(id_token)
+        return f"{self.ep.documents}/trials/{key}" if key is not None else None
+
     def read_status(self, uid, id_token):
-        trial, role = self._doc("trials", uid), self._doc("roles", uid)
+        role, trial = self._doc("roles", uid), self._trial_doc(id_token)
+        docs = [role] if trial is None else [role, trial]
         a = self._call("POST", f"{self.ep.firestore}/{self.ep.documents}:batchGet", headers=self._bearer(id_token),
-                       json_body={"documents": [trial, role]})
+                       json_body={"documents": docs})
         if not isinstance(a, list):
             raise NetworkError("bad answer")
         found, times = {}, []
@@ -187,10 +215,10 @@ class FirebaseAccount:
             doc = item.get("found")
             if isinstance(doc, dict) and isinstance(doc.get("name"), str):
                 found[doc["name"]] = doc.get("fields") if isinstance(doc.get("fields"), dict) else {}
-        if len(times) != 2:
+        if len(times) != len(docs):
             raise NetworkError("incomplete answer")
         started = None
-        if trial in found:
+        if trial is not None and trial in found:
             ts = found[trial].get("startedAt")
             if not isinstance(ts, dict) or "timestampValue" not in ts:
                 raise NetworkError("trial without startedAt")
@@ -199,8 +227,10 @@ class FirebaseAccount:
         role_value = r.get("stringValue") if isinstance(r, dict) else None
         return Status(started_at=started, role=ADMIN if role_value == ADMIN else None, server_time=max(times))
 
-    def create_trial(self, uid, id_token):
-        name = self._doc("trials", uid)
+    def create_trial(self, id_token):
+        name = self._trial_doc(id_token)
+        if name is None:                         # no verified email in this token: the rules would refuse it anyway
+            raise AccountError("NOT_VERIFIED" if claims(id_token).get("email_verified") is not True else "BAD_EMAIL")
         a = self._call("POST", f"{self.ep.firestore}/{self.ep.documents}:commit", headers=self._bearer(id_token),
                        json_body={"writes": [{"update": {"name": name, "fields": {}},
                                               "currentDocument": {"exists": False},

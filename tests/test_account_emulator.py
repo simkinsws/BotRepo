@@ -10,9 +10,12 @@ The emulator's own administrator credential ("Bearer owner", which bypasses the 
 used only to set up and inspect: roles written "in the Console", the stored startedAt.
 
 Shown here: register, verification by the emulator's oobCodes, sign in, start the trial; a second start refused (no
-reset); a client-chosen startedAt refused; update / delete refused; another user's trial / role unreadable; writing
-one's own role refused; an unverified start refused; unauthenticated access refused; expiry by server time (computed
-60 min later, not waited for); token refresh; administrator role."""
+reset); deleting the account and registering the same address again (another UID, other letter case) finds the same
+trial and cannot create or reset it; a trial for another address refused; a client-chosen startedAt refused; update /
+delete refused; another user's trial / role unreadable; listing and collection-group queries refused; writing one's
+own role refused; an unverified start refused; unauthenticated access refused; expiry by server time (computed 60 min
+later, not waited for); token refresh; administrator role. The trial is keyed by the verified email in lower case
+(trials/{email}); the role by the UID (roles/{uid})."""
 import json
 import os
 import unittest
@@ -104,7 +107,8 @@ class TestEmulator(unittest.TestCase):
     def verify(self, email):
         st, codes = _http("GET", f"http://{AUTH}/emulator/v1/projects/{PROJECT}/oobCodes")
         self.assertEqual(st, 200)
-        mine = [c for c in codes.get("oobCodes", []) if c.get("email") == email and c.get("requestType") == "VERIFY_EMAIL"]
+        mine = [c for c in codes.get("oobCodes", []) if str(c.get("email")).lower() == email.lower()
+                and c.get("requestType") == "VERIFY_EMAIL"]
         self.assertTrue(mine, "no verification email was sent")
         st, _ = _http("POST", f"{self.ep.identity}/accounts:update?key={self.ep.api_key}", {"oobCode": mine[-1]["oobCode"]})
         self.assertEqual(st, 200)
@@ -118,16 +122,16 @@ class TestEmulator(unittest.TestCase):
             svc.start_trial()
         return svc, email
 
-    def stored_started(self, uid):
-        st, doc = self.owner("GET", f"trials/{uid}")
+    def stored_started(self, email):
+        st, doc = self.owner("GET", f"trials/{email.lower()}")
         self.assertEqual(st, 200)
         return doc["fields"]["startedAt"]["timestampValue"]
 
     def commit(self, token, write):
         return self.as_user("POST", ":commit", token, {"writes": [write]})
 
-    def trial_write(self, uid, fields=None, transform=True, precondition=True):
-        w = {"update": {"name": f"{self.ep.documents}/trials/{uid}", "fields": fields or {}}}
+    def trial_write(self, key, fields=None, transform=True, precondition=True):
+        w = {"update": {"name": f"{self.ep.documents}/trials/{key}", "fields": fields or {}}}
         if precondition:
             w["currentDocument"] = {"exists": False}
         if transform:
@@ -148,7 +152,7 @@ class TestEmulator(unittest.TestCase):
         s = svc.snapshot()
         self.assertEqual((s["state"], s["entitled"]), ("trial", True))
         self.assertTrue(3590 <= s["trial"]["remaining_s"] <= 3600, s["trial"])
-        stored = parse_time(self.stored_started(svc._uid))
+        stored = parse_time(self.stored_started(email))
         self.assertEqual(s["trial"]["expires_at"], int(stored + E.TRIAL_S))
         other = self.service()                                  # signing in again: the same trial
         other.sign_in(email, PASSWORD)
@@ -164,53 +168,97 @@ class TestEmulator(unittest.TestCase):
 
     def test_second_start_refused(self):
         svc, email = self.verified_user(trial=True)
-        uid, first = svc._uid, self.stored_started(svc._uid)
+        first = self.stored_started(email)
         with self.assertRaises(AccountError) as e:
             svc.start_trial()
         self.assertEqual(e.exception.code, "TRIAL_EXISTS")
         with self.assertRaises(AccountError) as e:               # the same create again, past the client's check
-            self.fb.create_trial(uid, svc._id_token)
+            self.fb.create_trial(svc._id_token)
         self.assertIn(e.exception.code, REFUSED_CREATE)
-        st, _ = self.commit(svc._id_token, self.trial_write(uid, precondition=False))     # overwrite = an update
+        st, _ = self.commit(svc._id_token, self.trial_write(email, precondition=False))   # overwrite = an update
         self.assertEqual(st, 403)
-        self.assertEqual(self.stored_started(uid), first)
+        self.assertEqual(self.stored_started(email), first)
+
+    def test_reregistering_the_same_email_cannot_create_or_reset_the_trial(self):
+        a, email = self.verified_user(trial=True)
+        first, old_uid = self.stored_started(email), a._uid
+        st, _ = _http("POST", f"{self.ep.identity}/accounts:delete?key={self.ep.api_key}", {"idToken": a._id_token})
+        self.assertEqual(st, 200)                                 # the account is deleted (the Console disables this)
+        b = self.service()
+        b.register(email.upper(), PASSWORD)                       # the same address again, other letter case
+        self.verify(email)
+        self.assertTrue(b.check_verified())
+        self.assertNotEqual(b._uid, old_uid)
+        s = b.snapshot()
+        self.assertEqual((s["state"], b._trial), ("trial", parse_time(first)))      # the SAME trial, not a new one
+        with self.assertRaises(AccountError) as e:
+            b.start_trial()
+        self.assertEqual(e.exception.code, "TRIAL_EXISTS")
+        with self.assertRaises(AccountError) as e:                # past the client's check: the server refuses
+            self.fb.create_trial(b._id_token)
+        self.assertIn(e.exception.code, REFUSED_CREATE)
+        for w in (self.trial_write(email.lower(), precondition=False),               # overwrite = an update
+                  self.trial_write(email.upper()),                                    # a second key, other case
+                  {"delete": f"{self.ep.documents}/trials/{email.lower()}"}):
+            st, _ = self.commit(b._id_token, w)
+            self.assertEqual(st, 403, w)
+        st, _ = self.as_user("PATCH", f"/trials/{email.lower()}", b._id_token,
+                             {"fields": {"startedAt": {"timestampValue": "2099-01-01T00:00:00Z"}}})
+        self.assertEqual(st, 403)
+        self.assertEqual(self.stored_started(email), first)
+        st, _ = self.owner("GET", f"trials/{email.upper()}")
+        self.assertEqual(st, 404)
+
+    def test_a_trial_for_another_address_is_refused(self):
+        a, a_email = self.verified_user()                         # no trial yet
+        c, c_email = self.verified_user()
+        for w in (self.trial_write(a_email), self.trial_write(a_email.upper())):
+            st, _ = self.commit(c._id_token, w)
+            self.assertEqual(st, 403, w)
+        st, _ = self.as_user("GET", f"/trials/{a_email}", c._id_token)
+        self.assertEqual(st, 403)
+        st, _ = self.owner("GET", f"trials/{a_email}")
+        self.assertEqual(st, 404)
+        a.start_trial()                                           # its own address: accepted
+        self.assertEqual(a.snapshot()["state"], "trial")
+        self.assertEqual(c.snapshot()["state"], "no_trial")
 
     def test_client_chosen_started_at_refused(self):
         svc, email = self.verified_user()
-        uid, tok = svc._uid, svc._id_token
+        tok = svc._id_token
         past = {"startedAt": {"timestampValue": "2020-01-01T00:00:00Z"}}
-        for w in (self.trial_write(uid, fields=past, transform=False),
-                  self.trial_write(uid, fields={"x": {"booleanValue": True}}),
-                  self.trial_write(uid, fields={"startedAt": {"timestampValue": "2099-01-01T00:00:00Z"}},
+        for w in (self.trial_write(email, fields=past, transform=False),
+                  self.trial_write(email, fields={"x": {"booleanValue": True}}),
+                  self.trial_write(email, fields={"startedAt": {"timestampValue": "2099-01-01T00:00:00Z"}},
                                    transform=False)):
             st, ans = self.commit(tok, w)
             self.assertEqual((st, ans.get("error", {}).get("status")), (403, "PERMISSION_DENIED"))
-        st, _ = self.owner("GET", f"trials/{uid}")
+        st, _ = self.owner("GET", f"trials/{email}")
         self.assertEqual(st, 404)
         svc.start_trial()                                       # the server-time create is accepted
         self.assertEqual(svc.snapshot()["state"], "trial")
 
     def test_update_and_delete_refused(self):
         svc, email = self.verified_user(trial=True)
-        uid, tok, first = svc._uid, svc._id_token, self.stored_started(svc._uid)
-        name = f"{self.ep.documents}/trials/{uid}"
+        tok, first = svc._id_token, self.stored_started(email)
+        name = f"{self.ep.documents}/trials/{email}"
         for w in ({"update": {"name": name, "fields": {}}, "currentDocument": {"exists": True},
                    "updateTransforms": [{"fieldPath": "startedAt", "setToServerValue": "REQUEST_TIME"}]},
                   {"update": {"name": name, "fields": {"startedAt": {"timestampValue": "2099-01-01T00:00:00Z"}}}},
                   {"delete": name}):
             st, _ = self.commit(tok, w)
             self.assertEqual(st, 403, w)
-        st, _ = self.as_user("PATCH", f"/trials/{uid}", tok, {"fields": {"startedAt": {"timestampValue": "2099-01-01T00:00:00Z"}}})
+        st, _ = self.as_user("PATCH", f"/trials/{email}", tok, {"fields": {"startedAt": {"timestampValue": "2099-01-01T00:00:00Z"}}})
         self.assertEqual(st, 403)
-        st, _ = self.as_user("DELETE", f"/trials/{uid}", tok)
+        st, _ = self.as_user("DELETE", f"/trials/{email}", tok)
         self.assertEqual(st, 403)
-        self.assertEqual(self.stored_started(uid), first)
+        self.assertEqual(self.stored_started(email), first)
 
     def test_other_users_documents_unreadable(self):
-        a, _ = self.verified_user(trial=True)
+        a, a_email = self.verified_user(trial=True)
         self.owner("PATCH", f"roles/{a._uid}", {"fields": {"role": {"stringValue": "admin"}}})
         b, _ = self.verified_user()
-        for path in (f"/trials/{a._uid}", f"/roles/{a._uid}"):
+        for path in (f"/trials/{a_email}", f"/roles/{a._uid}"):
             st, _ = self.as_user("GET", path, b._id_token)
             self.assertEqual(st, 403, path)
         with self.assertRaises(AccountError) as e:
@@ -219,6 +267,11 @@ class TestEmulator(unittest.TestCase):
         for coll in ("/trials", "/roles"):                        # listing a collection: refused
             st, _ = self.as_user("GET", coll, b._id_token)
             self.assertEqual(st, 403, coll)
+        for coll in ("trials", "roles"):                          # queries, collection group included: refused
+            for group in (False, True):
+                st, _ = self.as_user("POST", ":runQuery", b._id_token,
+                                     {"structuredQuery": {"from": [{"collectionId": coll, "allDescendants": group}]}})
+                self.assertEqual(st, 403, (coll, group))
 
     def test_role_escalation_refused(self):
         svc, email = self.verified_user()
@@ -252,23 +305,28 @@ class TestEmulator(unittest.TestCase):
         with self.assertRaises(AccountError) as e:                # the client's own check
             svc.start_trial()
         self.assertEqual(e.exception.code, "NOT_VERIFIED")
-        with self.assertRaises(AccountError) as e:                # and the server's, past the client
-            self.fb.create_trial(svc._uid, svc._id_token)
-        self.assertIn(e.exception.code, REFUSED)
-        st, _ = self.owner("GET", f"trials/{svc._uid}")
+        with self.assertRaises(AccountError) as e:                # the backend: no verified email in the token
+            self.fb.create_trial(svc._id_token)
+        self.assertEqual(e.exception.code, "NOT_VERIFIED")
+        st, _ = self.commit(svc._id_token, self.trial_write(email))          # and the server's, past the client
+        self.assertEqual(st, 403)
+        st, _ = self.as_user("GET", f"/trials/{email}", svc._id_token)       # not even readable while unverified
+        self.assertEqual(st, 403)
+        st, _ = self.owner("GET", f"trials/{email}")
         self.assertEqual(st, 404)
 
     def test_unauthenticated_access_refused(self):
         svc, email = self.verified_user(trial=True)
         uid = svc._uid
-        st, _ = self.as_user("GET", f"/trials/{uid}")
+        st, _ = self.as_user("GET", f"/trials/{email}")
         self.assertEqual(st, 403)
-        st, _ = self.as_user("POST", ":batchGet", None, {"documents": [f"{self.ep.documents}/trials/{uid}",
+        st, _ = self.as_user("POST", ":batchGet", None, {"documents": [f"{self.ep.documents}/trials/{email}",
                                                                       f"{self.ep.documents}/roles/{uid}"]})
         self.assertEqual(st, 403)
         other = self.service()
-        other.register(self.email(), PASSWORD)
-        st, _ = self.commit(None, self.trial_write(other._uid))
+        other_email = self.email()
+        other.register(other_email, PASSWORD)
+        st, _ = self.commit(None, self.trial_write(other_email))
         self.assertEqual(st, 403)
         for coll in ("anything", "users", "trials"):              # no public collection, signed in or not
             st, _ = self.as_user("POST", f"/{coll}?documentId=x{uuid.uuid4().hex[:6]}", svc._id_token,
