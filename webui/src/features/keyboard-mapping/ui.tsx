@@ -9,7 +9,8 @@ export type DialogSpec =
   | { kind: "create" }
   | { kind: "duplicate"; id: string }
   | { kind: "delete"; id: string }
-  | { kind: "export" }
+  /** export a saved profile, or (no id) the current draft */
+  | { kind: "export"; id?: string }
   | { kind: "importJson" }
   | { kind: "editItem"; slot: number }
   | { kind: "saveAsNew" };

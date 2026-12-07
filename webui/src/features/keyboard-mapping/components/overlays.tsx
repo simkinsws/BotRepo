@@ -1,7 +1,7 @@
 /* Page-level overlays: the single tooltip layer (hover and keyboard focus on any [data-km-tip]), local toasts
    (spec 11.3) and the key context menu (spec 7.5). Event listeners are attached to the module root only. */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { CircleAlert, CircleCheck, Eraser, Info, Pencil, ScanSearch, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, CircleCheck, Eraser, Info, Pencil, ScanSearch, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import type { Toast } from "../keyboardMapping.types";
 
 export function TooltipLayer({ root }: { root: RefObject<HTMLElement | null> }) {
@@ -74,17 +74,21 @@ export function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: num
 
 export interface MenuState { keyId: string; x: number; y: number; title: string; assigned: boolean; reserved: boolean }
 
-export function KeyMenu({ menu, onClose, onInspect, onEdit, onClear }: {
-  menu: MenuState; onClose: () => void; onInspect: () => void; onEdit: () => void; onClear: () => void;
-}) {
+export interface MenuItem { label: string; icon: LucideIcon; onSelect: () => void; disabled?: boolean; danger?: boolean }
+
+/** A small popup menu at (x, y): focus moves into it, arrow keys move, Escape / Tab / outside click close it and the
+    opener gets focus back. */
+export function PopupMenu({ x, y, title, items, onClose }: { x: number; y: number; title: string; items: MenuItem[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: menu.x, top: menu.y });
+  const [pos, setPos] = useState({ left: x, top: y });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setPos({ left: Math.min(menu.x, window.innerWidth - el.offsetWidth - 8), top: Math.min(menu.y, window.innerHeight - el.offsetHeight - 8) });
+    setPos({ left: Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)), top: Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8)) });
+    const opener = document.activeElement as HTMLElement | null;
     el.querySelector<HTMLElement>("button:not([disabled])")?.focus();
-  }, [menu]);
+    return () => { if (opener && document.contains(opener)) opener.focus(); };
+  }, [x, y]);
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
     window.addEventListener("pointerdown", down, true);
@@ -92,23 +96,35 @@ export function KeyMenu({ menu, onClose, onInspect, onEdit, onClear }: {
     return () => { window.removeEventListener("pointerdown", down, true); window.removeEventListener("resize", onClose); };
   }, [onClose]);
   const onKeyDown = (e: KeyboardEvent) => {
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); onClose(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+    const list = [...(ref.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); onClose(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
+    else if (e.key === "Home") { e.preventDefault(); list[0]?.focus(); }
+    else if (e.key === "End") { e.preventDefault(); list[list.length - 1]?.focus(); }
   };
-  const act = (f: () => void) => () => { f(); onClose(); };
   return (
-    <div ref={ref} className="km-menu" role="menu" aria-label={`${menu.title} options`} style={pos} onKeyDown={onKeyDown}>
-      <div className="km-menu__title">{menu.title}</div>
-      <button type="button" role="menuitem" className="km-menu__item" onClick={act(onInspect)}><ScanSearch aria-hidden="true" />Inspect</button>
-      <button type="button" role="menuitem" className="km-menu__item" disabled={menu.reserved} onClick={act(onEdit)}>
-        <Pencil aria-hidden="true" />{menu.assigned ? "Edit binding" : "Assign an action"}
-      </button>
-      <button type="button" role="menuitem" className="km-menu__item km-menu__item--danger" disabled={!menu.assigned || menu.reserved} onClick={act(onClear)}>
-        <Eraser aria-hidden="true" />Clear
-      </button>
+    <div ref={ref} className="km-menu" role="menu" aria-label={`${title} options`} style={pos} onKeyDown={onKeyDown}>
+      <div className="km-menu__title">{title}</div>
+      {items.map(({ label, icon: Icon, onSelect, disabled, danger }) => (
+        <button key={label} type="button" role="menuitem" className={danger ? "km-menu__item km-menu__item--danger" : "km-menu__item"}
+          disabled={disabled} onClick={() => { onClose(); onSelect(); }}>
+          <Icon aria-hidden="true" />{label}
+        </button>
+      ))}
     </div>
+  );
+}
+
+export function KeyMenu({ menu, onClose, onInspect, onEdit, onClear }: {
+  menu: MenuState; onClose: () => void; onInspect: () => void; onEdit: () => void; onClear: () => void;
+}) {
+  return (
+    <PopupMenu x={menu.x} y={menu.y} title={menu.title} onClose={onClose} items={[
+      { label: "Inspect", icon: ScanSearch, onSelect: onInspect },
+      { label: menu.assigned ? "Edit binding" : "Assign an action", icon: Pencil, onSelect: onEdit, disabled: menu.reserved },
+      { label: "Clear", icon: Eraser, onSelect: onClear, disabled: !menu.assigned || menu.reserved, danger: true },
+    ]} />
   );
 }

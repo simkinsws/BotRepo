@@ -51,7 +51,9 @@
   .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
 
   .km-profiles-grid { grid-template-columns: minmax(0, 1fr); }
-  .km-plib__list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .km-plib__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .km-plib__sub { display: inline; }
+  .km-plib .km-card-head { flex-wrap: wrap; }
   .km-pdetails__cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
   .km-import-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }

@@ -1,7 +1,247 @@
-/* Profile dialogs: in progress (replaced after the Keyboard checkpoint). */
+/* Profile dialogs (spec 9.5, 10.10): create, duplicate, delete, export JSON, import JSON and "save as new draft".
+   Every operation changes the isolated mock state only. Export shows the JSON for copying (no download, no disk
+   write); import reads a locally chosen file or pasted text as data, validates it and adds it only after an explicit
+   review. */
+import { useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from "react";
+import { ClipboardCopy, Copy, FileJson, FileUp, Plus, Save, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { Badge, Btn, Field, Modal, SelectField } from "../components/primitives";
+import { displayKey } from "../state/keyboardLayout";
+import { useKM } from "../state/keyboardMappingStore";
+import {
+  DESCRIPTION_MAX, PROFILE_JSON_MAX_BYTES, copyName, descriptionError, exportProfileJson, parseProfileJson, profileNameError,
+  selectedSuggestions, type ImportedProfile,
+} from "../state/keyboardMappingValidation";
+import { ACTION_BY_ID } from "../state/actionCatalog";
 import type { DialogSpec } from "../ui";
 
 export function ProfileDialogs({ dialog, onClose }: { dialog: DialogSpec; onClose: () => void }) {
-  void dialog; void onClose;
-  return null;
+  switch (dialog.kind) {
+    case "create": return <CreateDialog onClose={onClose} />;
+    case "duplicate": return <DuplicateDialog id={dialog.id} onClose={onClose} />;
+    case "delete": return <DeleteDialog id={dialog.id} onClose={onClose} />;
+    case "export": return <ExportDialog id={dialog.id} onClose={onClose} />;
+    case "importJson": return <ImportJsonDialog onClose={onClose} />;
+    case "saveAsNew": return <SaveAsNewDialog onClose={onClose} />;
+    default: return null;
+  }
+}
+
+function NameField({ value, onChange, error, inputRef, id }: {
+  value: string; onChange: (v: string) => void; error: string | null; inputRef?: RefObject<HTMLInputElement>; id: string;
+}) {
+  const [touched, setTouched] = useState(false);
+  return (
+    <Field label="Profile Name" required htmlFor={id} error={touched ? error : null}>
+      <input id={id} ref={inputRef} className="km-input" value={value} aria-required="true" aria-invalid={(touched && !!error) || undefined}
+        onChange={(e) => { setTouched(true); onChange(e.target.value); }} onBlur={() => setTouched(true)} />
+    </Field>
+  );
+}
+
+function CreateDialog({ onClose }: { onClose: () => void }) {
+  const { state, dispatch } = useKM();
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const [from, setFrom] = useState("");
+  const ref = useRef<HTMLInputElement>(null);
+  const err = profileNameError(name, state.savedProfiles);
+  const dErr = descriptionError(desc);
+  const create = () => { dispatch({ type: "create", name, description: desc, from: from || null }); onClose(); };
+  return (
+    <Modal title="Create New Profile" desc="A new profile in this prototype's mock state." onClose={onClose} initialFocus={ref}
+      footer={<>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn variant="primary" icon={Plus} disabled={!!err || !!dErr} tipText={err ?? dErr} onClick={create}>Create</Btn>
+      </>}>
+      <form className="km-stack" onSubmit={(e) => { e.preventDefault(); if (!err && !dErr) create(); }}>
+        <NameField id="km-create-name" value={name} onChange={setName} error={err} inputRef={ref} />
+        <Field label="Description" htmlFor="km-create-desc" error={dErr} hint={`${desc.length} / ${DESCRIPTION_MAX}`}>
+          <textarea id="km-create-desc" className="km-textarea" rows={2} maxLength={DESCRIPTION_MAX} value={desc} onChange={(e) => setDesc(e.target.value)} />
+        </Field>
+        <Field label="Starting point" htmlFor="km-create-from">
+          <SelectField id="km-create-from" label="Starting point" value={from} onChange={setFrom}
+            options={[{ value: "", label: "Blank (no keys assigned)" },
+              ...state.savedProfiles.map((p) => ({ value: p.id, label: `Copy of ${p.name}` }))]} />
+        </Field>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+function DuplicateDialog({ id, onClose }: { id: string; onClose: () => void }) {
+  const { state, dispatch, d } = useKM();
+  const src = id === state.selectedProfileId ? d.draft : state.savedProfiles.find((p) => p.id === id);
+  const [name, setName] = useState(() => (src ? copyName(src.name, state.savedProfiles) : ""));
+  const ref = useRef<HTMLInputElement>(null);
+  if (!src) return null;
+  const err = profileNameError(name, state.savedProfiles);
+  const go = () => { dispatch({ type: "duplicate", id, name }); onClose(); };
+  return (
+    <Modal title="Duplicate Profile" desc={<>Copy “{src.name}”{id === state.selectedProfileId && d.dirty ? " including its unsaved changes" : ""}.</>}
+      onClose={onClose} initialFocus={ref}
+      footer={<>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn variant="primary" icon={Copy} disabled={!!err} tipText={err} onClick={go}>Duplicate</Btn>
+      </>}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!err) go(); }}>
+        <NameField id="km-dup-name" value={name} onChange={setName} error={err} inputRef={ref} />
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+function DeleteDialog({ id, onClose }: { id: string; onClose: () => void }) {
+  const { state, dispatch } = useKM();
+  const p = state.savedProfiles.find((x) => x.id === id);
+  if (!p) return null;
+  const reason = p.readOnly ? "A system profile cannot be deleted."
+    : id === state.activeProfileId ? "The active (default) profile cannot be deleted. Set another profile as default first." : null;
+  return (
+    <Modal title="Delete Profile" onClose={onClose}
+      footer={<>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn variant="danger" icon={Trash2} disabled={!!reason} tipText={reason}
+          onClick={() => { dispatch({ type: "delete", id }); onClose(); }}>Delete</Btn>
+      </>}>
+      <p style={{ margin: 0 }}>Delete the profile <strong>“{p.name}”</strong>?</p>
+      <p className="km-small" style={{ margin: "8px 0 0" }}>
+        It is removed from this prototype's mock profile list only. No file or production setting is changed.
+      </p>
+      {reason && <div className="km-banner" role="alert" style={{ marginTop: 12 }}><TriangleAlert aria-hidden="true" /><span>{reason}</span></div>}
+    </Modal>
+  );
+}
+
+function ExportDialog({ id, onClose }: { id?: string; onClose: () => void }) {
+  const { state, dispatch, d } = useKM();
+  const p = id ? state.savedProfiles.find((x) => x.id === id) : d.draft;
+  if (!p) return null;
+  const json = exportProfileJson(p);
+  const copy = () => {
+    const done = () => dispatch({ type: "toast", kind: "success", text: "Profile JSON copied to the clipboard." });
+    const fail = () => dispatch({ type: "toast", kind: "warning", text: "The clipboard is not available here. Select the text and copy it instead." });
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(json).then(done, fail); else fail();
+  };
+  return (
+    <Modal size="wide" title="Export Profile JSON" onClose={onClose}
+      desc={<>“{p.name}”{!id && d.dirty ? " (the current draft, including unsaved changes)" : ""}.</>}
+      footer={<>
+        <Btn onClick={onClose}>Close</Btn>
+        <Btn variant="primary" icon={ClipboardCopy} onClick={copy}>Copy to Clipboard</Btn>
+      </>}>
+      <p className="km-small" style={{ margin: "0 0 8px", display: "flex", gap: 8, alignItems: "center" }}>
+        <ShieldCheck aria-hidden="true" style={{ width: 16, height: 16, color: "var(--success)", flex: "none" }} />
+        Only the keyboard configuration: name, description, tags and action-to-key pairs. No account data, tokens, paths,
+        logs or images.
+      </p>
+      <textarea className="km-textarea km-json" readOnly value={json} rows={14} aria-label="Profile JSON" spellCheck={false}
+        onFocus={(e) => e.currentTarget.select()} />
+    </Modal>
+  );
+}
+
+function ImportJsonDialog({ onClose }: { onClose: () => void }) {
+  const { state, dispatch } = useKM();
+  const [text, setText] = useState("");
+  const [source, setSource] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [review, setReview] = useState<ImportedProfile | null>(null);
+  const [name, setName] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const check = (t: string) => {
+    const r = parseProfileJson(t);
+    if (!r.ok) { setError(r.error); setReview(null); return; }
+    setError(null);
+    setReview(r.profile);
+    setName(profileNameError(r.profile.name, state.savedProfiles) ? copyName(r.profile.name, state.savedProfiles) : r.profile.name);
+  };
+  const onFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setReview(null);
+    if (f.size > PROFILE_JSON_MAX_BYTES) { setError(`The file is larger than ${PROFILE_JSON_MAX_BYTES / 1024} KiB.`); return; }
+    f.text().then((t) => { setText(t); setSource(f.name); check(t); }, () => setError("The file could not be read."));
+  };
+  const nameErr = profileNameError(name, state.savedProfiles);
+  const assigned = review ? Object.values(review.keys).filter(Boolean).length : 0;
+
+  let body: ReactNode;
+  if (!review) {
+    body = (
+      <div className="km-stack">
+        <div className="km-row-flex" style={{ flexWrap: "wrap" }}>
+          <Btn icon={FileUp} onClick={() => fileRef.current?.click()}>Choose JSON File</Btn>
+          <span className="km-meta">{source ? `Read: ${source}` : `A local .json file, at most ${PROFILE_JSON_MAX_BYTES / 1024} KiB.`}</span>
+          <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={onFile} />
+        </div>
+        <Field label="Or paste the JSON text" htmlFor="km-import-text" error={error}>
+          <textarea id="km-import-text" className="km-textarea km-json" rows={9} value={text} spellCheck={false}
+            onChange={(e) => { setText(e.target.value); setError(null); setSource(null); }} />
+        </Field>
+      </div>
+    );
+  } else {
+    body = (
+      <div className="km-stack">
+        <div className="km-banner km-banner--info" role="status"><ShieldCheck aria-hidden="true" />
+          <span>The file is valid. Review it before adding it as a new profile; nothing is applied yet.</span></div>
+        <NameField id="km-import-name" value={name} onChange={setName} error={nameErr} />
+        <dl className="km-kv">
+          <dt>Description</dt><dd>{review.description || <span className="km-muted">None</span>}</dd>
+          <dt>Tags</dt><dd>{review.tags.length ? review.tags.map((t) => <Badge key={t} tone="purple">{t}</Badge>) : <span className="km-muted">None</span>}</dd>
+          <dt>Assigned keys</dt><dd>{assigned} of {Object.keys(review.keys).length} listed actions</dd>
+        </dl>
+        {review.conflicts.length > 0 && (
+          <div className="km-banner" role="alert"><TriangleAlert aria-hidden="true" />
+            <span><strong>{review.conflicts.length} conflict{review.conflicts.length > 1 ? "s" : ""} in the file.</strong>{" "}
+              {review.conflicts.map((c) => `${displayKey(c.keyCode)}: ${c.actionIds.map((x) => ACTION_BY_ID.get(x)?.label ?? x).join(" and ")}`).join("; ")}.
+              {" "}You can import it, but saving stays blocked until they are resolved.</span></div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <Modal size="wide" title="Import Profile JSON" onClose={onClose}
+      desc="The file is read locally as data and validated; it is never executed or uploaded."
+      footer={review ? <>
+        <Btn onClick={() => setReview(null)}>Back</Btn>
+        <Btn variant="primary" icon={Plus} disabled={!!nameErr} tipText={nameErr}
+          onClick={() => { dispatch({ type: "importProfile", profile: review, name }); onClose(); }}>Add as New Profile</Btn>
+      </> : <>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn variant="primary" icon={FileJson} disabled={!text.trim()} tipText={text.trim() ? null : "Choose a file or paste JSON first."}
+          onClick={() => check(text)}>Validate</Btn>
+      </>}>
+      {body}
+    </Modal>
+  );
+}
+
+function SaveAsNewDialog({ onClose }: { onClose: () => void }) {
+  const { state, dispatch, d } = useKM();
+  const [name, setName] = useState(() => {
+    const base = `${(d.draft.name.trim() || "Profile").slice(0, 51)} (Import)`;
+    return profileNameError(base, state.savedProfiles) ? copyName(base, state.savedProfiles) : base;
+  });
+  const ref = useRef<HTMLInputElement>(null);
+  const err = profileNameError(name, state.savedProfiles);
+  const n = selectedSuggestions(d.suggestions).length;
+  const go = () => { dispatch({ type: "suggestions/saveAsNew", name }); onClose(); };
+  return (
+    <Modal title="Save as New Draft" onClose={onClose} initialFocus={ref}
+      desc={<>A new profile from the current draft plus {n} selected suggestion{n === 1 ? "" : "s"}. The current draft is not changed.</>}
+      footer={<>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn variant="primary" icon={Save} disabled={!!err} tipText={err} onClick={go}>Save as New</Btn>
+      </>}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!err) go(); }}>
+        <NameField id="km-new-name" value={name} onChange={setName} error={err} inputRef={ref} />
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
 }
