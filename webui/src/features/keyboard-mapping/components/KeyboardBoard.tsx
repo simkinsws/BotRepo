@@ -37,9 +37,10 @@ const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, conflict, iconI
       {conflict && <span className="km-key__warn" aria-hidden="true"><TriangleAlert /></span>}
     </>
   );
-  // a legend longer than about three characters per key unit gets the small label size, so it is never cut off
-  const common = { className: "km-key", "data-cat": visual, "data-assigned": assigned ? "true" : undefined,
-    "data-small": k.label.length > Math.floor(k.w * 3.5) ? "true" : undefined,
+  // a legend longer than about three characters per key unit, or a two-line legend (Num / Lock), uses the small
+  // legend size (11px); data-key lets the stylesheet give the few legends that still need it 10px on narrow boards
+  const common = { className: "km-key", "data-key": k.id, "data-cat": visual, "data-assigned": assigned ? "true" : undefined,
+    "data-small": k.label.length > Math.floor(k.w * 3.5) || (k.sub?.length ?? 0) > 1 ? "true" : undefined,
     "data-selected": selected ? "true" : undefined, "data-conflict": conflict ? "true" : undefined };
   if (!interactive) {
     return <div className="km-key-wrap" style={style}><span {...common} {...tip(tipText)} role="img" aria-label={tipText}>{content}</span></div>;
