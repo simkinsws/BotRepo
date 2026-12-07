@@ -1,0 +1,319 @@
+"""Lab verification: may the application's Smart Patrol run send game input to this window now? (F-13 completion,
+requirement 7; user, 2026-12-07: "Treat the installed application as the target for functional acceptance exclusively
+within the verified, authorized Cosmic lab. Admin entitlement and window resolution alone are not sufficient proof of
+authorization.")
+
+verify(hwnd, running) -> None only when ALL of these hold, else a short reason. Checked in this order; anything that
+cannot be verified, and any exception, is a refusal (fail closed):
+  V0  Windows.
+  V1  Not an agent session: the agent-session variable equal to "1" refuses (the lab session tool's agent refusal,
+      mirrored; the application is never a lab batch, so there is no batch exception here).
+  V2  The account (set_account): signed in, the role READ FROM THE SERVER is admin, and the account gate's own rule
+      passes - msbot.account.entitlement.entitled() with the new-access rule (running=False: a successful server check
+      at most entitlement.FRESH_S old) or the running-session rule (running=True: at most entitlement.GRACE_S since the
+      last successful check). It must allow BECAUSE of the administrator role: a trial or customer account is refused
+      even when it is entitled to use the program.
+  V3  The target: the window's process is the Cosmic lab client (msbot.farm.input.target_blocked_reason, the existing
+      S1 target check: Classic and every other or unknown process are refused with its text), and the window's client
+      area is exactly config.COSMIC_SIZE (800x600), measured here from the window itself (never msbot.client: client
+      identification is not authorization).
+  V4  The private lab server: the window's process owns at least one ESTABLISHED TCP connection, and EVERY TCP row it
+      owns that has a remote endpoint (every state except LISTEN; IPv4 and IPv6) has a loopback remote address
+      (127.0.0.0/8, ::1, or an IPv4-mapped ::ffff:127.x.x.x). An official game server is never on loopback. Read with
+      iphlpapi GetExtendedTcpTable (AF_INET and AF_INET6, TCP_TABLE_OWNER_PID_ALL); any API error refuses.
+      MEASURED 2026-12-07 (netstat, read-only): the lab client's only TCP connection was 127.0.0.1:49757 ->
+      127.0.0.2:7577; the private Cosmic server listens on 127.0.0.2 ports 7575-7577 and 8484 inside Docker on the
+      same PC.
+Admin and the window alone never pass: V1 and V4 are always required. The operator's Start confirmation (V5) is the
+caller's.
+
+begin(hwnd, on_lost) verifies (new access) and, on success, keeps the verification ACTIVE for that window and its
+process id: a daemon thread re-verifies (running session, the same window AND the same process id) every RECHECK_S.
+The first failure deactivates at once, then calls on_lost(reason) once, from that thread. end() deactivates.
+
+blocked_reason() is what the S1 environment gate asks in the release configuration (msbot.farm.input): None ONLY
+while active AND the last PASSED verification is at most FRESH_S old (monotonic clock). A stalled verifier therefore
+closes the gate by itself. It is cheap (a lock and a clock read): it runs on every key-down and watchdog pass.
+
+The module never sends input and never changes any other gate."""
+import ctypes
+import dataclasses
+import ipaddress
+import logging
+import os
+import sys
+import threading
+import time
+from ctypes import wintypes
+
+from .input import target_blocked_reason
+
+log = logging.getLogger("msbot.lab_verification")
+
+RECHECK_S = 1.0               # a running verification is re-checked this often
+FRESH_S = 2.0                 # the S1 gate opens only while the last passed check is at most this old
+JOIN_S = 2.0                  # end() waits at most this long for the verifier thread
+AGENT_ENV = "CLAUDECODE"      # the agent-session variable (tools/smart_patrol_session.py gate_input, mirrored)
+
+AF_INET, AF_INET6 = 2, 23
+TCP_TABLE_OWNER_PID_ALL = 5
+NO_ERROR, ERROR_INSUFFICIENT_BUFFER = 0, 122
+TCP_LISTEN, TCP_ESTABLISHED = 2, 5          # MIB_TCP_STATE_LISTEN, MIB_TCP_STATE_ESTAB
+_TABLE_TRIES = 4
+_FIRST_BUFFER = 1 << 14
+
+NOT_ACTIVE = "the lab verification is not active"
+
+_lock = threading.Lock()      # guards _account and _session
+_begin_lock = threading.Lock()  # one begin() at a time
+_account = None               # provider() -> entitlement.Facts of the signed-in account
+_session = None               # the active _Session, or None
+
+
+# ------------------------------------------------------------------ the account
+def set_account(provider):
+    """provider() -> msbot.account.entitlement.Facts of the signed-in account (the app wires its AccountService);
+    None clears it (every verification is then refused)."""
+    global _account
+    with _lock:
+        _account = provider
+
+
+def _account_reason(provider, running):
+    from ..account import entitlement as E
+    if provider is None:
+        return "no account is connected: lab input needs the signed-in administrator account"
+    facts = provider()
+    if not isinstance(facts, E.Facts):
+        return "the account state cannot be verified"
+    facts = dataclasses.replace(facts, running=bool(running))     # the rule is the caller's, never the provider's
+    if facts.signed_in is not True:
+        return "not signed in: lab input needs the administrator account"
+    if facts.role != "admin":
+        return "the signed-in account is not an administrator: lab input needs the administrator account"
+    ok, why = E.entitled(facts)
+    if not ok:
+        return f"the administrator account is not verified with the server ({why})"
+    if why != "administrator":
+        return "the account is not allowed as an administrator"
+    return None
+
+
+# ------------------------------------------------------------------ the target window (Windows API)
+def _process_name(hwnd):
+    from ..capture import window_process_name
+    return window_process_name(hwnd)
+
+
+def _client_size(hwnd):
+    """(w, h) of the window's client area, or None."""
+    from ..capture import Win32Api
+    rect = Win32Api().client_rect(hwnd)
+    return None if rect is None else (rect[2], rect[3])
+
+
+def _window_pid(hwnd):
+    """The process id owning `hwnd`, or None (no window)."""
+    pid = wintypes.DWORD()
+    ctypes.WinDLL("user32").GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return pid.value or None
+
+
+# ------------------------------------------------------------------ the TCP table (iphlpapi)
+class _Row4(ctypes.Structure):                 # MIB_TCPROW_OWNER_PID (addresses in network byte order)
+    _fields_ = [("state", wintypes.DWORD), ("local_addr", ctypes.c_ubyte * 4), ("local_port", wintypes.DWORD),
+                ("remote_addr", ctypes.c_ubyte * 4), ("remote_port", wintypes.DWORD), ("pid", wintypes.DWORD)]
+
+
+class _Row6(ctypes.Structure):                 # MIB_TCP6ROW_OWNER_PID
+    _fields_ = [("local_addr", ctypes.c_ubyte * 16), ("local_scope", wintypes.DWORD), ("local_port", wintypes.DWORD),
+                ("remote_addr", ctypes.c_ubyte * 16), ("remote_scope", wintypes.DWORD),
+                ("remote_port", wintypes.DWORD), ("state", wintypes.DWORD), ("pid", wintypes.DWORD)]
+
+
+def _table_api():
+    f = ctypes.WinDLL("iphlpapi").GetExtendedTcpTable
+    f.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG, ctypes.c_int,
+                  wintypes.ULONG]
+    f.restype = wintypes.DWORD
+    return f
+
+
+def _read_table(api, af, row_type):
+    size = wintypes.DWORD(_FIRST_BUFFER)
+    for _ in range(_TABLE_TRIES):
+        buf = ctypes.create_string_buffer(size.value)
+        err = api(buf, ctypes.pointer(size), False, af, TCP_TABLE_OWNER_PID_ALL, 0)
+        if err == NO_ERROR:
+            break
+        if err != ERROR_INSUFFICIENT_BUFFER:
+            raise OSError(f"GetExtendedTcpTable failed (error {err})")
+    else:
+        raise OSError("GetExtendedTcpTable: the table kept growing")
+    raw = buf.raw
+    n = int.from_bytes(raw[:4], "little")                 # dwNumEntries; the rows follow (4-byte aligned)
+    if 4 + n * ctypes.sizeof(row_type) > len(raw):
+        raise OSError("GetExtendedTcpTable: inconsistent table size")
+    rows = (row_type * n).from_buffer_copy(raw, 4)
+    return [(int(r.pid), int(r.state), ipaddress.ip_address(bytes(r.remote_addr))) for r in rows]
+
+
+def read_tcp_rows(api=None):
+    """[(owning pid, MIB_TCP_STATE, remote address)] of every IPv4 and IPv6 TCP row. Raises on any API error.
+    api: the GetExtendedTcpTable function (injectable for tests)."""
+    api = api or _table_api()
+    return _read_table(api, AF_INET, _Row4) + _read_table(api, AF_INET6, _Row6)
+
+
+def _loopback(addr):
+    if isinstance(addr, (str, bytes)):
+        addr = ipaddress.ip_address(addr)
+    if not isinstance(addr, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+        raise TypeError(f"not an address: {addr!r}")
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback
+
+
+def _server_reason(pid, rows):
+    own = [(state, addr) for p, state, addr in rows if p == pid]
+    if not any(state == TCP_ESTABLISHED for state, _ in own):
+        return "the game client has no established server connection: the private lab server cannot be verified"
+    for state, addr in own:
+        if state != TCP_LISTEN and not _loopback(addr):
+            log.debug("lab verification: game client connection to %s (state %s)", addr, state)
+            return "the game client is connected to a server that is not the private lab server on this PC"
+    return None
+
+
+# ------------------------------------------------------------------ the verification
+def _check(hwnd, running, expect_pid, env=None, platform=None, account=None, process_name=None, client_size=None,
+           window_pid=None, tcp_rows=None):
+    """(reason, pid): reason None when V0-V4 pass; pid = the verified process id."""
+    if (sys.platform if platform is None else platform) != "win32":                              # V0
+        return "the lab verification needs Windows: no input is sent", None
+    env = os.environ if env is None else env
+    if env.get(AGENT_ENV) == "1":                                                                # V1
+        return "started by an agent session: the application never sends game input there", None
+    if account is None:
+        with _lock:
+            account = _account
+    why = _account_reason(account, running)                                                      # V2
+    if why:
+        return why, None
+    if not hwnd:                                                                                 # V3
+        return "no game window is selected: no input is sent", None
+    why = target_blocked_reason((process_name or _process_name)(hwnd))
+    if why:
+        return why, None
+    from ..config import COSMIC_SIZE
+    size = (client_size or _client_size)(hwnd)
+    if size is None or tuple(size) != tuple(COSMIC_SIZE):
+        return (f"the game window's client area is {'unknown' if size is None else '%sx%s' % tuple(size)}, not the "
+                f"Cosmic lab client's {COSMIC_SIZE[0]}x{COSMIC_SIZE[1]}"), None
+    pid = (window_pid or _window_pid)(hwnd)                                                      # V4
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return "the game client's process cannot be verified", None
+    if expect_pid is not None and pid != expect_pid:
+        return "the game window belongs to another process now", None
+    why = _server_reason(pid, list((tcp_rows or read_tcp_rows)()))
+    return (why, None) if why else (None, pid)
+
+
+def _safe_check(hwnd, running, expect_pid, inj):
+    try:
+        return _check(hwnd, running, expect_pid, **inj)
+    except Exception as e:                                       # fail closed: never a pass by accident
+        log.warning("lab verification failed (%s: %s) - treated as NOT verified", type(e).__name__, e)
+        return f"the lab verification failed ({type(e).__name__})", None
+
+
+def verify(hwnd, running=False, **injectables):
+    """None when V0-V4 all pass for `hwnd`, else a short human-readable reason (fail closed).
+    running=False: new access (the account's FRESH_S rule); True: a running session (GRACE_S).
+    injectables (tests): env, platform, account (a provider), process_name, client_size, window_pid, tcp_rows."""
+    return _safe_check(hwnd, running, None, injectables)[0]
+
+
+class _Session:
+    def __init__(self, hwnd, pid, on_lost, inj, clock, recheck_s, last_ok):
+        self.hwnd, self.pid, self.on_lost, self.inj = hwnd, pid, on_lost, inj
+        self.clock, self.recheck_s, self.last_ok = clock, recheck_s, last_ok
+        self.stop = threading.Event()
+        self.thread = None
+
+
+def begin(hwnd, on_lost=None, clock=time.monotonic, recheck_s=RECHECK_S, **injectables):
+    """Verify (new access) and, on success, keep the verification active for `hwnd` and its process id. Returns None,
+    or the refusal reason (nothing is active then). Any earlier verification is ended first. on_lost(reason) is called
+    once, from the verifier thread, after the first failed re-check (the verification is already inactive then)."""
+    global _session
+    with _begin_lock:
+        end()
+        t0 = clock()
+        why, pid = _safe_check(hwnd, False, None, injectables)
+        if why:
+            log.warning("lab verification refused: %s", why)
+            return why
+        s = _Session(hwnd, pid, on_lost, injectables, clock, recheck_s, t0)
+        s.thread = threading.Thread(target=_run, args=(s,), name="lab-verification", daemon=True)
+        with _lock:
+            _session = s
+        s.thread.start()
+        log.info("lab verification active (window 0x%X, process %d)", int(hwnd), pid)
+        return None
+
+
+def _run(s):
+    global _session
+    while not s.stop.wait(s.recheck_s):
+        t0 = s.clock()
+        why, _ = _safe_check(s.hwnd, True, s.pid, s.inj)
+        with _lock:
+            if _session is not s or s.stop.is_set():
+                return                                           # ended (end() / another begin): no on_lost
+            if why is None:
+                s.last_ok = t0
+                continue
+            _session = None                                      # deactivate at once
+            s.stop.set()
+        log.warning("lab verification lost: %s", why)
+        if s.on_lost is not None:
+            try:
+                s.on_lost(why)
+            except Exception:
+                log.exception("lab verification: on_lost failed")
+        return
+
+
+def end():
+    """Deactivate and stop the verifier thread. Idempotent; any thread (the verifier's own included)."""
+    global _session
+    with _lock:
+        s, _session = _session, None
+        if s is not None:
+            s.stop.set()
+    if s is not None and s.thread is not None and s.thread is not threading.current_thread():
+        s.thread.join(JOIN_S)                                    # outside the lock
+        if s.thread.is_alive():
+            log.warning("lab verification: the verifier thread did not stop within %.1f s (inactive anyway)", JOIN_S)
+
+
+def active():
+    with _lock:
+        return _session is not None
+
+
+def blocked_reason():
+    """None ONLY while active and the last passed verification is at most FRESH_S old; else the reason."""
+    try:
+        with _lock:
+            s = _session
+            if s is None:
+                return NOT_ACTIVE
+            age = s.clock() - s.last_ok
+        if not 0.0 <= age <= FRESH_S:
+            return f"the lab verification is stale ({age:.1f} s since the last passed check)"
+        return None
+    except Exception:                                            # fail closed
+        return "the lab verification state cannot be read"
