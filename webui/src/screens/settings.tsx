@@ -2,7 +2,7 @@
    diagnostics switch. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { MonitorCog, Plug, Save, ScanSearch, ScrollText, Settings, UserRound } from "lucide-react";
+import { ListChecks, MonitorCog, Plug, RotateCcw, Save, ScanSearch, ScrollText, Settings, UserRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { KV, Section, human, num, yes } from "@/components/common";
@@ -72,7 +72,25 @@ function CharacterCard({ ch }: { ch: any }) {
           <ActionButton label="Save setup" icon={Save} cmd="setup.save" /></div>
         <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration screen (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
       </>}
+      <SetupRow />
     </Section>
+  );
+}
+
+/* The setup wizard (0.1.3 W2): the whole setup, or one part of it again (onboarding.open; the wizard opens at that step). */
+const REDO: [string, string][] = [["appearance", "Head"], ["feet", "Feet"], ["name", "Name tag"], ["bars", "HP and MP bars"], ["keys", "Keys"]];
+function SetupRow() {
+  return (
+    <div className="mt-3 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <ActionButton label="Open setup" icon={ListChecks} cmd="onboarding.open" />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px]">
+        <span className="text-muted">Set one part again:</span>
+        {REDO.map(([step, label]) => <ActionButton key={step} label={label} icon={RotateCcw} cmd="onboarding.open" args={{ step }} />)}
+      </div>
+      <div className="mt-1.5 text-[11.5px] text-faint">The setup guides you step by step, with examples. A new head box also needs the feet and the name tag again.</div>
+    </div>
   );
 }
 
