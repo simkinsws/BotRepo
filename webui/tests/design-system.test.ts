@@ -304,6 +304,38 @@ test("(c) legacy identity: outside a DsScope every legacy case renders exactly t
   for (const [name, html] of Object.entries(golden.cases)) assert.equal(lf(current[name]), lf(html as string), `legacy markup changed: ${name}`);
 });
 
+// ================================================================================================ (d) design-system markup
+test("(d) a disabled control with a reason is ONE focusable button; nav items; the stale badge's own cue", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "ds-cases.tsx")) as Record<string, string>;
+  const root = (h: string) => /^<div class="ds-root">(<(\w+) [^>]*>)/.exec(h)!;      // the component's own element
+  const attr = (tag: string, a: string) => new RegExp(` ${a}="([^"]*)"`).exec(tag)?.[1];
+  const described = (h: string) => { const id = attr(root(h)[1], "aria-describedby"); return id ? new RegExp(`<span id="${id}" hidden="">([^<]*)</span>`).exec(h)?.[1] : undefined; };
+  // review m1: aria-disabled (no native disabled, so it keeps the focus and the tooltip), no wrapper, the reason linked
+  for (const k of ["Button reason", "IconButton reason", "NavItem disabled link"]) {
+    const [, tag, name] = root(c[k]);
+    assert.equal(name, "button", k);
+    assert.equal(attr(tag, "aria-disabled"), "true", k);
+    assert.ok(!/ disabled=""/.test(tag) && !/tabindex/.test(c[k]), `${k}: focusable without a wrapper`);
+    assert.equal(described(c[k]), "Reason one", k);
+  }
+  // the same element enabled and disabled, so toggling `disabled` never remounts it (the focus stays on it)
+  const shape = (h: string) => root(h)[1].replace(/ (aria-disabled|aria-describedby|data-ds-tip)="[^"]*"/g, "");
+  assert.equal(shape(c["Button reason"]), shape(c["Button reason, enabled"]));
+  assert.ok(/ disabled=""/.test(root(c["Button disabled"])[1]), "without a reason: the native disabled button");
+  // a tip that only repeats the name is no description (an icon button's default tip); a tip that adds to it is (nit 12)
+  assert.equal(attr(root(c["IconButton"])[1], "aria-describedby"), undefined);
+  assert.equal(described(c["Button reason, enabled"]), "Reason one");
+  assert.equal(attr(root(c["NavItem collapsed"])[1], "aria-describedby"), undefined);
+  // review M3: the active item without href is an operable button with aria-current; a disabled item never is a link
+  assert.deepEqual([root(c["NavItem active"])[2], attr(root(c["NavItem active"])[1], "aria-current")], ["button", "page"]);
+  assert.ok(!/href=/.test(c["NavItem disabled link"]));
+  assert.equal(root(c["NavItem link"])[2], "a");
+  // U3 (review m5): stale carries its clock even without an icon prop; another icon replaces it
+  assert.ok(c["Badge stale"].includes("lucide-clock"));
+  assert.ok(!c["Badge stale, own icon"].includes("lucide-clock") && c["Badge stale, own icon"].includes("lucide-plus"));
+});
+
 // ================================================================================================ design rules
 test("type: 11px minimum; --ds-fs-tiny (10px) only at the four documented keyboard places", () => {
   for (const b of tokenBlocks) for (const d of b.decls) {

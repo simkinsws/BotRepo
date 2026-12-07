@@ -1,6 +1,7 @@
-// Test helper (not a test): bundles legacy-cases.tsx with esbuild (already installed as a Vite dependency; no new
-// package) and returns its rendered cases. `srcDir` is the "@/..." root: webui/src for the current check, or a folder
-// with the base files for the golden (make-golden.mjs). @radix-ui/react-select is replaced by radix-select-stub.tsx.
+// Test helper (not a test): bundles legacy-cases.tsx (or another cases file of this folder, e.g. ds-cases.tsx) with
+// esbuild (already installed as a Vite dependency; no new package) and returns its rendered cases. `srcDir` is the
+// "@/..." root: webui/src for the current check, or a folder with the base files for the golden (make-golden.mjs).
+// @radix-ui/react-select is replaced by radix-select-stub.tsx.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,9 +20,9 @@ function resolveFile(base) {
   throw new Error(`cannot resolve ${base}`);
 }
 
-export async function renderCases(srcDir = path.join(WEBUI, "src")) {
+export async function renderCases(srcDir = path.join(WEBUI, "src"), entry = "legacy-cases.tsx") {
   const result = await build({
-    entryPoints: [path.join(HERE, "legacy-cases.tsx")],
+    entryPoints: [path.join(HERE, entry)],
     bundle: true, write: false, platform: "node", format: "cjs", target: "node20", jsx: "automatic",
     nodePaths: [path.join(WEBUI, "node_modules")], loader: { ".css": "empty" }, logLevel: "silent",
     define: { "process.env.NODE_ENV": '"production"' },

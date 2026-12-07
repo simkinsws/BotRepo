@@ -39,7 +39,8 @@ export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonE
   children?: React.ReactNode;
   /** an icon before the label (design-system API; outside a DsScope it is rendered as the first child) */
   icon?: LucideIcon;
-  /** a tooltip; on a disabled button it explains why (the wrapper stays focusable). Outside a DsScope: the title. */
+  /** a tooltip, linked as the button's description when it adds to the name. With `disabled` it is the reason: the button
+      stays focusable (aria-disabled) and its action never runs. Outside a DsScope: the title. */
   tip?: string | null;
 }
 
@@ -54,31 +55,45 @@ const DS_VARIANT: Record<ButtonVariant, string> = {
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, icon: Icon, tip, children, ...props }, ref) => {
     const ds = useDs();
+    if (ds) return <DsButton ref={ref} className={className} variant={variant} size={size} asChild={asChild} icon={Icon} tip={tip} {...props}>{children}</DsButton>;
     const Comp = asChild ? Slot : "button";
-    if (!ds) {
-      const v = variant ? LEGACY_VARIANT[variant] : variant;
-      const s = size === "md" ? "default" : size;
-      const extra = tip && props.title === undefined ? { title: tip } : {};
-      const content = Icon && !asChild ? <><Icon aria-hidden="true" />{children}</> : children;
-      return <Comp className={cn(buttonVariants({ variant: v, size: s, className }))} ref={ref} {...extra} {...props}>{content}</Comp>;
-    }
-    const v = DS_VARIANT[variant ?? "default"];
-    const s = !size || size === "default" ? "md" : size;
-    const iconOnly = typeof className === "string" && className.split(" ").includes("ds-btn--icon");
-    const b = (
-      <Comp ref={ref} type={asChild ? undefined : (props.type ?? "button")} data-ds-variant={v}
-        className={cx("ds-btn", `ds-btn--${v}`, `ds-btn--${s}`, className)} {...(!props.disabled ? tipAttrs(tip) : {})} {...props}>
-        {Icon && !asChild ? <><Icon aria-hidden="true" />{children}</> : children}
-      </Comp>
-    );
-    if (props.disabled && tip) {
-      const name = iconOnly ? props["aria-label"] ?? "" : typeof children === "string" ? children : props["aria-label"] ?? "";
-      return <span className="ds-tip-wrap" tabIndex={0} aria-label={`${name}: ${tip}`} {...tipAttrs(tip)}>{b}</span>;
-    }
-    return b;
+    const v = variant ? LEGACY_VARIANT[variant] : variant;
+    const s = size === "md" ? "default" : size;
+    const extra = tip && props.title === undefined ? { title: tip } : {};
+    const content = Icon && !asChild ? <><Icon aria-hidden="true" />{children}</> : children;
+    return <Comp className={cn(buttonVariants({ variant: v, size: s, className }))} ref={ref} {...extra} {...props}>{content}</Comp>;
   },
 );
 Button.displayName = "Button";
+
+/* The design-system button (inside a DsScope). A separate component so the legacy path keeps its exact hooks and markup.
+   Disabled with a reason (`disabled` + `tip`): ONE focusable <button> with aria-disabled, a click handler that never runs
+   the action, and the reason as its description (aria-describedby). The element is the same whether or not it is
+   disabled, so toggling `disabled` never remounts it and the focus stays on it. */
+const DsButton = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ className, variant, size, asChild = false, icon: Icon, tip, children, disabled, onClick, ...props }, ref) => {
+    const tipId = React.useId();
+    const Comp = asChild ? Slot : "button";
+    const v = DS_VARIANT[variant ?? "default"];
+    const s = !size || size === "default" ? "md" : size;
+    const iconOnly = typeof className === "string" && className.split(" ").includes("ds-btn--icon");
+    const name = iconOnly ? props["aria-label"] : typeof children === "string" ? children : props["aria-label"];
+    const reason = !!disabled && !!tip && !asChild;
+    // a tip that only repeats the accessible name (an icon button's default) is not a description
+    const describe = !asChild && !!tip && tip !== name;
+    const describedBy = cx(props["aria-describedby"], describe && tipId) || undefined;
+    return (
+      <Comp ref={ref} type={asChild ? undefined : (props.type ?? "button")} data-ds-variant={v}
+        className={cx("ds-btn", `ds-btn--${v}`, `ds-btn--${s}`, className)} {...(!disabled || reason ? tipAttrs(tip) : {})} {...props}
+        disabled={reason ? undefined : disabled} aria-disabled={reason ? true : props["aria-disabled"]} aria-describedby={describedBy}
+        onClick={reason ? (e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault() : onClick}>
+        {Icon && !asChild ? <><Icon aria-hidden="true" />{children}</> : children}
+        {describe && <span id={tipId} hidden>{tip}</span>}
+      </Comp>
+    );
+  },
+);
+DsButton.displayName = "DsButton";
 
 export interface IconButtonProps extends Omit<ButtonProps, "icon" | "children" | "asChild"> {
   icon: LucideIcon;

@@ -60,8 +60,8 @@
     background var(--ds-dur-base) var(--ds-ease), border-color var(--ds-dur-base) var(--ds-ease);
 }
 .ds-btn svg { width: var(--ds-icon-md); height: var(--ds-icon-md); flex: none; }
-.ds-btn:hover:not(:disabled) { background: var(--ds-btn-secondary-bg-hover); border-color: var(--ds-border-control-hover); }
-.ds-btn:active:not(:disabled) { transform: var(--ds-press-shift); }
+.ds-btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ds-btn-secondary-bg-hover); border-color: var(--ds-border-control-hover); }
+.ds-btn:active:not(:disabled, [aria-disabled="true"]) { transform: var(--ds-press-shift); }
 
 .ds-btn--primary {
   overflow: hidden;
@@ -80,23 +80,23 @@
   background: var(--ds-accent-sheen);
   pointer-events: none;
 }
-.ds-btn--primary:hover:not(:disabled) {
+.ds-btn--primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--ds-accent-fill);
   border-color: var(--ds-accent-light);
   filter: brightness(var(--ds-hover-brightness));
   box-shadow: var(--ds-accent-fill-inner-hover), var(--ds-glow-accent-hover);
 }
-.ds-btn--primary:active:not(:disabled) { filter: brightness(var(--ds-press-brightness)); }
+.ds-btn--primary:active:not(:disabled, [aria-disabled="true"]) { filter: brightness(var(--ds-press-brightness)); }
 .ds-btn--danger { border-color: rgba(var(--ds-danger-rgb), 0.7); color: var(--ds-btn-danger-fg); background: var(--ds-btn-danger-bg); box-shadow: var(--ds-btn-danger-shadow); }
-.ds-btn--danger:hover:not(:disabled) { background: var(--ds-btn-danger-bg-hover); border-color: var(--ds-danger); }
+.ds-btn--danger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ds-btn-danger-bg-hover); border-color: var(--ds-danger); }
 .ds-btn--info { border-color: rgba(var(--ds-info-rgb), 0.75); color: var(--ds-btn-info-fg); background: var(--ds-btn-info-bg); box-shadow: var(--ds-btn-info-shadow); }
-.ds-btn--info:hover:not(:disabled) { background: var(--ds-btn-info-bg-hover); border-color: var(--ds-info); }
+.ds-btn--info:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ds-btn-info-bg-hover); border-color: var(--ds-info); }
 .ds-btn--success { border-color: rgba(var(--ds-success-rgb), 0.7); color: var(--ds-btn-success-fg); background: var(--ds-btn-success-bg); box-shadow: var(--ds-btn-success-shadow); }
-.ds-btn--success:hover:not(:disabled) { background: var(--ds-btn-success-bg-hover); border-color: var(--ds-success); }
+.ds-btn--success:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ds-btn-success-bg-hover); border-color: var(--ds-success); }
 .ds-btn--warning { border-color: rgba(var(--ds-warning-rgb), 0.7); color: var(--ds-btn-warning-fg); background: var(--ds-btn-warning-bg); box-shadow: var(--ds-btn-warning-shadow); }
-.ds-btn--warning:hover:not(:disabled) { background: var(--ds-btn-warning-bg-hover); border-color: var(--ds-warning); }
+.ds-btn--warning:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ds-btn-warning-bg-hover); border-color: var(--ds-warning); }
 .ds-btn--ghost { border-color: transparent; background: transparent; box-shadow: none; color: var(--ds-text-secondary); }
-.ds-btn--ghost:hover:not(:disabled) { background: var(--ds-hover-wash); border-color: var(--ds-border-default); color: var(--ds-text-primary); }
+.ds-btn--ghost:hover:not(:disabled, [aria-disabled="true"]) { background: var(--ds-hover-wash); border-color: var(--ds-border-default); color: var(--ds-text-primary); }
 
 .ds-btn--sm { min-height: var(--ds-control-sm); padding: 0 var(--ds-btn-pad-sm); gap: 6px; font-size: var(--ds-fs-sm); border-radius: var(--ds-radius-control-sm); }
 .ds-btn--sm svg { width: var(--ds-icon-sm); height: var(--ds-icon-sm); }
@@ -107,9 +107,12 @@
 .ds-btn--icon.ds-btn--sm { width: var(--ds-control-sm); height: var(--ds-control-sm); }
 .ds-btn--icon.ds-btn--sm svg { width: var(--ds-icon-md); height: var(--ds-icon-md); }
 .ds-btn--icon.ds-btn--lg { width: var(--ds-control-lg); height: var(--ds-control-lg); }
-/* disabled: the neutral set for every variant, no opacity, gradient, glow or sheen */
+/* disabled: the neutral set for every variant, no opacity, gradient, glow or sheen. A disabled button with a reason is
+   aria-disabled (it stays focusable so the reason is reachable) and looks the same. */
 .ds-btn:disabled,
-.ds-btn:disabled:hover {
+.ds-btn:disabled:hover,
+.ds-btn[aria-disabled="true"],
+.ds-btn[aria-disabled="true"]:hover {
   border-color: var(--ds-disabled-border);
   background: var(--ds-disabled-bg);
   color: var(--ds-disabled-fg);
@@ -117,10 +120,10 @@
   filter: none;
   cursor: not-allowed;
 }
-.ds-btn:disabled::before { display: none; }
-/* a disabled control with a reason keeps a focusable wrapper so the tooltip stays reachable */
-.ds-tip-wrap { display: inline-flex; border-radius: var(--ds-radius-md); }
-.ds-tip-wrap > .ds-btn:not(.ds-btn--icon) { width: 100%; }
+.ds-btn:disabled::before,
+.ds-btn[aria-disabled="true"]::before { display: none; }
+/* a button's or nav item's description (its tip, aria-describedby) is never shown inline, whatever a module sets */
+.ds-btn > [hidden], .ds-nav-item > [hidden] { display: none; }
 
 /* ------------------------------------------------------------------------------------------------ tabs */
 .ds-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--ds-tab-gap); }
@@ -423,7 +426,7 @@
 .ds-sticky-bar .ds-btn { min-width: 150px; }
 /* fill: the buttons spread over the bar; each keeps at least its own width and the row wraps when it must */
 .ds-sticky-bar--fill { justify-content: stretch; gap: var(--ds-space-2); }
-.ds-sticky-bar--fill > .ds-btn, .ds-sticky-bar--fill > .ds-tip-wrap { flex: 1 1 auto; }
+.ds-sticky-bar--fill > .ds-btn { flex: 1 1 auto; }
 .ds-sticky-bar--fill .ds-btn { min-width: 0; padding: 0 var(--ds-space-3); font-size: var(--ds-fs-md); }
 
 /* ------------------------------------------------------------------------------------------------ tooltip */

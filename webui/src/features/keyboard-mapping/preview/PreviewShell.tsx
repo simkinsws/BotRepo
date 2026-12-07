@@ -65,7 +65,7 @@ export function PreviewShell() {
         <div className="kmp-sidebar__bottom">
           <hr className="kmp-divider" />
           <ul className="kmp-nav">{item(SETTINGS)}</ul>
-          <NavItem icon={collapsed ? PanelLeftOpen : PanelLeftClose} label="Collapse" className="kmp-collapse" collapsed={collapsed}
+          <NavItem icon={collapsed ? PanelLeftOpen : PanelLeftClose} label={collapsed ? "Expand" : "Collapse"} className="kmp-collapse" collapsed={collapsed}
             onClick={toggle} aria-expanded={!collapsed} tip={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} />
         </div>
       </aside>

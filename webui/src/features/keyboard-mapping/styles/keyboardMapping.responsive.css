@@ -72,7 +72,7 @@
   .km-pdetails__cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .km-profiles-side > :first-child { grid-column: 1 / -1; }
   .km-pactions { flex-direction: row; flex-wrap: wrap; }
-  .km-pactions .ds-btn, .km-pactions .ds-tip-wrap { width: auto; flex: 1 1 96px; }
+  .km-pactions .ds-btn { width: auto; flex: 1 1 96px; }
 
   .km-import-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .km-dropzone { min-height: 140px; }

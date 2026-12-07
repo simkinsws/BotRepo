@@ -278,7 +278,7 @@ button.km-catcard:active { transform: var(--ds-press-shift); }
 
 /* the profile actions column is denser than the default control height (reference 05) */
 .km-pactions { display: flex; flex-direction: column; gap: 6px; }
-.km-pactions .ds-btn, .km-pactions .ds-tip-wrap { width: 100%; }
+.km-pactions .ds-btn { width: 100%; }
 .km-pactions .ds-btn { justify-content: center; min-height: 34px; }
 .km-validation { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .km-validation li { display: flex; align-items: center; gap: 8px; font-size: var(--ds-fs-md); }

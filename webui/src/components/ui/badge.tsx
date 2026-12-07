@@ -42,9 +42,11 @@ export const Badge = ({ className, tone, size, icon: Icon, tip, children, ...p }
     const extra = tip && p.title === undefined ? { title: tip } : {};
     return <span className={cn(badgeVariants({ tone: tone ? LEGACY_TONE[tone] : tone }), className)} {...extra} {...p}>{Icon && <Icon aria-hidden="true" />}{children}</span>;
   }
+  // U3: stale always carries its non-colour cue, a clock, unless another icon is given
+  const Mark = Icon ?? (tone === "stale" ? Clock : undefined);
   return (
     <span className={cx("ds-badge", `ds-badge--${DS_TONE[tone ?? "neutral"]}`, size === "sm" && "ds-badge--sm", className)} {...tipAttrs(tip)} {...p}>
-      {Icon && <Icon aria-hidden="true" />}{children}
+      {Mark && <Mark aria-hidden="true" />}{children}
     </span>
   );
 };
