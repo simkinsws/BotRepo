@@ -463,8 +463,8 @@ BANNED = {"qfluentwidgets/__init__.pyc": "QFluentWidgets", "msbot/ui/modern/wind
 # Universal C Runtime and API set forwarders, found in the Windows Performance Toolkit folder on the developer's PATH.
 WPT = r"C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit"
 REFUSED_ATTEMPT_1 = tuple(
-    [f"api-ms-win-crt-{n}-l1-1-0.dll" for n in "process locale filesystem time string environment convert heap stdio runtime "
-                                        "conio math utility private".split()]
+    [f"api-ms-win-crt-{n}-l1-1-0.dll" for n in ("process locale filesystem time string environment convert heap "
+                                                 "stdio runtime conio math utility private").split()]
     + ["ucrtbase.dll"]
     + [f"api-ms-win-core-{n}.dll" for n in (
         "synch-l1-2-0 handle-l1-1-0 interlocked-l1-1-0 profile-l1-1-0 localization-l1-2-0 processthreads-l1-1-0 "
@@ -491,8 +491,8 @@ class TestLicensingBans(unittest.TestCase):
     def test_unused_binaries_without_a_reviewed_notice_are_dropped(self):
         """The 2026-12-07 build's licence check found six binaries no reviewed notice covers (BANNED above). None is
         needed - pefile on the built bundle: only the NMEA position plugin links Qt6SerialPort.dll, nothing links the
-        position plugins, and the two pywin32 modules import pywintypes, which never ships - and the runtime code imports
-        none of them. Qt Positioning itself stays: Qt WebEngine links it."""
+        position plugins, and the two pywin32 modules import pywintypes, which never ships - and the runtime code
+        imports none of them. Qt Positioning itself stays: Qt WebEngine links it."""
         for rel in ("PySide6/Qt6Positioning.dll", "PySide6/QtPositioning.pyd", "PySide6/plugins/platforms/qwindows.dll",
                     "PySide6/translations/qtlocation_de.qm", "numpy/win32/x.pyd", "msbot/win32_helper.py"):
             self.assertIsNone(BM.banned_reason(rel), rel)
@@ -531,8 +531,8 @@ class TestLicensingBans(unittest.TestCase):
 
     def test_windows_own_c_runtime_is_dropped_wherever_it_was_found(self):
         """The first 2026-12-07 build (build_log_attempt1_refused.txt) was refused: PyInstaller took these 41 files from
-        the Windows Performance Toolkit folder on the developer's PATH. They are Windows 10+ components (OS_FILES): keep()
-        drops them before the foreign-binary check, which still refuses every other foreign binary."""
+        the Windows Performance Toolkit folder on the developer's PATH. They are Windows 10+ components (OS_FILES):
+        keep() drops them before the foreign-binary check, which still refuses every other foreign binary."""
         t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
         python, venv = t / "python", t / "venv"
         ours = [("python314.dll", str(python / "python314.dll"), "BINARY"),
@@ -546,7 +546,8 @@ class TestLicensingBans(unittest.TestCase):
         self.assertEqual((kept, dropped), (ours, ucrt))
         self.assertEqual({BM.banned_reason(e[0]) for e in dropped}, {BM.OS_COMPONENT})
         self.assertEqual(BM.foreign_binaries(kept, roots), [])
-        for rel in ("UCRTBASE.DLL", "numpy.libs/api-ms-win-crt-heap-l1-1-0.dll", "PySide6\\api-ms-win-core-file-l1-1-0.dll"):
+        for rel in ("UCRTBASE.DLL", "numpy.libs/api-ms-win-crt-heap-l1-1-0.dll",
+                    "PySide6\\api-ms-win-core-file-l1-1-0.dll"):
             self.assertEqual(BM.banned_reason(rel), BM.OS_COMPONENT, rel)              # from anywhere, any case
         for rel in ("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "MSVCP140.dll", "PySide6/MSVCP140_2.dll"):
             self.assertIsNone(BM.banned_reason(rel), rel)                             # the Visual C++ runtime ships

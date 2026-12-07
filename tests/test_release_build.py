@@ -150,12 +150,13 @@ class TestSpec(_Tmp):
                                                      "api-ms-win-core-synch-l1-2-0.dll")]
         without = self.run_spec()
         calls = self.run_spec(binaries=Recorder.binaries + ucrt)
-        for i in (0, 4):                                                  # the application's and the launcher's Analysis
+        kept = ["PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6Quick.dll"]
+        for i in (0, 4):                                                # the application's and the launcher's Analysis
             self.assertEqual(calls[i].binaries, without[i].binaries)
-            self.assertEqual([e[0] for e in calls[i].binaries], ["PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6Quick.dll"])
+            self.assertEqual([e[0] for e in calls[i].binaries], kept)
         self.assertIs(calls[6].args[2], calls[4].binaries)               # the one-file launcher gets the kept list
         rec = json.loads((self.t / "collected.json").read_text(encoding="utf-8"))
-        self.assertEqual([e[0] for e in rec["launcher_binaries"]], ["PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6Quick.dll"])
+        self.assertEqual([e[0] for e in rec["launcher_binaries"]], kept)
         for key in ("dropped", "launcher_dropped"):
             reasons = {e[0]: e[3] for e in rec[key]}
             self.assertEqual({n: reasons.get(n) for n, _, _ in ucrt}, {n: BM.OS_COMPONENT for n, _, _ in ucrt}, key)
