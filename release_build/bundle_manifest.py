@@ -84,8 +84,10 @@ ENTRIES = (
     Entry(release.RB8_CATALOG, ("[0-9]*/meta.json", "[0-9]*/*.png"), source=EXTERNAL,
           why="R-B8 monster catalog: rb8.diagnostics.default_catalog() in a frozen build"),
     Entry(release.WEB_UI, ("index.html", "THIRD_PARTY_NOTICES.txt", "assets/*.js", "assets/*.css", "assets/*.svg",
-                           "assets/*.png", "assets/*.woff2"), source=EXTERNAL,
-          why="the React interface (webui: npm run build): msbot.ui.shell.host.build_dir(), its npm licence notices"),
+                           "assets/*.png", "assets/*.woff2", "onboarding/*.png"), source=EXTERNAL,
+          why="the React interface (webui: npm run build): msbot.ui.shell.host.build_dir(), its npm licence notices, "
+              "the setup wizard's annotated examples (webui/public/onboarding: GAME IMAGES, under the owner-managed "
+              "GAME_ASSET_DISTRIBUTION_DECISION gate)"),
 )
 
 # Bundled files still waiting for their feature's integration (none since R5 was integrated).
