@@ -176,6 +176,35 @@ class TestReleaseEntry(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
         self.assertEqual(r.stdout.strip().splitlines()[-1:], ["[]"], r.stderr[-2000:])
 
+    def test_the_update_start_hook_runs_once_before_any_window(self):
+        """M9 G-1: after the single-instance lock and the data preparation (_prepare_session) and the web build check,
+        before Qt WebEngine and the QApplication; never when the interface is missing."""
+        from msbot import modern_app as M
+        from msbot.ui.shell import host as H
+
+        class Stop(Exception):
+            pass
+        order = []
+        for available in (False, True):
+            order.clear()
+            with mock.patch.object(M, "legacy_requested", return_value=False), \
+                    mock.patch.object(M, "_start_up", side_effect=lambda argv: order.append("start_up") or "store"), \
+                    mock.patch.object(M, "_prepare_session",
+                                      side_effect=lambda s: order.append("prepared") or (None, None, None)), \
+                    mock.patch.object(H, "build_dir", return_value=Path("web")), \
+                    mock.patch.object(H, "available", side_effect=lambda f: order.append("web") or available), \
+                    mock.patch("msbot.ui.prompts.native_message", side_effect=lambda *a: order.append("message")), \
+                    mock.patch("msbot.update.startup.on_application_start",
+                               side_effect=lambda: order.append("update hook")), \
+                    mock.patch.object(H, "prepare", side_effect=lambda: (order.append("web engine"), 1 / 0)):
+                if available:
+                    with self.assertRaises(ZeroDivisionError):              # stops the start at the web engine
+                        M.main([])
+                else:
+                    self.assertEqual(M.main([]), 1)
+            self.assertEqual(order, ["start_up", "prepared", "web", "update hook", "web engine"] if available else
+                             ["start_up", "prepared", "web", "message"])
+
     def test_the_developer_interface_cannot_start_in_release(self):
         from msbot import modern_app as M
         self.assertTrue(M.legacy_requested({M.LEGACY_ENV: "1"}))                 # development: on request

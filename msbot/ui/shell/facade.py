@@ -68,12 +68,12 @@ class AppFacade:
         c.farm.start_farm()
         return True
 
-    def stop(self):
+    def stop(self, reason="stopped by user (STOP FARM)"):
         """End the session: the farm stop (keys released) and, if this session opened the capture, the capture stop -
         which hides the detection overlay and ends diagnostic recording. A capture started explicitly elsewhere
-        (Connect, diagnostics) keeps running."""
+        (Connect, diagnostics) keeps running. reason: the farm log's stop reason (the React shell's account stop)."""
         c = self.c
-        c.farm.stop_farm("stopped by user (STOP FARM)")
+        c.farm.stop_farm(reason)
         if self.owns_capture and c.worker is not None and c.worker.running:
             c.stop()
         self.owns_capture = False; self._waiting_start = 0; self._session_farmed = False

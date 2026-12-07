@@ -114,10 +114,12 @@ def _watchdog():                                       # a prompt nobody answers
 import threading  # noqa: E402
 _dog = threading.Timer(150.0, _watchdog); _dog.daemon = True; _dog.start()
 out["real_extensions"] = [m for m, _ in host.EXTENSIONS]
-# the calibration commands, a fixture extension (any phase) and a module that does not exist; the account / update /
-# dashboard modules are not loaded here (no network, no timers of other developers' modules in this probe)
-host.EXTENSIONS = (("msbot.ui.calibration_commands", False), ("tests.shell_ext_fixture", False),
-                   ("msbot.no_such_extension", False))
+# the calibration commands, the account commands on a FAKE service (never the account server), a fixture extension
+# (any phase) and a module that does not exist; the update / dashboard modules are not loaded here
+from tests.shell_ext_fixture import install_fake_account  # noqa: E402
+acct = install_fake_account()
+host.EXTENSIONS = (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
+                   ("tests.shell_ext_fixture", False), ("msbot.no_such_extension", False))
 shell = host.ReactShell(WEB, lab=False, version="9.9.9")
 for _ in range(80):
     if shell.loaded:
@@ -140,18 +142,33 @@ out["url_unchanged"] = page.url().toString() == before
 out["refused"] = list(page.refused)
 out["loaded_after_refused_navigation"] = shell.loaded
 
-# ---------------------------------------------------------------- extensions in phase "choose_map"
+# ---------------------------------------------------------------- phase "account": extensions before a map
 send(shell, "fixt.ping", {}, 40)                                  # ANY_PHASE module: works without a map
 send(shell, "calib.state", {}, 41)                                # a map extension: refused without a map
 send(shell, "fixt.later", {}, 42)
+send(shell, "account.state", {}, 43)                              # the account's commands work in this phase
 wait(400)
-out["ext_chooser"] = {"ping": reply(shell, 40), "calib": reply(shell, 41)[0], "later": reply(shell, 42)[0]}
+out["ext_chooser"] = {"ping": reply(shell, 40), "calib": reply(shell, 41)[0], "later": reply(shell, 42)[0],
+                      "account": reply(shell, 43)[0]}
 out["ext_later_pushes"] = [x["what"] for x in pushes(shell, "fixt")]
+out["account_pushes"] = [x["state"] for x in pushes(shell, "account")][-1:]
+
+# the map session starts only once the account allows a new session
+fake = FakeSession(shell); shell.session = fake
+started = []
+shell.when_entitled(lambda: (started.append(shell.phase), shell.show_chooser("why it opened")))
+wait(1300)                                                         # the account ticks every second
+out["account_phase"] = {"phase": shell.phase, "started": list(started), "app": pushes(shell, "app")[-1]["phase"],
+                        "farm": shell.farm_blocked()}
+acct.set("trial", (True, "trial active"))
+for _ in range(30):
+    if shell.phase == "choose_map":
+        break
+    wait(100)
+wait(200)
 
 # ---------------------------------------------------------------- phase "choose_map"
-fake = FakeSession(shell); shell.session = fake
-shell.show_chooser("why it opened")
-wait(300)
+out["after_sign_in"] = {"started": started, "phase": shell.phase}
 out["chooser_app"] = pushes(shell, "app")[-1]
 send(shell, "map.monsters", {"id": "m1", "checked": ["Blue Snail"]}, 1)
 send(shell, "map.monsters", {"id": "m1", "checked": ["Dragon"]}, 2)
@@ -208,6 +225,31 @@ send(shell, "fixt.block", {"on": False}, 52)
 out["farm_unblocked"] = shell.farm_blocked()
 send(shell, "fixt.ping", {}, 53)
 out["ext_main_ping"] = reply(shell, 53)[1]
+
+# the account: a running farm the account no longer allows gets the normal stop ONCE; signing out returns to
+# "account" (no farm runs here: the stop is the facade's normal stop, recorded)
+stops = []
+_stop = shell.map.app.stop
+shell.map.app.stop = lambda reason="stopped by user (STOP FARM)": (stops.append(reason), _stop(reason=reason))
+acct.running = (False, "trial expired")
+shell.gate.tick(True); shell.gate.tick(True)
+out["running_stop"] = list(stops)
+shell.gate.tick(False); acct.running = (True, "trial active")
+acct.set("signed_out", (False, "signed out"))
+for _ in range(30):
+    if shell.phase == "account":
+        break
+    wait(100)
+send(shell, "farm.start", {}, 54)
+out["signed_out"] = {"phase": shell.phase, "app": pushes(shell, "app")[-1]["phase"], "stops": list(stops),
+                     "farm_start": reply(shell, 54), "map_kept": shell.map is not None}
+acct.set("trial", (True, "trial active"))
+for _ in range(30):
+    if shell.phase == "main":
+        break
+    wait(100)
+out["signed_in_again"] = {"phase": shell.phase, "farm": shell.farm_blocked()}
+shell.map.app.stop = _stop
 out["main_app"] = pushes(shell, "app")[-1]
 out["classic_hidden"] = not classic.isVisible()
 js(page, "window.__answer = function (p) { return {id: p.id, key: p.buttons[0].key}; }; 1")   # OK on messages

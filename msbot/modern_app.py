@@ -1,9 +1,11 @@
 """Entry point of the CUSTOMER interface: python -m msbot.modern_app   (run_modern.cmd; the frozen build's
 ENTRY_MODULE, release_build/msbot_entry.py)
 
-V1 (2026-12-07): the React shell (msbot/ui/shell): choose your map, then the bot, in ONE window with the React build
-(msbot/ui/web, built from webui/ with `npm run build`). The classic controller window runs hidden behind it. Same flow
-and data as the map-library version (run_maps.cmd).
+V1 (2026-12-07): the React shell (msbot/ui/shell): sign in (the account, every configuration), choose your map, then
+the bot, in ONE window with the React build (msbot/ui/web, built from webui/ with `npm run build`). The classic
+controller window runs hidden behind it. Same flow and data as the map-library version (run_maps.cmd).
+The M9 start hook (msbot.update.startup.on_application_start) runs once, after the single-instance lock and the data
+preparation, before any window.
 
 - Release / frozen build: the React shell only. A missing web build is a native error box and exit code 1.
   msbot.ui.modern and QFluentWidgets are never imported.
@@ -97,16 +99,17 @@ def main(argv=None):
     if not host.available(folder):
         prompts.native_message(TITLE, missing_build_text(folder, release.is_release()))
         return 1
-    # --- M9: the update check / start hook goes HERE (after the single-instance lock and the data backup, before any
-    # --- window and before a map opens). Not part of the V1 React UI milestone.
-    host.prepare()                                # Qt WebEngine before the QApplication; the page's heap cap
+    from .update.startup import on_application_start
+    on_application_start()            # M9 G-1: record this version's start, sweep stale update staging; no-op from source; never raises
+    host.prepare()                               # Qt WebEngine before the QApplication; the page's heap cap
     from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv if argv is None else argv)
     from .ui.shell.session import ShellSession
     shell = host.ReactShell(folder, lab=maplib.lab_mode())
     session = ShellSession(shell, store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
                            catalog=catalog, client="cosmic" if catalog is not None else None)
-    session.start()                               # the start-up map check, then the bot or the chooser (in the shell)
+    shell.when_entitled(session.start)            # after the account screens: the start-up map check, then the bot or
+                                                  # the chooser (in the shell)
     shell.show()
     rc = app.exec()
     if session.window is not None:

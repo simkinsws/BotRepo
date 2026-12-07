@@ -10,8 +10,14 @@ A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the R
   and the existing globals (__msbotSnapshot, __msbotMap, __msbotPages, __msbotReply, __msbotCatalogMap,
   __msbotLogHistory);
 - prompts (msbot.ui.prompts) are answered in the page: the shell registers its ReactPresenter at start;
-- phases: "choose_map" (the map chooser: rows with picture, game detection and the monsters to hunt; Find my map) and
-  "main" (one map open: the hidden classic controller MainWindow, the AppFacade, the StatusService);
+- phases: "account" (the account screens: sign in, verify, free trial), "choose_map" (the map chooser: rows with
+  picture, game detection and the monsters to hunt; Find my map) and "main" (one map open: the hidden classic
+  controller MainWindow, the AppFacade, the StatusService);
+- the account (msbot/ui/shell/account_gate.py; every configuration, development included): the shell starts in
+  "account" and leaves it only when the account allows a new session (the map session starts then: when_entitled);
+  signing out stops the farm (the normal stop) and returns to "account"; a running farm the account no longer allows
+  is stopped once (the normal stop, never the emergency stop) and the reason shown. Without the account extension the
+  shell stays in "account" and every farm start is refused (fail closed);
 - closing the shell closes the app as the Qt window did: the open prompt ends "closed", then classic.close() (capture
   and farming stopped, keys released, settings saved).
 
@@ -28,8 +34,9 @@ ANY_PHASE). ctx is an ExtensionContext:
   in fn is logged, never raised into Qt. Extensions may also run their own QTimer on the UI thread (periodic pushes);
 - ctx.prompts: the msbot.ui.prompts module (info / warning / error / confirm / choice / text_input / notify), answered
   by the page; a question blocks in a nested event loop until it is answered (ask from ctx.later, not in a handler).
-The farm start is refused while an extension's screen is open (farm_blocked(): the calibration / Monster Wizard
-screens of msbot.ui.calibration_commands, or any handler object with a farm_start_blocked() method).
+The farm start is refused while the account does not allow it, or an extension's screen is open (farm_blocked(): the
+account gate first, then any handler object's farm_start_blocked() - the account's among them - or the calibration /
+Monster Wizard screens of msbot.ui.calibration_commands).
 
 Release (customer) configuration: the classic controller is created hidden AND marked never to show on screen
 (ShellSession); its developer dialogs refuse to open (MainWindow._developer_only).
@@ -221,7 +228,9 @@ def _classes():
             from .presenter import ReactPresenter
             self.setAttribute(q["Qt"].WidgetAttribute.WA_QuitOnClose, True)
             self.root, self.lab, self.version = Path(folder), bool(lab), version or VERSION
-            self.loaded, self.phase, self.note, self.current, self.title = False, "choose_map", None, None, TITLE
+            self.loaded, self.phase, self.note, self.current, self.title = False, "account", None, None, TITLE
+            self.place = None                    # "choose_map" / "main" behind the account phase (None: not started)
+            self._pending_start = None           # when_entitled(fn): the map session's start, after the account
             self.rows, self.session, self.map, self.service = [], None, None, None
             self.tokens, self._map_sent, self._closed = [], "-", False
             self.tick_ms = deque(maxlen=20000)                       # main-thread cost of each status push (ms)
@@ -247,6 +256,10 @@ def _classes():
             self.page.on_command = self.bridge.handle_console
             self.ctx = ExtensionContext(self)
             self.extensions = self._register_extensions()
+            from .account_gate import AccountGate
+            self.account = self._account_object()
+            self.gate = AccountGate(self.account, self._gate_changed, self._account_stop)
+            self.gate.update()
             P.register(self.presenter)
             self.timer = q["QTimer"](self); self.timer.setInterval(TICK_MS); self.timer.timeout.connect(self._tick)
             url = q["QUrl"].fromLocalFile(str((Path(folder) / "index.html").resolve()))
@@ -261,7 +274,7 @@ def _classes():
             """handlers(ctx) of every EXTENSIONS module that exists, once. -> the registered command names."""
             import importlib
             import importlib.util
-            names, self.extension_objects = [], []
+            names, self.extension_objects, self.extension_by_prefix = [], [], {}
             for mod_name, any_phase in (EXTENSIONS if modules is None else modules):
                 try:
                     present = importlib.util.find_spec(mod_name) is not None
@@ -282,16 +295,60 @@ def _classes():
                             obj = getattr(fn, "__self__", None)
                             if obj is not None and all(o is not obj for o in self.extension_objects):
                                 self.extension_objects.append(obj)
+                            if obj is not None:
+                                self.extension_by_prefix.setdefault(prefix, obj)
                 except Exception:
                     log.exception("React shell: the extension %s could not be registered", mod_name)
             return tuple(names)
 
+        def _account_object(self):
+            """The AccountCommands behind the "account.*" handlers, or None (then the shell stays in "account")."""
+            a = self.extension_by_prefix.get("account")
+            if a is None or not callable(getattr(a, "entitled", None)) or not isinstance(getattr(a, "listeners", None),
+                                                                                           list):
+                return None
+            return a
+
         def farm_blocked(self):
-            """Why a farm start is refused now (an extension's screen is open), or None. Fails closed."""
+            """Why a farm start is refused now (the account; an extension's screen is open), or None. Fails closed."""
+            why = self.gate.farm_blocked()
+            if why:
+                return why
             return farm_block_reason(self.extension_objects, self.map.classic if self.map is not None else None)
 
         def later(self, ms, fn):
             q["QTimer"].singleShot(int(ms), fn)
+
+        # ------------------------------------------------------------ the account phase
+        def when_entitled(self, fn):
+            """fn() (the map session's start) once the account allows a new session: at once if it does already."""
+            self._pending_start = fn
+            if self.gate.open:
+                self._gate_changed()
+
+        def _gate_changed(self):
+            if self._closed:
+                return
+            if self.gate.open:
+                fn, self._pending_start = self._pending_start, None
+                if fn is not None:
+                    self.later(0, fn)                  # from the event loop: never inside the account's listener
+                self.phase = self.place or "account"   # not started yet: the session start sets it
+            else:
+                self.phase = "account"
+            self.push_app()
+
+        def _account_stop(self, why):
+            """The account no longer allows the run (or signed out): the normal stop of the open map, if any."""
+            if self.map is None:
+                return
+            try:
+                farming = self.map.app.farming()
+            except Exception:
+                farming = True
+            self.map.app.stop(reason=f"account: {why}")
+            if farming:
+                P.notify("warning", "Farming stopped", f"Farming stopped: {why}.")
 
         # ------------------------------------------------------------ to the page
         def _js(self, fn, obj):
@@ -311,7 +368,9 @@ def _classes():
         def app_state(self):
             return {"phase": self.phase, "title": self.title, "version": self.version, "lab": self.lab,
                     "release": release.is_release(), "maps": list(self.rows) if self.phase == "choose_map" else [],
-                    "current_map": self.current, "note": self.note if self.phase == "choose_map" else None}
+                    "current_map": self.current,
+                    "note": self.note if self.phase == "choose_map" else
+                    (self.gate.note() if self.phase == "account" else None)}
 
         def push_app(self):
             self.push("app", self.app_state())
@@ -363,8 +422,9 @@ def _classes():
             self.push_app()
 
         def show_chooser(self, note=None):
-            """Phase "choose_map": the rows (picture, detection, monsters) from the session."""
-            self.phase, self.note, self.current = "choose_map", note, None
+            """Phase "choose_map" (shown once the account allows it): the rows (picture, detection, monsters)."""
+            self.place, self.note, self.current = "choose_map", note, None
+            self.phase = "choose_map" if self.gate.open else "account"
             self.rows = self.session.chooser_rows() if self.session is not None else []
             last = self.session.last_choice() if self.session is not None else None
             self.current = next((r["id"] for r in self.rows if r["id"] == last), None)
@@ -387,7 +447,8 @@ def _classes():
             self.map = MapContext(classic, app, self)
             self.service = status_service.for_window(self.map)
             self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")
-            self.phase, self.current, self.rows, self.note, self.title = "main", current, [], None, title
+            self.place, self.current, self.rows, self.note, self.title = "main", current, [], None, title
+            self.phase = "main" if self.gate.open else "account"
             self._map_sent = "-"
             self.setWindowTitle(title)
             self.timer.start()
@@ -446,6 +507,11 @@ def _classes():
                     self.map.app.session_tick()                       # session lifecycle, as the Qt window's timer
                 except Exception:
                     log.exception("session tick failed")
+                try:
+                    farming = self.map.app.farming()
+                except Exception:
+                    log.exception("farm state unreadable"); farming = True    # fail closed: the account check runs
+                self.gate.tick(farming)                               # a running farm the account no longer allows
 
         # ------------------------------------------------------------ closing = closing the application
         def closeEvent(self, e):
@@ -453,6 +519,7 @@ def _classes():
                 self._closed = True
                 self.presenter.close()                                 # an open prompt ends "closed" (no answer)
                 P.unregister(self.presenter)
+                self.gate.close()
                 self.timer.stop()
                 classic = self.map.classic if self.map is not None else None
                 self._unsubscribe()

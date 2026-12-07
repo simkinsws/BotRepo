@@ -369,8 +369,8 @@ class TestShellWindow(unittest.TestCase):
     def test_app_channel_and_the_chooser(self):
         p = self.p
         first = p["first_app"][0]
-        self.assertEqual((first["phase"], first["version"], first["lab"], first["release"], first["maps"]),
-                         ("choose_map", "9.9.9", False, False, []))
+        self.assertEqual((first["phase"], first["version"], first["lab"], first["release"], first["maps"], first["note"]),
+                         ("account", "9.9.9", False, False, [], None))           # the shell starts at the account
         a = p["chooser_app"]
         self.assertEqual((a["phase"], a["current_map"], a["note"]), ("choose_map", "m2", "why it opened"))
         self.assertEqual([r["id"] for r in a["maps"]], ["m1", "m2"])
@@ -432,9 +432,23 @@ class TestShellWindow(unittest.TestCase):
         ch = p["ext_chooser"]
         self.assertEqual(ch["ping"], [[True], ["pong"]])                       # ANY_PHASE: no map needed
         self.assertEqual(ch["calib"], [False])                                 # a map extension: open a map first
-        self.assertEqual(ch["later"], [True])
+        self.assertEqual(ch["later"], [True]); self.assertEqual(ch["account"], [True])
         self.assertEqual(p["ext_later_pushes"], ["now", "later"])              # ctx.later(fn), ctx.later(50, fn)
         self.assertEqual(p["ext_main_ping"], ["pong (map open)"])
+        self.assertTrue({"account.state", "account.login", "account.logout"} <= set(p["extensions"]))
+
+    def test_the_account_phase(self):
+        p = self.p
+        self.assertEqual(p["account_pushes"], ["signed_out"])                 # the account module, on a fake service
+        a = p["account_phase"]                                                # signed out: the session waits
+        self.assertEqual((a["phase"], a["started"], a["app"], a["farm"]), ("account", [], "account", "sign in first"))
+        self.assertEqual(p["after_sign_in"], {"started": ["account"], "phase": "choose_map"})   # then it starts
+        self.assertEqual(p["running_stop"], ["account: trial expired"])        # the normal stop, once
+        s = p["signed_out"]
+        self.assertEqual((s["phase"], s["app"], s["map_kept"]), ("account", "account", True))
+        self.assertEqual(s["stops"], ["account: trial expired", "account: signed out"])
+        self.assertEqual(s["farm_start"], [[False], ["sign in first"]])
+        self.assertEqual(p["signed_in_again"], {"phase": "main", "farm": None})   # back to the open map
 
     def test_the_farm_start_is_refused_while_an_extension_screen_is_open(self):
         b = self.p["farm_blocked"]

@@ -23,7 +23,8 @@ It stops with a clear message, and builds nothing, when:
     material such as user data, recordings, tests or lab tools, a stale geometry catalog) or the
     post-build licence check (post_build_problems: a licence-banned file such as QFluentWidgets, a
     GPL-only Qt module, the QML tree or OpenCV's FFmpeg; a binary collected from outside this Python /
-    venv / checkout; the spec's record collected.json missing; the Qt WebEngine runtime incomplete)  exit 7
+    venv / checkout; the spec's record collected.json missing; the Qt WebEngine runtime incomplete) or
+    the build folder's THIRD_PARTY_NOTICES.txt / licenses folder (licenses.app_folder_problems)      exit 7
   - Inno Setup fails                                                                                exit 8
   - `npm run build` fails or writes no index.html                                                   exit 9
 Every installer is UNSIGNED (code signing: final build, M9)."""
@@ -250,8 +251,12 @@ def main(argv=None, out=print, run=subprocess.run):
     if r.returncode != 0:
         out(f"REFUSED: PyInstaller failed (exit {r.returncode}). No installer was made."); return 6
     app = dist / APP_FOLDER
+    if app.is_dir():                                   # beside each version: the notices and the licence texts (the
+        (app / NOTICES).write_text(notices, encoding="utf-8")       # installer and an update package carry this
+        LIC.copy_licences(app)                                      # folder only)
     problems = BM.verify_bundle(app / L.BUNDLE_DIR, external=external)
     problems += [p for p in post_build_problems(app / L.BUNDLE_DIR, build_dir / COLLECTED) if p not in problems]
+    problems += [p for p in LIC.app_folder_problems(app) if p not in problems]
     if not (app / L.APP_EXE).is_file():
         problems.append(f"{L.APP_EXE} is missing from {app}")
     if not (dist / LAUNCHER).is_file():
@@ -270,7 +275,6 @@ def main(argv=None, out=print, run=subprocess.run):
         return 5
     for p in bundle_lic:
         out("WARNING (licence check of the bundle): " + p)
-    (app / NOTICES).write_text(notices, encoding="utf-8")
     defines = [f"/DAppVersion={VERSION}", f"/DAppDir={app}", f"/DLauncherExe={dist / LAUNCHER}",
                f"/DOutputDir={work / 'installer'}"] + (["/DDistributable=1"] if a.distributable else [])
     r = run([str(iscc), *defines, str(ISS)], cwd=str(HERE))

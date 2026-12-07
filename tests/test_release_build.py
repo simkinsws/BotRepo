@@ -359,6 +359,15 @@ class TestBuildScript(_Tmp):
         self.assertEqual(iscc[0][-1], str(B.ISS))
         self.assertTrue((self.t / "out" / "dist" / B.APP_FOLDER / B.NOTICES).is_file())
         self.assertIn("NOT FOR DISTRIBUTION", (self.t / "out" / "dist" / B.APP_FOLDER / B.NOTICES).read_text("utf-8"))
+        self.assertTrue((self.t / "out" / "dist" / B.APP_FOLDER / LIC.LICENCES_FOLDER).is_dir())   # the texts too
+        self.assertEqual(LIC.app_folder_problems(self.t / "out" / "dist" / B.APP_FOLDER), [])
+
+    def test_the_build_folder_must_carry_its_licence_texts(self):
+        """An update package packs only the build folder: without its licenses folder no installer is made."""
+        with mock.patch.object(LIC, "copy_licences"):
+            rc, text, run = self.build([])
+        self.assertEqual(rc, 7, text); self.assertIn("REFUSED: the built bundle failed verification", text)
+        self.assertIn(f"{LIC.LICENCES_FOLDER}/", text); self.assertEqual(iscc_calls(run), [])
 
     def test_a_distributable_build_needs_the_decision_and_complete_notices(self):
         rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=False,
