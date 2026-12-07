@@ -151,7 +151,7 @@ class TestModernWindow(unittest.TestCase):
 
     def test_stop_is_usable_while_the_session_capture_waits_for_the_farm_loop(self):
         self.d.mode.setCurrentIndex(0)
-        with mock.patch.object(self.d, "_start_farm_when_ready"):                          # farm loop never starts
+        with mock.patch.object(self.d.app, "_start_farm_when_ready"):                      # farm loop never starts
             click(self.d.start_btn)
             self.assertTrue(self.c.worker.running); self.d.refresh()
             self.assertTrue(self.d.stop_btn.isEnabled())
@@ -373,7 +373,7 @@ class TestAlertsPage(unittest.TestCase):
         self.assertFalse(self.p.steps.content.isVisible())                       # setup steps collapsed
 
     def test_generate_private_channel(self):
-        with mock.patch("msbot.ui.farm_panel.QMessageBox"):
+        with mock.patch("msbot.ui.qt_requests.QMessageBox"):
             click(self.p.new_btn)
         self.p.refresh()
         self.assertTrue(self.p.channel.text().startswith("msbot-")); self.assertEqual(self.p.channel.text(), self.f.alert_topic.text())

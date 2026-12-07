@@ -1,37 +1,58 @@
-"""Entry point of the MODERN UI prototype: python -m msbot.modern_app   (run_modern.cmd, test environment .venv-ui)
+"""Entry point of the CUSTOMER interface: python -m msbot.modern_app   (run_modern.cmd; the frozen build's
+ENTRY_MODULE, release_build/msbot_entry.py)
 
-Same flow and data as the map-library version (run_maps.cmd): choose your map, then the bot - but the bot window is
-the redesigned one. The classic window keeps running hidden as the controller and stays available as a fallback."""
-import os
+V1 (2026-12-07): the React shell (msbot/ui/shell): choose your map, then the bot, in ONE window with the React build
+(msbot/ui/web, built from webui/ with `npm run build`). The classic controller window runs hidden behind it. Same flow
+and data as the map-library version (run_maps.cmd).
+
+- Release / frozen build: the React shell only. A missing web build is a native error box and exit code 1.
+  msbot.ui.modern and QFluentWidgets are never imported.
+- Development (from source): the React shell when the web build exists (MSBOT_REACT_PREVIEW may name another build
+  folder). The former QFluentWidgets window only behind the developer switch MSBOT_LEGACY_QT_UI=1 (LEGACY_ENV),
+  never in a release build."""
 import logging
+import os
 import sys
 
+LEGACY_ENV = "MSBOT_LEGACY_QT_UI"            # development only: "1" runs the former QFluentWidgets window
+TITLE = "MS Farm Bot"
 
-def main(argv=None):
+
+def legacy_requested(env=None):
+    """The developer switch: from source only; a release build ignores it."""
+    from . import release
+    env = os.environ if env is None else env
+    return env.get(LEGACY_ENV, "").strip() == "1" and not release.is_release(env)
+
+
+def _start_up(argv):
+    """What every interface does first: the guard dispatch, the data folder, logging. -> store"""
     from .farm import release_guard
     release_guard.dispatch()                      # a frozen single-EXE build runs its key-release guard as this EXE
     from . import release                         # beside the program from source; the per-user folder in release
     os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if os.environ.get("MSBOT_LAB") == "1" else "data_maps"))
-    from .capture import WindowSource, enable_dpi_awareness
+    from .capture import enable_dpi_awareness
     from .diagnostics import setup_logging
     from . import maplib
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
-    from PySide6.QtWidgets import QApplication, QMessageBox
-    from .ui import react_preview
-    react_preview.prepare()                    # opt-in read-only React preview (MSBOT_REACT_PREVIEW); else nothing
-    app = QApplication(sys.argv if argv is None else argv)
-    from .ui.modern import theme
-    theme.apply(app)
-    from . import single_instance
+    return store
+
+
+def _prepare_session(store):
+    """Single instance, the release data migration, the backup, the phone channel, the game window, the catalog.
+    -> (grab, old_store, catalog) or None (a native message was shown)."""
+    from . import maplib, release, single_instance
+    from .capture import WindowSource
+    from .ui import prompts
     if not single_instance.acquire():
-        QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
-        return 1
+        prompts.native_message(TITLE, "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        return None
     release.migrate_user_data()                   # release, first start: copy the user's set-up (development: nothing)
     from .maps_app import prepare_data
-    if not prepare_data(store):
-        return 1
+    if not prepare_data(store):                   # its own native message
+        return None
     settings, old = store.load_app(), maplib.old_store()
     if not settings.get("ntfy_topic") and old is not None and old.load_app().get("ntfy_topic"):
         settings["ntfy_topic"] = old.load_app()["ntfy_topic"]; store.save_app(settings)
@@ -41,6 +62,73 @@ def main(argv=None):
         f = src.grab()
         return f.image if f.ok else None
 
+    catalog = None
+    if maplib.lab_mode():                         # Cosmic lab: start-up identity = client-scoped catalog map id
+        try:
+            from . import geometry_catalog as GC
+            from .map_titles import MapTitleStore
+            catalog = GC.Catalog(GC.ROOT, user_titles=MapTitleStore())
+        except Exception as e:                    # a broken catalog never blocks the start: pack titles as before
+            logging.getLogger("msbot.ui").warning("map catalog unavailable at start-up (%s) - pack titles used", e)
+    from . import character_profile as CP          # step 4: one character profile, independent of maps
+    CP.migrate(store, old)
+    return grab, old, catalog
+
+
+def missing_build_text(folder, release_build):
+    if release_build:
+        return "The MS Farm Bot interface is missing from this installation.\n\nReinstall MS Farm Bot."
+    return (f"The React interface was not found in {folder}.\n\nBuild it with `npm run build` in webui/ "
+            f"(development), or set {LEGACY_ENV}=1 for the former developer window.")
+
+
+def main(argv=None):
+    if legacy_requested():
+        return _run_legacy(argv)
+    store = _start_up(argv)
+    prepared = _prepare_session(store)            # single instance, data backup (native messages: no window yet)
+    if prepared is None:
+        return 1
+    grab, old, catalog = prepared
+    from . import maplib, release
+    from .ui import prompts
+    from .ui.shell import host
+    folder = host.build_dir()
+    if not host.available(folder):
+        prompts.native_message(TITLE, missing_build_text(folder, release.is_release()))
+        return 1
+    # --- M9: the update check / start hook goes HERE (after the single-instance lock and the data backup, before any
+    # --- window and before a map opens). Not part of the V1 React UI milestone.
+    host.prepare()                                # Qt WebEngine before the QApplication; the page's heap cap
+    from PySide6.QtWidgets import QApplication
+    app = QApplication(sys.argv if argv is None else argv)
+    from .ui.shell.session import ShellSession
+    shell = host.ReactShell(folder, lab=maplib.lab_mode())
+    session = ShellSession(shell, store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
+                           catalog=catalog, client="cosmic" if catalog is not None else None)
+    session.start()                               # the start-up map check, then the bot or the chooser (in the shell)
+    shell.show()
+    rc = app.exec()
+    if session.window is not None:
+        session.window.deleteLater(); app.processEvents()
+    return rc
+
+
+def _run_legacy(argv=None):
+    """DEVELOPMENT ONLY (LEGACY_ENV): the former QFluentWidgets window, as before V1. Never in a release build."""
+    from . import release
+    if release.is_release():                      # belt and braces: legacy_requested() already refuses it
+        raise SystemExit("the developer interface is not available in a release build")
+    store = _start_up(argv)
+    prepared = _prepare_session(store)
+    if prepared is None:
+        return 1
+    grab, old, catalog = prepared
+    from PySide6.QtWidgets import QApplication
+    app = QApplication(sys.argv if argv is None else argv)
+    from .ui.modern import theme                  # QFluentWidgets: developer interface only
+    theme.apply(app)
+    from . import maplib
     from .maps_app import MapSession
     from .ui.modern.window import ModernWindow
 
@@ -56,22 +144,8 @@ def main(argv=None):
             w.set_map(f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else ""), self.change_map)
             self.apply_identity(w.classic)
             self.window = w
-            if not react_preview.primary():
-                w.show()
-            self.preview = react_preview.open_preview(w)      # None unless opted in; read-only, closes with w
-            if self.preview is None and not w.isVisible():
-                w.show()                                      # React could not open: the Qt window is the fallback
+            w.show()
 
-    catalog = None
-    if maplib.lab_mode():                         # Cosmic lab: start-up identity = client-scoped catalog map id
-        try:
-            from . import geometry_catalog as GC
-            from .map_titles import MapTitleStore
-            catalog = GC.Catalog(GC.ROOT, user_titles=MapTitleStore())
-        except Exception as e:                    # a broken catalog never blocks the start: pack titles as before
-            logging.getLogger("msbot.ui").warning("map catalog unavailable at start-up (%s) - pack titles used", e)
-    from . import character_profile as CP          # step 4: one character profile, independent of maps
-    CP.migrate(store, old)
     session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
                             catalog=catalog, client="cosmic" if catalog is not None else None)
     if not session.start():

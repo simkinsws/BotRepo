@@ -79,10 +79,11 @@ MIGRATION_STAGING = ".migration_staging"
 MIGRATION_PROGRESS = "progress.json"
 RUN_NAME = re.compile(r"\d+-[0-9a-f]{8}")
 RB8_CATALOG = "rb8_catalog"                            # the bundled R-B8 catalog (development: rb8.diagnostics.DEV_CATALOG)
+WEB_UI = "msbot/ui/web"                                 # the React interface (webui: npm run build; git-ignored)
 # Read-only files a frozen build must bundle, relative to the bundle root. Fonts: none - the interface uses the
 # system's Segoe UI and OpenCV's built-in Hershey fonts.
 BUNDLED_RESOURCES = ("maps", "library", "lab_titles", "geometry_catalog", "msbot/assets",
-                     "msbot/native/rb8_norm2.dll", RB8_CATALOG)
+                     "msbot/native/rb8_norm2.dll", RB8_CATALOG, WEB_UI)
 RELEASE_ENV = "MSBOT_RELEASE"
 RECORDING_ENV = "MSBOT_DIAGNOSTIC_RECORDING"     # development / lab only: "0" switches the recordings off
 USER_CONSENT = object()                          # passed as `source` by the control that asked the user (release)

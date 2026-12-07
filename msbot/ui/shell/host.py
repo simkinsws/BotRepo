@@ -1,0 +1,408 @@
+"""React shell host: THE customer window (V1 React UI, 2026-12-07). Replaces the React preview (react_preview.py is a
+thin compatibility shim now) and, for the customer, the QFluentWidgets window.
+
+A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the React build in a QWebEngineView:
+- hardened as the preview was: an off-the-record profile (nothing stored on disk), navigation locked to the build
+  folder, no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
+  a V8 heap cap (prepare()), and NO QWebChannel;
+- page -> Python: ONE console line "MSBOT_CMD {json}" from the local page, checked by msbot/ui/command_bridge.py;
+- Python -> page: runJavaScript of window.__msbotPush(channel, payload) (bridge contract v1, msbot/ui/shell/__init__.py)
+  and the existing globals (__msbotSnapshot, __msbotMap, __msbotPages, __msbotReply, __msbotCatalogMap,
+  __msbotLogHistory);
+- prompts (msbot.ui.prompts) are answered in the page: the shell registers its ReactPresenter at start;
+- phases: "choose_map" (the map chooser: rows with picture, game detection and the monsters to hunt; Find my map) and
+  "main" (one map open: the hidden classic controller MainWindow, the AppFacade, the StatusService);
+- closing the shell closes the app as the Qt window did: the open prompt ends "closed", then classic.close() (capture
+  and farming stopped, keys released, settings saved).
+
+Extension commands (calibration, Monster Wizard): when msbot.ui.calibration_commands exists, its handlers(ctx) is called
+once at start; it returns {"<prefix>.<name>": handler(args) -> detail str} and the names are registered with
+CommandBridge.extend (grouped by prefix). ctx is an ExtensionContext:
+- ctx.controller: the classic MainWindow of the open map, or None while the chooser shows (extension commands are only
+  called while a map is open; the controller changes on Change map, so read it on every call);
+- ctx.push(channel, payload): one message to the page (window.__msbotPush(channel, payload)); payload JSON-safe; the
+  bridge's own channels (app, prompt, prompt_closed) are refused;
+- ctx.prompts: the msbot.ui.prompts module (info / warning / error / confirm / choice / text_input / notify), answered
+  by the page; a question blocks in a nested event loop until it is answered (prefer asking outside a handler, e.g.
+  after a QTimer.singleShot(0, ...)).
+Qt WebEngine is imported on first use only."""
+import json
+import logging
+import os
+import time
+from collections import deque
+from pathlib import Path
+
+from ... import release
+from .. import prompts as P
+
+log = logging.getLogger("msbot.ui.shell")
+
+ENV = "MSBOT_REACT_PREVIEW"          # development only: another React build folder (ignored in a release build)
+JS_HEAP_MB = 128                     # V8 old-space cap (measured 2026-11-27: ~10 MB retained, lazy GC up to ~550 MB)
+TITLE = "MS Farm Bot"
+TICK_MS = 250                        # the session tick (AppFacade.session_tick), as the Qt window's timer
+RESERVED = ("app", "prompt", "prompt_closed")      # the bridge's own channels: not for extensions
+
+
+def build_dir(env=None):
+    """The React build folder: release -> the bundled msbot/ui/web (MSBOT_REACT_PREVIEW ignored); development ->
+    MSBOT_REACT_PREVIEW when set, else the checkout's msbot/ui/web (webui: npm run build)."""
+    env = os.environ if env is None else env
+    if not release.is_release(env):
+        v = env.get(ENV, "").strip()
+        if v:
+            return Path(v)
+    return release.resource_path(release.WEB_UI)
+
+
+def available(folder):
+    return folder is not None and (Path(folder) / "index.html").is_file()
+
+
+def prepare():
+    """Call BEFORE the QApplication is created (Qt WebEngine must be imported first)."""
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    if "max-old-space-size" not in flags:
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + f" --js-flags=--max-old-space-size={JS_HEAP_MB}").strip()
+    import PySide6.QtWebEngineWidgets  # noqa: F401
+    return True
+
+
+def allowed(path, root):
+    """True when the local file `path` is inside the build folder `root` (None: not a local file)."""
+    if not path:
+        return False
+    p, r = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+
+
+def _json(obj):
+    return json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+
+
+def js_call(fn, obj):
+    """One call of an existing page global (ASCII-only JSON is a valid JS expression)."""
+    return "window.%s&&window.%s(%s)" % (fn, fn, _json(obj))
+
+
+def push_js(channel, payload):
+    return "window.__msbotPush&&window.__msbotPush(%s,%s)" % (_json(channel), _json(payload))
+
+
+def deliver_js(channel, payload):
+    """As push_js, but the script's value is true only when the page's __msbotPush took the message."""
+    return ("(function(){try{if(typeof window.__msbotPush!=='function')return false;"
+            "window.__msbotPush(%s,%s);return true}catch(e){return false}})()" % (_json(channel), _json(payload)))
+
+
+def to_js(snapshot_json):
+    """One JS call carrying a published status snapshot (ASCII-only JSON text)."""
+    return "window.__msbotSnapshot&&window.__msbotSnapshot(%s)" % snapshot_json
+
+
+class ExtensionContext:
+    """What msbot.ui.calibration_commands.handlers(ctx) receives (see the module text)."""
+
+    def __init__(self, shell):
+        self._shell = shell
+        self.prompts = P
+
+    @property
+    def controller(self):
+        m = self._shell.map
+        return m.classic if m is not None else None
+
+    def push(self, channel, payload):
+        if not isinstance(channel, str) or not channel or channel in RESERVED:
+            raise ValueError(f"channel not allowed: {channel!r}")
+        self._shell.push(channel, payload)
+
+
+def _qt():
+    from PySide6.QtCore import QObject, Qt, QTimer, QUrl
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+    return locals()
+
+
+def _classes():
+    q = _qt()
+    QWebEnginePage, QWidget, QObject = q["QWebEnginePage"], q["QWidget"], q["QObject"]
+
+    class HardenedPage(QWebEnginePage):
+        """Only the build folder may be shown; no new windows; console lines may carry commands."""
+
+        def __init__(self, profile, root, parent=None):
+            super().__init__(profile, parent)
+            self.root = os.path.abspath(root)
+            self.refused = []
+            self.on_command = None
+
+        def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+            ok = url.isLocalFile() and allowed(url.toLocalFile(), self.root)
+            if not ok:
+                self.refused.append(url.toString()); log.warning("React shell: navigation refused (%s)", url.toString())
+            return ok
+
+        def createWindow(self, _type):
+            return None
+
+        def javaScriptConsoleMessage(self, level, message, line, source):
+            u = q["QUrl"](source)
+            local = u.isLocalFile() and allowed(u.toLocalFile(), self.root)
+            if self.on_command is not None and self.on_command(message, local):
+                return
+            log.debug("React console: %s (%s:%s)", message, source, line)
+
+    class MapContext(QObject):
+        """The open map: .classic (the controller), .app (AppFacade). What the StatusService, PageData and the
+        CommandBridge read (as they read the developer ModernWindow)."""
+
+        def __init__(self, classic, app, parent=None):
+            super().__init__(parent)
+            self.classic, self.app = classic, app
+
+    class ReactShell(QWidget):
+        def __init__(self, folder, lab=False, version=None):
+            super().__init__(None)
+            from ...version import VERSION
+            from ..command_bridge import CommandBridge
+            from .presenter import ReactPresenter
+            self.setAttribute(q["Qt"].WidgetAttribute.WA_QuitOnClose, True)
+            self.root, self.lab, self.version = Path(folder), bool(lab), version or VERSION
+            self.loaded, self.phase, self.note, self.current, self.title = False, "choose_map", None, None, TITLE
+            self.rows, self.session, self.map, self.service = [], None, None, None
+            self.tokens, self._map_sent, self._closed = [], "-", False
+            self.tick_ms = deque(maxlen=20000)                       # main-thread cost of each status push (ms)
+            self.profile = q["QWebEngineProfile"](self)               # off-the-record: nothing stored on disk
+            self.page = HardenedPage(self.profile, folder, self)
+            s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
+            for name in ("LocalContentCanAccessRemoteUrls", "JavascriptCanOpenWindows", "JavascriptCanAccessClipboard",
+                         "PluginsEnabled", "LocalStorageEnabled", "PdfViewerEnabled", "NavigateOnDropEnabled",
+                         "ScreenCaptureEnabled", "JavascriptCanPaste"):
+                if hasattr(A, name):
+                    s.setAttribute(getattr(A, name), False)
+            self.view = q["QWebEngineView"](self)
+            self.view.setPage(self.page)
+            self.view.setContextMenuPolicy(q["Qt"].ContextMenuPolicy.NoContextMenu)
+            self.view.setAcceptDrops(False)
+            lay = q["QVBoxLayout"](self); lay.setContentsMargins(0, 0, 0, 0); lay.addWidget(self.view)
+            self.presenter = ReactPresenter(self.push, self._deliver, lambda: self.loaded and not self._closed)
+            self.bridge = CommandBridge(None, None, reply=lambda d: self._js("__msbotReply", d),
+                                        send_map=lambda p: self._js("__msbotCatalogMap", p),
+                                        clipboard=q["QGuiApplication"].clipboard(),
+                                        send_history=lambda lines: self._js("__msbotLogHistory", lines),
+                                        prompts=self.presenter, shell=self)
+            self.page.on_command = self.bridge.handle_console
+            self.ctx = ExtensionContext(self)
+            self.extensions = self._register_extensions()
+            P.register(self.presenter)
+            self.timer = q["QTimer"](self); self.timer.setInterval(TICK_MS); self.timer.timeout.connect(self._tick)
+            url = q["QUrl"].fromLocalFile(str((Path(folder) / "index.html").resolve()))
+            url.setQuery("bridge=qt&shell=1")
+            self.page.loadFinished.connect(self._loaded)
+            self.page.load(url)
+            self.setWindowTitle(TITLE)
+            self.resize(1280, 800)
+
+        # ------------------------------------------------------------ extensions
+        def _register_extensions(self):
+            import importlib.util
+            try:
+                present = importlib.util.find_spec("msbot.ui.calibration_commands") is not None
+            except (ImportError, ValueError):
+                present = False
+            if not present:
+                log.info("React shell: no calibration commands module")
+                return ()
+            try:
+                from .. import calibration_commands as CC
+                groups = {}
+                for name, fn in dict(CC.handlers(self.ctx)).items():
+                    groups.setdefault(str(name).split(".", 1)[0], {})[name] = fn
+                return tuple(n for prefix, g in sorted(groups.items()) for n in self.bridge.extend(prefix, g))
+            except Exception:
+                log.exception("React shell: the calibration commands could not be registered")
+                return ()
+
+        # ------------------------------------------------------------ to the page
+        def _js(self, fn, obj):
+            if self.loaded:
+                self.page.runJavaScript(js_call(fn, obj))
+
+        def push(self, channel, payload):
+            """One message on a channel (fire and forget). Nothing before the page has loaded."""
+            if self.loaded and not self._closed:
+                self.page.runJavaScript(push_js(channel, payload))
+
+        def _deliver(self, channel, payload, done):
+            if not self.loaded or self._closed:
+                done(False); return
+            self.page.runJavaScript(deliver_js(channel, payload), 0, lambda v: done(v is True))
+
+        def app_state(self):
+            return {"phase": self.phase, "title": self.title, "version": self.version, "lab": self.lab,
+                    "release": release.is_release(), "maps": list(self.rows) if self.phase == "choose_map" else [],
+                    "current_map": self.current, "note": self.note if self.phase == "choose_map" else None}
+
+        def push_app(self):
+            self.push("app", self.app_state())
+
+        def _loaded(self, ok):
+            # a REFUSED navigation also ends in loadFinished(False) while the page stays: only the first success counts
+            if not ok:
+                if not self.loaded:
+                    log.warning("React shell: the page did not load")
+                return
+            first = not self.loaded
+            self.loaded = True
+            if first:
+                self.push_app()
+                self._subscribe()
+
+        # ------------------------------------------------------------ phases
+        def chooser_ids(self):
+            return [r["id"] for r in self.rows] if self.phase == "choose_map" else []
+
+        def _row(self, pack_id):
+            return next((r for r in self.rows if r["id"] == pack_id), None) if self.phase == "choose_map" else None
+
+        def monster_ids(self, pack_id):
+            r = self._row(pack_id)
+            return [m["id"] for m in r["monsters"]] if r is not None else []
+
+        def set_monsters(self, pack_id, names):
+            """map.monsters: the ticks of one row (no push: the page already shows them; later pushes carry them)."""
+            if self._row(pack_id) is None or self.session is None:
+                return
+            self.session.set_ticks(pack_id, names)
+            on = set(names)
+            self.rows = [dict(r, monsters=[dict(m, checked=m["id"] in on) for m in r["monsters"]])
+                         if r["id"] == pack_id else r for r in self.rows]
+
+        def detect_map(self):
+            if self.phase == "choose_map" and self.session is not None:
+                self.session.detect_map()
+
+        def set_detected(self, pack_id):
+            """Find my map's result: the rows' detection; the recognised map becomes the selected one."""
+            if self.phase != "choose_map":
+                return
+            self.rows = [dict(r, detected=r["id"] == pack_id) for r in self.rows]
+            r = self._row(pack_id)
+            if r is not None:
+                self.current = r["id"]
+            self.push_app()
+
+        def show_chooser(self, note=None):
+            """Phase "choose_map": the rows (picture, detection, monsters) from the session."""
+            self.phase, self.note, self.current = "choose_map", note, None
+            self.rows = self.session.chooser_rows() if self.session is not None else []
+            last = self.session.last_choice() if self.session is not None else None
+            self.current = next((r["id"] for r in self.rows if r["id"] == last), None)
+            self.title = TITLE + " - choose your map"
+            self.setWindowTitle(self.title)
+            self.push_app()
+
+        def choose_map(self, pack_id):
+            if self.phase == "choose_map" and self.session is not None:
+                self.session.open_choice(pack_id)
+
+        def attach(self, classic, map_text, current, title):
+            """Phase "main": the map's controller (hidden), its AppFacade and StatusService. current: the open map's id
+            (the "app" channel's current_map)."""
+            from .. import status_service
+            from .facade import AppFacade
+            app = AppFacade(classic)
+            app.set_map(map_text, self.session.change_map if self.session is not None else None)
+            self.map = MapContext(classic, app, self)
+            self.service = status_service.for_window(self.map)
+            self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")
+            self.phase, self.current, self.rows, self.note, self.title = "main", current, [], None, title
+            self._map_sent = "-"
+            self.setWindowTitle(title)
+            self.timer.start()
+            self.push_app()
+            self._subscribe()
+
+        def detach(self):
+            """The map closes (Change map): status off, no command reaches its controller."""
+            self.timer.stop()
+            self._unsubscribe()
+            if self.service is not None and not self.service.closed:
+                self.service.stop()
+            self.bridge.detach()
+            if self.map is not None:
+                self.map.deleteLater()
+            self.map = self.service = None
+            self._map_sent = "-"
+
+        def quit(self):
+            self.close()
+
+        # ------------------------------------------------------------ status
+        def _subscribe(self):
+            svc = self.service
+            if not self.loaded or svc is None or svc.closed or self.tokens:
+                return
+            self.tokens = [t for t in (svc.subscribe(self._push_status, owner=self),
+                                       svc.subscribe_pages(self._push_pages, owner=self)) if t is not None]
+
+        def _unsubscribe(self):
+            svc = self.service
+            if svc is not None and not svc.closed:
+                for t in self.tokens:
+                    svc.unsubscribe(t)
+            self.tokens = []
+
+        def _push_status(self, snap):
+            if not self.loaded or self._closed:
+                return
+            t = time.perf_counter()
+            mp = getattr(self.service, "map_preview", None)
+            mid = mp.last_id if mp is not None else None
+            if mid != self._map_sent:                                  # the static map picture: once per map
+                self._map_sent = mid
+                self._js("__msbotMap", mp.payload(mid) if mp is not None else None)
+            self.page.runJavaScript(to_js(snap.json))                  # fire and forget
+            self.tick_ms.append((time.perf_counter() - t) * 1000.0)
+
+        def _push_pages(self, text):
+            if self.loaded and not self._closed:
+                self.page.runJavaScript("window.__msbotPages&&window.__msbotPages(%s)" % text)
+
+        def _tick(self):
+            if self.map is not None:
+                try:
+                    self.map.app.session_tick()                       # session lifecycle, as the Qt window's timer
+                except Exception:
+                    log.exception("session tick failed")
+
+        # ------------------------------------------------------------ closing = closing the application
+        def closeEvent(self, e):
+            if not self._closed:
+                self._closed = True
+                self.presenter.close()                                 # an open prompt ends "closed" (no answer)
+                P.unregister(self.presenter)
+                self.timer.stop()
+                classic = self.map.classic if self.map is not None else None
+                self._unsubscribe()
+                if self.service is not None and not self.service.closed:
+                    self.service.stop()
+                if classic is not None:
+                    classic.close()               # stops capture / farming, releases keys, saves settings (as before)
+            super().closeEvent(e)
+
+    return HardenedPage, MapContext, ReactShell
+
+
+def __getattr__(name):                                                # Qt WebEngine classes only on first use
+    if name in ("HardenedPage", "MapContext", "ReactShell"):
+        if "ReactShell" not in globals():
+            page, ctx, shell = _classes()
+            globals().update(HardenedPage=page, MapContext=ctx, ReactShell=shell)
+        return globals()[name]
+    raise AttributeError(name)

@@ -37,7 +37,7 @@ class Clip:
         self.text = t
 
 
-GAMEPLAY = ("start", "stop", "connect", "disconnect", "mode.set", "watching.set", "calibrate", "map.change",
+GAMEPLAY = ("start", "stop", "connect", "disconnect", "mode.set", "watching.set", "calibrate", "ui.show",
             "monster.wizard", "overlay.set", "geometry.set", "farm.attack", "input.key", "estop.disable",
             "settings.delete", "eval", "__import__", "", "logs.copy ")
 
@@ -60,7 +60,8 @@ class Bridge(unittest.TestCase):
 
     def test_allowlist_is_exactly_the_non_gameplay_actions(self):
         self.assertEqual(set(self.b.HANDLERS), {"logs.copy", "logs.export", "map.preview", "diag.copy",
-                                                "alerts.copy_channel", "ui.show", "logs.history",
+                                                "alerts.copy_channel", "logs.history", "prompt.answer",
+                                                "map.choose", "map.monsters", "map.detect", "map.change", "app.quit",
                                                 "alerts.new_channel", "alerts.test", "ui.open_dialog", "alerts.set_channel",
                                                 "farm.start", "farm.stop", "estop.trigger", "estop.reset",
                                                 "settings.set", "capture.connect", "capture.disconnect",
@@ -137,22 +138,30 @@ class Bridge(unittest.TestCase):
         dg = PageData(self.w, self.svc.map_preview).diagnostics()
         self.assertEqual((dg["file"], dg["scale"]), (c.file_path, c.scale_chk.isChecked()))
 
-    def test_native_dialogs_open_through_the_controller_methods(self):
-        """R2: the EXISTING dialogs via the controller's own methods, after the reply; nothing else is reachable."""
+    def test_dialogs_open_through_the_controller_methods(self):
+        """V1: the start-up checks (an "info" prompt) via the controller's own method, after the reply. Calibration and
+        the Monster Wizard are React screens (extension commands): no dialog opener. The OS file dialog and the lab's
+        map title wizard are development only (refused in a release build); ui.show is gone."""
+        from unittest import mock
         c = self.c; called = []
-        for meth in ("monster_wizard", "calibrate", "diagnostics", "calibrate_map_title"):
+        for meth in ("monster_wizard", "calibrate", "diagnostics", "calibrate_map_title", "choose_file"):
             setattr(c, meth, (lambda m=meth: called.append(m)))
-        for name, meth in (("monster_wizard", "monster_wizard"), ("calibration", "calibrate"),
-                           ("startup_checks", "diagnostics")):
-            r = self.cmd("ui.open_dialog", {"name": name}); self.assertTrue(r["ok"], r)
-            self.assertEqual(called, [])                                   # not inside the bridge call ...
-            pump(lambda: called, 2); self.assertEqual(called, [meth]); called.clear()   # ... but right after
+        r = self.cmd("ui.open_dialog", {"name": "startup_checks"}); self.assertTrue(r["ok"], r)
+        self.assertEqual(called, [])                                       # not inside the bridge call ...
+        pump(lambda: called, 2); self.assertEqual(called, ["diagnostics"]); called.clear()   # ... but right after
         lab = getattr(c, "geometry_chk", None) is not None
         r = self.cmd("ui.open_dialog", {"name": "map_title_wizard"}); self.assertEqual(r["ok"], lab)
-        for args in ({"name": "change_map"}, {"name": "farm"}, {}, {"name": "calibration", "x": 1}, {"name": "classic"}):
+        self.assertTrue(self.cmd("ui.open_dialog", {"name": "choose_file"})["ok"])
+        pump(lambda: "choose_file" in called, 2); called.clear()
+        with mock.patch.dict(os.environ, {"MSBOT_RELEASE": "1"}):          # the customer path: no native dialog
+            for name in ("choose_file", "map_title_wizard"):
+                r = self.cmd("ui.open_dialog", {"name": name}); self.assertFalse(r["ok"], name)
+            self.assertTrue(self.cmd("ui.open_dialog", {"name": "startup_checks"})["ok"])
+        pump(lambda: called, 2); self.assertEqual(called, ["diagnostics"])
+        for args in ({"name": "change_map"}, {"name": "farm"}, {}, {"name": "calibration"}, {"name": "monster_wizard"},
+                     {"name": "startup_checks", "x": 1}, {"name": "classic"}):
             self.assertFalse(self.cmd("ui.open_dialog", args)["ok"], args)
-        self.w.hide(); self.assertTrue(self.cmd("ui.show", {"page": "dashboard"})["ok"])
-        self.assertTrue(self.w.isVisible())                                # a hidden (React-primary) window is shown
+        self.assertIn("not allowed", self.cmd("ui.show", {"page": "dashboard"})["detail"])
 
     def test_allowed_actions_do_only_their_ui_job(self):
         c, f = self.c, self.c.farm
@@ -182,13 +191,187 @@ class Bridge(unittest.TestCase):
             r = self.cmd("alerts.copy_channel"); self.assertTrue(r["ok"])
             self.assertEqual(self.clip.text, "my-private-channel-123")
             self.assertNotIn("my-private-channel-123", json.dumps(self.replies))      # never back to the page
-            self.assertTrue(self.cmd("ui.show", {"page": "logs"})["ok"])
-            self.assertIs(self.w.stack.currentWidget(), self.w.pages["logs"])
         finally:
             for (obj, n), v in saved.items():
                 setattr(obj, n, v)
         self.assertEqual(c.settings_model.values(), before)                          # no setting changed
         c.stop()
+
+
+# ------------------------------------------------------------------------------------------ bridge contract v1
+class FakePrompts:
+    """The React presenter's bridge API: pending + answer(id, key, text) -> None (accepted) or the refusal."""
+
+    def __init__(self):
+        self.pending, self.calls = None, []
+
+    def answer(self, pid, key, text=None):
+        self.calls.append((pid, key, text))
+        return None if self.pending is not None and pid == self.pending else "no open question with this id"
+
+
+class FakeShell:
+    def __init__(self):
+        self.ids, self.mons, self.calls = ["a_map", "b_map"], {"a_map": ["snail", "slime"], "b_map": []}, []
+
+    def chooser_ids(self):
+        return list(self.ids)
+
+    def monster_ids(self, pid):
+        return list(self.mons.get(pid, ()))
+
+    def set_monsters(self, pid, names):
+        self.calls.append(("monsters", pid, list(names)))
+
+    def detect_map(self):
+        self.calls.append(("detect",))
+
+    def choose_map(self, pid):
+        self.calls.append(("choose", pid))
+
+    def quit(self):
+        self.calls.append(("quit",))
+
+
+class Contract(unittest.TestCase):
+    """Contract v1 commands, the phase rule, the open-prompt rule and the extension API with fakes (no Qt window)."""
+
+    def setUp(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        self.replies, self.t, self.later = [], [0.0], []
+        self.prompts, self.shell = FakePrompts(), FakeShell()
+        self.b = CB.CommandBridge(None, None, self.replies.append, clock=lambda: self.t[0], prompts=self.prompts,
+                                  shell=self.shell)
+        self.b._later = lambda fn, *a: self.later.append((fn, a))           # deferred calls recorded, run by hand
+        self.app = NS(can_change_map=True, change_map=mock.Mock(), start=mock.Mock(), stop=mock.Mock())
+        estop = NS(latched=False, reason="", trigger=mock.Mock())
+        self.classic = NS(settings_model=NS(mode="movement_only"), farm=NS(estop=estop, loop=None))
+        self.win = NS(app=self.app, classic=self.classic)
+
+    def cmd(self, cmd, args=None, rid=1):
+        self.t[0] += 0.2
+        self.b.handle(json.dumps({"id": rid, "cmd": cmd, **({} if args is None else {"args": args})}))
+        return self.replies[-1]
+
+    def run_later(self):
+        calls, self.later[:] = list(self.later), []
+        for fn, a in calls:
+            fn(*a)
+
+    def test_without_a_map_only_the_chooser_prompts_and_quit_are_reachable(self):
+        for cmd in ("farm.start", "farm.stop", "estop.trigger", "logs.copy", "map.change", "settings.set", "diag.copy"):
+            self.assertIn("open a map first", self.cmd(cmd)["detail"], cmd)
+        self.assertTrue(self.cmd("map.detect", {})["ok"])
+        self.assertTrue(self.cmd("map.monsters", {"id": "a_map", "checked": ["slime"]})["ok"])
+        self.assertTrue(self.cmd("map.choose", {"id": "a_map"})["ok"])
+        self.assertTrue(self.cmd("app.quit", {})["ok"])
+        self.assertEqual(self.shell.calls, [("monsters", "a_map", ["slime"])])   # set at once (no window, no key)
+        self.run_later()
+        self.assertEqual(self.shell.calls[1:], [("detect",), ("choose", "a_map"), ("quit",)])
+
+    def test_chooser_commands_are_strictly_validated(self):
+        for args in ({"id": "c_map", "checked": []}, {"id": "a_map", "checked": ["bat"]},
+                     {"id": "a_map", "checked": "snail"}, {"id": "a_map", "checked": ["snail", "snail"]},
+                     {"id": "a_map", "checked": [1]}, {"id": "a_map"}, {"id": "a_map", "checked": [], "x": 1},
+                     {"id": 5, "checked": []}, {"id": "a_map", "checked": ["x" * 65]},
+                     {"id": "a_map", "checked": ["snail"] * (CB.CHECKED_MAX + 1)}):
+            self.assertFalse(self.cmd("map.monsters", args)["ok"], args)
+        self.assertTrue(self.cmd("map.monsters", {"id": "b_map", "checked": []})["ok"])     # untick all: allowed
+        for args in ({"id": "c_map"}, {"id": ""}, {"id": 3}, {}, {"id": "a_map", "x": 1}):
+            self.assertFalse(self.cmd("map.choose", args)["ok"], args)
+        for cmd in ("map.detect", "app.quit"):
+            self.assertFalse(self.cmd(cmd, {"x": 1})["ok"], cmd)
+        self.assertEqual(self.shell.calls, [("monsters", "b_map", [])]); self.run_later(); self.assertEqual(self.later, [])
+        no_shell = CB.CommandBridge(None, None, self.replies.append, clock=lambda: self.t[0])
+        for cmd, args in (("map.choose", {"id": "a_map"}), ("map.detect", {}), ("app.quit", {}),
+                          ("map.monsters", {"id": "a_map", "checked": []})):
+            self.t[0] += 0.2; no_shell.handle(json.dumps({"id": 1, "cmd": cmd, "args": args}))
+            self.assertFalse(self.replies[-1]["ok"], cmd)
+
+    def test_with_a_map_open_the_chooser_is_closed_and_map_change_is_the_launchers_flow(self):
+        self.b.attach(self.win, None)
+        for cmd, args in (("map.choose", {"id": "a_map"}), ("map.detect", {}),
+                          ("map.monsters", {"id": "a_map", "checked": []})):
+            self.assertIn("a map is open", self.cmd(cmd, args)["detail"], cmd)
+        self.assertTrue(self.cmd("map.change", {})["ok"]); self.app.change_map.assert_not_called()
+        self.run_later(); self.app.change_map.assert_called_once_with()
+        self.app.can_change_map = False
+        self.assertIn("not available", self.cmd("map.change", {})["detail"])
+        self.assertFalse(self.cmd("map.change", {"x": 1})["ok"])
+        self.b.detach()
+        self.assertIn("open a map first", self.cmd("farm.start")["detail"])
+
+    def test_every_mode_reaches_the_controllers_own_start(self):
+        """Parity (V1): no React-only Practice rule. The bridge refuses only what the Qt Start button refuses
+        (emergency stop latched, already running); every other gate is FarmPanel.start_farm's, after the reply."""
+        self.b.attach(self.win, None)
+        for mode in ("dry_run", "movement_only", "attack"):
+            self.classic.settings_model.mode = mode
+            r = self.cmd("farm.start"); self.assertTrue(r["ok"], r); self.assertIn(mode, r["detail"])
+        self.app.start.assert_not_called(); self.run_later(); self.assertEqual(self.app.start.call_count, 3)
+        self.classic.farm.estop.latched = True
+        self.assertIn("latched", self.cmd("farm.start")["detail"]); self.run_later()
+        self.assertEqual(self.app.start.call_count, 3)
+
+    def test_while_a_prompt_is_open_only_safe_commands_pass(self):
+        self.b.attach(self.win, None)
+        self.prompts.pending = 7
+        for cmd in ("farm.start", "settings.set", "map.change", "capture.connect", "setup.save"):
+            self.assertIn("answer it first", self.cmd(cmd)["detail"], cmd)
+        self.assertTrue(self.cmd("estop.trigger")["ok"]); self.classic.farm.estop.trigger.assert_called_once()
+        self.assertTrue(self.cmd("farm.stop")["ok"])
+        self.assertTrue(self.cmd("prompt.answer", {"id": 7, "key": "yes"})["ok"])
+        self.assertEqual(self.prompts.calls[-1], (7, "yes", None))
+
+    def test_prompt_answer_validation_and_refusals(self):
+        self.prompts.pending = 4
+        for args in ({"id": 4}, {"key": "yes"}, {"id": "4", "key": "yes"}, {"id": True, "key": "yes"},
+                     {"id": 4, "key": 1}, {"id": 4, "key": ""}, {"id": 4, "key": "k" * 41},
+                     {"id": 4, "key": "ok", "text": 5}, {"id": 4, "key": "ok", "text": "x" * (CB.TEXT_MAX + 1)},
+                     {"id": 4, "key": "ok", "extra": 1}):
+            self.assertFalse(self.cmd("prompt.answer", args)["ok"], args)
+        self.assertEqual(self.prompts.calls, [])                             # the presenter never saw them
+        r = self.cmd("prompt.answer", {"id": 3, "key": "yes"})
+        self.assertFalse(r["ok"]); self.assertIn("no open question", r["detail"])   # the presenter's own refusal
+        self.assertTrue(self.cmd("prompt.answer", {"id": 4, "key": None})["ok"])
+        self.assertTrue(self.cmd("prompt.answer", {"id": 4, "key": "ok", "text": "x" * CB.TEXT_MAX})["ok"])
+        bare = CB.CommandBridge(None, None, self.replies.append, clock=lambda: self.t[0])
+        bare.handle(json.dumps({"id": 1, "cmd": "prompt.answer", "args": {"id": 4, "key": "yes"}}))
+        self.assertFalse(self.replies[-1]["ok"])
+
+    def test_extensions_pass_the_same_checks_and_audit(self):
+        seen = []
+
+        def ok(a):
+            seen.append(a); return "done"
+
+        def bad(a):
+            raise CB.Rejected("bad step")
+
+        def boom(a):
+            raise RuntimeError("bug")
+        names = self.b.extend("calib", {"calib.open": ok, "calib.bad": bad, "calib.boom": boom})
+        self.assertEqual(names, ("calib.bad", "calib.boom", "calib.open"))
+        self.assertEqual(self.b.extensions["calib"], names)
+        for prefix, handlers in (("calib", {"calib.x": ok}), ("farm", {"farm.x": ok}), ("Calib2", {"Calib2.x": ok}),
+                                 ("monster", {"calib.open": ok}), ("monster", {"monster": ok}),
+                                 ("monster", {"monster.x": "not callable"}), ("monster", {"monster.Bad": ok}),
+                                 ("m", {"m.x": ok}), (5, {})):
+            with self.assertRaises(ValueError, msg=(prefix, handlers)):
+                self.b.extend(prefix, handlers)
+        self.assertNotIn("monster.x", self.b.HANDLERS)
+        self.assertIn("open a map first", self.cmd("calib.open", {"a": 1})["detail"])   # the phase rule applies
+        self.b.attach(self.win, None)
+        self.assertEqual(self.cmd("calib.open", {"a": 1})["detail"], "done"); self.assertEqual(seen, [{"a": 1}])
+        r = self.cmd("calib.bad", {}); self.assertFalse(r["ok"]); self.assertEqual(r["detail"], "bad step")
+        r = self.cmd("calib.boom", {}); self.assertFalse(r["ok"]); self.assertIn("RuntimeError", r["detail"])
+        self.prompts.pending = 1
+        self.assertIn("answer it first", self.cmd("calib.open", {})["detail"])
+        self.assertEqual(seen, [{"a": 1}])
+        self.assertEqual([x[:2] for x in self.b.audit][-5:], [("calib.open", False), ("calib.open", True),
+                                                            ("calib.bad", False), ("calib.boom", False),
+                                                            ("calib.open", False)])
 
 
 if __name__ == "__main__":

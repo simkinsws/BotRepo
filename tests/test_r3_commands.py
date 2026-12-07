@@ -1,7 +1,9 @@
-"""R3: bot controls from React, approved scope = controlled Cosmic Lab PRACTICE. Every command calls the existing
-controller method; all gates stay in Python; Walk modes cannot be selected or started from React; the emergency stop
-is the engine-side latch (synchronous, independent of the page). Offline: fake window API, keyboard patched - no
-real input is ever possible."""
+"""R3 / V1 (2026-12-07): bot controls from React. Every command calls the existing controller method; all gates stay
+in Python. V1: the React UI is the customer interface, so it offers every mode the Qt window offers (the R3
+Practice-only rule is removed) and FarmPanel.start_farm alone decides (input gate, "I am watching", emergency stop,
+key-release guard, the movement / attack confirmation - fail closed). The emergency stop is the engine-side latch
+(synchronous, independent of the page). Offline: fake window API, keyboard patched, a fake key-release guard - no real
+input is ever possible."""
 import json
 import os
 import shutil
@@ -34,6 +36,9 @@ class R3(unittest.TestCase):
         self.c = self.w.classic; self.f = self.c.farm
         self.f.warn = self.warned = mock.Mock(); self.f.confirm = mock.Mock(return_value=True)
         self.f.input_blocked = lambda hwnd: None
+        from tests.test_farm_ui import FakeGuard                     # no UI test may arm a real guard
+        self.guards = []
+        self.f.release_guard = lambda keys, log: (self.guards.append(FakeGuard(keys, log)), self.guards[-1])[1]
         self.replies, self.t = [], [0.0]
         self.b = CB.CommandBridge(self.w, SS.for_window(self.w), self.replies.append, clock=lambda: self.t[0])
         kb = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); self.kb = kb.start(); self.addCleanup(kb.stop)
@@ -57,13 +62,24 @@ class R3(unittest.TestCase):
         self.assertTrue(self.cmd("farm.stop")["ok"]); pump(lambda: not self.running(), 3)
         self.assertFalse(self.running()); self.kb.assert_not_called()
 
-    def test_walk_modes_cannot_be_selected_or_started_here(self):
-        for m in ("movement_only", "attack"):
-            self.assertIn("only Practice", self.cmd("settings.set", {"name": "mode", "value": m})["detail"])
-        self.assertEqual(self.c.settings_model.mode, "dry_run")
-        self.f.mode.setCurrentIndex(1)                                   # Walk only chosen in the MAIN window
-        self.assertIn("only Practice", self.cmd("farm.start")["detail"])
-        pump(lambda: False, 0.5); self.assertFalse(self.running()); self.kb.assert_not_called()
+    def test_walk_modes_reach_only_the_controllers_own_gates(self):
+        """Parity: a Walk mode is selected and started from React; whether it may run is decided ONLY by start_farm."""
+        for m in ("movement_only", "attack", "dry_run", "movement_only"):
+            self.assertTrue(self.cmd("settings.set", {"name": "mode", "value": m})["ok"], m)
+        self.assertEqual(self.c.settings_model.mode, "movement_only")
+        self.assertFalse(self.cmd("settings.set", {"name": "mode", "value": "fly"})["ok"])
+        self.assertTrue(self.cmd("capture.connect")["ok"]); pump(lambda: self.c.worker and self.c.worker.latest(), 6)
+        self.assertTrue(self.cmd("farm.start")["ok"]); pump(lambda: False, 0.5)       # gate: "I am watching"
+        self.assertFalse(self.running()); self.assertIn("watching", self.warned.call_args[0][0])
+        self.assertEqual(self.guards, [])                                # refused before the guard was armed
+        self.cmd("settings.set", {"name": "watching", "value": True})
+        self.f.confirm = mock.Mock(return_value=False)                   # the confirmation: no (or no answer)
+        self.assertTrue(self.cmd("farm.start")["ok"]); pump(lambda: self.f.confirm.called, 3)
+        pump(lambda: False, 0.3)
+        self.f.confirm.assert_called_once(); self.assertIn("Movement only", self.f.confirm.call_args[0][0])
+        self.assertFalse(self.running()); self.assertEqual(len(self.guards), 1)
+        self.assertEqual(self.guards[0].events, ["start", "disarm"])     # fail closed: guard disarmed, nothing sent
+        self.kb.assert_not_called()
 
     def test_emergency_stop_is_the_engine_latch_and_reset_goes_through_the_controller(self):
         self.cmd("farm.start"); pump(self.running, 6)
@@ -107,16 +123,20 @@ class R3(unittest.TestCase):
             self.assertFalse(self.c.worker.running)
         self.kb.assert_not_called()
 
-    def test_change_map_uses_the_launchers_own_button_and_only_when_offered(self):
-        self.assertIn("not available", self.cmd("ui.open_dialog", {"name": "change_map"})["detail"])
+    def test_change_map_uses_the_launchers_own_flow_and_only_when_offered(self):
+        self.assertIn("not available", self.cmd("map.change", {})["detail"])
         hit = mock.Mock(); self.w.set_map("Henesys", hit)                # what the launcher does
-        self.assertTrue(self.cmd("ui.open_dialog", {"name": "change_map"})["ok"]); hit.assert_called_once()
+        self.assertTrue(self.cmd("map.change", {})["ok"]); hit.assert_called_once()
+        self.assertFalse(self.cmd("ui.open_dialog", {"name": "change_map"})["ok"])
         self.kb.assert_not_called()
 
     def test_save_setup_and_choose_file_call_the_qt_methods(self):
         with mock.patch.object(self.c, "save_profile") as sp, mock.patch.object(self.c, "choose_file") as cf:
             self.assertTrue(self.cmd("setup.save")["ok"]); sp.assert_called_once_with()
             self.assertTrue(self.cmd("ui.open_dialog", {"name": "choose_file"})["ok"]); cf.assert_called_once()
+            with mock.patch.dict(os.environ, {"MSBOT_RELEASE": "1"}):    # no native dialog on the customer path
+                self.assertFalse(self.cmd("ui.open_dialog", {"name": "choose_file"})["ok"])
+            cf.assert_called_once()
         self.assertFalse(self.cmd("setup.save", {"x": 1})["ok"])
 
     def test_capture_settings_reach_the_classic_widgets_only_while_disconnected(self):
