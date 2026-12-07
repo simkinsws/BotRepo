@@ -1,11 +1,15 @@
 /* Mini: a small always-visible monitor window next to the game (width < 520 or height < 360), as in the prototype.
-   Status headline, 2x2 Game / HP / Monsters / Map, one-line warning, Start / Stop, Emergency stop (F12) full width. */
+   Status headline, 2x2 Game / HP / Monsters / Map, the session statistics strip (F-15: EXP, EXP/h, levels gained,
+   level, EXP %, MP from the app's "dash" channel; unknown "—", a lower bound "≥n"), one-line warning, Start / Stop,
+   Emergency stop (F12) full width. */
 import { AlertTriangle, OctagonX } from "lucide-react";
 import { Dot, TONE_BG, TONE_TEXT, headText } from "@/components/common";
 import { EstopButton, MODE_NAME, ResetEstopButton, StartStop, useCtl } from "@/components/controls";
 import { FreshPill, StaleBanner, type Fresh } from "@/components/status";
 import { cn } from "@/lib/utils";
 import type { Model, Tile } from "./dashboard-model";
+import { UNKNOWN, miniCells } from "./dashboard/stats";
+import { useDash } from "./dashboard/use-dash";
 
 function MiniStat({ t }: { t: Tile | undefined }) {
   if (!t) return <div className="rounded-lg border border-dashed border-border bg-card px-2 py-1 text-[11px] text-faint">-</div>;
@@ -24,6 +28,21 @@ function MiniStat({ t }: { t: Tile | undefined }) {
 }
 
 const MINI_GRID = ["game", "hp", "monsters", "map"];
+
+/* the session statistics: 3 x 2 compact cells; the full text (a range, why a value is unknown) is the tooltip */
+function MiniSession() {
+  const cells = miniCells(useDash());
+  return (
+    <div className="grid grid-cols-3 gap-x-2 gap-y-0.5 rounded-lg border border-border bg-card px-2 py-1">
+      {cells.map((c) => (
+        <div key={c.key} className="min-w-0" title={c.title}>
+          <div className="text-[10px] leading-none text-faint">{c.label}</div>
+          <div className={cn("truncate text-[12px] font-semibold leading-tight tabular-nums", c.value === UNKNOWN && "font-normal text-faint")}>{c.value}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function MiniView({ s, mapShort, stale, fresh }: { s: Model; mapShort: string; stale: string | null; fresh: Fresh | null }) {
   const c = useCtl(); const latched = !!c?.latched;
@@ -44,6 +63,7 @@ export function MiniView({ s, mapShort, stale, fresh }: { s: Model; mapShort: st
       <div className={cn("grid grid-cols-2 gap-1.5", stale && "opacity-45 grayscale")}>
         {MINI_GRID.map((k) => <MiniStat key={k} t={s.tiles.find((t) => t.key === k)} />)}
       </div>
+      <div className={cn(stale && "opacity-45 grayscale")}><MiniSession /></div>
       {stale ? <StaleBanner text={stale} small /> : latched ? (
         <div className="flex items-start gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-danger" title={s.detail}>
           <OctagonX className="mt-px size-3.5 shrink-0" /><span className="line-clamp-2">{s.detail}</span>

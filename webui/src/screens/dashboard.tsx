@@ -1,7 +1,7 @@
 /* Dashboard, Full (>= 1100 px wide) and Compact (a window next to the game, ~800x600) layouts, as in the prototype.
    Everything needed to monitor (status, controls, emergency stop + F12 notice, the six tiles) is above the fold. */
 import { useState } from "react";
-import { Activity, ChartColumn, ChevronDown, ChevronRight, Eye, Gamepad2, Layers, Map, MapPin, Plug, ScanSearch, Unplug } from "lucide-react";
+import { Activity, ChartColumn, ChevronDown, ChevronRight, Eye, Gamepad2, Layers, Map, MapPin, Plug, RotateCcw, ScanSearch, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,6 +14,8 @@ import { AreaBar, FreshPill, MapPreviewCard, StatChips, type Fresh } from "@/com
 import { cn } from "@/lib/utils";
 import type { MapPayload, ReceivedSnapshot, Tone } from "@/bridge/types";
 import { LEVEL_TONE, mapText, type Model, type Tile } from "./dashboard-model";
+import { UNKNOWN, statsView } from "./dashboard/stats";
+import { resetDash, useDash } from "./dashboard/use-dash";
 
 const HERO: Record<Tone, string> = {
   ok: "border-success/35 bg-[linear-gradient(135deg,rgba(34,197,94,0.14),rgba(17,23,35,0.0)_55%)]",
@@ -143,18 +145,36 @@ function LiveActivity({ log, compact }: { log: Model["log"]; compact?: boolean }
   );
 }
 
-/* F-15 PLACEHOLDER (next wave): the session statistics are not in the status snapshot yet, so nothing is shown but
-   their names. Never fill these with estimates. */
-const SESSION_STATS = ["EXP this session", "EXP per hour", "Levels gained", "EXP to next level", "MP", "Mesos"];
-function SessionStatsPlaceholder({ compact }: { compact?: boolean }) {
+/* F-15 session statistics: the app's "dash" channel (msbot/ui/dashboard_commands.py). Unknown shows "—", a bound or a
+   range exactly as the app reports it; nothing is estimated here (screens/dashboard/stats.ts). HP is the HP tile. */
+function SessionStats({ compact }: { compact?: boolean }) {
+  const d = useDash(); const v = statsView(d);
   return (
     <Card className={compact ? "px-3 py-2" : "p-4"}>
       <div className={cn("flex items-center gap-2 font-semibold", compact ? "mb-1 text-[13px]" : "mb-2 text-[15px]")}>
         <ChartColumn className={cn("text-primary", compact ? "size-4" : "size-[18px]")} />Session statistics
-        <span className="ml-auto text-[11px] font-normal text-faint">not available yet</span></div>
-      <div className={cn("grid gap-x-3 gap-y-0.5", compact ? "grid-cols-3 text-[11.5px]" : "grid-cols-2 text-[12.5px]")}>
-        {SESSION_STATS.map((k) => <div key={k} className="flex min-w-0 justify-between gap-2"><span className="truncate text-muted">{k}</span><span className="text-faint">-</span></div>)}
+        <span className="ml-auto truncate text-[11px] font-normal text-faint">{v.header}</span>
+        {d && d.state !== "idle" && (
+          <button onClick={() => void resetDash()} title="Reset the session statistics"
+            className="flex h-5 shrink-0 items-center gap-1 rounded border border-border bg-card-2 px-1.5 text-[10.5px] font-normal text-muted hover:text-foreground">
+            <RotateCcw className="size-3" />Reset
+          </button>
+        )}
       </div>
+      <div className={cn("grid gap-x-3 gap-y-0.5", compact ? "grid-cols-3 text-[11.5px]" : "grid-cols-2 text-[12.5px]")}>
+        {v.rows.map((r) => (
+          <div key={r.key} className="flex min-w-0 justify-between gap-2" title={[r.title, r.why].filter(Boolean).join(" - ") || undefined}>
+            <span className="truncate text-muted">{r.label}</span>
+            <span className={cn("truncate tabular-nums", r.faint || r.value === UNKNOWN ? "text-faint" : "font-semibold")}>{r.value}</span>
+          </div>
+        ))}
+      </div>
+      {v.progress !== null && (
+        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-card-2" title="EXP % of this level">
+          <div className="h-full rounded-full bg-primary" style={{ width: `${v.progress * 100}%` }} />
+        </div>
+      )}
+      {v.note && <div className="mt-1 truncate text-[11px] text-warning" title={v.noteTitle ?? undefined}>{v.note}</div>}
     </Card>
   );
 }
@@ -224,7 +244,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
         </Card>
       </div>
 
-      <SessionStatsPlaceholder compact />
+      <SessionStats compact />
 
       <div className="grid gap-2.5 min-[700px]:grid-cols-2">
         <SwitchRow icon={Eye} title="Detection overlay" caption="Boxes on monsters, your target and the farming edges"
@@ -315,7 +335,7 @@ export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap }
             <div className="mb-3 flex items-center gap-2 text-[15px] font-semibold"><Map className="size-[18px] text-primary" />Current map</div>
             <MapPreviewCard info={snap.map_preview} data={mapData} height={170} />
           </Card>
-          <SessionStatsPlaceholder />
+          <SessionStats />
           <Card className="p-4">
             <div className="mb-2 flex items-center gap-2 text-[15px] font-semibold"><Activity className="size-[18px] text-primary" />Live activity</div>
             <LiveActivity log={s.log} />
