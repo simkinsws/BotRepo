@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+/* Design tokens (shadcn-style CSS variables) - dark only */
+@theme {
+  --color-background: #0b0f17;
+  --color-sidebar: #0a0d14;
+  --color-card: #111723;
+  --color-card-2: #161d2b;
+  --color-border: #1f2838;
+  --color-border-strong: #2a3548;
+  --color-foreground: #e6ebf2;
+  --color-muted: #8a96a8;
+  --color-faint: #5d6879;
+  --color-primary: #3b82f6;
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+  --color-stale: #a78bfa;          /* old data (stale / no update): violet, never amber like warnings */
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --radius-xl: 14px;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-background); color: var(--color-foreground); font-family: var(--font-sans);
+       -webkit-font-smoothing: antialiased; margin: 0; }
+
+/* dark scrollbars (Qt WebEngine / Chromium draw light ones by default) */
+:root { color-scheme: dark; }
+* { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 6px; border: 2px solid var(--color-background); }
+::-webkit-scrollbar-thumb:hover { background: #3a4760; }

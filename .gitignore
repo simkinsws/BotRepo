@@ -11,3 +11,8 @@ data_test800/
 data_lab/
 data_*.bak-*/
 release_build/out/
+
+# webui (React UI, V1): installed dependencies and the generated Qt build (npm run build)
+webui/node_modules/
+webui/*.tsbuildinfo
+msbot/ui/web/
