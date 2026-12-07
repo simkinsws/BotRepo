@@ -52,8 +52,16 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
 - Accepted as is: at 1100x800 the bindings footer puts "Validate Bindings" on a second row.
 - 03-08 recaptured after these fixes.
 
+## Final checks (at 0fc21c2, status file IDLE before each)
+- `npm run typecheck`: passes. `npm test` (whole webui suite, once): 78 tests, 78 pass, 0 fail (the module's 29 among
+  them). `npm run build` (once): 1,692 modules, passes; the built CSS and JS contain no `km-root` or "Validate
+  Bindings", so nothing of the module is in the production bundle. The build output (`msbot/ui/web/`) is ignored by Git.
+- `git diff --name-status 6b0cc71..HEAD`: 56 files, every one added (A), all under `webui/src/features/keyboard-mapping/`,
+  `webui/tests/keyboard-mapping*`, `webui/keyboard-mapping-preview.html`, `webui/vite.keyboard-mapping.config.ts` and
+  `docs/keyboard-mapping/`. Working tree clean.
+
 ## Next
-1. `npm test` and `npm run build` once; confirm only new paths changed.
+- Delivered for review. Deferred: see the decisions below and the final report.
 
 ## Decisions and deviations (kept up to date)
 - Heading and tabs span the full content width on every tab (spec 7.1: the Action Bindings panel aligns with the top of
