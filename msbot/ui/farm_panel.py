@@ -9,13 +9,15 @@ F-13 completion (2026-12-07; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PA
 "smart_patrol" runs Smart Patrol WITH GAME INPUT (the validated lab configuration, msbot.smart_patrol.app_config)
 through this start chain, each refusal shown and nothing built after it: mode -> worker -> settings -> unknown map
 (Smart Patrol: its own identity below) -> start map check -> window source -> lab verification pre-check
-(msbot.farm.lab_verification.verify, in EVERY configuration) -> S1 (input_blocked) -> watching -> E-stop latch -> map
-identity (sp_identity: the verified live title, else the map the window was opened for, else the reviewed pack link;
-any catalog map with geometry) -> app_config.resolve (its refusal shown) -> evidence room -> key-release guard (the
-session keys + guard_keys) -> the confirmation naming every capability -> guard alive / window unchanged ->
-lab_verification.begin -> InputEngine (exactly the Walk path's: _input_engine) -> pin -> F12 -> R-B8 built and loaded for
-the run -> engine monster search off -> SmartPatrolRun.start. Stop order (stop_farm, every stop path): run (keys
-released) -> guard disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster search restored."""
+(msbot.farm.lab_verification.verify, in EVERY configuration) -> S1 (input_blocked; development only: in release S1
+opens only while the verification is active) -> watching -> E-stop latch -> map identity (sp_identity: the verified
+live title, else the map the window was opened for, else the reviewed pack link; any catalog map with geometry) ->
+app_config.resolve (its refusal shown) -> evidence room -> key-release guard (the session keys + guard_keys) -> the
+confirmation naming every capability -> guard alive / window unchanged -> lab_verification.begin -> S1 again,
+unchanged, in EVERY configuration (a refusal at begin or here: verification ended, guard disarmed, nothing else built)
+-> InputEngine (exactly the Walk path's: _input_engine) -> pin -> F12 -> R-B8 built and loaded for the run -> engine
+monster search off -> SmartPatrolRun.start. Stop order (stop_farm, every stop path): run (keys released) -> guard
+disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster search restored."""
 import logging
 import statistics
 import threading
@@ -626,9 +628,12 @@ class FarmPanel(QGroupBox):
                 why = self._lab_precheck(hwnd_gate)
                 if why:
                     log.warning("START FARM refused (lab verification): %s", why); self.warn(why); return
-            blocked = self.input_blocked(hwnd_gate)
-            if blocked:
-                self.warn(blocked); return
+            # S1. Release Smart Patrol: S1 opens only while the lab verification is active, so there it runs only after
+            # lab_verification.begin (_start_smart_patrol) and the pre-check above is the early environment check.
+            if not (mode == SP_INPUT and release.is_release()):
+                blocked = self.input_blocked(hwnd_gate)
+                if blocked:
+                    self.warn(blocked); return
             if not self.settings_model.watching:
                 self.warn("Tick 'I am watching the game' first."); return
             if self.estop.latched:
@@ -875,11 +880,21 @@ class FarmPanel(QGroupBox):
         self._pin = None
         self._sp_refuse(why)
 
+    def _sp_not_opened(self, why):
+        """A refusal at lab_verification.begin or at the S1 check right after it, with nothing built after the guard:
+        the verification ended (idempotent: nothing stays active), the guard disarmed, the reason shown."""
+        try:
+            self.lab.end()
+        except Exception:
+            log.exception("lab verification end failed")
+        self._disarm_guard()
+        self._sp_refuse(why)
+
     def _start_smart_patrol(self, w, src, hwnd_gate):
         """F-13 completion: the start chain of the Smart Patrol run WITH GAME INPUT after the window source, the lab
-        verification pre-check, S1, watching and the E-stop latch (module docstring). Each refusal is shown and builds
-        nothing after it; one after the guard leaves the guard disarmed, the verification ended, F12 stopped, no run and
-        no key sent."""
+        verification pre-check, S1 (development), watching and the E-stop latch (module docstring). Each refusal is
+        shown and builds nothing after it; one after the guard leaves the guard disarmed, the verification ended, F12
+        stopped, no run and no key sent. No keyboard exists before begin succeeded AND S1 passed after it."""
         from ..smart_patrol import app_config as AC
         from ..smart_patrol import app_run as AR
         mid, why = self.smart_patrol_map()                              # map identity (generic)
@@ -932,8 +947,14 @@ class FarmPanel(QGroupBox):
         except Exception as e:                          # fail closed
             why = f"the lab verification failed ({type(e).__name__})"
         if why is not None:
-            self._disarm_guard()
-            return self._sp_refuse(f"Smart Patrol cannot send game input here: {why}. No input is sent.")
+            return self._sp_not_opened(f"Smart Patrol cannot send game input here: {why}. No input is sent.")
+        try:                                            # S1, unchanged, in EVERY configuration: after begin (release: S1
+            blocked = self.input_blocked(hwnd_gate)     # opens only while the verification is active), before any
+        except Exception as e:                          # keyboard, engine, F12, R-B8 or run. Fail closed.
+            log.exception("input check failed")
+            blocked = f"the input check failed ({type(e).__name__}). No input is sent."
+        if blocked:
+            return self._sp_not_opened(blocked)
         self._sp = sp
         try:
             engine = self._input_engine(src, hwnd_gate)             # exactly the Walk path's

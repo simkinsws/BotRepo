@@ -21,7 +21,12 @@ Covered here (the spec's criteria at the panel level):
 - B21  the lab verification at the panel: each of V0-V5 failing alone refuses and builds nothing; the agent-session
        refusal shown; release: the panel's keyboard gate passes a key-down only while the verification is active and
        fresh; losing it while running stops the run;
-- B22  text-only evidence (no image file anywhere), a full evidence folder refuses the Start;
+- the start-chain order (correction 2, user-approved 2026-12-07): S1 runs again right after lab_verification.begin in
+       every configuration, before any keyboard; in release that is its only call (S1 opens there only while the
+       verification is active): a release start with every check passing starts, each V0-V4 failure refuses at the
+       pre-check, an S1 refusal after begin ends the verification and disarms the guard;
+- B22  text-only evidence (no image file anywhere; also a release run at the panel), a full evidence folder refuses
+       the Start;
 - the phone push on the run's own abnormal stops only, the Farming page's Smart Patrol settings and their refusal while
   running, the React shell's account wiring, the status chips.
 B10 (the closed loop) is covered at run level by tests/test_smart_patrol_app_run_input.TestClosedLoop: the panel hands
@@ -46,12 +51,13 @@ from msbot.farm import lab_verification as LV  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.smart_patrol import app_config as AC  # noqa: E402
 from msbot.smart_patrol import app_run as AR  # noqa: E402
+from msbot.ui import farm_panel as FP  # noqa: E402
 from msbot.ui.farm_panel import FarmPanel, guard_keys  # noqa: E402
 from msbot.ui.shell import status_view as SV  # noqa: E402
 from tests.test_farm_ui import FakeGuard, _Base  # noqa: E402
 from tests.test_foundation import FakeApi  # noqa: E402
 from tests.test_lab_verification import SINGLE_FAILURES, good  # noqa: E402
-from tests.test_recording_consent import configuration  # noqa: E402
+from tests.test_recording_consent import R, configuration  # noqa: E402
 from tests.test_smart_patrol_app_run_input import FakeRb8  # noqa: E402
 from tests.test_ui import pump  # noqa: E402
 
@@ -237,9 +243,9 @@ class _Panel(_Base):
             self.assertTrue(self.guards and not any(g.running for g in self.guards))   # every guard sent away
         else:
             self.assertNotIn("guard.start", self.calls)
-        if begun:
+        if begun:                                   # every refusal from begin on ends the verification (idempotent)
             self.assertEqual(self.calls.count("lab.begin"), 1)
-            self.assertEqual(self.calls.count("lab.end"), 1 if keyboard else 0)   # begin refused: nothing to end
+            self.assertEqual(self.calls.count("lab.end"), 1)
         self.assertFalse(self.f12_on())
         self.assertTrue(self.w.engine.monster_search)
 
@@ -289,8 +295,8 @@ class TestStartChain(_Panel):
                 mock.patch.object(AR, "evidence_room", lambda root: (self.calls.append("evidence_room"), room0(root))[1]):
             run = self.started()
         want = ["lab.verify", "S1", "map", "resolve", "resolve", "evidence_room", "guard.start", "confirm", "lab.begin",
-                "keyboard", "F12.start", "rb8 native=True", "rb8.load", f"rb8.map_profile {FSOE}", "run.new",
-                "run.start", "down right"]
+                "S1", "keyboard", "F12.start", "rb8 native=True", "rb8.load", f"rb8.map_profile {FSOE}", "run.new",
+                "run.start", "down right"]                          # development: the early S1 stays, S1 again after begin
         self.assertEqual(self.calls, want)
         self.assertIs(self.search_at_start, False)                     # the engine's own search is off for the run
         f = w.farm
@@ -368,10 +374,24 @@ class TestStartChain(_Panel):
         self.assertTrue(pump(lambda: w.worker.source.hwnd == HWND, 5))
         f.confirm = lambda title, text: True
         f.lab.begin_why = "the account is not allowed as an administrator"
-        f.start_farm()
+        self.calls.clear(); f.start_farm()
         self.refused("Smart Patrol cannot send game input here: the account is not allowed as an administrator. No "
                      "input is sent.", guard=True, begun=True)
-        self.assertNotIn("lab.end", self.calls)                         # begin refused: nothing was active
+        self.assertEqual(self.calls[-3:], ["lab.begin", "lab.end", "guard.disarm"])   # begin refused: ended, disarmed
+        f.lab.begin_why = None                                          # S1 refusing right AFTER begin (development)
+        n_s1 = [0]
+
+        def s1(hwnd):
+            self.calls.append("S1"); n_s1[0] += 1
+            return None if n_s1[0] == 1 else "S1 says no after begin"
+        f.input_blocked = s1
+        self.calls.clear(); f.start_farm()
+        self.refused("S1 says no after begin", guard=True, begun=True)
+        self.assertEqual(self.calls[-4:], ["lab.begin", "S1", "lab.end", "guard.disarm"])
+        self.assertFalse(f.lab.is_active)
+        f.input_blocked = lambda hwnd: None
+        self.calls.clear()
+        self.restart()                                                  # Start possible again
 
     def aborted(self, text_part):
         """A failure after lab_verification.begin: everything built so far goes in the stop order, no key-down."""
@@ -671,17 +691,94 @@ class TestLabVerificationAtThePanel(_Panel):
                 LV.end()
                 self.assertFalse(auth())                                 # ended: no key-down
 
-    def test_b21_release_open_s1_before_begin_refuses_every_start(self):
-        """OPEN (reported to the lead, not worked around): the approved chain puts S1 BEFORE lab_verification.begin,
-        and in release S1 opens ONLY while the verification is active (package B). A release start therefore always
-        ends at S1, even when every lab check passes - nothing is built."""
+
+
+class TestReleaseStart(_Panel):
+    """Correction 2 (user-approved 2026-12-07): in release S1 opens only while the lab verification is active, so the
+    Smart Patrol start calls S1 (unchanged) right after lab_verification.begin and before the keyboard; the early S1 is
+    not called there, the pre-check (V0-V4) is the early environment check. The release configuration is the real one
+    (the release switch from source), the lab verification the REAL module with its Windows values injected, S1 the
+    REAL gate with the window's process name injected (its test hook)."""
+
+    def setUp(self):
+        super().setUp()
+        c = configuration(**{R: "1"}); c.start(); self.addCleanup(c.stop)
+        self.assertTrue(release.is_release())
+
+    def s1(self, process):
+        return lambda hwnd: (self.calls.append("S1"), inp.input_blocked_reason(hwnd, process_name=lambda h: process))[1]
+
+    def test_release_with_every_check_passing_starts_s1_after_begin(self):
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        f.input_blocked = self.s1(inp.LAB_GAME_EXE)
+        eng0 = FP.InputEngine
+        with mock.patch.object(FP, "InputEngine", side_effect=lambda *a, **kw: (self.calls.append("engine"),
+                                                                                eng0(*a, **kw))[1]):
+            run = self.started()
+        c = self.calls
+        self.assertEqual(c[:4], ["lab.verify", "guard.start", "confirm", "lab.begin"])   # no early S1 in release
+        self.assertEqual(c.count("S1"), 1)
+        order = [c.index(x) for x in ("lab.begin", "S1", "keyboard", "engine", "run.new", "run.start", "down right")]
+        self.assertEqual(order, sorted(order), c)                     # begin < S1 < keyboard < engine < run < key
+        self.assertTrue(LV.active()); self.assertIsNone(LV.blocked_reason())
+        self.assertIsInstance(run.engine, eng0)
+        f.stop_farm("stopped by user (STOP FARM)")
+        self.assert_stopped(run, "stopped by user (STOP FARM)")
+        self.assertFalse(LV.active())
+
+    def test_release_each_check_failing_alone_refuses_at_the_pre_check(self):
         w = self.make(lab=InjectedLab(self.calls, **good()))
-        w.farm.input_blocked = inp.input_blocked_reason                  # the REAL gate
-        with mock.patch.object(release, "is_release", return_value=True):
-            w.farm.start_farm()
-        self.assertEqual(self.warned.call_args[0][0], "automated input is not available in this build. No input is "
-                                                      "sent.")
-        self.assertEqual(self.calls, ["lab.verify"]); self.nothing_built(); self.assertFalse(LV.active())
+        w.farm.input_blocked = self.s1(inp.LAB_GAME_EXE)
+        for name, over in SINGLE_FAILURES.items():
+            with self.subTest(name):
+                self.calls.clear()
+                w.farm.lab = InjectedLab(self.calls, **good(**over))
+                w.farm.start_farm()
+                text = self.warned.call_args[0][0]
+                self.assertTrue(text.startswith("Smart Patrol cannot send game input here: "), text)
+                self.assertEqual(self.calls, ["lab.verify"]); self.nothing_built(); self.assertFalse(LV.active())
+
+    def test_release_s1_refusing_after_begin_ends_the_verification_and_disarms_the_guard(self):
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        f.input_blocked = self.s1("notepad.exe")                      # S1's own process check refuses
+        f.start_farm()
+        text = self.warned.call_args[0][0]
+        self.assertTrue(text.startswith("the target process notepad.exe is not the authorized Cosmic lab client"), text)
+        self.assertEqual(self.calls, ["lab.verify", "guard.start", "confirm", "lab.begin", "S1", "lab.end",
+                                      "guard.disarm"])
+        self.nothing_built(guard=True, begun=True); self.assertFalse(LV.active())
+        self.kb.assert_not_called()
+        f.input_blocked = self.s1(inp.LAB_GAME_EXE)                   # Start possible again
+        self.calls.clear()
+        run = self.started(); f.stop_farm("stopped by user (STOP FARM)")
+        self.assert_stopped(run, "stopped by user (STOP FARM)")
+
+    def test_b22_a_release_run_at_the_panel_writes_no_image(self):
+        """B22 in release, through start_farm with the REAL SmartPatrolRun (its start gate refuses on the synthetic
+        scene, no key): the data folder's image files before the Start are only the profile's calibration templates
+        (saved by this test's setup: allowed local settings), and after the run they are exactly those; its evidence
+        is text."""
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        f.input_blocked = self.s1(inp.LAB_GAME_EXE); f.sp_run_factory = None
+
+        def images():
+            return sorted(p for p in self.store.root.rglob("*") if p.is_file() and p.suffix.lower() in IMAGES)
+        before = images()
+        profiles = self.store.profiles_dir
+        self.assertTrue(before and all(profiles in p.parents for p in before), [str(p) for p in before])
+        f.start_farm()
+        run = f.loop
+        self.assertIsInstance(run, AR.SmartPatrolRun); self.assertNotIsInstance(run, FakeRun)
+        self.assertTrue(pump(lambda: not run.snapshot().running, 20))
+        self.assertTrue(pump(lambda: f._sp is None, 5))
+        self.assertTrue(run.snapshot().stopped_reason.startswith("start gate: "), run.snapshot().stopped_reason)
+        self.assertEqual(self.downs(), [])
+        self.assertEqual(images(), before)                            # no image file written by the start or the run
+        root = self.store.root / "smart_patrol_runs"
+        self.assertTrue(list(root.glob("session_*/summary.json")))
+        self.assertTrue(all(p.suffix in (".json", ".jsonl", ".log", ".txt", "") for p in root.rglob("*")
+                            if p.is_file()), [p.name for p in root.rglob("*") if p.is_file()])
+        self.assertFalse(LV.active())
 
 
 class TestEndToEnd(_Panel):
