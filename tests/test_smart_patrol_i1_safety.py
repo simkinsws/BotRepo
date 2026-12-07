@@ -198,7 +198,8 @@ class TestBackgroundFramesB2(unittest.TestCase):
     """V1 foreground safety F6 (user, 2026-12-07): Smart Patrol gets the farm loop's B2 rule (msbot/farm/loop.py,
     tests/test_farm_input test_b2_*). A frame with the game NOT in front sends no key, releases every held key, reads
     paused, and counts toward no 'character lost', 'HP unreadable' or 'map not confirmed' stop; those timers restart on
-    fresh foreground frames. Foreground frames keep every stop at its unchanged time; the session time limit counts."""
+    fresh foreground frames. The capture-stall, monster-picture and no-progress timers are suspended (review M1).
+    Foreground frames keep every stop at its unchanged time; the session time limit counts."""
     session, BLANK = TestSessionGuards.session, TestSessionGuards.BLANK       # the same real session, scripted ctl
     FOCUS = "game window not in front: paused, keys released"
     WALK = Intent("SEARCH", "right", "searching", 3)
@@ -252,6 +253,38 @@ class TestBackgroundFramesB2(unittest.TestCase):
                     self.assertIn(stop, ses.stopped); self.assertEqual(kb.down_keys, set())
                     n_ref = len(recs) if n_ref is None else n_ref
                     self.assertEqual(len(recs), n_ref)                            # the same tick after focus returned
+
+    def test_stall_and_progress_stops_count_foreground_time_only(self):
+        """Review M1 (2026-12-07): background frames SUSPEND the capture-stall (30 s), monster-picture (30 s) and
+        no-progress (120 s) timers; they never reset them. With ONE background frame every 25 s of foreground (c49577a:
+        the stop never fired) or 30 s of background every 25 s (c49577a: the stop came late), each stop fires at the
+        same FOREGROUND time as in a session that never lost focus."""
+        from msbot.smart_patrol.monster_source import MonsterView
+        step = 0.5                                                                # multiples of 0.5 s: exact floats
+        good = lambda t: MonsterView("rb8", True, (), t - 0.3, int(t * 10))       # noqa: E731 (usable, 0.3 s old)
+        for stop, limit, age, mv in (("capture stalled", 30.0, 1.0, None),           # every frame 1 s old
+                                     ("no usable monster picture", 30.0, 0.0, None),  # fresh, no monster picture
+                                     ("no progress for 120 s", 120.0, 0.0, good)):    # fresh, usable; marker still
+            ref = None
+            for bg_frames in (0, 1, 60):      # 0: the reference (always in front); 1 frame / 60 frames (30 s) every 25 s
+                with self.subTest(stop, bg_frames=bg_frames):
+                    kb, es, clk, eng, ses = self.session([Intent("WAIT", None, "waiting", 3)] * 2000)
+                    fg_t = run = 0.0
+                    while ses.stopped is None and fg_t < 4 * limit:
+                        if bg_frames and run >= 25.0:
+                            for _ in range(bg_frames):
+                                clk.t = round(clk.t + step, 3)
+                                o = replace(obs_at(clk.t), foreground=False, player=None, hp=None, marker=None)
+                                self.assertEqual(ses.tick(o, None, None)["sent"], self.FOCUS)
+                            run = 0.0
+                        clk.t = round(clk.t + step, 3)
+                        ses.tick(obs_at(clk.t - age), (2, 1, 0.9), mv(clk.t) if mv else None)
+                        fg_t += step; run += step
+                    self.assertIsNotNone(ses.stopped, "never stopped: the background frames reset its timer")
+                    self.assertIn(stop, ses.stopped); self.assertEqual(kb.down_keys, set())
+                    ref = fg_t if ref is None else ref
+                    self.assertEqual(fg_t, ref)                                   # the same foreground time
+                    self.assertGreaterEqual(fg_t, limit)
 
     def test_the_session_time_limit_still_counts_while_paused(self):
         kb, es, clk, eng, ses = self.session([self.WALK] * 50, limits=SessionLimits(max_seconds=2.0))

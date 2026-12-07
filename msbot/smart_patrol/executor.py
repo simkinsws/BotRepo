@@ -11,7 +11,8 @@ Intent -> keys:  left / right / up / down -> hold(key, lease)   tap_left / tap_r
 Session guards (SmartPatrolSession, mirroring the farm loop's latched stops): E-stop, character lost >= lost_stop_s,
 HP < min_hp_pct, HP unreadable > 1 s, stale observation -> pause, session time / climb-attempt limits, any exception
 -> release_all + latched stop. The controller's own rules S1-S8 apply first. A frame taken with the game not in front
--> paused, keys released, no verdict (the farm loop's B2 rule; V1 foreground safety F6)."""
+-> paused, keys released, no verdict (the farm loop's B2 rule; V1 foreground safety F6); the capture-stall, monster-
+picture and no-progress stops count foreground time only (suspended, never reset, by background frames)."""
 import json
 import time
 from dataclasses import dataclass, replace
@@ -175,6 +176,7 @@ class SmartPatrolSession:
         self.ctl, self.engine, self.estop, self.lim, self.clock = controller, engine, estop, limits, clock
         self.notify, self.blocker = notify, None                 # C1: perception-failure stop record + one notice
         self._stale_since = None; self._mv_ok_t = clock()        # C1: perception-stall timers
+        self._bg_since = None                                    # F6: start of a background run (timers suspended)
         self.ex = Executor(engine, exec_cfg, clock); self.t0 = clock(); self.stopped = None
         fc = controller.farm_cfg
         potions = bool(fc.hp_potion_key or fc.mp_potion_key)                  # H1: off unless a key is chosen
@@ -258,13 +260,22 @@ class SmartPatrolSession:
                     return self._w(now, None, self._stop("LIE DETECTOR on screen - stopped; pass it by hand in the game"))
             if obs.foreground is False:
                 # V1 foreground safety F6 = the farm loop's B2 rule (msbot/farm/loop.py): a frame taken with the game
-                # NOT in front is UNAVAILABLE information - no key, every key released, paused. It gives no verdict
-                # and counts toward no perception / progress stop: their timers restart on the next foreground frame.
-                # The E-stop, the Lie Detector and the session time limit above still apply.
-                self.lost_since = self.hp_bad_since = self.map_unconfirmed_since = self._stale_since = None
-                self.move_ref = None; self._mv_ok_t = self.last_progress = now
+                # NOT in front is UNAVAILABLE information - no key, every key released, paused. It gives no verdict:
+                # the character / HP / map timers restart on the next foreground frame. The capture-stall, monster-
+                # picture and no-progress timers are SUSPENDED, not reset: the background time is skipped, so their
+                # foreground time adds up across background frames. The E-stop, the Lie Detector and the session time
+                # limit above still apply.
+                self.lost_since = self.hp_bad_since = self.map_unconfirmed_since = None
+                self.move_ref = None
+                if self._bg_since is None:
+                    self._bg_since = now
                 self.located.reset(); self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "game window not in front: paused, keys released")
+            if self._bg_since is not None:                # F6: the first foreground frame after a background run
+                skip = now - self._bg_since; self._bg_since = None
+                self.last_progress += skip; self._mv_ok_t += skip
+                if self._stale_since is not None:
+                    self._stale_since += skip
             if obs.player is None:
                 if self.lost_since is None:
                     self.lost_since = now
