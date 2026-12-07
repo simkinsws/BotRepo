@@ -404,7 +404,8 @@ class TestCosmicPracticeWithoutTitle(_Base):
         client.set_manual(client.COSMIC)                  # identified Cosmic (after the window loaded the saved choice)
         w.farm.expected_map = lambda: SimpleNamespace(id="test_map", name="Test map", title=None)
         w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
-        w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None and w.worker.latest().image is not None, 10))
+        w.start()
+        self.assertTrue(pump(lambda: w.worker.latest() is not None and w.worker.latest().image is not None, 10))
         w.farm.mode.setCurrentIndex(mode)
         return w
 
@@ -419,7 +420,8 @@ class TestCosmicPracticeWithoutTitle(_Base):
         t = [w.farm.clock()]; w.farm.clock = lambda: t[0]
         for _ in range(4):                                                        # 10 s > MAP_UNSEEN_STOP_S
             t[0] += 2.5; self.assertEqual(w.farm.check_map(), "unseen")
-        self.assertTrue(w.farm.loop.snapshot().running); w.farm.alarm.assert_not_called(); w.farm.push.assert_not_called()
+        self.assertTrue(w.farm.loop.snapshot().running)
+        w.farm.alarm.assert_not_called(); w.farm.push.assert_not_called()
 
     def test_an_input_mode_is_still_refused(self):
         w = self.panel(1)

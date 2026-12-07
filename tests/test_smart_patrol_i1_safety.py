@@ -266,7 +266,7 @@ class TestBackgroundFramesB2(unittest.TestCase):
                                      ("no usable monster picture", 30.0, 0.0, None),  # fresh, no monster picture
                                      ("no progress for 120 s", 120.0, 0.0, good)):    # fresh, usable; marker still
             ref = None
-            for bg_frames in (0, 1, 60):      # 0: the reference (always in front); 1 frame / 60 frames (30 s) every 25 s
+            for bg_frames in (0, 1, 60):      # 0: the reference (always in front); 1 or 60 frames (30 s) every 25 s
                 with self.subTest(stop, bg_frames=bg_frames):
                     kb, es, clk, eng, ses = self.session([Intent("WAIT", None, "waiting", 3)] * 2000)
                     fg_t = run = 0.0
