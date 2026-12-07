@@ -434,14 +434,17 @@ test("focus: one focus-ring token (>= 3:1 on every surface); a focus rule never 
   // every visible outline of a focus rule is the token (other outlines are state marks, e.g. a changed slot)
   for (const { f, b, d } of outlines) if (/:focus/.test(b.prelude) && !/^(?:none|0)$/.test(d.value)) assert.equal(d.value, FOCUS, `${f}:${d.line} ${b.prelude}`);
   const removed = outlines.filter(({ b, d }) => /^(?:none|0)$/.test(d.value) && /:focus/.test(b.prelude));
-  // the two documented exceptions (README "Focus"): the card around a whole-card control carries the outline; a menu
-  // item shows keyboard focus as the menu's highlighted item (as at base)
+  // the one documented exception (README "Focus"): the card around a whole-card control carries the outline
   const replacedBy: Record<string, string> = {
     ".km-pcard__select:focus-visible": ".km-pcard:has(.km-pcard__select:focus-visible)",
   };
-  const highlight = /^\.km-menu__item:hover:not\(:disabled\), \.km-menu__item:focus-visible$/;
+  // the key menu's items show the shared outline on keyboard focus, distinct from the hover fill (review m2)
+  assert.ok(blocks.some(({ b }) => b.prelude === ".km-menu__item:focus-visible" && b.decls.some((d) => d.prop === "outline" && d.value === FOCUS)), "key menu focus outline");
+  const plain = (s: string) => s.replace(/:not\([^)]*\)/g, "");
+  const shared = blocks.filter(({ b }) => b.prelude.startsWith(".km-menu__item") && selectors(b.prelude).some((s) => /:hover/.test(plain(s)))
+    && selectors(b.prelude).some((s) => /:focus/.test(plain(s))));
+  assert.deepEqual(shared.map(({ b }) => b.prelude), [], "the menu's hover rule is not also its focus style");
   for (const { f, b } of removed) {
-    if (highlight.test(b.prelude)) { assert.ok(b.decls.some((d) => d.prop === "background"), `${f}:${b.line} highlights instead`); continue; }
     const by = replacedBy[b.prelude];
     assert.ok(by, `${f}:${b.line} ${b.prelude} removes the focus outline`);
     assert.ok(blocks.some(({ b: o }) => o.prelude === by && o.decls.some((d) => d.prop === "outline" && d.value === FOCUS)), `${by} carries the focus outline`);

@@ -3,7 +3,7 @@
    write); import reads a locally chosen file or pasted text as data, validates it and adds it only after an explicit
    review. */
 import { useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from "react";
-import { ClipboardCopy, Copy, FileJson, FileUp, Plus, Save, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { CircleCheck, ClipboardCopy, Copy, FileJson, FileUp, Plus, Save, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
@@ -116,14 +116,17 @@ function DeleteDialog({ id, onClose }: { id: string; onClose: () => void }) {
   );
 }
 
+/* The copy result is shown inside the dialog (a status line), not as a toast: toasts are drawn below dialogs. */
 function ExportDialog({ id, onClose }: { id?: string; onClose: () => void }) {
-  const { state, dispatch, d } = useKM();
+  const { state, d } = useKM();
+  const [copied, setCopied] = useState<"done" | "failed" | null>(null);
   const p = id ? state.savedProfiles.find((x) => x.id === id) : d.draft;
   if (!p) return null;
   const json = exportProfileJson(p);
   const copy = () => {
-    const done = () => dispatch({ type: "toast", kind: "success", text: "Profile JSON copied to the clipboard." });
-    const fail = () => dispatch({ type: "toast", kind: "warning", text: "The clipboard is not available here. Select the text and copy it instead." });
+    const done = () => setCopied("done");
+    const fail = () => setCopied("failed");
+    setCopied(null);
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(json).then(done, fail); else fail();
   };
   return (
@@ -140,6 +143,10 @@ function ExportDialog({ id, onClose }: { id?: string; onClose: () => void }) {
       </p>
       <Textarea className="km-json" readOnly value={json} rows={14} aria-label="Profile JSON" spellCheck={false}
         onFocus={(e) => e.currentTarget.select()} />
+      <p role="status" className="km-copy-status">
+        {copied === "done" && <><CircleCheck aria-hidden="true" className="ds-tone-success" />Profile JSON copied to the clipboard.</>}
+        {copied === "failed" && <><TriangleAlert aria-hidden="true" className="ds-tone-warning" />The clipboard is not available here. Select the text and copy it instead.</>}
+      </p>
     </Dialog>
   );
 }

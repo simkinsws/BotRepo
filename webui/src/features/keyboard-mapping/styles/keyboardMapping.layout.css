@@ -242,6 +242,10 @@ button.km-catcard { font: inherit; color: var(--ds-text-primary); text-align: le
 button.km-catcard:hover { border-color: var(--ds-cat); box-shadow: var(--ds-cat-card-hover); }
 button.km-catcard:active { transform: var(--ds-press-shift); }
 .km-json { font-family: var(--ds-font-mono); font-size: var(--ds-fs-sm); line-height: 1.45; white-space: pre; resize: vertical; }
+/* the export dialog's copy result (role="status"; empty until a copy) */
+.km-copy-status { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-copy-status:empty { margin: 0; }
+.km-copy-status svg { width: 16px; height: 16px; flex: none; }
 .km-catcard__chev { margin-left: auto; width: 16px !important; height: 16px !important; color: var(--ds-text-muted) !important; }
 
 .km-pdetails__form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px 16px; }

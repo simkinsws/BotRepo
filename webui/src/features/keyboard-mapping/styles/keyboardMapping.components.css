@@ -113,7 +113,7 @@
 }
 .km-key[data-cat="reserved"] {
   border-color: var(--ds-km-key-reserved-border);
-  color: var(--ds-text-faint);
+  color: var(--ds-text-muted);          /* the emergency-stop legend stays readable (>= 4.5:1, QA F8) */
   background: var(--ds-km-key-reserved-bg);
   box-shadow: var(--ds-km-key-reserved-shadow);
   cursor: not-allowed;
@@ -376,7 +376,9 @@
   cursor: pointer;
 }
 .km-menu__item svg { width: 15px; height: 15px; color: var(--ds-text-secondary); }
-.km-menu__item:hover:not(:disabled), .km-menu__item:focus-visible { background: rgba(var(--ds-accent-rgb), 0.16); outline: none; }
+.km-menu__item:hover:not(:disabled) { background: rgba(var(--ds-accent-rgb), 0.16); }
+/* keyboard focus: the shared ring (inset, inside the menu's padding), distinct from the hover fill */
+.km-menu__item:focus-visible { outline: var(--ds-focus-ring); outline-offset: calc(var(--ds-focus-offset) * -1); }
 .km-menu__item:active:not(:disabled) { transform: var(--ds-press-shift); }
 .km-menu__item:disabled { color: var(--ds-disabled-fg); cursor: not-allowed; }
 .km-menu__item:disabled svg { color: var(--ds-disabled-fg); }
