@@ -10,9 +10,19 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
   tab 4 Import / Scan and the Edit Item dialog (2393619); fixture tests (83096f2).
 - Node tests: 29 / 29 pass (`node --test tests/keyboard-mapping-*.test.ts`). `npm run typecheck` passes.
 
+## Early Keyboard checkpoint
+- The coordinator captured 01 / 02 at 3030e70-era code (scratch `km_checkpoint/`, not committed) and listed the
+  differences. Fixed in c0b02a5 without rendering: the hotbar card head did not span the card, so the ten slots wrapped
+  into a 3-wide column (now one row of ten that shares the card width, help box on the right); nav and keypad legends
+  were cut off ("Scro", "PgU", "Ente": long legends now use the small label size); the import card now has a second
+  button (Review Demo Items, labelled demonstration, no recognition); the compact inspector shows the five categories in
+  one row with short names; key icons are larger and the board card padding is smaller. Preview shell: the sidebar no
+  longer truncates "Keyboard Mapping" or the product name.
+- The committed 01 / 02 are recaptured from the fixed code when the resource rule allows.
+
 ## Waiting
 - Rendering: `f13c_logs/REGRESSION_STATUS.txt` read RUNNING at every check so far, so no server was started and no
-  screenshot was taken (resource rule). The early Keyboard checkpoint (01 / 02) is captured as soon as it reads IDLE.
+  screenshot was taken by this agent (resource rule).
 
 ## Next
 1. Keyboard checkpoint screenshots 01 / 02, comparison, commit.

@@ -20,7 +20,7 @@ body { background: #080A17; }
   display: flex;
   flex-direction: column;
   width: 204px;
-  padding: 0 12px 12px;
+  padding: 0 10px 12px;
   border-right: 1px solid var(--border-subtle);
   background: linear-gradient(180deg, rgba(16, 17, 34, 0.96), rgba(16, 17, 34, 0.82));
   transition: width 160ms ease;
@@ -38,10 +38,10 @@ body { background: #080A17; }
   overflow: hidden;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   min-height: 42px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -119,7 +119,9 @@ body { background: #080A17; }
   .kmp-sidebar { width: 148px; padding: 0 8px 10px; }
   .kmp-nav__item { padding: 6px 8px; font-size: 12px; gap: 8px; }
   .kmp-nav__label { white-space: normal; line-height: 1.2; }
-  .kmp-logo__name { font-size: 16px; }
+  .kmp-logo { gap: 8px; }
+  .kmp-logo__mark { width: 28px; height: 28px; }
+  .kmp-logo__name { font-size: 14px; }
   .kmp-header { height: 50px; padding: 0 12px; }
   .kmp-header__profile { width: 190px; }
   .kmp-chip { height: 28px; font-size: 12px; padding: 0 10px; }
