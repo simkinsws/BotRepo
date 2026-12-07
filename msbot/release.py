@@ -25,13 +25,16 @@ Customer / release - an installed, frozen build:
 
 The rule lives in this one module, so the eventual installer needs no setting of its own and cannot forget one: a
 frozen build IS the release configuration, whatever the environment says. MSBOT_RELEASE=1 selects it from source, to
-exercise it in tests and by hand. Safety mechanisms, gates and authorization do not depend on this module.
+exercise it in tests and by hand. The release configuration only ever REMOVES capabilities: lab_mode() below is the
+one rule every lab capability reads (game input's environment gate included), and it is never true in the release
+configuration. No safety mechanism, gate or authorization is loosened by anything in this module.
 
 WHERE FILES LIVE (R1 runtime API, 2026-12-06). The installer, build and update work (R3, R4) calls these and never
 edits the start-up files (config, settings model, entry points):
 
   data_root()            The user's WRITABLE data. The data folders keep their names below it: data_maps (the
-                         map-library launchers; data_lab with MSBOT_LAB=1), data (the classic launcher) and
+                         map-library launchers; data_lab when lab_mode(), never in release), data (the classic
+                         launcher) and
                          data_test800. Settings, profiles, calibration, logs and consented recordings are inside them.
                            development / lab: SOURCE_ROOT, the checkout - every path is exactly as before;
                            release: user_folder() = %LOCALAPPDATA%\\<APP_DIR_NAME>, never beside the program.
