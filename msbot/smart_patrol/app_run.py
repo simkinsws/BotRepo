@@ -776,3 +776,6 @@ class SmartPatrolRun:
         except Exception as e:                          # never leave a key held on an error
             log.exception("smart patrol run error")
             self._end(f"error: {type(e).__name__}: {e}", own=True)
+        finally:
+            if self.profiler is not None:               # measurement only: a Stop joins this thread before the
+                self.profiler.thread_exit()             # profile is finished, so it keeps this thread's CPU

@@ -201,6 +201,7 @@ class StageProfiler:
         self._children = dict(children or {})
         self._child0 = _children_cpu(self._children); self._child1 = None
         self._thr0 = {nid: thread_cpu_s(nid) for nid in _python_threads()}
+        self._ended = {}                 # native id -> (name, CPU s): threads that ended before finish (thread_exit)
         self.end = None
 
     # ------------------------------------------------------------------------------------------- measuring
@@ -254,13 +255,34 @@ class StageProfiler:
         if v is not None:
             self.ram.append((now - self.t0, float(v)))
 
+    def thread_exit(self):
+        """A measured thread's last action (the application's run thread, 0.1.3 D-P0): its CPU so far is kept for
+        finish(), which can no longer read a thread that has ended (a Stop joins the run thread BEFORE the profile is
+        finished). A no-op after finish(). Measurement only."""
+        nid = threading.get_native_id()
+        cpu = thread_cpu_s(nid)
+        if cpu is None or self.end is not None:
+            return
+        with self._lock:
+            self._ended[nid] = (threading.current_thread().name, cpu - (self._thr0.get(nid) or 0.0))
+
     def finish(self):
-        """End of the measured run: wall, process CPU and every Python thread's CPU - call it BEFORE the threads stop."""
+        """End of the measured run: wall, process CPU and every Python thread's CPU - call it BEFORE the threads stop.
+        A thread that already ended counts with the CPU it recorded through thread_exit(); while it is still readable,
+        its live reading counts instead (never both)."""
         thr = {}
         for nid, name in _python_threads().items():
             now = thread_cpu_s(nid)
             if now is not None:
                 thr[nid] = (name, now - (self._thr0.get(nid) or 0.0))
+        with self._lock:
+            ended = dict(self._ended)
+        for nid, (name, cpu) in ended.items():
+            live = thr.get(nid)
+            if live is None:
+                thr[nid] = (name, cpu)
+            elif live[0] != name:            # the native id was reused by another thread: keep both
+                thr[("ended", nid)] = (name, cpu)
         self.end = (time.monotonic() - self.t0, time.process_time() - self.p0, thr)
         self._child1 = _children_cpu(self._children)
         return self

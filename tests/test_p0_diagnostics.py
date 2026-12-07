@@ -10,6 +10,8 @@ Covered (brief C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/p0_installed/diag_
      rb8_log row and the profile value; calibration facts in summary.json that match the profile; the app's thread
      groups and the WebEngine keys in the summary; the release configuration still writes text only.
   A3. The added work per tick / frame, measured (printed) and bounded (< 0.2 ms median).
+  Doubt 3: a run stopped from another thread (the Stop button / stop_farm) joins its run thread before the profile is
+     finished; the run thread's thread_exit() keeps its CPU, so both end paths report the loop thread.
 Item 6 (POLL_STATS, the Qt main thread) is in tests/test_p0_poll_stats.py."""
 import os
 import subprocess
@@ -26,8 +28,10 @@ from msbot import stage_profile as SP  # noqa: E402
 
 
 def spin(seconds):
-    end = time.perf_counter() + seconds
-    while time.perf_counter() < end:
+    """Burn `seconds` of the CALLING thread's own CPU (not wall time: under the GIL, or with other work on the PC, a
+    wall-time spin gets an unpredictable share of the CPU)."""
+    end = time.thread_time() + seconds
+    while time.thread_time() < end:
         pass
 
 
@@ -55,13 +59,17 @@ class TestThreadGroups(unittest.TestCase):
         """a named loop thread and a vision-worker thread spin while the main thread spins too; summary before they
         end."""
         go, done = threading.Event(), threading.Event()
+        spun = [threading.Event(), threading.Event()]
 
-        def work():
-            go.wait(); spin(0.25); done.wait(5)
-        ths = [threading.Thread(target=work, name=n, daemon=True) for n in ("p0-test-loop", SP.VISION_THREAD)]
+        def work(ev):
+            go.wait(); spin(0.25); ev.set(); done.wait(5)
+        ths = [threading.Thread(target=work, args=(ev,), name=n, daemon=True)
+               for n, ev in zip(("p0-test-loop", SP.VISION_THREAD), spun)]
         for t in ths:
             t.start()
-        go.set(); spin(0.25); time.sleep(0.1)
+        go.set(); spin(0.25)
+        for ev in spun:
+            ev.wait(10)
         s = p.finish().summary()
         done.set()
         for t in ths:
@@ -79,6 +87,53 @@ class TestThreadGroups(unittest.TestCase):
         self.assertNotIn("vision worker", cores); self.assertNotIn("Qt main thread", cores)
         self.assertGreater(cores["loop thread"], 0.05, cores)                       # the main thread, as before
         self.assertGreater(cores["other Python threads"], 0.05, cores)
+
+    def ended_loop(self, p, report, keep=False):
+        """a named loop thread spins 0.3 s, calls thread_exit() (report) and ends (keep: waits until finish()); the
+        thread entries finish() recorded under its name."""
+        done, reported = threading.Event(), threading.Event()
+
+        def work():
+            spin(0.3)
+            if report:
+                p.thread_exit()
+            reported.set()
+            if keep:
+                done.wait(5)
+        t = threading.Thread(target=work, name="p0-test-loop", daemon=True)
+        t.start()
+        if not keep:
+            t.join(10)                                                              # ended BEFORE finish (a Stop)
+        else:
+            reported.wait(10)                                                       # reported, still alive
+        p.finish()
+        done.set(); t.join(5)
+        return [c for name, c in p.end[2].values() if name == "p0-test-loop"]
+
+    def test_a_thread_that_ended_before_finish_keeps_its_cpu(self):
+        """Doubt 3: a Stop joins the run thread before finish(); its thread_exit() keeps its CPU for the profile."""
+        p = SP.StageProfiler(loop_thread="p0-test-loop")
+        cpu = self.ended_loop(p, report=True)
+        self.assertEqual(len(cpu), 1); self.assertGreater(cpu[0], 0.2)
+        self.assertGreater(p.summary()["threads_cpu_cores"].get("loop thread", 0.0), 0.0)
+
+    def test_without_thread_exit_an_ended_thread_is_lost(self):
+        """The gap the fix closes: an ended thread that did not report is not read at finish()."""
+        p = SP.StageProfiler(loop_thread="p0-test-loop")
+        self.assertEqual(self.ended_loop(p, report=False), [])
+        self.assertNotIn("loop thread", p.summary()["threads_cpu_cores"])
+
+    def test_a_thread_still_alive_counts_once(self):
+        """thread_exit() and then still alive at finish(): the live reading counts, never both."""
+        p = SP.StageProfiler(loop_thread="p0-test-loop")
+        cpu = self.ended_loop(p, report=True, keep=True)
+        self.assertEqual(len(cpu), 1); self.assertGreater(cpu[0], 0.2)
+
+    def test_thread_exit_after_finish_changes_nothing(self):
+        p = SP.StageProfiler(loop_thread="p0-test-loop").finish()
+        before = dict(p.end[2])
+        p.thread_exit()
+        self.assertEqual(p._ended, {}); self.assertEqual(p.end[2], before)
 
 
 # ------------------------------------------------------------------------------------- 5. child-process CPU
@@ -357,6 +412,23 @@ class TestAppRunDiagnostics(unittest.TestCase):
         self.assertTrue(all(abs(r["obs_age_ms"] - 150.0) <= 0.2 for r in rows), {r["obs_age_ms"] for r in rows})
         self.assertTrue(all(r["facing"] in ("left", "right") and r["player_x"] == 400.0 for r in rows))
         self.assertAlmostEqual(s["profile"]["values"][AR.OBS_AGE]["median"], 150.0, delta=0.2)
+        self.assertGreater(s["profile"]["threads_cpu_cores"].get("loop thread", 0.0), 0.0, s["profile"])
+        self.assertEqual(lab.run.profiler._ended, {})          # self-ended: finished ON the run thread, read live
+
+    def test_a_stop_from_another_thread_keeps_the_loop_thread(self):
+        """Doubt 3, the Stop-button / stop_farm path: another thread stops the run, which joins the run thread BEFORE
+        the profile is finished; the run thread's own CPU (thread_exit) is still the profile's loop thread."""
+        from dataclasses import replace
+        from msbot.smart_patrol import app_config as AC
+        from msbot.smart_patrol import app_run as AR
+        from tests import test_smart_patrol_app_run_input as IN
+        lab = IN.Lab(self, IN.FSOE, 1, request=replace(AC.RunRequest(), seconds=60.0), root=IN.tmpdir(self),
+                     hook=lambda lab: lab.g.t >= 10.0 and threading.Thread(
+                         target=lab.run.stop, args=("test end",)).start())
+        lab.go(); lab.assert_clean_stop("test end")
+        ended = lab.run.profiler._ended
+        self.assertEqual([name for name, _ in ended.values()], [AR.RUN_THREAD])   # it reported before it ended
+        s = IN.summary(lab.run)
         self.assertGreater(s["profile"]["threads_cpu_cores"].get("loop thread", 0.0), 0.0, s["profile"])
 
 
