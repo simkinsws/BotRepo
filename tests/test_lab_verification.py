@@ -49,7 +49,8 @@ LAB_ROWS = [(PID, LV.TCP_ESTABLISHED, ip("127.0.0.2")), (999, LV.TCP_ESTABLISHED
 
 def good(**over):
     inj = dict(env={}, platform="win32", account=lambda: admin(), process_name=lambda h: LAB,
-               client_size=lambda h: (800, 600), window_pid=lambda h: PID, tcp_rows=lambda: list(LAB_ROWS))
+               client_size=lambda h: (800, 600), window_pid=lambda h: PID, tcp_rows=lambda: list(LAB_ROWS),
+               minimized=lambda h: False)
     inj.update(over)
     return inj
 
@@ -75,6 +76,8 @@ SINGLE_FAILURES = {
     "V3 unknown process": dict(process_name=lambda h: None),
     "V3 other process": dict(process_name=lambda h: "notepad.exe"),
     "V3 wrong size": dict(client_size=lambda h: (1366, 768)),
+    "V3 minimized (new access)": dict(minimized=lambda h: True),
+    "V3 0x0 client area (new access)": dict(client_size=lambda h: (0, 0)),
     "V4 no connection": dict(tcp_rows=lambda: []),
     "V4 non-loopback": dict(tcp_rows=lambda: LAB_ROWS + [(PID, LV.TCP_ESTABLISHED, ip("203.0.113.5"))]),
 }
@@ -101,7 +104,7 @@ class TestEachCheckAlone(_Clean):
     def test_any_exception_refuses(self):
         def boom(*a):
             raise OSError("access denied")
-        for key in ("process_name", "client_size", "window_pid", "tcp_rows", "account"):
+        for key in ("process_name", "client_size", "window_pid", "tcp_rows", "account", "minimized"):
             with self.subTest(key):
                 why = LV.verify(HWND, **good(**{key: boom}))
                 self.assertIn("failed", why)
@@ -404,6 +407,118 @@ class TestRunning(_Clean):
             return 0.0
         self.assertIsNone(LV.begin(HWND, clock=clock, recheck_s=3600, **good()))
         self.assertIsNotNone(LV.blocked_reason())
+
+
+class TestMinimized(_Clean):
+    """Lead decision (2026-12-07, the user's V1 foreground rule): a minimized game window PAUSES a running
+    verification - the gate goes stale, on_lost is not called - and a window restored at 800x600 resumes it. Every
+    other check still runs while minimized; new access never accepts a minimized window."""
+
+    def start(self):
+        self.now, self.mini, self.size = Box(100.0), Box(False), Box((800, 600))
+        self.rows, self.pid, self.facts, self.name = Box(list(LAB_ROWS)), Box(PID), Box(admin()), Box(LAB)
+        self.calls, self.lost, self.seen = [0], [], threading.Event()
+
+        def minimized(h):
+            self.calls[0] += 1
+            return self.mini.value
+
+        def on_lost(why):
+            self.lost.append(why); self.seen.set()
+        inj = good(minimized=minimized, client_size=lambda h: self.size.value, tcp_rows=lambda: self.rows.value,
+                   window_pid=lambda h: self.pid.value, account=lambda: self.facts.value,
+                   process_name=lambda h: self.name.value)
+        self.assertIsNone(LV.begin(HWND, on_lost=on_lost, clock=lambda: self.now.value, recheck_s=0.01, **inj))
+
+    def rechecks(self, n=3):
+        """Wait until n more re-checks reached the minimized check (so at least n - 1 of them completed)."""
+        first, deadline = self.calls[0], time.monotonic() + 5
+        while self.calls[0] < first + n and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertGreaterEqual(self.calls[0], first + n)
+
+    def minimize(self):
+        self.mini.value = True
+        self.rechecks()
+
+    def check_pause_and_resume(self, pause, resume):
+        self.start(); self.rechecks()
+        with release_switch(), win():
+            self.assertIsNone(LV.blocked_reason()); self.assertIsNone(inp.environment_blocked_reason())
+            pause()
+            self.rechecks()
+            self.assertIsNone(LV.blocked_reason())                    # at most FRESH_S since the last passed check
+            self.now.value += LV.FRESH_S + 0.5
+            self.rechecks()
+            self.assertIn("stale", LV.blocked_reason())               # not refreshed while minimized: gate closed
+            self.assertEqual(inp.environment_blocked_reason(), OLD)
+            self.assertTrue(LV.active()); self.assertEqual(self.lost, [])
+            resume()
+            self.rechecks()
+            self.assertIsNone(LV.blocked_reason()); self.assertIsNone(inp.environment_blocked_reason())
+            self.assertTrue(LV.active()); self.assertEqual(self.lost, [])
+
+    def test_minimized_pauses_and_a_restored_800x600_window_resumes(self):
+        self.check_pause_and_resume(lambda: setattr(self.mini, "value", True),
+                                    lambda: setattr(self.mini, "value", False))
+
+    def test_a_0x0_client_area_pauses_too(self):
+        self.check_pause_and_resume(lambda: setattr(self.size, "value", (0, 0)),
+                                    lambda: setattr(self.size, "value", (800, 600)))
+
+    def test_the_pause_is_logged_once_per_episode(self):
+        self.start(); self.rechecks()
+        with self.assertLogs("msbot.lab_verification", "INFO") as logs:
+            self.minimize(); self.rechecks(6)
+            self.mini.value = False; self.rechecks(6)
+        self.assertEqual(sum("paused" in m for m in logs.output), 1)
+        self.assertEqual(sum("resumed" in m for m in logs.output), 1)
+
+    def lost_while_minimized(self, change):
+        self.start(); self.rechecks(); self.minimize()
+        change()
+        self.assertTrue(self.seen.wait(5))
+        time.sleep(0.05)
+        self.assertEqual(len(self.lost), 1)
+        self.assertFalse(LV.active()); self.assertEqual(LV.blocked_reason(), LV.NOT_ACTIVE)
+        return self.lost[0]
+
+    def test_minimized_and_v4_failing_is_lost(self):
+        self.assertIn("no established", self.lost_while_minimized(lambda: setattr(self.rows, "value", [])))
+        LV.end()
+        self.assertIn("not the private lab server", self.lost_while_minimized(
+            lambda: setattr(self.rows, "value", LAB_ROWS + [(PID, LV.TCP_ESTABLISHED, ip("8.8.8.8"))])))
+
+    def test_minimized_and_another_process_is_lost(self):
+        self.assertIn("another process", self.lost_while_minimized(lambda: setattr(self.pid, "value", PID + 1)))
+
+    def test_minimized_and_the_account_lost_is_lost(self):
+        self.assertIn("not signed in", self.lost_while_minimized(
+            lambda: setattr(self.facts, "value", admin(signed_in=False))))
+
+    def test_a_closed_window_is_lost_minimized_or_not(self):
+        def close():
+            self.name.value = None; self.pid.value = None                # what the real lookups give for a closed
+        self.assertIn("cannot be verified", self.lost_while_minimized(close))          # window
+        LV.end()
+        self.start(); self.rechecks()
+        close()
+        self.assertTrue(self.seen.wait(5)); self.assertFalse(LV.active())
+        self.assertIn("cannot be verified", self.lost[0])
+
+    def test_restored_at_a_wrong_size_is_lost(self):
+        def restore_wrong():
+            self.size.value = (1024, 768); self.mini.value = False
+        self.assertIn("1024x768", self.lost_while_minimized(restore_wrong))
+
+    def test_new_access_never_accepts_a_minimized_window(self):
+        mini = good(minimized=lambda h: True)
+        self.assertIn("minimized", LV.verify(HWND, **mini))
+        self.assertIn("minimized", LV.begin(HWND, **mini)); self.assertFalse(LV.active())
+        self.assertEqual(verifier_threads(), [])
+        self.assertIsNone(LV.verify(HWND, running=True, **mini))              # a running session: paused, not lost
+        self.assertIsNotNone(LV.verify(HWND, running=True, **good(minimized=lambda h: True,
+                                                                  tcp_rows=lambda: [])))  # V4 still checked
 
 
 # ------------------------------------------------------------------ the S1 gate in the release configuration

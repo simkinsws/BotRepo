@@ -31,6 +31,15 @@ begin(hwnd, on_lost) verifies (new access) and, on success, keeps the verificati
 process id: a daemon thread re-verifies (running session, the same window AND the same process id) every RECHECK_S.
 The first failure deactivates at once, then calls on_lost(reason) once, from that thread. end() deactivates.
 
+A MINIMIZED game window PAUSES a running verification instead of ending it (lead decision 2026-12-07, after the user's
+V1 foreground rule: focus loss pauses and resumes automatically; only closing the window stops). In the running
+re-check only: when user32 IsIconic(hwnd) is true, or the client area is exactly 0x0, the size check is skipped, the
+re-check does NOT refresh the last passed time (so blocked_reason() goes stale after FRESH_S and the S1 gate closes)
+and on_lost is NOT called. Everything else - V0, V1, V2 (running rule), the process name, the same process id and V4 -
+is still checked while minimized, and any failure is a loss as before. A restored window that measures 800x600
+refreshes it again; any other size while not minimized is a loss. New access (verify(), begin()) never accepts a
+minimized window. A window that no longer exists is a loss: its process name and id cannot be read.
+
 blocked_reason() is what the S1 environment gate asks in the release configuration (msbot.farm.input): None ONLY
 while active AND the last PASSED verification is at most FRESH_S old (monotonic clock). A stalled verifier therefore
 closes the gate by itself. It is cheap (a lock and a clock read): it runs on every key-down and watchdog pass.
@@ -112,6 +121,11 @@ def _client_size(hwnd):
     return None if rect is None else (rect[2], rect[3])
 
 
+def _minimized(hwnd):
+    """True while the window is minimized (user32 IsIconic)."""
+    return bool(ctypes.WinDLL("user32").IsIconic(wintypes.HWND(hwnd)))
+
+
 def _window_pid(hwnd):
     """The process id owning `hwnd`, or None (no window)."""
     pid = wintypes.DWORD()
@@ -188,36 +202,41 @@ def _server_reason(pid, rows):
 
 # ------------------------------------------------------------------ the verification
 def _check(hwnd, running, expect_pid, env=None, platform=None, account=None, process_name=None, client_size=None,
-           window_pid=None, tcp_rows=None):
-    """(reason, pid): reason None when V0-V4 pass; pid = the verified process id."""
+           window_pid=None, tcp_rows=None, minimized=None):
+    """(reason, pid, paused): reason None when V0-V4 pass; pid = the verified process id; paused = running and the
+    window is minimized (the size check was skipped: the caller must not count it as a passed check)."""
     if (sys.platform if platform is None else platform) != "win32":                              # V0
-        return "the lab verification needs Windows: no input is sent", None
+        return "the lab verification needs Windows: no input is sent", None, False
     env = os.environ if env is None else env
     if env.get(AGENT_ENV) == "1":                                                                # V1
-        return "started by an agent session: the application never sends game input there", None
+        return "started by an agent session: the application never sends game input there", None, False
     if account is None:
         with _lock:
             account = _account
     why = _account_reason(account, running)                                                      # V2
     if why is not None:
-        return why, None
+        return why, None, False
     if not hwnd:                                                                                 # V3
-        return "no game window is selected: no input is sent", None
+        return "no game window is selected: no input is sent", None, False
     why = target_blocked_reason((process_name or _process_name)(hwnd))
     if why is not None:
-        return why, None
+        return why, None, False
     from ..config import COSMIC_SIZE
-    size = (client_size or _client_size)(hwnd)
-    if size is None or tuple(size) != tuple(COSMIC_SIZE):
+    iconic = (minimized or _minimized)(hwnd) is True
+    if iconic and not running:
+        return "the game window is minimized: restore it, then start again", None, False
+    size = None if iconic else (client_size or _client_size)(hwnd)
+    paused = running and (iconic or (size is not None and tuple(size) == (0, 0)))
+    if not paused and (size is None or tuple(size) != tuple(COSMIC_SIZE)):
         return (f"the game window's client area is {'unknown' if size is None else '%sx%s' % tuple(size)}, not the "
-                f"Cosmic lab client's {COSMIC_SIZE[0]}x{COSMIC_SIZE[1]}"), None
+                f"Cosmic lab client's {COSMIC_SIZE[0]}x{COSMIC_SIZE[1]}"), None, False
     pid = (window_pid or _window_pid)(hwnd)                                                      # V4
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return "the game client's process cannot be verified", None
+        return "the game client's process cannot be verified", None, False
     if expect_pid is not None and pid != expect_pid:
-        return "the game window belongs to another process now", None
+        return "the game window belongs to another process now", None, False
     why = _server_reason(pid, list((tcp_rows or read_tcp_rows)()))
-    return (why, None) if why is not None else (None, pid)
+    return (why, None, False) if why is not None else (None, pid, paused)
 
 
 def _safe_check(hwnd, running, expect_pid, inj):
@@ -225,13 +244,15 @@ def _safe_check(hwnd, running, expect_pid, inj):
         return _check(hwnd, running, expect_pid, **inj)
     except Exception as e:                                       # fail closed: never a pass by accident
         log.warning("lab verification failed (%s: %s) - treated as NOT verified", type(e).__name__, e)
-        return f"the lab verification failed ({type(e).__name__})", None
+        return f"the lab verification failed ({type(e).__name__})", None, False
 
 
 def verify(hwnd, running=False, **injectables):
     """None when V0-V4 all pass for `hwnd`, else a short human-readable reason (fail closed).
-    running=False: new access (the account's FRESH_S rule); True: a running session (GRACE_S).
-    injectables (tests): env, platform, account (a provider), process_name, client_size, window_pid, tcp_rows."""
+    running=False: new access (the account's FRESH_S rule; a minimized window is refused); True: a running session
+    (GRACE_S; a minimized window passes as PAUSED - the running re-check then keeps the gate closed).
+    injectables (tests): env, platform, account (a provider), process_name, client_size, window_pid, tcp_rows,
+    minimized."""
     return _safe_check(hwnd, running, None, injectables)[0]
 
 
@@ -241,6 +262,7 @@ class _Session:
         self.clock, self.recheck_s, self.last_ok = clock, recheck_s, last_ok
         self.stop = threading.Event()
         self.thread = None
+        self.paused = False                  # the window is minimized: re-checks pass but do not refresh last_ok
 
 
 def begin(hwnd, on_lost=None, clock=time.monotonic, recheck_s=RECHECK_S, **injectables):
@@ -251,7 +273,7 @@ def begin(hwnd, on_lost=None, clock=time.monotonic, recheck_s=RECHECK_S, **injec
     with _begin_lock:
         end()
         t0 = clock()
-        why, pid = _safe_check(hwnd, False, None, injectables)
+        why, pid, _ = _safe_check(hwnd, False, None, injectables)
         if why is not None:
             log.warning("lab verification refused: %s", why)
             return why
@@ -268,15 +290,22 @@ def _run(s):
     global _session
     while not s.stop.wait(s.recheck_s):
         t0 = s.clock()
-        why, _ = _safe_check(s.hwnd, True, s.pid, s.inj)
+        why, _, paused = _safe_check(s.hwnd, True, s.pid, s.inj)
         with _lock:
             if _session is not s or s.stop.is_set():
                 return                                           # ended (end() / another begin): no on_lost
             if why is None:
-                s.last_ok = t0
-                continue
-            _session = None                                      # deactivate at once
-            s.stop.set()
+                if not paused:
+                    s.last_ok = t0                               # minimized: not refreshed, the gate goes stale
+                changed, s.paused = s.paused != paused, paused
+            else:
+                _session = None                                  # deactivate at once
+                s.stop.set()
+        if why is None:
+            if changed:                                          # once per episode
+                log.info("lab verification %s", "paused: the game window is minimized" if paused else
+                         "resumed: the game window is restored")
+            continue
         log.warning("lab verification lost: %s", why)
         if s.on_lost is not None:
             try:
