@@ -155,9 +155,11 @@ class AppFacade:
                 table.append((t.verticalHeaderItem(i).text(), *cells))
         labels = {k: v.text() for k, v in f.labels.items()}
         from ... import client as game_client
+        refocus = snap is not None and snap.running and f.focus_check_pending()     # F3: keys withheld until checked
         return S.build(capturing, r.obs if r is not None else None, snap, f.cfg,
                        self._map(r.image if capturing and r is not None else None),
-                       f.estop.reason if f.estop.latched else "", labels, table, client=game_client.describe())
+                       f.estop.reason if f.estop.latched else "", labels, table, client=game_client.describe(),
+                       refocus=refocus)
 
     # ---------------------------------------------------------------- the map
     def set_map(self, text, on_change=None):

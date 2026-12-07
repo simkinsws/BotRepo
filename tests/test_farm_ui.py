@@ -293,6 +293,7 @@ class TestForegroundSafety(_Base):
     def test_f2_practice_is_unchanged(self):
         w = self.ready(mode=0); w.farm.start_farm()
         self.assertTrue(pump(lambda: w.farm.loop.snapshot().running, 5)); self.assertIsNone(w.farm._pin)
+        w.farm._focus_pause(w.farm.clock()); self.assertFalse(w.farm.focus_check_pending())   # Practice: never
         self.api.alive, self.api.windows = set(), []
         pump(lambda: False, 0.5)
         self.assertTrue(w.farm.loop.snapshot().running)
@@ -317,12 +318,14 @@ class TestForegroundSafety(_Base):
         self.assertTrue(pump(lambda: (w.farm._map_frame_t or 0) > p, 5))        # frame taken after the pause
         self.assertIsNotNone(w.farm._map_unseen_since)                           # not confirmed: no key yet
         self.no_key(eng); pump(lambda: False, 0.3); self.no_key(eng)
+        self.assertTrue(w.farm.focus_check_pending())                            # the React status reads this
         att = w.farm.labels["Attempted input"]                                   # shown as such, not 'not in front'
         self.assertTrue(pump(lambda: "waiting for the map check after a focus pause" in att.text(), 3), att.text())
         self.assertTrue(w.farm.loop.snapshot().running)
         status[0] = "ok"; t[0] += w.farm.MAP_CHECK_S + 0.5                      # the next check confirms
         self.assertTrue(pump(lambda: w.farm._refocus is None, 5))
         self.assertTrue(eng.is_foreground())                                     # keys resume automatically
+        self.assertFalse(w.farm.focus_check_pending())
 
     def test_f3_the_first_frame_stamped_after_a_pause_does_not_confirm(self):
         """Review m2: WindowSource.grab tests the foreground BEFORE the grab and stamps the frame AFTER it, so the

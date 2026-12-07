@@ -332,6 +332,11 @@ class FarmPanel(QGroupBox):
                 self._focus_confirmed(p)                           # 'ok' / 'off' (no guard): as at the start
         return st
 
+    def focus_check_pending(self):
+        """F3, read only (the React status): the input mode withholds every key until a map check after a focus pause
+        confirms. Practice has no pinned window, so never."""
+        return self._pin is not None and self._refocus is not None
+
     def _focus_pause(self, t):
         """F3: the game was not in front at time t (a frame's or a key check's time.monotonic; any thread). An input
         mode sends no key until a map check on a frame taken after t confirms (check_map)."""

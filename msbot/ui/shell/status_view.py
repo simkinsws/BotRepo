@@ -93,15 +93,27 @@ def client_text(client):
     return f"{client.get('label')} ({how})" if how else str(client.get("label"))
 
 
-def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None):
+NOT_IN_FRONT = ("game window is not in front", "game window not in front")   # farm loop / Smart Patrol pause reasons
+FOCUS_PAUSED = "Paused — MapleStory is not in focus"                      # V1 foreground safety (user, 2026-12-07)
+FOCUS_CHECK = "Paused — checking MapleStory before resuming"
+
+
+def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False):
     """capturing: capture thread running; obs: latest Observation or None; snap: FarmLoop snapshot or None;
     cfg: FarmConfig; map_state: (status, expected_name, shown_name) from the map guard; labels: classic farm labels
     {name: text}; table: [(row, value, status, detail)] of the classic recognition table; client: the game client
-    (msbot.client.describe()) for the Game tile, or None."""
+    (msbot.client.describe()) for the Game tile, or None; refocus: the input mode still withholds keys after a focus
+    pause until the game is checked (FarmPanel.focus_check_pending)."""
     farming = bool(snap is not None and snap.running)
+    away = getattr(obs, "foreground", None) is False
     # ---------------- headline
     if estop_reason:
         head, tone, det = "Emergency stop", BAD, f"{estop_reason} - reset it on the Farming page to continue"
+    elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
+        head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
+                                               "front again.")
+    elif farming and refocus:
+        head, tone, det = FOCUS_CHECK, WARN, "No key is sent until the game is checked."
     elif farming:
         t = target_name(snap.target)
         st = snap.state

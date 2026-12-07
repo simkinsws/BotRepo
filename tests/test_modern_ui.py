@@ -74,7 +74,8 @@ class TestStatusModel(unittest.TestCase):
         v = ST.build(True, obs(), snap(state="APPROACH", target="slime open dx -140 px (left)"), CFG, None)
         self.assertEqual(v.headline, "Moving to slime"); self.assertIn("140 px to the left", v.detail)
         v = ST.build(True, obs(), snap(state="PAUSED", reason="game window is not in front", target="-"), CFG, None)
-        self.assertEqual((v.headline, v.tone, v.detail), ("Paused", ST.WARN, "Game window is not in front - click the game"))
+        self.assertEqual((v.headline, v.tone), ("Paused — MapleStory is not in focus", ST.WARN))   # user, 2026-12-07
+        self.assertIn("resumes by itself", v.detail)
         v = ST.build(True, obs(), snap(state="WAIT", reason="monster list is cached (120 ms old) - waiting", target="-",
                                        mode="dry_run"), CFG, None)
         self.assertIn("Scanning for monsters", v.detail); self.assertIn("no keys are pressed", v.detail)

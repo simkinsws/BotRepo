@@ -61,6 +61,46 @@ class TestClientText(unittest.TestCase):
             self.assertEqual(t.value, value); self.assertNotIn("Cosmic", t.sub)
 
 
+def farming(**kw):
+    d = dict(mode="movement_only", running=True, state="SEARCH", reason="searching", target="-", stopped_reason="",
+             attacks=0, pulses=3, turns=0)
+    d.update(kw); return SimpleNamespace(**d)
+
+
+class TestFocusStatus(unittest.TestCase):
+    """V1 foreground safety, React status (user, 2026-12-07): while a farm session runs and MapleStory is not in
+    front - the latest frame, or the farm loop's / Smart Patrol's pause reason - the headline is exactly "Paused —
+    MapleStory is not in focus"; while the input mode still withholds keys after the window is back in front (F3) it is
+    "Paused — checking MapleStory before resuming". Everything else is unchanged."""
+    AWAY = ("Paused — MapleStory is not in focus", SV.WARN,
+            "All keys are released. The bot resumes by itself when MapleStory is in front again.")
+    CHECK = ("Paused — checking MapleStory before resuming", SV.WARN, "No key is sent until the game is checked.")
+
+    def head(self, *a, **k):
+        v = SV.build(*a, **k); return (v.headline, v.tone, v.detail)
+
+    def test_not_in_focus(self):
+        self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None), self.AWAY)
+        for reason in ("game window is not in front", "game window not in front: paused, keys released"):
+            self.assertEqual(self.head(True, obs(), farming(state="PAUSED", reason=reason), None, None), self.AWAY)
+            self.assertEqual(self.head(True, None, farming(state="PAUSED", reason=reason), None, None), self.AWAY)
+        self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None, refocus=True), self.AWAY)
+        self.assertEqual(self.head(True, obs(foreground=False), farming(mode="dry_run"), None, None), self.AWAY)
+
+    def test_checking_before_resuming(self):
+        self.assertEqual(self.head(True, obs(), farming(), None, None, refocus=True), self.CHECK)
+        self.assertEqual(self.head(True, obs(), farming(state="PAUSED", reason="game window is not in front"), None,
+                                   None, refocus=True), self.CHECK)          # the loop's reason one tick behind
+
+    def test_everything_else_is_unchanged(self):
+        self.assertEqual(self.head(True, obs(), farming(), None, None)[:2], ("Searching for monsters", SV.INFO))
+        self.assertEqual(self.head(True, obs(foreground=False), None, None, None)[:2], ("Ready", SV.WARN))
+        self.assertEqual(self.head(True, obs(foreground=False), farming(running=False), None, None)[:2],
+                         ("Ready", SV.WARN))
+        self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None, "F12")[:2],
+                         ("Emergency stop", SV.BAD))                          # the E-stop stays first
+
+
 class FakeTable:
     def rowCount(self):
         return 0
@@ -75,6 +115,16 @@ def classic(o):
 
 
 class TestFacadeView(Base):
+    def test_the_view_passes_the_focus_check_while_farming(self):
+        c = classic(obs()); pending = [True]
+        c.farm.focus_check_pending = lambda: pending[0]
+        f = AppFacade(c, later=lambda ms, fn: None)
+        self.assertEqual(f.view().headline, "Ready")                                  # not farming: not asked
+        c.farm.loop = SimpleNamespace(snapshot=lambda: farming())
+        self.assertEqual(f.view().headline, TestFocusStatus.CHECK[0])
+        pending[0] = False
+        self.assertEqual(f.view().headline, "Searching for monsters")
+
     def test_the_view_names_the_identified_client(self):
         f = AppFacade(classic(obs()), later=lambda ms, fn: None)
         self.assertEqual(game(f.view()).sub, "800 x 600 · Not identified yet")      # no window measured yet
