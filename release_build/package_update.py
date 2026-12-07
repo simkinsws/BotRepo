@@ -16,7 +16,8 @@ Both go to the update source (msbot.update.source.LocalFileSource reads exactly 
 Refused (PackageError / ManifestError / SignatureError; nothing is left behind): a build folder without APP_EXE or
 BUNDLE_DIR, a link, junction or other reparse point anywhere in it, an entry name or a size that apply would refuse
 (the archive is checked with apply's own plan_entries before it is signed), an output folder inside the build folder,
-an existing output file, a signer that does not return 64 bytes.
+an existing output file, a signer that does not return 64 bytes. A `<package>.part` file left over from an interrupted
+build is reported (delete it by hand); the builder never removes a file it did not create in the same call.
 
 THE KEY: `sign` is the caller's. No key is read, stored or generated here. The release key's custody is open (R4
 section 6 item 2, the user's decision) and msbot.update.keys.TRUSTED_PUBLIC_KEYS stays EMPTY until then, so no
@@ -149,6 +150,9 @@ def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, met
     if os.path.lexists(manifest_file):
         raise PackageError(f"{manifest_file} already exists: an existing manifest is never replaced")
     part = out / (name + ".part")
+    if os.path.lexists(part):                                # never removed here: it is not this call's file
+        raise PackageError(f"{part} is left over from an interrupted package build; it is not a package. Delete it "
+                           "by hand, then build again")
     size, sha256 = build_zip(app_dir, part, method)
     package = out / name
     try:

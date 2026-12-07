@@ -219,6 +219,19 @@ class TestRefusals(PackageCase):
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["MSFarmBot-1.0.1.zip"])
         self.assertEqual((self.out / "MSFarmBot-1.0.1.zip").read_bytes(), before["MSFarmBot-1.0.1.zip"])
 
+    def test_a_leftover_part_file_is_reported_and_kept(self):
+        """A crashed build left <package>.part: the message says what it is and what to do; the file is not touched
+        (the builder removes only a file it made in the same call)."""
+        self.out.mkdir(parents=True)
+        part = self.out / (P.package_name("1.0.1") + ".part")
+        part.write_bytes(b"half a package")
+        with self.assertRaisesRegex(PackageError, r"interrupted package build.*not a package.*Delete it by hand"):
+            self.package()
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [part.name])
+        self.assertEqual(part.read_bytes(), b"half a package")
+        part.unlink()                                                      # the user's step
+        self.assertTrue(self.package().package.is_file())
+
     def test_a_bad_signer_or_bad_fields_leave_nothing(self):
         with self.assertRaises(SignatureError):
             self.package(sign=lambda message: b"short")
