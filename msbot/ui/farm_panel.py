@@ -12,7 +12,8 @@ through this start chain, each refusal shown and nothing built after it: mode ->
 (msbot.farm.lab_verification.verify, in EVERY configuration) -> S1 (input_blocked; development only: in release S1
 opens only while the verification is active) -> watching -> E-stop latch -> map identity (sp_identity: the verified
 live title, else the map the window was opened for, else the reviewed pack link; any catalog map with geometry) ->
-app_config.resolve (its refusal shown) -> evidence room -> key-release guard (the session keys + guard_keys) -> the
+app_config.resolve (its refusal shown) -> evidence room -> readiness (0.1.3 C1, msbot.readiness: the first blocking
+item and its Setup step) -> key-release guard (the session keys + guard_keys) -> the
 confirmation naming every capability -> guard alive / window unchanged -> lab_verification.begin -> S1 again,
 unchanged, in EVERY configuration (a refusal at begin or here: verification ended, guard disarmed, nothing else built)
 -> InputEngine (exactly the Walk path's: _input_engine) -> pin -> F12 -> R-B8 built and loaded for the run -> engine
@@ -920,6 +921,59 @@ class FarmPanel(QGroupBox):
         d.on_fatal = latch_native_fault
         return d
 
+    def _sp_resolve(self, mid):
+        """(guard keys, app_config.Resolved) of the Farming page's Smart Patrol choices on map `mid`. The guard releases
+        every key this configuration can press: its session keys + the farm keys. Raises on unreadable settings."""
+        from ..smart_patrol import app_config as AC
+        req, attack = self.sp_request(), self.settings_model.attack_key
+        keys = sorted(set(AC.resolve(self.main.store, mid, req, attack, sorted(SCAN)).session_keys)
+                      | set(guard_keys(self.cfg)))
+        return keys, AC.resolve(self.main.store, mid, req, attack, keys)
+
+    def sp_readiness(self, res=None, mid=None):
+        """0.1.3 C1: the Smart Patrol readiness report (msbot.readiness.evaluate) from this panel's own sources: the
+        engine's profile, the capture's latest observation, the client detection, the Smart Patrol map identity, the
+        Farming page's switches resolved for that map, an R-B8 catalog only if one is ALREADY loaded (the running
+        run's, else the display one), the native-fault latch. mid / res: the start chain's map (smart_patrol_map
+        passed) and its app_config.resolve result; None: found here. Read-only: no capture, no key, nothing loaded."""
+        from .. import readiness as RD
+        w = self.main.worker
+        running = w is not None and w.running
+        r = w.latest() if running else None
+        try:
+            st, ident, shown = self.sp_identity()
+        except Exception:
+            log.exception("Smart Patrol readiness: map identity failed")
+            st, ident, shown = None, None, None
+        geometry = mid is not None
+        if mid is None:
+            mid, why = self.smart_patrol_map()
+            geometry = why is None
+        mid = mid or ident
+        if res is None and geometry:
+            try:
+                res = self._sp_resolve(mid)[1]
+            except Exception:                           # the keys item stays not verified
+                log.exception("Smart Patrol readiness: the map's settings could not be read")
+        rb8 = (self._sp or {}).get("rb8") or getattr(self.main, "rb8", None)
+        return RD.evaluate(self.main.profile, obs=r.obs if r is not None else None, connected=running,
+                           client=game_client.describe(), map_id=mid, map_geometry=geometry, map_status=st,
+                           map_label=self._map_label(mid) if mid else None,
+                           shown_label=self._map_label(shown) if shown else None,
+                           request=self.sp_request() if res is None else res.request, resolved=res, rb8=rb8,
+                           native_fault=native_fault())
+
+    def _sp_not_ready(self, res, mid):
+        """0.1.3 C1: the ONE readiness refusal of the Smart Patrol start (msbot.readiness.refusal): the first blocking
+        item in plain words and its Setup step, or None. Fails closed."""
+        from .. import readiness as RD
+        try:
+            out = RD.refusal(self.sp_readiness(res, mid))
+        except Exception as e:
+            log.exception("Smart Patrol readiness check failed - refused")
+            return f"Smart Patrol could not check its readiness ({type(e).__name__}). No input is sent."
+        return None if out is None else out[0]
+
     def _sp_refuse(self, why):
         log.warning("START FARM refused (Smart Patrol): %s", str(why).replace(chr(10), " ")); self.warn(why)
 
@@ -965,16 +1019,12 @@ class FarmPanel(QGroupBox):
         handler and the one stop path (_sp_abort -> stop_farm): no run, no key, the guard disarmed, the verification
         ended, F12 stopped, R-B8 stopped, the monster search restored. No keyboard exists before begin succeeded AND S1
         passed after it."""
-        from ..smart_patrol import app_config as AC
         from ..smart_patrol import app_run as AR
         mid, why = self.smart_patrol_map()                              # map identity (generic)
         if why:
             return self._sp_refuse(why)
-        try:                                            # the guard releases every key this configuration can press:
-            req, attack = self.sp_request(), self.settings_model.attack_key   # its session keys + the farm keys
-            keys = sorted(set(AC.resolve(self.main.store, mid, req, attack, sorted(SCAN)).session_keys)
-                          | set(guard_keys(self.cfg)))
-            res = AC.resolve(self.main.store, mid, req, attack, keys)
+        try:
+            keys, res = self._sp_resolve(mid)
         except Exception as e:                          # fail closed
             log.exception("Smart Patrol configuration failed")
             return self._sp_refuse(f"Smart Patrol could not read this map's settings ({type(e).__name__}: {e}). "
@@ -984,6 +1034,9 @@ class FarmPanel(QGroupBox):
         root = self.main.store.root / "smart_patrol_runs"   # text-only, bounded evidence (app_run), every configuration
         ok, why = AR.evidence_room(root)
         if not ok:
+            return self._sp_refuse(why)
+        why = self._sp_not_ready(res, mid)              # 0.1.3 C1: readiness, the last check before the guard
+        if why:
             return self._sp_refuse(why)
         guard = self.release_guard(keys, self._guard_log())
         if not guard.start():
