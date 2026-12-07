@@ -91,6 +91,8 @@
   --ds-conflict-text: #FFB3C0;
   --ds-conflict-glow: 0 0 12px rgba(251, 82, 108, 0.5);
   --ds-conflict-bar: inset 3px 0 0 #FB526C;
+  --ds-alert-danger-bg: linear-gradient(90deg, rgba(251, 82, 108, 0.16), rgba(251, 82, 108, 0.08));
+  --ds-alert-danger-shadow: inset 3px 0 0 #FB526C, 0 0 14px rgba(251, 82, 108, 0.16);
   /* stale (U3): neutral grey, always with the word "Stale" and / or a clock icon */
   --ds-stale: #9EA4BF;
   --ds-stale-rgb: 158, 164, 191;
