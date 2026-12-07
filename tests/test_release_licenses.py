@@ -76,8 +76,8 @@ GOOD_BUNDLE = (
 class _Notices(unittest.TestCase):
     """A complete notices folder in a temporary place: the pinned texts, the user's final texts and the generated Qt /
     Chromium notices for VERSIONS, plus a React notices file."""
-    VERSIONS = {"Qt": "6.12.0", "PySide6": "6.12.0", "shiboken6": "6.12.0", "PySide6-WebEngine": "6.12.0.140",
-                "Chromium": "140.0.7339.225"}
+    VERSIONS = {"Qt": "6.12.1", "PySide6": "6.12.1", "shiboken6": "6.12.1", "PySide6-WebEngine": "6.12.1.140",
+                "Chromium": "140.0.7339.264"}
 
     def setUp(self):
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
@@ -86,10 +86,10 @@ class _Notices(unittest.TestCase):
         for name in LIC.DRAFT_FILES:
             (self.nd / name).write_text(f"The user's final {name}.\n", encoding="utf-8")
         (self.nd / "qt").mkdir(exist_ok=True)
-        (self.nd / LIC.QT_NOTICES).write_text("Qt version: 6.12.0\nPySide6 version: 6.12.0\nGenerated from: "
-                                              "qt_attribution.json of the Qt 6.12.0 sources\n\nzlib ...\n", "utf-8")
-        (self.nd / LIC.CHROMIUM_NOTICES).write_text("PySide6-WebEngine version: 6.12.0.140\nChromium version: "
-                                                    "140.0.7339.225\nGenerated from: tools/licenses/licenses.py "
+        (self.nd / LIC.QT_NOTICES).write_text("Qt version: 6.12.1\nPySide6 version: 6.12.1\nGenerated from: "
+                                              "qt_attribution.json of the Qt 6.12.1 sources\n\nzlib ...\n", "utf-8")
+        (self.nd / LIC.CHROMIUM_NOTICES).write_text("PySide6-WebEngine version: 6.12.1.140\nChromium version: "
+                                                    "140.0.7339.264\nGenerated from: tools/licenses/licenses.py "
                                                     "credits\n\nFFmpeg ...\n", "utf-8")
         self.react = self.t / "web" / "THIRD_PARTY_NOTICES.txt"
         self.react.parent.mkdir(); self.react.write_text("THIRD-PARTY SOFTWARE NOTICES\nreact 18.3.1 (MIT)\n", "utf-8")
@@ -175,9 +175,9 @@ class TestPinnedTexts(unittest.TestCase):
         self.assertEqual(terms.split("\n")[0], LIC.DRAFT_MARKER)               # installer.iss reads the first line
         qt = (LIC.NOTICES_DIR / "REPLACING_QT.txt").read_text(encoding="utf-8")
         for fact in (r"versions\<version>", r"_internal\PySide6\Qt6*.dll", "QtWebEngineProcess.exe", "shiboken6",
-                     "does not check the Qt files' hashes", "SOURCE_OFFER.txt", "Visual C++ 2022", "Qt 6.12.0",
+                     "does not check the Qt files' hashes", "SOURCE_OFFER.txt", "Visual C++ 2022", "Qt 6.12.1",
                      "LGPL-3.0 section 4", "LGPL-2.1 section 6", "reverse\nengineering MS Farm Bot for debugging",
-                     "Qt WebEngine 6.140.0-rc", "Chromium 140.0.7339.225"):
+                     "Qt WebEngine 6.140.0,", "Chromium 140.0.7339.264"):
             self.assertIn(fact, qt)
 
     def test_the_draft_end_user_terms_carry_what_the_licences_require(self):
@@ -205,7 +205,7 @@ class TestPinnedTexts(unittest.TestCase):
             self.assertIn(s.archive, offer); self.assertIn(s.sha256, offer)
         for fact in ("from the same place as the installer", "at least three years", "Written offer", "<CONTACT>",
                      "free of charge", "no more than our cost of physically performing that distribution",
-                     "Chromium 140.0.7339.225", "FFmpeg", "LGPL-2.1.txt", "LGPL-3.0.txt", "REPLACING_QT.txt",
+                     "Chromium 140.0.7339.264", "FFmpeg", "LGPL-2.1.txt", "LGPL-3.0.txt", "REPLACING_QT.txt",
                      "its own source code is not offered"):
             self.assertIn(fact, flat)
         offer.encode("ascii")
@@ -248,10 +248,9 @@ class TestNotices(unittest.TestCase):
         for name, _ in decisions.GATES:
             self.assertEqual(sum(name in p for p in problems), 0 if decisions.recorded(name) else 1, name)
         self.assertEqual([p for p in problems if LIC.QT_NOTICES in p], [])
-        if self.report["packages"] and LIC.installed_versions().get("Chromium") == "140.0.7339.225":
-            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p],
-                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.0.140",
-                              f"{LIC.CHROMIUM_NOTICES} names Chromium 140.0.7339.264, the build ships 140.0.7339.225"])
+        if self.report["packages"] and LIC.installed_versions().get("Chromium") == "140.0.7339.264":
+            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p],      # the same Chromium, not exact
+                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.1.140"])
         self.assertEqual([p for p in problems if "lgpl_sources" in p], [])         # the manifest matches this venv
         for name in LIC.DRAFT_FILES:
             self.assertEqual(sum(name in p for p in problems), 1, name)
@@ -357,29 +356,29 @@ class TestDistributableCheck(_Notices):
                                  [f"{rel} does not say what it was generated from"])
             (self.nd / rel).write_text(text, encoding="utf-8")
         manifest = "the LGPL source manifest (release_build/lgpl_sources.py) is pinned for"
-        newer = {**self.VERSIONS, "Qt": "6.12.1", "PySide6": "6.12.1"}
+        newer = {**self.VERSIONS, "Qt": "6.12.2", "PySide6": "6.12.2"}
         with all_recorded():
             self.assertEqual(LIC.distributable_problems(self.report(versions=newer)),
-                             [f"{LIC.QT_NOTICES} names Qt 6.12.0, the build ships 6.12.1",
-                              f"{LIC.QT_NOTICES} names PySide6 6.12.0, the build ships 6.12.1",
-                              f"{manifest} Qt 6.12.0, the build ships 6.12.1: pin the matching source archives",
-                              f"{manifest} PySide6 6.12.0, the build ships 6.12.1: pin the matching source archives"])
+                             [f"{LIC.QT_NOTICES} names Qt 6.12.1, the build ships 6.12.2",
+                              f"{LIC.QT_NOTICES} names PySide6 6.12.1, the build ships 6.12.2",
+                              f"{manifest} Qt 6.12.1, the build ships 6.12.2: pin the matching source archives",
+                              f"{manifest} PySide6 6.12.1, the build ships 6.12.2: pin the matching source archives"])
             unknown = {**self.VERSIONS, "PySide6-WebEngine": "6.13.0.150"}
             unknown.pop("Chromium")
             self.assertEqual(LIC.distributable_problems(self.report(versions=unknown)),
-                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine 6.12.0.140, the build ships 6.13.0.150",
+                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine 6.12.1.140, the build ships 6.13.0.150",
                               f"{LIC.CHROMIUM_NOTICES}: the build environment's Chromium version is unknown",
-                              f"{manifest} PySide6-WebEngine 6.12.0.140, the build ships 6.13.0.150: pin the matching "
+                              f"{manifest} PySide6-WebEngine 6.12.1.140, the build ships 6.13.0.150: pin the matching "
                               "source archives",
-                              f"{manifest} Chromium 140.0.7339.225; the build environment's Chromium version is "
+                              f"{manifest} Chromium 140.0.7339.264; the build environment's Chromium version is "
                               "unknown"])
 
     def test_the_installed_versions_name_the_measured_chromium(self):
         v = LIC.installed_versions()
         self.assertEqual(v.get("PySide6"), md.version("pyside6-essentials"))
         self.assertEqual(v.get("Qt"), v.get("PySide6"))                    # the PySide6 wheels carry their own Qt
-        if v.get("PySide6-WebEngine") == "6.12.0.140":
-            self.assertEqual(v["Chromium"], "140.0.7339.225")
+        if v.get("PySide6-WebEngine") == "6.12.1.140":
+            self.assertEqual(v["Chromium"], "140.0.7339.264")
 
     def test_a_missing_react_notices_file_fails_the_check(self):
         self.react.unlink()
@@ -609,10 +608,10 @@ class TestSourceManifest(unittest.TestCase):
         notices) in the same change."""
         self.assertEqual(SRC.manifest_problems(LIC.installed_versions()), [])
         self.assertEqual(SRC.BUILT_FOR["Chromium"], LIC.CHROMIUM_OF_WEBENGINE[SRC.BUILT_FOR["PySide6-WebEngine"]])
-        self.assertEqual(SRC.BY_KEY["qtwebengine"].version, "6.140.0-rc")          # the Chromium .225 release
-        problems = SRC.manifest_problems({**SRC.BUILT_FOR, "Qt": "6.12.1", "Chromium": None})
+        self.assertEqual(SRC.BY_KEY["qtwebengine"].version, "6.140.0")             # the Chromium .264 release
+        problems = SRC.manifest_problems({**SRC.BUILT_FOR, "Qt": "6.12.2", "Chromium": None})
         self.assertEqual(len(problems), 2)
-        self.assertIn("pinned for Qt 6.12.0, the build ships 6.12.1", problems[0])
+        self.assertIn("pinned for Qt 6.12.1, the build ships 6.12.2", problems[0])
         self.assertIn("Chromium version is unknown", problems[1])
 
     def test_every_pin_is_an_official_archive_with_its_published_checksum(self):
@@ -724,15 +723,15 @@ class TestNoticeGenerators(unittest.TestCase):
         files = {"src/3rdparty/zlib/qt_attribution.json": json.dumps(attribution).replace("Written by\\t",
                                                                                           "Written by\t"),
                  "src/3rdparty/zlib/LICENSE": "zlib licence text\n", "LICENSES/CC0-1.0.txt": "CC0 text\n",
-                 ".cmake.conf": 'set(QT_REPO_MODULE_VERSION "6.12.0")\n', "src/corelib/qstring.cpp": "code"}
+                 ".cmake.conf": 'set(QT_REPO_MODULE_VERSION "6.12.1")\n', "src/corelib/qstring.cpp": "code"}
         files.update(extra or {})
-        return SRC.TarArchive(make_tar(self.t / "qtbase.tar.xz", "qtbase-everywhere-src-6.12.0", files),
-                              SRC._qt_wanted, "qtbase-everywhere-src-6.12.0.tar.xz")
+        return SRC.TarArchive(make_tar(self.t / "qtbase.tar.xz", "qtbase-everywhere-src-6.12.1", files),
+                              SRC._qt_wanted, "qtbase-everywhere-src-6.12.1.tar.xz")
 
     def test_qt_notices_come_from_the_attributions_of_the_shipped_modules(self):
         text = SRC.qt_notices([self.qt_tar()], "test archives")
-        self.assertEqual(LIC.HEADER.match(text.split("\n")[0]).groups(), ("Qt", "6.12.0"))
-        self.assertIn("PySide6 version: 6.12.0\n", text); self.assertIn("Generated from: test archives\n", text)
+        self.assertEqual(LIC.HEADER.match(text.split("\n")[0]).groups(), ("Qt", "6.12.1"))
+        self.assertIn("PySide6 version: 6.12.1\n", text); self.assertIn("Generated from: test archives\n", text)
         self.assertIn("zlib licence text", text); self.assertIn("--- LICENSES/CC0-1.0.txt\nCC0 text", text)
         self.assertIn("Written by\tSolar Designer", text)                      # Qt's JSON has raw control characters
         self.assertIn("Components: 2", text)
@@ -747,7 +746,7 @@ class TestNoticeGenerators(unittest.TestCase):
         with self.assertRaises(SRC.SourceError):
             SRC.qt_notices([SRC.TarArchive(make_tar(self.t / "x.tar.xz", "x", {"a.txt": "a"}), SRC._qt_wanted)], "x")
 
-    def webengine_tar(self, version="140.0.7339.225"):
+    def webengine_tar(self, version="140.0.7339.264"):
         root = SRC.CHROMIUM_ROOT
         major, minor, build, patch = version.split(".")
         files = {root + "LICENSE": "Chromium BSD\n",
@@ -767,13 +766,13 @@ class TestNoticeGenerators(unittest.TestCase):
                  root + "testing/thing/README.chromium": "Name: testthing\nLicense File: LICENSE\n",
                  root + "testing/thing/LICENSE": "test\n",
                  root + "third_party/gone/README.chromium": "Name: gone\nLicense: MIT\nLicense File: LICENSE\n"}
-        return SRC.TarArchive(make_tar(self.t / f"we{version}.tar.xz", "qtwebengine-everywhere-src-6.140.0-rc", files),
+        return SRC.TarArchive(make_tar(self.t / f"we{version}.tar.xz", "qtwebengine-everywhere-src-6.140.0", files),
                               lambda rel: SRC._qt_wanted(rel) or rel.endswith("/README.chromium")
-                              or rel == SRC.CHROMIUM_ROOT + "chrome/VERSION", "qtwebengine-everywhere-src-6.140.0-rc")
+                              or rel == SRC.CHROMIUM_ROOT + "chrome/VERSION", "qtwebengine-everywhere-src-6.140.0")
 
     def test_exact_chromium_credits_from_the_qt_webengine_source(self):
         text = SRC.chromium_credits_from_source(self.webengine_tar())
-        self.assertTrue(text.startswith("PySide6-WebEngine version: 6.12.0.140\nChromium version: 140.0.7339.225\n"))
+        self.assertTrue(text.startswith("PySide6-WebEngine version: 6.12.1.140\nChromium version: 140.0.7339.264\n"))
         for s in ("Chromium BSD", "LGPL 2.1 text", "FFmpeg licence summary", "one terms", "two terms", "Components: 5",
                   "--- third_party/gone/LICENSE: named by the README.chromium, NOT in the Qt WebEngine source",
                   "Licence files named but not in the source: 1"):
@@ -781,7 +780,7 @@ class TestNoticeGenerators(unittest.TestCase):
         for s in ("hidden", "nolic", "testthing"):
             self.assertNotIn(s, text)
         with self.assertRaises(SRC.SourceError):                     # another Chromium than the build's
-            SRC.chromium_credits_from_source(self.webengine_tar("140.0.7339.264"))
+            SRC.chromium_credits_from_source(self.webengine_tar("140.0.7339.225"))
 
     def test_the_documentation_listing_is_labelled_and_refused_by_the_check(self):
         base = "https://doc.example/"
@@ -802,15 +801,18 @@ class TestNoticeGenerators(unittest.TestCase):
         self.assertIn("NOT THE EXACT CREDITS OF THIS PROGRAM", text)
         nd = self.t / "n"; (nd / "qt").mkdir(parents=True)
         (nd / LIC.CHROMIUM_NOTICES).write_text(text, encoding="utf-8")
-        probs = LIC.qt_notice_problems(nd, _Notices.VERSIONS)[LIC.CHROMIUM_NOTICES]
-        self.assertEqual(probs, [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.0.140",
-                                 f"{LIC.CHROMIUM_NOTICES} names Chromium 140.0.7339.264, the build ships "
-                                 "140.0.7339.225"])
+        self.assertIn("The vendor documents the same release: Qt WebEngine 6.140.0 (Chromium 140.0.7339.264)", text)
+        probs = LIC.qt_notice_problems(nd, _Notices.VERSIONS)[LIC.CHROMIUM_NOTICES]       # the same Chromium
+        self.assertEqual(probs, [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.1.140"])
+        older = {**_Notices.VERSIONS, "Chromium": "140.0.7339.225"}                         # another Chromium
+        self.assertEqual(LIC.qt_notice_problems(nd, older)[LIC.CHROMIUM_NOTICES],
+                         [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.1.140",
+                          f"{LIC.CHROMIUM_NOTICES} names Chromium 140.0.7339.264, the build ships 140.0.7339.225"])
 
     def test_the_committed_qt_notices_are_generated_for_this_build(self):
         qt = LIC.notice_header(LIC.NOTICES_DIR / LIC.QT_NOTICES)
-        self.assertEqual((qt["Qt"], qt["PySide6"]), ("6.12.0", "6.12.0"))
-        self.assertIn("qt_attribution.json", qt["Generated from"]); self.assertIn("v6.12.0", qt["Generated from"])
+        self.assertEqual((qt["Qt"], qt["PySide6"]), ("6.12.1", "6.12.1"))
+        self.assertIn("qt_attribution.json", qt["Generated from"]); self.assertIn("v6.12.1", qt["Generated from"])
         self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.QT_NOTICES], [])
         text = (LIC.NOTICES_DIR / LIC.QT_NOTICES).read_text(encoding="utf-8")
         for component in ("zlib", "PCRE2", "HarfBuzz", "libpng", "libjpeg", "FreeType", "libtiff", "libwebp"):

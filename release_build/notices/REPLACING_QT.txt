@@ -23,10 +23,10 @@ WHERE THEY ARE
 
 WHAT A REPLACEMENT NEEDS
   - 64-bit Windows (x64) files built with Microsoft Visual C++ 2022, like the shipped ones.
-  - Binary compatibility with what ships: build from Qt 6.12.0 (or your modification of it) and keep the file names.
-    PySide6 and shiboken6 6.12.0 are built for that Qt; if you change the Qt version, rebuild them from the matching
+  - Binary compatibility with what ships: build from Qt 6.12.1 (or your modification of it) and keep the file names.
+    PySide6 and shiboken6 6.12.1 are built for that Qt; if you change the Qt version, rebuild them from the matching
     Qt for Python source (pyside-setup) as well.
-  - Qt WebEngine is built from its own source (Qt WebEngine 6.140.0-rc, with Chromium 140.0.7339.225); Chromium and
+  - Qt WebEngine is built from its own source (Qt WebEngine 6.140.0, with Chromium 140.0.7339.264); Chromium and
     its LGPL-2.1 parts, such as FFmpeg, are built into Qt6WebEngineCore.dll. Qt6WebEngineCore.dll,
     QtWebEngineProcess.exe and Qt WebEngine's data files must come from the same build.
   - The exact sources of what ships are listed in SOURCE_OFFER.txt.

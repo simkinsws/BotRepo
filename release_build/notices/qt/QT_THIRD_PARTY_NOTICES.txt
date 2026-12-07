@@ -1,7 +1,7 @@
-Qt version: 6.12.0
-PySide6 version: 6.12.0
-Qt-WebEngine version: 6.140.0-rc
-Generated from: the qt_attribution.json files at the exact git tags on Qt's official mirror (github.com/qt: qtbase (git tag v6.12.0), qtdeclarative (git tag v6.12.0), qtsvg (git tag v6.12.0), qtimageformats (git tag v6.12.0), qtpositioning (git tag v6.12.0), qtwebchannel (git tag v6.12.0), qttranslations (git tag v6.12.0), qtwebengine (git tag v6.140.0-rc))
+Qt version: 6.12.1
+PySide6 version: 6.12.1
+Qt-WebEngine version: 6.140.0
+Generated from: the qt_attribution.json files at the exact git tags on Qt's official mirror (github.com/qt: qtbase (git tag v6.12.1), qtdeclarative (git tag v6.12.1), qtsvg (git tag v6.12.1), qtimageformats (git tag v6.12.1), qtpositioning (git tag v6.12.1), qtwebchannel (git tag v6.12.1), qttranslations (git tag v6.12.1), qtwebengine (git tag v6.140.0))
 Generated: 2026-12-07 by release_build/lgpl_sources.py
 
 QT THIRD-PARTY NOTICES
@@ -10,7 +10,7 @@ Components: 57
 
 ====================================================================================================
 D3D12 Memory Allocator, version v3.1.0
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/D3D12MemoryAllocator
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/D3D12MemoryAllocator
 Licence: MIT License (MIT)
 Home page: https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator
 Copyright:
@@ -39,7 +39,7 @@ THE SOFTWARE.
 
 ====================================================================================================
 Vulkan Memory Allocator, version 3.3.0
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/VulkanMemoryAllocator
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/VulkanMemoryAllocator
 Licence: MIT License (MIT)
 Home page: https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
 Copyright:
@@ -68,7 +68,7 @@ THE SOFTWARE.
 
 ====================================================================================================
 Native Style for Android
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/android
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/android
 Licence: Apache License 2.0 (Apache-2.0)
 Copyright:
   Copyright (C) 2005 The Android Open Source Project
@@ -88,7 +88,7 @@ limitations under the License.
 
 ====================================================================================================
 BLAKE2 (reference implementation), version ed1974ea83433eba7b2d95c5dcd9ac33cb847913
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/blake2
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/blake2
 Licence: Creative Commons Zero v1.0 Universal or Apache License 2.0 (CC0-1.0 OR Apache-2.0)
 Home page: https://blake2.net/
 Copyright:
@@ -417,7 +417,7 @@ For more information, please see
 
 ====================================================================================================
 Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles, version 3.4.0
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/double-conversion
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/double-conversion
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Home page: https://github.com/google/double-conversion
 Copyright:
@@ -453,7 +453,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 Easing Equations by Robert Penner
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/easing
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/easing
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Home page: http://robertpenner.com/easing/
 Copyright:
@@ -488,7 +488,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 Emoji Segmenter, version 0.4.0
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/emoji-segmenter
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/emoji-segmenter
 Licence: Apache License 2.0 (Apache-2.0)
 Home page: https://github.com/google/emoji-segmenter
 Copyright:
@@ -559,7 +559,7 @@ limitations under the License.
 
 ====================================================================================================
 forkfd
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/forkfd
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/forkfd
 Licence: MIT License (MIT)
 Copyright:
   Copyright (C) 2016 Intel Corporation
@@ -588,8 +588,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ====================================================================================================
-Freetype 2, version 2.14.3
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/freetype
+Freetype 2, version 2.15.0
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/freetype
 Licence: Freetype Project License or GNU General Public License v2.0 only (FTL OR GPL-2.0-only)
 Home page: http://www.freetype.org
 Copyright:
@@ -1184,7 +1184,7 @@ Public License instead of this License.
 
 ====================================================================================================
 Freetype 2 - zlib
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/freetype
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/freetype
 Licence: zlib License (Zlib)
 Home page: http://www.freetype.org
 Copyright:
@@ -1214,7 +1214,7 @@ jloup@gzip.org          madler@alumni.caltech.edu
 
 ====================================================================================================
 Freetype 2 - Bitmap Distribution Format (BDF) support
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/freetype
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/freetype
 Licence: MIT License (MIT)
 Home page: http://www.freetype.org
 Copyright:
@@ -1268,7 +1268,7 @@ THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
 Freetype 2 - Portable Compiled Format (PCF) support
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/freetype
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/freetype
 Licence: MIT License and MIT Open Group variant (MIT AND MIT-open-group)
 Home page: http://www.freetype.org
 Copyright:
@@ -1323,8 +1323,8 @@ used in advertising or otherwise to promote the sale, use or other dealings
 in this Software without prior written authorization from The Open Group.
 
 ====================================================================================================
-HarfBuzz-NG, version 14.5.0
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/harfbuzz-ng
+HarfBuzz-NG, version 15.1.0
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/harfbuzz-ng
 Licence: MIT License (MIT)
 Home page: http://harfbuzz.org
 Copyright:
@@ -1392,7 +1392,7 @@ PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 ====================================================================================================
 sRGB color profile icc file
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/icc
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/icc
 Licence: International Color Consortium License (LicenseRef-ICC-License)
 Home page: http://www.color.org/
 Copyright:
@@ -1411,8 +1411,8 @@ shall not be misrepresented as the original profile.
 (original source location: http://www.color.org/srgbprofiles.xalter)
 
 ====================================================================================================
-LibJPEG-turbo, version 3.2.0
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/libjpeg
+LibJPEG-turbo, version 3.2.1
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/libjpeg
 Licence: Independent JPEG Group License and BSD 3-Clause "New" or "Revised" License (IJG AND BSD-3-Clause)
 Home page: http://libjpeg-turbo.virtualgl.org/
 Copyright:
@@ -1618,8 +1618,8 @@ commercial products, provided that all warranty or liability claims are
 assumed by the product vendor.
 
 ====================================================================================================
-LibPNG, version 1.6.58
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/libpng
+LibPNG, version 1.6.59
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/libpng
 Licence: libpng License and PNG Reference Library version 2 (Libpng AND libpng-2.0)
 Home page: http://www.libpng.org/pub/png/libpng.html
 Copyright:
@@ -1784,7 +1784,7 @@ be appreciated.
 
 ====================================================================================================
 The Public Suffix List, version 2026-05-14_08-35-31_UTC
-Qt module: qtnetwork; in the source: qtbase (git tag v6.12.0), src/3rdparty/libpsl
+Qt module: qtnetwork; in the source: qtbase (git tag v6.12.1), src/3rdparty/libpsl
 Licence: Mozilla Public License 2.0 (MPL-2.0)
 Home page: http://publicsuffix.org/
 Copyright:
@@ -2168,7 +2168,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 ====================================================================================================
 libpsl - C library to handle the Public Suffix List, version 664f3dc85259ec65e30248a61fa1c45b7b0e4c3f
-Qt module: qtnetwork; in the source: qtbase (git tag v6.12.0), src/3rdparty/libpsl
+Qt module: qtnetwork; in the source: qtbase (git tag v6.12.1), src/3rdparty/libpsl
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Home page: https://github.com/rockdaboot/libpsl
 Copyright:
@@ -2208,7 +2208,7 @@ Copyright:
 
 ====================================================================================================
 MD4
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/md4
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/md4
 Licence: Public Domain (CC0-1.0)
 Copyright:
   Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
@@ -2337,18 +2337,18 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 ====================================================================================================
-MD4C, version 0.5.3
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/md4c
+MD4C, version 0.6.0
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/md4c
 Licence: MIT License (MIT)
 Home page: https://github.com/mity/md4c
 Copyright:
-  Copyright © 2016-2024 Martin Mitáš
+  Copyright © 2016-2026 Martin Mitáš
 
 --- src/3rdparty/md4c/LICENSE.md
 
 # The MIT License (MIT)
 
-Copyright © 2016-2024 Martin Mitáš
+Copyright © 2016-2026 Martin Mitáš
 
 Permission is hereby granted, free of charge, to any person obtaining a
 copy of this software and associated documentation files (the “Software”),
@@ -2370,7 +2370,7 @@ IN THE SOFTWARE.
 
 ====================================================================================================
 MD5
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/md5
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/md5
 Licence: Public Domain (CC0-1.0)
 Copyright:
   Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
@@ -2499,8 +2499,8 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 ====================================================================================================
-PCRE2, version 10.48
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/pcre2
+PCRE2, version 10.49
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/pcre2
 Licence: BSD 3-clause "New" or "Revised" License with PCRE2 binary-like Packages Exception (LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception)
 Home page: http://www.pcre.org/
 Copyright:
@@ -2615,8 +2615,8 @@ includes package A, the condition is not imposed on package B unless it uses
 PCRE2 independently.
 
 ====================================================================================================
-PCRE2 - Stack-less Just-In-Time Compiler, version 10.48
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/pcre2
+PCRE2 - Stack-less Just-In-Time Compiler, version 10.49
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/pcre2
 Licence: BSD 2-clause "Simplified" License (BSD-2-Clause)
 Home page: http://www.pcre.org/
 Copyright:
@@ -2651,7 +2651,7 @@ Copyright:
 
 ====================================================================================================
 Pixman, version 0.17.12
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/pixman
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/pixman
 Licence: MIT License (MIT)
 Home page: http://www.pixman.org/
 Copyright:
@@ -2681,7 +2681,7 @@ DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
 Secure Hash Algorithms SHA-384 and SHA-512
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/rfc6234
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/rfc6234
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Copyright:
   Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
@@ -2724,7 +2724,7 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 Secure Hash Algorithm SHA-1
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/sha1
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/sha1
 Licence: Public Domain (LicenseRef-SHA1-Public-Domain)
 Home page: http://www.dominik-reichl.de/projects/csha1/
 Copyright:
@@ -2738,7 +2738,7 @@ Web: http://www.dominik-reichl.de/
 
 ====================================================================================================
 Secure Hash Algorithm SHA-3 - brg_endian, version 1.0.0
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/sha3
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/sha3
 Licence: BSD 2-clause "Simplified" License (BSD-2-Clause)
 Copyright:
   Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
@@ -2761,7 +2761,7 @@ and fitness for purpose.
 
 ====================================================================================================
 Secure Hash Algorithm SHA-3 - Keccak, version 3.2
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/sha3
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/sha3
 Licence: Creative Commons Zero v1.0 Universal (CC0-1.0)
 Copyright:
   Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.
@@ -2871,7 +2871,7 @@ d. Affirmer understands and acknowledges that Creative Commons is not a party to
 
 ====================================================================================================
 SipHash Algorithm
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/siphash
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/siphash
 Licence: Creative Commons Zero v1.0 Universal (CC0-1.0)
 Home page: https://131002.net/siphash/
 Copyright:
@@ -3003,12 +3003,12 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 ====================================================================================================
-TinyCBOR, version 7.0
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/tinycbor
+TinyCBOR, version 7.1
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/tinycbor
 Licence: MIT License (MIT)
 Home page: https://github.com/intel/tinycbor
 Copyright:
-  Copyright (C) 2015-2025 Intel Corporation
+  Copyright (C) 2015-2026 Intel Corporation
 
 --- src/3rdparty/tinycbor/LICENSE
 MIT License
@@ -3035,7 +3035,7 @@ SOFTWARE.
 
 ====================================================================================================
 DejaVu Fonts, version 2.37
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/wasm
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/wasm
 Licence: Bitstream Vera Font License (Bitstream-Vera)
 Home page: https://dejavu-fonts.github.io/
 Copyright:
@@ -3234,7 +3234,7 @@ $Id$
 
 ====================================================================================================
 Wintab API
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/wintab
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/wintab
 Licence: LCS-Telegraphics License (LicenseRef-Lcs-Telegraphics)
 Copyright:
   Copyright 1991-1998 by LCS/Telegraphics.
@@ -3245,7 +3245,7 @@ copied, or distributed without compensation or licensing restrictions.
 
 ====================================================================================================
 XCB-XInput
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/3rdparty/xcb
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/3rdparty/xcb
 Licence: MIT License (MIT)
 Home page: https://xcb.freedesktop.org/
 Copyright:
@@ -3279,8 +3279,8 @@ promote the sale, use or other dealings in this Software without
 prior written authorization from the authors.
 
 ====================================================================================================
-Data Compression Library (zlib), version 1.3.2
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/3rdparty/zlib
+Data Compression Library (zlib), version 1.4
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/3rdparty/zlib
 Licence: zlib License (Zlib)
 Home page: https://zlib.net/
 Copyright:
@@ -3317,7 +3317,7 @@ the FAQ for more information on the distribution of modified source versions.
 
 ====================================================================================================
 tl::expected, version 41d3e1f48d682992a2230b2a715bca38b848b269
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/corelib/global
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/corelib/global
 Licence: Creative Commons Zero v1.0 Universal (CC0-1.0)
 Home page: https://github.com/TartanLlama/expected/
 Copyright:
@@ -3448,7 +3448,7 @@ express Statement of Purpose.
 
 ====================================================================================================
 QEventDispatcher on macOS
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/corelib/kernel
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/corelib/kernel
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Copyright:
   Copyright (c) 2007-2008, Apple, Inc.
@@ -3486,7 +3486,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 Apache Tika MimeType Definitions, version c29724782854bb5a319f4a1940d0828a58ace3f9
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/corelib/mimetypes/3rdparty
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/corelib/mimetypes/3rdparty
 Licence: Apache License 2.0 (Apache-2.0)
 Home page: https://github.com/apache/tika/tree/main/tika-core/src/main/resources/org/apache/tika/mime
 Copyright:
@@ -3557,7 +3557,7 @@ limitations under the License.
 
 ====================================================================================================
 Unicode Character Database (UCD), version 36
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/corelib/text
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/corelib/text
 Licence: Unicode License Agreement - Data Files and Software (2016) (Unicode-3.0)
 Home page: https://www.unicode.org/ucd/
 Copyright:
@@ -3606,7 +3606,7 @@ authorization of the copyright holder.
 
 ====================================================================================================
 Unicode Common Locale Data Repository (CLDR), version v48.2
-Qt module: qtcore; in the source: qtbase (git tag v6.12.0), src/corelib/text
+Qt module: qtcore; in the source: qtbase (git tag v6.12.1), src/corelib/text
 Licence: Unicode License v3 (Unicode-3.0)
 Home page: https://cldr.unicode.org/
 Copyright:
@@ -3655,7 +3655,7 @@ authorization of the copyright holder.
 
 ====================================================================================================
 OpenGL Headers, version Revision 27684
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/opengl
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/opengl
 Licence: MIT License (MIT)
 Home page: https://www.khronos.org/
 Copyright:
@@ -3685,7 +3685,7 @@ MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
 
 ====================================================================================================
 OpenGL ES 2 Headers, version Revision 27673
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/opengl
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/opengl
 Licence: MIT License (MIT)
 Home page: https://www.khronos.org/
 Copyright:
@@ -3715,7 +3715,7 @@ MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
 
 ====================================================================================================
 Anti-aliasing rasterizer from FreeType 2
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/painting
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/painting
 Licence: Freetype Project License or GNU General Public License v2.0 only (FTL OR GPL-2.0-only)
 Home page: http://www.freetype.org
 Copyright:
@@ -4281,7 +4281,7 @@ Public License instead of this License.
 
 ====================================================================================================
 Smooth Scaling Algorithm
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/painting
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/painting
 Licence: BSD 2-clause "Simplified" License and Imlib2 License (BSD-2-Clause AND Imlib2)
 Copyright:
   Copyright (C) 2004, 2005 Daniel M. Duley.
@@ -4352,7 +4352,7 @@ DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
 X Server helper
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/painting
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/painting
 Licence: X11 License and Historical Permission Notice and Disclaimer (X11 AND HPND)
 Home page: https://www.x.org/
 Copyright:
@@ -4406,7 +4406,7 @@ SOFTWARE.
 
 ====================================================================================================
 Mipmap generator for D3D12, version 0aa79bad78992da0b6a8279ddb9002c1753cb849
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/rhi
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/rhi
 Licence: MIT License (MIT)
 Home page: https://github.com/microsoft/DirectX-Graphics-Samples
 Copyright:
@@ -4437,7 +4437,7 @@ SOFTWARE.
 
 ====================================================================================================
 Adobe Glyph List For New Fonts, version 1.7
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/text
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/text
 Licence: BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)
 Home page: https://github.com/adobe-type-tools/agl-aglfn
 Copyright:
@@ -4472,9 +4472,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
-XSVG
-Qt module: qtsvg; in the source: qtbase (git tag v6.12.0), src/gui/util
+XSVG, version 0.2.1
+Qt module: qtsvg; in the source: qtbase (git tag v6.12.1), src/gui/util
 Licence: Historical Permission Notice and Disclaimer - sell variant (HPND-sell-variant)
+Home page: https://cairographics.org/snapshots/
 Copyright:
   Copyright 2002 USC/Information Sciences Institute
 
@@ -4504,7 +4505,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ====================================================================================================
 Vulkan API Registry, version 1.4.308
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/gui/vulkan
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/gui/vulkan
 Licence: Apache License 2.0 or MIT License (Apache-2.0 OR MIT)
 Home page: https://www.khronos.org/
 Copyright:
@@ -4597,7 +4598,7 @@ limitations under the License.
 
 ====================================================================================================
 Cocoa Platform Plugin
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), src/plugins/platforms/cocoa
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), src/plugins/platforms/cocoa
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Copyright:
   Copyright (c) 2007-2008, Apple, Inc.
@@ -4635,7 +4636,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 WebGradients
-Qt module: qtgui; in the source: qtbase (git tag v6.12.0), util/gradientgen
+Qt module: qtgui; in the source: qtbase (git tag v6.12.1), util/gradientgen
 Licence: MIT License (MIT)
 Home page: https://webgradients.com/
 Copyright:
@@ -4666,7 +4667,7 @@ SOFTWARE.
 
 ====================================================================================================
 JavaScriptCore Macro Assembler
-Qt module: qtqml; in the source: qtdeclarative (git tag v6.12.0), src/3rdparty/masm
+Qt module: qtqml; in the source: qtdeclarative (git tag v6.12.1), src/3rdparty/masm
 Licence: BSD 2-clause "Simplified" License (BSD-2-Clause)
 Home page: https://trac.webkit.org/wiki/JavaScriptCore
 Copyright:
@@ -4710,7 +4711,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 Yoga, version 2.0.1
-Qt module: qtquick; in the source: qtdeclarative (git tag v6.12.0), src/3rdparty/yoga
+Qt module: qtquick; in the source: qtdeclarative (git tag v6.12.1), src/3rdparty/yoga
 Licence: MIT License (MIT)
 Home page: https://www.yogalayout.dev/
 Copyright:
@@ -4742,7 +4743,7 @@ SOFTWARE.
 
 ====================================================================================================
 TIFF Software Distribution (libtiff), version 4.7.2
-Qt module: qtimageformats; in the source: qtimageformats (git tag v6.12.0), src/3rdparty/libtiff
+Qt module: qtimageformats; in the source: qtimageformats (git tag v6.12.1), src/3rdparty/libtiff
 Licence: libtiff License (libtiff)
 Home page: http://www.simplesystems.org/libtiff/
 Copyright:
@@ -4774,7 +4775,7 @@ OF THIS SOFTWARE.
 
 ====================================================================================================
 WebP (libwebp), version 1.6.0
-Qt module: qtimageformats; in the source: qtimageformats (git tag v6.12.0), src/3rdparty/libwebp
+Qt module: qtimageformats; in the source: qtimageformats (git tag v6.12.1), src/3rdparty/libwebp
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Home page: https://developers.google.com/speed/webp/
 Copyright:
@@ -4813,7 +4814,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ====================================================================================================
 Clip2Tri Polygon Triangulation Library, version commit f62a734d22733814b8a970ed8a68a4d94c24fa5f
-Qt module: qtpositioning; in the source: qtpositioning (git tag v6.12.0), src/3rdparty/clip2tri
+Qt module: qtpositioning; in the source: qtpositioning (git tag v6.12.1), src/3rdparty/clip2tri
 Licence: MIT License (MIT)
 Home page: https://github.com/raptor/clip2tri
 Copyright:
@@ -4844,7 +4845,7 @@ SOFTWARE.
 
 ====================================================================================================
 Clipper Polygon Clipping Library, version 6.4.2
-Qt module: qtpositioning; in the source: qtpositioning (git tag v6.12.0), src/3rdparty/clipper
+Qt module: qtpositioning; in the source: qtpositioning (git tag v6.12.1), src/3rdparty/clipper
 Licence: Boost Software License 1.0 (BSL-1.0)
 Home page: https://sourceforge.net/projects/polyclipping/
 Copyright:
@@ -4902,7 +4903,7 @@ DEALINGS IN THE SOFTWARE.
 
 ====================================================================================================
 Poly2Tri Polygon Triangulation Library, version commit a922022da4c0d3a55b1d6b6d634219caea653053
-Qt module: qtpositioning; in the source: qtpositioning (git tag v6.12.0), src/3rdparty/poly2tri
+Qt module: qtpositioning; in the source: qtpositioning (git tag v6.12.1), src/3rdparty/poly2tri
 Licence: BSD 3-clause "New" or "Revised" License (BSD-3-Clause)
 Home page: https://github.com/greenm01/poly2tri
 Copyright:

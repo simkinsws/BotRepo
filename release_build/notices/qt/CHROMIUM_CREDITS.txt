@@ -2,9 +2,9 @@ Qt-WebEngine version: 6.140.0
 Chromium version: 140.0.7339.264
 Generated from: the Qt WebEngine 6.140.0 documentation, Qt WebEngine Licensing, Third-Party Licenses (https://doc.qt.io/qt-6/qtwebengine-licensing.html and its 126 component pages), read 2026-12-07 by release_build/lgpl_sources.py
 
-NOT THE EXACT CREDITS OF THIS PROGRAM. MS Farm Bot ships Qt WebEngine from PySide6-WebEngine 6.12.0.140 (Chromium 140.0.7339.225, the Qt WebEngine 6.140.0-rc source). This is the closest listing the vendor publishes: Qt WebEngine 6.140.0 (Chromium 140.0.7339.264).
+NOT THE EXACT CREDITS OF THIS PROGRAM. MS Farm Bot ships Qt WebEngine from PySide6-WebEngine 6.12.1.140 (Chromium 140.0.7339.264, the Qt WebEngine 6.140.0 source). The vendor documents the same release: Qt WebEngine 6.140.0 (Chromium 140.0.7339.264). This listing comes from its documentation, not from the README.chromium files of the shipped source, so it can differ from them.
 The exact credits are generated from the source archive at packaging time (python -m release_build.lgpl_sources notices --from-sources <folder>); until then the licence check refuses a
-distributable build: this file names no PySide6-WebEngine version and another Chromium version.
+distributable build: this file names no PySide6-WebEngine version.
 Components: 126
 
 ====================================================================================================
@@ -11582,7 +11582,7 @@ EXHIBIT A -Mozilla Public License.
 
 ====================================================================================================
 icu
-Licence: MIT
+Licence: MIT, BSD-2-Clause, BSD-3-Clause, HPND-sell-variant, ICU, MIT-0, NAIST-2003, Unicode-3.0
 Home page: https://github.com/unicode-org/icu
 UNICODE LICENSE V3
 

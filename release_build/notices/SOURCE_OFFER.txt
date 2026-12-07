@@ -1,34 +1,34 @@
 MS Farm Bot - SOURCE CODE OF THE LGPL PARTS
 
 MS Farm Bot contains these libraries, unmodified, under the GNU Lesser General Public License (LGPL):
-- Qt 6.12.0 (Copyright (C) The Qt Company Ltd. and other contributors): LGPL version 3 (LGPL-3.0.txt, which
+- Qt 6.12.1 (Copyright (C) The Qt Company Ltd. and other contributors): LGPL version 3 (LGPL-3.0.txt, which
   incorporates GPL-3.0.txt; both are in this folder);
-- Qt for Python 6.12.0, that is PySide6 and shiboken6: LGPL version 3;
-- Qt WebEngine (PySide6-WebEngine 6.12.0.140): LGPL version 3. It contains Chromium 140.0.7339.225, parts of which,
-  among them FFmpeg, are under the LGPL version 2.1 (LGPL-2.1.txt in this folder).
+- Qt for Python 6.12.1, that is PySide6 and shiboken6: LGPL version 3;
+- Qt WebEngine 6.140.0 (PySide6-WebEngine 6.12.1.140): LGPL version 3. It contains Chromium 140.0.7339.264, parts of
+  which, among them FFmpeg, are under the LGPL version 2.1 (LGPL-2.1.txt in this folder).
 The rest of MS Farm Bot is not covered by the LGPL, and its own source code is not offered here.
 
 THE SOURCE CODE
 The complete corresponding source code of these libraries is the following unmodified upstream source archives (with
 their SHA-256 checksums):
-  qtbase-everywhere-src-6.12.0.tar.xz
-      a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307
-  qtdeclarative-everywhere-src-6.12.0.tar.xz
-      311f3a2603e1973bb59baef9dfa740a376de713157d4782ee043681e889c9260
-  qtsvg-everywhere-src-6.12.0.tar.xz
-      e4ab39534ec97987b1b9b60ef7f4d3253d5912a69f8c713a01753174a4029331
-  qtimageformats-everywhere-src-6.12.0.tar.xz
-      0943132b5db8de6b6a7f1d162682173e8763c7ed94e80fd39113292845f67762
-  qtpositioning-everywhere-src-6.12.0.tar.xz
-      b060d410fac7413b05a0e7938bbf3325f7ad08d7df14af3956270f0696e76763
-  qtwebchannel-everywhere-src-6.12.0.tar.xz
-      9afdfb64855b33c1cc16a4fdce69a556876f0d5b9df79d88de7306ffa2dca327
-  qttranslations-everywhere-src-6.12.0.tar.xz
-      85929c0c30d6f273f23bd879bb69803ea17b010ab73cab2f8abf95357f6f6bbb
-  qtwebengine-everywhere-src-6.140.0-rc.tar.xz (Qt WebEngine with Chromium 140.0.7339.225 and FFmpeg)
-      61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621
-  pyside-setup-everywhere-src-6.12.0.tar.xz (Qt for Python: PySide6 and shiboken6)
-      099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751
+  qtbase-everywhere-src-6.12.1.tar.xz
+      cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53
+  qtdeclarative-everywhere-src-6.12.1.tar.xz
+      91853e52d7ba958bfd85ea46b5efcf4a3b28b02e7bcd0e7c97a7b797ed6d1ecc
+  qtsvg-everywhere-src-6.12.1.tar.xz
+      6a7157a9a0556a129ae6582c7fbe57a0d6c0b83083cfcbd38d5d4a93b30c46e1
+  qtimageformats-everywhere-src-6.12.1.tar.xz
+      20a40732228cf0734c5b2335d4a816c1cab97dcdcc6d13073c0b1065e1c6c608
+  qtpositioning-everywhere-src-6.12.1.tar.xz
+      8d8a27660c52c45ad71ab552968c1b073912cd09a4eb864ef67b7d6133e74fef
+  qtwebchannel-everywhere-src-6.12.1.tar.xz
+      1bbaf9a23f807f3d1dd749b85bd9c145e8ee9ca9361e00b2321897904209d09e
+  qttranslations-everywhere-src-6.12.1.tar.xz
+      5d537a0b849df9a0586fb20435ce232bc3e21e95025134f6ea8f5cc19622158a
+  qtwebengine-everywhere-src-6.140.0.tar.xz (Qt WebEngine with Chromium 140.0.7339.264 and FFmpeg)
+      82352854a1d01dfe6abeefaf023554e4722c1d7df48ba3ce0078f6c0a9c7e1a3
+  pyside-setup-everywhere-src-6.12.1.tar.xz (Qt for Python: PySide6 and shiboken6)
+      0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300
 
 HOW TO GET IT
 1. Download, from the same place as the installer. The archives are available for download, free of charge, from the

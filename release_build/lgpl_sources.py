@@ -2,24 +2,30 @@
 user 2026-12-07: the LGPL route, no paid commercial licence, the program's own source closed). Not legal advice.
 
 WHAT SHIPS UNDER THE LGPL (V1_LICENSING_STATUS.md sections 2 and 3), unmodified, from the PyPI wheels the build
-environment installs: Qt 6.12.0 (the modules and plugins release_build/licenses.py allows: QT_LGPL_MODULES,
-QT_PLUGINS), Qt WebEngine (Chromium 140.0.7339.225 with FFmpeg and Chromium's other LGPL-2.1 parts, inside
-Qt6WebEngineCore.dll) and Qt for Python 6.12.0 (PySide6, shiboken6). No other LGPL component ships: OpenCV's FFmpeg DLL
+environment installs: Qt 6.12.1 (the modules and plugins release_build/licenses.py allows: QT_LGPL_MODULES,
+QT_PLUGINS), Qt WebEngine (Chromium 140.0.7339.264 with FFmpeg and Chromium's other LGPL-2.1 parts, inside
+Qt6WebEngineCore.dll) and Qt for Python 6.12.1 (PySide6, shiboken6). No other LGPL component ships: OpenCV's FFmpeg DLL
 and Qt PDF are banned (bundle_manifest.BANNED_FILES), PySideSix-Frameless-Window never ships (F-08), and the LGPL text in
 Pillow's notices is xz's command line tools' (not shipped; Pillow's liblzma is 0BSD). LGPL_WHEELS ties every LGPL
 distribution of the runtime closure to its sources; an unknown one refuses a distributable build.
 
 SOURCES, the pinned manifest: each archive's exact upstream file, its official download.qt.io URLs and the SHA-256
 download.qt.io publishes for it (MirrorBrain's <url>.sha256; Qt's md5sums.txt as well where the folder has one), read
-2026-12-07. BUILT_FOR names the build environment the manifest matches; manifest_problems() refuses a distributable
+2026-12-07 for the Qt 6.12.1 / Qt WebEngine 6.140.0 / Qt for Python 6.12.1 pins (the WebEngine security patch re-pin;
+before it: Qt 6.12.0 and Qt WebEngine 6.140.0-rc). The archives under official_releases and archive/ publish the same
+SHA-256. BUILT_FOR names the build environment the manifest matches; manifest_problems() refuses a distributable
 build when the installed versions differ (licenses.generate reports it with the Qt notices).
 
-Qt WebEngine: PySide6-WebEngine 6.12.0.140 (PyPI, 2026-10-08) runs Chromium 140.0.7339.225 (MEASURED,
-licenses.CHROMIUM_OF_WEBENGINE). Of the Chromium-140 Qt WebEngine releases, only 6.140.0-rc has that Chromium (git tag
-v6.140.0-rc: chromium/chrome/VERSION 140.0.7339.225; the final 6.140.0 of 2026-11-13: 140.0.7339.264, read from Qt's
-git mirror 2026-12-07). The pin is matched by the Chromium version, the only release marker the binary reports. The rc
-archive is in development_releases, which Qt prunes: fetch it early. Fallback, if it is gone: git tag v6.140.0-rc of
-qtwebengine with qtwebengine-chromium commit WEBENGINE_CHROMIUM_COMMIT (an archive made from git, not the release file).
+Qt WebEngine: PySide6-WebEngine 6.12.1.140 (PyPI, uploaded 2026-12-01) runs Chromium 140.0.7339.264 (MEASURED,
+licenses.CHROMIUM_OF_WEBENGINE; qWebEngineVersion() 6.140.0). That is the final Qt WebEngine 6.140.0 of 2026-11-13: git
+tag v6.140.0 on Qt's GitHub mirror, its src/3rdparty = qtwebengine-chromium commit WEBENGINE_CHROMIUM_COMMIT, whose
+chromium/chrome/VERSION is 140.0.7339.264 (read 2026-12-07). The pin is matched by the Chromium version, the only
+release marker the binary reports. The archive is an official release (official_releases/qtwebengine/6.140/6.140.0/src/,
+with md5sums.txt; the same file under archive/, where Qt keeps releases it moves out of official_releases), not a
+development release that Qt prunes. Fallback: git tag v6.140.0 of qtwebengine with qtwebengine-chromium commit
+WEBENGINE_CHROMIUM_COMMIT (an archive made from git, not the release file). The git tags (Source.git_tag) were read
+2026-12-07: v6.12.1 of the Qt repositories and v6.140.0 of qtwebengine on Qt's GitHub mirror; pyside-setup's v6.12.1 on
+code.qt.io (pyside/pyside-setup.git: Qt's GitHub mirror has no pyside-setup).
 
 PACKAGING TIME (the owner runs these; network; nothing here runs code from a downloaded file, it only reads text):
   python -m release_build.lgpl_sources check
@@ -54,13 +60,13 @@ from pathlib import Path, PurePosixPath
 
 from msbot import release
 
-BUILT_FOR = {"Qt": "6.12.0", "PySide6": "6.12.0", "shiboken6": "6.12.0", "PySide6-WebEngine": "6.12.0.140",
-             "Chromium": "140.0.7339.225"}
-WEBENGINE_VERSION, WEBENGINE_TAG = "6.140.0-rc", "v6.140.0-rc"
-WEBENGINE_CHROMIUM_COMMIT = "39352427a3245a19fb395547b3aa38be9d091ec4"     # qtwebengine v6.140.0-rc's src/3rdparty
-_QT = "https://download.qt.io/{}/qt/6.12/6.12.0/submodules/"
-_WEBENGINE = "https://download.qt.io/development_releases/qtwebengine/6.140.0-rc/"
-_PYSIDE = "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/"
+BUILT_FOR = {"Qt": "6.12.1", "PySide6": "6.12.1", "shiboken6": "6.12.1", "PySide6-WebEngine": "6.12.1.140",
+             "Chromium": "140.0.7339.264"}
+WEBENGINE_VERSION, WEBENGINE_TAG = "6.140.0", "v6.140.0"
+WEBENGINE_CHROMIUM_COMMIT = "e2b413ea3e2dc3c533335e12297abfda95b26cfa"     # qtwebengine v6.140.0's src/3rdparty
+_QT = "https://download.qt.io/{}/qt/6.12/6.12.1/submodules/"
+_WEBENGINE = "https://download.qt.io/{}/qtwebengine/6.140/6.140.0/src/"
+_PYSIDE = "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/"
 GITHUB_API, GITHUB_RAW = "https://api.github.com/repos/qt/", "https://raw.githubusercontent.com/qt/"
 WEBENGINE_DOCS = "https://doc.qt.io/qt-6/"            # Qt WebEngine's current documentation (redirects to its own)
 USER_AGENT = "msbot-release-build"
@@ -82,32 +88,35 @@ class Source:
 
 
 def _qt(key, sha256, covers):
-    name = f"{key}-everywhere-src-6.12.0.tar.xz"
-    return Source(key, "6.12.0", sha256, (_QT.format("official_releases") + name, _QT.format("archive") + name),
-                  _QT.format("official_releases") + "md5sums.txt", "v6.12.0", covers)
+    name = f"{key}-everywhere-src-6.12.1.tar.xz"
+    return Source(key, "6.12.1", sha256, (_QT.format("official_releases") + name, _QT.format("archive") + name),
+                  _QT.format("official_releases") + "md5sums.txt", "v6.12.1", covers)
 
 
+_WEBENGINE_ARCHIVE = f"qtwebengine-everywhere-src-{WEBENGINE_VERSION}.tar.xz"
 SOURCES = (
-    _qt("qtbase", "a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307",
+    _qt("qtbase", "cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53",
         "Qt Core, Gui, Widgets, Network, Xml, OpenGL, Print Support; the platform, style, TLS (Schannel), network "
         "information, generic and gif / ico / jpeg image plugins"),
-    _qt("qtdeclarative", "311f3a2603e1973bb59baef9dfa740a376de713157d4782ee043681e889c9260",
+    _qt("qtdeclarative", "91853e52d7ba958bfd85ea46b5efcf4a3b28b02e7bcd0e7c97a7b797ed6d1ecc",
         "Qt Qml, QmlMeta, QmlModels, QmlWorkerScript, Quick, Quick Widgets (Qt WebEngine links them)"),
-    _qt("qtsvg", "e4ab39534ec97987b1b9b60ef7f4d3253d5912a69f8c713a01753174a4029331",
+    _qt("qtsvg", "6a7157a9a0556a129ae6582c7fbe57a0d6c0b83083cfcbd38d5d4a93b30c46e1",
         "Qt SVG, SVG Widgets; the svg image and icon plugins"),
-    _qt("qtimageformats", "0943132b5db8de6b6a7f1d162682173e8763c7ed94e80fd39113292845f67762",
+    _qt("qtimageformats", "20a40732228cf0734c5b2335d4a816c1cab97dcdcc6d13073c0b1065e1c6c608",
         "the icns, tga, tiff, wbmp and webp image plugins"),
-    _qt("qtpositioning", "b060d410fac7413b05a0e7938bbf3325f7ad08d7df14af3956270f0696e76763",
+    _qt("qtpositioning", "8d8a27660c52c45ad71ab552968c1b073912cd09a4eb864ef67b7d6133e74fef",
         "Qt Positioning (Qt WebEngine links it)"),
-    _qt("qtwebchannel", "9afdfb64855b33c1cc16a4fdce69a556876f0d5b9df79d88de7306ffa2dca327", "Qt WebChannel"),
-    _qt("qttranslations", "85929c0c30d6f273f23bd879bb69803ea17b010ab73cab2f8abf95357f6f6bbb",
+    _qt("qtwebchannel", "1bbaf9a23f807f3d1dd749b85bd9c145e8ee9ca9361e00b2321897904209d09e", "Qt WebChannel"),
+    _qt("qttranslations", "5d537a0b849df9a0586fb20435ce232bc3e21e95025134f6ea8f5cc19622158a",
         "Qt's translation files (*.qm), where the build ships them"),
-    Source("qtwebengine", WEBENGINE_VERSION, "61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621",
-           (_WEBENGINE + "qtwebengine-everywhere-src-6.140.0-rc.tar.xz",), "", WEBENGINE_TAG,
-           "Qt WebEngine Core, Widgets, QtWebEngineProcess.exe and their data files, with Chromium 140.0.7339.225 "
+    Source("qtwebengine", WEBENGINE_VERSION, "82352854a1d01dfe6abeefaf023554e4722c1d7df48ba3ce0078f6c0a9c7e1a3",
+           (_WEBENGINE.format("official_releases") + _WEBENGINE_ARCHIVE,
+            _WEBENGINE.format("archive") + _WEBENGINE_ARCHIVE),
+           _WEBENGINE.format("official_releases") + "md5sums.txt", WEBENGINE_TAG,
+           "Qt WebEngine Core, Widgets, QtWebEngineProcess.exe and their data files, with Chromium 140.0.7339.264 "
            "(FFmpeg and the other LGPL-2.1 parts inside)"),
-    Source("pyside-setup", "6.12.0", "099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751",
-           (_PYSIDE + "pyside-setup-everywhere-src-6.12.0.tar.xz",), "", "v6.12.0",
+    Source("pyside-setup", "6.12.1", "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300",
+           (_PYSIDE + "pyside-setup-everywhere-src-6.12.1.tar.xz",), "", "v6.12.1",
            "Qt for Python: PySide6 (the *.pyd modules, pyside6.abi3.dll, its Python files) and shiboken6"),
 )
 BY_KEY = {s.key: s for s in SOURCES}
@@ -531,6 +540,13 @@ def chromium_credits_from_docs(opener=_open, base=WEBENGINE_DOCS):
     if not rows:
         raise SourceError("the Qt WebEngine licensing page lists no third-party component")
     chromium = chromium_of_tag("v" + release_, opener)
+    same = release_ == WEBENGINE_VERSION and chromium == BUILT_FOR["Chromium"]
+    listing = (f"The vendor documents the same release: Qt WebEngine {release_} (Chromium {chromium}). This listing "
+               "comes from its documentation, not from the README.chromium files of the shipped source, so it can "
+               "differ from them." if same else
+               f"This is the closest listing the vendor publishes: Qt WebEngine {release_} (Chromium {chromium}).")
+    refused = "this file names no PySide6-WebEngine version" + (
+        "" if chromium == BUILT_FOR["Chromium"] else " and another Chromium version")
     body = []
     for href, name, lic in rows:
         detail = _text(base + href, opener)
@@ -546,10 +562,10 @@ def chromium_credits_from_docs(opener=_open, base=WEBENGINE_DOCS):
             f"{datetime.date.today().isoformat()} by release_build/lgpl_sources.py",
             "", "NOT THE EXACT CREDITS OF THIS PROGRAM. MS Farm Bot ships Qt WebEngine from PySide6-WebEngine "
             f"{BUILT_FOR['PySide6-WebEngine']} (Chromium {BUILT_FOR['Chromium']}, the Qt WebEngine {WEBENGINE_VERSION} "
-            f"source). This is the closest listing the vendor publishes: Qt WebEngine {release_} (Chromium {chromium}).",
+            f"source). {listing}",
             "The exact credits are generated from the source archive at packaging time (python -m "
             "release_build.lgpl_sources notices --from-sources <folder>); until then the licence check refuses a",
-            "distributable build: this file names no PySide6-WebEngine version and another Chromium version.",
+            f"distributable build: {refused}.",
             f"Components: {len(rows)}"]
     return "\n".join(head + body) + "\n"
 
