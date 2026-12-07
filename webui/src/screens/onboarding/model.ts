@@ -317,9 +317,12 @@ export function refusalExample(target: string | undefined, msg: unknown): string
   const text = isObj(msg) ? str(msg.text) : "";
   if (target === "char_left" || target === "char_right") {
     if (kind === "head_alike" || kind === "head_flat") return "head_bad_eyes";
-    return /80x80|between 4x4/.test(text) ? "head_bad_whole_character" : "head_bad_eyes";
+    return /80x80|between 4x4/.test(text) ? "head_bad_whole_character" : null;   // another refusal: no example looks like it
   }
-  if (target === "char_name") return kind === "name_window" ? "name_bad_whole_character" : /no white name text/i.test(text) ? "name_bad_below_tag" : "name_bad_whole_character";
+  if (target === "char_name") {
+    if (/set the feet point first/i.test(text)) return null;                 // not a wrong selection: the feet come first
+    return kind === "name_window" ? "name_bad_whole_character" : /no white name text/i.test(text) ? "name_bad_below_tag" : "name_bad_whole_character";
+  }
   if (target === "char_feet") return "feet_bad_head";
   if (target === "marker") return "marker_bad_map_art";
   return null;
@@ -343,55 +346,134 @@ export function facingVerdict(r: TestResult | null, want: Facing): Verdict {
   return { ok: true, text: `Found facing ${want}.` };
 }
 
-// ------------------------------------------------------------------------------------------------ the live check
-/* Contract assumption (W2 part 2a's calib.live is not on a branch yet): calib.live {} asks for one reading; the reading
-   arrives on the channel LIVE_CHANNEL; calib.live_done {summary} writes one log line. Isolated here. */
-export const LIVE_CHANNEL = "calib_live";
-export const LIVE_CMD = "calib.live";
-export const LIVE_DONE_CMD = "calib.live_done";
-export const LIVE_POLL_MS = 333;                  // about 3 Hz, only while the panel shows
-export const LIVE_PASS_FRAMES = 3;                // recognised on this many different pictures per facing
-export const LIVE_FRESH_MS = 1500;                // an older picture is not counted
-export const LIVE_TEXT = "This short check shows the bot can find your character now. It cannot guarantee perfect positioning in every situation.";
-export const LIVE_HOW = "Walk a few steps left and right yourself; the bot sends no key.";
-
-export interface Live {
-  connected: boolean; frameId: number | null; ageMs: number | null; status: string; player: Player | null;
-  name: TestResult["name"]; learned: { left: number | null; right: number | null; nLeft: number; nRight: number } | null;
+/** What a check found, drawn over the picture (CalibFrame). */
+export interface Overlay {
+  head?: Rect | null;          // the head the check found
+  line?: number | null;        // a vertical line at this x (the head's centre)
+  feet?: Pt | null;            // the feet mark (x, feet y)
+  name?: Rect | null;          // the name tag the check found
+  ok?: boolean;                // the check passed (colours of the marks)
+  frame?: number | null;       // the picture it belongs to (raw frame id): not drawn on another picture
 }
-export function readLive(raw: unknown): Live | null {
-  if (!isObj(raw)) return null;
-  const l = raw.name_dx_learned;
+/** The sizes of the session's templates (calib state "templates": character_left / character_right / character_name). */
+export type Sizes = Partial<Record<"left" | "right" | "name", [number, number]>>;
+export function templateSizes(templates: { key: string; width: number; height: number }[] | undefined): Sizes {
+  const out: Sizes = {};
+  for (const t of templates ?? []) {
+    const k = t.key === "character_left" ? "left" : t.key === "character_right" ? "right" : t.key === "character_name" ? "name" : null;
+    if (k && isNum(t.width) && isNum(t.height)) out[k] = [t.width, t.height];
+  }
+  return out;
+}
+
+/** The marks of a Test result: the head box (the template's size at the found top / centre), the vertical line
+    through the head's centre, the feet mark and the name tag. null when no character was found. */
+export function overlayOf(r: TestResult | null, sizes: Sizes, ok: boolean, frame: number | null = null): Overlay | null {
+  const p = r?.player;
+  if (!p) return null;
+  const [w, h] = (p.facing === "right" ? sizes.right : sizes.left) ?? sizes.left ?? sizes.right ?? [HEAD_DEFAULT, HEAD_DEFAULT];
+  const nm = r?.name;
+  const [nw, nh] = sizes.name ?? [32, 9];
   return {
-    connected: raw.connected === true, frameId: isNum(raw.frame_id) ? raw.frame_id : null, ageMs: isNum(raw.age_ms) ? raw.age_ms : null,
-    status: str(raw.status), player: player(raw.player), name: nameOf(raw.name),
-    learned: isObj(l) ? { left: isNum(l.left) ? l.left : null, right: isNum(l.right) ? l.right : null,
-      nLeft: isNum(l.n_left) ? l.n_left : 0, nRight: isNum(l.n_right) ? l.n_right : 0 } : null,
+    head: [p.x - w / 2, p.top, p.x + w / 2, p.top + h], line: p.x, feet: [p.x, p.feetY],
+    name: nm ? [nm.x - nw / 2, nm.y - nh / 2, nm.x + nw / 2, nm.y + nh / 2] : null, ok, frame,
   };
 }
 
-export interface Tally { frames: number; left: number; right: number; ambiguous: number; missed: number; nameLeft: number; nameRight: number; last: number | null }
-export const EMPTY_TALLY: Tally = { frames: 0, left: 0, right: 0, ambiguous: 0, missed: 0, nameLeft: 0, nameRight: 0, last: null };
-
-/** One live reading counted: each picture once (frame id), only a fresh picture of a connected game. */
-export function tally(t: Tally, l: Live | null): Tally {
-  if (!l || !l.connected || l.frameId === null || l.frameId === t.last || (l.ageMs !== null && l.ageMs > LIVE_FRESH_MS)) return t;
-  const n = { ...t, frames: t.frames + 1, last: l.frameId };
-  if (l.player?.facing === "left") n.left++;
-  else if (l.player?.facing === "right") n.right++;
-  else if (l.status === "AMBIGUOUS" || l.status === "TOO_MANY") n.ambiguous++;
-  else n.missed++;
-  if (l.player && l.name) { if (l.player.facing === "left") n.nameLeft++; else if (l.player.facing === "right") n.nameRight++; }
-  return n;
+/** The feet check: the character must be found; whether the mark sits at the feet is for the user to see. */
+export function feetVerdict(r: TestResult | null): Verdict {
+  if (!r) return { ok: false, text: "No check result yet." };
+  if (!r.player) return { ok: false, text: "Your character was not found on this picture, so the feet cannot be shown. Take a new picture and check again." };
+  return { ok: true, text: "Found. The short line must sit where your feet touch the ground. If it does not, click the right point and use it again." };
 }
-export const livePass = (t: Tally) => t.left >= LIVE_PASS_FRAMES && t.right >= LIVE_PASS_FRAMES;
 
-/** The one log line of calib.live_done: counts only; the name-tag offsets per facing are recorded, never judged. */
-export function liveSummary(t: Tally, l: Live | null): string {
-  const g = l?.learned;
-  const dx = g ? ` name_dx left ${g.left ?? "-"} (${g.nLeft}) right ${g.right ?? "-"} (${g.nRight})` : "";
-  return `${livePass(t) ? "pass" : "not passed"}: ${t.frames} pictures, left ${t.left}, right ${t.right}, `
-    + `confused ${t.ambiguous}, not found ${t.missed}, name left ${t.nameLeft} right ${t.nameRight}${dx}`;
+/** The name tag check: found by the engine's own name test on this picture, or not. */
+export function nameVerdict(r: TestResult | null): Verdict {
+  if (!r) return { ok: false, text: "No check result yet." };
+  if (!r.player) return { ok: false, text: "Your character was not found on this picture. Take a new picture and check again." };
+  if (!r.name) return { ok: false, text: "Your name tag was not found on this picture. Retry with a box around the name tag only." };
+  return { ok: true, text: "Your name tag was found (the box under your character)." };
+}
+
+const BAR_WHY: Record<string, string> = {
+  ERROR: "the bar could not be read (see the details)",
+  EMPTY_OR_MISALIGNED: "no coloured bar from the left edge of the box: cover only the coloured bar, without the label or the numbers",
+  OUT_OF_FRAME: "the box is outside the picture or too small",
+  NOT_CONFIGURED: "not set yet",
+};
+/** An HP / MP reading of the Test: read (with its percent), not read (why), or not set. */
+export function barVerdict(v: TestResult["hp"], name: "HP" | "MP"): Verdict & { set: boolean } {
+  if (!v) return { ok: false, set: false, text: `${name} bar: not set yet.` };
+  if (v.status === "OK") return { ok: true, set: true, text: `${name} bar read: ${v.percent != null ? `${Math.round(v.percent)} %` : "OK"}.` };
+  return { ok: false, set: true, text: `${name} bar not read: ${BAR_WHY[v.status] ?? v.status}.` };
+}
+
+export type Part = "feet" | "name" | "bars";
+/** The verdicts of one Test for a step's part. */
+export function partVerdicts(part: Part, r: TestResult | null): Verdict[] {
+  if (part === "feet") return [feetVerdict(r)];
+  if (part === "name") return [nameVerdict(r)];
+  if (!r) return [{ ok: false, text: "No check result yet." }];
+  return [barVerdict(r.hp, "HP"), barVerdict(r.mp, "MP")];
+}
+
+// ------------------------------------------------------------------------------------------------ the live check
+/* Contract of W2 part 2a (msbot/ui/calibration_commands.py calib_live / calib_live_done, branch ms/013-calib-checks):
+   calib.live {reset?} reads what the running engine ALREADY computed (no capture, no picture) and pushes it on the
+   channel "calib_live" with the app's own counts since the check began ("check": frames seen with the SAVED
+   templates; found_left / found_right = a direct head match in that facing). calib.live_done {} writes those counts
+   as one log line (the name-tag offsets per facing are recorded there, never judged) and pushes {recorded: true}.
+   The app has no pass / fail; the page's "recognised in both facings" is a display rule only and blocks nothing. */
+export const LIVE_CHANNEL = "calib_live";
+export const LIVE_CMD = "calib.live";
+export const LIVE_DONE_CMD = "calib.live_done";
+export const LIVE_POLL_MS = 333;                  // about 3 Hz, only while the panel shows and runs
+export const LIVE_PASS_FRAMES = 3;                // a direct head match on this many pictures per facing (display only)
+export const LIVE_OLD_MS = 1500;                  // an older reading is shown as old
+export const LIVE_TEXT = "This short check shows the bot can find your character now. It cannot guarantee perfect positioning in every situation.";
+export const LIVE_HOW = "Walk a few steps left and right yourself; the bot sends no key.";
+
+export interface LiveCounts { frames: number; left: number; right: number; other: number; ambiguous: number; nameLeft: number; nameRight: number }
+export const NO_COUNTS: LiveCounts = { frames: 0, left: 0, right: 0, other: 0, ambiguous: 0, nameLeft: 0, nameRight: 0 };
+export interface Live {
+  connected: boolean; frameId: number | null; ageMs: number | null; status: string; player: Player | null;
+  name: TestResult["name"]; current: boolean; counts: LiveCounts; recorded: boolean;
+}
+const count = (x: unknown) => (isNum(x) && x >= 0 ? Math.floor(x) : 0);
+export function readCounts(x: unknown): LiveCounts {
+  if (!isObj(x)) return NO_COUNTS;
+  return { frames: count(x.frames), left: count(x.found_left), right: count(x.found_right), other: count(x.other),
+    ambiguous: count(x.ambiguous), nameLeft: count(x.name_left), nameRight: count(x.name_right) };
+}
+/** One push of "calib_live" (a reading, or {recorded: true} after calib.live_done), or null. */
+export function readLive(raw: unknown): Live | null {
+  if (!isObj(raw)) return null;
+  return {
+    connected: raw.connected === true, frameId: isNum(raw.frame_id) ? raw.frame_id : null, ageMs: isNum(raw.age_ms) ? raw.age_ms : null,
+    status: str(raw.status), player: player(raw.player), name: nameOf(raw.name), current: raw.templates_current === true,
+    counts: readCounts(raw.check), recorded: raw.recorded === true,
+  };
+}
+export const livePass = (c: LiveCounts) => c.left >= LIVE_PASS_FRAMES && c.right >= LIVE_PASS_FRAMES;
+
+/** The panel's plain-language lines for the counts. */
+export function liveLines(c: LiveCounts): string[] {
+  const pics = (n: number) => `${n} picture${n === 1 ? "" : "s"}`;
+  const out = [`Head found facing left on ${pics(c.left)}, facing right on ${pics(c.right)} (of ${pics(c.frames)} checked).`];
+  if (c.ambiguous) out.push(`Confused with something else on ${pics(c.ambiguous)}.`);
+  if (c.other) out.push(`Followed without a direct head match (tracking or the name tag) on ${pics(c.other)}.`);
+  out.push(`Name tag found: facing left on ${pics(c.nameLeft)}, facing right on ${pics(c.nameRight)}.`);
+  return out;
+}
+/** Where the panel stands: waiting for the bot to use the saved setup, still looking, or recognised in both facings. */
+export function liveState(l: Live | null): { tone: "neutral" | "info" | "success" | "warning"; text: string } {
+  if (!l) return { tone: "neutral", text: "Starting..." };
+  if (l.recorded) return { tone: "info", text: "Recorded in the app log." };
+  if (!l.connected) return { tone: "warning", text: "The game is not connected." };
+  if (!l.current) return { tone: "info", text: "Waiting for the bot to use your saved setup..." };
+  if (livePass(l.counts)) return { tone: "success", text: "Recognised in both facings." };
+  const need = [l.counts.left < LIVE_PASS_FRAMES && "left", l.counts.right < LIVE_PASS_FRAMES && "right"].filter(Boolean).join(" and ");
+  return { tone: "neutral", text: `Not yet recognised facing ${need}. Keep walking.` };
 }
 
 // ------------------------------------------------------------------------------------------------ keys

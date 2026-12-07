@@ -8,15 +8,9 @@
    in FRAME pixels; the app checks every selection again. */
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { clickPoint, dragRect, toFrame, type Frame } from "@/screens/calibration/model";
-import { boxAt, boxSize, moveBox, resizeBox, type Pt, type Rect } from "./model";
+import { boxAt, boxSize, moveBox, resizeBox, type Overlay, type Pt, type Rect } from "./model";
 
-export interface Overlay {
-  head?: Rect | null;          // the head the check found
-  line?: number | null;        // a vertical line at this x (the head's centre)
-  feet?: Pt | null;            // the feet mark (x, feet y)
-  name?: Rect | null;          // the name tag the check found
-  ok?: boolean;                // the check passed (colours of the marks)
-}
+export type { Overlay };
 
 type Drag = { kind: "move"; off: Pt; start: Rect } | { kind: "resize"; start: Rect } | { kind: "draw"; a: Pt; b: Pt };
 

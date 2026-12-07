@@ -8,11 +8,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { act, send, subscribe } from "@/bridge/client";
 import type { Reply } from "@/bridge/types";
-import { incomplete, merge, type CalibState } from "@/screens/calibration/model";
+import { incomplete, merge, type CalibState, type Frame } from "@/screens/calibration/model";
 import { normalize, type ObState } from "./model";
 
 // ------------------------------------------------------------------------------------------------ calibration
 let calib: CalibState = { open: false };
+let raw: Frame | null = null;            // the last picture itself (after a Test the view is the app's own drawing)
 const calibSubs = new Set<() => void>();
 let started = false;
 let asked = 0;
@@ -22,6 +23,7 @@ function start() {
   started = true;
   subscribe("calib", (p) => {
     calib = merge<CalibState>("calib", calib, p);
+    if (calib.frame && calib.frame.raw !== false) raw = calib.frame;
     if (incomplete("calib", calib) && Date.now() - asked > 3000) { asked = Date.now(); void send("calib.state"); }
     calibSubs.forEach((f) => f());
   }, { replay: true });
@@ -34,8 +36,11 @@ export const calibStore = {
     return () => { calibSubs.delete(f); };
   },
   /** back at the map chooser: no session */
-  reset() { calib = { open: false }; calibSubs.forEach((f) => f()); },
+  reset() { calib = { open: false }; raw = null; calibSubs.forEach((f) => f()); },
 };
+
+/** The picture the wizard shows: the last real picture, never the Test's drawing (the wizard draws its own marks). */
+export const shownFrame = (s: CalibState): Frame | null => (s.frame?.raw === false ? raw ?? s.frame : s.frame ?? null);
 
 export const useCalib = (): CalibState => useSyncExternalStore(calibStore.subscribe, calibStore.get, calibStore.get);
 
