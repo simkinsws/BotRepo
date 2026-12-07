@@ -136,10 +136,12 @@ class AppFacade:
         exp = f.expected_map()
         name = exp.name if exp else None
         sp = getattr(f, "_sp_guarded", None)
-        if callable(sp) and sp():                    # 0.1.3: the Smart Patrol map (its guard), not the legacy setup's
-            try:                                     # name ("Unknown map") - display only
-                _, mid, _ = f._sp_map_status()
-                name = f._map_label(mid) if mid else None
+        from ... import map_facts as MF
+        if callable(sp) and sp() and MF.cosmic_view(self.c):   # 0.1.3, the lab or an identified Cosmic client: the
+            try:                                     # Smart Patrol map (its guard) instead of the legacy setup's name.
+                _, mid, _ = f._sp_map_status()       # Without one, the setup's own name stays ("Setup: Unknown map").
+                if mid:                              # Classic / not identified: the setup's name, as before (M-4).
+                    name = f._map_label(mid)         # Display only.
             except Exception:
                 log.exception("Smart Patrol map name unreadable (display only)")
         if image is None:
@@ -187,7 +189,8 @@ class AppFacade:
 
     def _patrol_note(self):
         """0.1.3: the Smart Patrol tile's line - the map and how it is known (map_facts.sp_status: recognised, chosen by
-        hand and not verified, wrong map, no map data), or None. Display only."""
+        hand and not verified, wrong map, no map data), or None (also Classic / a client not identified: the F-13 line
+        as before). Display only."""
         try:
             from ... import map_facts as MF
             st = MF.sp_status(self.c)

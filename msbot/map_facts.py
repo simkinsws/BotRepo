@@ -8,12 +8,18 @@ The facts are shown SEPARATELY, each from its own source, and never merged into 
 - recognition: the map has a recognition title for the client (geometry_catalog.recognition_titles: the built-in
                catalog titles + the linked lab titles; in the lab also the user's confirmed calibrations) - the bot can
                recognise it automatically from its minimap title;
-- monsters:    the R-B8 monster catalog lists monsters for the map: each monster's meta.json "maps" list, the index
-               rb8.catalog builds its references from (read once, no image loaded). The folder is the one the app's
-               R-B8 reads (RB8_CATALOG, else rb8.diagnostics.DEFAULT_CATALOG: the bundled copy in a frozen build, the
-               lab's folder from source). Without it Smart Patrol cannot recognise monsters to attack there;
+- monsters:    the number of monster types the R-B8 monster catalog LISTS for the map: each monster's meta.json "maps"
+               list, the index rb8.catalog builds its references from (read once, no image loaded). The folder is the
+               one the app's R-B8 reads (RB8_CATALOG, else rb8.diagnostics.DEFAULT_CATALOG: the bundled copy in a frozen
+               build, the lab's folder from source). A LISTED monster is not necessarily recognisable: R-B8 makes a
+               usable reference only from sprites that pass its reference rules (rb8.catalog.references_for_map: 11
+               maps "partial" on 2026-12-07), and deciding that decodes every sprite (about 10 s without the R-B8 cache,
+               which a release build does not ship) - so the text says "listed" and never claims recognition. No monster
+               listed: Smart Patrol cannot recognise monsters to attack there;
 - validated:   an accepted integrated Smart Patrol lab validation exists for the map (LAB_VALIDATED, below).
-No text here calls a map verified: only the title check (recognised) or Smart Patrol's start gate can confirm one."""
+No text here calls a map verified: only the title check (recognised) or Smart Patrol's start gate can confirm one.
+The Smart Patrol map status (sp_status) is shown only where the window shows the catalog identity (cosmic_view: the lab
+launcher or an identified Cosmic client); Classic and a client not identified keep the legacy setup lines."""
 import json
 import logging
 import os
@@ -21,13 +27,13 @@ from pathlib import Path
 
 log = logging.getLogger("msbot.map_facts")
 
-# The maps with an integrated Smart Patrol lab validation (input, combat, HP potions, native) that the user accepted
-# with documented limitations: The Forest South of Ellinia 100040000 and Henesys Hunting Ground II 104040001.
-# Evidence: C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V3_INTEGRATION_VALIDATION_REPORT.md (2 x 300 s on each map; its
-# recorded verdict stays FAIL by the K1 rule, which the user recorded as a specification mismatch, not a product
-# defect), and the same two maps in V2_LAB_VALIDATION_REPORT.md / VM2_LAB_VALIDATION_REPORT.md (accepted with
-# documented limitations). The lead's rule (2026-12-07): every other map shows "not validated". Change only with new
-# accepted lab evidence (a reviewed commit).
+# The maps with an accepted integrated Smart Patrol lab validation (production profile: input, combat, HP potions,
+# native R-B8): The Forest South of Ellinia 100040000 and Henesys Hunting Ground II 104040001. Source: VM2 and V2, both
+# accepted by the user with documented limitations (2026-12-05; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/
+# VM2_LAB_VALIDATION_REPORT.md and V2_LAB_VALIDATION_REPORT.md), FSoE also VM4 (VM4_LAB_VALIDATION_REPORT.md, accepted
+# with documented limitations 2026-12-06). The later integrated assessment V3 also ran on both maps, but its verdict is
+# FAIL (K1), so it is NOT a source of this list. The lead's rule (2026-12-07): every other map shows "not validated".
+# Change only with new accepted lab evidence (a reviewed commit).
 LAB_VALIDATED = frozenset({"100040000", "104040001"})
 UNKNOWN_ROW = "unknown_map"                                  # = maplib.UNKNOWN_MAP_ID: "my map is not listed"
 
@@ -88,8 +94,8 @@ def fact_texts(f):
         {"key": "recognition", "ok": f["recognition"],
          "text": "Recognised automatically (minimap title)" if f["recognition"]
          else "Not recognised automatically - choose it by hand"},
-        {"key": "monsters", "ok": n > 0,
-         "text": f"Monster data: {n} monster type{'s' if n != 1 else ''}" if n > 0
+        {"key": "monsters", "ok": n > 0,                    # LISTED, never "recognisable" (module text)
+         "text": f"Monster data: {n} monster type{'s' if n != 1 else ''} listed" if n > 0
          else "No monster data - Smart Patrol cannot recognise monsters to attack here"},
         {"key": "validated", "ok": f["validated"],
          "text": "Validated in the lab (with known limitations)" if f["validated"]
@@ -105,19 +111,32 @@ def summary(rows):
     g, v = on("geometry"), on("validated")
     return (f"{g} map{'s have' if g != 1 else ' has'} geometry data; {v} {'are' if v != 1 else 'is'} validated in "
             f"the lab; the others have not been validated. {on('recognition')} can be recognised automatically from "
-            f"the minimap title; {on('monsters')} have monster data for Smart Patrol.")
+            f"the minimap title; {on('monsters')} have monster types listed in the monster data.")
 
 
 # ------------------------------------------------------------------ Smart Patrol's map status (the map screens)
+def cosmic_view(c):
+    """True when window `c` shows the catalog map identity: the Cosmic lab launcher or an identified Cosmic client -
+    exactly MainWindow.titles_on, the rule of the live title identity. Classic and a client not identified: False, so
+    their screens keep the legacy setup lines unchanged (M-4). Display only; any error -> False."""
+    fn = getattr(c, "titles_on", None)
+    try:
+        return bool(fn()) if callable(fn) else False
+    except Exception:
+        log.exception("game client check failed (display only): the legacy setup lines are shown")
+        return False
+
+
 def sp_status(c, client="cosmic"):
     """The map Smart Patrol would use and how it is known, for the Maps page and the Smart Patrol tile - read only
-    (FarmPanel.sp_identity, the window's start-up record); None when the window has no Smart Patrol identity. Keys:
+    (FarmPanel.sp_identity, the window's start-up record); None when the window has no Smart Patrol identity, or does
+    not show the catalog identity (not cosmic_view: Classic, a client not identified - the legacy lines). Keys:
     state - recognised | recognised_startup | chosen | wrong | none; id, label (or None); text (the full sentence);
     tile (the short form); facts (fact_texts of the map, [] without one).
     Never "verified" unless the title check verified it: a map chosen by hand stays "chosen by hand, not verified"
     until Smart Patrol's start checks (its minimap title, or the registration start gate) pass."""
     f = getattr(c, "farm", None)
-    if f is None or not callable(getattr(f, "sp_identity", None)):
+    if f is None or not callable(getattr(f, "sp_identity", None)) or not cosmic_view(c):
         return None
     st, mid, shown = f.sp_identity()
     cat = f._sp_catalog()
