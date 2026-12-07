@@ -1,0 +1,69 @@
+# Publishing an update (owner's checklist)
+
+Installed builds check the latest release of the GitHub repository `simkinsws/MapleStoryBot-Releases` (see
+`msbot/update/github.py`). They download two assets from it, `update-manifest.json` and `MSFarmBot-<version>.zip`.
+They install an update only when ALL of these hold:
+
+- the manifest's signature verifies with a key built into the installed version (`msbot/update/keys.py`);
+- the package's size and SHA-256 match the signed manifest;
+- the user confirms the update in the app.
+
+The host does not decide trust; the signature does. Everything below is done by hand, by the owner. No tool here
+uploads, publishes, tags or pushes anything.
+
+## Once: the signing key
+
+1. Generate the key yourself, on your own PC. Use a path OUTSIDE every Git checkout, for example an encrypted USB
+   drive:
+
+   `.venv-ui\Scripts\python.exe -m release_build.release_key generate --out E:\keys\msfarmbot-update.key`
+
+   - The private key is written only to that new file. It is never printed, and an existing file is never replaced.
+   - The command prints the public key and the line for `keys.py`.
+2. Custody:
+   - The key file is NOT encrypted.
+   - Keep it offline, keep a second copy in another safe place, and never put it in a repository, a release, a chat or
+     a cloud folder that others can read.
+   - Whoever holds this file can sign updates that every installed copy accepts.
+   - If the key is lost, installed copies can no longer be updated automatically: they need the full installer.
+3. Paste the printed line into `msbot/update/keys.py`, `TRUSTED_PUBLIC_KEYS = ("04...",)`, through a reviewed commit.
+   - Only builds made AFTER this commit accept your updates. Earlier builds (empty key list) never update automatically.
+   - To check a key file later: `.venv-ui\Scripts\python.exe -m release_build.release_key public --key <file>`.
+
+## Every release
+
+1. Set the new version in `msbot/version.py` (`MAJOR.MINOR.PATCH`).
+   - It must be higher than every published version.
+   - Never reuse a version number, not even for a fixed rebuild.
+2. Build: `.venv-ui\Scripts\python.exe -m release_build.build` (`--distributable` for a customer release). This also
+   copies `THIRD_PARTY_NOTICES.txt` and the `licenses\` folder into `release_build\out\dist\MSFarmBot-app`.
+3. Write the release notes as plain text in a UTF-8 file. Customers see them before they confirm.
+4. Package and sign:
+
+   `.venv-ui\Scripts\python.exe -m release_build.package_update --app-dir release_build\out\dist\MSFarmBot-app --out <new folder> --key E:\keys\msfarmbot-update.key --min-version <oldest version that may update directly> --notes-file notes.txt`
+
+   - It refuses, and writes nothing, when:
+     - the key is not in `keys.py`;
+     - the licence texts are missing or differ from `release_build\notices`;
+     - an output file already exists;
+     - the build folder breaks the package rules.
+   - An installed version below `--min-version` is told to use the full installer instead.
+5. On GitHub, in `simkinsws/MapleStoryBot-Releases`, create a new release:
+   - tag `v<version>`, for example `v1.0.1`;
+   - mark it as the **latest** release, not a draft and not a pre-release (installed builds read
+     `releases/latest/download/`);
+   - attach EXACTLY the two files from the output folder, with their names unchanged:
+     - `MSFarmBot-<version>.zip`;
+     - `update-manifest.json`.
+   - Optionally also attach the full installer for new customers.
+6. Publish every release this way, including the first one (1.0.0). Installed copies then report "up to date"
+   instead of a failed check.
+7. Never edit or replace the assets of a published release; publish a new version instead. A changed package no
+   longer matches its signed manifest, and installed copies refuse it.
+
+## What customers get
+
+- An installed copy checks once per session and shows a small notice: "Update available".
+- Nothing is downloaded until the user confirms.
+- Install is refused while farming. After the install the app restarts by itself.
+- If the new version fails to start, the launcher returns to the previous version and does not offer that update again.

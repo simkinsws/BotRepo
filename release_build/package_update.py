@@ -1,6 +1,9 @@
 """Build an update package and its signed manifest from a one-folder build (M9, F-14). Developer tool, never bundled
 (release_build is excluded from every build). OFFLINE: it reads a build folder and writes two files.
 
+    python -m release_build.package_update --app-dir dist\\MSFarmBot-app --out update-out --key <private key file>
+        --min-version 1.0.0 --notes-file notes.txt [--version 1.0.1]      (the owner's step; release_build/PUBLISHING.md)
+
     from release_build.package_update import build_update
     files = build_update(r"...\\dist\\MSFarmBot-app", r"...\\update-out", version="1.0.1", min_version="1.0.0",
                          notes="...", sign=signer)      # signer(message) -> 64-byte ECDSA P-256 r || s
@@ -11,21 +14,31 @@ Output, in `out` (created if missing; existing files are never replaced):
                             stored or deflated, a fixed timestamp (the same build folder gives the same bytes).
   update-manifest.json      msbot.update.manifest's signed manifest: version, min_version, the package's name, exact
                             size and SHA-256, the notes; signed by `sign`.
-Both go to the update source (msbot.update.source.LocalFileSource reads exactly this pair).
+Both go to the update source: as assets of a GitHub release of the publisher's release repository
+(msbot.update.github reads exactly these two names from the latest release), or a folder for LocalFileSource. The names
+are stable per version: MANIFEST_NAME always, package_name(version) for the package.
+
+Licences: every package carries THIRD_PARTY_NOTICES.txt at its root and the licenses/ folder equal to
+release_build/notices (release_build/build.py copies both into the build folder). The archive is checked with
+release_build.licenses.package_problems before it is signed; any problem refuses the package and removes it.
 
 Refused (PackageError / ManifestError / SignatureError; nothing is left behind): a build folder without APP_EXE or
 BUNDLE_DIR, a link, junction or other reparse point anywhere in it, an entry name or a size that apply would refuse
-(the archive is checked with apply's own plan_entries before it is signed), an output folder inside the build folder,
-an existing output file, a signer that does not return 64 bytes. A `<package>.part` file left over from an interrupted
-build is reported (delete it by hand); the builder never removes a file it did not create in the same call.
+(the archive is checked with apply's own plan_entries before it is signed), missing or changed licence texts, an output
+folder inside the build folder, an existing output file, a signer that does not return 64 bytes. A `<package>.part`
+file left over from an interrupted build is reported (delete it by hand); the builder never removes a file it did not
+create in the same call.
 
-THE KEY: `sign` is the caller's. No key is read, stored or generated here. The release key's custody is open (R4
-section 6 item 2, the user's decision) and msbot.update.keys.TRUSTED_PUBLIC_KEYS stays EMPTY until then, so no
-installed build accepts a package signed today; the tests sign with an ephemeral CNG test key. NOT here: Authenticode,
-manifest freshness (expires / sequence), hosting."""
+THE KEY: build_update's `sign` is the caller's; build_update reads, stores and generates no key. The command line is
+such a caller: it opens the owner's key file with release_build.release_key.Signer and refuses a key that is not
+built into the application (release_key.built_in; no installed build would accept the package). That list stays EMPTY
+until the owner's public key is added by a reviewed commit, so no installed build accepts a package signed today; the
+tests sign with ephemeral CNG test keys. NOT here: Authenticode, manifest freshness (expires / sequence), uploading."""
+import argparse
 import hashlib
 import os
 import shutil
+import sys
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +50,7 @@ from msbot.update.errors import PackageError
 from msbot.update.manifest import Manifest, encode_manifest
 from msbot.update.source import MANIFEST_NAME
 from msbot.version import VERSION
+from release_build import licenses as LIC
 
 DATE_TIME = (1980, 1, 1, 0, 0, 0)          # the ZIP format's earliest time: the same input gives the same archive
 FILE_ATTR = 0o100644 << 16                 # a regular file (Unix mode in the high word)
@@ -136,10 +150,20 @@ def _inside(child, parent):
     return a == b or a.startswith(b.rstrip("\\/") + os.sep)
 
 
-def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, method=zipfile.ZIP_DEFLATED):
+def licence_refusal(problems):
+    """The PackageError for licence problems of a package (at most five named)."""
+    more = f" (and {len(problems) - 5} more)" if len(problems) > 5 else ""
+    return PackageError("the package lacks its licence texts, so it is not built: " + "; ".join(problems[:5]) + more +
+                        ". Build with release_build/build.py, which copies THIRD_PARTY_NOTICES.txt and the "
+                        f"{LIC.LICENCES_FOLDER} folder into the build folder")
+
+
+def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, method=zipfile.ZIP_DEFLATED,
+                 notices_dir=None):
     """The package and its signed manifest in `out` (module docstring). `sign(message) -> 64 bytes r || s` holds the
-    caller's private key. `version` defaults to msbot.version.VERSION, the version the build was made from. Returns
-    UpdateFiles; on any failure nothing new is left in `out`."""
+    caller's private key. `version` defaults to msbot.version.VERSION, the version the build was made from.
+    `notices_dir`: the licence texts the package must carry (default release_build/notices; tests give their own).
+    Returns UpdateFiles; on any failure nothing new is left in `out`."""
     out = Path(out)
     manifest_file = out / MANIFEST_NAME
     name = package_name(version)
@@ -154,6 +178,14 @@ def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, met
         raise PackageError(f"{part} is left over from an interrupted package build; it is not a package. Delete it "
                            "by hand, then build again")
     size, sha256 = build_zip(app_dir, part, method)
+    try:
+        problems = LIC.package_problems(part, notices_dir)
+    except BaseException:
+        _remove(part)
+        raise
+    if problems:
+        _remove(part)
+        raise licence_refusal(problems)
     package = out / name
     try:
         manifest = Manifest(version=version, min_version=min_version, package=name, size=size, sha256=sha256,
@@ -177,3 +209,47 @@ def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, met
             _remove(manifest_file)
         raise
     return UpdateFiles(package, manifest_file, manifest)
+
+
+def main(argv=None, out=print):
+    """The owner's command (module docstring): package and sign one build folder with his key file."""
+    ap = argparse.ArgumentParser(prog="python -m release_build.package_update",
+                                 description="Package and sign an update (see release_build/PUBLISHING.md).")
+    ap.add_argument("--app-dir", required=True, help="the one-folder build (dist\\MSFarmBot-app)")
+    ap.add_argument("--out", required=True, help="a new or empty folder for the two release files")
+    ap.add_argument("--key", required=True, help="the owner's private key file (release_build.release_key)")
+    ap.add_argument("--min-version", required=True, help="the oldest installed version that may update directly")
+    ap.add_argument("--notes-file", required=True, help="the release notes, a UTF-8 text file")
+    ap.add_argument("--version", default=VERSION, help=f"the build's version (default {VERSION})")
+    a = ap.parse_args(argv)
+    from msbot.update.errors import UpdateError
+    from release_build import release_key
+    try:
+        notes = Path(a.notes_file).read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip("\n")
+    except (OSError, UnicodeDecodeError) as e:
+        out(f"REFUSED: the notes file could not be read ({e})")
+        return 2
+    try:
+        with release_key.Signer(a.key) as signer:
+            if not release_key.built_in(signer.public_key):
+                out("REFUSED: this key's public key is not in msbot/update/keys.py TRUSTED_PUBLIC_KEYS, so no installed "
+                    "build would accept the package. Add it by a reviewed commit and build again.")
+                return 3
+            files = build_update(a.app_dir, a.out, sign=signer.sign, version=a.version, min_version=a.min_version,
+                                 notes=notes)
+    except release_key.ReleaseKeyError as e:
+        out(f"REFUSED: {e}")
+        return 2
+    except UpdateError as e:
+        out(f"REFUSED: {e}")
+        return 4
+    m = files.manifest
+    out(f"Update {m.version} (installs over {m.min_version} or newer): {m.size} bytes, SHA-256 {m.sha256}")
+    out(f"Upload exactly these two files to the GitHub release tagged v{m.version}:")
+    out(f"  {files.package}")
+    out(f"  {files.manifest_file}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

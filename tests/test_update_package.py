@@ -1,7 +1,8 @@
 """The update package builder (release_build/package_update.py; M9, F-14) - OFFLINE, end to end in temporary folders:
 a fake one-folder build -> package + signed manifest -> verify -> stage -> apply -> the launcher's choice -> the
-application's start hook. Signed with an EPHEMERAL CNG test key (tests.update_helpers); the built-in key list stays
-empty. Nothing is started, nothing is downloaded, the real %LOCALAPPDATA% is never used."""
+application's start hook. Signed with an EPHEMERAL CNG test key (tests.update_helpers; the command line's tests use a
+throwaway key file in the temporary folder); the built-in key list stays empty. The licence texts come from a test
+notices folder. Nothing is started, nothing is downloaded, the real %LOCALAPPDATA% is never used."""
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ from msbot.update.errors import ManifestError, PackageError, SignatureError
 from msbot.update.manifest import parse_manifest
 from msbot.update.signature import CngEcdsaP256Verifier
 from msbot.update.source import MANIFEST_NAME, LocalFileSource
+from release_build import licenses as LIC
 from release_build import package_update as P
 from tests.update_helpers import make_junction
 
@@ -53,6 +55,11 @@ class PackageCase(unittest.TestCase):
         (self.build / "THIRD_PARTY_NOTICES.txt").write_text("notices")
         (internal / "base_library.zip").write_bytes(BIG)
         (internal / "PySide6" / "plugins" / "qwindows.dll").write_bytes(b"plugin")
+        self.notices = self.t / "notices"                                  # the licence texts a package must carry
+        (self.notices / "qt").mkdir(parents=True)
+        (self.notices / "LGPL-3.0.txt").write_bytes(b"lgpl text\n")
+        (self.notices / "qt" / "Qt-notices.txt").write_bytes(b"qt text\n")
+        LIC.copy_licences(self.build, self.notices)                         # as release_build/build.py does
         self.out = self.t / "update-out"
         self.root = self.t / "Programs" / "MS Farm Bot"
         self.data = self.t / "MS Farm Bot"
@@ -63,7 +70,8 @@ class PackageCase(unittest.TestCase):
         L.write_state(self.root, L.InstallState("1.0.0"))
 
     def package(self, **kw):
-        args = {"sign": self.signer.sign, "version": "1.0.1", "min_version": "1.0.0", "notes": "Fixes."}
+        args = {"sign": self.signer.sign, "version": "1.0.1", "min_version": "1.0.0", "notes": "Fixes.",
+                "notices_dir": self.notices}
         args.update(kw)
         return P.build_update(self.build, self.out, **args)
 
@@ -90,11 +98,14 @@ class TestPackageContract(PackageCase):
         self.assertIn(L.APP_EXE, names)
         self.assertIn(L.BUNDLE_DIR + "/", names)
         self.assertIn("THIRD_PARTY_NOTICES.txt", names)                    # other root files ship too
+        self.assertIn("licenses/LGPL-3.0.txt", names)                       # and the licence texts
+        self.assertIn("licenses/qt/Qt-notices.txt", names)
         self.assertIn(L.BUNDLE_DIR + "/empty/", names)                     # an empty folder survives
         self.assertIn(L.BUNDLE_DIR + "/PySide6/plugins/qwindows.dll", names)
         self.assertFalse([n for n in names if "\\" in n or n.startswith("/") or ":" in n])
         self.assertEqual({i.compress_type for i in infos if not i.is_dir()}, {zipfile.ZIP_DEFLATED})
-        self.assertEqual(total, len(EXE) + len(BIG) + len(b"plugin") + len(b"notices"))
+        self.assertEqual(total, len(EXE) + len(BIG) + len(b"plugin") + len(b"notices") + len(b"lgpl text\n") +
+                         len(b"qt text\n"))
         raw = files.package.read_bytes()
         self.assertEqual((files.manifest.size, files.manifest.sha256), (len(raw), hashlib.sha256(raw).hexdigest()))
         verified = parse_manifest(files.manifest_file.read_bytes(), self.trusted)
@@ -245,13 +256,117 @@ class TestRefusals(PackageCase):
     def test_the_output_folder_is_never_inside_the_build(self):
         with self.assertRaisesRegex(PackageError, "inside the build folder"):
             P.build_update(self.build, self.build / L.BUNDLE_DIR / "out", sign=self.signer.sign, version="1.0.1",
-                           min_version="1.0.0", notes="")
+                           min_version="1.0.0", notes="", notices_dir=self.notices)
         self.assertFalse((self.build / L.BUNDLE_DIR / "out").exists())
+
+
+class TestLicences(PackageCase):
+    """Every update carries THIRD_PARTY_NOTICES.txt and the licenses folder equal to the notices folder
+    (release_build.licenses.package_problems, used as it is); otherwise no package is built and nothing is signed."""
+
+    def refused(self, why):
+        sign = mock.Mock(side_effect=self.signer.sign)
+        with self.assertRaisesRegex(PackageError, "lacks its licence texts") as cm:
+            self.package(sign=sign)
+        self.assertIn(why, str(cm.exception))
+        sign.assert_not_called()                                           # refused before signing
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [])  # the part file is removed too
+
+    def test_missing_notices_file(self):
+        (self.build / LIC.NOTICES_FILE).unlink()
+        self.refused(f"{LIC.NOTICES_FILE} is missing")
+
+    def test_missing_licences_folder(self):
+        shutil.rmtree(self.build / LIC.LICENCES_FOLDER)
+        self.refused(f"{LIC.LICENCES_FOLDER}/LGPL-3.0.txt is missing")
+
+    def test_a_changed_missing_or_extra_licence_text(self):
+        (self.build / LIC.LICENCES_FOLDER / "LGPL-3.0.txt").write_text("edited\n")
+        self.refused("differs")
+        LIC.copy_licences(self.build, self.notices)
+        (self.build / LIC.LICENCES_FOLDER / "qt" / "Qt-notices.txt").unlink()
+        self.refused("qt/Qt-notices.txt is missing")
+        LIC.copy_licences(self.build, self.notices)
+        (self.build / LIC.LICENCES_FOLDER / "extra.txt").write_text("?")
+        self.refused("not in release_build/notices")
+
+    def test_crlf_texts_are_the_same_texts(self):
+        (self.build / LIC.LICENCES_FOLDER / "LGPL-3.0.txt").write_bytes(b"lgpl text\r\n")
+        self.assertTrue(self.package().package.is_file())
+
+    def test_the_default_is_the_release_notices_folder(self):
+        with mock.patch.object(LIC, "package_problems", return_value=[]) as check:
+            files = P.build_update(self.build, self.out, sign=self.signer.sign, version="1.0.1",
+                                   min_version="1.0.0", notes="")
+        self.assertEqual(check.call_args[0][1], None)                      # licenses.py's own default: NOTICES_DIR
+        self.assertEqual(check.call_args[0][0].name, "MSFarmBot-1.0.1.zip.part")
+        self.assertTrue(files.package.is_file())
+
+    def test_a_failing_check_removes_the_part_file(self):
+        with mock.patch.object(LIC, "package_problems", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.package()
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [])
+
+
+class TestCommandLine(PackageCase):
+    """`python -m release_build.package_update` with a throwaway key file (release_build.release_key) in the temporary
+    folder: the owner's command, never with the production key here."""
+
+    def setUp(self):
+        super().setUp()
+        from release_build import release_key
+        self.key = self.t / "owner.key"
+        self.public = release_key.generate(self.key)
+        self.notes = self.t / "notes.txt"
+        self.notes.write_bytes(b"\xef\xbb\xbfWhat's new:\r\n- faster\r\n")
+
+    def cli(self, *extra, trusted=True):
+        lines = []
+        keys = (self.public.hex(),) if trusted else ()
+        argv = ["--app-dir", str(self.build), "--out", str(self.out), "--key", str(self.key), "--min-version", "1.0.0",
+                "--notes-file", str(self.notes), "--version", "1.0.1", *extra]
+        with mock.patch.object(K, "TRUSTED_PUBLIC_KEYS", keys), \
+                mock.patch.object(LIC, "NOTICES_DIR", self.notices):          # the test texts as the default
+            rc = P.main(argv, out=lines.append)
+        return rc, "\n".join(lines)
+
+    def test_it_packages_and_signs_with_the_owners_key(self):
+        rc, text = self.cli()
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["MSFarmBot-1.0.1.zip", MANIFEST_NAME])
+        self.assertIn("tagged v1.0.1", text)
+        m = parse_manifest((self.out / MANIFEST_NAME).read_bytes(), (CngEcdsaP256Verifier(self.public),))
+        self.assertEqual((m.version, m.min_version, m.package, m.notes),
+                         ("1.0.1", "1.0.0", "MSFarmBot-1.0.1.zip", "What's new:\n- faster"))
+        self.assertNotIn(self.key.read_bytes()[72:].hex(), text)          # never the private key
+
+    def test_a_key_that_is_not_built_in_is_refused(self):
+        rc, text = self.cli(trusted=False)
+        self.assertEqual(rc, 3)
+        self.assertIn("not in msbot/update/keys.py", text)
+        self.assertFalse(self.out.exists())
+
+    def test_bad_inputs_are_refused_and_leave_nothing(self):
+        for name, change, code, why in (
+                ("no key file", lambda: self.key.unlink(), 2, "could not be read"),
+                ("no notes", lambda: self.notes.unlink(), 2, "notes file"),
+                ("bad version", None, 4, "version")):
+            with self.subTest(name=name):
+                self.setUp()
+                if change:
+                    change()
+                rc, text = self.cli(*(["--version", "1.0"] if name == "bad version" else []))
+                self.assertEqual(rc, code, text)
+                self.assertIn(why, text)
+                left = sorted(p.name for p in self.out.iterdir()) if self.out.exists() else []
+                self.assertEqual(left, [])
 
 
 class TestNoKeyMaterial(unittest.TestCase):
     def test_the_builder_holds_no_key(self):
-        """The signer is the caller's: the builder neither makes, reads nor lists a key."""
+        """The signer is the caller's: the builder neither makes nor lists a key, and holds no key code. Its command
+        line opens the owner's key file through release_build.release_key only."""
         import ast
         text = Path(P.__file__).read_text(encoding="utf-8")
         tree = ast.parse(text)
