@@ -7,10 +7,12 @@
   color: var(--ds-text-primary);
   -webkit-font-smoothing: antialiased;
 }
-.ds-root *,
-.ds-root *::before,
-.ds-root *::after { box-sizing: border-box; }
-.ds-root button { font: inherit; color: inherit; }
+/* element-level defaults with zero specificity (:where), so every component class (.ds-btn, .ds-tab, .ds-nav-item, a
+   feature's own classes) sets its own font and colour */
+:where(.ds-root) *,
+:where(.ds-root) *::before,
+:where(.ds-root) *::after { box-sizing: border-box; }
+:where(.ds-root) button { font: inherit; color: inherit; }
 /* the one focus ring (keyboard focus only) */
 .ds-root :focus-visible { outline: var(--ds-focus-ring); outline-offset: var(--ds-focus-offset); }
 .ds-sr-only {

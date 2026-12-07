@@ -250,7 +250,7 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   const check = (files: string[], ok: (s: string) => boolean) => {
     for (const f of files) for (const b of parseCss(f)) if (isRule(b)) for (const s of selectors(b.prelude)) if (!ok(s)) bad.push(`${f}:${b.line} ${s}`);
   };
-  check(DS_CSS, (s) => s.startsWith(".ds-"));
+  check(DS_CSS, (s) => s.startsWith(".ds-") || s.startsWith(":where(.ds-root) "));     // :where = zero-specificity element defaults
   check(SHOWCASE_CSS, (s) => s.startsWith(".sc-") || s.startsWith(".ds-"));
   check(MODULE_CSS, (s) => /\.km-/.test(s));
   assert.deepEqual(bad, []);
