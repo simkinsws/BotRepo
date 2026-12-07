@@ -39,6 +39,10 @@ sys.path.insert(0, str(ROOT))
 
 from msbot.smart_patrol import assembly  # noqa: E402  (the ONE session assembly, shared with the app: F-13 D4)
 from msbot.smart_patrol.assembly import RecordingKeyboard  # noqa: E402,F401  (DRY keyboard; module-level for the tests)
+# F-13 completion A1: the start gate, the R-B8 log statistics and the effective key configuration live in the shared
+# assembly (the app's run uses them too); re-exported here as the SAME objects - behaviour unchanged.
+from msbot.smart_patrol.assembly import (  # noqa: E402,F401
+    GATE_FRAMES, GATE_LOCK_WAIT_S, GATE_MAX_FRAMES, GATE_NEED, effective_config, rb8_stats, registration_gate)
 
 MAX_SECONDS = 300.0
 NATIVE_LIVE_APPROVED = True        # --rb8-native on the REAL game window: APPROVED by the user 2026-12-03 for the
@@ -48,53 +52,8 @@ NATIVE_FAULT_EXIT = 5              # exit code after an unrecoverable native fau
 COMBAT_LIVE_APPROVED = True        # --combat / --potions on the REAL game window: APPROVED by the user 2026-12-03 (D58
 POTIONS_LIVE_APPROVED = True       # decided for the lab; HP potions) - used live ONLY under a lab grant (or an operator's
                                    # YES) that names that capability, with game input granted. False: injected frames only
-GATE_FRAMES, GATE_NEED = 6, 5      # start gate: registration frames examined after the minimap lock / confirmed ones needed
-GATE_LOCK_WAIT_S = 2.0             # start gate: longest wait for the minimap rectangle lock - then refused
-GATE_MAX_FRAMES = 120              # backstop: the sampling always ends (a clock that does not advance)
-
-
-def registration_gate(frame, floor_ok, clock=time.monotonic):
-    """START GATE sampling (read-only): does the frozen geometry of the session's map register on the live minimap?
-    frame() -> (capture frame, observation, registration (dx, dy, score) or None), as the session loop uses it.
-
-    Rule: of the GATE_FRAMES frames starting with the first one on which the perception engine reports a LOCKED minimap
-    rectangle, at least GATE_NEED must have a registration score >= floor_ok. That is the evidence and the count the
-    gate always required (8 start frames, >= 5 confirmed; the rectangle lock needs 3 identical detections, so at most 6
-    of the 8 could ever be confirmed: 5 of 6). What changed (2026-12-02, HHG2_START_GATE_INVESTIGATION.md): frames
-    taken while the rectangle is still being ACQUIRED are no longer counted as "the map does not match". On HHG II the
-    automatic rectangle alternates between candidates at start-up; the lock often came after 3-7 frames and the correct
-    map was refused about half the time (recorded starts: 121 of 205 passed).
-    Fail closed, as before: no lock within GATE_LOCK_WAIT_S -> refused; another map, a hidden minimap or a scene box
-    locked as the minimap never reach the score -> refused. ONE window, no retry; no threshold changed.
-
-    Returns (ok, record). The record is written to summary.json ('gate_check'): the decision, its reason, and for every
-    sampled frame the time, the rectangle (or why there is none), the offset, the score and whether it counted - a
-    refusal can be explained from the log alone."""
-    t0, rows, lock, ended = clock(), [], None, None
-    while ended is None:
-        _, o, off = frame()
-        t = clock() - t0
-        mm = getattr(o, "minimap", None)
-        ok = bool(mm is not None and off is not None and off[2] >= floor_ok)
-        rows.append(dict(t=round(t, 3), rect=None if mm is None else [int(v) for v in mm.rect],
-                         detail=None if mm is not None else (getattr(o, "minimap_detail", "") or "")[:100],
-                         offset=None if off is None else [int(off[0]), int(off[1])],
-                         score=None if off is None else round(float(off[2]), 4), confirmed=ok))
-        if lock is None and mm is not None:
-            lock = len(rows) - 1
-        if lock is not None:
-            if len(rows) - lock >= GATE_FRAMES:
-                ended = "sampled"
-        elif t >= GATE_LOCK_WAIT_S:
-            ended = f"no minimap rectangle locked within {GATE_LOCK_WAIT_S:.1f} s"
-        elif len(rows) >= GATE_MAX_FRAMES:
-            ended = f"no minimap rectangle locked within {GATE_MAX_FRAMES} frames"
-    n = sum(r["confirmed"] for r in rows[lock:]) if lock is not None else 0
-    passed = ended == "sampled" and n >= GATE_NEED
-    reason = (ended if ended != "sampled" else
-              f"registration confirmed on {n} of the {GATE_FRAMES} frames after the minimap lock (needs {GATE_NEED})")
-    return passed, dict(ok=passed, reason=reason, lock_frame=lock, confirmed=n, need=GATE_NEED, of=GATE_FRAMES,
-                        floor_ok=floor_ok, lock_wait_s=GATE_LOCK_WAIT_S, frames=rows)
+# GATE_FRAMES, GATE_NEED, GATE_LOCK_WAIT_S, GATE_MAX_FRAMES and registration_gate (the START GATE): re-exported above
+# from msbot.smart_patrol.assembly (F-13 completion A1), unchanged.
 
 
 class TimedKeyboard:
@@ -232,49 +191,8 @@ def capability_authorized(cap, args, live, env=None, interactive=None, batch_che
     return True, None                                # question that named it authorizes it (live = that YES)
 
 
-def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False):
-    """(farm settings, combat, potions, notes, the keys this session can press). Movement-only sessions use the default
-    farm settings, exactly as before. Potions take the map's potion settings (msbot.map_settings) and nothing else.
-    A feature whose configuration is inconsistent, or whose keys the key-release guard would not release, is turned
-    off (fail closed) and the reason is reported. Combat also refuses when the map's SAVED settings name another attack
-    key than the session would press (the user's configuration is never overridden silently)."""
-    from dataclasses import replace
-    from msbot import map_settings as MS
-    from msbot.farm.config import FarmConfig
-    from msbot.smart_patrol import session_keys as SK
-    from msbot.smart_patrol.executor import ExecConfig
-    cfg, notes, saved, saved_src = FarmConfig(), [], None, None
-    if combat or potions:
-        try:
-            saved, saved_src = MS.load(store, map_id)
-        except Exception as e:                                       # unreadable settings: neither feature
-            notes.append(f"--combat / --potions off: the map's settings could not be read ({type(e).__name__}: {e})")
-            combat = potions = False
-    if potions:
-        cfg = SK.with_potions(cfg, saved)
-        if hp_only and cfg.mp_potion_key:            # the real game window: HP potions only (the user's approval)
-            notes.append(f"MP potions off: only HP potions are approved (the map's MP key {cfg.mp_potion_key!r} is "
-                         f"not used)")
-            cfg = replace(cfg, mp_potion_key="")
-    x = ExecConfig(allow_attack=combat)
-    for feature in ("combat", "potions"):
-        if not (combat if feature == "combat" else potions):
-            continue
-        why = SK.problems(x, cfg, combat=feature == "combat", potions=feature == "potions")
-        if feature == "combat" and saved_src == "map settings" and saved.key_attack != cfg.key_attack:
-            why.append(f"the map's saved attack key {saved.key_attack!r} differs from the key the session would press "
-                       f"({cfg.key_attack!r})")
-        keys = SK.session_keys(x, cfg, combat=feature == "combat", potions=feature == "potions")
-        missing = [k for k in keys if k not in guard_keys]
-        if missing:
-            why.append(f"keys the key-release guard would not release: {missing}")
-        if why:
-            notes.append(f"--{feature} off: " + "; ".join(why))
-            if feature == "combat":
-                combat = False
-            else:
-                potions = False; cfg = FarmConfig()
-    return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat), cfg, combat, potions)
+# effective_config (the effective key configuration, fail closed): re-exported above from msbot.smart_patrol.assembly
+# (F-13 completion A1), unchanged.
 
 
 def release_guard(keys, log):
@@ -283,18 +201,7 @@ def release_guard(keys, log):
     return ReleaseGuard(keys, log=log)
 
 
-def rb8_stats(rows, limit_s, ticks):
-    """--rb8-log summary. rows: (picture age s or None, R-B8 status or None, detection ms or None) per decision tick."""
-    ages = sorted(a * 1000 for a, _, _ in rows if a is not None)
-    det = sorted(d for _, _, d in rows if d)
-    q = lambda v, p: round(v[min(len(v) - 1, int(p * len(v)))], 1) if v else None                    # noqa: E731
-    over = sum(1 for a, _, _ in rows if a is not None and a > limit_s)
-    unusable = sum(1 for a, s, _ in rows if a is None or s not in ("ok", "partial") or a > limit_s)
-    n = max(1, len(rows))
-    return dict(ticks=ticks, logged=len(rows), with_picture=len(ages), limit_ms=round(limit_s * 1000),
-                picture_age_ms=dict(median=q(ages, .5), p95=q(ages, .95), max=q(ages, 1.0)),
-                over_limit_share=round(over / n, 4), unusable_share=round(unusable / n, 4),
-                detection_ms=dict(median=q(det, .5), p95=q(det, .95)))
+# rb8_stats (the --rb8-log summary): re-exported above from msbot.smart_patrol.assembly (F-13 completion A1), unchanged.
 
 
 def process_alive(pid):
