@@ -146,13 +146,17 @@ def _readers(src, attr):
 class TestDisplayOnly(unittest.TestCase):
     def test_no_decision_or_safety_module_uses_title_check(self):
         """The farm loop and its modules (farm/: input, the lab verification, the release guard, ...), the engine,
-        maplib, capture, the Smart Patrol executor and the farm panel (the FarmLoop map guard) never import
-        title_check (an import check: the farm panel's docstrings may name it). Map architecture step 2 (approved
-        2026-11-28): maps_app imports it ONLY for the start-up identity (which map to open)."""
+        maplib, capture, EVERY Smart Patrol module (the executor, the controller, app_run, app_config, assembly and the
+        rest; review nit, 2026-12-07) and the farm panel (the FarmLoop map guard) never import title_check (an import
+        check: the farm panel's docstrings may name it). Map architecture step 2 (approved 2026-11-28): maps_app
+        imports it ONLY for the start-up identity (which map to open)."""
         src = ROOT / "msbot"
+        sp = sorted((src / "smart_patrol").rglob("*.py"))
         files = list((src / "farm").glob("*.py")) + [src / "engine.py", src / "maplib.py", src / "capture.py",
-                                                     src / "smart_patrol" / "executor.py", src / "ui" / "farm_panel.py"]
+                                                     src / "ui" / "farm_panel.py"] + sp
         self.assertIn(src / "farm" / "input.py", files)
+        for name in ("executor", "controller", "app_run", "app_config", "assembly"):
+            self.assertIn(src / "smart_patrol" / f"{name}.py", sp)
         for f in files:
             names = _imports(f)
             self.assertFalse([n for n in names if "title_check" in n or n == "TitleConfirmer"], f.name)
