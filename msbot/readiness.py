@@ -117,16 +117,21 @@ def _connection(obs, connected, now, client):
                  f"{w}x{h} picture, {lab}{front}", None)
 
 
-def _map(map_id, geometry, status, label, shown, has_picture):
+def _map(map_id, geometry, status, label, shown, picture):
+    """picture: (usable, why not) of the latest picture (_picture). The title's 'wrong' / 'unseen' refuse only on a
+    current, usable picture; a minimized window, an empty frame or no picture is not_verified (the module rule)."""
     name = label or map_id
     if not map_id or not geometry:
         what = f"map {name}" if map_id else "the map (none chosen or recognised)"
         return _item("map", "Map", MANDATORY, ACTION, "Smart Patrol has no map data for this map",
                      f"no Smart Patrol map data for {what}", "map")
+    if status in ("wrong", "unseen") and not picture[0]:
+        return _item("map", "Map", MANDATORY, NOT_VERIFIED, f"{name}: the map is checked on a current picture",
+                     f"map identity {status}; {picture[1]}", "map")
     if status == "wrong":
         return _item("map", "Map", MANDATORY, ACTION, f"The game shows {shown or 'another map'}, not {name}",
                      "minimap title verified for another map", "map")
-    if status == "unseen" and has_picture:
+    if status == "unseen":
         return _item("map", "Map", MANDATORY, ACTION,
                      f"The minimap title of {name} is not visible - open the minimap in the game (M)",
                      "map has a title, title not seen", "map")
@@ -425,7 +430,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
     now = time.monotonic() if now is None else now
     if request is None:
         request = resolved.request if resolved is not None else AC.RunRequest()
-    picture = obs is not None
+    picture = _picture(obs, now)                        # (usable, why not): a current OK picture of the game
     if profile is None:
         from .config import Profile
         profile = Profile()

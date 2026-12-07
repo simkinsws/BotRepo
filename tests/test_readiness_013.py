@@ -230,6 +230,15 @@ class TestProfiles(_Store):
         self.assertEqual(rep["blocking"], ["map"])
         self.assertEqual(self.report(p, map_status="unseen")["blocking"], ["map"])
         self.assertTrue(self.report(p, map_status="unseen", obs=None)["start_ok"])   # as start_check_map: no frame
+        # review minor 2: a window-state picture (minimized, empty, none, too old) never makes the map refuse
+        for o in (obs(capture=CaptureStatus.WINDOW_MINIMIZED), obs(capture=CaptureStatus.EMPTY_FRAME), None,
+                  obs(t=NOW - 5.0)):
+            for st in ("wrong", "unseen"):
+                with self.subTest(o=o, st=st):
+                    rep = self.report(p, obs=o, connected=True, map_status=st, shown_label="Henesys Hunting Ground I")
+                    m = item(rep, "map")
+                    self.assertEqual((m["status"], m["fix"], rep["start_ok"]), (RD.NOT_VERIFIED, "map", True), m)
+                    self.assertIn(f"map identity {st}", m["evidence"])
         off = self.report(p, map_status="off")                            # no title: the start gate confirms it
         self.assertEqual(item(off, "map")["status"], RD.NOT_VERIFIED); self.assertTrue(off["start_ok"])
 
