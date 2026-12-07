@@ -226,8 +226,15 @@ class TestInstallerScript(unittest.TestCase):
         # the per-user data folder by the app's own rule (release.user_folder: LOCALAPPDATA + APP_DIR_NAME)
         self.assertIn("DataDirName = '%s';" % release.APP_DIR_NAME, code)
         self.assertIn("GetEnv('LOCALAPPDATA')", code)
-        # an existing installation = the launcher and the versions folder of the layout contract
-        self.assertIn("'{#AppExe}') and DirExists(AddBackslash(Dir) + '{#VersionsDir}')", code)
+        # an existing installation = the launcher and the versions folder of the layout contract, or the folder Setup
+        # recorded for this AppId with one of our files (an interrupted reinstall stays repairable; review MAJOR-1)
+        inst = code.split("function IsInstallation", 1)[1].split("end;", 1)[0]
+        self.assertIn("FileExists(D + '{#AppExe}') and DirExists(D + '{#VersionsDir}')", inst)
+        self.assertIn("NormDir(Dir) = NormDir(WizardForm.PrevAppDir)", inst)
+        # an unlistable folder counts as NOT empty (fail closed; review MINOR-1); case folding beyond ASCII (MINOR-2)
+        empty = code.split("function DirIsEmpty", 1)[1].split("finally", 1)[0]
+        self.assertRegex(empty, r"begin\s+Result := False;\s+if not FindFirst\(.*\) then\s+Exit;")
+        self.assertIn("AnsiLowercase(ExpandFileName(", code)
         # a source checkout = a folder holding the marker file, which this checkout has
         marker = re.search(r"CheckoutMarker = '([^']+)';", code).group(1)
         self.assertTrue((release.SOURCE_ROOT / marker.replace("\\", "/")).is_file(), marker)

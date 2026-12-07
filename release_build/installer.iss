@@ -157,14 +157,17 @@ end;
   new or empty, or an existing MS Farm Bot installation; it may never overlap the per-user data folder or sit inside a
   source checkout of this project. Checked when Next is pressed on the folder page and again right before installing
   (PrepareToInstall: also silent installs, /DIR and a folder taken from an earlier installation). Read-only checks:
-  nothing here writes, moves or deletes. *)
+  nothing here writes, moves or deletes. The folder Setup recorded for this AppId stays repairable even when an
+  interrupted reinstall or a quarantined launcher left it incomplete. Known limit: paths are compared as text (case
+  folded), so an 8.3 short name or a junction is not resolved here; the launcher and the updater still refuse an
+  overlapping layout at run time (msbot.install_layout.separate, resolved paths). *)
 const
   DataDirName = 'MS Farm Bot';         { msbot.release.APP_DIR_NAME: the per-user data folder %LOCALAPPDATA%\<this> }
   CheckoutMarker = 'msbot\release.py';  { a folder holding this file is a source checkout of this project }
 
 function NormDir(Dir: String): String;
 begin
-  Result := AddBackslash(Lowercase(ExpandFileName(Trim(Dir))));
+  Result := AddBackslash(AnsiLowercase(ExpandFileName(Trim(Dir))));
 end;
 
 { The same rule as msbot.release.user_folder: %LOCALAPPDATA%, else <home>\AppData\Local. Only compared, never used. }
@@ -178,28 +181,41 @@ begin
   Result := AddBackslash(Base) + DataDirName;
 end;
 
+{ Fail closed: a folder that cannot be listed counts as not empty. }
 function DirIsEmpty(Dir: String): Boolean;
 var
   F: TFindRec;
+  Found: Boolean;
 begin
-  Result := True;
-  if FindFirst(AddBackslash(Dir) + '*', F) then
+  Result := False;
+  if not FindFirst(AddBackslash(Dir) + '*', F) then
+    Exit;
   try
+    Found := False;
     repeat
       if (F.Name <> '.') and (F.Name <> '..') then
       begin
-        Result := False;
+        Found := True;
         Break;
       end;
     until not FindNext(F);
+    Result := not Found;
   finally
     FindClose(F);
   end;
 end;
 
+{ A complete installation, or the folder Setup recorded for this AppId that still holds one of our own files (an
+  interrupted reinstall or a quarantined launcher must stay repairable). }
 function IsInstallation(Dir: String): Boolean;
+var
+  D: String;
 begin
-  Result := FileExists(AddBackslash(Dir) + '{#AppExe}') and DirExists(AddBackslash(Dir) + '{#VersionsDir}');
+  D := AddBackslash(Dir);
+  Result := FileExists(D + '{#AppExe}') and DirExists(D + '{#VersionsDir}');
+  if (not Result) and (WizardForm.PrevAppDir <> '') and (NormDir(Dir) = NormDir(WizardForm.PrevAppDir)) then
+    Result := FileExists(D + '{#AppExe}') or DirExists(D + '{#VersionsDir}') or FileExists(D + '{#StateFile}') or
+              FileExists(D + 'unins000.dat');
 end;
 
 { The folder itself or any folder above it holds the checkout marker. }

@@ -5,9 +5,10 @@ and the updater all depend on them. Do not rename one without a migration for in
 
   <install root>                     install_root(): %LOCALAPPDATA%\\Programs\\<release.APP_DIR_NAME>. PER-USER: the
                                      installer needs no administrator rights (Inno Setup PrivilegesRequired=lowest,
-                                     {userpf}) and an update never needs UAC. The installer offers no other folder, but
+                                     {userpf}) and an update never needs UAC. This is the DEFAULT: a first install may
+                                     choose another folder (protected in installer.iss [Code]; user, 2026-12-07), so
                                      code finds the root of a running build from its own EXE (running_install()), never
-                                     from this default alone.
+                                     from this default.
   <root>\\MSFarmBot.exe               LAUNCHER_EXE: the stable start point (the Start-menu shortcut). It reads
                                      STATE_FILE and starts the current version's APP_EXE, then exits. It keeps no state
                                      and is never an input host (the key-release guard is the application EXE itself).
