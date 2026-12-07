@@ -152,7 +152,7 @@ export function ActionsBindingsTab() {
           );
         })}
 
-        <div className="km-footer">
+        <div className="km-footer km-footer--fill">
           <Btn variant="primary" size="lg" icon={Save} disabled={!d.save.ok} tipText={d.save.ok ? "Save the draft (prototype state only)" : d.save.reason}
             onClick={() => dispatch({ type: "save" })}>Save Changes</Btn>
           <Btn size="lg" icon={RotateCcw} disabled={d.readOnly} tipText={d.readOnly ? "This profile is read-only." : null}

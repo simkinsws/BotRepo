@@ -3,8 +3,8 @@
    <IconDefs/> (mounted at the module root), so every illustration references the same definitions. */
 import { memo } from "react";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsUp, FlaskConical, Hand, Lock, Monitor, Pause, Play, Settings,
-  Sparkles, Sword, Swords, type LucideIcon,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsUp, FlaskConical, Hand, Lock, Monitor, Move, Pause, Play, Settings,
+  Sword, Swords, Zap, type LucideIcon,
 } from "lucide-react";
 import type { KeyboardCategory } from "../keyboardMapping.types";
 
@@ -14,7 +14,7 @@ const LUCIDE: Record<string, LucideIcon> = {
 };
 
 export const CATEGORY_ICON: Record<KeyboardCategory, LucideIcon> = {
-  movement: ArrowUp, combat: Swords, potions: FlaskConical, skills: Sparkles, "app-control": Settings,
+  movement: Move, combat: Swords, potions: FlaskConical, skills: Zap, "app-control": Settings,
 };
 
 /** The shared gradient definitions. Rendered once, zero-sized (not display:none, which would disable the gradients). */
