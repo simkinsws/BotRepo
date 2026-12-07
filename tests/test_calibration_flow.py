@@ -34,7 +34,9 @@ GOLDEN = {
                  "0c4eb5d402cb275b9df994f2e42ee5eb0a5ecf32eace51a1ce3c70ab2c3e21f9"),
     "name": ("391f3ad0188c3d2cad8c868800c5485b986e64ea26bba86a3a4d854393692fd2",
              "d67894bb878e9a1b93df15511a466180dbffe7a6bb6d2ba488ec5614ee928faa"),
-    "wizard": ("da43af2ea9b34d0ab39a4a584b101715646506451b66fd66cf9e72ffe100fa5a",
+    # the Monster Wizard: picture, 3 boxes, name, Next, record, Stop and analyse, decline, approve, decline the
+    # extra poses, save (pre-refactor dialog loaded from 87c45aa; tests/test_calibration_commands.py drives it)
+    "wizard": ("6332bbe15882e7b2a3ce93797cb1d3bf231409595a392b1dc2007d8daaf34f15",
                "52622846599e8529a4080bbd31996ae0ccb6bf173d105705e56e7e60d7acc305"),
 }
 # the settings changed at the end of 'scratch' before taking the result (the dialog's widgets / the React settings)
