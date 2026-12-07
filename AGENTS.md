@@ -523,21 +523,16 @@ Character independence (user, 2026-12-03; MANDATORY V1 product requirement, not 
 - Validate generalization assumptions offline in the authorized lab before claiming them. Every appearance threshold measured so far (L1, L1b) comes from ONE character.
 - Preserve every safety mechanism; never treat uncertain identity as confirmed recognition.
 
-V1 resource and privacy requirements (user, 2026-12-02):
-- Normal operation processes frames in RAM and persists no screenshot, frame or recording to disk.
-- No automatic recording in customer-facing operation. Diagnostic recording requires the user's explicit consent.
-- No unbounded accumulation of frames in RAM. Bounded log storage; temporary files cleaned up.
-- **Two configurations, one rule (`msbot/release.py`):**
-  - **Development / lab** = a checkout run from source (every launcher, tool and test today). The authorized recording and diagnostic capabilities and the lab's mandatory evidence stay exactly as they are. **Never remove, disable or limit them.**
-  - **Customer / release** = a frozen (installed) build, or `MSBOT_RELEASE=1` to exercise it from source. Nothing of the frames is written to disk unless the session setting `diagnostic_recording` is on. That setting starts off and is never saved.
-    - **Only the user's consent switches it on:** `SettingsModel` accepts `True` only with `source=release.USER_CONSENT`, the token the consent control passes after asking the user. No start value, saved file, page command or widget binding can do it.
-    - **No environment variable can cause a recording.** `MSBOT_DIAGNOSTIC_RECORDING`, `MSBOT_DIAG_RECORD` and `MSBOT_SMART_PATROL_DRY` are ignored. `MSBOT_RB8_EVIDENCE` only adds evidence frames to a consented recording. `MSBOT_RELEASE=0` does not turn a frozen build into a development one.
-    - **No consent control exists yet,** so a release build cannot record at all (`test_no_code_path_gives_consent_yet`). Adding the control is a UI decision for the user.
-    - **Bounds:** one consented recording is bounded (`RECORDING_LIMITS`). All of them together have a storage budget (`RECORDING_BUDGET_BYTES`, 1 GiB, PROVISIONAL), checked before a new recording starts.
-    - **The program never deletes a recording.** A full budget refuses new ones until the user removes old ones.
-  - The installer must be a frozen build, so it gets the release configuration by construction. In development / lab, `MSBOT_DIAGNOSTIC_RECORDING=0` switches the recordings off for one run.
-- This rule never touches safety mechanisms, gates, authorization or the lab tools' evidence. Lab recordings have no budget.
-- Open for the release build (not started): a consent control in the UI; the user's decision on automatic retention; a per-user data folder (today beside the program).
+V1 resource and privacy requirements (user, 2026-12-02; simplified by the user's decision of 2026-12-07):
+- Normal operation processes frames in RAM. No unbounded accumulation of frames in RAM. Bounded log storage; temporary files cleaned up.
+- **Two configurations, one rule (`msbot/release.py`, `may_write_screen_images()`):**
+  - **Development / lab** = a checkout run from source (every launcher, tool and test today). The authorized recording and diagnostic capabilities and the lab's mandatory evidence stay exactly as they are. **Never remove, disable or limit them.** `MSBOT_DIAGNOSTIC_RECORDING=0` switches the recordings off for one run.
+  - **Customer / release** = a frozen (installed) build, or `MSBOT_RELEASE=1` to exercise it from source. **Customer builds never write screen recordings, frames or automatic diagnostic screenshots to disk**, by any source: no setting, saved file or environment variable can change that, and `MSBOT_RELEASE=0` does not turn a frozen build into a development one.
+    - Every writer refuses at its own write point: the start-up-check snapshot, the farm-run recorder, the Lie Detector screenshot (the alert itself still happens), the R-B8 session recorder and its evidence frames, the every-frame recorder. `diagnostic_recording` is False and cannot be switched on. Tests: `tests/test_release_no_screen_images.py`.
+    - **Allowed as local settings:** templates the user calibrates and saves explicitly (character head, name tag, monster). Map-title handling (Classic and Cosmic) is unchanged.
+    - **Dropped from V1 (user, 2026-12-07):** the consent control (F-03), recording retention (F-04) and the release recording budget and bounds. The R2 consent service (`msbot/consent.py`) and the `USER_CONSENT` token are removed.
+  - The installer must be a frozen build, so it gets the release configuration by construction.
+- This rule never touches safety mechanisms, gates, authorization or the lab tools' evidence.
 - Distribution concerns, documented and not acted on: the modern UI uses PySide6-Fluent-Widgets (GPLv3 for non-commercial use, commercial licence sold by its author); developer-specific paths. Both are listed in the safety and privacy report.
 - Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/APP_RESOURCE_LIFECYCLE_REVIEW.md`, `APP_SAFETY_PRIVACY_REPORT.md`.
 
@@ -1581,7 +1576,9 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           227 OK (5 skipped). Classic B-09 offline re-check PASS. Evidence: `poc_out/integration_wp1/`.
       - **Next offline round (user-approved plan, 2026-12-06; none integrated; no live session, no input, no grant).**
         Summary: `C:/GIT/MAPLE_BOT_CONTEXT/HANDOFF.md` (top).
-        - R2 consent foundation (`ms/r2-consent-foundation`, tag `r2-consent-foundation-offline` = 30c0be4;
+        - SUPERSEDED (user, 2026-12-07: customer builds never write screen images; `msbot/consent.py` removed on
+          `ms/v1-no-customer-recording`). History only, nothing below is open: R2 consent foundation
+          (`ms/r2-consent-foundation`, tag `r2-consent-foundation-offline` = 30c0be4;
           `poc_readiness/R2_CONSENT_FOUNDATION.md`):
           - `msbot/consent.py` is UI-framework-independent and is the only path that passes `release.USER_CONSENT`.
             No UI binds it yet, so a release build still cannot record.

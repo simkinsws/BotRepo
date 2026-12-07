@@ -1,13 +1,16 @@
 """Farm-run recorder (evidence for live tests): while a farm loop runs, every `period_s` it saves a JPEG crop around
 the character plus one JSON line with what the bot saw (character, monsters, HP bars) and decided (state, reason,
 attempted input). Gaps in the log can then be checked against real frames instead of guessed.
-Folder: data/farm_runs/farm_YYYYMMDD-HHMMSS/ (frames/NNNNNN.jpg + trace.jsonl). Display/diagnostics only."""
+Folder: data/farm_runs/farm_YYYYMMDD-HHMMSS/ (frames/NNNNNN.jpg + trace.jsonl). Display/diagnostics only.
+Release configuration: never starts and writes nothing (msbot.release.may_write_screen_images)."""
 import json
 import logging
 import time
 from pathlib import Path
 
 import cv2
+
+from .. import release
 
 log = logging.getLogger("msbot.farm")
 CROP_X, CROP_UP, CROP_DOWN = 420, 220, 70          # around the character's feet
@@ -24,6 +27,9 @@ class FarmRecorder:
 
     def start(self):
         self.stop()
+        if not release.may_write_screen_images():
+            log.info("farm run not recorded: %s", release.NO_SCREEN_IMAGES)
+            return
         self.dir = self.root / time.strftime("farm_%Y%m%d-%H%M%S")
         (self.dir / "frames").mkdir(parents=True, exist_ok=True)
         self._f = open(self.dir / "trace.jsonl", "a", encoding="utf-8")
@@ -41,6 +47,8 @@ class FarmRecorder:
         """Called from the UI thread with the newest frame/observation and the farm status snapshot."""
         if self.dir is None or image is None or obs is None:
             return False
+        if not release.may_write_screen_images():
+            self.stop(); return False
         now = self.clock()
         if now - self._last < self.period_s or self._n >= self.max_frames:
             return False

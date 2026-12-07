@@ -40,6 +40,13 @@ def default_catalog(frozen=None):
 DEFAULT_CATALOG = default_catalog()
 
 
+def _may_record():
+    """msbot.release.may_write_screen_images(): False in the release configuration, where R-B8 runs in RAM only and
+    writes nothing (no session folder, metrics, summary or evidence frame). Development / lab: True, as before."""
+    from msbot import release
+    return release.may_write_screen_images()
+
+
 @dataclass(frozen=True)
 class Result:
     frame_id: int
@@ -90,8 +97,11 @@ class Recorder:
 
     def __init__(self, root, evidence_every_s=None, limits=None):
         """limits (optional): {"series": samples kept in RAM per measure, "lines": lines of metrics.jsonl,
-        "evidence": evidence frames} - the bounds of this ONE recording. The release configuration passes them
-        (msbot.release.recording_limits); None = unlimited, as lab recordings always were."""
+        "evidence": evidence frames} - the bounds of this ONE recording; None = unlimited, as lab recordings always
+        were. Release configuration: PermissionError, before anything is created (_may_record)."""
+        if not _may_record():
+            from msbot import release
+            raise PermissionError(f"no R-B8 session recording: {release.NO_SCREEN_IMAGES}")
         lim = limits or {}
         self.series_max, self.lines_max, self.evidence_max = lim.get("series"), lim.get("lines"), lim.get("evidence")
         self.dir = Path(root) / time.strftime("%Y%m%d-%H%M%S"); self.dir.mkdir(parents=True, exist_ok=True)
@@ -116,7 +126,7 @@ class Recorder:
     def detection(self, r, capture_ms, image):
         ev = None
         if (self.ev_every and r.t - self.ev_last >= self.ev_every and image is not None
-                and (self.evidence_max is None or self.ev_n < self.evidence_max)):
+                and (self.evidence_max is None or self.ev_n < self.evidence_max) and _may_record()):
             ev = f"ev_{self.ev_n:05d}.jpg"
             cv2.imwrite(str(self.dir / "evidence" / ev), image, [cv2.IMWRITE_JPEG_QUALITY, 90])
             self.ev_last, self.ev_n = r.t, self.ev_n + 1
@@ -309,6 +319,9 @@ class Diagnostics:
             return
         from msbot.perception.native_match import NativeFault
         self._stop.clear()
+        if record_dir and not _may_record():            # release: R-B8 works in RAM, nothing is written
+            log.info("R-B8 session not recorded: the release configuration writes no screen images")
+            record_dir = None
         self.recorder = Recorder(record_dir, evidence_every_s, record_limits) if record_dir else None
 
         def loop():

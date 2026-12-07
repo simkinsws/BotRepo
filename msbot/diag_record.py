@@ -1,7 +1,8 @@
 """Diagnostic session recorder (OFF by default; for supervised validation runs only; DEVELOPMENT / LAB only).
 
 Enabled only when the environment variable MSBOT_DIAG_RECORD names a folder - and never in the customer / release
-configuration, where an environment variable is not the user's consent (msbot.release). The vision worker then saves,
+configuration, which writes no screen image to disk (msbot.release.may_write_screen_images: the recorder can neither
+be created nor write a frame there). The vision worker then saves,
 for EVERY processed frame, the clean source frame (JPEG, no markers - exactly what the engine saw) and one JSON line with what the
 app shows for that frame: monster boxes (name, box, score), fresh/cached + age, character box, monster HP bars. With it a
 reviewer can rebuild the on-game overlay offline and check every box against the frame it came from (genuine false
@@ -14,6 +15,8 @@ from pathlib import Path
 
 import cv2
 
+from . import release
+
 log = logging.getLogger("msbot.diag")
 ENV = "MSBOT_DIAG_RECORD"
 MAX_ENV = "MSBOT_DIAG_RECORD_MAX"    # optional frame limit of one recording
@@ -21,7 +24,10 @@ MAX_ENV = "MSBOT_DIAG_RECORD_MAX"    # optional frame limit of one recording
 
 class DiagRecorder:
     def __init__(self, folder, jpeg_quality=85, max_frames=None):
-        """max_frames: the recording stops there. None = unlimited, as lab recordings always were."""
+        """max_frames: the recording stops there. None = unlimited, as lab recordings always were.
+        Release configuration: PermissionError, before anything is created."""
+        if not release.may_write_screen_images():
+            raise PermissionError(f"no diagnostic recording: {release.NO_SCREEN_IMAGES}")
         self.max_frames = None if max_frames is None else max(1, int(max_frames))
         self.dir = Path(folder); (self.dir / "frames").mkdir(parents=True, exist_ok=True)
         self.log = open(self.dir / "session.jsonl", "a", encoding="utf-8")
@@ -39,7 +45,6 @@ class DiagRecorder:
         d = os.environ.get(ENV)
         if not d:
             return None
-        from . import release
         if not release.env_recorders_allowed():       # release: nothing is recorded because a variable says so
             log.warning("%s is ignored in the release configuration: nothing is recorded", ENV)
             return None
@@ -52,6 +57,9 @@ class DiagRecorder:
     def write(self, frame, obs):
         if not self.ok or frame.image is None:
             return
+        if not release.may_write_screen_images():
+            log.warning("diagnostic recording stopped: %s", release.NO_SCREEN_IMAGES)
+            self.ok = False; self.close(); return
         if self.max_frames is not None and self.n >= self.max_frames:   # a forgotten recording cannot fill the disk
             log.warning("diagnostic recording stopped at its limit of %d frames (%s)", self.max_frames, self.dir)
             self.ok = False; self.close(); return

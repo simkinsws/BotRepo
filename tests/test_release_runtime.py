@@ -576,26 +576,23 @@ class TestEntryPointsInRelease(_Tmp):
             self.assertEqual(stop.exception.code, 7, mod.__name__)
 
 
-# ---------------------------------------------------------------------------------------- F-05
-class TestRecordingBoundsInThePerUserFolder(_Tmp):
-    def test_the_values_are_unchanged(self):
-        self.assertEqual(release.RECORDING_BUDGET_BYTES, 1024 ** 3)
-        self.assertEqual(release.RECORDING_LIMITS, {"series": 100_000, "lines": 500_000, "evidence": 3_000})
-        self.assertEqual(release.RECORDING_FOLDERS, ("farm_runs", "alerts", "diagnostics", "rb8_sessions"))
+# ---------------------------------------------------- F-05, superseded by the user's decision of 2026-12-07
+class TestNoRecordingsInThePerUserFolder(_Tmp):
+    """The release configuration writes no screen image at all, so the per-user folder gets no recording budget, no
+    recording bounds and no recording folder (tests/test_release_no_screen_images covers every writer)."""
 
-    def test_the_bounds_apply_to_the_data_folders_in_the_per_user_folder(self):
+    def test_the_release_recording_budget_and_bounds_are_gone(self):
+        for name in ("RECORDING_BUDGET_BYTES", "RECORDING_LIMITS", "RECORDING_FOLDERS", "recording_limits",
+                     "recorded_bytes", "USER_CONSENT", "may_enable_recording"):
+            self.assertFalse(hasattr(release, name), name)
+
+    def test_release_with_the_per_user_folder_may_write_no_screen_image(self):
         with environment(MSBOT_RELEASE="1", LOCALAPPDATA=str(self.local)):
             for store, name in ((maplib.user_store(), "data_maps"), (config.ConfigStore(), "data")):
                 self.assertEqual(store.root, self.user / name)
-                self.assertEqual(release.recording_limits(), release.RECORDING_LIMITS)
-                rec = put(store.root, "farm_runs/farm_1/frames/000001.jpg", b"x" * 5000)
-                self.assertEqual(release.recording_room(store.root), (True, ""))
-                with mock.patch.object(release, "RECORDING_BUDGET_BYTES", 4000), \
-                        self.assertLogs("msbot.release", "WARNING"):
-                    room, why = release.recording_room(store.root)
-                self.assertFalse(room, name); self.assertIn("remove old recordings", why)
-                self.assertEqual(rec.read_bytes(), b"x" * 5000)            # never deleted
-
+                self.assertFalse(release.may_write_screen_images())
+                self.assertEqual(release.recording_room(store.root), (False, release.NO_SCREEN_IMAGES))
+                self.assertFalse(release.recording_default())
 
 if __name__ == "__main__":
     unittest.main()

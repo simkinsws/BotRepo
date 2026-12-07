@@ -55,7 +55,12 @@ def startup_checks(o):
 
 
 def save_snapshot(diag_dir, image, obs, checks):
-    """Frame PNG + observation/checks JSON for a bug report. Returns the folder."""
+    """Frame PNG + observation/checks JSON for a bug report. Returns the folder.
+    Release configuration: writes nothing (no folder, no frame) and returns None (msbot.release)."""
+    from . import release
+    if not release.may_write_screen_images():
+        logging.getLogger("msbot.diag").info("start-up-check snapshot not saved: %s", release.NO_SCREEN_IMAGES)
+        return None
     d = Path(diag_dir) / time.strftime("%Y%m%d-%H%M%S")
     d.mkdir(parents=True, exist_ok=True)
     if image is not None:
