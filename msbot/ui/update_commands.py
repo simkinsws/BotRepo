@@ -15,23 +15,31 @@ The update core (msbot.update) is used UNCHANGED, in the order its documentation
            StagedPackage.verify() (the re-hash, A1). Then, on the UI thread and in ONE call (no Qt event in between,
            so no farm start can slip in): the quiescence facts read from the open map's farm panel, Quiesced(...)
            and apply_update(...) (A2, A4, A7: apply removes the staging folder).
-  outcome  "ready" = installed and pending its first start (current.json names the new version as pending). The page
-           then closes the application through the normal close (app.quit). The launcher starts the new version on the
-           next start, counts the start and rolls back when it fails (startup.choose_version); the new version records
-           its start (startup.on_application_start, G-1 in msbot.modern_app). A rollback shows on the next start: a
-           version newer than the running one in startup.failed_versions() (state "failed", code "rolled_back").
-           There is no automatic relaunch: the core has none, and the launcher would see this process still running.
+  outcome  "ready" = installed and pending its first start (current.json names the new version as pending).
+  relaunch Right after apply, this module starts the install root's launcher (install_layout.LAUNCHER_EXE) detached
+           with AFTER_UPDATE <this process id>; the page then closes the application through the normal close
+           (app.quit) after a short countdown. The launcher waits, bounded, until this process has exited and the
+           single-instance lock is free, then starts as usual: it counts the start of the pending version and rolls
+           back when it fails (startup.choose_version); the new version records its start (startup.
+           on_application_start, G-1 in msbot.modern_app). On its timeout the launcher starts nothing and asks the user
+           to start the app. When the launcher cannot be started, "ready" carries error code "relaunch" and the page
+           asks the user to start the app again. A rollback shows on the next start: a version newer than the running
+           one in startup.failed_versions() (state "failed", code "rolled_back").
 
 Farming: update.install is REFUSED while the farm loop runs, its keys are held or its key-release guard lives ("stop
 farming first"). This module never stops the bot itself: refusing leaves every stop decision with the user and the
-farm panel's own stop, and nothing here acts on the bot. If farming starts during the download, the staged package is
-removed at the apply step and the page says so (state "failed", code "farming"); the installed version is unchanged.
+farm panel's own stop, and nothing here acts on the bot. From the confirmed download until the application closes
+(downloading, verifying, installing, ready) a NEW farm start is refused (farm_start_blocked, read by the shell's
+farm_block_reason). If farming still runs at the apply step, the staged package is removed and the page says so
+(state "failed", code "farming"); the installed version is unchanged.
+
+Source: an installed build reads the publisher's GitHub Releases (msbot.update.github.GitHubReleasesSource: https,
+GitHub's hosts only; trust is the core's signature check, never the host). A run from source has NoUpdateSource.
 
 Not available (state "idle", error code "unavailable"; check and install refused): a run from source (no installed
 build: install_layout.running_install() is None), no update-signing key built in (keys.TRUSTED_PUBLIC_KEYS empty: the
-core would refuse every manifest), no update source, or no user data folder. The core has only a local file source:
-the network source comes with the hosting decision at packaging, so Build.current() has none and every build reports
-"Updates are not available in this build" until then. Nothing is faked; no endpoint or key is defined here.
+core would refuse every manifest; true until the owner's public key is added by a reviewed commit), no update source,
+or no user data folder. Nothing is faked; no key is defined here.
 
 Channel "update" (a full payload on every change, and on update.state):
   {state:             "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "installing" |
@@ -41,18 +49,23 @@ Channel "update" (a full payload on every change, and on update.state):
    notes:             the offer's release notes (plain text, signed with the manifest), or null,
    progress:          0..1 while downloading, else null,
    error:             null or {code, message}; codes: unavailable, farming, signature, manifest, package, apply,
-                      manual_required, changed, rolled_back, error}
+                      manual_required, changed, rolled_back, error; and, with state "ready", relaunch (installed, but
+                      the launcher could not be started: the user starts the app)}
 The worker threads never touch Qt or the page: they change the state under a lock, and a UI-thread timer pushes it."""
 import logging
+import os
+import subprocess
 import threading
+from pathlib import Path
 
 from .. import install_layout as L
 from .. import release
 from ..update import keys as update_keys
 from ..update.apply import Quiesced, apply_update
 from ..update.errors import ApplyError, ManifestError, PackageError, SignatureError, UpdateError
+from ..update.github import GitHubReleasesSource
 from ..update.manifest import is_verified, parse_version
-from ..update.source import UpdateSource
+from ..update.source import NoUpdateSource, UpdateSource
 from ..update.startup import failed_versions
 from ..update.updater import AVAILABLE, MANUAL_REQUIRED, STAGED, Updater
 from ..version import VERSION
@@ -68,6 +81,11 @@ APPLY_DELAY_MS = 300                 # lets the page show "installing" before th
 MESSAGE_MAX = 400
 NOT_AVAILABLE = "updates are not available in this build"
 COMMANDS = ("check", "state", "install", "dismiss")
+AFTER_UPDATE = "--after-update"      # release_build.launcher.AFTER_UPDATE (release_build is never bundled: not imported)
+FARM_BLOCKED = {"downloading": "an update is being downloaded - wait until it is installed",
+                "verifying": "an update is being checked - wait until it is installed",
+                "installing": "an update is being installed",
+                "ready": "an update was installed - MS Farm Bot restarts"}
 
 
 def production_updater(version, source, withheld):
@@ -76,28 +94,42 @@ def production_updater(version, source, withheld):
     return Updater(version, source, withheld=withheld)
 
 
+def spawn_detached(args, cwd):
+    """Start the launcher as its own detached process (no console, no inherited handles). The launcher is another
+    frozen program: PyInstaller resets its environment for it, as the launcher does for the application."""
+    env = dict(os.environ)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(list(args), cwd=str(cwd), env=env, close_fds=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+
+
 class Build:
     """What the update commands read from the running build. Production: Build.current(). Tests give a temporary
-    install root and data root, a local file source and an updater factory with their own keys."""
+    install root and data root, a local file source, an updater factory with their own keys and a fake spawn."""
 
-    def __init__(self, found=None, data=None, source=None, trusted=False, updater=production_updater):
+    def __init__(self, found=None, data=None, source=None, trusted=False, updater=production_updater,
+                 spawn=spawn_detached):
         self.found = found          # (install root, running version), or None: a run from source
         self.data = data            # the user's data root (release.data_root()), or None
-        self.source = source        # an msbot.update UpdateSource, or None: none in this build
+        self.source = source        # an msbot.update UpdateSource, or None / NoUpdateSource: none in this build
         self.trusted = bool(trusted)            # an update-signing key is built in
         self.updater = updater      # updater(version, source, withheld) -> Updater
+        self.spawn = spawn          # spawn(args, cwd): starts the launcher after an install
 
     @classmethod
     def current(cls):
-        """The running build. No update source: the core has none yet (the hosting is chosen at packaging)."""
+        """The running build: an installed build reads the publisher's GitHub Releases; a run from source has
+        NoUpdateSource (nothing can be fetched)."""
         found = L.running_install()
-        data = None
+        data, source = None, NoUpdateSource()
         if found:
+            source = GitHubReleasesSource()
             try:
                 data = release.data_root()
             except (OSError, RuntimeError) as e:
                 log.warning("update: the user's data folder cannot be determined (%s)", e)
-        return cls(found, data, None, bool(update_keys.TRUSTED_PUBLIC_KEYS))
+        return cls(found, data, source, bool(update_keys.TRUSTED_PUBLIC_KEYS))
 
     @property
     def version(self):
@@ -109,7 +141,7 @@ class Build:
             return "this is not an installed build"
         if not self.trusted:
             return "no update signing key is built in"
-        if self.source is None:
+        if self.source is None or isinstance(self.source, NoUpdateSource):
             return "no update source is configured"
         if self.data is None:
             return "the user's data folder cannot be determined"
@@ -284,6 +316,13 @@ class Updates:
             self._s.update(kw)
             self._job = False
             self._dirty = True
+
+    def farm_start_blocked(self):
+        """Why a NEW farm start is refused (msbot.ui.shell.host.farm_block_reason), or None: from the confirmed
+        download until the application closes."""
+        with self._lock:
+            state = self._s["state"]
+        return FARM_BLOCKED.get(state)
 
     # ------------------------------------------------------------------ the farm panel's facts (A2)
     def _facts(self):
@@ -460,12 +499,27 @@ class Updates:
                      staged.manifest.version)
             with self._lock:
                 self._offer = None
-            self._end(state="ready", progress=None, error=None)
+            self._end(state="ready", progress=None, error=self._relaunch(staged.manifest.version))
         finally:
             self._push()
             with self._lock:
                 self._dirty = False
             self.ticker.stop()
+
+    def _relaunch(self, version):
+        """Start the install root's launcher with AFTER_UPDATE <this process id> (module docstring). None when it was
+        started, else the page's "relaunch" error (the update stays installed; the user starts the app)."""
+        exe = Path(self.build.found[0]) / L.LAUNCHER_EXE
+        try:
+            if not exe.is_file():
+                raise FileNotFoundError(f"{L.LAUNCHER_EXE} is not in the install folder")
+            self.build.spawn([str(exe), AFTER_UPDATE, str(os.getpid())], exe.parent)
+        except Exception as e:
+            log.error("update %s installed, but the launcher could not be started: %s", version, e)
+            return _err("relaunch", f"Version {version} is installed, but MS Farm Bot could not restart by itself. "
+                                    f"It closes now: start it again from the Start menu.")
+        log.info("update: the launcher was started to restart MS Farm Bot when this process has exited")
+        return None
 
 
 def handlers(ctx, build=None, later=None, ticker=None, start=None):

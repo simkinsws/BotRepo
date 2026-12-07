@@ -2,24 +2,29 @@
 
 The update core runs UNCHANGED and for real: temporary install and data roots, a local file source, ephemeral CNG test
 keys (tests.update_helpers; never written to disk). No network, no Qt (the timers and the thread are injected and run
-by hand), no game, no input. The real %LOCALAPPDATA% and the real install are never used."""
+by hand), no game, no input, no process started (the launcher's spawn is injected and only recorded). The real
+%LOCALAPPDATA% and the real install are never used."""
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from unittest import mock
 
 from msbot import install_layout as L
 from msbot.ui import update_commands as UC
 from msbot.ui.command_bridge import Rejected
 from msbot.update import keys as update_keys
+from msbot.ui.shell.host import farm_block_reason
 from msbot.update import startup as S
+from msbot.update.github import GitHubReleasesSource
 from msbot.update.manifest import Manifest, encode_manifest
 from msbot.update.signature import CngEcdsaP256Verifier
-from msbot.update.source import MANIFEST_NAME, LocalFileSource
+from msbot.update.source import MANIFEST_NAME, LocalFileSource, NoUpdateSource
 from msbot.update.updater import Updater
 
 NAME = "MSFarmBot-1.0.1.zip"
@@ -118,10 +123,12 @@ class UpdateCase(unittest.TestCase):
         old = self.root / L.VERSIONS_DIR / "1.0.0"
         (old / L.BUNDLE_DIR).mkdir(parents=True)
         (old / L.APP_EXE).write_bytes(b"MZ old")
+        (self.root / L.LAUNCHER_EXE).write_bytes(b"MZ launcher")
         L.write_state(self.root, L.InstallState("1.0.0"))
         self.controller = Controller()
         self.ctx = Ctx(self.controller)
         self.laters = []
+        self.spawned = []
 
     # -------------------------------------------------------------- helpers
     def publish(self, version="1.0.1", min_version="1.0.0", data=None, signer=None, notes="What's new:\n- faster"):
@@ -137,7 +144,7 @@ class UpdateCase(unittest.TestCase):
 
     def build(self, **kw):
         args = dict(found=(self.root, "1.0.0"), data=self.data, source=LocalFileSource(self.src), trusted=True,
-                    updater=self.factory)
+                    updater=self.factory, spawn=lambda cmd, cwd: self.spawned.append((list(cmd), Path(cwd))))
         args.update(kw)
         return UC.Build(**args)
 
@@ -194,7 +201,7 @@ class TestNotAvailable(UpdateCase):
 
     def test_no_trusted_key_no_source_no_data_folder(self):
         for kw, why in (({"trusted": False}, "signing key"), ({"source": None}, "update source"),
-                        ({"data": None}, "data folder")):
+                        ({"source": NoUpdateSource()}, "update source"), ({"data": None}, "data folder")):
             with self.subTest(why=why):
                 self.ctx.pushed.clear()
                 h = self.updates(**kw)
@@ -204,15 +211,33 @@ class TestNotAvailable(UpdateCase):
                 with self.assertRaises(Rejected):
                     h["update.check"]({})
 
-    def test_the_production_build_has_no_source_and_uses_the_built_in_keys(self):
+    def test_a_run_from_source_has_no_update_source_and_uses_the_built_in_keys(self):
         b = UC.Build.current()                               # this checkout: a run from source
         self.assertIsNone(b.found)
-        self.assertIsNone(b.source)                          # no endpoint invented: the hosting is chosen at packaging
+        self.assertIsInstance(b.source, NoUpdateSource)      # nothing can be fetched from source
         self.assertEqual(b.trusted, bool(update_keys.TRUSTED_PUBLIC_KEYS))
-        self.assertIsNotNone(b.unavailable())
+        self.assertEqual(b.unavailable(), "this is not an installed build")
         self.assertIs(b.updater, UC.production_updater)
+        self.assertIs(b.spawn, UC.spawn_detached)
         u = UC.production_updater("1.0.0", LocalFileSource(self.src), ())
         self.assertEqual(u.verifiers, ())                    # the built-in keys: none, so every manifest is refused
+
+    def test_an_installed_build_reads_github_releases_and_needs_the_built_in_key(self):
+        """Build.current() of an installed build (running_install and the data root patched; nothing is fetched):
+        the GitHub Releases source. Without a built-in key (today) updates stay not available."""
+        with mock.patch.object(L, "running_install", return_value=(self.root, "1.0.0")), \
+                mock.patch.object(UC.release, "data_root", return_value=self.data):
+            b = UC.Build.current()
+            self.assertIsInstance(b.source, GitHubReleasesSource)
+            self.assertEqual((b.found, b.data, b.version), ((self.root, "1.0.0"), self.data, "1.0.0"))
+            self.assertEqual(b.unavailable(), None if update_keys.TRUSTED_PUBLIC_KEYS else
+                             "no update signing key is built in")
+            with mock.patch.object(update_keys, "TRUSTED_PUBLIC_KEYS", ("04" + "11" * 64,)):
+                self.assertIsNone(UC.Build.current().unavailable())   # only the key list decides; no fetch here
+        with mock.patch.object(L, "running_install", return_value=(self.root, "1.0.0")), \
+                mock.patch.object(UC.release, "data_root", side_effect=RuntimeError("no profile")), \
+                self.assertLogs("msbot.ui.update_commands", "WARNING"):
+            self.assertIsNone(UC.Build.current().data)
 
 
 class TestArguments(UpdateCase):
@@ -335,6 +360,8 @@ class TestInstall(UpdateCase):
         for name in ("update.check", "update.install", "update.dismiss"):     # installed: nothing more to do here
             with self.assertRaises(Rejected):
                 h[name]({"version": "1.0.1"} if name == "update.install" else {})
+        self.assertEqual(self.spawned, [([str(self.root / L.LAUNCHER_EXE), UC.AFTER_UPDATE, str(os.getpid())],
+                                         self.root)])                  # the launcher restarts it once we have exited
 
     def test_install_is_refused_while_farming(self):
         h, _ = self.offered()
@@ -364,6 +391,7 @@ class TestInstall(UpdateCase):
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(sorted(x.name for x in (self.root / L.VERSIONS_DIR).iterdir()), ["1.0.0"])
         self.assertEqual(self.staging_left(), [])
+        self.assertEqual(self.spawned, [])                        # nothing installed: no restart
 
     def test_no_map_open_at_the_apply_step_installs_nothing(self):
         h, _ = self.offered()
@@ -417,6 +445,53 @@ class TestInstall(UpdateCase):
         self.assertEqual((p["state"], p["error"]["code"]), ("failed", "apply"))
         self.assertEqual(self.state(), ("1.0.0", None, "1.0.0"))
         self.assertEqual(self.staging_left(), [])
+        self.assertEqual(self.spawned, [])
+
+    def test_a_launcher_that_cannot_start_leaves_the_update_installed_and_says_so(self):
+        def refuse(cmd, cwd):
+            raise OSError("access denied")
+        for case in ("missing", "refused"):
+            with self.subTest(case=case):
+                self.setUp()
+                h, _ = self.offered()
+                if case == "missing":
+                    (self.root / L.LAUNCHER_EXE).unlink()
+                else:
+                    self.u.build.spawn = refuse
+                h["update.install"]({"version": "1.0.1"})
+                with self.assertLogs("msbot.ui.update_commands", "ERROR"):
+                    self.pump()
+                p = self.last()
+                self.assertEqual((p["state"], p["error"]["code"]), ("ready", "relaunch"))
+                self.assertIn("Start menu", p["error"]["message"])
+                self.assertEqual(self.state(), ("1.0.1", "1.0.0", "1.0.1"))        # installed, pending its start
+                self.assertEqual(self.spawned, [])
+
+    def test_a_new_farm_start_is_blocked_from_the_download_until_the_app_closes(self):
+        h, _ = self.offered()
+        self.assertIsNone(self.u.farm_start_blocked())                            # an offer alone blocks nothing
+        self.assertIsNone(farm_block_reason([self.u], None))
+        seen = {}
+        real = self.u._set
+
+        def spy(**kw):
+            real(**kw)
+            seen[kw.get("state")] = self.u.farm_start_blocked()
+        self.u._set = spy
+        held = []
+        self.u.start = held.append                                                # the download has not run yet
+        h["update.install"]({"version": "1.0.1"})
+        self.assertIn("downloaded", self.u.farm_start_blocked())
+        self.assertEqual(farm_block_reason([self.u], None), self.u.farm_start_blocked())  # the shell's check
+        held[0](); self.pump()
+        self.assertIn("installing", seen)
+        for state in ("verifying", "installing"):
+            self.assertTrue(seen[state], state)
+        self.assertEqual(self.last()["state"], "ready")
+        self.assertIn("restarts", self.u.farm_start_blocked())
+        for state in ("idle", "checking", "available", "failed", "up_to_date"):
+            self.u._s["state"] = state
+            self.assertIsNone(self.u.farm_start_blocked(), state)
 
 
 class TestRolledBack(UpdateCase):
