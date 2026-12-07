@@ -436,6 +436,22 @@ class Contract(unittest.TestCase):
         self.assertIn("stop farming first", r["detail"])
         self.run_later(); self.assertEqual(setter.call_count, 3)
 
+    def test_watching_is_refused_while_farming(self):
+        """Review m3 (user, 2026-12-07: no repeated confirmation at resume): 'I am watching' is part of the start-time
+        authorization, so it never changes under a running session; accepted again once the session stopped."""
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        self.b.attach(self.win, None); self.classic.settings_model.set = setter = mock.Mock()
+        running = [True]
+        self.classic.farm.loop = NS(snapshot=lambda: NS(running=running[0]))
+        for v in (False, True):
+            r = self.cmd("settings.set", {"name": "watching", "value": v})
+            self.assertFalse(r["ok"]); self.assertIn("stop farming first", r["detail"])
+        self.run_later(); setter.assert_not_called()
+        running[0] = False
+        r = self.cmd("settings.set", {"name": "watching", "value": False}); self.assertTrue(r["ok"], r)
+        self.run_later(); self.assertEqual([c.args for c in setter.call_args_list], [("watching", False)])
+
 
 if __name__ == "__main__":
     unittest.main()

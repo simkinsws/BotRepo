@@ -494,9 +494,10 @@ class CommandBridge:
             raise Rejected("R-B8 diagnostics are not available in this setup")
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
             raise Rejected("unknown attack key")
-        f = c.farm
-        if f.loop is not None and f.loop.snapshot().running and name in ("mode", "attack_key", "attack_range_px",
-                                                                           "platform_tol_px", "game_client"):
+        f = c.farm                       # watching: the start-time authorization never changes under a running session
+        if f.loop is not None and f.loop.snapshot().running and name in ("mode", "watching", "attack_key",
+                                                                           "attack_range_px", "platform_tol_px",
+                                                                           "game_client"):
             raise Rejected("stop farming first")
         try:
             from ..settings_model import SPEC
