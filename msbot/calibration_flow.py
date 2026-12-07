@@ -34,7 +34,7 @@ TARGETS = [
     ("char_left", "Character head - facing LEFT (drag ~15x15 on the HAIR, above the eyes - eyes blink)"),
     ("char_right", "Character head - facing RIGHT (same body region)"),
     ("char_feet", "Character feet (click the point where the feet touch the ground)"),
-    ("char_name", "Character NAME TAG (optional): drag a box around YOUR name under the character - the text is "
+    ("char_name", "Character NAME TAG (recommended): drag a box around YOUR name under the character - the text is "
                   "cut out automatically; helps when the face is hidden (rope, back view)"),
     ("mon_left", "Monster - facing LEFT (drag ~10x10 on a stable part)"),
     ("mon_right", "Monster - facing RIGHT"),
@@ -47,16 +47,18 @@ TARGETS = [
 # short labels and how-to texts of the targets (the modern dialog and the React screen show these)
 TARGET_SHORT = {"mon_quick": "Monster - quick setup (recommended)", "char_left": "Character - facing left",
                 "char_right": "Character - facing right", "char_feet": "Character feet",
-                "char_name": "Character name tag (optional)", "mon_left": "Monster - facing left",
+                "char_name": "Character name tag (recommended)", "mon_left": "Monster - facing left",
                 "mon_right": "Monster - facing right", "mon_feet": "Monster feet", "hp": "HP bar", "mp": "MP bar",
                 "minimap": "Minimap area (manual)", "marker": "Minimap marker colour"}
 TARGET_HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most distinctive part, e.g. its eye, close "
                            "to your character. Facing, feet and checks are automatic.",
-              "char_left": "Turn your character LEFT, then drag about 15x15 on the hair, above the eyes (the eyes blink).",
-              "char_right": "Turn your character RIGHT, then drag the same part of the head.",
+              "char_left": "Turn your character LEFT, then drag a box on the head: about 15x15 is recommended, centred "
+                           "between the hair's edges, from the top of the hair to just above the eyebrows (the eyes "
+                           "blink).",
+              "char_right": "Press RIGHT = mirror of LEFT, or drag the same part of the head while facing right.",
               "char_feet": "Click the point where your character's feet touch the ground.",
-              "char_name": "Optional: drag a box around YOUR name under the character. Only the text is kept. It helps "
-                           "when the face is hidden (rope, back view); the head stays the main reference.",
+              "char_name": "Recommended: drag a box around YOUR name under the character. Only the text is kept. It "
+                           "helps when the face is hidden (rope, back view); the head stays the main reference.",
               "mon_left": "Drag about 10x10 on a stable part of a monster facing LEFT.",
               "mon_right": "Drag the same part of a monster facing RIGHT.",
               "mon_feet": "Click under the monster whose template you just took.",
