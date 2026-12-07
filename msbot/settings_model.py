@@ -31,6 +31,8 @@ log = logging.getLogger("msbot.settings")
 MODES = ("dry_run", "movement_only", "attack", "smart_patrol", "smart_patrol_dry")
 # F-13 slice 1 (2026-12-07, user): Smart Patrol is the SINGLE customer mode. Practice, Walk, Walk + attack and the
 # no-key Smart Patrol run are internal development / lab tools: the release configuration accepts only CUSTOMER_MODES.
+# F-13 completion: "smart_patrol" runs with game input through every gate of FarmPanel.start_farm (the lab verification
+# included, in every configuration).
 CUSTOMER_MODES = ("smart_patrol",)
 SMART_PATROL_MODES = ("smart_patrol", "smart_patrol_dry")
 NO_KEY_MODES = ("dry_run", "smart_patrol_dry")        # never send a key (no input gate, no guard, no keyboard)
@@ -71,6 +73,16 @@ SPEC = {
     "attack_range_px": (_int_in(5, 600), 120),
     "platform_tol_px": (_int_in(0, 100), 12),
     "alert_topic": (lambda v: isinstance(v, str), ""),
+    # F-13 completion (2026-12-07): the Smart Patrol session settings (msbot.smart_patrol.app_config.RunRequest). The
+    # defaults ARE the validated lab configuration (B19): every capability on, 5 minutes. Switching one off is the
+    # user's explicit choice and is named in the Start confirmation and the summary. The HP potion key and level live
+    # in the map's settings (msbot.map_settings), the source the run reads; MP potions are never settable here.
+    "sp_minutes": (_int_in(1, 40), 5),
+    "sp_combat": (_is_bool, True),
+    "sp_hp_potions": (_is_bool, True),
+    "sp_native": (_is_bool, True),
+    "sp_stand_jump_grab": (_is_bool, True),
+    "sp_located_walk": (_is_bool, True),
     # Which game client: "auto" (by the game window's size: 800x600 Cosmic, 1366x768 Classic) or the user's manual
     # choice. The rule, its persistence (config.json) and the binding are msbot.client (CHOICES, bind); this entry only
     # holds the value for the pages. It decides how the game looks, never whether input is allowed.
