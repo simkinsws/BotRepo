@@ -396,11 +396,14 @@ def _classes():
             self.page.runJavaScript(deliver_js(channel, payload), 0, lambda v: done(v is True))
 
         def app_state(self):
+            chooser = self.phase == "choose_map"
+            fn = getattr(self.session, "chooser_summary", None) if chooser else None
             return {"phase": self.phase, "title": self.title, "version": self.version, "lab": self.lab,
-                    "release": release.is_release(), "maps": list(self.rows) if self.phase == "choose_map" else [],
+                    "release": release.is_release(), "maps": list(self.rows) if chooser else [],
                     "current_map": self.current,
-                    "note": self.note if self.phase == "choose_map" else
-                    (self.gate.note() if self.phase == "account" else None)}
+                    "note": self.note if chooser else
+                    (self.gate.note() if self.phase == "account" else None),
+                    "summary": fn() if callable(fn) else None}     # 0.1.3: the catalog chooser's summary line
 
         def push_app(self):
             self.push("app", self.app_state())

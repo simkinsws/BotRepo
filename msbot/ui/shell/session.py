@@ -11,7 +11,15 @@ bot, Change map) with the shell as its only window.
   (WA_DontShowOnScreen) and attached to the shell (phase "main"); in a release build its developer dialogs refuse to
   open (MainWindow._developer_only);
 - Change map: MapSession.change_map unchanged (stop, the save question, close) - the shell detaches from the
-  controller before it closes (_closing), then the chooser shows again."""
+  controller before it closes (_closing), then the chooser shows again.
+
+Release 0.1.3 (user, 2026-12-07), a COSMIC client outside the lab launcher (MapSession.cosmic_catalog): the chooser's
+rows are the geometry catalog's VALID maps (name, street, id; the page's text filter), each with its four separate
+facts (msbot.map_facts), plus "My map is not listed" (the Unknown map setup). A legacy pack is reached only through its
+reviewed link (pack_links), never as an extra row. Choosing a row ticks no monster (no legacy monster list):
+the map's identity is recorded as CHOSEN BY HAND, NOT VERIFIED, and its own settings are used (apply_identity) -
+Smart Patrol's identity rules and the registration start gate decide at Start. Classic, an unidentified client and
+the lab launcher keep the pack chooser above, unchanged."""
 import logging
 
 from ... import maplib
@@ -21,6 +29,7 @@ from ...maps_app import MapSession
 log = logging.getLogger("msbot.ui")
 PICTURE_W, PICTURE_H = 240, 160
 MONSTER_PX = 56
+NOT_LISTED = "My map is not listed"
 
 
 class ShellSession(MapSession):
@@ -31,6 +40,10 @@ class ShellSession(MapSession):
         self._pictures = {}                          # pack id / (pack id, monster) -> data URI (encoded once)
         self._ticks = {}                             # pack id -> [monster names] the page ticked (map.monsters)
         self._opening = False
+        self._rows_catalog = False                   # 0.1.3: the rows shown are the catalog's (not the packs)
+        self._found = None                           # 0.1.3: the catalog map the rows' detection recognised
+        self._last_catalog = None                    # 0.1.3: the row last opened (this process; preselected)
+        self._summary = None
 
     # ------------------------------------------------------------ the chooser (phase "choose_map")
     def choose(self, note=None):
@@ -61,16 +74,58 @@ class ShellSession(MapSession):
                 for name, label, pic, on in monster_rows(self.store, pack)]
 
     def chooser_rows(self):
+        self._rows_catalog, self._summary = self.cosmic_catalog(), None
+        if self._rows_catalog:
+            return self.catalog_rows()
         found = self.detect()
+        if self.cosmic_catalog():                    # that picture identified a Cosmic client (0.1.3): the catalog rows
+            self._rows_catalog = True
+            return self.catalog_rows()
+        self.catalog_flow = False                    # the pack chooser: its own texts, unchanged
         return [{"id": p.id, "name": p.shown_name, "region": p.region, "draft": bool(p.draft),
                  "picture": self._picture(p.id, p.preview, PICTURE_W, PICTURE_H), "detected": p.id == found,
                  "monsters": self.monsters(p)} for p in self.packs]
+
+    def catalog_rows(self):
+        """0.1.3: the catalog chooser's rows - every VALID catalog map (sorted by name), then "My map is not listed".
+        Each map row: id (the catalog map id), name, region (street), detected (the title check of catalog_seen, the
+        start-up rule), kind "catalog" and its four facts in words (map_facts.fact_texts; never one merged label). No
+        picture and no monster list (nothing to tick)."""
+        from ... import client as game_client
+        from ... import map_facts as MF
+        from ... import title_check as TC
+        cat = self.catalog
+        self.client = self.client or game_client.COSMIC
+        self.catalog_flow = True
+        titled, rb8 = MF.recognition_ids(cat, self.client), MF.rb8_maps()
+        self._found, _ = self.catalog_seen(TC.CONFIRMATIONS)
+        rows = []
+        for mid in cat.valid():
+            e = cat.maps.get(mid) or {}
+            rows.append({"id": mid, "name": e.get("name") or cat.label(mid), "region": e.get("street") or "",
+                         "draft": False, "picture": None, "detected": mid == self._found, "monsters": [],
+                         "kind": "catalog", "facts": MF.fact_texts(MF.facts(cat, mid, titled, rb8))})
+        rows.sort(key=lambda r: (r["name"].lower(), r["id"]))
+        self._summary = MF.summary(rows)
+        rows.append({"id": maplib.UNKNOWN_MAP_ID, "name": NOT_LISTED,
+                     "region": "Unknown map - no map geometry, so Smart Patrol cannot run there", "draft": False,
+                     "picture": None, "detected": False, "monsters": [], "kind": "unknown", "facts": [],
+                     "note": "Smart Patrol runs only on a map with map geometry. You can open the bot, but Smart Patrol "
+                             "will not start on a map that is not listed."})
+        log.info("map chooser: %d catalog maps (%s)", len(rows) - 1, self._summary)
+        return rows
+
+    def chooser_summary(self):
+        """The catalog chooser's summary line (map_facts.summary), or None for the pack chooser."""
+        return self._summary if self._rows_catalog else None
 
     def set_ticks(self, pack_id, names):
         """map.monsters (validated by the bridge): the monsters to hunt on that map, remembered until it is opened."""
         self._ticks[pack_id] = list(names)
 
     def last_choice(self):
+        if self._rows_catalog:                       # 0.1.3: the catalog map last opened in this process
+            return self._last_catalog
         return self.store.load_app().get("active_profile")
 
     def detect(self):
@@ -81,14 +136,57 @@ class ShellSession(MapSession):
         found = maplib.recognised(frame, self.packs)
         return found.id if found is not None else None
 
+    def _no_window_text(self):
+        """Find my map without a game window: the window size of the identified client (msbot.client; the catalog rows
+        are shown only for a Cosmic client)."""
+        from ... import client as game_client
+        c = game_client.COSMIC if self._rows_catalog else game_client.client()
+        if self.catalog is None or c == game_client.CLASSIC:          # unchanged
+            return "The game window was not found. Start MapleStory (windowed 1366x768) and try again."
+        if c == game_client.COSMIC:
+            return "The game window was not found. Start MapleStory (windowed 800x600) and try again."
+        return ("The game window was not found. Start MapleStory in a window (Cosmic 800x600, Classic 1366x768) and "
+                "try again.")
+
+    def _detect_catalog(self, found):
+        """0.1.3 Find my map's notice for the catalog rows (`found`: catalog_seen's map id or None)."""
+        from ... import title_check as TC
+        self.shell.set_detected(found)
+        if found is None:
+            n = len(self.recognition_titles())
+            P.notify("warning", "Find my map", "The minimap title was not recognised. Open the minimap in the game (M) "
+                     "with its title visible - not covered by another window, no loading screen - and try again. "
+                     f"Automatic recognition works only on the {n} maps with a known minimap title; for any other map, "
+                     "search for it below and choose it by hand (it is not verified until Smart Patrol checks it at "
+                     "Start).")
+            return None
+        label = self.catalog.label(found) if found in self.catalog.maps else found
+        log.info("map recognised from the minimap title (catalog, %d pictures): %s %s", TC.CONFIRMATIONS, found, label)
+        if not self.catalog.has(found):
+            P.notify("warning", "Find my map", f"The game shows {label} (recognised from its minimap title), but there "
+                     "is no map geometry for it, so Smart Patrol cannot run there.")
+            return None
+        P.notify("success", "Find my map", f"The game shows {label} (recognised from its minimap title).")
+        return found
+
     def detect_map(self):
         """The chooser's "Find my map": the rows' detection and the selected map follow the game; the result is a
-        notice (no modal)."""
+        notice (no modal). 0.1.3: catalog rows - the start-up title rule (catalog_seen); a picture that identifies a
+        Cosmic client switches the pack chooser to the catalog rows."""
+        if self._rows_catalog:
+            from ... import title_check as TC
+            found, pictures = self.catalog_seen(TC.CONFIRMATIONS + 1)
+            if pictures == 0:
+                P.notify("warning", "Find my map", self._no_window_text())
+                return None
+            return self._detect_catalog(found)
         frame = self.grab() if self.grab else None
         if frame is None:
-            P.notify("warning", "Find my map", "The game window was not found. Start MapleStory (windowed 1366x768) "
-                     "and try again.")
+            P.notify("warning", "Find my map", self._no_window_text())
             return None
+        if self.cosmic_catalog():                    # this picture identified a Cosmic client: the catalog rows
+            self.shell.show_chooser(getattr(self.shell, "note", None))
+            return self._detect_catalog(self._found)
         found = maplib.recognised(frame, self.packs)
         self.shell.set_detected(found.id if found is not None else None)
         if found is None:
@@ -101,7 +199,10 @@ class ShellSession(MapSession):
         return found.id
 
     def open_choice(self, pack_id):
-        """The chooser's "Open the bot with this map" for pack `pack_id`. False: not opened (nothing changed)."""
+        """The chooser's "Open the bot with this map" for pack `pack_id`. False: not opened (nothing changed).
+        0.1.3: catalog rows -> _open_catalog."""
+        if self._rows_catalog:
+            return self._open_catalog(pack_id)
         pack = next((p for p in self.packs if p.id == pack_id), None)
         if pack is None or self._opening or self.window is not None:
             return False
@@ -127,9 +228,56 @@ class ShellSession(MapSession):
             self.open_window(pack)
         finally:
             self._opening = False
+        self._character_notice(profile)
+        return True
+
+    @staticmethod
+    def _character_notice(profile):
         if "character_left" not in profile.templates:
             P.info("MS Farm Bot", "Your character is not set up yet.\n\nCalibrate your character (both facings), then "
                    "save. This is needed once; other maps reuse it.")
+
+    def _open_catalog(self, row_id):
+        """0.1.3, a catalog row's "Open the bot": no monster tick (Smart Patrol does not use the legacy monster list);
+        the "the game shows another map" question (the start-up title rule); the setup = the map's linked pack
+        (pack_links), else the Unknown map setup; the identity (client, map id, label, linked pack) recorded as CHOSEN
+        BY HAND, NOT VERIFIED - apply_identity gives the window the map's own settings. "My map is not listed": the
+        Unknown map setup without an identity. False: not opened (nothing changed)."""
+        from ... import geometry_catalog as GC
+        from ... import title_check as TC
+        unknown = next((p for p in self.packs if maplib.is_unknown(p)), None)
+        if row_id == maplib.UNKNOWN_MAP_ID:
+            pack, identity = unknown, None
+        elif self.catalog is not None and self.catalog.has(row_id):
+            links = {v[self.client]: p for p, v in GC.pack_links(self.catalog.root).items() if v.get(self.client)}
+            linked = next((p for p in self.packs if p.id == links.get(row_id)), None)
+            pack = linked or unknown
+            identity = (self.client, row_id, self.catalog.label(row_id), linked.id if linked is not None else None)
+        else:
+            return False
+        if pack is None or self._opening or self.window is not None:
+            return False
+        self._opening = True
+        try:
+            if identity is not None:
+                shown, _ = self.catalog_seen(TC.CONFIRMATIONS)
+                if shown is not None and shown != row_id:
+                    other = self.catalog.label(shown) if shown in self.catalog.maps else shown
+                    if not P.confirm("MS Farm Bot", f"The game shows {other}, but you chose {identity[2]}.\n\n"
+                                     f"Open the bot with {identity[2]} anyway? Smart Patrol does not start while the "
+                                     "game shows another map."):
+                        return False
+            if self.window is not None or self.shell.phase != "choose_map":
+                return False
+            self.identity, self.identity_chosen, self.catalog_flow = identity, identity is not None, True
+            profile = maplib.build_profile(self.store, pack, old_store=self.old_store)   # no legacy monster tick
+            s = self.store.load_app(); s["active_profile"] = pack.id; self.store.save_app(s)
+            log.info("map chosen by hand (not verified): %s -> setup '%s'",
+                     f"{identity[1]} {identity[2]}" if identity else NOT_LISTED, pack.id)
+            self.open_window(pack)
+        finally:
+            self._opening = False
+        self._character_notice(profile)
         return True
 
     # ------------------------------------------------------------ the bot (phase "main")
@@ -139,13 +287,26 @@ class ShellSession(MapSession):
         if hasattr(w, "setAttribute"):               # ... and never on screen, even if something called show()
             from PySide6.QtCore import Qt
             w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
-        title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {pack.shown_name}"
+        name, text, current = pack.shown_name, None, pack.id
+        if self.catalog_flow:                        # 0.1.3: the catalog map, and how it is known (never "verified")
+            if self.identity is not None:
+                _, mid, label, _ = self.identity
+                e = (self.catalog.maps.get(mid) or {}) if self.catalog is not None else {}
+                name, current = e.get("name") or label, mid
+                text = f"Map: {label} - " + ("chosen by hand, not verified" if self.identity_chosen
+                                             else "recognised from the minimap title")
+            elif maplib.is_unknown(pack):
+                name, current = NOT_LISTED, maplib.UNKNOWN_MAP_ID
+                text = "Map: not listed - no map geometry, so Smart Patrol cannot run here"
+            self._last_catalog = current
+        title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {name}"
         w.setWindowTitle(title)
         self.window = w
         self.apply_identity(w)
-        text = f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else "")
-        self.shell.attach(w, text, pack.id, title)
-        log.info("bot opened for map %r (React shell)", pack.name)
+        if text is None:
+            text = f"Map: {pack.name} ({pack.region})" + (maplib.DRAFT_SUFFIX if pack.draft else "")
+        self.shell.attach(w, text, current, title)
+        log.info("bot opened for map %r (React shell)", name)
 
     def _closing(self, w):
         self.shell.detach()                          # no status read or command reaches the closing controller
