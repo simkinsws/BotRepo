@@ -228,6 +228,24 @@ class SmartPatrolSession:
             self.located.reset()          # P-10 (b): LOCATED is an UNBROKEN run of ticks that began at a recognition
         return rec
 
+    def _end_background(self, now):
+        """F6: a background run ends - the capture-stall, monster-picture and no-progress timers skip its time."""
+        if self._bg_since is not None:
+            skip = now - self._bg_since; self._bg_since = None
+            self.last_progress += skip; self._mv_ok_t += skip
+            if self._stale_since is not None:
+                self._stale_since += skip
+
+    def _stale(self, now):
+        """A stale observation (foreground or background): paused, keys released; perception_stall_s of them stop."""
+        if self._stale_since is None:
+            self._stale_since = now
+        if now - self._stale_since >= self.lim.perception_stall_s:            # C1: never an endless pause
+            return self._w(now, None, self._stop(f"no fresh observation for {self.lim.perception_stall_s:.0f} s "
+                                                 f"(capture stalled) - stopped", "capture"))
+        self.ctl.interrupt_observation()
+        self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+
     def _tick(self, obs, offset, monsters, fine=None, *, image=None):
         self._reg_score = None if offset is None else offset[2]    # logged on every row of this tick (I1a map guard)
         now = self.clock()
@@ -264,18 +282,19 @@ class SmartPatrolSession:
                 # the character / HP / map timers restart on the next foreground frame. The capture-stall, monster-
                 # picture and no-progress timers are SUSPENDED, not reset: the background time is skipped, so their
                 # foreground time adds up across background frames. The E-stop, the Lie Detector and the session time
-                # limit above still apply.
+                # limit above still apply. A background frame older than stale_s is a STALLED CAPTURE, not a focus
+                # pause: it counts toward the capture-stall stop exactly as a stale foreground frame (review MINOR 1).
                 self.lost_since = self.hp_bad_since = self.map_unconfirmed_since = None
                 self.move_ref = None
+                self.located.reset()
+                if now - obs.t > self.lim.stale_s:
+                    self._end_background(now)         # the fresh background time before it stays skipped
+                    return self._stale(now)
                 if self._bg_since is None:
                     self._bg_since = now
-                self.located.reset(); self.ctl.interrupt_observation()
+                self.ctl.interrupt_observation()
                 self.engine.release_all(); return self._w(now, None, "game window not in front: paused, keys released")
-            if self._bg_since is not None:                # F6: the first foreground frame after a background run
-                skip = now - self._bg_since; self._bg_since = None
-                self.last_progress += skip; self._mv_ok_t += skip
-                if self._stale_since is not None:
-                    self._stale_since += skip
+            self._end_background(now)                     # F6: the first foreground frame after a background run
             if obs.player is None:
                 if self.lost_since is None:
                     self.lost_since = now
@@ -300,13 +319,7 @@ class SmartPatrolSession:
                 else:
                     self.hp_bad_since = None
             if now - obs.t > self.lim.stale_s:
-                if self._stale_since is None:
-                    self._stale_since = now
-                if now - self._stale_since >= self.lim.perception_stall_s:            # C1: never an endless pause
-                    return self._w(now, None, self._stop(f"no fresh observation for {self.lim.perception_stall_s:.0f} s "
-                                                         f"(capture stalled) - stopped", "capture"))
-                self.ctl.interrupt_observation()
-                self.engine.release_all(); return self._w(now, None, "stale observation: paused, keys released")
+                return self._stale(now)
             self._stale_since = None
             from .localize import CARRY_MIN_FE
             if offset is not None and offset[2] >= CARRY_MIN_FE:      # confirmed, or a dip the localizer carries

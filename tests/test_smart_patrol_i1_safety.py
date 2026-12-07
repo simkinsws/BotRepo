@@ -286,6 +286,38 @@ class TestBackgroundFramesB2(unittest.TestCase):
                     self.assertEqual(fg_t, ref)                                   # the same foreground time
                     self.assertGreaterEqual(fg_t, limit)
 
+    def test_a_stale_background_frame_is_a_stalled_capture(self):
+        """Review MINOR 1: the capture stalls right after a background frame and the host keeps ticking that old
+        observation. Once older than stale_s it is the stale path (same text, blocker 'capture', keys released) and
+        the session stops after perception_stall_s - not a pause until the time limit. A FRESH background run (200 s,
+        longer than every stop time) still never stops."""
+        step, STALE = 0.5, "stale observation: paused, keys released"
+        kb, es, clk, eng, ses = self.session([self.WALK] * 400)
+        self.ticks(ses, clk, 3); self.assertEqual(kb.down_keys, {"right"})
+        clk.t = round(clk.t + step, 3)
+        old = replace(obs_at(clk.t), foreground=False, player=None, hp=None, marker=None)
+        first = None
+        for _ in range(200):                                                      # the same, ever older frame
+            rec = ses.tick(old, None, None)
+            if ses.stopped is not None:
+                break
+            self.assertIn(rec["sent"], (self.FOCUS, STALE))
+            self.assertEqual(rec["sent"] == STALE, clk.t - old.t > ses.lim.stale_s)
+            first = clk.t if first is None and rec["sent"] == STALE else first
+            self.assertEqual(kb.down_keys, set())
+            clk.t = round(clk.t + step, 3)
+        self.assertIsNotNone(ses.stopped, "never stopped: a stalled capture read as a focus pause")
+        self.assertIn("capture stalled", ses.stopped); self.assertEqual(ses.blocker["component"], "capture")
+        self.assertAlmostEqual(clk.t - first, ses.lim.perception_stall_s, places=6)
+        self.assertEqual(kb.down_keys, set()); self.assertEqual(eng.held, set())
+        kb, es, clk, eng, ses = self.session([self.WALK] * 400)
+        self.ticks(ses, clk, 3)
+        for _ in range(400):
+            clk.t = round(clk.t + step, 3)
+            o = replace(obs_at(clk.t), foreground=False, player=None, hp=None, marker=None)
+            self.assertEqual(ses.tick(o, None, None)["sent"], self.FOCUS)
+        self.assertIsNone(ses.stopped); self.assertEqual(kb.down_keys, set())
+
     def test_the_session_time_limit_still_counts_while_paused(self):
         kb, es, clk, eng, ses = self.session([self.WALK] * 50, limits=SessionLimits(max_seconds=2.0))
         self.ticks(ses, clk, 3)
