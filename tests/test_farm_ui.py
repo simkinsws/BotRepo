@@ -210,3 +210,112 @@ class TestMapScaleMerge(_Base):
         self.assertEqual(w.farm.cfg.scale_samples, 22)
         w.farm.learn_map_values()                                   # same estimate again: not counted twice
         self.assertEqual(w.farm.cfg.scale_samples, 22)
+
+
+class TestForegroundSafety(_Base):
+    """V1 foreground safety (user, 2026-12-07), Walk only in the real MainWindow; fake window API, keyboard patched, a
+    fake key-release guard - no key is ever sent. F1 the started window is pinned (a window of the same title found
+    later gets no key-down); F2 closing it stops the input mode; F3 a changed client size gets no key, and after a focus
+    pause no key until a map check on a later frame confirms; F4 frames with the game not in front give the map guard
+    no verdict (paused, not stopped), while a visible unconfirmed map still stops after the unchanged 6 s."""
+    KEYBOARD = "msbot.ui.farm_panel.Win32Keyboard"
+
+    def ready(self, mode=1):
+        from tests.test_foundation import FakeApi as Api
+        self.api = Api()
+        w = self.window(lambda: WindowSource("MapleStory", api=self.api))
+        w.farm.input_authorized = lambda hwnd: True           # the S1 per-check gate passes (the real one: lab only)
+        w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
+        w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
+        w.farm.mode.setCurrentIndex(mode); w.farm.watching.setChecked(True)
+        return w
+
+    def started(self, w):
+        p = mock.patch(self.KEYBOARD); self.kb = p.start(); self.addCleanup(p.stop)
+        w.farm.start_farm(); self.assertTrue(pump(lambda: w.farm.loop.snapshot().running, 5))
+        return w.farm.loop.engine
+
+    def frozen(self, w):
+        """the map guard's clock under test control (the 2 s cadence never comes due by itself); the farm loop's
+        separate UI heartbeat is held fresh (tested on its own in tests/test_safety_isolation)."""
+        w.farm.loop.safety_age = lambda: 0.0
+        t = [w.farm.clock()]; w.farm.clock = lambda: t[0]
+        from types import SimpleNamespace
+        w.farm.expected_map = lambda: SimpleNamespace(id="test_map", name="Test map", title="t")
+        return t
+
+    def no_key(self, eng):
+        n = self.kb.return_value.down.call_count
+        self.assertFalse(eng.is_foreground()); self.assertFalse(eng.hold("right", 0.3).sent)
+        self.assertEqual(self.kb.return_value.down.call_count, n)
+
+    def test_f1_a_window_of_the_same_title_found_later_gets_no_key_down(self):
+        from msbot.farm import input as inp
+        from tests.test_input_safety import lab, win
+        w = self.ready(); eng = self.started(w)
+        self.assertTrue(eng.is_foreground())                                      # the started window: in front
+        auth = self.kb.call_args.kwargs["authorize"]                              # the keyboard's per-key-down gate
+        for fg, ok in ((101, True), (202, False)):
+            with lab(True), win, mock.patch.object(inp, "_foreground_hwnd", return_value=fg), \
+                    mock.patch("msbot.capture.window_process_name", return_value=inp.LAB_GAME_EXE):
+                self.assertEqual(auth(), ok, fg)                                  # pinned to the started window
+        self.api.alive, self.api.windows = {202}, [(202, "MapleStory")]          # closed; another one, same title
+        self.assertTrue(pump(lambda: w.worker.source.hwnd == 202, 5))           # the capture found it ...
+        self.no_key(eng)                                                          # ... but no key goes to it
+        self.assertTrue(pump(lambda: not w.farm.loop.snapshot().running, 5))    # and the input mode stopped (F2)
+        self.assertIn("game window closed", w.farm.loop.snapshot().stopped_reason)
+
+    def test_f2_closing_the_game_window_stops_the_input_mode(self):
+        w = self.ready(); eng = self.started(w)
+        self.api.alive, self.api.windows = set(), []
+        self.assertTrue(pump(lambda: not w.farm.loop.snapshot().running, 5))
+        self.assertTrue(w.farm.loop.snapshot().stopped_reason.startswith("game window closed"))
+        self.assertEqual(eng.held, set()); self.assertIsNone(w.farm.guard)    # the normal stop: guard sent away
+        self.assertTrue(pump(lambda: "game window closed" in w.farm.labels["Stopped"].text(), 3))
+
+    def test_f2_practice_is_unchanged(self):
+        w = self.ready(mode=0); w.farm.start_farm()
+        self.assertTrue(pump(lambda: w.farm.loop.snapshot().running, 5)); self.assertIsNone(w.farm._pin)
+        self.api.alive, self.api.windows = set(), []
+        pump(lambda: False, 0.5)
+        self.assertTrue(w.farm.loop.snapshot().running)
+
+    def test_f3_a_changed_client_size_gets_no_key(self):
+        from msbot import client as game_client
+        w = self.ready(); eng = self.started(w)
+        self.assertTrue(eng.is_foreground())
+        self.api.size = (800, 600)                                               # the same window, another client size
+        self.assertTrue(pump(lambda: game_client.measured() == (800, 600), 5))
+        self.no_key(eng)
+        self.assertTrue(w.farm.loop.snapshot().running)
+
+    def test_f3_after_a_focus_pause_no_key_until_a_fresh_map_check_confirms(self):
+        w = self.ready(); eng = self.started(w); t = self.frozen(w)
+        status = ["unseen"]; w.farm.map_status = lambda image: (status[0], None)
+        self.assertTrue(eng.is_foreground())
+        self.api.fg = False                                                      # focus lost: a pause
+        self.assertTrue(pump(lambda: w.farm._refocus is not None, 5)); p = w.farm._refocus
+        self.assertFalse(eng.is_foreground())
+        self.api.fg = True                                                       # focus back: checked at once, on a
+        self.assertTrue(pump(lambda: (w.farm._map_frame_t or 0) > p, 5))        # frame taken after the pause
+        self.assertIsNotNone(w.farm._map_unseen_since)                           # not confirmed: no key yet
+        self.no_key(eng); pump(lambda: False, 0.3); self.no_key(eng)
+        self.assertTrue(w.farm.loop.snapshot().running)
+        status[0] = "ok"; t[0] += w.farm.MAP_CHECK_S + 0.5                      # the next check confirms
+        self.assertTrue(pump(lambda: w.farm._refocus is None, 5))
+        self.assertTrue(eng.is_foreground())                                     # keys resume automatically
+
+    def test_f4_a_covered_game_pauses_the_map_guard_and_a_visible_unconfirmed_map_still_stops(self):
+        w = self.ready(); self.started(w); t = self.frozen(w)
+        w.farm.map_status = lambda image: ("unseen", None)
+        self.api.fg = False
+        self.assertTrue(pump(lambda: w.worker.latest().obs.foreground is False, 5))
+        for _ in range(5):                                                       # 10 s covered: no verdict
+            t[0] += 2.0; self.assertIsNone(w.farm.check_map())
+        self.assertTrue(w.farm.loop.snapshot().running); self.assertIsNone(w.farm._map_unseen_since)
+        self.api.fg = True                                                       # in front: unseen counts from here
+        self.assertTrue(pump(lambda: w.farm._map_unseen_since is not None, 5))
+        t[0] += 3.0; w.farm.check_map(); self.assertTrue(w.farm.loop.snapshot().running)
+        t[0] += 3.5; w.farm.check_map()                                          # > 6 s unseen in front: unchanged stop
+        s = w.farm.loop.snapshot()
+        self.assertFalse(s.running); self.assertIn("MAP NOT CONFIRMED", s.stopped_reason)

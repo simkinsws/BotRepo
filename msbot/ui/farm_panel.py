@@ -4,6 +4,7 @@ Movement-only needs an explicit user action every time: capture running on the r
 box ticked, and a confirmation dialog. F12 (global) or the button latches the emergency stop."""
 import logging
 import statistics
+import threading
 import time
 from dataclasses import replace
 
@@ -11,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox)
 
+from .. import client as game_client
 from .. import notify
 from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
 
@@ -60,6 +62,9 @@ class FarmPanel(QGroupBox):
         self.clock = time.monotonic                                  # replaceable in tests
         self._ld_checked = 0.0; self._ld_alerted = None
         self.alarm, self.push = notify.alarm, notify.push            # replaceable in tests
+        # V1 foreground safety (2026-12-07): the input mode's pinned (source, window handle) (F1 / F2), and the time of
+        # the last focus pause still waiting for a fresh map confirmation (F3; time.monotonic, any thread)
+        self._pin = None; self._refocus = None; self._map_frame_t = None; self._focus_lock = threading.Lock()
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox(); self.mode.addItem("Practice (no keys are pressed)", "dry_run")
@@ -272,17 +277,29 @@ class FarmPanel(QGroupBox):
         return ("ok" if shown.id == pack.id else "wrong"), shown
 
     def check_map(self):
-        """Every MAP_CHECK_S while the farm loop runs: is the game still on the chosen map?"""
+        """Every MAP_CHECK_S while the farm loop runs: is the game still on the chosen map?
+        F4 (V1 foreground safety): a frame taken with the game NOT in front is unavailable (B2, as the farm loop): it
+        neither confirms nor counts toward MAP_UNSEEN_STOP_S; the unseen time restarts on foreground frames.
+        F3: after a focus pause the check runs at once on the first frame taken after it with the game in front, and an
+        input mode sends no key until a check confirms afresh (the foreground test of start_farm)."""
         if self.loop is None or not self.loop.snapshot().running:
             self._map_unseen_since = None
             return None
-        now = self.clock()
-        if now - getattr(self, "_map_checked", -1e9) < self.MAP_CHECK_S:
-            return None
-        self._map_checked = now
         w = self.main.worker; r = w.latest() if w is not None else None
+        if r is not None and r.obs.foreground is False:            # F4: unavailable information, no verdict
+            self._focus_pause(r.obs.t); self._map_unseen_since = None
+            return None
+        now = self.clock()
+        p = self._refocus                                          # F3: a pause not yet checked on a later frame
+        due = p is not None and (self._map_frame_t is None or self._map_frame_t <= p)
+        if not due and now - getattr(self, "_map_checked", -1e9) < self.MAP_CHECK_S:
+            return None
+        if p is not None and (r is None or r.image is None or r.obs.foreground is not True or r.obs.t <= p):
+            return None                                            # F3: only a frame taken after the pause confirms
+        self._map_checked = now
         if r is None or r.image is None:
             return None
+        self._map_frame_t = r.obs.t
         from .. import maplib
         if maplib.is_unknown(self.expected_map()) and self.loop.snapshot().mode != "dry_run":
             self.stop_farm(self.UNKNOWN_NOTE); self._note = self.UNKNOWN_NOTE      # defensive: never input here
@@ -300,7 +317,27 @@ class FarmPanel(QGroupBox):
                 self.on_wrong_map(r.image, None)
         else:
             self._map_unseen_since = None
+            self._focus_confirmed(r.obs.t)                         # 'ok' / 'off' (no guard): as at the start
         return st
+
+    def _focus_pause(self, t):
+        """F3: the game was not in front at time t (a frame's or a key check's time.monotonic; any thread). An input
+        mode sends no key until a map check on a frame taken after t confirms (check_map)."""
+        with self._focus_lock:
+            if self._refocus is None or t > self._refocus:
+                self._refocus = t
+
+    def _focus_confirmed(self, t):
+        with self._focus_lock:                                     # a newer pause (taken after this frame) stays
+            if self._refocus is not None and self._refocus < t:
+                self._refocus = None
+
+    def _loop_obs(self):
+        """The input loop's frames (farm thread): a frame taken with the game not in front is a focus pause (F3)."""
+        o = self._obs()
+        if o is not None and o.foreground is False:
+            self._focus_pause(o.t)
+        return o
 
     def on_wrong_map(self, image, shown):
         exp = self.expected_map()
@@ -465,6 +502,7 @@ class FarmPanel(QGroupBox):
         if wrong:
             log.warning("START FARM refused (map guard): %s", wrong.replace("\n", " ")); self.warn(wrong); return
         self._map_unseen_since = None; self._map_checked = self.clock()
+        self._pin = self._refocus = None                 # a new start: confirmed by the start checks above
         if getattr(self.main, "engine", None) is not None:
             self.main.engine.fallback_enabled = mode == "dry_run"   # D46 lab fallback: read-only Practice only
         engine = None
@@ -501,17 +539,28 @@ class FarmPanel(QGroupBox):
                 self._disarm_guard(); self.warn("The key-release guard stopped. No keys are sent. Press Start again.")
                 return
             src = w.source
+            hwnd0, size0 = src.hwnd, game_client.measured()
             # S1: "in front" for input = the game window is in front AND it is still the authorized Cosmic lab client
-            # (re-verified on every check; Win32Keyboard verifies the foreground process again on every key-down)
-            fg = lambda: (src.hwnd is not None and src.api.is_foreground(src.hwnd)
-                          and self.input_authorized(src.hwnd))
+            # (re-verified on every check; Win32Keyboard verifies the foreground process again on every key-down).
+            # V1 foreground safety (2026-12-07): F1 the window the start gate checked (pinned: never a window of the
+            # same title found later), F3 with the client size measured at the start, and no focus pause waiting for
+            # its fresh map confirmation (check_map).
+            def fg():
+                if hwnd0 is None or src.hwnd != hwnd0 or size0 is None or game_client.measured() != size0:
+                    return False
+                if not src.api.is_foreground(hwnd0):
+                    self._focus_pause(time.monotonic()); return False
+                return self.input_authorized(hwnd0) and self._refocus is None
+            pinned = lambda: hwnd0 is not None and authorized_foreground(hwnd0)     # noqa: E731 (F1, every key-down)
             try:
-                engine = InputEngine(Win32Keyboard(), fg, self.estop)
+                engine = InputEngine(Win32Keyboard(authorize=pinned), fg, self.estop)
             except RuntimeError as e:
                 self._disarm_guard(); self.warn(str(e)); return
+            self._pin = (src, hwnd0)
             self.estop.start_hotkey(self.cfg.estop_vk)
         hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
-        self.loop = FarmLoop(self._obs, self.cfg, engine=engine, estop=self.estop, notify=self._notify, safety_age=hb)
+        self.loop = FarmLoop(self._obs if engine is None else self._loop_obs, self.cfg, engine=engine, estop=self.estop,
+                             notify=self._notify, safety_age=hb)
         self.loop.start(mode)
         if mode in ("movement_only", "attack") and self.recording_consent() and self.recording_room():
             try:                                                    # release: only with consent and room to store it
@@ -624,6 +673,11 @@ class FarmPanel(QGroupBox):
         s = self.loop.snapshot()
         if self.guard is not None and s.running and not self.guard.alive():     # no guard, no input
             msg = "KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue."
+            self.stop_farm(msg); self._note = msg
+            s = self.loop.snapshot()
+        pin = self._pin                                     # F2: the input mode's game window was closed (or replaced)
+        if pin is not None and s.running and (pin[0].hwnd != pin[1] or not pin[0].api.exists(pin[1])):
+            msg = "game window closed - bot STOPPED, all keys released. Open the game, then press Start to continue."
             self.stop_farm(msg); self._note = msg
             s = self.loop.snapshot()
         if self.recorder.active:
