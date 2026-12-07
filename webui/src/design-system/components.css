@@ -116,7 +116,7 @@
 .ds-btn:disabled::before { display: none; }
 /* a disabled control with a reason keeps a focusable wrapper so the tooltip stays reachable */
 .ds-tip-wrap { display: inline-flex; border-radius: var(--ds-radius-md); }
-.ds-tip-wrap > .ds-btn { width: 100%; }
+.ds-tip-wrap > .ds-btn:not(.ds-btn--icon) { width: 100%; }
 
 /* ------------------------------------------------------------------------------------------------ tabs */
 .ds-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--ds-tab-gap); }
