@@ -3,9 +3,19 @@
 Movement-only needs an explicit user action every time: capture running on the real game window, the "I am watching"
 box ticked, and a confirmation dialog. F12 (global) or the button latches the emergency stop.
 
-F-13 slice 1 (2026-12-07): Smart Patrol is the ONE customer mode (settings_model.CUSTOMER_MODES). "smart_patrol" goes
-through every input gate above and is then refused before anything is built (input from the app is slice 2);
-"smart_patrol_dry" (development / lab) runs msbot.smart_patrol.app_run.SmartPatrolRun, which sends no key."""
+F-13 slice 1 (2026-12-07): Smart Patrol is the ONE customer mode (settings_model.CUSTOMER_MODES); "smart_patrol_dry"
+(development / lab) runs msbot.smart_patrol.app_run.SmartPatrolRun, which sends no key.
+F-13 completion (2026-12-07; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md, package C):
+"smart_patrol" runs Smart Patrol WITH GAME INPUT (the validated lab configuration, msbot.smart_patrol.app_config)
+through this start chain, each refusal shown and nothing built after it: mode -> worker -> settings -> unknown map
+(Smart Patrol: its own identity below) -> start map check -> window source -> lab verification pre-check
+(msbot.farm.lab_verification.verify, in EVERY configuration) -> S1 (input_blocked) -> watching -> E-stop latch -> map
+identity (sp_identity: the verified live title, else the map the window was opened for, else the reviewed pack link;
+any catalog map with geometry) -> app_config.resolve (its refusal shown) -> evidence room -> key-release guard (the
+session keys + guard_keys) -> the confirmation naming every capability -> guard alive / window unchanged ->
+lab_verification.begin -> InputEngine (exactly the Walk path's: _input_engine) -> pin -> F12 -> R-B8 built and loaded for
+the run -> engine monster search off -> SmartPatrolRun.start. Stop order (stop_farm, every stop path): run (keys
+released) -> guard disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster search restored."""
 import logging
 import statistics
 import threading
@@ -21,6 +31,7 @@ from .. import notify
 from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
 
 from ..capture import WindowSource
+from ..farm import lab_verification
 from ..farm.config import KEY_NAMES, load_farm, save_farm
 from ..farm.input import (SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground,
                           input_blocked_reason)
@@ -43,6 +54,7 @@ def guard_keys(cfg):
 from ..confirmations import RequestBroker
 from .. import release
 from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allowed
+SP_INPUT = "smart_patrol"                       # the Smart Patrol run WITH game input (app_run.INPUT_MODE)
 from . import prompts as P
 from .settings_binding import bind
 
@@ -71,6 +83,14 @@ class FarmPanel(QGroupBox):
         self._pin = None; self._refocus = None; self._map_frame_t = None; self._focus_lock = threading.Lock()
         self._refocus_first = None          # (pause, id of the first frame seen stamped after it): never confirms (m2)
         self._ro_note = None                # the read-only Practice note shown in this session (once, MINOR 2)
+        # F-13 completion: the Smart Patrol input run. lab: the lab verification (msbot.farm.lab_verification: verify /
+        # begin / end); rb8_factory(native) -> the run's R-B8 Diagnostics; sp_run_factory: the run class - all three
+        # replaceable in tests. _sp: the running input run's resources {run, rb8, search, lost} (UI thread; "lost" and
+        # "run" are also read / written by the verifier thread's on_lost), None when no input run is up.
+        self.lab = lab_verification
+        self.rb8_factory = self._new_rb8
+        self.sp_run_factory = None
+        self._sp = None
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox()
@@ -288,7 +308,12 @@ class FarmPanel(QGroupBox):
         return pack
 
     def map_status(self, image):
-        """('ok' | 'wrong' | 'unseen' | 'off', shown pack or None)."""
+        """('ok' | 'wrong' | 'unseen' | 'off', shown pack or None). F-13 completion: for the Smart Patrol input mode
+        (running, or chosen while nothing runs) the generic Smart Patrol identity instead (_sp_map_status; shown: an
+        object with id / name)."""
+        if self._sp_guarded():
+            st, _, shown = self._sp_map_status()
+            return st, shown
         pack = self.expected_map()
         from .. import maplib
         if maplib.is_unknown(pack):                    # unknown map: a KNOWN map's title means the map changed
@@ -338,11 +363,17 @@ class FarmPanel(QGroupBox):
             return None
         self._map_frame_t = r.obs.t
         from .. import maplib
-        if maplib.is_unknown(self.expected_map()) and self.loop.snapshot().mode not in NO_KEY_MODES:
+        sp = self.loop.snapshot().mode == SP_INPUT        # F-13 completion: its own generic identity, not the pack
+        if not sp and maplib.is_unknown(self.expected_map()) and self.loop.snapshot().mode not in NO_KEY_MODES:
             self.stop_farm(self.UNKNOWN_NOTE); self._note = self.UNKNOWN_NOTE      # defensive: never input here
             return "wrong"
-        st, shown = self.map_status(r.image)
-        if st == "wrong":
+        if sp:
+            st, mid, shown = self._sp_map_status()
+        else:
+            st, shown = self.map_status(r.image)
+        if st == "wrong" and sp:
+            self._sp_wrong_map(r.image, "wrong", mid, shown)
+        elif st == "wrong":
             self.on_wrong_map(r.image, shown)
         elif st == "unseen" and self._lab_read_only():
             self._read_only_note()                        # lab / Cosmic Dry run: warn only, no input is ever sent
@@ -350,6 +381,8 @@ class FarmPanel(QGroupBox):
             since = getattr(self, "_map_unseen_since", None)
             if since is None:
                 self._map_unseen_since = now
+            elif now - since >= self.MAP_UNSEEN_STOP_S and sp:
+                self._sp_wrong_map(r.image, "unseen", mid, None)
             elif now - since >= self.MAP_UNSEEN_STOP_S:
                 self.on_wrong_map(r.image, None)
         else:
@@ -382,10 +415,13 @@ class FarmPanel(QGroupBox):
             self._focus_pause(o.t)
         return o
 
-    def on_wrong_map(self, image, shown):
+    def on_wrong_map(self, image, shown, texts=None):
+        """texts: (message, push) given by the caller (the Smart Patrol identity, _sp_wrong_map), else the pack's."""
         exp = self.expected_map()
         from .. import maplib
-        if maplib.is_unknown(exp) and shown is not None:
+        if texts is not None:
+            msg, push = texts
+        elif maplib.is_unknown(exp) and shown is not None:
             msg = (f"MAP CHANGED - the game now shows {shown.name}, which has its own setup. Practice STOPPED. "
                    f"Use Change map to open {shown.name}.")
             push = f"Map changed to {shown.name} - Practice stopped."
@@ -409,6 +445,15 @@ class FarmPanel(QGroupBox):
         """Before START FARM: None = OK (or no guard), else the reason to refuse."""
         w = self.main.worker; r = w.latest() if w is not None else None
         if r is None or r.image is None:
+            return None
+        if self.settings_model.mode == SP_INPUT:          # F-13 completion: the generic Smart Patrol identity
+            st, mid, shown = self._sp_map_status()
+            if st == "wrong":
+                return (f"The game shows {shown.name}, but this bot is set up for {self._map_label(mid)}.\n\nUse Change "
+                        f"map and choose {shown.name}, or go to {self._map_label(mid)} in the game first.")
+            if st == "unseen":
+                return (f"The bot cannot confirm the map: the minimap title of {self._map_label(mid)} is not visible."
+                        f"\n\nOpen the minimap in the game (M) so its title shows, then start again.")
             return None
         st, shown = self.map_status(r.image)
         exp = self.expected_map()
@@ -545,6 +590,8 @@ class FarmPanel(QGroupBox):
                 self.on_lie_detector(image, None, None); return
             self.loop = None
         self._disarm_guard()                             # the previous loop has released its keys
+        if self._sp is not None:                         # a previous Smart Patrol input run: the rest of its stop order
+            self.stop_farm("restarted")
         mode = self.settings_model.mode
         if not mode_allowed(mode):                       # F-13: release offers Smart Patrol only (fail closed)
             log.warning("START FARM refused: mode %r is not available in this configuration", mode)
@@ -557,8 +604,10 @@ class FarmPanel(QGroupBox):
         except ValueError as e:
             self.warn(str(e)); return
         from .. import maplib
-        if maplib.is_unknown(self.expected_map()) and mode not in NO_KEY_MODES:
-            # Phase 3: unknown maps are Practice only, no input (release: no Practice to offer, D6)
+        if maplib.is_unknown(self.expected_map()) and mode not in NO_KEY_MODES and mode != SP_INPUT:
+            # Phase 3: unknown maps are Practice only, no input (release: no Practice to offer, D6). F-13 completion:
+            # Smart Patrol's map is its own generic identity (sp_identity: a catalog map with geometry, confirmed by
+            # the registration start gate), not the map-library pack: it is checked below.
             self.warn(self.UNKNOWN_RELEASE_NOTE if release.is_release() else self.UNKNOWN_NOTE); return
         self._ro_note = None                             # a new session: its read-only note is shown once
         wrong = self.start_check_map()                 # map-library profiles: the game must show this map
@@ -573,6 +622,10 @@ class FarmPanel(QGroupBox):
             if not isinstance(w.source, WindowSource):
                 self.warn("Movement only / attacks need the live game window as the source (not a screenshot)."); return
             src, hwnd_gate = w.source, w.source.hwnd          # the window this gate checks (F1: pinned below)
+            if mode == SP_INPUT:                            # F-13 completion: the lab verification, new access (V0-V4)
+                why = self._lab_precheck(hwnd_gate)
+                if why:
+                    log.warning("START FARM refused (lab verification): %s", why); self.warn(why); return
             blocked = self.input_blocked(hwnd_gate)
             if blocked:
                 self.warn(blocked); return
@@ -580,12 +633,8 @@ class FarmPanel(QGroupBox):
                 self.warn("Tick 'I am watching the game' first."); return
             if self.estop.latched:
                 self.warn(f"Emergency stop is latched ({self.estop.reason}). Reset it first."); return
-            if mode == "smart_patrol":
-                # F-13 slice 1: every gate above passed, and still NOTHING is built - no guard, keyboard, F12 poller or
-                # loop. Smart Patrol with game input from the app is slice 2 (D5).
-                _, why = self.smart_patrol_map()
-                log.warning("START FARM refused (Smart Patrol): %s", why or self.SP_INPUT_LATER)
-                self.warn(why or self.SP_INPUT_LATER); return
+            if mode == SP_INPUT:
+                self._start_smart_patrol(w, src, hwnd_gate); return
             # No guard, no input: armed here, before the confirmation, so that everything after the user's Yes is
             # exactly as before (the confirmation dialog keeps the UI-side safety checks running; arming takes ~0.2 s).
             guard = self.release_guard(guard_keys(self.cfg), self._guard_log())
@@ -612,21 +661,9 @@ class FarmPanel(QGroupBox):
                 log.warning("START FARM refused: the game window changed during the confirmation")
                 self._disarm_guard(); self.warn("The game window changed - no keys are sent. Press Start again.")
                 return
-            hwnd0, size0 = hwnd_gate, game_client.measured()
-            # S1: "in front" for input = the game window is in front AND it is still the authorized Cosmic lab client
-            # (re-verified on every check; Win32Keyboard verifies the foreground process again on every key-down).
-            # V1 foreground safety (2026-12-07): F1 the window the start gate checked (pinned: never a window of the
-            # same title found later), F3 with the client size measured at the start, and no focus pause waiting for
-            # its fresh map confirmation (check_map).
-            def fg():
-                if hwnd0 is None or src.hwnd != hwnd0 or size0 is None or game_client.measured() != size0:
-                    return False
-                if not src.api.is_foreground(hwnd0):
-                    self._focus_pause(time.monotonic()); return False
-                return self.input_authorized(hwnd0) and self._refocus is None
-            pinned = lambda: hwnd0 is not None and authorized_foreground(hwnd0)     # noqa: E731 (F1, every key-down)
+            hwnd0 = hwnd_gate
             try:
-                engine = InputEngine(Win32Keyboard(authorize=pinned), fg, self.estop)
+                engine = self._input_engine(src, hwnd0)
             except RuntimeError as e:
                 self._disarm_guard(); self.warn(str(e)); return
             self._pin = (src, hwnd0)
@@ -636,9 +673,8 @@ class FarmPanel(QGroupBox):
             if self.loop is not None:
                 self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
             return
-        hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
         self.loop = FarmLoop(self._obs if engine is None else self._loop_obs, self.cfg, engine=engine, estop=self.estop,
-                             notify=self._notify, safety_age=hb)
+                             notify=self._notify, safety_age=self._safety_age)
         self.loop.start(mode)
         if mode in ("movement_only", "attack") and self.recording_consent() and self.recording_room():
             try:                                                    # release: only with consent and room to store it
@@ -647,9 +683,30 @@ class FarmPanel(QGroupBox):
                 log.warning("farm recorder not started: %s", e)
         self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
 
-    # ---- Smart Patrol (F-13 slice 1; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md)
+    def _input_engine(self, src, hwnd0):
+        """The input mode's InputEngine for the pinned window hwnd0 (the Walk path's, shared by Smart Patrol unchanged).
+        RuntimeError when the keyboard cannot be built."""
+        size0 = game_client.measured()
+        # S1: "in front" for input = the game window is in front AND it is still the authorized Cosmic lab client
+        # (re-verified on every check; Win32Keyboard verifies the foreground process again on every key-down).
+        # V1 foreground safety (2026-12-07): F1 the window the start gate checked (pinned: never a window of the
+        # same title found later), F3 with the client size measured at the start, and no focus pause waiting for
+        # its fresh map confirmation (check_map).
+        def fg():
+            if hwnd0 is None or src.hwnd != hwnd0 or size0 is None or game_client.measured() != size0:
+                return False
+            if not src.api.is_foreground(hwnd0):
+                self._focus_pause(time.monotonic()); return False
+            return self.input_authorized(hwnd0) and self._refocus is None
+        pinned = lambda: hwnd0 is not None and authorized_foreground(hwnd0)     # noqa: E731 (F1, every key-down)
+        return InputEngine(Win32Keyboard(authorize=pinned), fg, self.estop)
+
+    def _safety_age(self):
+        """Seconds since refresh() last ran the Lie Detector and map checks, or None (the input loop's heartbeat)."""
+        return None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb
+
+    # ---- Smart Patrol (F-13 slice 1 + completion; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md)
     SP_NO_MAP = "Smart Patrol has no map data for this map yet. No input is sent."
-    SP_INPUT_LATER = "Smart Patrol with game input from the app is not available yet. No keys are sent."
 
     def _sp_catalog(self):
         """The geometry catalog Smart Patrol reads: the window's own (lab), else one opened once here."""
@@ -661,24 +718,321 @@ class FarmPanel(QGroupBox):
                 cat = self._sp_cat = GC.Catalog(GC.ROOT)
         return cat
 
+    def _sp_chosen(self):
+        """The map the window was opened for: main.map_id (the catalog id), else the reviewed pack link
+        (geometry_catalog/pack_links.json) of the open map-library pack for the Cosmic client (lab launcher or an
+        identified Cosmic client; Classic has no links, D8). None when there is none."""
+        mid = getattr(self.main, "map_id", None)
+        if not mid:
+            from .. import maplib
+            pack = self.expected_map()
+            if pack is not None and not maplib.is_unknown(pack) and (maplib.lab_mode() or game_client.is_cosmic()):
+                from .. import geometry_catalog as GC
+                mid = GC.pack_links(GC.ROOT).get(pack.id, {}).get("cosmic")
+        return str(mid) if mid else None
+
+    def sp_identity(self, expect=None):
+        """F-13 completion, Smart Patrol's GENERIC map identity (user: "Reuse the generic map infrastructure"):
+        (status, map id, shown map id). In order of preference: the VERIFIED live title identity (MainWindow.live_map:
+        title_check over geometry_catalog.recognition_titles for the Cosmic client, every configuration); else the map
+        the window was opened for / the pack link (_sp_chosen); `expect` (a running run's map id) replaces the latter.
+          'ok'     - the title is verified and agrees (or nothing else was chosen): id = the verified map;
+          'wrong'  - the title is verified and names ANOTHER map: id = the chosen / expected map, shown = the other;
+          'unseen' - not verified, and the chosen map HAS a recognition title (the existing unseen rule applies);
+          'off'    - not verified, and the chosen map has no title the check could see: only the registration start
+                     gate (and the run's own registration map guard) can confirm it;
+          'none'   - no identity at all.
+        Whether the map has geometry is smart_patrol_map's question. Read-only; never a key."""
+        chosen = expect or self._sp_chosen()
+        fn = getattr(self.main, "live_map", None)
+        live = fn() if callable(fn) else None
+        if live is not None and live[1]:
+            if chosen and str(live[1]) != chosen:
+                return "wrong", chosen, str(live[1])
+            return "ok", str(live[1]), None
+        if not chosen:
+            return "none", None, None
+        if live is not None and chosen in live[2]:
+            return "unseen", chosen, None
+        return "off", chosen, None
+
     def smart_patrol_map(self):
-        """(catalog map id, None) when Smart Patrol has geometry for the open map, else (None, SP_NO_MAP) (D1: refused,
-        never a silent FarmLoop fallback). The map (D2): the catalog id this window was opened for (main.map_id), else
-        the reviewed pack link (geometry_catalog/pack_links.json) of the open map-library pack for the Cosmic client
-        (lab launcher or an identified Cosmic client; Classic has no links, D8). Read-only; any error -> refused."""
+        """(catalog map id, None) when Smart Patrol has geometry for the identified map (sp_identity: the verified live
+        title, else main.map_id, else the pack link), else (None, SP_NO_MAP) (D1: refused, never a silent FarmLoop
+        fallback). Any catalog map WITH geometry is accepted: the registration start gate confirms it before any key.
+        Read-only; any error -> refused."""
         try:
-            mid = getattr(self.main, "map_id", None)
-            if not mid:
-                from .. import maplib
-                pack = self.expected_map()
-                if pack is not None and not maplib.is_unknown(pack) and (maplib.lab_mode() or game_client.is_cosmic()):
-                    from .. import geometry_catalog as GC
-                    mid = GC.pack_links(GC.ROOT).get(pack.id, {}).get("cosmic")
+            _, mid, _ = self.sp_identity()
             if mid and self._sp_catalog().has(mid):
                 return str(mid), None
         except Exception:
             log.exception("Smart Patrol map check failed - refused")
         return None, self.SP_NO_MAP
+
+    def _map_label(self, mid):
+        try:
+            cat = self._sp_catalog()
+            if mid in cat.maps:
+                return f"{cat.label(mid)} ({mid})"
+            from .. import map_names as MN
+            return f"{MN.label(mid)} ({mid})"
+        except Exception:
+            return str(mid)
+
+    def _sp_guarded(self):
+        """map_status follows the Smart Patrol identity: an input run runs, or nothing runs and it is chosen."""
+        loop = self.loop
+        if loop is not None and loop.snapshot().running:
+            return loop.snapshot().mode == SP_INPUT
+        return self.settings_model.mode == SP_INPUT
+
+    def _sp_map_status(self):
+        """('ok' | 'wrong' | 'unseen' | 'off', map id, shown) of the Smart Patrol identity for the map guard: against
+        the RUNNING input run's map, else the map Start would use. shown: an object with id and name, or None."""
+        from types import SimpleNamespace
+        loop = self.loop
+        expect = loop.map_id if loop is not None and loop.snapshot().running and getattr(loop, "map_id", None) else None
+        st, mid, shown = self.sp_identity(expect)
+        if st == "none":
+            st = "off"
+        return st, mid, (SimpleNamespace(id=shown, name=self._map_label(shown)) if shown else None)
+
+    def _sp_wrong_map(self, image, st, mid, shown):
+        """The map guard's stop for a running Smart Patrol input run (on_wrong_map: stop, alarm, push), with its map."""
+        if st == "wrong":
+            msg = (f"WRONG MAP - the game shows {shown.name}, but Smart Patrol runs on {self._map_label(mid)}. Bot "
+                   f"STOPPED. Use Change map (or go back to {self._map_label(mid)}).")
+            push = f"Wrong map: game shows {shown.name}, Smart Patrol was on {self._map_label(mid)} - stopped."
+        else:
+            msg = (f"MAP NOT CONFIRMED - the minimap title of {self._map_label(mid)} is not visible (minimap closed or "
+                   f"covered, or another map). Bot STOPPED. Open the minimap (M) / check the map, then start again.")
+            push = f"Map not confirmed ({self._map_label(mid)}) - bot stopped."
+        self.on_wrong_map(image, shown, texts=(msg, push))
+
+    def sp_request(self):
+        """The React / settings-model Smart Patrol choices as app_config.RunRequest (defaults = the validated
+        configuration)."""
+        from ..smart_patrol.app_config import RunRequest
+        s = self.settings_model
+        return RunRequest(combat=s.sp_combat, hp_potions=s.sp_hp_potions, native=s.sp_native,
+                          stand_jump_grab=s.sp_stand_jump_grab, located_walk=s.sp_located_walk,
+                          seconds=float(s.sp_minutes) * 60.0)
+
+    def sp_confirm_text(self, mid, res):
+        """The Start confirmation of the Smart Patrol input run: it NAMES the map (label + id), the movement keys,
+        every capability on / off with why, MP potions off (not authorized), the duration and F12. A capability that
+        is not named as ON here is not active (Resolved)."""
+        from ..smart_patrol import app_config as AC
+        fc, nl = res.farm_cfg, chr(10)
+        used = {fc.key_attack} if res.combat else set()
+        used |= {fc.hp_potion_key} if res.hp_potions and fc.hp_potion_key else set()
+        move = [k for k in res.session_keys if k not in used]
+
+        def why_off(label):
+            n = next((n for n in res.notes if n.startswith(label + ": off")), None)
+            return n[len(label) + 2:] if n else "off"
+        lines = [f"Smart Patrol WITH GAME INPUT on {self._map_label(mid)} for {res.seconds / 60:g} minutes.",
+                 f"Movement keys: {', '.join(move)}."]
+        for cap, _, label in AC.CAPABILITIES:
+            on = getattr(res, cap)
+            if cap == "combat":
+                text = (f"ON - attack key '{fc.key_attack}', monsters from R-B8 (with monster goals, rope jumps and "
+                        f"progress goals)" if on else why_off(label))
+            elif cap == "hp_potions":
+                text = (f"ON - key '{fc.hp_potion_key}' below {fc.hp_potion_pct:.0f} % HP" if on else why_off(label))
+            else:
+                text = "ON (approved for the lab)" if on else why_off(label)
+            lines.append(f"{label[0].upper() + label[1:]}: {text}.")
+        lines.append("MP potions: off (not authorized - outstanding V1 requirement).")
+        lines.append(f"It stops by itself after {res.seconds / 60:g} minutes. F12 or the red button stops it at once and "
+                     f"releases every key.")
+        return nl.join(lines) + nl + nl + "Start?"
+
+    def _lab_precheck(self, hwnd):
+        """F-13 completion: the lab verification's NEW-ACCESS pre-check (V0-V4, msbot.farm.lab_verification.verify,
+        running=False) for the Smart Patrol input run, in every configuration. None = passed, else the reason shown."""
+        try:
+            why = self.lab.verify(hwnd)
+        except Exception as e:                          # fail closed
+            why = f"the lab verification failed ({type(e).__name__})"
+        return None if why is None else f"Smart Patrol cannot send game input here: {why}. No input is sent."
+
+    def _new_rb8(self, native):
+        """The R-B8 Diagnostics of ONE Smart Patrol input run (the lab tool's: the catalog, the cache, native as
+        resolved)."""
+        import os
+        from pathlib import Path
+        from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
+        return Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.main.store.root / "rb8_cache",
+                           native=bool(native))
+
+    def _sp_refuse(self, why):
+        log.warning("START FARM refused (Smart Patrol): %s", str(why).replace(chr(10), " ")); self.warn(why)
+
+    def _sp_abort(self, why):
+        """A refusal after the guard: everything built so far goes, in the stop order (stop_farm), then the reason."""
+        self.stop_farm(f"not started: {why}")
+        self._pin = None
+        self._sp_refuse(why)
+
+    def _start_smart_patrol(self, w, src, hwnd_gate):
+        """F-13 completion: the start chain of the Smart Patrol run WITH GAME INPUT after the window source, the lab
+        verification pre-check, S1, watching and the E-stop latch (module docstring). Each refusal is shown and builds
+        nothing after it; one after the guard leaves the guard disarmed, the verification ended, F12 stopped, no run and
+        no key sent."""
+        from ..smart_patrol import app_config as AC
+        from ..smart_patrol import app_run as AR
+        mid, why = self.smart_patrol_map()                              # map identity (generic)
+        if why:
+            return self._sp_refuse(why)
+        try:                                            # the guard releases every key this configuration can press:
+            req, attack = self.sp_request(), self.settings_model.attack_key   # its session keys + the farm keys
+            keys = sorted(set(AC.resolve(self.main.store, mid, req, attack, sorted(SCAN)).session_keys)
+                          | set(guard_keys(self.cfg)))
+            res = AC.resolve(self.main.store, mid, req, attack, keys)
+        except Exception as e:                          # fail closed
+            log.exception("Smart Patrol configuration failed")
+            return self._sp_refuse(f"Smart Patrol could not read this map's settings ({type(e).__name__}: {e}). "
+                                   f"No input is sent.")
+        if res.refusal:
+            return self._sp_refuse(f"Smart Patrol cannot start: {res.refusal}. No input is sent.")
+        root = self.main.store.root / "smart_patrol_runs"   # text-only, bounded evidence (app_run), every configuration
+        ok, why = AR.evidence_room(root)
+        if not ok:
+            return self._sp_refuse(why)
+        guard = self.release_guard(keys, self._guard_log())
+        if not guard.start():
+            log.error("START FARM refused: key-release guard %s", guard.status()["state"])
+            return self._sp_refuse("The key-release guard could not be started, so no keys are sent. (It is the "
+                                   "separate process that releases the keys if this program stops unexpectedly.) Try "
+                                   "Start again; if it keeps failing, restart the program.")
+        self.guard = guard
+        if not self.confirm("Smart Patrol", self.sp_confirm_text(mid, res)):
+            self._disarm_guard(); return
+        if self.guard is not guard or not guard.alive():            # lost (or replaced) while the question was open
+            self._disarm_guard(); self.warn("The key-release guard stopped. No keys are sent. Press Start again.")
+            return
+        if w.source is not src or src.hwnd != hwnd_gate:              # another window while the question was open
+            log.warning("START FARM refused: the game window changed during the confirmation")
+            self._disarm_guard(); self.warn("The game window changed - no keys are sent. Press Start again.")
+            return
+        sp = {"run": None, "rb8": None, "search": None, "lost": None}
+
+        def on_lost(reason):                            # the verifier thread, once: the run stops AT ONCE (any thread);
+            msg = (f"LAB VERIFICATION LOST ({reason}) - bot STOPPED, all keys released. Press Start to continue.")
+            sp["lost"] = msg                            # refresh() (UI thread) finishes the stop order
+            run = sp["run"]
+            if run is not None:
+                try:
+                    run.stop(msg)
+                except Exception:
+                    log.exception("Smart Patrol stop after the lost lab verification failed")
+        try:
+            why = self.lab.begin(hwnd_gate, on_lost=on_lost)        # the ONLY opener of the release S1 gate
+        except Exception as e:                          # fail closed
+            why = f"the lab verification failed ({type(e).__name__})"
+        if why is not None:
+            self._disarm_guard()
+            return self._sp_refuse(f"Smart Patrol cannot send game input here: {why}. No input is sent.")
+        self._sp = sp
+        try:
+            engine = self._input_engine(src, hwnd_gate)             # exactly the Walk path's
+        except RuntimeError as e:
+            return self._sp_abort(str(e))
+        self._pin = (src, hwnd_gate)
+        self.estop.start_hotkey(self.cfg.estop_vk)
+        try:                                            # R-B8 for the run, loaded before Start completes (no keys yet)
+            shown = getattr(self.main, "rb8", None)
+            if shown is not None and getattr(shown, "running", False):
+                shown.stop()                            # the display-only R-B8 pauses: the run owns one (rb8_active)
+            rb8 = sp["rb8"] = self.rb8_factory(res.native)
+            if rb8.load() is None:
+                raise RuntimeError(getattr(rb8, "error", None) or "R-B8 catalog unavailable")
+            rb8.map_profile(mid)
+        except Exception as e:
+            log.exception("Smart Patrol R-B8 not loaded")
+            return self._sp_abort(f"R-B8 monster recognition could not be loaded ({type(e).__name__}: {e}). No input "
+                                  f"is sent.")
+        eng = getattr(self.main, "engine", None)
+        if eng is not None:                             # the engine's own monster search: off during the run (CPU)
+            sp["search"] = (eng, eng.monster_search); eng.monster_search = False
+
+        def latest():
+            w2 = self.main.worker
+            return w2.latest() if w2 is not None else None
+        run = (self.sp_run_factory or AR.SmartPatrolRun)(
+            latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
+            notify=self._sp_notify, log_root=root, rb8_interval_s=self.main.profile.monster_interval_s,
+            safety_age=self._safety_age)
+        try:
+            run.start(AR.INPUT_MODE, engine=engine, resolved=res, rb8=rb8)
+        except Exception as e:
+            log.exception("Smart Patrol run not started")
+            try:
+                run.stop(f"not started: {e}")
+            except Exception:
+                log.exception("Smart Patrol run stop failed")
+            return self._sp_abort(f"Smart Patrol could not start: {e}")
+        sp["run"] = run
+        self.loop = run
+        if sp["lost"]:                                  # lost before the run existed: it ends at once
+            run.stop(sp["lost"])
+        self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
+
+    def monster_search_held(self):
+        """True while a Smart Patrol input run keeps the engine's own monster search off (MainWindow._sync_rb8)."""
+        sp = self._sp
+        return sp is not None and sp.get("search") is not None
+
+    PUSH_NOT = ("session time limit", "LIE DETECTOR", "emergency stop")   # the time limit, the Lie Detector (its own
+    #                                                                       push) and the user's F12 are not pushed
+
+    def _sp_notify(self, why):
+        """The Smart Patrol input run stopped BY ITSELF (the run thread): the panel's notice and ONE phone push for an
+        abnormal stop - not the user's Stop (never own), the time limit, the Lie Detector (on_lie_detector pushes) or
+        the emergency stop. Short text, no path."""
+        self._note = why
+        text = str(why or "")
+        if text.startswith(self.PUSH_NOT):
+            return
+        t = self.settings_model.alert_topic.strip()
+        if not t:
+            return
+        import re
+        short = re.sub(r"[A-Za-z]:[\\/]\S*|\\\\\S*|(?<!\w)/[^\s/]+/\S*", "<path>", text)
+        if len(short) > 140:
+            short = short[:137] + "..."
+        try:
+            self.push(t, "MapleStory: Smart Patrol stopped", short)
+        except Exception:
+            log.exception("Smart Patrol stop push failed")
+
+    def save_sp_potion(self, key, pct):
+        """F-13 completion: the HP potion key and level of the map Smart Patrol would run on, saved in THAT map's
+        settings (msbot.map_settings: the source app_config.resolve reads). key "" = HP potions off. MP potions are
+        never set here (not authorized). True when saved; else the reason is shown."""
+        if self.loop is not None and self.loop.snapshot().running:
+            self.warn("Stop farming first."); return False
+        mid, why = self.smart_patrol_map()
+        if why:
+            self.warn(why); return False
+        from .. import map_settings as MS
+        from ..farm.config import FarmConfig
+        try:
+            if MS.exists(self.main.store, mid):
+                base = MS.load(self.main.store, mid)[0]
+            elif str(getattr(self.main, "map_id", None) or "") == mid:
+                base = self._current_cfg()                  # this window's values, as Save farm settings writes them
+            else:
+                base = replace(FarmConfig(), key_attack=self.settings_model.attack_key)
+            cfg = replace(base, hp_potion_key=str(key), hp_potion_pct=float(pct)).validate()
+            MS.save(self.main.store, mid, cfg, source="Smart Patrol settings")
+        except (ValueError, OSError) as e:
+            self.warn(str(e)); return False
+        if str(getattr(self.main, "map_id", None) or "") == mid:
+            self.cfg = replace(self.cfg, hp_potion_key=cfg.hp_potion_key, hp_potion_pct=cfg.hp_potion_pct)
+        log.info("Smart Patrol HP potion for map %s: %s at %.0f %%", mid, cfg.hp_potion_key or "off", cfg.hp_potion_pct)
+        return True
 
     def _smart_patrol_run(self):
         """The internal no-key run (msbot.smart_patrol.app_run), started; None when refused (the reason was shown)."""
@@ -702,11 +1056,29 @@ class FarmPanel(QGroupBox):
         return run
 
     def stop_farm(self, reason="stopped by user"):
+        """Every stop path ends here. Order: the loop / run stops (every key released; a Smart Patrol run also stops
+        its R-B8 and writes its evidence) -> the key-release guard is disarmed -> the lab verification ends (Smart
+        Patrol input) -> F12 stops -> the run's R-B8 is stopped -> the engine's monster search is restored."""
         if self.loop is not None:
             self.loop.stop(reason)
         self._disarm_guard()                             # after the loop released its keys: the guard sends nothing
+        sp, self._sp = self._sp, None
+        if sp is not None:
+            try:
+                self.lab.end()
+            except Exception:
+                log.exception("lab verification end failed")
         self.recorder.stop()
         self.estop.stop_hotkey()
+        if sp is not None:
+            if sp.get("rb8") is not None:
+                try:
+                    sp["rb8"].stop()                     # idempotent: the run's teardown normally stopped it already
+                except Exception:
+                    log.exception("Smart Patrol R-B8 stop failed")
+            if sp.get("search") is not None:
+                eng, was = sp["search"]
+                eng.monster_search = was
         self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
 
     def reset_estop(self):
@@ -812,6 +1184,13 @@ class FarmPanel(QGroupBox):
             msg = "game window closed - bot STOPPED, all keys released. Open the game, then press Start to continue."
             self.stop_farm(msg); self._note = msg
             s = self.loop.snapshot()
+        sp = self._sp                                       # F-13 completion: the Smart Patrol input run
+        if sp is not None and sp.get("lost"):               # the lab verification was lost (its thread stopped the run)
+            self.stop_farm(sp["lost"]); self._note = sp["lost"]
+            s = self.loop.snapshot()
+        elif sp is not None and not s.running:              # the run ended by itself: the rest of the stop order
+            self.stop_farm(s.stopped_reason or "stopped")
+            s = self.loop.snapshot()
         if self.recorder.active:
             if s.running and self.recording_consent():           # consent withdrawn mid-run: the recording ends
                 w = self.main.worker; r = w.latest() if w is not None else None
@@ -836,7 +1215,8 @@ class FarmPanel(QGroupBox):
             att = "nothing sent: waiting for the map check after a focus pause"
         self.labels["Attempted input"].setText(att)
         self.labels["Attacks"].setText(f"bursts sent {s.attacks} | on current target {s.target_bursts} | turn taps "
-                                       f"{s.turns}" if s.mode == "attack" else "- (attacks only in Gate C mode)")
+                                       f"{s.turns}" if s.mode in ("attack", SP_INPUT) else
+                                       "- (attacks only in Gate C mode)")
         self.labels["Pulses"].setText(f"walks started {s.pulses} | movement confirmed {s.confirmed} | "
                                       f"no-movement periods in a row {s.unconfirmed_streak}")
         lat = list(s.latency_ms)
