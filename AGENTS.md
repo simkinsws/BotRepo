@@ -1576,7 +1576,9 @@ Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native
           227 OK (5 skipped). Classic B-09 offline re-check PASS. Evidence: `poc_out/integration_wp1/`.
       - **Next offline round (user-approved plan, 2026-12-06; none integrated; no live session, no input, no grant).**
         Summary: `C:/GIT/MAPLE_BOT_CONTEXT/HANDOFF.md` (top).
-        - R2 consent foundation (`ms/r2-consent-foundation`, tag `r2-consent-foundation-offline` = 30c0be4;
+        - SUPERSEDED (user, 2026-12-07: customer builds never write screen images; `msbot/consent.py` removed on
+          `ms/v1-no-customer-recording`). History only, nothing below is open: R2 consent foundation
+          (`ms/r2-consent-foundation`, tag `r2-consent-foundation-offline` = 30c0be4;
           `poc_readiness/R2_CONSENT_FOUNDATION.md`):
           - `msbot/consent.py` is UI-framework-independent and is the only path that passes `release.USER_CONSENT`.
             No UI binds it yet, so a release build still cannot record.
