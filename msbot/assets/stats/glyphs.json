@@ -1,0 +1,817 @@
+{
+ "about": "Reference bitmaps for msbot/perception/stats.py, cut from recorded game frames and the user's level reference captures whose text was read by eye (poc_readiness/r5/build_glyphs.py). 'small': the white 5x7 status-bar digits, '.' and '%' (7 rows). 'tile': the light strokes inside an orange level tile, cropped to their box; 'offset' is that box's position in the tile (from a tight crop only along a dimension the crop shows whole). Only characters seen in a source are here.",
+ "small": {
+  "%": {
+   "rows": [
+    ".#....#",
+    "#.#..#.",
+    ".#..#..",
+    "...#...",
+    "..#..#.",
+    ".#..#.#",
+    "#....#."
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png",
+    "fixture live/perion_hp_drain_anim.png",
+    "fixture live/perion_many_monsters.png",
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174",
+    "video batch_20261203-224212_step2-validation frame 9066",
+    "levels/level_2_full_bar.png",
+    "levels/level_23_full_bar.png",
+    "levels/level_123_full_bar.png"
+   ]
+  },
+  ".": {
+   "rows": [
+    ".",
+    ".",
+    ".",
+    ".",
+    ".",
+    ".",
+    "#"
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png",
+    "fixture live/perion_hp_drain_anim.png",
+    "fixture live/perion_many_monsters.png",
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174",
+    "video batch_20261203-224212_step2-validation frame 9066",
+    "levels/level_2_full_bar.png",
+    "levels/level_23_full_bar.png",
+    "levels/level_123_full_bar.png"
+   ]
+  },
+  "0": {
+   "rows": [
+    ".###.",
+    "#...#",
+    "#...#",
+    "#...#",
+    "#...#",
+    "#...#",
+    ".###."
+   ],
+   "sources": [
+    "fixture live/perion_hp_dark_flash.png",
+    "fixture live/perion_hp_drain_anim.png",
+    "fixture live/perion_many_monsters.png",
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174",
+    "video batch_20261203-224212_step2-validation frame 9066",
+    "levels/level_2_full_bar.png",
+    "levels/level_23_full_bar.png",
+    "levels/level_123_full_bar.png"
+   ]
+  },
+  "1": {
+   "rows": [
+    ".#",
+    "##",
+    ".#",
+    ".#",
+    ".#",
+    ".#",
+    ".#"
+   ],
+   "sources": [
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174"
+   ]
+  },
+  "2": {
+   "rows": [
+    ".###.",
+    "#...#",
+    "....#",
+    "...#.",
+    "..#..",
+    ".#...",
+    "#####"
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_drain_anim.png",
+    "fixture live/perion_many_monsters.png",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-224212_step2-validation frame 9066"
+   ]
+  },
+  "3": {
+   "rows": [
+    ".###.",
+    "#...#",
+    "....#",
+    "..##.",
+    "....#",
+    "#...#",
+    ".###."
+   ],
+   "sources": [
+    "fixture live/perion_hp_dark_flash.png",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-224212_step2-validation frame 9066"
+   ]
+  },
+  "4": {
+   "rows": [
+    "...#.",
+    "..##.",
+    ".#.#.",
+    "#..#.",
+    "#####",
+    "...#.",
+    "...#."
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png",
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090"
+   ]
+  },
+  "5": {
+   "rows": [
+    "#####",
+    "#....",
+    "#....",
+    ".###.",
+    "....#",
+    "#...#",
+    ".###."
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png",
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-092130_v3-hhg2 frame 18161"
+   ]
+  },
+  "6": {
+   "rows": [
+    ".###.",
+    "#...#",
+    "#....",
+    "####.",
+    "#...#",
+    "#...#",
+    ".###."
+   ],
+   "sources": [
+    "fixture live/perion_hp_drain_anim.png",
+    "fixture live/perion_many_monsters.png",
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261203-212958_step1-probe frame 3174"
+   ]
+  },
+  "7": {
+   "rows": [
+    "#####",
+    "....#",
+    "....#",
+    "....#",
+    "...#.",
+    "..#..",
+    "..#.."
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_many_monsters.png",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261203-212958_step1-probe frame 3174",
+    "video batch_20261203-224212_step2-validation frame 9066"
+   ]
+  },
+  "8": {
+   "rows": [
+    ".###.",
+    "#...#",
+    "#...#",
+    ".###.",
+    "#...#",
+    "#...#",
+    ".###."
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261203-224212_step2-validation frame 9066"
+   ]
+  },
+  "9": {
+   "rows": [
+    ".###.",
+    "#...#",
+    "#...#",
+    ".####",
+    "....#",
+    "#...#",
+    ".###."
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png",
+    "fixture live/perion_hp_drain_anim.png",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174"
+   ]
+  }
+ },
+ "tile": {
+  "0": {
+   "rows": [
+    ".#####.",
+    "##...##",
+    "##...##",
+    "##...##",
+    "##...##",
+    "##...##",
+    ".#####."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174",
+    "video batch_20261203-224212_step2-validation frame 9066"
+   ]
+  },
+  "1": {
+   "rows": [
+    ".##",
+    "###",
+    ".##",
+    ".##",
+    ".##",
+    ".##",
+    ".##"
+   ],
+   "offset": [
+    4,
+    3
+   ],
+   "sources": [
+    "video batch_20261206-085950_v3-fsoe frame 150",
+    "video batch_20261206-085950_v3-fsoe frame 9090",
+    "video batch_20261206-085950_v3-fsoe frame 18213",
+    "video batch_20261206-092130_v3-hhg2 frame 9090",
+    "video batch_20261206-092130_v3-hhg2 frame 18161",
+    "video batch_20261203-212958_step1-probe frame 3174",
+    "video batch_20261203-224212_step2-validation frame 9066",
+    "levels/level_123_full_bar.png",
+    "levels/level_123.png tile 1 (offset measured: x, y)",
+    "levels/level_145.png tile 1 (offset measured: none)",
+    "levels/level_167.png tile 1 (offset measured: x, y)"
+   ]
+  },
+  "2": {
+   "rows": [
+    ".#####.",
+    "##...##",
+    ".....##",
+    "..####.",
+    ".##....",
+    "##.....",
+    "#######"
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "levels/level_2_full_bar.png",
+    "levels/level_23_full_bar.png",
+    "levels/level_123_full_bar.png",
+    "levels/level_2.png tile 1 (offset measured: x, y)",
+    "levels/level_23.png tile 1 (offset measured: x, y)",
+    "levels/level_123.png tile 2 (offset measured: x, y)"
+   ]
+  },
+  "3": {
+   "rows": [
+    ".#####.",
+    "##...##",
+    ".....##",
+    "..####.",
+    ".....##",
+    "##...##",
+    ".#####."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "levels/level_23_full_bar.png",
+    "levels/level_123_full_bar.png",
+    "levels/level_3.png tile 1 (offset measured: x)",
+    "levels/level_23.png tile 2 (offset measured: x, y)",
+    "levels/level_123.png tile 3 (offset measured: x, y)"
+   ]
+  },
+  "4": {
+   "rows": [
+    "...###.",
+    "..####.",
+    ".##.##.",
+    "##..##.",
+    "#######",
+    "....##.",
+    "....##."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "levels/level_4.png tile 1 (offset measured: y)",
+    "levels/level_45.png tile 1 (offset measured: y)",
+    "levels/level_145.png tile 2 (offset measured: x)"
+   ]
+  },
+  "5": {
+   "rows": [
+    "#######",
+    "##.....",
+    "##.....",
+    ".#####.",
+    ".....##",
+    "##...##",
+    ".#####."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "levels/level_5.png tile 1 (offset measured: none)",
+    "levels/level_45.png tile 2 (offset measured: x, y)",
+    "levels/level_145.png tile 3 (offset measured: x)"
+   ]
+  },
+  "6": {
+   "rows": [
+    ".#####.",
+    "##...##",
+    "##.....",
+    "######.",
+    "##...##",
+    "##...##",
+    ".#####."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "levels/level_6.png tile 1 (offset measured: x)",
+    "levels/level_67.png tile 1 (offset measured: x, y)",
+    "levels/level_167.png tile 2 (offset measured: x, y)"
+   ]
+  },
+  "7": {
+   "rows": [
+    "#######",
+    ".....##",
+    "....##.",
+    "...##..",
+    "...##..",
+    "..##...",
+    "..##..."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "levels/level_7.png tile 1 (offset measured: x, y)",
+    "levels/level_67.png tile 2 (offset measured: x, y)",
+    "levels/level_167.png tile 3 (offset measured: x, y)"
+   ]
+  },
+  "8": {
+   "rows": [
+    ".#####.",
+    "##...##",
+    "##...##",
+    ".#####.",
+    "##...##",
+    "##...##",
+    ".#####."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "fixture live/perion_hp0.png",
+    "fixture live/perion_blink.png",
+    "fixture live/perion_template_source.png",
+    "fixture live/perion_hp_dark_flash.png"
+   ]
+  },
+  "9": {
+   "rows": [
+    ".#####.",
+    "##...##",
+    "##...##",
+    ".######",
+    ".....##",
+    "##...##",
+    ".#####."
+   ],
+   "offset": [
+    2,
+    3
+   ],
+   "sources": [
+    "fixture live/perion_hp_drain_anim.png",
+    "fixture live/perion_many_monsters.png"
+   ]
+  }
+ },
+ "built_from": [
+  {
+   "source": "fixture live/perion_hp0.png",
+   "exp_text": "827[98.45%]",
+   "level": "8",
+   "exp_label": 1.0,
+   "lv_label": 1.0,
+   "tile_x": [
+    15
+   ]
+  },
+  {
+   "source": "fixture live/perion_blink.png",
+   "exp_text": "827[98.45%]",
+   "level": "8",
+   "exp_label": 1.0,
+   "lv_label": 1.0,
+   "tile_x": [
+    15
+   ]
+  },
+  {
+   "source": "fixture live/perion_template_source.png",
+   "exp_text": "827[98.45%]",
+   "level": "8",
+   "exp_label": 1.0,
+   "lv_label": 1.0,
+   "tile_x": [
+    15
+   ]
+  },
+  {
+   "source": "fixture live/perion_hp_dark_flash.png",
+   "exp_text": "835[99.40%]",
+   "level": "8",
+   "exp_label": 1.0,
+   "lv_label": 1.0,
+   "tile_x": [
+    15
+   ]
+  },
+  {
+   "source": "fixture live/perion_hp_drain_anim.png",
+   "exp_text": "26[2.09%]",
+   "level": "9",
+   "exp_label": 1.0,
+   "lv_label": 1.0,
+   "tile_x": [
+    15
+   ]
+  },
+  {
+   "source": "fixture live/perion_many_monsters.png",
+   "exp_text": "77[6.20%]",
+   "level": "9",
+   "exp_label": 1.0,
+   "lv_label": 1.0,
+   "tile_x": [
+    15
+   ]
+  },
+  {
+   "source": "video batch_20261206-085950_v3-fsoe frame 150",
+   "exp_text": "4160[0.05%]",
+   "level": "100",
+   "exp_label": 0.999,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "video batch_20261206-085950_v3-fsoe frame 9090",
+   "exp_text": "6740[0.08%]",
+   "level": "100",
+   "exp_label": 0.999,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "video batch_20261206-085950_v3-fsoe frame 18213",
+   "exp_text": "10080[0.12%]",
+   "level": "100",
+   "exp_label": 0.999,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "video batch_20261206-092130_v3-hhg2 frame 9090",
+   "exp_text": "17880[0.21%]",
+   "level": "100",
+   "exp_label": 0.999,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "video batch_20261206-092130_v3-hhg2 frame 18161",
+   "exp_text": "25910[0.31%]",
+   "level": "100",
+   "exp_label": 0.999,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "video batch_20261203-212958_step1-probe frame 3174",
+   "exp_text": "9670[0.11%]",
+   "level": "100",
+   "exp_label": 1.0,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "video batch_20261203-224212_step2-validation frame 9066",
+   "exp_text": "2870[0.03%]",
+   "level": "100",
+   "exp_label": 0.999,
+   "lv_label": 0.999,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "levels/level_2_full_bar.png",
+   "exp_text": "0[0.00%]",
+   "level": "2",
+   "exp_label": 1.0,
+   "lv_label": 0.998,
+   "tile_x": [
+    14
+   ]
+  },
+  {
+   "source": "levels/level_23_full_bar.png",
+   "exp_text": "0[0.00%]",
+   "level": "23",
+   "exp_label": 1.0,
+   "lv_label": 0.998,
+   "tile_x": [
+    8,
+    20
+   ]
+  },
+  {
+   "source": "levels/level_123_full_bar.png",
+   "exp_text": "0[0.00%]",
+   "level": "123",
+   "exp_label": 1.0,
+   "lv_label": 0.998,
+   "tile_x": [
+    2,
+    14,
+    26
+   ]
+  },
+  {
+   "source": "levels/level_2.png",
+   "level": "2",
+   "tile_size": [
+    [
+     11,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_3.png",
+   "level": "3",
+   "tile_size": [
+    [
+     11,
+     12
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_4.png",
+   "level": "4",
+   "tile_size": [
+    [
+     10,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_5.png",
+   "level": "5",
+   "tile_size": [
+    [
+     10,
+     12
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_6.png",
+   "level": "6",
+   "tile_size": [
+    [
+     11,
+     12
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_7.png",
+   "level": "7",
+   "tile_size": [
+    [
+     11,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_23.png",
+   "level": "23",
+   "tile_size": [
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_45.png",
+   "level": "45",
+   "tile_size": [
+    [
+     10,
+     13
+    ],
+    [
+     11,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_67.png",
+   "level": "67",
+   "tile_size": [
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_123.png",
+   "level": "123",
+   "tile_size": [
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     13
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_145.png",
+   "level": "145",
+   "tile_size": [
+    [
+     10,
+     12
+    ],
+    [
+     11,
+     12
+    ],
+    [
+     11,
+     12
+    ]
+   ]
+  },
+  {
+   "source": "levels/level_167.png",
+   "level": "167",
+   "tile_size": [
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     13
+    ],
+    [
+     11,
+     13
+    ]
+   ]
+  }
+ ]
+}
