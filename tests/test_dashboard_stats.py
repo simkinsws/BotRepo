@@ -223,9 +223,20 @@ class TestDelayedReadings(unittest.TestCase):
                 self.assertEqual(s.levels_gained, None if partial else 0)
                 self.assertEqual(s.levels_gained_min, 0)
                 if partial:
-                    self.assertIn("after the session start", s.unresolved)
+                    self.assertIn("after the session's first frame", s.unresolved)
                     self.assertIsNone(s.exp_per_hour)
                     self.assertIsNone(s.exp_per_hour_range[1])
+
+    def test_start_well_before_the_first_frame(self):
+        # review MINOR-2: the start-side rule counts from the first update, not from start(): a host that starts the
+        # session 10 s before its first frame, with the bar readable on that frame, gets exact figures
+        dash, fake = synthetic()
+        dash.start(0.0)
+        play(dash, fake, [at(1000, 10_000, 50), at(1200, 10_000, 50)], t=10.0)
+        s = dash.snapshot()
+        self.assertEqual((s.partial, s.exp_gained, s.exp_gained_range, s.unresolved), (False, 200, (200, 200), None))
+        self.assertEqual((s.session_s, s.levels_gained), (11.5, 0))           # the duration still runs from start()
+        self.assertAlmostEqual(s.exp_per_hour, 200 * 3600 / 11.5)
 
     def test_loop_stall_counts_a_lower_bound(self):
         # the host's loop stalls 20 s: the tracker's own GAP_MAX_S rule, the visible rise only
@@ -255,6 +266,23 @@ class TestDelayedReadings(unittest.TestCase):
         s = dash.snapshot()
         self.assertEqual((s.partial, s.exp_gained, s.unresolved), (False, 340, None))
         self.assertTrue(dash.snapshot(now=t + 6.0).partial)               # a host clock past the last read
+
+    def test_end_rule_after_stop(self):
+        # review MINOR-4: stopped more than GAP_MAX_S after the last read: partial, and it stays so (frozen)
+        for gap, partial in ((5.0, False), (6.5, True)):
+            with self.subTest(gap=gap):
+                dash, fake = synthetic()
+                dash.start(0.0)
+                play(dash, fake, [(4160, 5, 100), (4500, 5, 100)])      # last read of 4500 at 1.5 s
+                dash.stop(now=1.5 + gap)
+                s = dash.snapshot()
+                self.assertEqual((s.state, s.partial, s.session_s), ("stopped", partial, 1.5 + gap))
+                self.assertEqual((s.exp_gained, s.exp_gained_range), (None, (340, None)) if partial else
+                                 (340, (340, 340)))
+                self.assertEqual(s.levels_gained, None if partial else 0)
+                if partial:
+                    self.assertIn("not read for the last 6.5 s", s.unresolved)
+                    self.assertEqual(dash.snapshot(now=1000.0), s)
 
 
 class TestUnreadable(unittest.TestCase):
@@ -296,6 +324,23 @@ class TestUnreadable(unittest.TestCase):
         s = dash.snapshot()
         self.assertEqual((s.read_errors, s.exp_reads, s.exp_reads_ok, s.unknown), (3, 3, 0, True))
         self.assertEqual((s.hp_pct, s.hp_status, s.mp_status), (None, Status.OUT_OF_FRAME, Status.NOT_CONFIGURED))
+
+    def test_vitals_failures_are_contained(self):
+        # review MINOR-4: the HP / MP reader raising: Status.ERROR, None, counted, never raised; the EXP still reads
+        dash = ds.DashboardStats(vitals=LAB_VITALS)
+        dash.start(0.0)
+        f = lab_bars("lab_4160")
+        with mock.patch.object(ds, "bar_percent", side_effect=ValueError("bad region")), \
+                self.assertLogs("msbot.dashboard_stats", "WARNING") as logs:
+            for k in range(3):
+                self.assertTrue(dash.update(f, k * 0.5))
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("bad region", logs.output[0])
+        s = dash.snapshot()
+        self.assertEqual((s.hp_pct, s.mp_pct, s.hp_status, s.mp_status), (None, None, Status.ERROR, Status.ERROR))
+        self.assertEqual((s.read_errors, s.exp_reads_ok, s.exp, s.exp_gained), (6, 3, 4160, 0))
+        dash.update(f, 1.5)                              # the reader works again: the next update reads HP / MP
+        self.assertEqual((dash.snapshot().hp_pct, dash.snapshot().hp_status), (60.0, Status.OK))
 
 
 class TestRateLimit(unittest.TestCase):
@@ -401,29 +446,37 @@ class TestPrivacyAndMemory(unittest.TestCase):
         self.assertIsNone(ref())
 
     def test_memory_bounded(self):
+        # review MINOR-4: the growth over 2N updates must not exceed the growth over N by more than 2 KB, i.e. under
+        # about 5 bytes per update: a list that keeps even one pointer (8 bytes) per update fails
+        n = 400
         dash = ds.DashboardStats(vitals=LAB_VITALS)
         frames = [lab_bars("lab_4160"), lab_bars("lab_25910")]
         dash.start(0.0)
         t = 0.0
 
-        def run(n):
+        def run(count):
             nonlocal t
-            for k in range(n):
+            for k in range(count):
                 dash.update(frames[(k // 50) % 2], t)    # every update reads the status bar
                 dash.snapshot()
                 t += 0.4
+
+        def traced():
+            gc.collect()
+            return tracemalloc.get_traced_memory()[0]
         tracemalloc.start()
         try:
-            run(100)
-            gc.collect()
-            base = tracemalloc.get_traced_memory()[0]
-            run(600)
-            gc.collect()
-            grown = tracemalloc.get_traced_memory()[0] - base
+            run(100)                                     # warm-up
+            base = traced()
+            run(n)
+            grown_n = traced() - base
+            run(n)
+            grown_2n = traced() - base
         finally:
             tracemalloc.stop()
-        self.assertLess(grown, 64 * 1024, f"{grown} bytes over 600 updates")
-        self.assertEqual(dash.snapshot().exp_reads, 700)
+        self.assertLess(grown_2n - grown_n, 2048, f"N: {grown_n} bytes, 2N: {grown_2n} bytes")
+        self.assertLess(grown_2n, 64 * 1024)
+        self.assertEqual(dash.snapshot().exp_reads, 100 + 2 * n)
 
 
 class TestConcurrency(unittest.TestCase):
@@ -472,6 +525,42 @@ class TestConcurrency(unittest.TestCase):
             dash.update(f, k * 0.35)
         th.join(10)
         self.assertEqual(dash.snapshot().state, "running")
+
+    def race(self, interrupt):
+        """An update blocked inside the status-bar reader while another thread calls `interrupt(dash)`."""
+        class Blocking:
+            def __init__(self):
+                self.entered, self.release = threading.Event(), threading.Event()
+
+            def read(self, frame):
+                self.entered.set()
+                if not self.release.wait(10):
+                    raise TimeoutError("not released")
+                return stats.StatsReading(4160, 5, 100, Status.OK, "")
+        reader = Blocking()
+        dash = ds.DashboardStats(reader=reader, vitals=LAB_VITALS)
+        f = lab_bars("lab_4160")
+        dash.start(0.0)
+        result = []
+        th = threading.Thread(target=lambda: result.append(dash.update(f, 0.0)))
+        th.start()
+        try:
+            self.assertTrue(reader.entered.wait(10))
+            interrupt(dash)
+        finally:
+            reader.release.set()
+            th.join(10)
+        return result, dash.snapshot()
+
+    def test_update_racing_a_stop_is_discarded(self):
+        # review MINOR-3: deterministic; pinned by the state check
+        result, s = self.race(lambda d: d.stop())
+        self.assertEqual((result, s.state, s.exp_reads, s.hp_pct, s.hp_status), ([False], "stopped", 0, None, None))
+
+    def test_update_racing_a_restart_is_discarded(self):
+        # review MINOR-3: deterministic; only the session generation check tells the old session's update apart
+        result, s = self.race(lambda d: d.start(0.0))
+        self.assertEqual((result, s.state, s.exp_reads, s.hp_pct, s.hp_status), ([False], "running", 0, None, None))
 
 
 def measure_cost(dash, frames, n, dt):

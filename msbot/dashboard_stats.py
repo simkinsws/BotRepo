@@ -10,7 +10,8 @@ estimated here; an unknown value is None, never 0. The only rules added are the 
 cannot see (see `snapshot`). Mesos are NOT read (optional F-15 item, not implemented: they are not on the status bar).
 
 Threads: one loop thread calls update(); any thread may call snapshot() while it runs (the readers work outside the
-state lock, so a snapshot never waits for a frame to be read). start / stop / reset may come from any thread.
+state lock, so a snapshot never waits for a frame to be read). start / stop / reset may come from any thread. A UI
+polls snapshot() at most about 10 Hz and never spins on it: a spinning thread starves the loop of the GIL.
 Privacy and memory: a frame is read in RAM and no reference to it is kept after update() returns; nothing is written
 to disk; the state is a fixed set of numbers (the optional profiler keeps its own bounded samples)."""
 import logging
@@ -56,7 +57,9 @@ class DashboardSnapshot:
     unknown: bool                     # no confirmed EXP reading in this session yet: no EXP figure at all
     partial: bool                     # only lower bounds: a stretch was not accounted. Not latched (it can clear)
     excluded: int                     # tracker steps not (fully) accounted
-    unresolved: str | None            # why a figure is a range or partial; None when exact
+    unresolved: str | None            # the latest reason recorded (an open fall, a step not accounted, an end rule).
+                                      # It can be set while exp_gained is exact (e.g. an impossible value was skipped):
+                                      # never infer exactness from it; use exp_gained / partial
     exp_reads: int                    # status-bar reads in this session (rate-limited)
     exp_reads_ok: int                 # ... of which gave the EXP and the percentage
     read_errors: int                  # reader exceptions (contained: that value reads None)
@@ -65,9 +68,9 @@ class DashboardSnapshot:
 class DashboardStats:
     """Session figures for the dashboard. Host contract: start(now) when the session starts (a new start, or reset(),
     at every character change: another character reads like a death or a level-up); update(frame, now) with every
-    loop frame (BGR ndarray of the game client; at least 1 Hz); snapshot() from any thread; stop() at the end. `now` is
-    the host's monotonic clock in seconds, the same for every call. `vitals` is the customer's calibration
-    (`config.VitalsConfig`); without it HP / MP read NOT_CONFIGURED."""
+    loop frame (BGR ndarray of the game client; at least 1 Hz); snapshot() from any thread, at most about 10 Hz, never
+    in a spinning loop; stop() at the end. `now` is the host's monotonic clock in seconds, the same for every call.
+    `vitals` is the customer's calibration (`config.VitalsConfig`); without it HP / MP read NOT_CONFIGURED."""
 
     def __init__(self, vitals=None, reader=None, confirm=2, exp_interval_s=EXP_READ_INTERVAL_S, profiler=None):
         self.vitals = vitals if vitals is not None else VitalsConfig()
@@ -84,7 +87,7 @@ class DashboardStats:
     def _clear(self):
         self._gen += 1                    # an update still reading for the old session is discarded
         self._state = IDLE
-        self._t_start = self._t_last = self._t_stop = self._next_exp = None
+        self._t_start = self._t_first = self._t_last = self._t_stop = self._next_exp = None
         self._hp = self._mp = self._hp_status = self._mp_status = None
         self._run_key = self._run_t = self._acct_from = None
         self._errors = 0
@@ -133,6 +136,8 @@ class DashboardStats:
                 first_error = bool(errors) and self._errors == 0
                 self._errors += len(errors)
                 self._t_last = max(self._t_last, now)
+                if self._t_first is None:
+                    self._t_first = now                # the session's first frame: the start-side rule counts from it
                 (self._hp, self._hp_status), (self._mp, self._mp_status) = vit
                 if reading is not None:
                     self._feed(now, reading)
@@ -190,9 +195,13 @@ class DashboardStats:
         """The current figures (any thread). `now` (host clock) extends a running session's duration past the latest
         update. Passed on from the tracker unchanged, except at the two ends of the session it cannot see, where an
         unaccounted stretch over the tracker's own GAP_MAX_S makes the figures partial (lower bounds), never exact:
-        - the first confirmed EXP value was first read more than GAP_MAX_S after start(): gains before it are unknown;
-        - the current EXP value was last read more than GAP_MAX_S before the session's end (now): gains since are
-          unknown. Not latched: it clears when the value is read again (as the tracker's own partial flag)."""
+        - the first confirmed EXP value was first read more than GAP_MAX_S after the session's FIRST update (not
+          start(): a host may start before its first frame): gains before it are unknown;
+        - the current EXP value was last read more than GAP_MAX_S before the session's end (now, or the stop):
+          gains since are unknown. Not latched: it clears when the value is read again (as the tracker's own flag).
+        RESIDUAL, not handled: a stretch of GAP_MAX_S or less at either end is taken as accounted. At the start there
+        is no previous value, so a gain between the first update and the first read of the start value (or in the
+        last GAP_MAX_S before the end) is missing from a figure shown as exact: an exact UNDER-count by that gain."""
         with self._lock:
             if self._state == IDLE:
                 return DashboardSnapshot(IDLE, None, None, None, None, None, None, None, None, None, None, None, None,
@@ -205,13 +214,13 @@ class DashboardStats:
             s = self._tracker.summary(now=end)
             last_read = None if self._tracker.current is None else self._tracker.current[3]
             hp, mp, hps, mps, errors = self._hp, self._mp, self._hp_status, self._mp_status, self._errors
-            late = None if self._acct_from is None else self._acct_from - self._t_start
+            late = None if self._acct_from is None else self._acct_from - self._t_first
         known = s.start is not None
         rng, exact, levels, partial = s.exp_gained_range, s.exp_gained, s.levels_gained, s.partial
         reasons = [s.unresolved] if s.unresolved else []
         if known:
             stale = end - last_read
-            ends = ([f"EXP first read {late:.1f} s after the session start"] if late > GAP_MAX_S else []) + \
+            ends = ([f"EXP first read {late:.1f} s after the session's first frame"] if late > GAP_MAX_S else []) + \
                    ([f"EXP not read for the last {stale:.1f} s"] if stale > GAP_MAX_S else [])
             if ends:
                 rng, exact, levels, partial = (rng[0], None), None, None, True
