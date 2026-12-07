@@ -38,7 +38,8 @@ PARTIAL_MAX_S = 5.0            # L1: partial-occlusion head tracking only this l
 MAX_CACHE_S = 0.5              # hard upper bound on the age of a cached monster list
 NAME_WIN_X, NAME_WIN_UP, NAME_WIN_DOWN = 120, 30, 60   # name search window under a directly matched head
 NAME_AGREE_PX = 40           # name-derived and tracked head positions further apart than this: trust the name
-STATS_EVERY_S = 5.0            # MONSTER_STATS diagnostic log line period (vision worker)
+STATS_EVERY_S = 5.0            # MONSTER_STATS / VISION_STATS diagnostic log line period (vision worker)
+VISION_STATS_MAX = 1024        # VISION_STATS: per-frame samples kept per window (30 fps x 5 s = 150): bounded RAM
 COARSE_CHECK_EVERY = 10        # the fast monster search is compared with the full search on run 0, 10, 20, ...
 
 
@@ -60,6 +61,22 @@ def format_monster_stats(s, frames, seconds):
     return (f"MONSTER_STATS last {seconds:.1f}s: frames {frames}, searches {s['searches']} "
             f"({s['with_monster']} with >=1 monster), boxes {s['boxes']}; found [{looks(s['found'])}]; "
             f"searched [{looks(s['searched'])}]")
+
+
+def _ms_q(v):
+    """median / p95 / max (ms, rounded) of a list of milliseconds; None when empty."""
+    if not v:
+        return None
+    v = sorted(v)
+    return dict(median=round(statistics.median(v), 2), p95=round(v[int(0.95 * (len(v) - 1))], 2), max=round(v[-1], 2))
+
+
+def format_vision_stats(s):
+    """The VISION_STATS log line of one window (VisionWorker.stats())."""
+    part = lambda k: "-" if s[k] is None else f"{s[k]['median']:.1f} / {s[k]['p95']:.1f} / {s[k]['max']:.1f}"  # noqa: E731
+    return (f"VISION_STATS last {s['seconds']:.1f}s: frames {s['frames']} ({s['fps']:.1f} fps), worker busy "
+            f"{s['busy_share'] * 100:.0f} %; ms median / p95 / max: grab {part('grab_ms')}, process "
+            f"{part('process_ms')}, draw {part('draw_ms')} ({s['draws']} drawn)")
 
 
 class PerceptionEngine:
@@ -439,7 +456,10 @@ class WorkerResult:
 
 
 class VisionWorker:
-    """Thread: grab -> process -> draw. publish() keeps only the newest result. Never touches Qt."""
+    """Thread: grab -> process -> draw. publish() keeps only the newest result. Never touches Qt.
+    Measurement only (0.1.3 D-P0): its own per-frame cost - grab, engine.process and draw ms (perf_counter) - is kept
+    per STATS_EVERY_S window (bounded) and logged as one VISION_STATS line with the frames and the achieved fps, next to
+    MONSTER_STATS; stats() returns the latest window. Nothing in the loop's timing or work depends on it."""
 
     def __init__(self, source, engine, max_fps=30.0, draw=None, on_status_change=None, retry_s=0.5):
         self.source, self.engine, self.max_fps, self.retry_s = source, engine, max_fps, retry_s
@@ -447,7 +467,30 @@ class VisionWorker:
         self._lock = threading.Lock(); self._stop = threading.Event(); self._latest = None
         self._thread = None; self.error = None; self._prev = {}
         self._stats_t, self._stats_frames = None, 0     # MONSTER_STATS diagnostics (logged every STATS_EVERY_S)
+        self._vs = self._new_vision_window(); self._vstats = None   # VISION_STATS: this window's samples, the last one
         self._diag = DiagRecorder.from_env()            # OFF unless MSBOT_DIAG_RECORD is set (supervised validation runs)
+
+    @staticmethod
+    def _new_vision_window():
+        return {k: deque(maxlen=VISION_STATS_MAX) for k in ("grab", "process", "draw")}
+
+    def stats(self):
+        """The latest completed VISION_STATS window (a new dict per window), or None before the first one: seconds,
+        frames, fps, grab_ms / process_ms / draw_ms (median, p95, max; None without samples), draws, busy_share (the
+        three parts' time / the window)."""
+        with self._lock:
+            return self._vstats
+
+    def _vision_window(self, seconds, frames):
+        """Close one window: its statistics become stats(), one VISION_STATS line is logged, the samples are reset."""
+        vs, self._vs = self._vs, self._new_vision_window()
+        busy = sum(vs["grab"]) + sum(vs["process"]) + sum(vs["draw"])
+        s = dict(seconds=round(seconds, 3), frames=frames, fps=round(frames / seconds, 2) if seconds > 0 else 0.0,
+                 grab_ms=_ms_q(vs["grab"]), process_ms=_ms_q(vs["process"]), draw_ms=_ms_q(vs["draw"]),
+                 draws=len(vs["draw"]), busy_share=round(busy / 1000.0 / seconds, 3) if seconds > 0 else 0.0)
+        with self._lock:
+            self._vstats = s
+        log.info(format_vision_stats(s))
 
     @property
     def running(self):
@@ -476,10 +519,15 @@ class VisionWorker:
         while not self._stop.is_set():
             t0 = time.monotonic()
             try:
+                p0 = time.perf_counter()                    # VISION_STATS (measurement only)
                 frame = self.source.grab()
                 capture_ms = (time.monotonic() - t0) * 1000     # measurement only (R-B8 diagnostics)
+                p1 = time.perf_counter()
                 obs = self.engine.process(frame)
-                ann = self.draw(frame.image, obs) if (self.draw and frame.image is not None) else None
+                p2 = time.perf_counter()
+                drawn = bool(self.draw and frame.image is not None)
+                ann = self.draw(frame.image, obs) if drawn else None
+                p3 = time.perf_counter()
             except Exception as e:                          # report and stop; the UI stays alive
                 log.exception("vision worker stopped")
                 self.error = f"{type(e).__name__}: {e}"
@@ -491,11 +539,16 @@ class VisionWorker:
             self._log_changes(obs)
             if self._diag is not None:
                 self._diag.write(frame, obs)
+            vs = self._vs
+            vs["grab"].append((p1 - p0) * 1000.0); vs["process"].append((p2 - p1) * 1000.0)
+            if drawn:
+                vs["draw"].append((p3 - p2) * 1000.0)
             self._stats_frames += 1
             if self._stats_t is None:
                 self._stats_t = t0
             elif t0 - self._stats_t >= STATS_EVERY_S:
                 log.info(format_monster_stats(self.engine.take_monster_stats(), self._stats_frames, t0 - self._stats_t))
+                self._vision_window(t0 - self._stats_t, self._stats_frames)
                 self._stats_t, self._stats_frames = t0, 0
             if frame.status == CaptureStatus.SOURCE_ENDED:
                 return

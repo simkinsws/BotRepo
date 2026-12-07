@@ -3,7 +3,9 @@ clocks, the closed-loop mock and fake keyboards; no game, no input, no network.
 
 Covered (brief C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/p0_installed/diag_brief.md, A2 / A3):
   4. stage_profile thread groups by name ("vision worker", "Qt main thread" only when the loop thread is named; the
-     lab tool's groups unchanged) and 5. the read-only child-process CPU probe (None or numbers, never raises)."""
+     lab tool's groups unchanged) and 5. the read-only child-process CPU probe (None or numbers, never raises).
+  3. VisionWorker statistics: VISION_STATS at the MONSTER_STATS period, frames / fps, non-negative grab / process /
+     draw ms that match the work done, bounded samples, stats()."""
 import os
 import subprocess
 import sys
@@ -124,6 +126,101 @@ class TestChildProcessCpu(unittest.TestCase):
         self.assertEqual((s["process"]["webengine_cores"], s["process"]["webengine_processes"]), (None, None))
         s = SP.StageProfiler().finish().summary()                                   # the lab tool: no new keys
         self.assertEqual(sorted(s["process"]), ["cpu_cores", "ram_mb"])
+
+
+# ------------------------------------------------------------------------------------- 3. VisionWorker statistics
+class FakeSource:
+    """n OK frames (a small black image), then SOURCE_ENDED; grab takes grab_s."""
+
+    def __init__(self, n, grab_s=0.0):
+        self.n, self.grab_s, self.i = n, grab_s, 0
+
+    def grab(self):
+        import numpy as np
+        from msbot.capture import Frame
+        from msbot.observation import CaptureStatus
+        if self.grab_s:
+            time.sleep(self.grab_s)
+        self.i += 1
+        if self.i > self.n:
+            return Frame(None, CaptureStatus.SOURCE_ENDED, "end", time.monotonic(), self.i)
+        return Frame(np.zeros((40, 60, 3), np.uint8), CaptureStatus.OK, "", time.monotonic(), self.i, True, "test")
+
+    def close(self):
+        pass
+
+
+class FakeEngine:
+    """engine.process takes process_s; the MONSTER_STATS counts are empty."""
+
+    def __init__(self, process_s=0.0):
+        self.process_s = process_s
+
+    def process(self, frame):
+        from msbot.observation import Observation
+        if self.process_s:
+            time.sleep(self.process_s)
+        return Observation(frame_id=frame.frame_id, t=frame.t, capture=frame.status)
+
+    def take_monster_stats(self):
+        from msbot.engine import _new_mon_stats
+        return _new_mon_stats()
+
+
+def run_worker(w, timeout=20):
+    w.start(); end = time.monotonic() + timeout
+    while w.running and time.monotonic() < end:
+        time.sleep(0.01)
+    return w
+
+
+class TestVisionWorkerStats(unittest.TestCase):
+    def test_windows_count_frames_and_time_each_part(self):
+        import msbot.engine as E
+        draws = []
+        w = E.VisionWorker(FakeSource(40, grab_s=0.002), FakeEngine(process_s=0.008), max_fps=0,
+                           draw=lambda img, o: (draws.append(1), time.sleep(0.003), img)[2])
+        self.assertIsNone(w.stats())                                                 # no window yet
+        with mock.patch.object(E, "STATS_EVERY_S", 0.1), self.assertLogs("msbot.engine", "INFO") as logs:
+            run_worker(w)
+        lines = [x for x in logs.output if "VISION_STATS" in x]
+        self.assertGreaterEqual(len(lines), 2, logs.output)
+        self.assertEqual(len(lines), len([x for x in logs.output if "MONSTER_STATS" in x]))   # the same period
+        s = w.stats()
+        self.assertGreater(s["frames"], 0); self.assertGreater(s["fps"], 0)
+        self.assertAlmostEqual(s["fps"], s["frames"] / s["seconds"], delta=0.02 * s["fps"])
+        self.assertGreaterEqual(s["seconds"], 0.1)
+        self.assertIn(s["draws"], (s["frames"], s["frames"] - 1))                   # every OK frame (not the end)
+        for part, low in (("grab_ms", 1.5), ("process_ms", 7.0), ("draw_ms", 2.5)):
+            q = s[part]
+            self.assertGreaterEqual(q["median"], low, (part, q))
+            self.assertTrue(0 <= q["median"] <= q["p95"] <= q["max"], (part, q))
+        self.assertTrue(0.0 < s["busy_share"] <= 1.05, s)
+        self.assertIn(f"frames {s['frames']}", lines[-1])
+
+    def test_no_draw_and_the_thread_name(self):
+        import msbot.engine as E
+        w = E.VisionWorker(FakeSource(30, grab_s=0.002), FakeEngine(process_s=0.002), max_fps=0, draw=None)
+        with mock.patch.object(E, "STATS_EVERY_S", 0.03):
+            w.start()
+            self.assertEqual(w._thread.name, SP.VISION_THREAD)                     # the profile's "vision worker"
+            run_worker(w)
+        s = w.stats()
+        self.assertIsNotNone(s)
+        self.assertIsNone(s["draw_ms"]); self.assertEqual(s["draws"], 0)
+        self.assertIn("draw - (0 drawn)", E.format_vision_stats(s))
+
+    def test_bounded_samples(self):
+        import msbot.engine as E
+        with mock.patch.object(E, "VISION_STATS_MAX", 5), mock.patch.object(E, "STATS_EVERY_S", 60.0):
+            w = E.VisionWorker(FakeSource(25), FakeEngine(), max_fps=0, draw=None)
+            run_worker(w)
+            self.assertEqual(len(w._vs["process"]), 5)                              # 26 frames, 5 kept
+            self.assertEqual(w._stats_frames, 26)                                   # counted exactly
+            w._vision_window(1.0, w._stats_frames)
+        s = w.stats()
+        self.assertEqual((s["frames"], s["process_ms"] is not None), (26, True))
+        self.assertEqual(len(w._vs["process"]), 0)                                  # a new window
 
 
 if __name__ == "__main__":
