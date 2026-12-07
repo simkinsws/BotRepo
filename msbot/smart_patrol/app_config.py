@@ -1,0 +1,164 @@
+"""The application's Smart Patrol run configuration (F-13 completion, package A2, user-approved 2026-12-07; plan
+C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md, section "F-13 completion").
+
+The app runs the VALIDATED lab configuration (B19, V3 / VM4: product mode with M5 progress goals; combat on R-B8 WITH the
+native pre-pass, and with it F1 monster goals and N1 rope jumps; HP potions; J2, the standing jump-grab; the located
+walk). A capability is off in exactly two cases, and both are NAMED in the notes (the Start confirmation and the summary
+show them):
+  (a) the user switched it off in the React settings ("off (your setting)");
+  (b) its app approval constant below is False ("off (not approved for the app ...)").
+A capability that was requested AND approved but cannot run (a configuration conflict, a missing key) REFUSES the
+Start with its reason (Resolved.refusal); it never silently drops out.
+MP potions are ALWAYS off (AGENTS D73: "MP potions stay off"): an OUTSTANDING V1 requirement, named in every note list.
+
+Nothing here sends a key or reads the screen: resolve() only reads the map's saved settings (msbot.map_settings, through
+the shared assembly.effective_config, the lab session tool's own rule)."""
+import math
+from dataclasses import dataclass, field
+
+# App capability approvals (P3 of the F-13 completion milestone): for the authorized private Cosmic lab only. Changed
+# only by a reviewed commit. False: the capability is off with a named note, never a refusal.
+APP_COMBAT_APPROVED = False
+APP_POTIONS_APPROVED = False             # HP potions only; MP potions stay off whatever this says
+APP_NATIVE_APPROVED = False
+APP_STAND_JUMP_GRAB_APPROVED = False
+APP_LOCATED_WALK_APPROVED = False
+
+MAX_SECONDS = 2400.0                     # P4: the longest app session (40 minutes; holds a >= 1,830 s long session)
+DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length
+MIN_SECONDS = 60.0                       # the shortest: shorter requests are raised to it (named in the notes)
+
+# (request / Resolved field, approval constant, the name shown to the user)
+CAPABILITIES = (("combat", "APP_COMBAT_APPROVED", "combat"),
+                ("hp_potions", "APP_POTIONS_APPROVED", "HP potions"),
+                ("native", "APP_NATIVE_APPROVED", "native R-B8 pre-pass"),
+                ("stand_jump_grab", "APP_STAND_JUMP_GRAB_APPROVED", "standing jump-grab (J2)"),
+                ("located_walk", "APP_LOCATED_WALK_APPROVED", "located walk (occlusion recovery)"))
+MP_NOTE = "MP potions off: not authorized (outstanding V1 requirement)"
+COMBAT_FOLLOWERS = "monster goals, rope jumps and progress goals: off (they follow from combat)"
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    """What the user asked for in React. The defaults ARE the validated configuration (B19): never weaker."""
+    combat: bool = True
+    hp_potions: bool = True
+    native: bool = True
+    stand_jump_grab: bool = True
+    located_walk: bool = True
+    seconds: float = DEFAULT_SECONDS
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """The effective configuration of one app run (resolve()). refusal None: it may start; else the Start is refused
+    with that text and nothing may be built."""
+    farm_cfg: object                     # msbot.farm.config.FarmConfig the session uses (the React attack key; HP only)
+    combat: bool
+    hp_potions: bool
+    native: bool
+    stand_jump_grab: bool
+    located_walk: bool
+    seconds: float
+    climb_cap: object                    # the supervised climb test cap of this length (assembly.session_limits)
+    session_keys: tuple                  # every key this configuration can press (sorted)
+    notes: tuple                         # every capability that is off and why; MP potions always named
+    refusal: object = None               # str: the Start is refused with it
+    map_id: str = ""
+    request: RunRequest = RunRequest()
+    attack_key: str = ""
+    release_keys: tuple = ()             # the key-release guard's keys this was checked against
+    approvals: tuple = ()                # ((approval constant, value at resolve time), ...)
+    configuration: dict = field(default=None, compare=False)   # session_keys.configuration_report (read-only)
+
+    def as_features(self):
+        """The summary's 'features', in the lab session tool's field names (plus the app's own capabilities)."""
+        ap = dict(self.approvals)
+        r = self.request
+        return dict(combat_requested=r.combat, potions_requested=r.hp_potions, native_requested=r.native,
+                    combat=self.combat, potions=self.hp_potions, native=self.native, notes=list(self.notes),
+                    session_keys=list(self.session_keys), release_keys=list(self.release_keys),
+                    combat_live_approved=ap.get("APP_COMBAT_APPROVED"),
+                    potions_live_approved=ap.get("APP_POTIONS_APPROVED"),
+                    native_live_approved=ap.get("APP_NATIVE_APPROVED"),
+                    configuration=self.configuration,
+                    stand_jump_grab_requested=r.stand_jump_grab, stand_jump_grab=self.stand_jump_grab,
+                    located_walk_requested=r.located_walk, located_walk=self.located_walk,
+                    hp_potions=self.hp_potions, mp_potions=False, approvals=ap, attack_key=self.attack_key,
+                    seconds_requested=r.seconds, seconds=self.seconds, climb_cap=self.climb_cap,
+                    refusal=self.refusal)
+
+
+def approved(const):
+    """The value of one approval constant NOW (read at call time, so a reviewed change - or a test's patch - counts)."""
+    return bool(globals()[const])
+
+
+def _refusals(notes):
+    """effective_config's fail-closed notes, as the reasons a requested AND approved capability cannot run."""
+    out = []
+    for n in notes:
+        for prefix, what in (("--combat / --potions off: ", "combat and HP potions cannot run: "),
+                             ("--combat off: ", "combat cannot run: "), ("--potions off: ", "HP potions cannot run: ")):
+            if n.startswith(prefix):
+                out.append(what + n[len(prefix):]); break
+    return out
+
+
+def resolve(store, map_id, request, attack_key, guard_keys):
+    """The effective configuration of an app run on catalog map `map_id` (Resolved). store: the ConfigStore whose
+    map settings hold the saved keys; request: RunRequest; attack_key: the attack key chosen in React (the session
+    presses exactly it); guard_keys: the keys the key-release guard releases. Order:
+      1. the approval constants: a capability the user switched off, or one not approved, is off WITH a named note;
+      2. assembly.effective_config(hp_only=True) with the React attack key (the lab session tool's own rule);
+      3. a capability requested and approved that cannot run REFUSES the Start: the attack key is the jump key, the
+         potion key is the attack key, the HP potion level is at or below the HP safety stop, the React attack key
+         differs from the map's SAVED attack key, no HP potion key is saved, a key the guard would not release;
+      4. the length clamped to [MIN_SECONDS, MAX_SECONDS]; the climb test cap of that length (assembly.session_limits).
+    MP potions are always off and named."""
+    from dataclasses import replace
+    from . import assembly
+    from . import session_keys as SK
+    from .executor import SessionLimits
+    approvals = tuple((const, approved(const)) for _, const, _ in CAPABILITIES)
+    on, notes = {}, []
+    for cap, const, label in CAPABILITIES:
+        if not getattr(request, cap):
+            on[cap] = False; notes.append(f"{label}: off (your setting)")
+        elif not approved(const):
+            on[cap] = False; notes.append(f"{label}: off (not approved for the app: {const} is False)")
+        else:
+            on[cap] = True
+    if not on["combat"]:
+        notes.append(COMBAT_FOLLOWERS)
+    notes.append(MP_NOTE)
+    guard = tuple(sorted(set(guard_keys)))
+    cfg, combat, potions, fc_notes, keys = assembly.effective_config(store, map_id, on["combat"], on["hp_potions"],
+                                                                     list(guard), hp_only=True, attack_key=attack_key)
+    if cfg.mp_potion_key:                                   # hp_only already did it; never an MP key (defence in depth)
+        cfg = replace(cfg, mp_potion_key="")
+    notes += [n for n in fc_notes if not n.startswith("--")]   # e.g. the map's MP key that is not used
+    refusals = _refusals(fc_notes)          # (no HP potion key saved: "no potion key is set" - the MP key is dropped)
+    lim = SessionLimits()                   # the session's own HP stop (FarmConfig.validate checks the farm one)
+    if potions and cfg.hp_potion_key and cfg.hp_potion_pct <= lim.min_hp_pct:
+        refusals.append(f"HP potions cannot run: the HP potion level ({cfg.hp_potion_pct:.0f} %) is at or below the "
+                        f"HP safety stop ({lim.min_hp_pct:.0f} %)")
+    missing = [k for k in keys if k not in guard]
+    if missing:
+        refusals.append(f"keys the key-release guard would not release: {missing}")
+    try:
+        seconds = float(request.seconds)
+    except (TypeError, ValueError):
+        seconds = DEFAULT_SECONDS
+    if math.isnan(seconds):
+        seconds = DEFAULT_SECONDS
+    clamped = min(MAX_SECONDS, max(MIN_SECONDS, seconds))
+    if clamped != seconds:
+        notes.append(f"session length {seconds:g} s set to {clamped:g} s (allowed {MIN_SECONDS:g}-{MAX_SECONDS:g} s)")
+    cap = assembly.session_limits(SessionLimits(max_seconds=clamped), clamped).max_climb_attempts
+    return Resolved(farm_cfg=cfg, combat=combat, hp_potions=potions, native=on["native"],
+                    stand_jump_grab=on["stand_jump_grab"], located_walk=on["located_walk"], seconds=clamped,
+                    climb_cap=cap, session_keys=tuple(keys), notes=tuple(notes),
+                    refusal="; ".join(refusals) if refusals else None, map_id=str(map_id), request=request,
+                    attack_key=str(attack_key), release_keys=guard, approvals=approvals,
+                    configuration=SK.configuration_report(store, map_id))

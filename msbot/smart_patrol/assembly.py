@@ -148,18 +148,23 @@ def registration_gate(frame, floor_ok, clock=time.monotonic):
                         floor_ok=floor_ok, lock_wait_s=GATE_LOCK_WAIT_S, frames=rows)
 
 
-def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False):
+def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, attack_key=None):
     """(farm settings, combat, potions, notes, the keys this session can press). Movement-only sessions use the default
     farm settings, exactly as before. Potions take the map's potion settings (msbot.map_settings) and nothing else.
     A feature whose configuration is inconsistent, or whose keys the key-release guard would not release, is turned
     off (fail closed) and the reason is reported. Combat also refuses when the map's SAVED settings name another attack
-    key than the session would press (the user's configuration is never overridden silently)."""
+    key than the session would press (the user's configuration is never overridden silently).
+    attack_key (F-13 completion A2; None = the lab tool's call, exactly as before): the key the app's run presses (the
+    React setting) - the farm settings and the executor's checks use it instead of the default; every check above
+    applies to it unchanged."""
     from dataclasses import replace
     from .. import map_settings as MS
     from ..farm.config import FarmConfig
     from . import session_keys as SK
     from .executor import ExecConfig
-    cfg, notes, saved, saved_src = FarmConfig(), [], None, None
+    base = FarmConfig() if attack_key is None else FarmConfig(key_attack=attack_key)
+    xkw = {} if attack_key is None else {"key_attack": attack_key}
+    cfg, notes, saved, saved_src = base, [], None, None
     if combat or potions:
         try:
             saved, saved_src = MS.load(store, map_id)
@@ -172,7 +177,7 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False):
             notes.append(f"MP potions off: only HP potions are approved (the map's MP key {cfg.mp_potion_key!r} is "
                          f"not used)")
             cfg = replace(cfg, mp_potion_key="")
-    x = ExecConfig(allow_attack=combat)
+    x = ExecConfig(allow_attack=combat, **xkw)
     for feature in ("combat", "potions"):
         if not (combat if feature == "combat" else potions):
             continue
@@ -189,8 +194,8 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False):
             if feature == "combat":
                 combat = False
             else:
-                potions = False; cfg = FarmConfig()
-    return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat), cfg, combat, potions)
+                potions = False; cfg = base
+    return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat, **xkw), cfg, combat, potions)
 
 
 def rb8_stats(rows, limit_s, ticks):
