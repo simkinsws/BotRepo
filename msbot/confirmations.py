@@ -1,8 +1,13 @@
 """UI-independent CONFIRMATION REQUESTS (UI architecture phase 4, user-approved 2026-11-28).
 
 The controller asks for a decision (confirm) or tells the user something (warn) through a RequestBroker instead of
-opening Qt dialogs itself. An "answerer" presents the request: today the Qt adapter (msbot/ui/qt_requests.py), the
-same QMessageBox dialogs as before.
+opening Qt dialogs itself. An "answerer" presents the request. FarmPanel's answerer is msbot.ui.prompts.broker_answerer
+(V1 React UI, 2026-12-07): the presenter active when the request is asked -
+- in the React shell (the customer interface): a modal prompt in the page (msbot/ui/shell/presenter.py); Python waits
+  in a nested event loop for the page's `prompt.answer`; a closed shell, a page that did not take the prompt, another
+  open prompt, a stale or unknown answer id or key all end WITHOUT a yes;
+- otherwise (developer windows, tests): the Qt adapter (msbot/ui/qt_requests.py), the same QMessageBox dialogs as
+  before.
 
 FAIL CLOSED: confirm() is True ONLY for an explicit, timely "yes". It is False in every other case:
 - "no" or "cancelled" (the dialog was closed);
@@ -12,7 +17,8 @@ FAIL CLOSED: confirm() is True ONLY for an explicit, timely "yes". It is False i
 An expired request is followed by a warning that nothing was started.
 
 No Qt, no gameplay logic, no safety decision here: the gates in FarmPanel.start_farm are unchanged and only ask this
-broker for the confirmation and the warnings. React stays read-only (it cannot answer)."""
+broker for the confirmation and the warnings. The page only ANSWERS a question Python asked (its yes is one button of
+that prompt); it cannot start anything by itself, and every rule above applies to its answer unchanged."""
 import itertools
 import logging
 import time

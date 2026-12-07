@@ -7,8 +7,8 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QMainWindow, QPlainTextEdit, QPushButton, QScrollArea,
                                QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from ..capture import FileSource, WindowSource
@@ -20,6 +20,7 @@ from ..overlay import draw_observation
 from .calibration import CalibrationDialog
 from .farm_panel import FarmPanel
 from .. import release
+from . import prompts as P
 from ..settings_model import SettingsModel
 from .settings_binding import bind
 from .game_overlay import GameOverlay, heights_for
@@ -149,7 +150,7 @@ class MainWindow(QMainWindow):
     def switch_profile(self, name):
         p, err = self.store.load_profile(name)
         if err:
-            QMessageBox.warning(self, "Profile", err)
+            P.warning("Profile", err, self)
         self.profile = p
         if self.engine:
             self.engine.set_profile(p)
@@ -161,11 +162,12 @@ class MainWindow(QMainWindow):
         log.info("profile %r active (%d templates, %d monsters)", p.name, len(p.templates), len(p.monsters))
 
     def new_profile(self):
-        name, ok = QInputDialog.getText(self, "New profile", "Name (letters, digits, space, - or _):")
+        name = P.text_input("New profile", "Name (letters, digits, space, - or _):", parent=self)
+        ok, name = name is not None, name or ""
         if ok and NAME_RE.match(name.strip()):
             name = name.strip()
             if name in self.store.list_profiles():
-                QMessageBox.warning(self, "New profile", f"Profile '{name}' already exists."); return
+                P.warning("New profile", f"Profile '{name}' already exists.", self); return
             src = self.profile
             if src.template("character_left") is not None or src.template("character_right") is not None:
                 copy = self.ask_copy(src.name)
@@ -176,14 +178,14 @@ class MainWindow(QMainWindow):
                 self.store.save_profile(p)
             self._load_profile_list(p.name)
         elif ok:
-            QMessageBox.warning(self, "New profile", "Invalid name.")
+            P.warning("New profile", "Invalid name.", self)
 
     def ask_copy(self, src_name):              # replaceable in tests
-        return QMessageBox.question(
-            self, "New profile (new map)",
+        return P.confirm(
+            "New profile (new map)",
             f"Copy your character, HP/MP bars, minimap and attack settings from '{src_name}'?\n\nMonsters, edges, "
             "map scale and HP-bar heights belong to the map and are NOT copied: calibrate this map's monsters, set the "
-            "edges, and walk a little so the map scale is measured.") == QMessageBox.StandardButton.Yes
+            "edges, and walk a little so the map scale is measured.", self)
 
     def save_profile(self):
         try:
@@ -192,7 +194,7 @@ class MainWindow(QMainWindow):
             from .. import character_profile as CP              # step 4: keep the map-independent character in step
             CP.save_from_window(self.store, self.profile)
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, "Save", str(e)); return False
+            P.warning("Save", str(e), self); return False
         self.statusBar().showMessage(f"Profile '{self.profile.name}' saved.", 4000)
         return True
 
@@ -245,7 +247,7 @@ class MainWindow(QMainWindow):
         try:
             src = self._make_source()
         except (ValueError, RuntimeError, OSError) as e:
-            QMessageBox.warning(self, "Start", str(e)); return
+            P.warning("Start", str(e), self); return
         self.engine = PerceptionEngine(self.profile)
         from .. import maplib
         if maplib.lab_mode():                            # D46 option B: Cosmic lab only; Classic unchanged
@@ -272,9 +274,8 @@ class MainWindow(QMainWindow):
                 self.settings_model.set("overlay", False, source=self.overlay_chk)   # signals were blocked
                 self.settings["overlay"] = False
                 if not quiet:
-                    QMessageBox.information(self, "Detection overlay", "Windows could not hide the markers from the bot's "
-                                            "screen capture (needs Windows 10 version 2004 or newer), so they stay in "
-                                            "the preview here.")
+                    P.info("Detection overlay", "Windows could not hide the markers from the bot's screen capture "
+                           "(needs Windows 10 version 2004 or newer), so they stay in the preview here.", self)
                 self.view.setVisible(True)
                 return False
             self.game_overlay = ov
@@ -399,6 +400,13 @@ class MainWindow(QMainWindow):
         """Lab only, display only: the self-service map-title calibration dialog (msbot.map_titles)."""
         if self.geometry is None:
             return None
+        try:                                     # the Map Calibration wizard (modern look): developer interface only
+            from .modern.map_title_wizard import MapTitleWizard
+        except ImportError as e:                 # the customer build ships no msbot.ui.modern (QFluentWidgets)
+            log.warning("map title wizard unavailable: %s", e)
+            P.warning("Calibrate map title", "The map title wizard is not part of this build: it belongs to the "
+                      "developer interface (lab only). Nothing was changed.", self)
+            return None
         from ..geometry_catalog import Catalog
         from ..map_titles import MapTitleStore
         store = MapTitleStore()
@@ -415,7 +423,6 @@ class MainWindow(QMainWindow):
 
         def changed():
             self.geometry.catalog.reload_titles(); self.geo_title.reset("map titles changed")
-        from .modern.map_title_wizard import MapTitleWizard           # the Map Calibration wizard (modern look)
         dlg = MapTitleWizard(self.geometry.catalog, store, grab, client=self.GEO_CLIENT, on_change=changed, parent=self,
                              connect=self.start, connected=lambda: self.worker is not None and self.worker.running)
         dlg.exec()
@@ -521,15 +528,15 @@ class MainWindow(QMainWindow):
         if frame is None and self.file_path:
             frame = FileSource(self.file_path, scale_to_game=self.scale_chk.isChecked()).grab().image
         if frame is None:
-            QMessageBox.information(self, "Calibration", "Connect to the game first (Connect on the Dashboard) so there is a "
-                                                       "frame to calibrate on.")
+            P.info("Calibration", "Connect to the game first (Connect on the Dashboard) so there is a frame to "
+                   "calibrate on.", self)
             return
         dlg = self.calibration_factory(self.profile, frame, grab_frame=self._current_frame, parent=self)
         if dlg.exec():
             try:
                 self.profile = dlg.result_profile()
             except ValueError as e:
-                QMessageBox.warning(self, "Calibrate", str(e)); return
+                P.warning("Calibrate", str(e), self); return
             if self.engine:
                 self.engine.set_profile(self.profile)
             self.save_profile()
@@ -538,7 +545,7 @@ class MainWindow(QMainWindow):
     def monster_wizard(self):
         """Semi-automatic monster calibration (box, fight 45 s, confirm). Needs the live capture; never sends input."""
         if self.worker is None or not self.worker.running:
-            QMessageBox.information(self, "Monster Wizard", "Connect to the game first (Connect on the Dashboard) so the wizard can see the game."); return None
+            P.info("Monster Wizard", "Connect to the game first (Connect on the Dashboard) so the wizard can see the game.", self); return None
         if getattr(self, "farm", None) is not None:
             self.farm.stop_farm("Monster Wizard opened")          # the user fights by hand: the bot must be idle
         from .monster_wizard import MonsterWizard
@@ -553,7 +560,7 @@ class MainWindow(QMainWindow):
     def diagnostics(self):
         r = self.worker.latest() if self.worker else None
         if r is None:
-            QMessageBox.information(self, "Startup checks", "Connect to the game first (Connect on the Dashboard)."); return None
+            P.info("Startup checks", "Connect to the game first (Connect on the Dashboard).", self); return None
         checks = startup_checks(r.obs)
         mark = {True: "PASS", False: "FAIL", None: "n/a "}
         text = "\n".join(f"[{mark[p]}] {n}: {d}" for n, p, d in checks)
@@ -564,7 +571,7 @@ class MainWindow(QMainWindow):
             text += f"\n\nSnapshot saved to:\n{folder}"
         else:
             text += f"\n\nNo snapshot was saved ({full or 'diagnostic recording is off'})."
-        QMessageBox.information(self, "Startup checks", text)
+        P.info("Startup checks", text, self)
         return checks
 
     # ------------------------------------------------------------------ live update (UI thread, ~30 Hz)

@@ -141,7 +141,7 @@ class TestMainWindowToggle(unittest.TestCase):
     def test_refused_protection_keeps_the_preview(self):
         w = self.window()
         w.overlay_factory = lambda: GameOverlay(win32=FakeU32(False))
-        with mock.patch("msbot.ui.main_window.QMessageBox") as box:
+        with mock.patch("msbot.ui.qt_requests.QMessageBox") as box:
             self.assertFalse(w.set_overlay(True))
             box.information.assert_called_once()
         self.assertIsNone(w.game_overlay); self.assertFalse(w.overlay_chk.isChecked())

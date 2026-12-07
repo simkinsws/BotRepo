@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QSpinBox)
+                               QLineEdit, QPushButton, QSpinBox)
 
 from .. import notify
 from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
@@ -37,7 +37,7 @@ def guard_keys(cfg):
 from ..confirmations import RequestBroker
 from .. import release
 from ..settings_model import SettingsModel
-from .qt_requests import qt_answerer
+from . import prompts as P
 from .settings_binding import bind
 
 class FarmPanel(QGroupBox):
@@ -51,7 +51,7 @@ class FarmPanel(QGroupBox):
         self.cfg = load_farm(self._profile_dir())
         self._saved_bounds = self._bounds_key(self.cfg)
         # phase 4: decisions / notices go through a UI-independent broker (fail closed); Qt shows the same dialogs
-        self.requests = RequestBroker(qt_answerer(self))
+        self.requests = RequestBroker(P.broker_answerer(self))    # the active presenter: React page or Qt dialog
         self.confirm = self.requests.confirm            # True only for an explicit, timely Yes
         self.warn = self.requests.warn
         self.input_blocked = input_blocked_reason                   # replaceable in tests
@@ -141,11 +141,10 @@ class FarmPanel(QGroupBox):
         self.alert_topic.setText(notify.suggest_topic())
         if self.save_topic():
             nl = chr(10)
-            QMessageBox.information(self, "Phone alerts", "1. Install the free app 'ntfy' on your phone." + nl +
-                                    "2. Tap + (subscribe to topic) and type exactly:" + nl + nl +
-                                    self.settings_model.alert_topic + nl + nl +
-                                    "3. Press Test here. Keep the name private: anyone who knows it can read the "
-                                    "alerts.")
+            P.info("Phone alerts", "1. Install the free app 'ntfy' on your phone." + nl +
+                   "2. Tap + (subscribe to topic) and type exactly:" + nl + nl +
+                   self.settings_model.alert_topic + nl + nl +
+                   "3. Press Test here. Keep the name private: anyone who knows it can read the alerts.", self)
 
     def test_push(self):
         if not self.save_topic():
@@ -154,8 +153,8 @@ class FarmPanel(QGroupBox):
         if not t:
             self.warn("Set a channel name first (press New)."); return
         ok, detail = self.push(t, "MS Farm Bot test", "Test alert - phone alerts work.", priority="default", wait=True)
-        (QMessageBox.information if ok else QMessageBox.warning)(
-            self, "Phone alerts", "Test sent - did your phone show it?" if ok else f"Sending failed: {detail}")
+        (P.info if ok else P.warning)(
+            "Phone alerts", "Test sent - did your phone show it?" if ok else f"Sending failed: {detail}", self)
 
     def check_lie_detector(self):
         """Twice a second while the farm loop runs: is the Lie Detector window on screen?"""

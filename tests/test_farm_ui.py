@@ -189,7 +189,7 @@ class TestNewMapSetup(_Base):
         self.assertIn("NOT measured", w.farm.setup_text())                         # fresh profile: scale unknown
         self.assertIn("edges NOT set", w.farm.setup_text())
         w.ask_copy = lambda src: True
-        with mock.patch("msbot.ui.main_window.QInputDialog.getText", return_value=("ellinia", True)):
+        with mock.patch("msbot.ui.qt_requests.QInputDialog.getText", return_value=("ellinia", True)):
             w.new_profile()
         self.assertEqual(w.profile.name, "ellinia")
         self.assertTrue(any(k.startswith("character_") for k in w.profile.templates))

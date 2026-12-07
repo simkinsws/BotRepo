@@ -62,7 +62,7 @@ class Bound(unittest.TestCase):
         # the app's own modal notice when the on-game overlay cannot be created (always so on the offscreen test
         # platform) would block the test run: record it instead
         from unittest import mock
-        pt = mock.patch("msbot.ui.main_window.QMessageBox.information"); self.info = pt.start(); self.addCleanup(pt.stop)
+        pt = mock.patch("msbot.ui.qt_requests.QMessageBox.information"); self.info = pt.start(); self.addCleanup(pt.stop)
         self.assertIs(self.f.settings_model, self.m)
 
     def widgets(self):

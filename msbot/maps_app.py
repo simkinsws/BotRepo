@@ -43,10 +43,10 @@ def prepare_data(store, parent=None):
         return True
     except OSError as e:
         logging.getLogger("msbot.maps").error("data backup failed: %s", e)
-        from PySide6.QtWidgets import QMessageBox
-        QMessageBox.critical(parent, "MS Farm Bot", "Your setup could not be backed up before this update, so the "
-                             f"bot will not start.\n\n{e}\n\nFree some disk space and start the bot again. Nothing "
-                             "was changed.")
+        from .ui import prompts                   # before any window exists: a native message box
+        prompts.native_message("MS Farm Bot", "Your setup could not be backed up before this update, so the bot will "
+                               f"not start.\n\n{e}\n\nFree some disk space and start the bot again. Nothing was "
+                               "changed.")
         return False
 
 
@@ -239,10 +239,14 @@ class MapSession:
     def _ask(self, text):
         if self.ask_save:
             return self.ask_save(text)
-        from PySide6.QtWidgets import QMessageBox
-        B = QMessageBox.StandardButton
-        r = QMessageBox.question(self.window, "Change map", text, B.Save | B.Discard | B.Cancel, B.Save)
-        return {B.Save: "save", B.Discard: "discard"}.get(r, "cancel")
+        from .ui import prompts as P              # the active presenter: a Qt box, or the React shell's page
+        B = P.Button
+        r = P.choice("Change map", text, (B("save", "Save", "primary"), B("discard", "Discard", "destructive"),
+                                          B("cancel", "Cancel", "cancel")), default_key="save", parent=self.window)
+        return r if r in ("save", "discard") else "cancel"    # closed, timed out, unanswered: cancel (nothing lost)
+
+    def _closing(self, w):
+        """Change map: the window `w` is about to close (stopped, saved if asked). A shell detaches from it here."""
 
     def change_map(self):
         """Stop farming and capture, offer to save unsaved calibration, close the window, show the chooser again."""
@@ -260,6 +264,7 @@ class MapSession:
         app = QApplication.instance()
         app.setQuitOnLastWindowClosed(False)         # the chooser comes next; closing this window must not quit
         try:
+            self._closing(w)
             w.close(); w.deleteLater(); self.window = None
             if not self.choose():
                 app.quit()
@@ -280,11 +285,12 @@ def main(argv=None):
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv if argv is None else argv)
     from . import single_instance
     if not single_instance.acquire():                              # same lock as the old launcher: never two bots
-        QMessageBox.critical(None, "MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
+        from .ui import prompts
+        prompts.native_message("MS Farm Bot", "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
         return 1
     release.migrate_user_data()                   # release, first start: copy the user's set-up (development: nothing)
     if not prepare_data(store):

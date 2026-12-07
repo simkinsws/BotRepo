@@ -6,10 +6,11 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QVBoxLayout)
 
 from .. import maplib
+from . import prompts as P
 from ..config import monster_key
 from .widgets import to_qimage
 
@@ -31,6 +32,30 @@ def pretty(name):
     return name.replace("_", " ").capitalize()
 
 
+def user_profile(store, pack):
+    """The user's saved profile for this map, or None."""
+    if pack.id in store.list_profiles():
+        return store.load_profile(pack.id)[0]
+    return None
+
+
+def monster_rows(store, pack):
+    """The chooser's monster list of one map: [(name, label, picture BGR or None, ticked)] - the pack's monsters, then
+    the ones the user added; ticked = the user's previous choice, else the pack default. Shared by this dialog and
+    the React shell's chooser (msbot/ui/shell/session.py)."""
+    mine = user_profile(store, pack)
+    prev = {m.name: m for m in (mine.monsters if mine else ())}
+    rows = [(m, pack.photos.get(m.name, pack.templates.get(monster_key(m.name, "left"))), False) for m in pack.monsters]
+    rows += [(m, mine.templates.get(monster_key(m.name, "left")), True)
+             for m in (mine.monsters if mine else ()) if m.name not in maplib.pack_monster_names(pack)]
+    out = []
+    for m, pic, added in rows:
+        label = pretty(m.name) + (f"  (pose of {pretty(m.group)})" if m.group and m.group != m.name else "")
+        label += "  - added by you" if added else ""
+        out.append((m.name, label, pic, prev.get(m.name, m).enabled))
+    return out
+
+
 class MapChooser(QDialog):
     """grab: callable -> BGR frame of the game window or None (tests inject one).
     After exec() == Accepted: self.profile is the user's profile for the chosen map (already saved)."""
@@ -38,8 +63,8 @@ class MapChooser(QDialog):
     def __init__(self, store, packs, grab=None, old_store=None, parent=None, confirm=None, warn=None):
         super().__init__(parent)
         self.store, self.packs, self.grab_game, self.old_store = store, packs, grab, old_store
-        self.confirm = confirm or (lambda t: QMessageBox.question(self, "MS Farm Bot", t) == QMessageBox.Yes)
-        self.warn = warn or (lambda t: QMessageBox.information(self, "MS Farm Bot", t))
+        self.confirm = confirm or (lambda t: P.confirm("MS Farm Bot", t, self))
+        self.warn = warn or (lambda t: P.info("MS Farm Bot", t, self))
         self.profile = None
         self.setWindowTitle("MS Farm Bot - choose your map")
         self.resize(760, 560)
@@ -88,9 +113,7 @@ class MapChooser(QDialog):
         return self.packs[r] if 0 <= r < len(self.packs) else None
 
     def _user_profile(self, pack):
-        if pack.id in self.store.list_profiles():
-            return self.store.load_profile(pack.id)[0]
-        return None
+        return user_profile(self.store, pack)
 
     def _show(self, _row=None):
         p = self.pack
@@ -100,19 +123,11 @@ class MapChooser(QDialog):
         self.notes.setText(("DRAFT - built from recordings, not tested in the game yet. Start in Practice mode.\n\n"
                             if p.draft else "") + p.notes)
         self.mons.clear()
-        mine = self._user_profile(p)
-        prev = {m.name: m for m in (mine.monsters if mine else ())}
-        rows = [(m, p.photos.get(m.name, p.templates.get(monster_key(m.name, "left"))), False) for m in p.monsters]
-        rows += [(m, mine.templates.get(monster_key(m.name, "left")), True)
-                 for m in (mine.monsters if mine else ()) if m.name not in maplib.pack_monster_names(p)]
-        for m, pic, added in rows:
-            shown = prev.get(m.name, m)
-            label = pretty(m.name) + (f"  (pose of {pretty(m.group)})" if m.group and m.group != m.name else "")
-            label += "  - added by you" if added else ""
+        for name, label, pic, ticked in monster_rows(self.store, p):
             it = QListWidgetItem(QIcon(_pix(pic, 56, 56)), label)
-            it.setData(Qt.UserRole, m.name)
+            it.setData(Qt.UserRole, name)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Checked if shown.enabled else Qt.Unchecked)
+            it.setCheckState(Qt.Checked if ticked else Qt.Unchecked)
             self.mons.addItem(it)
 
     def enabled_names(self):

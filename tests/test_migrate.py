@@ -54,7 +54,7 @@ class TestBackup(unittest.TestCase):
         from msbot import maps_app
         store = ConfigStore(tmpdir(self) / "data_maps")
         with mock.patch.object(migrate, "backup_once", side_effect=OSError("disk full")), \
-                mock.patch("PySide6.QtWidgets.QMessageBox.critical") as box:
+                mock.patch("msbot.ui.prompts.native_message") as box:
             self.assertFalse(maps_app.prepare_data(store))
         box.assert_called_once()
 

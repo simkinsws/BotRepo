@@ -155,7 +155,7 @@ class TestWalkRun(_Base):
         self.assertFalse(w.settings_model.diagnostic_recording); self.assertFalse(w.farm.recorder.active)
         self.assertIsNone(w.worker._diag)                                   # the every-frame recorder did not start
         MainWindow._sync_smart_patrol_dry(w); self.assertIsNone(w.sp_dry)   # the decision log did not start
-        with mock.patch("msbot.ui.main_window.QMessageBox"):
+        with mock.patch("msbot.ui.qt_requests.QMessageBox"):
             self.assertIsNotNone(w.diagnostics())                           # the start-up checks run; no snapshot
         w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
         w.farm.on_lie_detector(w.worker.latest().image, 0.99, (10, 10))     # the stop and the alarm; no screenshot
