@@ -5,12 +5,24 @@ application's Smart Patrol run (msbot/smart_patrol/app_run.py).
 
 Only the parts both need: the recording keyboard, the map's registration, one frame's registration + reference marker,
 and the controller + session construction. Everything lab-only stays in the tool (its lab environment defaults, the
-gates, the key-release guard, R-B8, the loop, the cleanup and the summary). Nothing here sends a key: the session is
+input gates, the key-release guard, the loop, the cleanup and the summary). Nothing here sends a key: the session is
 given the InputEngine its caller built. Collaborators are imported inside the functions (resolved at call time), so the
-tests' patches of msbot.smart_patrol.controller.Controller / executor.SmartPatrolSession reach them."""
+tests' patches of msbot.smart_patrol.controller.Controller / executor.SmartPatrolSession / msbot.map_settings.load
+reach them.
+
+F-13 completion (package A1, 2026-12-07): the tool's pure helpers the app's run also needs moved here UNCHANGED - the
+registration START gate (registration_gate and its GATE_* constants), the R-B8 log statistics (rb8_stats) and the
+effective key configuration (effective_config). The tool re-exports the SAME objects (its behaviour and tests do not
+change; no msbot module imports tools). session_limits: the climb test cap's rate for sessions longer than 300 s (the
+rule of ms/lab-long-session 45345d9, reused; that branch is not merged)."""
 import time
 from collections import deque
 from dataclasses import replace
+
+GATE_FRAMES, GATE_NEED = 6, 5      # start gate: registration frames examined after the minimap lock / confirmed ones needed
+GATE_LOCK_WAIT_S = 2.0             # start gate: longest wait for the minimap rectangle lock - then refused
+GATE_MAX_FRAMES = 120              # backstop: the sampling always ends (a clock that does not advance)
+CLIMB_CAP_PER_S = 300.0            # the supervised climb TEST cap was sized for sessions of at most this length
 
 
 class RecordingKeyboard:
@@ -79,3 +91,117 @@ def no_key_limits(lim):
     no progress, the climb-attempt cap and the session time cap (nothing moves the character, so they cannot hold);
     every other guard (E-stop, Lie Detector, focus, character lost, HP, stale / stalled capture, map) stays."""
     return replace(lim, max_seconds=1e9, max_climb_attempts=None, no_move_s=1e9, no_progress_s=1e9)
+
+
+def session_limits(limits, seconds):
+    """The supervised climb TEST cap (SessionLimits.max_climb_attempts: a test bound and a normal batch end, not a
+    safety stop) counts per session and was sized for sessions of at most CLIMB_CAP_PER_S. A longer session keeps the
+    same RATE: the cap once per started CLIMB_CAP_PER_S. Shorter sessions and product behaviour (None) are unchanged,
+    and every other limit is untouched."""
+    if seconds <= CLIMB_CAP_PER_S or limits.max_climb_attempts is None:
+        return limits
+    import math
+    return replace(limits, max_climb_attempts=limits.max_climb_attempts * math.ceil(seconds / CLIMB_CAP_PER_S))
+
+
+def registration_gate(frame, floor_ok, clock=time.monotonic):
+    """START GATE sampling (read-only): does the frozen geometry of the session's map register on the live minimap?
+    frame() -> (capture frame, observation, registration (dx, dy, score) or None), as the session loop uses it.
+
+    Rule: of the GATE_FRAMES frames starting with the first one on which the perception engine reports a LOCKED minimap
+    rectangle, at least GATE_NEED must have a registration score >= floor_ok. That is the evidence and the count the
+    gate always required (8 start frames, >= 5 confirmed; the rectangle lock needs 3 identical detections, so at most 6
+    of the 8 could ever be confirmed: 5 of 6). What changed (2026-12-02, HHG2_START_GATE_INVESTIGATION.md): frames
+    taken while the rectangle is still being ACQUIRED are no longer counted as "the map does not match". On HHG II the
+    automatic rectangle alternates between candidates at start-up; the lock often came after 3-7 frames and the correct
+    map was refused about half the time (recorded starts: 121 of 205 passed).
+    Fail closed, as before: no lock within GATE_LOCK_WAIT_S -> refused; another map, a hidden minimap or a scene box
+    locked as the minimap never reach the score -> refused. ONE window, no retry; no threshold changed.
+
+    Returns (ok, record). The record is written to summary.json ('gate_check'): the decision, its reason, and for every
+    sampled frame the time, the rectangle (or why there is none), the offset, the score and whether it counted - a
+    refusal can be explained from the log alone."""
+    t0, rows, lock, ended = clock(), [], None, None
+    while ended is None:
+        _, o, off = frame()
+        t = clock() - t0
+        mm = getattr(o, "minimap", None)
+        ok = bool(mm is not None and off is not None and off[2] >= floor_ok)
+        rows.append(dict(t=round(t, 3), rect=None if mm is None else [int(v) for v in mm.rect],
+                         detail=None if mm is not None else (getattr(o, "minimap_detail", "") or "")[:100],
+                         offset=None if off is None else [int(off[0]), int(off[1])],
+                         score=None if off is None else round(float(off[2]), 4), confirmed=ok))
+        if lock is None and mm is not None:
+            lock = len(rows) - 1
+        if lock is not None:
+            if len(rows) - lock >= GATE_FRAMES:
+                ended = "sampled"
+        elif t >= GATE_LOCK_WAIT_S:
+            ended = f"no minimap rectangle locked within {GATE_LOCK_WAIT_S:.1f} s"
+        elif len(rows) >= GATE_MAX_FRAMES:
+            ended = f"no minimap rectangle locked within {GATE_MAX_FRAMES} frames"
+    n = sum(r["confirmed"] for r in rows[lock:]) if lock is not None else 0
+    passed = ended == "sampled" and n >= GATE_NEED
+    reason = (ended if ended != "sampled" else
+              f"registration confirmed on {n} of the {GATE_FRAMES} frames after the minimap lock (needs {GATE_NEED})")
+    return passed, dict(ok=passed, reason=reason, lock_frame=lock, confirmed=n, need=GATE_NEED, of=GATE_FRAMES,
+                        floor_ok=floor_ok, lock_wait_s=GATE_LOCK_WAIT_S, frames=rows)
+
+
+def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False):
+    """(farm settings, combat, potions, notes, the keys this session can press). Movement-only sessions use the default
+    farm settings, exactly as before. Potions take the map's potion settings (msbot.map_settings) and nothing else.
+    A feature whose configuration is inconsistent, or whose keys the key-release guard would not release, is turned
+    off (fail closed) and the reason is reported. Combat also refuses when the map's SAVED settings name another attack
+    key than the session would press (the user's configuration is never overridden silently)."""
+    from dataclasses import replace
+    from .. import map_settings as MS
+    from ..farm.config import FarmConfig
+    from . import session_keys as SK
+    from .executor import ExecConfig
+    cfg, notes, saved, saved_src = FarmConfig(), [], None, None
+    if combat or potions:
+        try:
+            saved, saved_src = MS.load(store, map_id)
+        except Exception as e:                                       # unreadable settings: neither feature
+            notes.append(f"--combat / --potions off: the map's settings could not be read ({type(e).__name__}: {e})")
+            combat = potions = False
+    if potions:
+        cfg = SK.with_potions(cfg, saved)
+        if hp_only and cfg.mp_potion_key:            # the real game window: HP potions only (the user's approval)
+            notes.append(f"MP potions off: only HP potions are approved (the map's MP key {cfg.mp_potion_key!r} is "
+                         f"not used)")
+            cfg = replace(cfg, mp_potion_key="")
+    x = ExecConfig(allow_attack=combat)
+    for feature in ("combat", "potions"):
+        if not (combat if feature == "combat" else potions):
+            continue
+        why = SK.problems(x, cfg, combat=feature == "combat", potions=feature == "potions")
+        if feature == "combat" and saved_src == "map settings" and saved.key_attack != cfg.key_attack:
+            why.append(f"the map's saved attack key {saved.key_attack!r} differs from the key the session would press "
+                       f"({cfg.key_attack!r})")
+        keys = SK.session_keys(x, cfg, combat=feature == "combat", potions=feature == "potions")
+        missing = [k for k in keys if k not in guard_keys]
+        if missing:
+            why.append(f"keys the key-release guard would not release: {missing}")
+        if why:
+            notes.append(f"--{feature} off: " + "; ".join(why))
+            if feature == "combat":
+                combat = False
+            else:
+                potions = False; cfg = FarmConfig()
+    return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat), cfg, combat, potions)
+
+
+def rb8_stats(rows, limit_s, ticks):
+    """--rb8-log summary. rows: (picture age s or None, R-B8 status or None, detection ms or None) per decision tick."""
+    ages = sorted(a * 1000 for a, _, _ in rows if a is not None)
+    det = sorted(d for _, _, d in rows if d)
+    q = lambda v, p: round(v[min(len(v) - 1, int(p * len(v)))], 1) if v else None                    # noqa: E731
+    over = sum(1 for a, _, _ in rows if a is not None and a > limit_s)
+    unusable = sum(1 for a, s, _ in rows if a is None or s not in ("ok", "partial") or a > limit_s)
+    n = max(1, len(rows))
+    return dict(ticks=ticks, logged=len(rows), with_picture=len(ages), limit_ms=round(limit_s * 1000),
+                picture_age_ms=dict(median=q(ages, .5), p95=q(ages, .95), max=q(ages, 1.0)),
+                over_limit_share=round(over / n, 4), unusable_share=round(unusable / n, 4),
+                detection_ms=dict(median=q(det, .5), p95=q(det, .95)))
