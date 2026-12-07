@@ -62,6 +62,7 @@ from tests.test_smart_patrol_app_run_input import FakeRb8  # noqa: E402
 from tests.test_ui import pump  # noqa: E402
 
 FSOE, HHG1, HHG2, MG = "100040000", "104040000", "104040001", "104030001"   # MG: geometry, no recognition title
+TITLED = frozenset({FSOE, HHG1, HHG2})                     # the maps with a recognition title in these tests
 KB = "msbot.ui.farm_panel.Win32Keyboard"
 HWND = 101                                                   # FakeApi's window
 IMAGES = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".mp4", ".avi", ".npy")
@@ -184,7 +185,12 @@ class _Panel(_Base):
         self.calls, self.runs, self.run_start_error, self.search_at_start = [], [], None, None
         self.rb8s = []
 
-    def make(self, mid=FSOE, lab=None, size=(1366, 768)):
+    def make(self, mid=FSOE, lab=None, size=(800, 600)):
+        """The window on a fake game window of `size`. The default is a realistic Smart Patrol state (0.1.3 finding 6:
+        Smart Patrol runs only on the Cosmic client): an 800x600 window, which msbot.client identifies as Cosmic, and,
+        for a map with a recognition title, that title VERIFIED - the game shows the window's map (w.live_map injected,
+        as the live title check reports it; a test that needs another title state sets its own). A test that needs
+        Classic passes size=(1366, 768) explicitly (then nothing is injected: the title check does not run there)."""
         self.api = FakeApi(size=size)
         w = self.w = self.window(lambda: WindowSource("MapleStory", api=self.api))
         f = w.farm
@@ -201,6 +207,8 @@ class _Panel(_Base):
         w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
         f.mode.setCurrentIndex(f.mode.findData("smart_patrol")); f.watching.setChecked(True)
         w.map_id = mid
+        if mid in TITLED and tuple(size) == (800, 600):              # Cosmic: the game shows the window's map
+            w.live_map = lambda: ("VERIFIED", w.map_id, TITLED) if w.map_id in TITLED else ("NONE", None, TITLED)
         self.save_map(mid)
         self.kbm = mock.MagicMock()
         self.kbm.down.side_effect = lambda k: self.calls.append(f"down {k}")
@@ -820,7 +828,7 @@ class TestIdentity(_Panel):
         self.assertEqual(w.farm.smart_patrol_map(), (None, FarmPanel.SP_NO_MAP))
         w.map_id = "999999999"
         self.assertEqual(w.farm.smart_patrol_map(), (None, FarmPanel.SP_NO_MAP))
-        del w.live_map                                                  # the real one: Classic client (1366x768)
+        del w.live_map                                                  # the real one; the client patched not Cosmic
         with mock.patch("msbot.maplib.lab_mode", return_value=False), \
                 mock.patch("msbot.client.is_cosmic", return_value=False):
             self.assertFalse(w.titles_on()); self.assertIsNone(w.live_map()); self.assertIsNone(w.map_observed())

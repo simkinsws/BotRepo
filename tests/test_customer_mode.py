@@ -17,6 +17,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from msbot import client as game_client  # noqa: E402
 from msbot import release  # noqa: E402
 from msbot.capture import WindowSource  # noqa: E402
 from msbot.farm import lab_verification as LV  # noqa: E402
@@ -79,9 +80,19 @@ class TestModeRules(unittest.TestCase):
                 self.assertEqual(got, ok, env)
 
 
+def not_identified(test):
+    """The game client not identified (Automatic, no window measured) for this test, restored after it. msbot.client is
+    process-wide and only a capture of a game window sets it, so a test whose window does not capture one says which
+    client it means (0.1.3 finding 6: a client identified as Classic has no Smart Patrol map)."""
+    manual, size = game_client.manual(), game_client.measured()
+    test.addCleanup(game_client.observe, size); test.addCleanup(game_client.set_manual, manual)
+    game_client.set_manual(game_client.AUTO); game_client.observe(None)
+
+
 class TestCustomerStart(_Base):
     def window_on_game(self):
-        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+        """A started window on an 800x600 fake game window: an identified Cosmic client, Smart Patrol's client."""
+        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi(size=(800, 600))))
         w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
         p = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); self.kb = p.start(); self.addCleanup(p.stop)
         return w
@@ -150,6 +161,7 @@ class TestCustomerStart(_Base):
             w.stop()
 
     def test_the_map_identity(self):
+        not_identified(self)                                                         # not connected: not identified
         with configuration():
             w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
             f = w.farm
@@ -202,6 +214,7 @@ class TestFacadeTile(_Base):
         from msbot.ui.shell.facade import AppFacade
         from tests import synthetic as SY
         from tests.test_ui import Loop
+        not_identified(self)                                    # a picture source, no game window: not identified
         with configuration():
             w = self.window(lambda: Loop(SY.scene()))
             a = AppFacade(w, later=lambda ms, fn: None)

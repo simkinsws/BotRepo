@@ -334,6 +334,21 @@ class TestM3ManualChoice(Base):
             self.assertEqual(w.farm.sp_identity(), ("ok", HHG2, None))
             self.assertEqual(MF.sp_status(w)["text"], "Recognised from the minimap title (checked live)")
 
+    def test_a_hand_choice_stays_smart_patrols_map_while_the_client_is_not_identified(self):
+        """Finding 6: only a client IDENTIFIED as Classic loses Smart Patrol's map. While the client is not identified
+        (here the game window is not found: capture.WindowSource.grab observes no size) the hand-chosen map stays Smart
+        Patrol's map and the Smart Patrol tile says so ("Map geometry: ready", never "No map geometry"); the later gates
+        decide. The same window identified as Classic by its size: refused (SP_CLASSIC)."""
+        s, _, ok = self.open(MG)
+        self.assertTrue(ok)
+        w = s.window
+        game_client.observe(None)                                                   # no game window: not identified
+        self.assertIsNone(game_client.client()); self.assertFalse(w.titles_on())
+        self.assertEqual(w.farm.smart_patrol_map(), (MG, None))
+        self.assertEqual(self.tiles(w)["area"], ("Map geometry: ready", f"Map {MG}"))
+        game_client.observe(CLASSIC)                                                # identified as Classic by size
+        self.assertEqual(w.farm.smart_patrol_map(), (None, w.farm.SP_CLASSIC))
+
     def test_the_game_showing_another_map_is_asked_and_no_opens_nothing(self):
         self.answer["confirm"] = False
         s, bp, ok = self.open(MG, frames=[game(img("hhg2_a")), game(img("hhg2_b"))])
@@ -666,14 +681,13 @@ class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
 
     Case: Henesys Hunting Ground II identified at start-up (apply_identity: the window's map = 104040001), then the user
     sets Settings > Game client = Classic while the game window stays 800x600. titles_on() is then False, live_map() None,
-    and sp_identity (unchanged, section 2.3) answers 'off' for the window's map - so Smart Patrol HAS a map and the
-    registration start gate is the only map check. In 0.1.2 this Start was refused (no Smart Patrol map: map_id was never
-    set outside the lab, and the pack link already requires a Cosmic client).
+    and sp_identity (unchanged, section 2.3) answers 'off' for the window's map. In 0.1.2 this Start was refused (no Smart
+    Patrol map: map_id was never set outside the lab, and the pack link already requires a Cosmic client).
 
-    OPEN - this test records what Start does TODAY; it is NOT the wanted behaviour. Refusing it needs FarmPanel._sp_chosen
-    to apply its Cosmic-client rule to the window's map id as it does to the pack link - FarmPanel is Smart Patrol's
-    identity rule / start chain (section 2.3), so it was not edited (the lead decides). When fixed, this test changes to
-    assert the refusal (SP_NO_MAP, nothing built)."""
+    FIXED (the user approved fixing it): a client IDENTIFIED as Classic - the user's Settings choice or measured by the
+    window size - has no Smart Patrol map outside the lab (FarmPanel.smart_patrol_map: SP_CLASSIC, its own true text), so
+    this Start is refused before anything is built (Classic stays offline / read-only). A client NOT identified keeps
+    its chosen map: TestM3ManualChoice.test_a_hand_choice_stays_smart_patrols_map_while_the_client_is_not_identified."""
 
     def setUp(self):
         super().setUp()
@@ -683,6 +697,7 @@ class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
     def test_start_after_switching_the_game_client_setting_to_classic(self):
         self.assertTrue(release.is_release()); self.assertFalse(maplib.lab_mode())
         w = self.make(mid=HHG2, lab=InjectedLab(self.calls, **good()), size=COSMIC); f = w.farm
+        del w.live_map                                                                 # the REAL title check
         f.input_blocked = lambda hwnd: (self.calls.append("S1"),
                                         inp.input_blocked_reason(hwnd, process_name=lambda h: inp.LAB_GAME_EXE))[1]
         f.sp_run_factory = None                                                        # the REAL SmartPatrolRun
@@ -698,22 +713,46 @@ class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
         w.settings_model.set(game_client.KEY, game_client.CLASSIC)
         self.assertEqual((game_client.client(), game_client.measured()), (game_client.CLASSIC, COSMIC))
         self.assertFalse(w.titles_on()); self.assertIsNone(w.live_map())
-        self.assertEqual(f.sp_identity(), ("off", HHG2, None))
-        self.assertEqual(f.smart_patrol_map(), (HHG2, None))                          # 0.1.2: (None, SP_NO_MAP)
+        self.assertEqual(f.sp_identity(), ("off", HHG2, None))                        # unchanged (the run's guard)
+        self.assertEqual(f.smart_patrol_map(), (None, f.SP_CLASSIC))                  # refused (0.1.2: SP_NO_MAP)
         self.assertIsNone(MF.sp_status(w))                                            # the screens: legacy lines
         self.calls.clear(); self.warned.reset_mock()
         f.start_farm()
-        run = f.loop                                                                   # TODAY: not refused
-        self.warned.assert_not_called()
-        self.assertEqual(self.calls[:5], ["lab.verify", "guard.start", "confirm", "lab.begin", "S1"])
-        self.assertIn("keyboard", self.calls)                                          # the keyboard was built
-        self.assertEqual(run.map_id, HHG2)
-        self.assertTrue(pump(lambda: not run.snapshot().running, 20))
-        self.assertTrue(pump(lambda: f._sp is None, 5))
-        self.assertTrue(run.snapshot().stopped_reason.startswith("start gate: "),   # the registration start gate
-                        run.snapshot().stopped_reason)                                 # alone stopped it here
-        self.assertEqual(self.downs(), [])                                             # no key on this scene
-        self.assertIsNone(f.guard)
+        self.assertEqual(self.warned.call_args[0][0], f.SP_CLASSIC)
+        self.assertEqual(self.calls, ["lab.verify"])                                   # the pre-check, then refused
+        self.nothing_built()                                                           # no guard, keyboard or run
+        self.assertEqual(self.downs(), [])
+
+
+class TestFinding6ClassicIdentifiedBySize(_Panel):
+    """Finding 6, the size half of the rule: Automatic, the game window 1366x768, so msbot.client identifies Classic by
+    size - Smart Patrol has no map there (SP_CLASSIC: its Start, the Farming page's refusal line), even with a map the
+    window was opened for. The release configuration (never lab mode) with the F-13 fixture's passing lab verification
+    (FakeLab), so the Start reaches the map check, as tests/test_f13_app_wiring.TestStartChain checks SP_NO_MAP (the REAL
+    lab verification refuses a window that is not 800x600 earlier, by its own size check)."""
+
+    def setUp(self):
+        super().setUp()
+        c = configuration(**{R: "1"}); c.start(); self.addCleanup(c.stop)          # the release configuration
+        self.addCleanup(lambda: (game_client.set_manual(game_client.AUTO), game_client.observe(None)))
+
+    def test_a_client_identified_as_classic_by_its_window_size_is_refused(self):
+        self.assertTrue(release.is_release()); self.assertFalse(maplib.lab_mode())
+        w = self.make(mid=HHG2, size=CLASSIC); f = w.farm                            # the REAL title check
+        self.assertTrue(pump(lambda: game_client.client() == game_client.CLASSIC, 5))
+        self.assertEqual((game_client.manual(), game_client.source()), (game_client.AUTO, "automatic"))
+        self.assertFalse(w.titles_on()); self.assertIsNone(w.live_map())
+        self.assertEqual(w.map_id, HHG2)
+        self.assertEqual(f.smart_patrol_map(), (None, f.SP_CLASSIC))
+        from msbot.ui.page_data import PageData
+        page = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        self.assertEqual(page.smart_patrol()["map_refusal"], f.SP_CLASSIC)           # where SP_NO_MAP shows
+        self.calls.clear(); self.warned.reset_mock()
+        f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], f.SP_CLASSIC)
+        self.assertEqual(self.calls, ["lab.verify"])                                   # the pre-check, then refused
+        self.nothing_built()
+        self.assertEqual(self.downs(), [])
 
 
 if __name__ == "__main__":
