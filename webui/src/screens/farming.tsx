@@ -37,11 +37,12 @@ function CombatForm({ d }: { d: any }) {
   );
 }
 
-export function FarmingScreen({ d }: { d: any }) {
+export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
   const f = (v: number | null) => (v == null ? "not set" : v.toFixed(1));
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
-      <Section title="Farming area" icon={MoveHorizontal}>
+      {/* F-13: the LEFT / RIGHT edges belong to the internal FarmLoop modes - not in the customer build (Smart Patrol) */}
+      {!release && <Section title="Farming area" icon={MoveHorizontal}>
         {d.values_for && d.identity?.id && d.identity.id !== d.values_for.id &&
           <div className="mb-2 rounded-md border border-warning/40 bg-warning/8 px-2.5 py-1.5 text-[12.5px] text-warning">
             These values belong to {d.values_for.label}; the game now shows {d.identity.label}. Nothing is switched
@@ -60,7 +61,7 @@ export function FarmingScreen({ d }: { d: any }) {
           <ActionButton label="Set left edge here" icon={ArrowLeftToLine} cmd="edges.set" args={{ side: "left" }} />
           <ActionButton label="Set right edge here" icon={ArrowRightToLine} cmd="edges.set" args={{ side: "right" }} />
           <ActionButton label="Clear edges" icon={Eraser} cmd="edges.clear" destructive ask="Remove both edges? (Not saved until Save farm settings.)" /></div>
-      </Section>
+      </Section>}
       <Section title="Combat" icon={Swords}>
         <CombatForm d={d} />
       </Section>

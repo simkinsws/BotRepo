@@ -33,9 +33,9 @@ export const SCREENS: Record<ScreenKey, { title: string; subtitle: string }> = {
 };
 export const isScreen = (k: string): k is ScreenKey => k in SCREENS;
 
-export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap }: {
+export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap, release }: {
   k: ScreenKey; pages: Pages | null; preview: ReactNode; nearby: string | null; bridge: [string, ReactNode][]; lab: boolean;
-  changeMap: boolean;
+  changeMap: boolean; release: boolean;
 }) {
   const d = pages?.[k];
   if (!pages) return <Missing what="Waiting for the bot's data (sent about once per second)..." />;
@@ -45,7 +45,7 @@ export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap }: {
     case "settings": return <SettingsScreen d={d} />;
     case "monsters": return <MonstersScreen d={d} nearby={nearby} />;
     case "logs": return <LogsScreen d={d} />;
-    case "farming": return <FarmingScreen d={d} />;
+    case "farming": return <FarmingScreen d={d} release={release} />;
     case "alerts": return <AlertsScreen d={d} />;
     case "diagnostics": return <DiagnosticsScreen d={d} bridge={bridge} lab={lab} />;
   }

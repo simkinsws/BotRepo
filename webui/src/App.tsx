@@ -58,6 +58,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   const fresh = freshness(snap, now); const stale = fresh?.text ?? null;
   const model = fromSnapshot(snap);
   const lab = snap.lab || !!app?.lab;
+  const release = !!app?.release;              // F-13: the customer build - Smart Patrol only, no FarmLoop edges
   const changeMap = app?.phase === "main" || snap.change_map;
   const latched = !!snap.view.estop;
   const silentMs = Math.max(0, now - snap.recv);
@@ -135,15 +136,17 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
           {screen && isScreen(page) ? (
             <div className="mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5">
               <div className="text-[13px] text-muted">{screen.subtitle}</div>
-              <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap}
+              <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release}
                 preview={<MapPreviewCard info={snap.map_preview} data={mapData} height={190} />}
                 bridge={[["Status updates", `#${snap.seq}`], ["Freshness", fresh ? fresh.kind : "-"],
                   ["Game picture age", snap.age_ms != null ? `${snap.age_ms} ms` : "-"], ["Last update", `${Math.round(silentMs / 100) / 10} s ago`]]} />
             </div>
           ) : layout === "compact" ? (
-            <CompactDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap} />
+            <CompactDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
+              release={release} />
           ) : (
-            <FullDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap} />
+            <FullDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
+              release={release} />
           )}
         </div>
       </main>

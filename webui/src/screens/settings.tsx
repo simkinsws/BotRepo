@@ -10,7 +10,8 @@ import { ActionButton, useCtl } from "@/components/controls";
 import { act } from "@/bridge/client";
 import { Choice } from "@/screens/calibration/shared";
 
-const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack" };
+const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack",
+  smart_patrol: "Smart Patrol", smart_patrol_dry: "Smart Patrol - no keys (internal)" };
 
 /* Game client: the app identifies it by the game window's size (msbot.client); the choice here overrides that.
    It changes how the game is read (minimap marker, map titles) - never whether keys may be pressed. */

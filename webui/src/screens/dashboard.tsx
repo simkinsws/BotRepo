@@ -124,6 +124,8 @@ function ModeSelect({ compact }: { compact?: boolean }) {
         <SelectItem value="practice">Practice</SelectItem>
         <SelectItem value="walk">Walk only</SelectItem>
         <SelectItem value="attack">Walk + attack</SelectItem>
+        <SelectItem value="patrol">Smart Patrol</SelectItem>
+        <SelectItem value="patrol_dry">Smart Patrol - no keys</SelectItem>
       </SelectContent>
     </Select>
   );
@@ -181,6 +183,7 @@ function SessionStats({ compact }: { compact?: boolean }) {
 
 export interface DashboardProps {
   snap: ReceivedSnapshot; model: Model; fresh: Fresh | null; mapData: MapPayload | null; lab: boolean; changeMap: boolean;
+  release: boolean;      // F-13: the customer build has ONE mode (Smart Patrol) - no mode selector
 }
 
 function HeaderActions({ lab, changeMap }: { lab: boolean; changeMap: boolean }) {
@@ -190,7 +193,7 @@ function HeaderActions({ lab, changeMap }: { lab: boolean; changeMap: boolean })
   </>;
 }
 
-export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMap }: DashboardProps) {
+export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
   const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
   const { mapName, setupNote } = mapText(snap); const latched = !!ctl?.latched;
   return (
@@ -215,7 +218,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <ModeSelect compact />
+            {!release && <ModeSelect compact />}
             <label className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px]">
               <Checkbox checked={snap.watching} onCheckedChange={(v) => ctl?.setWatching(v === true)} />I'm watching
             </label>
@@ -263,7 +266,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
   );
 }
 
-export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap }: DashboardProps) {
+export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
   const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
   const { mapName, setupNote } = mapText(snap); const latched = !!ctl?.latched;
   return (
@@ -292,10 +295,10 @@ export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap }
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <div className="flex items-center gap-2">
+                {!release && <div className="flex items-center gap-2">
                   <span className="text-[13px] text-muted">Mode</span>
                   <ModeSelect />
-                </div>
+                </div>}
                 <label className="flex items-center gap-2 text-[13.5px]">
                   <Checkbox checked={snap.watching} onCheckedChange={(v) => ctl?.setWatching(v === true)} />I'm watching the game
                 </label>

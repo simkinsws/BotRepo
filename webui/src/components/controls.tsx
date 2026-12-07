@@ -9,9 +9,16 @@ import { act, confirmLocal, send } from "@/bridge/client";
 import type { Reply, ReceivedSnapshot } from "@/bridge/types";
 import type { Icon } from "./common";
 
-export const MODE_PY: Record<string, string> = { practice: "dry_run", walk: "movement_only", attack: "attack" };
-export const MODE_KEY: Record<string, string> = { dry_run: "practice", movement_only: "walk", attack: "attack" };
-export const MODE_NAME: Record<string, string> = { practice: "Practice", walk: "Walk only", attack: "Walk + attack" };
+/* F-13: Smart Patrol is the ONE customer mode; the others are internal development / lab tools (Python decides which
+   modes a configuration accepts: settings_model.mode_allowed). */
+export const MODE_PY: Record<string, string> = { practice: "dry_run", walk: "movement_only", attack: "attack",
+  patrol: "smart_patrol", patrol_dry: "smart_patrol_dry" };
+export const MODE_KEY: Record<string, string> = { dry_run: "practice", movement_only: "walk", attack: "attack",
+  smart_patrol: "patrol", smart_patrol_dry: "patrol_dry" };
+export const MODE_NAME: Record<string, string> = { practice: "Practice", walk: "Walk only", attack: "Walk + attack",
+  patrol: "Smart Patrol", patrol_dry: "Smart Patrol - no keys" };
+/* the FarmLoop modes: only these farm between the LEFT / RIGHT edges */
+export const EDGE_MODES = ["dry_run", "movement_only", "attack"];
 
 export interface Ctl {
   farming: boolean; connected: boolean; latched: boolean; mode: string;
