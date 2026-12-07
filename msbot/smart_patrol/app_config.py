@@ -18,11 +18,11 @@ from dataclasses import dataclass, field
 
 # App capability approvals (P3 of the F-13 completion milestone): for the authorized private Cosmic lab only. Changed
 # only by a reviewed commit. False: the capability is off with a named note, never a refusal.
-APP_COMBAT_APPROVED = False
-APP_POTIONS_APPROVED = False             # HP potions only; MP potions stay off whatever this says
-APP_NATIVE_APPROVED = False
-APP_STAND_JUMP_GRAB_APPROVED = False
-APP_LOCATED_WALK_APPROVED = False
+APP_COMBAT_APPROVED = True
+APP_POTIONS_APPROVED = True              # HP potions only; MP potions stay off whatever this says
+APP_NATIVE_APPROVED = True
+APP_STAND_JUMP_GRAB_APPROVED = True
+APP_LOCATED_WALK_APPROVED = True
 
 MAX_SECONDS = 2400.0                     # P4: the longest app session (40 minutes; holds a >= 1,830 s long session)
 DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length
