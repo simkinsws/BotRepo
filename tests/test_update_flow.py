@@ -520,23 +520,51 @@ class ProductionVerifiers(unittest.TestCase):
 
 
 class NoNetworkCode(unittest.TestCase):
-    """R4 has a local file source only: no module of msbot.update imports networking."""
+    """R4 had a local file source only. M9 (2026-12-07) adds ONE network module, msbot/update/github.py: the installed
+    build's GitHub Releases source (https to GitHub's hosts only, TLS verified, bounded; trust stays with the core's
+    signature check, tests.test_update_github). It alone may import the standard library's urllib, http and ssl, and no
+    other module of msbot.update imports it, so the core, the start hook and the launcher (which imports
+    msbot.update.startup) carry no network code."""
     NETWORK = {"socket", "ssl", "http", "urllib", "urllib3", "requests", "httpx", "ftplib", "smtplib", "asyncio",
                "aiohttp", "websocket", "websockets", "xmlrpc", "selectors"}
+    NETWORK_MODULE = "github.py"                     # the GitHub Releases source (docstring above)
+    NETWORK_ALLOWED = {"urllib", "http", "ssl"}      # its standard-library HTTPS: nothing else, not even socket
+
+    def imports(self, path):
+        """[(module name, level, imported names)] of every import in a file."""
+        out = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                out += [(a.name, 0, ()) for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                out.append((node.module or "", node.level, tuple(a.name for a in node.names)))
+        return out
 
     def test_no_network_imports(self):
         folder = Path(update_pkg.__file__).parent
         files = sorted(folder.glob("*.py"))
         self.assertGreaterEqual(len(files), 6)
+        self.assertIn(self.NETWORK_MODULE, [p.name for p in files])
         for path in files:
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                names = []
-                if isinstance(node, ast.Import):
-                    names = [a.name for a in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                    names = [node.module]
-                for name in names:
-                    self.assertNotIn(name.split(".")[0], self.NETWORK, f"{path.name} imports {name}")
+            allowed = self.NETWORK_ALLOWED if path.name == self.NETWORK_MODULE else set()
+            for name, level, _names in self.imports(path):
+                if level:
+                    continue
+                top = name.split(".")[0]
+                if top not in allowed:
+                    self.assertNotIn(top, self.NETWORK, f"{path.name} imports {name}")
+
+    def test_no_other_update_module_imports_the_network_source(self):
+        folder = Path(update_pkg.__file__).parent
+        for path in sorted(folder.glob("*.py")):
+            if path.name == self.NETWORK_MODULE:
+                continue
+            for name, level, names in self.imports(path):
+                full = ("." * level) + name
+                self.assertNotIn("github", full.split("."), f"{path.name} imports {full}")
+                if level == 1 and not name:
+                    self.assertNotIn("github", names, f"{path.name} imports .github")
+        self.assertNotIn("github", update_pkg.__all__)
 
 
 if __name__ == "__main__":
