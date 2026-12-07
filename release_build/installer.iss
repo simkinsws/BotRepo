@@ -10,6 +10,15 @@
 ;   {app}\versions\<AppVersion>\            the one-folder build: MSFarmBot.exe + _internal\
 ; User data (settings, profiles, calibration, logs, consented recordings) lives ONLY in %LOCALAPPDATA%\MS Farm Bot
 ; (msbot.release.data_root), outside {app}: this script never writes, replaces or removes anything there.
+;
+; Licences (V1_LICENSING_STATUS.md, 2026-12-07; release_build/licenses.py, decisions.py):
+;   - the end-user terms page (LicenseFile): release_build/notices/END_USER_TERMS.txt, a DRAFT placeholder until the
+;     user's terms exist. A distributable installer refuses the draft here (its first line) and in licenses.py;
+;   - a third-party summary page before installing (InfoBeforeFile): notices/THIRD_PARTY_SUMMARY.txt;
+;   - the licence texts and notices (release_build/notices: LGPL-3.0, GPL-3.0, LGPL-2.1, the Qt replacement
+;     instructions, the source offer, Qt's and Chromium's notices) installed into {app}\versions\<version>\licenses,
+;     beside THIRD_PARTY_NOTICES.txt (written into the app folder by build.py).
+;   - Per user, writable by the user (PrivilegesRequired=lowest, no ACL change): the Qt files stay replaceable (LGPL).
 
 #ifndef AppVersion
   #error AppVersion is required (release_build/build.py passes /DAppVersion=<msbot.version.VERSION>)
@@ -34,6 +43,23 @@
 #define VersionsDir "versions"
 #define StateFile "current.json"
 #define StateFormat "msbot-install/1"
+#define NoticesDir "notices"
+#define LicencesDir "licenses"
+#define TermsFile "notices\END_USER_TERMS.txt"
+#define SummaryFile "notices\THIRD_PARTY_SUMMARY.txt"
+#define DraftMarker "DRAFT - NOT FOR DISTRIBUTION"
+
+#ifdef Distributable
+  #define TermsHandle FileOpen(AddBackslash(SourcePath) + TermsFile)
+  #if TermsHandle == 0
+    #error The end-user terms file is missing: a distributable installer needs the user's terms (END_USER_TERMS_DECISION)
+  #endif
+  #define TermsFirstLine FileRead(TermsHandle)
+  #expr FileClose(TermsHandle)
+  #if Pos(DraftMarker, TermsFirstLine) > 0
+    #error The end-user terms are still the DRAFT placeholder: a distributable installer needs the user's terms
+  #endif
+#endif
 
 [Setup]
 AppId={{6E1B7C2A-3F4D-4B8E-9A51-2C7D0E5F8B13}
@@ -59,6 +85,8 @@ WizardStyle=modern
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 SetupLogging=no
+LicenseFile={#TermsFile}
+InfoBeforeFile={#SummaryFile}
 
 [InstallDelete]
 ; A full install is one clean version: earlier version folders and records under {app} only (program files, never
@@ -69,6 +97,7 @@ Type: files; Name: "{app}\{#StateFile}"
 [Files]
 Source: "{#AppDir}\*"; DestDir: "{app}\{#VersionsDir}\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+Source: "{#NoticesDir}\*"; DestDir: "{app}\{#VersionsDir}\{#AppVersion}\{#LicencesDir}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"

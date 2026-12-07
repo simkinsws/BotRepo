@@ -27,6 +27,7 @@ from release_build import licenses as LIC
 from tests.test_release_bundle import fake_rb8_catalog
 
 HERE = release.SOURCE_ROOT / "release_build"
+LICENSING_GATES = ("LGPL_SOURCE_DECISION", "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION")
 
 
 class _Tmp(unittest.TestCase):
@@ -192,17 +193,27 @@ class FakeRun:
         return mock.Mock(returncode=self.rc if cmd[1:3] == ["-m", "PyInstaller"] else 0)
 
 
+def pyinstaller_calls(run):
+    """The PyInstaller runs a FakeRun recorded (a refusal before the build makes none)."""
+    return [c for c in run.calls if c[0][1:3] == ["-m", "PyInstaller"]]
+
+
 class TestBuildScript(_Tmp):
-    def build(self, argv, tools=True, f08=None, run=None, notices_ok=None, maps=None):
+    def build(self, argv, tools=True, f08=None, run=None, notices_ok=None, maps=None, licensing=None):
+        """licensing: the value of the licence decision gates (LGPL source, end-user terms, game assets), or a dict
+        {gate: value}."""
         lines = []
         run = run or FakeRun({release.RB8_CATALOG: self.rb8})
         patches = [mock.patch.object(B, "find_iscc", return_value=Path(r"C:\Inno\ISCC.exe") if tools else None),
                    mock.patch.object(B, "pyinstaller_version", return_value=(6, 11) if tools else None),
                    mock.patch.object(decisions, "F08_UI_LIBRARY_DECISION", f08),
                    mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", maps)]
+        values = licensing if isinstance(licensing, dict) else dict.fromkeys(LICENSING_GATES, licensing)
+        patches += [mock.patch.object(decisions, name, values.get(name)) for name in LICENSING_GATES]
         if notices_ok is not None:
             rep = {"packages": [], "missing_texts": [], "build_tools_missing": [] if notices_ok else ["pyinstaller"],
-                   "gpl_ui_library": True, "python_licence": True}
+                   "gpl_ui_library": False, "python_licence": True, "python_notices": [], "qt_notices": [],
+                   "drafts": [], "missing_extra": [], "forbidden": [], "have": []}
             patches.append(mock.patch.object(LIC, "generate", return_value=("notices\n", rep)))
         with contextlib.ExitStack() as st:
             for p in patches:
@@ -268,12 +279,25 @@ class TestBuildScript(_Tmp):
 
     def test_a_distributable_build_needs_the_decision_and_complete_notices(self):
         rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=False,
-                                   maps="decided, 2026-12-10, ref")
-        self.assertEqual(rc, 5); self.assertEqual(run.calls, [])
+                                   maps="decided, 2026-12-10, ref", licensing="decided, 2026-12-10, ref")
+        self.assertEqual(rc, 5); self.assertEqual(pyinstaller_calls(run), [])
         rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=True,
-                                   maps="decided, 2026-12-10, ref")
+                                   maps="decided, 2026-12-10, ref", licensing="decided, 2026-12-10, ref")
         self.assertEqual(rc, 0, text)
-        self.assertIn("/DDistributable=1", run.calls[1][0]); self.assertNotIn("NOT FOR DISTRIBUTION", text)
+        self.assertIn("/DDistributable=1", run.calls[-1][0]); self.assertNotIn("NOT FOR DISTRIBUTION", text)
+
+    def test_a_distributable_build_is_refused_while_a_licence_decision_is_open(self):
+        """V1_LICENSING_STATUS.md section 7: the LGPL source delivery, the end-user terms and the game-derived images
+        are the user's; each refuses before PyInstaller runs (licenses.distributable_problems, exit 5)."""
+        for name in LICENSING_GATES:
+            values = {n: None if n == name else "decided, 2026-12-10, ref" for n in LICENSING_GATES}
+            rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=True,
+                                       maps="decided, 2026-12-10, ref", licensing=values)
+            self.assertEqual(rc, 5, name); self.assertEqual(pyinstaller_calls(run), [], name)
+            self.assertIn(f"release_build/decisions.py {name} is None", text)
+        rc, text, run = self.build([], f08="decided, 2026-12-10, ref", maps="decided, 2026-12-10, ref",
+                                   notices_ok=True, licensing=None)          # an internal build is still made
+        self.assertEqual(rc, 0, text); self.assertNotIn("/DDistributable=1", run.calls[-1][0])
 
     def test_a_bundle_that_fails_verification_makes_no_installer(self):
         for extra in ({"tests/test_x.py": b"x"}, {"data_lab/config.json": b"{}"}, {"poc_out/v.mp4": b"x"},
