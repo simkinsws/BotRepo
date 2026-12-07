@@ -665,15 +665,14 @@ class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
     mock), the key-release guard (never a real one) and R-B8 - tests/test_f13_app_wiring._Panel).
 
     Case: Henesys Hunting Ground II identified at start-up (apply_identity: the window's map = 104040001), then the user
-    sets Settings > Game client = Classic while the game window stays 800x600. titles_on() is then False, live_map() None,
-    and sp_identity (unchanged, section 2.3) answers 'off' for the window's map - so Smart Patrol HAS a map and the
-    registration start gate is the only map check. In 0.1.2 this Start was refused (no Smart Patrol map: map_id was never
-    set outside the lab, and the pack link already requires a Cosmic client).
+    sets Settings > Game client = Classic while the game window stays 800x600. titles_on() is then False and live_map()
+    None. Before the fix sp_identity answered 'off' for the window's map, so Smart Patrol HAD a map and the registration
+    start gate was the only map check. In 0.1.2 this Start was refused (no Smart Patrol map: map_id was never set outside
+    the lab, and the pack link already requires a Cosmic client).
 
-    OPEN - this test records what Start does TODAY; it is NOT the wanted behaviour. Refusing it needs FarmPanel._sp_chosen
-    to apply its Cosmic-client rule to the window's map id as it does to the pack link - FarmPanel is Smart Patrol's
-    identity rule / start chain (section 2.3), so it was not edited (the lead decides). When fixed, this test changes to
-    assert the refusal (SP_NO_MAP, nothing built)."""
+    FIXED (lead, user-approved 2026-12-07): FarmPanel._sp_chosen applies its Cosmic-client rule (lab or an identified
+    Cosmic client) to the window's map id as it already did to the pack link, so a Classic client has no Smart Patrol
+    map: Start is refused with SP_NO_MAP and nothing is built - the 0.1.2 behaviour."""
 
     def setUp(self):
         super().setUp()
@@ -698,23 +697,13 @@ class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
         w.settings_model.set(game_client.KEY, game_client.CLASSIC)
         self.assertEqual((game_client.client(), game_client.measured()), (game_client.CLASSIC, COSMIC))
         self.assertFalse(w.titles_on()); self.assertIsNone(w.live_map())
-        self.assertEqual(f.sp_identity(), ("off", HHG2, None))
-        self.assertEqual(f.smart_patrol_map(), (HHG2, None))                          # 0.1.2: (None, SP_NO_MAP)
-        self.assertIsNone(MF.sp_status(w))                                            # the screens: legacy lines
+        self.assertEqual(f.smart_patrol_map(), (None, f.SP_NO_MAP))                   # as 0.1.2
         self.calls.clear(); self.warned.reset_mock()
         f.start_farm()
-        run = f.loop                                                                   # TODAY: not refused
-        self.warned.assert_not_called()
-        self.assertEqual(self.calls[:5], ["lab.verify", "guard.start", "confirm", "lab.begin", "S1"])
-        self.assertIn("keyboard", self.calls)                                          # the keyboard was built
-        self.assertEqual(run.map_id, HHG2)
-        self.assertTrue(pump(lambda: not run.snapshot().running, 20))
-        self.assertTrue(pump(lambda: f._sp is None, 5))
-        self.assertTrue(run.snapshot().stopped_reason.startswith("start gate: "),   # the registration start gate
-                        run.snapshot().stopped_reason)                                 # alone stopped it here
-        self.assertEqual(self.downs(), [])                                             # no key on this scene
+        self.assertIn(f.SP_NO_MAP, self.warned.call_args[0][0])                       # refused before anything
+        self.nothing_built()
+        self.assertEqual(self.downs(), [])
         self.assertIsNone(f.guard)
-
 
 if __name__ == "__main__":
     unittest.main()
