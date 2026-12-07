@@ -1,0 +1,96 @@
+/* DEVELOPMENT ONLY: the layout of the design-system showcase page (design-system.html). Tokens only; every selector is
+   a .sc-* class. The components themselves are styled by src/design-system/components.css. */
+.sc-app { min-height: 100vh; background: var(--ds-ambient-bg); color: var(--ds-text-primary); }
+
+.sc-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start; }
+.sc-shell[data-collapsed] { grid-template-columns: 64px minmax(0, 1fr); }
+
+/* ------------------------------------------------------------------------------------------------ sidebar */
+.sc-nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 100vh;
+  padding: 0 var(--ds-space-3) var(--ds-space-3);
+  border-right: 1px solid var(--ds-border-subtle);
+  background: var(--ds-sidebar-bg);
+  overflow: hidden;
+}
+.sc-nav__logo { display: flex; align-items: center; gap: var(--ds-space-2); height: 64px; flex: none; font-size: var(--ds-fs-logo); font-weight: var(--ds-fw-bold); }
+.sc-nav__logo svg { width: var(--ds-icon-2xl); height: var(--ds-icon-2xl); color: var(--ds-accent-light); flex: none; }
+.sc-shell[data-collapsed] .sc-nav__logo { justify-content: center; }
+.sc-shell[data-collapsed] .sc-nav__logo-text { display: none; }
+.sc-nav__spacer { flex: 1 1 auto; }
+
+/* ------------------------------------------------------------------------------------------------ main */
+.sc-main { min-width: 0; padding: var(--ds-space-6) var(--ds-space-6) var(--ds-space-8); display: flex; flex-direction: column; gap: var(--ds-space-6); }
+.sc-head h1 { margin: 0; font-size: var(--ds-fs-page-title); font-weight: var(--ds-fw-bold); }
+.sc-head p { margin: var(--ds-space-1) 0 0; color: var(--ds-text-secondary); font-size: var(--ds-fs-md); max-width: 820px; }
+.sc-app code { font-family: var(--ds-font-mono); font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+
+.sc-section { display: flex; flex-direction: column; gap: var(--ds-space-4); scroll-margin-top: var(--ds-space-4); }
+.sc-section__title { margin: 0; font-size: var(--ds-fs-2xl); font-weight: var(--ds-fw-bold); }
+.sc-section__intro { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-fs-md); max-width: 820px; }
+.sc-sub { display: flex; flex-direction: column; gap: var(--ds-space-2); }
+.sc-sub__title { margin: 0; font-size: var(--ds-fs-section); font-weight: var(--ds-fw-semibold); color: var(--ds-text-secondary); }
+.sc-text { margin: 0; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); }
+.sc-muted { color: var(--ds-text-muted); }
+
+.sc-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); }
+.sc-stack { display: flex; flex-direction: column; gap: var(--ds-space-2); min-width: 0; }
+.sc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--ds-gap); align-items: start; }
+
+/* ------------------------------------------------------------------------------------------------ tokens */
+.sc-swatches { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--ds-space-2); }
+.sc-swatches li { display: flex; align-items: center; gap: var(--ds-space-2); min-width: 0; }
+.sc-swatch { flex: none; width: 36px; height: 36px; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-md); }
+.sc-type { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--ds-space-1); }
+.sc-type code { display: inline-block; min-width: 150px; }
+.sc-radius {
+  display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 44px;
+  border: 1px solid var(--ds-border-strong); background: var(--ds-inset-bg); font-size: var(--ds-fs-xs); color: var(--ds-text-muted);
+}
+.sc-height {
+  display: inline-flex; align-items: center; padding: 0 var(--ds-space-3);
+  border: 1px dashed var(--ds-border-dashed); border-radius: var(--ds-radius-md);
+}
+.sc-table { border-collapse: collapse; font-size: var(--ds-fs-md); }
+.sc-table th, .sc-table td { padding: var(--ds-space-2) var(--ds-space-3); border-bottom: 1px solid var(--ds-border-subtle); text-align: left; vertical-align: middle; }
+.sc-table thead th { color: var(--ds-text-muted); font-size: var(--ds-fs-sm); font-weight: var(--ds-fw-semibold); }
+.sc-table--grid td { white-space: nowrap; }
+
+/* ------------------------------------------------------------------------------------------------ surfaces, controls */
+.sc-tone { display: inline-flex; align-items: center; gap: var(--ds-space-1); font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.sc-tone svg { width: var(--ds-icon-lg); height: var(--ds-icon-lg); }
+.sc-depth-popover {
+  padding: var(--ds-card-pad);
+  border: 1px solid var(--ds-border-popover);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-popover-bg);
+  box-shadow: var(--ds-popover-shadow);
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-secondary);
+}
+.sc-control { display: inline-flex; align-items: center; gap: var(--ds-space-2); font-size: var(--ds-fs-md); color: var(--ds-text-secondary); }
+.sc-panel { padding: var(--ds-space-4) 0 0; }
+.sc-tip-target {
+  display: inline-flex; align-items: center; height: var(--ds-control-md); padding: 0 var(--ds-space-3);
+  border: 1px dashed var(--ds-border-dashed); border-radius: var(--ds-radius-md); font-size: var(--ds-fs-md); color: var(--ds-text-secondary);
+}
+.sc-scrollbox {
+  position: relative;
+  display: flex; flex-direction: column; gap: var(--ds-space-2);
+  max-width: 820px; height: 220px; overflow: auto;
+  padding: var(--ds-space-3) var(--ds-space-3) 0;
+  border: 1px solid var(--ds-border-default); border-radius: var(--ds-radius-lg); background: var(--ds-inset-bg);
+}
+.sc-scrollbox .ds-sticky-bar { margin-top: auto; }
+.sc-scrollbox--short { height: auto; padding-top: 0; }
+
+/* ------------------------------------------------------------------------------------------------ legacy (outside DsScope) */
+.sc-legacy { padding: var(--ds-space-6); border-top: 1px solid var(--ds-border-default); scroll-margin-top: var(--ds-space-4); }
+.sc-legacy h2 { margin: 0; font-size: var(--ds-fs-2xl); font-weight: var(--ds-fw-bold); }
+.sc-legacy p { margin: var(--ds-space-1) 0 var(--ds-space-4); color: var(--ds-text-muted); font-size: var(--ds-fs-md); }
+.sc-legacy__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); }
