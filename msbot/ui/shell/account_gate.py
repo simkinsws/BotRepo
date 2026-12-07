@@ -9,8 +9,14 @@ every change of the "account" channel).
   session; the shell then shows the chooser, or the open map.
 - The account state becoming "signed_out" closes it again: stop(reason) is requested (the shell's normal stop, keys
   released; never the emergency stop) and the shell returns to "account".
+- A terminal account state (TERMINAL: expired, no_trial, verify_email) closes it too, but only while NO farm runs
+  (the last tick(farming)): the chooser, the open map's commands (calibration, the Monster Wizard, Connect, Change
+  map) are then not usable without the account. While a farm runs, the running rule below stops it first; the gate
+  closes at the first tick that sees it stopped.
 - tick(farming) while a farm runs: when entitled(running=True) refuses, stop(reason) ONCE (latched until the farm is
-  seen stopped). The open map stays shown; a new start needs the gate open and entitled(running=False).
+  seen stopped). A new start needs the gate open and entitled(running=False).
+- commands_allowed(farming): whether the open map's commands may reach it - the gate is open, or its farm still runs
+  (then stop and the emergency stop must keep working until it has stopped; the start stays refused).
 - farm_blocked(): why a farm start is refused now, or None. FAIL CLOSED: without the account extension the gate never
   opens and every start is refused ("account check unavailable"); an account check that raises refuses."""
 import logging
@@ -18,6 +24,7 @@ import logging
 log = logging.getLogger("msbot.ui.shell")
 
 UNAVAILABLE = "account check unavailable"
+TERMINAL = ("expired", "no_trial", "verify_email")     # + "signed_out" (closes at once): no access until the user acts
 
 
 class AccountGate:
@@ -27,6 +34,7 @@ class AccountGate:
         self.open = False
         self.state = None                        # the account channel's last state ("signed_out", "trial", ...)
         self.stopped = None                      # the reason of the account stop of the current run (latch)
+        self.farming = False                     # the last tick's farm state (no tick: no map open, no farm)
         if account is None:
             log.error("React shell: %s - the account extension did not register; farming stays refused", UNAVAILABLE)
         else:
@@ -71,13 +79,18 @@ class AccountGate:
             self._stop("signed out")
         self.update()
 
+    def commands_allowed(self, farming):
+        """Whether the open map's commands may reach it: the gate is open, or its farm still runs (stop / e-stop)."""
+        return self.open or bool(farming)
+
     def update(self):
-        """Open the gate when a new session is allowed; close it when signed out."""
+        """Open the gate when a new session is allowed; close it when signed out, or in a TERMINAL state while no
+        farm runs."""
         if self.account is None:
             return
-        if self.open and self.state == "signed_out":
+        if self.open and (self.state == "signed_out" or (self.state in TERMINAL and not self.farming)):
             self.open = False
-            log.info("React shell: signed out - back to the account screens")
+            log.info("React shell: account %s - back to the account screens", self.state)
             self.on_change()
         elif not self.open and self.state != "signed_out" and self.entitled(running=False)[0]:
             self.open, self.stopped = True, None
@@ -85,9 +98,12 @@ class AccountGate:
             self.on_change()
 
     def tick(self, farming):
-        """Every shell tick while a map is open: the running session's entitlement."""
+        """Every shell tick while a map is open: the running session's entitlement; once no farm runs, a TERMINAL
+        account state closes the gate."""
+        self.farming = bool(farming)
         if not farming:
             self.stopped = None
+            self.update()
             return
         if self.stopped is not None:
             return

@@ -241,14 +241,36 @@ for _ in range(30):
         break
     wait(100)
 send(shell, "farm.start", {}, 54)
+# while "account" shows, the open map's commands are refused (calibration, Connect, settings, Change map, even
+# read-only ones); the account's own commands work
+for rid, cmd, args in ((55, "settings.set", {}), (56, "capture.connect", {}), (57, "map.change", {}),
+                       (58, "calib.state", {}), (59, "logs.history", {}), (60, "account.state", {})):
+    send(shell, cmd, args, rid)
 out["signed_out"] = {"phase": shell.phase, "app": pushes(shell, "app")[-1]["phase"], "stops": list(stops),
-                     "farm_start": reply(shell, 54), "map_kept": shell.map is not None}
+                     "farm_start": reply(shell, 54), "map_kept": shell.map is not None,
+                     "refused": {str(i): reply(shell, i) for i in range(55, 61)}}
 acct.set("trial", (True, "trial active"))
 for _ in range(30):
     if shell.phase == "main":
         break
     wait(100)
-out["signed_in_again"] = {"phase": shell.phase, "farm": shell.farm_blocked()}
+send(shell, "logs.history", {}, 61)                                # back: the map's commands reach it again
+out["signed_in_again"] = {"phase": shell.phase, "farm": shell.farm_blocked(), "logs": reply(shell, 61)[0]}
+# a terminal account state with no farm running (trial expired): back to "account", the map's commands refused
+acct.set("expired", (False, "trial expired"))
+for _ in range(30):
+    if shell.phase == "account":
+        break
+    wait(100)
+send(shell, "logs.history", {}, 62)
+out["expired_idle"] = {"phase": shell.phase, "logs": reply(shell, 62), "farm": shell.farm_blocked(),
+                       "stops": len(stops)}
+acct.set("trial", (True, "trial active"))
+for _ in range(30):
+    if shell.phase == "main":
+        break
+    wait(100)
+out["expired_then_allowed"] = shell.phase
 shell.map.app.stop = _stop
 out["main_app"] = pushes(shell, "app")[-1]
 out["classic_hidden"] = not classic.isVisible()

@@ -75,6 +75,48 @@ class TestTheGate(Case):
         self.assertEqual(self.stops, ["trial expired", "trial expired"])
         self.assertTrue(self.g.open)                                       # not signed out: the map stays
 
+    def test_a_terminal_state_closes_the_gate_while_no_farm_runs(self):
+        for state, why in (("expired", "trial expired"), ("no_trial", "no trial started"),
+                           ("verify_email", "email not verified")):
+            with self.subTest(state=state):
+                self.setUp()
+                self.sign_in()
+                self.assertTrue(self.g.commands_allowed(False))
+                self.acct.send(state, new=(False, why), running=(False, why))      # no farm: closes at once
+                self.assertFalse(self.g.open); self.assertEqual(self.changes, [True, False])
+                self.assertEqual(self.stops, [])                                   # nothing ran: nothing to stop
+                self.assertEqual(self.g.farm_blocked(), "sign in first")
+                self.assertFalse(self.g.commands_allowed(False))                   # the open map's commands: refused
+                self.assertTrue(self.g.commands_allowed(True))                     # (stop / e-stop while one runs)
+                self.g.tick(False); self.acct.send(state)                          # stays closed
+                self.assertFalse(self.g.open); self.assertEqual(self.changes, [True, False])
+                self.sign_in()                                                     # entitled again: it reopens
+                self.assertTrue(self.g.open); self.assertEqual(self.changes, [True, False, True])
+
+    def test_while_a_farm_runs_the_running_rule_stops_it_first_then_the_gate_closes(self):
+        self.sign_in()
+        self.g.tick(True)
+        self.acct.send("expired", new=(False, "trial expired"), running=(False, "trial expired"))
+        self.assertTrue(self.g.open); self.assertEqual(self.changes, [True])        # the farm still runs: open
+        self.assertTrue(self.g.commands_allowed(True))
+        self.g.tick(True)
+        self.assertEqual(self.stops, ["trial expired"])                              # the running rule: once
+        self.g.tick(True)
+        self.assertTrue(self.g.open); self.assertEqual(self.stops, ["trial expired"])
+        self.g.tick(False)                                                           # stopped: now it closes
+        self.assertFalse(self.g.open); self.assertEqual(self.changes, [True, False])
+        self.assertFalse(self.g.commands_allowed(False))
+        self.assertEqual(self.g.farm_blocked(), "sign in first")
+
+    def test_a_non_terminal_refusal_keeps_the_open_map(self):
+        self.sign_in()
+        for state in ("offline", "checking", "trial"):
+            self.acct.send(state, new=(False, "the account server could not be reached"))
+            self.g.tick(False)
+            self.assertTrue(self.g.open, state)
+        self.assertEqual(self.changes, [True])
+        self.assertEqual(self.g.farm_blocked(), "the account server could not be reached")
+
     def test_it_fails_closed(self):
         self.sign_in()
 

@@ -447,8 +447,15 @@ class TestShellWindow(unittest.TestCase):
         s = p["signed_out"]
         self.assertEqual((s["phase"], s["app"], s["map_kept"]), ("account", "account", True))
         self.assertEqual(s["stops"], ["account: trial expired", "account: signed out"])
-        self.assertEqual(s["farm_start"], [[False], ["sign in first"]])
-        self.assertEqual(p["signed_in_again"], {"phase": "main", "farm": None})   # back to the open map
+        self.assertEqual(s["farm_start"], [[False], ["open a map first"]])     # the map's commands do not reach it
+        refused = [[False], ["open a map first"]]
+        self.assertEqual(s["refused"], {"55": refused, "56": refused, "57": refused, "58": refused, "59": refused,
+                                        "60": [[True], ["account state sent"]]})    # the account's own: allowed
+        self.assertEqual(p["signed_in_again"], {"phase": "main", "farm": None, "logs": [True]})   # back to the map
+        e = p["expired_idle"]                                                  # trial expired, no farm running
+        self.assertEqual((e["phase"], e["logs"], e["farm"], e["stops"]),
+                         ("account", [[False], ["open a map first"]], "sign in first", 2))
+        self.assertEqual(p["expired_then_allowed"], "main")
 
     def test_the_farm_start_is_refused_while_an_extension_screen_is_open(self):
         b = self.p["farm_blocked"]

@@ -16,8 +16,10 @@ A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the R
 - the account (msbot/ui/shell/account_gate.py; every configuration, development included): the shell starts in
   "account" and leaves it only when the account allows a new session (the map session starts then: when_entitled);
   signing out stops the farm (the normal stop) and returns to "account"; a running farm the account no longer allows
-  is stopped once (the normal stop, never the emergency stop) and the reason shown. Without the account extension the
-  shell stays in "account" and every farm start is refused (fail closed);
+  is stopped once (the normal stop, never the emergency stop) and the reason shown; a terminal account state (trial
+  expired, no trial, email not verified) returns to "account" once no farm runs. While "account" shows, the open map's
+  commands are refused (the bridge is detached; only while its farm still runs do stop / e-stop keep reaching it).
+  Without the account extension the shell stays in "account" and every farm start is refused (fail closed);
 - closing the shell closes the app as the Qt window did: the open prompt ends "closed", then classic.close() (capture
   and farming stopped, keys released, settings saved).
 
@@ -336,7 +338,26 @@ def _classes():
                 self.phase = self.place or "account"   # not started yet: the session start sets it
             else:
                 self.phase = "account"
+            self._sync_bridge()
             self.push_app()
+
+        def _sync_bridge(self, farming=None):
+            """The open map's commands reach it only while the account gate allows (gate.commands_allowed): with the
+            gate closed the bridge is detached ("open a map first"), except while that map's farm still runs - stop
+            and the emergency stop keep working until it has stopped (the start stays refused by farm_blocked)."""
+            if self.map is None:
+                return
+            if farming is None:
+                try:
+                    farming = self.map.app.farming()
+                except Exception:
+                    log.exception("farm state unreadable"); farming = True     # stop / e-stop stay reachable
+            if self.gate.commands_allowed(farming):
+                if self.bridge.w is None:
+                    self.bridge.attach(self.map, self.service)
+            elif self.bridge.w is not None:
+                self.bridge.detach()
+                log.info("React shell: the open map's commands are refused until the account allows it")
 
         def _account_stop(self, why):
             """The account no longer allows the run (or signed out): the normal stop of the open map, if any."""
@@ -449,6 +470,7 @@ def _classes():
             self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")
             self.place, self.current, self.rows, self.note, self.title = "main", current, [], None, title
             self.phase = "main" if self.gate.open else "account"
+            self._sync_bridge()
             self._map_sent = "-"
             self.setWindowTitle(title)
             self.timer.start()
@@ -512,6 +534,7 @@ def _classes():
                 except Exception:
                     log.exception("farm state unreadable"); farming = True    # fail closed: the account check runs
                 self.gate.tick(farming)                               # a running farm the account no longer allows
+                self._sync_bridge(farming)
 
         # ------------------------------------------------------------ closing = closing the application
         def closeEvent(self, e):
