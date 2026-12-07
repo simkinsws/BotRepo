@@ -1,5 +1,6 @@
-/* The app shell: phase (map chooser / main), window layout (Full / Compact / Mini), sidebar navigation, the modal and
-   the toasts. All data comes from the bridge (src/bridge); nothing here decides what the bot may do. */
+/* The app shell: phase (account / map chooser / main), window layout (Full / Compact / Mini), sidebar navigation, the
+   modal and the toasts. All data comes from the bridge (src/bridge); nothing here decides what the bot may do (the
+   account phase and the farm start are decided in Python). */
 import { useEffect, useState, type ComponentType } from "react";
 import { Info, PanelLeftClose, PanelLeftOpen, Swords } from "lucide-react";
 import { CtlCtx, EstopBar, EstopButton, F12_TEXT, ResetEstopButton, makeCtl } from "@/components/controls";
@@ -10,6 +11,7 @@ import { FreshPill, MapPreviewCard, StaleBanner, freshness } from "@/components/
 import { useApp, useMapPicture, useNow, usePages, useSnapshot, useWindowSize } from "@/bridge/hooks";
 import type { AppInfo, ReceivedSnapshot } from "@/bridge/types";
 import { cn } from "@/lib/utils";
+import AccountScreens, { AccountPanel } from "./screens/account";
 import { MapChooser } from "./screens/chooser";
 import { CompactDashboard, FullDashboard } from "./screens/dashboard";
 import { fromSnapshot, mapText } from "./screens/dashboard-model";
@@ -100,6 +102,8 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
             {expanded ? <PanelLeftClose className="size-[18px] shrink-0" /> : <PanelLeftOpen className="size-[18px] shrink-0" />}
             {expanded && <span>Collapse</span>}
           </button>
+          {/* the account (email, status, trial time left, Log out); mounted always, shown in the expanded sidebar */}
+          <AccountPanel className={cn("mt-1", !expanded && "hidden")} />
           <div className={cn("mt-1 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5", expanded ? "flex" : "hidden")}>
             <Dot tone={snap.view.capturing ? "ok" : "idle"} />
             <div>
@@ -152,11 +156,12 @@ export default function App() {
   const snap = useSnapshot();
   useEffect(() => { if (app?.title) document.title = app.title; }, [app?.title]);
   const choosing = app?.phase === "choose_map";
+  const signin = app?.phase === "account";       // the account screens (sign in, trial); Python decides the phase
   const ctl = snap && !choosing ? makeCtl(snap) : null;
   return (
     <CtlCtx.Provider value={ctl}>
       <div id="app-main" className="h-full">
-        {choosing ? <MapChooser app={app} /> : snap ? <Main snap={snap} app={app} /> : <Waiting />}
+        {signin ? <AccountScreens /> : choosing ? <MapChooser app={app} /> : snap ? <Main snap={snap} app={app} /> : <Waiting />}
       </div>
       {Plugin && <div id="app-plugins"><Plugin /></div>}
       {UpdatePlugin && <div id="app-update"><UpdatePlugin /></div>}

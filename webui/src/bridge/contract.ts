@@ -1,6 +1,6 @@
 /* Checks of the payloads Python pushes on the v1 channels (pure; unit-tested). A payload that cannot be understood is
    dropped (null), never guessed into something the user could act on. */
-import type { AppInfo, AppMap, ButtonRole, Notify, NotifyLevel, Prompt, PromptButton, PromptClosed, PromptId, PromptKind } from "./types";
+import type { AppInfo, AppMap, AppPhase, ButtonRole, Notify, NotifyLevel, Prompt, PromptButton, PromptClosed, PromptId, PromptKind } from "./types";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -10,6 +10,7 @@ const isId = (x: unknown): x is PromptId => (typeof x === "string" && x.length >
 const KINDS: PromptKind[] = ["info", "warning", "error", "confirm", "choice", "text"];
 const ROLES: ButtonRole[] = ["primary", "secondary", "destructive", "cancel"];
 const LEVELS: NotifyLevel[] = ["info", "success", "warning", "error"];
+const PHASES: AppPhase[] = ["account", "choose_map", "main"];
 export const INPUT_MAX_LEN = 10000;
 
 /** channel "prompt". An unknown kind shows as "info"; an unknown role as "secondary" (never primary or destructive). */
@@ -47,9 +48,10 @@ export function normalizeNotify(raw: unknown): Notify | null {
   return n.title || n.text ? n : null;
 }
 
-/** channel "app". current_map: a map id; an object with an id is reduced to that id. */
+/** channel "app". phase: "account" | "choose_map" | "main" (anything else: dropped). current_map: a map id; an object
+    with an id is reduced to that id. */
 export function normalizeApp(raw: unknown): AppInfo | null {
-  if (!isObj(raw) || (raw.phase !== "choose_map" && raw.phase !== "main")) return null;
+  if (!isObj(raw) || !PHASES.includes(raw.phase as AppPhase)) return null;
   const maps: AppMap[] = [];
   for (const m of Array.isArray(raw.maps) ? raw.maps : []) {
     if (!isObj(m) || typeof m.id !== "string" || !m.id || maps.some((x) => x.id === m.id)) continue;
@@ -59,6 +61,6 @@ export function normalizeApp(raw: unknown): AppInfo | null {
   }
   const cm = raw.current_map;
   const current = typeof cm === "string" && cm ? cm : isObj(cm) && typeof cm.id === "string" && cm.id ? cm.id : null;
-  return { phase: raw.phase, title: str(raw.title), version: str(raw.version), lab: raw.lab === true,
+  return { phase: raw.phase as AppPhase, title: str(raw.title), version: str(raw.version), lab: raw.lab === true,
            release: raw.release === true, maps, current_map: current };
 }

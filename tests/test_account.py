@@ -30,7 +30,7 @@ from unittest import mock
 from msbot.account import commands as C
 from msbot.account import config, entitlement as E
 from msbot.account.firebase import AccountError, FirebaseAccount, parse_time
-from msbot.account.service import RESEND_S, AccountService, Superseded
+from msbot.account.service import RESEND_S, RETRY_S, AccountService, Superseded
 from msbot.account.store import MAGIC, TokenStore
 from msbot.account.transport import HttpTransport, NetworkError
 from msbot.ui.command_bridge import CommandBridge, Rejected
@@ -818,6 +818,26 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(cmds.entitled(), (True, "trial active"))
         self.assertEqual(cmds.cmd_state({}), "account state sent")
         self.assertEqual(len(ctx.account()), 3)                    # state: always a full push
+
+    def test_farm_start_blocked(self):
+        fb, clock, svc, ctx, cmds, h = make_cmds()
+        self.assertEqual(cmds.farm_start_blocked(), "account: signed out")
+        verified_user(fb, svc)
+        self.assertEqual(cmds.farm_start_blocked(), "account: no trial started")
+        svc.start_trial()
+        self.assertIsNone(cmds.farm_start_blocked())
+        advance(fb, clock, E.SYNC_S)
+        fb.down = True
+        cmds.tick()                                                 # the check fails: no new start, a run keeps grace
+        self.assertEqual(cmds.farm_start_blocked(), "account: the account server could not be reached")
+        self.assertEqual(cmds.entitled(running=True), (True, "trial active"))
+        fb.down = False
+        advance(fb, clock, RETRY_S)                                  # the next retry
+        cmds.tick()
+        self.assertIsNone(cmds.farm_start_blocked())
+        advance(fb, clock, E.TRIAL_S)
+        cmds.tick()
+        self.assertEqual(cmds.farm_start_blocked(), "account: trial expired")
 
 
 # ================================================================================================ password hygiene

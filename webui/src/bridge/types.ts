@@ -39,9 +39,10 @@ export interface Reply { id: number | null; cmd: string | null; ok: boolean; det
 
 /* ---------------------------------------------------------------- generic channels (window.__msbotPush) */
 export interface AppMap { id: string; name: string; region: string; draft: boolean; picture: string | null; detected: boolean }
-/* channel "app" */
+/* channel "app". phase "account": the account screens (sign in, trial) before the map chooser. */
+export type AppPhase = "account" | "choose_map" | "main";
 export interface AppInfo {
-  phase: "choose_map" | "main"; title: string; version: string; lab: boolean; release: boolean; maps: AppMap[];
+  phase: AppPhase; title: string; version: string; lab: boolean; release: boolean; maps: AppMap[];
   current_map: string | null;                       // a map id (an object with an id is accepted too, see appCurrentMap)
 }
 

@@ -117,6 +117,12 @@ class AccountCommands:
     def entitled(self, running=False):
         return self.service.entitled(running)
 
+    def farm_start_blocked(self):
+        """Why a NEW farm start is refused (msbot.ui.shell.host.farm_block_reason), or None. A new start needs a fresh
+        server check (running=False: no grace)."""
+        ok, why = self.service.entitled(running=False)
+        return None if ok else f"account: {why}"
+
     def payload(self):
         return dict(self.service.snapshot(), busy=self.busy is not None, action=self.busy, error=self.error)
 
