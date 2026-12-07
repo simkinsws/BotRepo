@@ -99,8 +99,13 @@ Source: "{#AppDir}\*"; DestDir: "{app}\{#VersionsDir}\{#AppVersion}"; Flags: ign
 Source: "{#LauncherExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 Source: "{#NoticesDir}\*"; DestDir: "{app}\{#VersionsDir}\{#AppVersion}\{#LicencesDir}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Tasks]
+; One optional Desktop shortcut to the same launcher (offered, ticked by default; removed by the uninstaller)
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
