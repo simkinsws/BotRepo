@@ -75,13 +75,14 @@ class MainWindow(QMainWindow):
         self.geometry_chk = None; self.rb8_chk = None; self.rb8 = None
         self._rb8_map = None
         self.sp_dry = None                      # Smart Patrol stage 1 dry run (MSBOT_SMART_PATROL_DRY=1; logs only)
-        if maplib.lab_mode():
+        self._titles_lab = maplib.lab_mode()    # the lab part of titles_on, decided ONCE here (as before F-13 completion)
+        if self._titles_lab:
             from ..map_titles import MapTitleStore
             self.geometry = GeometryLayer(Catalog(user_titles=MapTitleStore()))
         else:
             self.geometry = GeometryLayer(Catalog())
         self.geo_title = TitleConfirmer()
-        if maplib.lab_mode():
+        if self._titles_lab:
             self.geometry_chk = QCheckBox("Show map geometry")
             self.geometry_chk.setToolTip("Cosmic lab, display only: draws the map's static floors and ropes on the "
                                          "minimap when the map is identified by its title and the alignment is verified.")
@@ -513,10 +514,11 @@ class MainWindow(QMainWindow):
 
     def titles_on(self):
         """F-13 completion: the live title identity runs for the Cosmic lab launcher or an identified Cosmic client
-        (msbot.client), in every configuration; never for Classic or an unidentified client."""
+        (msbot.client), in every configuration; never for Classic or an unidentified client. The lab part is decided
+        once, when the window is built (_titles_lab); the client part per call, since the client is identified only
+        after connecting."""
         from .. import client as game_client
-        from .. import maplib
-        return self.geo_title is not None and self.geometry is not None and (maplib.lab_mode() or game_client.is_cosmic())
+        return self.geo_title is not None and self.geometry is not None and (self._titles_lab or game_client.is_cosmic())
 
     def live_map(self):
         """F-13 completion, Smart Patrol's generic map identity (FarmPanel.sp_identity): (title status, map id - only
