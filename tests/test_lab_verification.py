@@ -406,5 +406,108 @@ class TestRunning(_Clean):
         self.assertIsNotNone(LV.blocked_reason())
 
 
+# ------------------------------------------------------------------ the S1 gate in the release configuration
+def win():
+    return mock.patch.object(inp.sys, "platform", "win32")
+
+
+def release_switch():
+    env = {k: v for k, v in os.environ.items() if k not in (release.RELEASE_ENV, release.LAB_ENV)}
+    env[release.RELEASE_ENV] = "1"
+    return mock.patch.dict(os.environ, env, clear=True)
+
+
+def frozen_with_lab_variable():
+    class Both:
+        def __enter__(self):
+            self.a = mock.patch.dict(os.environ, {release.LAB_ENV: "1"}); self.a.__enter__()
+            os.environ.pop(release.RELEASE_ENV, None)
+            self.b = mock.patch.object(sys, "frozen", True, create=True); self.b.__enter__()
+
+        def __exit__(self, *exc):
+            self.b.__exit__(*exc); self.a.__exit__(*exc)
+    return Both()
+
+
+def development(lab_on):
+    env = {k: v for k, v in os.environ.items() if k not in (release.RELEASE_ENV, release.LAB_ENV)}
+    if lab_on:
+        env[release.LAB_ENV] = "1"
+    return mock.patch.dict(os.environ, env, clear=True)
+
+
+class TestReleaseGate(_Clean):
+    CONFIGS = {"MSBOT_RELEASE switch": release_switch, "frozen build": frozen_with_lab_variable}
+
+    def gates(self, name=LAB):
+        return (inp.environment_blocked_reason(),
+                inp.authorized_foreground(HWND, foreground=lambda: HWND, process_name=lambda h: name),
+                inp.input_blocked_reason(HWND, process_name=lambda h: name))
+
+    def test_release_opens_only_while_active_and_fresh(self):
+        for cname, config in self.CONFIGS.items():
+            with self.subTest(cname), config(), win(), mock.patch.object(inp, "_elevated_pid", return_value=False):
+                self.assertTrue(release.is_release())
+                self.assertEqual(self.gates(), (OLD, False, OLD))                  # nothing active
+                now = Box(10.0)
+                self.assertIsNone(LV.begin(HWND, clock=lambda: now.value, recheck_s=3600, **good()))
+                self.assertEqual(self.gates(), (None, True, None))
+                # the existing target checks still apply on top of the open environment gate
+                env_ok, fg_ok, start = self.gates(inp.CLASSIC_GAME_EXE)
+                self.assertIsNone(env_ok); self.assertFalse(fg_ok); self.assertIn("Classic", start)
+                self.assertFalse(inp.authorized_foreground(HWND, foreground=lambda: HWND + 1,
+                                                           process_name=lambda h: LAB))
+                now.value = 10.0 + LV.FRESH_S + 0.5                                # stalled verifier
+                self.assertEqual(self.gates(), (OLD, False, OLD))
+                now.value = 10.0
+                self.assertEqual(self.gates(), (None, True, None))
+                LV.end()
+                self.assertEqual(self.gates(), (OLD, False, OLD))
+
+    def test_a_lost_verification_closes_the_gate_at_once(self):
+        rows, seen = Box(list(LAB_ROWS)), threading.Event()
+        with release_switch(), win():
+            self.assertIsNone(LV.begin(HWND, on_lost=lambda why: seen.set(), recheck_s=0.01,
+                                       **good(tcp_rows=lambda: rows.value)))
+            self.assertIsNone(inp.environment_blocked_reason())
+            rows.value = [(PID, LV.TCP_ESTABLISHED, ip("8.8.8.8"))]
+            self.assertTrue(seen.wait(5))
+            self.assertEqual(inp.environment_blocked_reason(), OLD)
+            self.assertFalse(inp.authorized_foreground(HWND, foreground=lambda: HWND, process_name=lambda h: LAB))
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32Keyboard needs Windows")
+    def test_no_key_down_passes_s1_in_release_without_an_active_verification(self):
+        def keyboard():
+            k = inp.Win32Keyboard(owner=inp.InputOwner("Local\\MSFarmBot.LabVerificationTest." + uuid.uuid4().hex))
+            self.addCleanup(k.release_owner)
+            k.user32 = mock.Mock(); k.user32.SendInput.return_value = 1          # never the real SendInput
+            return k
+        with release_switch(), mock.patch.object(inp, "_foreground_hwnd", return_value=HWND), \
+                mock.patch("msbot.capture.window_process_name", return_value=LAB):
+            k = keyboard()
+            with self.assertRaises(inp.InputRefused) as cm:
+                k.down("left")
+            self.assertNotIsInstance(cm.exception, inp.InputOwnedElsewhere)
+            k.user32.SendInput.assert_not_called()
+            self.assertIsNone(LV.begin(HWND, recheck_s=3600, **good()))
+            k.down("left"); k.up("left")
+            self.assertEqual(k.user32.SendInput.call_count, 2)
+            LV.end()
+            with self.assertRaises(inp.InputRefused):
+                k.down("left")
+            self.assertEqual(k.user32.SendInput.call_count, 2)
+
+    def test_the_development_path_is_unchanged(self):
+        with development(True), win():
+            self.assertFalse(release.is_release())
+            self.assertIsNone(inp.environment_blocked_reason())                    # the lab launcher, as before
+        self.assertIsNone(LV.begin(HWND, recheck_s=3600, **good()))
+        with development(False), win():                                          # an active verification never
+            self.assertIn("Classic is strictly read-only", inp.environment_blocked_reason())   # opens the dev gate
+            self.assertFalse(inp.authorized_foreground(HWND, foreground=lambda: HWND, process_name=lambda h: LAB))
+        with release_switch(), mock.patch.object(inp.sys, "platform", "linux"):
+            self.assertIn("needs Windows", inp.environment_blocked_reason())
+
+
 if __name__ == "__main__":
     unittest.main()
