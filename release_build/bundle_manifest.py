@@ -31,6 +31,8 @@ banned_in / verify_bundle (files) and foreign_binaries (where a binary came from
   the Qt PDF image plugin and Qt PDF, Qt's OpenSSL TLS backend plugin (the page is local; Schannel stays) and the
   OpenSSL DLLs only it needs, Qt WebEngine's debug resources;
 - OpenCV's FFmpeg DLL (opencv_videoio_ffmpeg*: LGPL-2.1, unused - no cv2.VideoCapture / VideoWriter in msbot or rb8);
+- Qt Positioning's plugins (geolocation sources), Qt Serial Port (only the NMEA position plugin links it) and pywin32's
+  extension modules: unused, and no reviewed notice covers them (measured with pefile 2026-12-07, BANNED_FILES);
 - any DLL / EXE / PYD collected from outside the Python installation, the build's virtual environment or the checkout
   (the first internal build copied Git for Windows' OpenSSL from PATH).
 Qt WebEngine's own link closure stays (Qt6Qml, Qt6QmlMeta, Qt6QmlModels, Qt6Quick, Qt6QuickWidgets, Qt6Positioning,
@@ -114,9 +116,11 @@ QT_EXCLUDED_MODULES = ("PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidge
                        "PySide6.Qt3DAnimation", "PySide6.Qt3DExtras")
 # ... and modules the program never imports whose binaries no reviewed notice covers (release_build/licenses.py
 # UNMAPPED): Pillow's FreeType binding (no msbot / rb8 code draws text with Pillow) and pywin32 (only QFluentWidgets'
-# frameless window used it; msbot / rb8 call the Windows API through ctypes).
+# frameless window used it; msbot / rb8 call the Windows API through ctypes). win32evtlog (with win32evtlogutil) and
+# win32pdh reach the analysis only through lazy imports the program never runs: logging.handlers' NTEventLogHandler
+# (inside try / except ImportError) and numpy.testing's memusage().
 UNUSED_MODULES = ("PIL.ImageFont", "PIL._imagingft", "win32api", "win32con", "win32gui", "win32com", "win32ui",
-                  "pythoncom", "pywintypes", "pythonwin")
+                  "pythoncom", "pywintypes", "pythonwin", "win32evtlog", "win32evtlogutil", "win32pdh")
 # React is the only customer interface (user, 2026-12-07): the classic-only launchers (msbot.app = Classic,
 # `python -m msbot`) and the classic Monster Wizard dialog (opened only by the hidden controller's own button; refused
 # in a release build by MainWindow._developer_only) never ship. The hidden classic controller (msbot.ui.main_window
@@ -161,6 +165,13 @@ BANNED_FILES = (
     ("pywin32_system32", "pywin32 (not used)"), ("pywintypes*", "pywin32 (not used)"), ("pythoncom*", "pywin32 (not used)"),
     ("win32com", "pywin32 (not used)"), ("pythonwin", "pywin32 (not used)"), ("win32api*.pyd", "pywin32 (not used)"),
     ("win32gui*.pyd", "pywin32 (not used)"), ("_win32sysloader*.pyd", "pywin32 (not used)"),
+    # Measured on the 2026-12-07 build (pefile, the import tables of every bundled binary): no reviewed notice covered
+    # these, and none is needed. Qt6Positioning.dll itself stays (Qt WebEngine links it); its plugins are loaded only
+    # for a page's geolocation request, which the interface never makes and the shell never grants.
+    ("*/plugins/position/*", "Qt Positioning plugins (geolocation sources; not used, nothing links them)"),
+    ("qt6serialport*", "Qt Serial Port (not used: only the NMEA position plugin links it)"),
+    ("win32/*", "pywin32's extension modules (not used: reached only through lazy imports the program never runs; "
+                "they need pywintypes, which never ships)"),
 ) + OS_FILES
 BINARY_SUFFIXES = (".dll", ".pyd", ".exe")
 # The Qt WebEngine runtime the React shell needs (file names, anywhere in the bundle): a build without one of them would

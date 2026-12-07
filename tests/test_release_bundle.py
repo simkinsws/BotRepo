@@ -454,6 +454,10 @@ BANNED = {"qfluentwidgets/__init__.pyc": "QFluentWidgets", "msbot/ui/modern/wind
           "PySide6/resources/qtwebengine_devtools_resources.debug.pak": "debug",
           "PySide6/opengl32sw.dll": "OpenGL", "PIL/_imagingft.cp314-win_amd64.pyd": "FreeType",
           "pywin32_system32/pywintypes314.dll": "pywin32", "win32/win32api.pyd": "pywin32",
+          "PySide6/plugins/position/qtposition_nmea.dll": "Positioning",
+          "PySide6/plugins/position/qtposition_positionpoll.dll": "Positioning",
+          "PySide6/plugins/position/qtposition_winrt.dll": "Positioning", "PySide6/Qt6SerialPort.dll": "Serial",
+          "win32/win32evtlog.pyd": "pywin32", "win32/win32pdh.pyd": "pywin32",
           "darkdetect/__init__.pyc": "QFluentWidgets dependency"}
 # The first 2026-12-07 build's refusal (poc_out/v1_install_smoke/build_log_attempt1_refused.txt), in its order: Windows'
 # Universal C Runtime and API set forwarders, found in the Windows Performance Toolkit folder on the developer's PATH.
@@ -483,6 +487,27 @@ class TestLicensingBans(unittest.TestCase):
         self.assertEqual(BM.runtime_missing(QT_KEPT), [])
         self.assertEqual(BM.runtime_missing([r for r in QT_KEPT if "Quick" not in r]),
                          ["Qt6Quick.dll", "Qt6QuickWidgets.dll"])
+
+    def test_unused_binaries_without_a_reviewed_notice_are_dropped(self):
+        """The 2026-12-07 build's licence check found six binaries no reviewed notice covers (BANNED above). None is
+        needed - pefile on the built bundle: only the NMEA position plugin links Qt6SerialPort.dll, nothing links the
+        position plugins, and the two pywin32 modules import pywintypes, which never ships - and the runtime code imports
+        none of them. Qt Positioning itself stays: Qt WebEngine links it."""
+        for rel in ("PySide6/Qt6Positioning.dll", "PySide6/QtPositioning.pyd", "PySide6/plugins/platforms/qwindows.dll",
+                    "PySide6/translations/qtlocation_de.qm", "numpy/win32/x.pyd", "msbot/win32_helper.py"):
+            self.assertIsNone(BM.banned_reason(rel), rel)
+        self.assertIn("Qt6Positioning.dll", BM.WEB_ENGINE_RUNTIME)
+        self.assertTrue({"win32evtlog", "win32evtlogutil", "win32pdh"} <= set(BM.UNUSED_MODULES))
+        unused = {"win32evtlog", "win32evtlogutil", "win32pdh", "win32api", "pywintypes", "PySide6.QtPositioning",
+                  "PySide6.QtSerialPort", "PySide6.QtLocation"}
+        imported = set()
+        for p in RUNTIME:
+            for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    imported |= {a.name for a in node.names}
+                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                    imported |= {node.module} | {f"{node.module}.{a.name}" for a in node.names}
+        self.assertEqual(sorted(imported & unused), [])
 
     def test_keep_drops_banned_entries_of_a_toc(self):
         toc = [(rel, "src/" + rel, "BINARY") for rel in QT_KEPT] + [(rel, "src/" + rel, "DATA") for rel in BANNED]
