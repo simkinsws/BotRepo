@@ -10,8 +10,9 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from ..calibration import CalibrationDialog
+from ...calibration_flow import TARGET_HOW, TARGET_SHORT
 from ...config import monster_key
+from ..calibration import CalibrationDialog
 from ..map_chooser import MapChooser, pretty
 from ..monster_wizard import MonsterWizard
 from ..widgets import to_qimage
@@ -120,7 +121,7 @@ class ModernMonsterWizard(MonsterWizard):
         foot = QHBoxLayout(); foot.setSpacing(T.SPACE_S)
         self.cancel_btn = _btn("Cancel", tip="Close the wizard without saving"); self.cancel_btn.clicked.connect(self.reject_dialog)
         self.back_btn = _btn("Back", None, "Go back to choosing the monster")
-        self.back_btn.clicked.connect(lambda: self.pages.setCurrentIndex(0))
+        self.back_btn.clicked.connect(lambda: self._page(0))
         self.next1.setText("Continue"); _primary(self.next1)
         self.next1.setToolTip("Needs a monster box and a name")
         foot.addWidget(self.cancel_btn); foot.addStretch(1); foot.addWidget(self.back_btn); foot.addWidget(self.next1)
@@ -318,23 +319,9 @@ class ModernMapChooser(MapChooser):
 
 
 # ====================================================================== Calibration
-SHORT = {"mon_quick": "Monster - quick setup (recommended)", "char_left": "Character - facing left",
-         "char_right": "Character - facing right", "char_feet": "Character feet", "char_name": "Character name tag (optional)", "mon_left": "Monster - facing left",
-         "mon_right": "Monster - facing right", "mon_feet": "Monster feet", "hp": "HP bar", "mp": "MP bar",
-         "minimap": "Minimap area (manual)", "marker": "Minimap marker colour"}
-HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most distinctive part, e.g. its eye, close to "
-                    "your character. Facing, feet and checks are automatic.",
-       "char_left": "Turn your character LEFT, then drag about 15x15 on the hair, above the eyes (the eyes blink).",
-       "char_right": "Turn your character RIGHT, then drag the same part of the head.",
-       "char_feet": "Click the point where your character's feet touch the ground.",
-       "char_name": "Optional: drag a box around YOUR name under the character. Only the text is kept. It helps "
-                    "when the face is hidden (rope, back view); the head stays the main reference.",
-       "mon_left": "Drag about 10x10 on a stable part of a monster facing LEFT.",
-       "mon_right": "Drag the same part of a monster facing RIGHT.",
-       "mon_feet": "Click under the monster whose template you just took.",
-       "hp": "Drag exactly over the coloured HP bar.", "mp": "Drag exactly over the coloured MP bar.",
-       "minimap": "Drag over the minimap picture (switches the minimap to manual mode).",
-       "marker": "Click the yellow dot (you) on the minimap."}
+SHORT, HOW = TARGET_SHORT, TARGET_HOW                          # the user texts live with the flow
+
+
 class ModernCalibrationDialog(CalibrationDialog):
     """Big screenshot canvas with a toolbar; Essential calibration (what to set, monster, selection, Apply);
     a template gallery; Advanced recognition folded away; Cancel / Save calibration footer."""
