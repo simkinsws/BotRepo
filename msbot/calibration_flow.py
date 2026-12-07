@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 
 from .config import NAME_RE, MonsterConfig, character_key, crop, monster_key, validate
+from .perception.auto_template import FEET_RANGE
 from .perception.character import detect_character
 from .perception.matching import split_mask
 from .perception.monsters import detect_monsters
@@ -414,7 +415,7 @@ class CalibrationFlow:
             if pl is None:
                 raise ValueError(f"The character must be recognised on this frame first ({st.value}: {det}).")
             off = int(self.point[1] - pl.box[1])
-            if not 0 <= off <= 200:
+            if not FEET_RANGE[0] <= off <= FEET_RANGE[1]:        # 0.1.3 C1: the one range readiness also checks
                 raise ValueError(f"Feet offset {off}px is implausible: click just under the character.")
             c, note = replace(p.character, feet_offset=off), ""
             if p.template(character_key("name")) is not None and off != p.character.feet_offset:

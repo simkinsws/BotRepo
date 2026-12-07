@@ -369,6 +369,24 @@ class TestFeetNameDependency(unittest.TestCase):
         self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (62, 4))
         self.assertEqual(self.name_y(fl.profile, head_top), self.name_y(p, head_top))
 
+    def test_feet_calibration_uses_the_readiness_range(self):
+        """Review minor 3: one range (auto_template.FEET_RANGE) for the calibration and readiness; stricter only."""
+        from msbot.perception.auto_template import FEET_RANGE
+        p = replace(S.profile(), character=replace(S.profile().character, feet_offset=60))
+        head_top = 400 + S.HEAD[1]
+        for off, ok in ((0, False), (3, False), (4, True), (62, True), (150, True), (151, False), (200, False)):
+            with self.subTest(off=off):
+                fl = self.flow(p, S.scene(char=self.CHAR))
+                fl.target = "char_feet"; fl.select_point(self.feet_point()[0], head_top + off)
+                say = fl.apply()
+                if ok:
+                    self.assertFalse(say.error); self.assertEqual(fl.profile.character.feet_offset, off)
+                    self.assertTrue(RD.feet_ok(fl.profile))
+                else:
+                    self.assertEqual(say.text, f"Feet offset {off}px is implausible: click just under the character.")
+                    self.assertEqual(fl.profile.character.feet_offset, 60)           # nothing changed
+        self.assertEqual(FEET_RANGE, (4, 150))
+
     def test_without_a_name_tag_nothing_else_changes(self):
         p = replace(S.profile(), character=replace(S.profile().character, feet_offset=0))
         fl = self.flow(p, S.scene(char=self.CHAR))
