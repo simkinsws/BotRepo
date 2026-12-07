@@ -7,7 +7,8 @@ import type { KeyDef, KeySection } from "../keyboardMapping.types";
 import { keysIn } from "../state/keyboardLayout";
 import type { KeyState } from "../state/keyboardMappingSelectors";
 import { ActionIcon } from "./icons";
-import { cx, tip } from "./primitives";
+import { Button } from "@/components/ui/button";
+import { cx, tip } from "@/components/ui/ds-context";
 
 /** Shorter legends for the mini previews, where a key unit is under 20px wide (the full name stays in the tooltip). */
 const MINI_LABEL: Record<string, string> = { Backspace: "Bksp", ContextMenu: "☰" };
@@ -93,10 +94,10 @@ export function KeyboardBoard({ keys, selected = null, variant = "full", section
         {sections.includes("main") && <Section section="main" keys={keys} selected={selected} interactive={interactive} mini={mini} onSelect={onSelect} onMenu={onMenu} />}
         {secondary.length > 0 && (
           <>
-            <button type="button" className="km-btn km-btn--sm km-board-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Button size="sm" className="km-board-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
               <ChevronDown aria-hidden="true" style={{ transform: open ? "rotate(180deg)" : undefined }} />
               {open ? "Hide navigation keys and keypad" : "Show navigation keys and keypad"}
-            </button>
+            </Button>
             <div className="km-board-secondary" data-open={open}>
               {secondary.map((s) => <Section key={s} section={s} keys={keys} selected={selected} interactive={interactive} mini={mini} onSelect={onSelect} onMenu={onMenu} />)}
             </div>

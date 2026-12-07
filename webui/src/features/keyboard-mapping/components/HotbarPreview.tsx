@@ -6,7 +6,7 @@ import { Plus, TriangleAlert } from "lucide-react";
 import type { KeyboardBindingDraft } from "../keyboardMapping.types";
 import { hotbarSlots } from "../state/keyboardMappingSelectors";
 import { ActionIcon } from "./icons";
-import { cx, tip } from "./primitives";
+import { cx, tip } from "@/components/ui/ds-context";
 
 export const HotbarPreview = memo(function HotbarPreview({ bindings, size = "md", changed, label = "Hotbar preview" }: {
   /** "wide": one row of ten slots sharing the card width (the Keyboard tab); "fit": the same in a narrow side panel */

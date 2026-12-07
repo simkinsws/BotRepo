@@ -4,7 +4,7 @@
 import { Copy, Save, Trash2 } from "lucide-react";
 import { useKM } from "../state/keyboardMappingStore";
 import { useUi } from "../ui";
-import { Btn } from "./primitives";
+import { IconButton } from "@/components/ui/button";
 import { ProfileSelect } from "./ProfileToolbar";
 
 export function HeaderControls() {
@@ -15,10 +15,10 @@ export function HeaderControls() {
   return (
     <div className="kmp-header__controls">
       <ProfileSelect className="kmp-header__profile" />
-      <Btn iconOnly icon={Save} disabled={!d.save.ok} tipText={d.save.ok ? "Save changes" : d.save.reason} onClick={() => dispatch({ type: "save" })}>Save changes</Btn>
-      <Btn iconOnly icon={Copy} tipText="Duplicate profile" onClick={() => ui.open({ kind: "duplicate", id })}>Duplicate profile</Btn>
-      <Btn iconOnly icon={Trash2} className="km-btn--danger-icon" disabled={!!delReason} tipText={delReason ?? "Delete profile"}
-        onClick={() => ui.open({ kind: "delete", id })}>Delete profile</Btn>
+      <IconButton icon={Save} label="Save changes" disabled={!d.save.ok} tip={d.save.ok ? "Save changes" : d.save.reason} onClick={() => dispatch({ type: "save" })} />
+      <IconButton icon={Copy} label="Duplicate profile" onClick={() => ui.open({ kind: "duplicate", id })} />
+      <IconButton icon={Trash2} label="Delete profile" className="ds-tone-danger" disabled={!!delReason} tip={delReason ?? "Delete profile"}
+        onClick={() => ui.open({ kind: "delete", id })} />
     </div>
   );
 }

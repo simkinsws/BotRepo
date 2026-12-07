@@ -3,8 +3,14 @@
    never tests anything in the game. */
 import { memo, useState } from "react";
 import {
-  ChevronUp, Download, Eraser, Info, Lock, RotateCcw, Save, Search, ShieldCheck, TriangleAlert, type LucideIcon,
+  ChevronUp, Download, Eraser, Info, Lock, RotateCcw, Save, ShieldCheck, TriangleAlert, type LucideIcon,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button, IconButton } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { tip } from "@/components/ui/ds-context";
+import { AlertBanner, StickyActionBar } from "@/components/ui/feedback";
+import { SearchInput } from "@/components/ui/input";
 import type { KeyboardBindingDraft, KeyboardCategory } from "../keyboardMapping.types";
 import { ACTION_BY_ID, CATEGORIES, CATEGORY_BY_ID } from "../state/actionCatalog";
 import { RESERVED_KEYS, displayKey } from "../state/keyboardLayout";
@@ -15,7 +21,7 @@ import { useUi } from "../ui";
 import { BindingSummary } from "../components/BindingSummary";
 import { HotbarPreview } from "../components/HotbarPreview";
 import { ActionIcon, CATEGORY_ICON } from "../components/icons";
-import { Badge, Btn, Card, CardHead, KeyPill, tip } from "../components/primitives";
+import { KeyPill } from "../components/primitives";
 
 type Status = "all" | "assigned" | "unassigned" | "conflicts";
 
@@ -33,10 +39,10 @@ const AbRow = memo(function AbRow({ b, description, conflictText, selected, read
         : <span className="km-ab-row__desc">{description}</span>}
       <span className="km-ab-row__key"><KeyPill text={b.displayKey} cat={b.category} conflict={!!conflictText} /></span>
       <span className="km-ab-row__actions" onClick={(e) => e.stopPropagation()}>
-        <Btn size="sm" icon={RotateCcw} disabled={readOnly} tipText={readOnly ? "This profile is read-only." : `Change the key for ${b.label}`}
-          onClick={() => onRebind(b.actionId)}>Rebind</Btn>
-        <Btn size="sm" icon={Eraser} disabled={readOnly || !b.keyCode} tipText={readOnly ? "This profile is read-only." : !b.keyCode ? "Nothing to clear." : `Clear ${b.label}`}
-          onClick={() => onClear(b.actionId)}>Clear</Btn>
+        <Button size="sm" icon={RotateCcw} disabled={readOnly} tip={readOnly ? "This profile is read-only." : `Change the key for ${b.label}`}
+          onClick={() => onRebind(b.actionId)}>Rebind</Button>
+        <Button size="sm" icon={Eraser} disabled={readOnly || !b.keyCode} tip={readOnly ? "This profile is read-only." : !b.keyCode ? "Nothing to clear." : `Clear ${b.label}`}
+          onClick={() => onClear(b.actionId)}>Clear</Button>
       </span>
     </li>
   );
@@ -77,13 +83,9 @@ export function ActionsBindingsTab() {
   return (
     <div className="km-ab-grid">
       <div className="km-stack">
-        <Card aria-label="Search and filters">
+        <Card as="section" aria-label="Search and filters">
           <div className="km-ab-filters">
-            <label className="km-search">
-              <Search aria-hidden="true" />
-              <input className="km-input" type="search" placeholder="Search action or key..." value={q} onChange={(e) => setQ(e.target.value)}
-                aria-label="Search action or key" />
-            </label>
+            <SearchInput placeholder="Search action or key..." value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search action or key" />
             <div className="km-ab-filters__group" role="group" aria-label="Category filter">
               {chip(cat === "all", "All", () => setCat("all"))}
               {CATEGORIES.map((c) => chip(cat === c.id, c.title, () => setCat(c.id), CATEGORY_ICON[c.id], c.id))}
@@ -99,16 +101,15 @@ export function ActionsBindingsTab() {
             </div>
           </div>
           {conflicts.length > 0 && (
-            <div className="km-banner" role="alert" style={{ marginTop: 10 }}>
-              <TriangleAlert aria-hidden="true" />
+            <AlertBanner icon={TriangleAlert} role="alert" style={{ marginTop: 10 }}>
               <span><strong>{conflicts.length} binding conflict{conflicts.length > 1 ? "s" : ""} detected.</strong>{" "}
                 {conflicts.map((c) => `${displayKey(c.keyCode)}: ${c.actionIds.map((id) => d.draft.bindings.find((b) => b.actionId === id)?.label).join(" and ")}`).join("; ")}.
                 {" "}Edit or clear one of them; saving stays blocked until then.</span>
-            </div>
+            </AlertBanner>
           )}
         </Card>
 
-        {groups.length === 0 && <Card><p className="km-ab-empty">No action matches the search and filters.</p></Card>}
+        {groups.length === 0 && <Card as="section"><p className="km-ab-empty">No action matches the search and filters.</p></Card>}
         {groups.map(({ id, bindings, shown }) => {
           const c = CATEGORY_BY_ID.get(id)!;
           const Icon = CATEGORY_ICON[id];
@@ -119,12 +120,10 @@ export function ActionsBindingsTab() {
                 <div className="km-ab-cat__title"><Icon aria-hidden="true" /><h3 id={`km-ab-${id}`}>{c.title}</h3></div>
                 <p className="km-ab-cat__desc">{c.description}</p>
                 <div className="km-ab-cat__foot">
-                  <Badge tone="muted">{bindings.length} actions</Badge>
-                  <Btn variant="ghost" size="sm" iconOnly icon={ChevronUp} className="km-ab-cat__toggle" aria-expanded={open}
-                    tipText={open ? `Collapse ${c.title}` : `Expand ${c.title}`}
-                    onClick={() => setClosed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })}>
-                    {open ? `Collapse ${c.title}` : `Expand ${c.title}`}
-                  </Btn>
+                  <Badge tone="neutral">{bindings.length} actions</Badge>
+                  <IconButton variant="ghost" size="sm" icon={ChevronUp} className="km-ab-cat__toggle" aria-expanded={open}
+                    label={open ? `Collapse ${c.title}` : `Expand ${c.title}`}
+                    onClick={() => setClosed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })} />
                 </div>
               </div>
               <ul className="km-ab-cat__rows">
@@ -139,12 +138,12 @@ export function ActionsBindingsTab() {
                   );
                 })}
                 {id === "app-control" && (status === "all") && matchesReserved(q) && (
-                  <li className="km-ab-row km-row--reserved" {...tip(RESERVED_KEYS.F12)}>
+                  <li className="km-ab-row km-row--reserved km-ab-row--reserved" data-safety="true" {...tip(RESERVED_KEYS.F12)}>
                     <span className="km-ab-row__icon"><Lock aria-hidden="true" /></span>
                     <span className="km-ab-row__name">Emergency Stop</span>
                     <span className="km-ab-row__desc">Reserved by the application; never assignable.</span>
                     <span className="km-ab-row__key"><KeyPill text="F12" reserved /></span>
-                    <span className="km-ab-row__actions"><Badge tone="muted" icon={Lock}>Reserved</Badge></span>
+                    <span className="km-ab-row__actions"><Badge tone="neutral" icon={Lock}>Reserved</Badge></span>
                   </li>
                 )}
               </ul>
@@ -152,24 +151,24 @@ export function ActionsBindingsTab() {
           );
         })}
 
-        <div className="km-footer km-footer--fill">
-          <Btn variant="primary" size="lg" icon={Save} disabled={!d.save.ok} tipText={d.save.ok ? "Save the draft (prototype state only)" : d.save.reason}
-            onClick={() => dispatch({ type: "save" })}>Save Changes</Btn>
-          <Btn size="lg" icon={RotateCcw} disabled={d.readOnly} tipText={d.readOnly ? "This profile is read-only." : null}
-            onClick={() => dispatch({ type: "resetToDefault" })}>Reset to Default</Btn>
-          <Btn size="lg" icon={Download} onClick={() => ui.open({ kind: "export" })}>Export Profile</Btn>
-          <Btn variant="preview" size="lg" icon={ShieldCheck} onClick={validate} tipText="Checks the draft locally; nothing is sent to the game.">Validate Bindings</Btn>
-        </div>
+        <StickyActionBar fill>
+          <Button variant="primary" size="lg" icon={Save} disabled={!d.save.ok} tip={d.save.ok ? "Save the draft (prototype state only)" : d.save.reason}
+            onClick={() => dispatch({ type: "save" })}>Save Changes</Button>
+          <Button size="lg" icon={RotateCcw} disabled={d.readOnly} tip={d.readOnly ? "This profile is read-only." : null}
+            onClick={() => dispatch({ type: "resetToDefault" })}>Reset to Default</Button>
+          <Button size="lg" icon={Download} onClick={() => ui.open({ kind: "export" })}>Export Profile</Button>
+          <Button variant="info" size="lg" icon={ShieldCheck} onClick={validate} tip="Checks the draft locally; nothing is sent to the game.">Validate Bindings</Button>
+        </StickyActionBar>
       </div>
 
       <div className="km-stack km-ab-side">
         <BindingSummary />
-        <Card aria-labelledby="km-ab-hotbar">
-          <CardHead icon={Info} id="km-ab-hotbar" title="Hotbar Preview" iconColor="var(--accent-cyan)" actions={<span className="km-meta">Keys 1–0</span>} />
+        <Card as="section" aria-labelledby="km-ab-hotbar">
+          <CardHeader icon={Info} iconTone="info" id="km-ab-hotbar" title="Hotbar Preview" actions={<span className="km-meta">Keys 1–0</span>} />
           <HotbarPreview bindings={d.draft.bindings} size="fit" />
         </Card>
-        <Card aria-labelledby="km-ab-notes">
-          <CardHead icon={Info} id="km-ab-notes" title="Configuration Notes" iconColor="var(--text-secondary)" />
+        <Card as="section" aria-labelledby="km-ab-notes">
+          <CardHeader icon={Info} iconTone="secondary" id="km-ab-notes" title="Configuration Notes" />
           <ul className="km-notes">
             <li>A key bound to two actions is a conflict; saving stays blocked until it is resolved.</li>
             <li>F12 is reserved for the emergency stop and can never be assigned.</li>

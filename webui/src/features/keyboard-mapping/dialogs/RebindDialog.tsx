@@ -4,7 +4,11 @@
    Tab moves focus, so both stay available; any key, including those two, can be picked from the list instead. */
 import { useRef, useState, type KeyboardEvent } from "react";
 import { Check, Eraser, Keyboard, TriangleAlert } from "lucide-react";
-import { Btn, KeyPill, Modal, SelectField } from "../components/primitives";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { AlertBanner } from "@/components/ui/feedback";
+import { SelectInput } from "@/components/ui/select";
+import { KeyPill } from "../components/primitives";
 import { KEYS, KEY_BY_ID, RESERVED_KEYS, displayKey, isReserved } from "../state/keyboardLayout";
 import { useKM } from "../state/keyboardMappingStore";
 import { usersOf } from "../state/keyboardMappingValidation";
@@ -33,14 +37,14 @@ export function RebindDialog({ actionId, presetKey, onClose }: { actionId: strin
   const confirm = () => { if (valid) { dispatch({ type: "assign", actionId, keyCode: picked }); onClose(); } };
 
   return (
-    <Modal size="rebind" title="Change key binding" desc={<>Action: <strong>{b.label}</strong></>} onClose={onClose} initialFocus={area}
+    <Dialog size="sm" title="Change key binding" description={<>Action: <strong>{b.label}</strong></>} onClose={onClose} initialFocus={area}
       footer={<>
-        <Btn onClick={onClose}>Cancel</Btn>
-        <Btn icon={Eraser} disabled={!b.keyCode} onClick={() => { dispatch({ type: "assign", actionId, keyCode: null }); onClose(); }}>Clear binding</Btn>
-        <Btn variant="primary" icon={Check} disabled={!valid} onClick={confirm}
-          tipText={valid ? null : !picked ? "Press or choose a key first." : reserved ? "Reserved keys cannot be assigned." : "Choose a different key."}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button icon={Eraser} disabled={!b.keyCode} onClick={() => { dispatch({ type: "assign", actionId, keyCode: null }); onClose(); }}>Clear binding</Button>
+        <Button variant="primary" icon={Check} disabled={!valid} onClick={confirm}
+          tip={valid ? null : !picked ? "Press or choose a key first." : reserved ? "Reserved keys cannot be assigned." : "Choose a different key."}>
           Confirm
-        </Btn>
+        </Button>
       </>}>
       <dl className="km-kv">
         <dt>Current</dt><dd><KeyPill text={b.displayKey} cat={b.category} /></dd>
@@ -48,19 +52,19 @@ export function RebindDialog({ actionId, presetKey, onClose }: { actionId: strin
       </dl>
       <div ref={area} className="km-capture" tabIndex={0} role="textbox" aria-label={`Key capture for ${b.label}. Press a key.`}
         aria-describedby="km-capture-hint" onKeyDown={onKeyDown}>
-        <Keyboard aria-hidden="true" style={{ width: 26, height: 26, color: "#C084FC" }} />
+        <Keyboard aria-hidden="true" className="ds-tone-accent" style={{ width: 26, height: 26 }} />
         <span className="km-capture__key">{picked ? KEY_BY_ID.get(picked)?.name : "Press a key"}</span>
         <span className="km-capture__hint" id="km-capture-hint">Press a key while this dialog is focused.</span>
       </div>
-      <SelectField label="Or choose a key from the list" value={picked ?? ""} onChange={(v) => { setNote(null); setPicked(v || null); }}
+      <SelectInput label="Or choose a key from the list" value={picked ?? ""} onChange={(v) => { setNote(null); setPicked(v || null); }}
         options={[{ value: "", label: "Or choose a key from the list…" },
           ...KEYS.map((k) => ({ value: k.id, label: isReserved(k.id) ? `${k.name} (reserved)` : k.name, disabled: isReserved(k.id) }))]} />
-      {note && <div className="km-banner km-banner--amber" role="alert"><TriangleAlert aria-hidden="true" /><span>{note}</span></div>}
+      {note && <AlertBanner tone="warning" icon={TriangleAlert} role="alert"><span>{note}</span></AlertBanner>}
       {picked && others.length > 0 && (
-        <div className="km-banner" role="alert"><TriangleAlert aria-hidden="true" />
+        <AlertBanner icon={TriangleAlert} role="alert">
           <span><strong>{displayKey(picked)} is also used by {others.map((x) => x.label).join(", ")}.</strong> Saving stays blocked until the conflict is resolved.</span>
-        </div>
+        </AlertBanner>
       )}
-    </Modal>
+    </Dialog>
   );
 }

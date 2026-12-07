@@ -5,7 +5,10 @@ import { useRef, useState } from "react";
 import { Check, Plus } from "lucide-react";
 import type { ReviewStatus } from "../keyboardMapping.types";
 import { ActionIcon } from "../components/icons";
-import { Btn, Field, Modal, SelectField } from "../components/primitives";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Field, Input } from "@/components/ui/input";
+import { SelectInput } from "@/components/ui/select";
 import { ACTIONS, ACTION_BY_ID, CATEGORY_BY_ID } from "../state/actionCatalog";
 import { KEYS, RESERVED_KEYS } from "../state/keyboardLayout";
 import { useKM } from "../state/keyboardMappingStore";
@@ -44,11 +47,11 @@ export function EditItemDialog({ slot, onClose }: { slot: number; onClose: () =>
   };
   const slotName = slot === 0 ? "0" : String(slot);
   return (
-    <Modal title={`Edit Item — Slot ${slotName}`} onClose={onClose} initialFocus={ref}
-      desc="Your classification of this demonstration item. Changes affect only the import review."
+    <Dialog title={`Edit Item — Slot ${slotName}`} onClose={onClose} initialFocus={ref}
+      description="Your classification of this demonstration item. Changes affect only the import review."
       footer={<>
-        <Btn onClick={onClose}>Cancel</Btn>
-        <Btn variant="primary" icon={Check} disabled={!!labelErr || !!reviewErr} tipText={labelErr ?? reviewErr} onClick={save}>Save</Btn>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" icon={Check} disabled={!!labelErr || !!reviewErr} tip={labelErr ?? reviewErr} onClick={save}>Save</Button>
       </>}>
       <div className="km-edit-item">
         <div className="km-item__box km-edit-item__preview" data-cat={def?.category ?? "unassigned"} aria-hidden="true">
@@ -56,25 +59,25 @@ export function EditItemDialog({ slot, onClose }: { slot: number; onClose: () =>
         </div>
         <form className="km-stack" style={{ flex: 1, minWidth: 0 }} onSubmit={(e) => { e.preventDefault(); if (!labelErr && !reviewErr) save(); }}>
           <Field label="Item label" htmlFor="km-item-label" required error={labelErr}>
-            <input id="km-item-label" ref={ref} className="km-input" value={label} onChange={(e) => setLabel(e.target.value)} />
+            <Input id="km-item-label" ref={ref} value={label} onChange={(e) => setLabel(e.target.value)} />
           </Field>
           <Field label="Classification (action)" htmlFor="km-item-action">
-            <SelectField id="km-item-action" label="Classification" value={actionId} onChange={onAction}
+            <SelectInput id="km-item-action" label="Classification" value={actionId} onChange={onAction}
               options={[{ value: "", label: "Unknown — not classified" },
                 ...ACTIONS.filter((x) => x.supported && x.editable).map((x) => ({ value: x.id, label: `${CATEGORY_BY_ID.get(x.category)?.title}: ${x.label}` }))]} />
           </Field>
           <Field label="Proposed key" htmlFor="km-item-key" hint="The key you read on this slot. A slot's position never proves its key.">
-            <SelectField id="km-item-key" label="Proposed key" value={keyCode} onChange={setKeyCode}
+            <SelectInput id="km-item-key" label="Proposed key" value={keyCode} onChange={setKeyCode}
               options={[{ value: "", label: "No key" },
                 ...KEYS.map((k) => ({ value: k.id, label: RESERVED_KEYS[k.id] ? `${k.name} (reserved)` : k.name, disabled: !!RESERVED_KEYS[k.id] }))]} />
           </Field>
           <Field label="Review status" htmlFor="km-item-review" error={reviewErr}>
-            <SelectField id="km-item-review" label="Review status" value={review} onChange={(v) => setReview(v as ReviewStatus)}
+            <SelectInput id="km-item-review" label="Review status" value={review} onChange={(v) => setReview(v as ReviewStatus)}
               options={REVIEW.map((r) => ({ ...r, disabled: r.value === "confirmed" && !actionId }))} />
           </Field>
           <button type="submit" hidden />
         </form>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

@@ -6,7 +6,8 @@ import { ActionBindingsPanel } from "../components/ActionBindingsPanel";
 import { HotbarPreview } from "../components/HotbarPreview";
 import { KeyboardBoard } from "../components/KeyboardBoard";
 import { KeyboardLegend } from "../components/KeyboardLegend";
-import { Btn, Card, CardHead } from "../components/primitives";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
 import { ProfileToolbar } from "../components/ProfileToolbar";
 import { useKM } from "../state/keyboardMappingStore";
 import { useUi } from "../ui";
@@ -19,14 +20,14 @@ export function KeyboardTab() {
   return (
     <div className="km-kb-grid">
       <ProfileToolbar />
-      <Card className="km-area-board" aria-label="Keyboard">
+      <Card as="section" className="km-area-board" aria-label="Keyboard">
         <KeyboardBoard keys={d.keys} selected={state.selectedKeyCode} onSelect={onSelect} onMenu={onMenu}
           label="Keyboard: select a key to inspect it; right-click for options" />
         <KeyboardLegend />
       </Card>
       <ActionBindingsPanel />
-      <Card className="km-area-hotbar km-hotbar-card" aria-labelledby="km-hotbar-title">
-        <CardHead icon={FlaskConical} id="km-hotbar-title" title="Hotbar Preview" iconColor="var(--text-secondary)"
+      <Card as="section" className="km-area-hotbar km-hotbar-card" aria-labelledby="km-hotbar-title">
+        <CardHeader icon={FlaskConical} iconTone="secondary" id="km-hotbar-title" title="Hotbar Preview"
           className="km-hotbar-card__head" actions={<span className="km-small">What the draft assigns to keys 1–0.</span>} />
         <HotbarPreview bindings={d.draft.bindings} size="wide" />
         <div className="km-hotbar-help">
@@ -35,16 +36,16 @@ export function KeyboardTab() {
         </div>
         <p className="km-hotbar-note">Each slot shows the action bound to its key; the in-game slot position never proves the key.</p>
       </Card>
-      <Card className="km-area-import km-import-card" aria-labelledby="km-import-title">
+      <Card as="section" className="km-area-import km-import-card" aria-labelledby="km-import-title">
         <ImageUp className="km-import-card__icon" aria-hidden="true" />
         <div className="km-import-card__text">
           <h3 id="km-import-title">Import Keyboard Screenshot</h3>
           <p>Review bindings from a locally selected image.</p>
         </div>
         <div className="km-import-card__buttons">
-          <Btn variant="primary" icon={Upload} size="lg" onClick={() => ui.goTab("import", { pickFile: true })}>Import Screenshot</Btn>
-          <Btn size="lg" icon={ScanLine} tipText="Opens Import / Scan with the labelled demonstration items. No recognition runs in this prototype."
-            onClick={() => { if (!state.detected.length) dispatch({ type: "detected/load" }); ui.goTab("import"); }}>Review Demo Items</Btn>
+          <Button variant="primary" icon={Upload} size="lg" onClick={() => ui.goTab("import", { pickFile: true })}>Import Screenshot</Button>
+          <Button size="lg" icon={ScanLine} tip="Opens Import / Scan with the labelled demonstration items. No recognition runs in this prototype."
+            onClick={() => { if (!state.detected.length) dispatch({ type: "detected/load" }); ui.goTab("import"); }}>Review Demo Items</Button>
         </div>
       </Card>
     </div>

@@ -3,7 +3,8 @@ import { CircleDashed, KeyRound, Keyboard, TriangleAlert } from "lucide-react";
 import { useKM } from "../state/keyboardMappingStore";
 import { KeyboardBoard } from "./KeyboardBoard";
 import { KeyboardLegend } from "./KeyboardLegend";
-import { CardHead, Card, cx } from "./primitives";
+import { Card, CardHeader } from "@/components/ui/card";
+import { cx } from "@/components/ui/ds-context";
 
 export function SummaryStats() {
   const { d } = useKM();
@@ -22,11 +23,11 @@ export function SummaryStats() {
 export function BindingSummary() {
   const { state, d } = useKM();
   return (
-    <Card aria-labelledby="km-summary-title">
-      <CardHead icon={Keyboard} id="km-summary-title" title="Binding Summary" />
+    <Card as="section" aria-labelledby="km-summary-title">
+      <CardHeader icon={Keyboard} id="km-summary-title" title="Binding Summary" />
       <SummaryStats />
       <h3 className="km-section-title" style={{ margin: "16px 0 8px", display: "flex", alignItems: "center", gap: 8 }}>
-        <Keyboard aria-hidden="true" style={{ width: 18, height: 18, color: "#C084FC" }} />Key Distribution <span className="km-meta">(mini keyboard)</span>
+        <Keyboard aria-hidden="true" className="ds-tone-accent" style={{ width: 18, height: 18 }} />Key Distribution <span className="km-meta">(mini keyboard)</span>
       </h3>
       <KeyboardBoard keys={d.keys} selected={state.selectedKeyCode} variant="mini" sections={["main"]} label="Key distribution preview" />
       <div style={{ marginTop: -4 }}><KeyboardLegend extended={false} /></div>

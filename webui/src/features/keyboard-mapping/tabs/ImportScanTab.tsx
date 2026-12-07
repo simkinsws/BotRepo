@@ -18,10 +18,20 @@ import { ACTION_BY_ID } from "../state/actionCatalog";
 import { useUi } from "../ui";
 import { HotbarPreview } from "../components/HotbarPreview";
 import { ActionIcon } from "../components/icons";
-import { Badge, Btn, Card, Check as CheckBox, KeyPill, Toggle, tip } from "../components/primitives";
+import { KeyPill } from "../components/primitives";
 import { useLocalImage } from "../components/useLocalImage";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
+import { Button, IconButton } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { tip } from "@/components/ui/ds-context";
+import { AlertBanner, StickyActionBar } from "@/components/ui/feedback";
+import { Switch } from "@/components/ui/switch";
 
+/** The module's state tones (data-tone / data-state on the item boxes, the state icons and the legend). */
 type Tone = "green" | "amber" | "red" | "purple" | "cyan" | "muted";
+/** The same tones as design-system badge tones. */
+const BADGE: Record<Tone, BadgeTone> = { green: "success", amber: "warning", red: "danger", purple: "accent", cyan: "info", muted: "neutral" };
 const STATE_TONE: Record<SuggestionState, Tone> = {
   ok: "green", unchanged: "muted", review: "amber", unknown: "amber", unsupported: "muted", "no-key": "amber",
   "invalid-key": "red", reserved: "red", conflict: "red", empty: "muted",
@@ -148,8 +158,8 @@ export function ImportScanTab() {
       <div className="km-shot km-shot--drop" role="button" aria-label="Your screenshot. Press Enter to choose another image, or drop or paste one here."
         onClick={pick} {...drop}>
         <img src={img.url} alt={`Your screenshot ${img.name} (local preview)`} />
-        <span className="km-shot__tag"><Badge tone="cyan" icon={ImageIcon}>Your screenshot · local preview</Badge></span>
-        <span className="km-shot__meta"><Badge tone="muted">{img.width} × {img.height} · {Math.max(1, Math.round(img.size / 1024))} KiB</Badge></span>
+        <span className="km-shot__tag"><Badge tone="info" icon={ImageIcon}>Your screenshot · local preview</Badge></span>
+        <span className="km-shot__meta"><Badge tone="neutral">{img.width} × {img.height} · {Math.max(1, Math.round(img.size / 1024))} KiB</Badge></span>
         <span className="km-shot__hint">Drop or paste another image to replace it.</span>
       </div>
     );
@@ -158,7 +168,7 @@ export function ImportScanTab() {
       <div className="km-shot km-shot--drop" role="button" aria-label="Demonstration image. Press Enter to choose your own screenshot, or drop or paste one here."
         onClick={pick} {...drop}>
         <DemoShot />
-        <span className="km-shot__tag"><Badge tone="amber" icon={Sparkles}>Demonstration image — not a screenshot</Badge></span>
+        <span className="km-shot__tag"><Badge tone="warning" icon={Sparkles}>Demonstration image — not a screenshot</Badge></span>
         <span className="km-shot__hint"><ImageUp aria-hidden="true" />Drag &amp; drop a screenshot here, or click to import.</span>
       </div>
     );
@@ -180,7 +190,7 @@ export function ImportScanTab() {
     <>
       <div className="km-import-grid">
         <div className="km-stack">
-          <Card aria-labelledby="km-step1">
+          <Card as="section" aria-labelledby="km-step1">
             <StepHead n={1} icon={ImageIcon} title="Add Screenshot"
               desc="Choose a local screenshot of your hotbar or key settings. It stays in memory; it is never uploaded or saved." />
             <div className="km-add">
@@ -189,21 +199,21 @@ export function ImportScanTab() {
                 <p className="km-add__hint"><CircleHelp aria-hidden="true" />
                   No recognition runs in this prototype: the items below are demonstration entries for you to review.</p>
                 <div className="km-add__buttons">
-                  <Btn variant="primary" icon={Upload} disabled={image.busy} onClick={pick}>{img ? "Replace Screenshot" : "Import Screenshot"}</Btn>
-                  <Btn icon={ClipboardPaste} disabled={!canReadClipboard || image.busy}
-                    tipText={canReadClipboard ? "Paste an image from the clipboard" : "Not supported here: focus the drop area and press Ctrl+V."}
-                    onClick={() => void pasteButton()}>Paste Image</Btn>
-                  {img && <Btn icon={Trash2} onClick={image.remove} tipText="Remove the screenshot from memory">Remove</Btn>}
+                  <Button variant="primary" icon={Upload} disabled={image.busy} onClick={pick}>{img ? "Replace Screenshot" : "Import Screenshot"}</Button>
+                  <Button icon={ClipboardPaste} disabled={!canReadClipboard || image.busy}
+                    tip={canReadClipboard ? "Paste an image from the clipboard" : "Not supported here: focus the drop area and press Ctrl+V."}
+                    onClick={() => void pasteButton()}>Paste Image</Button>
+                  {img && <Button icon={Trash2} onClick={image.remove} tip="Remove the screenshot from memory">Remove</Button>}
                 </div>
               </div>
             </div>
             {image.busy && <p className="km-small" role="status" style={{ margin: "10px 0 0" }}>Checking the image…</p>}
-            {image.error && <div className="km-banner" role="alert" style={{ marginTop: 12 }}><TriangleAlert aria-hidden="true" /><span>{image.error}</span></div>}
+            {image.error && <AlertBanner icon={TriangleAlert} role="alert" style={{ marginTop: 12 }}><span>{image.error}</span></AlertBanner>}
             <input ref={fileRef} type="file" accept={ACCEPTED_TYPES} hidden
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void image.load(f, f.name); }} />
           </Card>
 
-          <Card aria-labelledby="km-step2">
+          <Card as="section" aria-labelledby="km-step2">
             <StepHead n={2} icon={ScanLine} title="Detected Items"
               desc="Demonstration items, not recognition results. Review and edit each one; nothing is confirmed automatically." />
             {visible.length ? (
@@ -228,7 +238,7 @@ export function ImportScanTab() {
                       {/* one row of ten slots leaves no room for readable state words, so each slot shows its state icon
                           and the legend below names them (text stays >= 11px, spec 4.7) */}
                       <span className="km-item__state" data-tone={st.tone} {...tip(text)}>
-                        <st.icon aria-hidden="true" /><span className="km-sr-only">{st.text}</span>
+                        <st.icon aria-hidden="true" /><span className="ds-sr-only">{st.text}</span>
                       </span>
                     </li>
                   );
@@ -249,19 +259,19 @@ export function ImportScanTab() {
             )}
             {!detected.length && (
               <div className="km-table-actions" style={{ justifyContent: "center" }}>
-                <Btn icon={Sparkles} onClick={() => dispatch({ type: "detected/load" })}>Load Demonstration Items</Btn>
+                <Button icon={Sparkles} onClick={() => dispatch({ type: "detected/load" })}>Load Demonstration Items</Button>
               </div>
             )}
             {anyDemo && <p className="km-demo-note" role="note"><TriangleAlert aria-hidden="true" />{DEMO_RESULT_TEXT}</p>}
           </Card>
 
-          <Card aria-labelledby="km-step3">
+          <Card as="section" aria-labelledby="km-step3">
             <StepHead n={3} icon={Keyboard} title="Suggested Bindings"
               desc="Confirm, correct or exclude each suggestion. Only confirmed, valid and selected rows change the draft." />
             {visible.length ? (
               <table className="km-table">
                 <thead>
-                  <tr><th scope="col">Include · Item</th><th scope="col">Current</th><th scope="col">Suggested</th><th scope="col">Status</th><th scope="col"><span className="km-sr-only">Actions</span></th></tr>
+                  <tr><th scope="col">Include · Item</th><th scope="col">Current</th><th scope="col">Suggested</th><th scope="col">Status</th><th scope="col"><span className="ds-sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {visible.map((x) => {
@@ -275,8 +285,8 @@ export function ImportScanTab() {
                       <tr key={x.slot} data-state={excluded ? "excluded" : state}>
                         <td>
                           <span className="km-table__item">
-                            <CheckBox checked={x.include && can} disabled={!can} label={`Include slot ${x.slot}: ${x.label}`}
-                              onChange={(v) => dispatch({ type: "detected/update", slot: x.slot, patch: { include: v } })} />
+                            <Checkbox checked={x.include && can} disabled={!can} aria-label={`Include slot ${x.slot}: ${x.label}`}
+                              onCheckedChange={(v) => dispatch({ type: "detected/update", slot: x.slot, patch: { include: v === true } })} />
                             <span className="km-table__icon" data-cat={def?.category}>{x.iconId && def ? <ActionIcon iconId={x.iconId} /> : x.review === "empty" ? <Plus className="km-slot__plus" aria-hidden="true" /> : <CircleHelp aria-hidden="true" />}</span>
                             <span style={{ minWidth: 0 }}>
                               <span className="km-table__name">{x.label}</span>
@@ -289,16 +299,14 @@ export function ImportScanTab() {
                           <span className="km-row-flex"><ArrowRight className="km-table__arrow" aria-hidden="true" />
                             <KeyPill text={displayKey(x.keyCode)} cat={def?.category} conflict={state === "conflict"} reserved={state === "reserved"} /></span></td>
                         <td><span className="km-table__cell-label">Status</span>
-                          <Badge tone={excluded ? "muted" : STATE_TONE[state]} tipText={statusTip ?? undefined}>{excluded ? "Excluded" : SUGGESTION_TEXT[state]}</Badge></td>
+                          <Badge tone={BADGE[excluded ? "muted" : STATE_TONE[state]]} tip={statusTip}>{excluded ? "Excluded" : SUGGESTION_TEXT[state]}</Badge></td>
                         <td>
                           <span className="km-row-flex" style={{ justifyContent: "flex-end" }}>
                             {x.review === "unreviewed" && x.actionId && (
-                              <Btn size="sm" icon={Check} tipText="Confirm this classification and key"
-                                onClick={() => dispatch({ type: "detected/update", slot: x.slot, patch: { review: "confirmed" } })}>Confirm</Btn>
+                              <Button size="sm" icon={Check} tip="Confirm this classification and key"
+                                onClick={() => dispatch({ type: "detected/update", slot: x.slot, patch: { review: "confirmed" } })}>Confirm</Button>
                             )}
-                            <Btn size="sm" iconOnly icon={Pencil} tipText={`Edit slot ${x.slot}`} onClick={() => ui.open({ kind: "editItem", slot: x.slot })}>
-                              {`Edit slot ${x.slot}`}
-                            </Btn>
+                            <IconButton size="sm" icon={Pencil} label={`Edit slot ${x.slot}`} onClick={() => ui.open({ kind: "editItem", slot: x.slot })} />
                           </span>
                         </td>
                       </tr>
@@ -311,27 +319,27 @@ export function ImportScanTab() {
         </div>
 
         <div className="km-stack km-import-side">
-          <Card aria-labelledby="km-iset-title">
+          <Card as="section" aria-labelledby="km-iset-title">
             <div className="km-step-head">
               <Settings2 className="km-step-head__icon km-step-head__icon--lead" aria-hidden="true" />
               <div><h3 id="km-iset-title">Import Settings</h3><p>Only settings that work in this prototype.</p></div>
             </div>
             <ul className="km-settings">
-              <li><Eye aria-hidden="true" /><span>Preview image</span><Toggle checked={showPreview} onChange={setShowPreview} label="Preview image" /></li>
-              <li><ListChecks aria-hidden="true" /><span>Show reviewed items only</span><Toggle checked={reviewedOnly} onChange={setReviewedOnly} label="Show reviewed items only" /></li>
-              <li><CircleHelp aria-hidden="true" /><span>Show unknown items</span><Toggle checked={showUnknown} onChange={setShowUnknown} label="Show unknown items" /></li>
+              <li><Eye aria-hidden="true" /><span>Preview image</span><Switch checked={showPreview} onCheckedChange={setShowPreview} aria-label="Preview image" /></li>
+              <li><ListChecks aria-hidden="true" /><span>Show reviewed items only</span><Switch checked={reviewedOnly} onCheckedChange={setReviewedOnly} aria-label="Show reviewed items only" /></li>
+              <li><CircleHelp aria-hidden="true" /><span>Show unknown items</span><Switch checked={showUnknown} onCheckedChange={setShowUnknown} aria-label="Show unknown items" /></li>
               <li {...tip("Not available in this prototype: no recognition engine exists.")}><Wand2 aria-hidden="true" />
-                <span className="km-muted">Automatic recognition (text and icons)</span><Toggle checked={false} onChange={() => undefined} label="Automatic recognition (not available)" disabled /></li>
+                <span className="km-muted">Automatic recognition (text and icons)</span><Switch checked={false} aria-label="Automatic recognition (not available)" disabled /></li>
             </ul>
             <div className="km-settings__buttons">
-              <Btn size="sm" icon={Eraser} disabled={!detected.length} tipText={detected.length ? "Remove every detected item" : "There is nothing to clear."}
-                onClick={() => dispatch({ type: "detected/clear" })}>Clear Demonstration Results</Btn>
-              <Btn size="sm" icon={RotateCcw} disabled={!detected.length || !corrected} tipText={corrected ? "Restore the demonstration items" : "There are no manual corrections."}
-                onClick={() => dispatch({ type: "detected/reset" })}>Reset Manual Corrections</Btn>
+              <Button size="sm" icon={Eraser} disabled={!detected.length} tip={detected.length ? "Remove every detected item" : "There is nothing to clear."}
+                onClick={() => dispatch({ type: "detected/clear" })}>Clear Demonstration Results</Button>
+              <Button size="sm" icon={RotateCcw} disabled={!detected.length || !corrected} tip={corrected ? "Restore the demonstration items" : "There are no manual corrections."}
+                onClick={() => dispatch({ type: "detected/reset" })}>Reset Manual Corrections</Button>
             </div>
           </Card>
 
-          <Card aria-labelledby="km-results-title">
+          <Card as="section" aria-labelledby="km-results-title">
             <div className="km-step-head">
               <Filter className="km-step-head__icon km-step-head__icon--lead" aria-hidden="true" />
               <div><h3 id="km-results-title">Results Summary</h3><p>Counted from the items above; no accuracy figures exist.</p></div>
@@ -346,12 +354,12 @@ export function ImportScanTab() {
               {conflicts ? <div><TriangleAlert aria-hidden="true" className="km-err" />{conflicts} suggestion{conflicts > 1 ? "s need" : " needs"} correction before it can be applied.</div>
                 : <div><CircleCheck aria-hidden="true" className="km-ok" />No conflicts among the suggestions.</div>}
               {toReview > 0 && <div><CircleHelp aria-hidden="true" className="km-warn" />{toReview} item{toReview > 1 ? "s" : ""} still need{toReview > 1 ? "" : "s"} your review.</div>}
-              {anyDemo && <div><Sparkles aria-hidden="true" style={{ color: "#C084FC" }} />{DEMO_RESULT_TEXT}</div>}
+              {anyDemo && <div><Sparkles aria-hidden="true" className="ds-tone-accent" />{DEMO_RESULT_TEXT}</div>}
               {!detected.length && <div><Ban aria-hidden="true" className="km-muted" />No items yet.</div>}
             </div>
           </Card>
 
-          <Card aria-labelledby="km-ba-title">
+          <Card as="section" aria-labelledby="km-ba-title">
             <div className="km-step-head">
               <Layers className="km-step-head__icon km-step-head__icon--lead" aria-hidden="true" />
               <div><h3 id="km-ba-title">Before / After Preview</h3><p>Keys 1–0 of the current draft and of the draft after applying the selection.</p></div>
@@ -373,7 +381,7 @@ export function ImportScanTab() {
             </div>
           </Card>
 
-          <Card aria-labelledby="km-help-title">
+          <Card as="section" aria-labelledby="km-help-title">
             <div className="km-step-head">
               <Lightbulb className="km-step-head__icon km-step-head__icon--lead" aria-hidden="true" />
               <div><h3 id="km-help-title">Tips &amp; Troubleshooting</h3><p>Getting a useful review.</p></div>
@@ -391,18 +399,16 @@ export function ImportScanTab() {
         </div>
       </div>
 
-      <div className="km-footer">
-        <span className="km-footer__note">
-          {selected.length ? <><ListChecks aria-hidden="true" />{selected.length} selected suggestion{selected.length > 1 ? "s" : ""} ready. Nothing changes until you apply.</>
-            : <><CircleHelp aria-hidden="true" />Nothing is applied until you confirm.</>}
-        </span>
-        <Btn variant="primary" size="lg" icon={Check} disabled={!!applyReason} tipText={applyReason ?? "Apply the selected suggestions to the draft (prototype state only)"}
-          onClick={() => dispatch({ type: "suggestions/apply" })}>Apply to Draft</Btn>
-        <Btn size="lg" icon={Save} disabled={!selected.length} tipText={selected.length ? "Create a separate profile with these changes" : "Select at least one confirmed, valid suggestion first."}
-          onClick={() => ui.open({ kind: "saveAsNew" })}>Save as New Draft</Btn>
-        <Btn size="lg" icon={X} disabled={!detected.length && !img} tipText={!detected.length && !img ? "There is no import to cancel." : "Discard this import; the draft is not changed"}
-          onClick={cancel}>Cancel</Btn>
-      </div>
+      <StickyActionBar note={selected.length
+        ? <><ListChecks aria-hidden="true" />{selected.length} selected suggestion{selected.length > 1 ? "s" : ""} ready. Nothing changes until you apply.</>
+        : <><CircleHelp aria-hidden="true" />Nothing is applied until you confirm.</>}>
+        <Button variant="primary" size="lg" icon={Check} disabled={!!applyReason} tip={applyReason ?? "Apply the selected suggestions to the draft (prototype state only)"}
+          onClick={() => dispatch({ type: "suggestions/apply" })}>Apply to Draft</Button>
+        <Button size="lg" icon={Save} disabled={!selected.length} tip={selected.length ? "Create a separate profile with these changes" : "Select at least one confirmed, valid suggestion first."}
+          onClick={() => ui.open({ kind: "saveAsNew" })}>Save as New Draft</Button>
+        <Button size="lg" icon={X} disabled={!detected.length && !img} tip={!detected.length && !img ? "There is no import to cancel." : "Discard this import; the draft is not changed"}
+          onClick={cancel}>Cancel</Button>
+      </StickyActionBar>
     </>
   );
 }

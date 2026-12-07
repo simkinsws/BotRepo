@@ -1,6 +1,7 @@
 /* Keyboard Mapping breakpoints (spec 6.1): >= 1440 full desktop, 1280-1439 standard, 1100-1279 condensed,
    900-1099 compact stacked, < 900 narrow fallback. Overrides only; the base rules are in the layout and component
-   files, so desktop and compact share one definition of each component. */
+   files, so desktop and compact share one definition of each component. The design system's own components (buttons,
+   tabs, cards, the sticky action bar) follow the same breakpoints through tokens.css and components.css. */
 
 /* ------------------------------------------------------------------------------------------------ condensed desktop */
 @media (max-width: 1279px) {
@@ -16,7 +17,7 @@
      full card width: the category header moves above its rows */
   .km-ab-cat { grid-template-columns: minmax(0, 1fr); }
   .km-ab-cat__side { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px 12px; border-right: 0;
-    border-bottom: 1px solid rgba(48, 52, 78, 0.6); padding: 8px 12px; }
+    border-bottom: 1px solid rgba(var(--ds-line-rgb), 0.6); padding: 8px 12px; }
   .km-ab-cat__title { display: flex; align-items: center; gap: 10px; }
   .km-ab-cat__title > svg { width: 22px; height: 22px; margin: 0; }
   .km-ab-cat__desc { flex: 1 1 200px; }
@@ -35,32 +36,26 @@
   .km-page__panel { padding: 0 14px 14px; }
   .km-heading { margin-bottom: 12px; gap: 12px; }
   .km-heading__icon { width: 40px; height: 40px; }
-  .km-card { padding: 12px; }
-  .km-btn { min-height: 34px; padding: 0 14px; }
-  .km-btn--primary { padding: 0 16px; }
-  .km-btn--icon { width: 34px; height: 34px; min-height: 34px; padding: 0; }
-  .km-btn--sm { min-height: 28px; padding: 0 10px; }
-  .km-btn--icon.km-btn--sm { width: 28px; height: 28px; min-height: 28px; padding: 0; }
-  .km-tab svg { width: 18px; height: 18px; }
 
   .km-kb-grid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-template-areas: "toolbar" "board" "insp" "hotbar" "import";
   }
+  .km-area-board { padding: 12px; }
   .km-toolbar { padding: 8px 12px; min-height: 50px; }
   .km-toolbar__select { width: 240px; }
   /* the five categories in one row of compact cards (reference 02); a row's name selects it, and the selected-key
      panel above the cards offers Edit / Clear, so the per-row pencil is not needed here */
   .km-insp__cats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: start; }
   .km-insp__cats .km-row__edit { display: none; }
-  .km-insp .km-cat__head { min-height: 30px; padding: 0 8px; gap: 6px; font-size: 13px; }
+  .km-insp .km-cat__head { min-height: 30px; padding: 0 8px; gap: 6px; font-size: var(--ds-fs-md); }
   .km-insp .km-cat__head > svg:first-child { width: 16px; height: 16px; }
   .km-insp .km-cat__chev { width: 14px; height: 14px; }
   .km-insp .km-cat__list { padding: 2px 4px 4px; }
-  .km-insp .km-row { gap: 6px; padding: 0 3px; font-size: 12px; }
+  .km-insp .km-row { gap: 6px; padding: 0 3px; font-size: var(--ds-fs-sm); }
   .km-insp .km-row__icon { width: 14px; height: 14px; }
-  .km-insp .km-row .km-pill { min-width: 34px; height: 21px; padding: 0 5px; font-size: 11px; }
+  .km-insp .km-row .km-pill { min-width: 34px; height: 21px; padding: 0 5px; font-size: var(--ds-fs-xs); }
   .km-key__icon { width: 17px; height: 17px; }
   .km-slot { --slot: 46px; }
   .km-hotbar--wide .km-slot__box { max-width: 48px; }
@@ -73,11 +68,11 @@
   .km-profiles-grid { grid-template-columns: minmax(0, 1fr); }
   .km-plib__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
   .km-plib__sub { display: inline; }
-  .km-plib .km-card-head { flex-wrap: wrap; }
+  .km-plib .ds-card-header { flex-wrap: wrap; }
   .km-pdetails__cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .km-profiles-side > :first-child { grid-column: 1 / -1; }
   .km-pactions { flex-direction: row; flex-wrap: wrap; }
-  .km-pactions .km-btn, .km-pactions .km-tip-wrap { width: auto; flex: 1 1 96px; }
+  .km-pactions .ds-btn, .km-pactions .ds-tip-wrap { width: auto; flex: 1 1 96px; }
 
   .km-import-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .km-dropzone { min-height: 140px; }
@@ -92,28 +87,19 @@
   .km-table thead { display: none; }
   .km-table, .km-table tbody, .km-table tr, .km-table td { display: block; width: 100%; }
   .km-table tr { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)) auto; gap: 4px 10px; align-items: center;
-    padding: 8px 6px; border-bottom: 1px solid rgba(48, 52, 78, 0.5); }
+    padding: 8px 6px; border-bottom: 1px solid rgba(var(--ds-line-rgb), 0.5); }
   .km-table tr:last-child { border-bottom: 0; }
   .km-table td { padding: 0; border: 0; background: transparent !important; }
   /* the stacked row carries the conflict tint and bar that the table cells carry on desktop */
-  .km-table tr[data-state="conflict"] { background: rgba(var(--conflict-rgb), 0.12); box-shadow: inset 3px 0 0 var(--conflict); }
+  .km-table tr[data-state="conflict"] { background: rgba(var(--ds-conflict-rgb), 0.12); box-shadow: var(--ds-conflict-bar); }
   .km-table tr[data-state="conflict"] td:first-child { box-shadow: none; }
-  .km-table__cell-label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
-
-  .km-footer { padding: 10px 12px; }
-  .km-footer .km-btn { min-width: 120px; }
-}
-
-@media (max-width: 1099px) and (max-height: 760px) {
-  .km-footer__note { display: none; }
+  .km-table__cell-label { display: block; font-size: var(--ds-fs-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-muted); }
 }
 
 /* ------------------------------------------------------------------------------------------------ narrow fallback */
 @media (max-width: 899px) {
   .km-page__head { padding: 10px 10px 0; }
   .km-page__panel { padding: 0 10px 10px; }
-  .km-tab { gap: 6px; padding: 0 6px; }
-  .km-tab svg { display: none; }
   .km-toolbar__select { width: 100%; }
   .km-toolbar__actions { margin-left: 0; }
   .km-insp__cats { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
@@ -129,7 +115,6 @@
   .km-items { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .km-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .km-table tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .km-footer .km-btn { min-width: 0; flex: 1 1 auto; }
 }
 
 /* short windows: let the heading and tabs scroll with the content so the panel keeps room */

@@ -1,17 +1,20 @@
 /* The Keyboard Mapping module page (an isolated UI prototype, spec 3): heading, four tabs, one scrolling panel, the
-   page-level dialogs, tooltip layer, context menu and toasts. Mock state only; nothing here sends input, installs a
-   hook, touches the network or writes to disk. Wrap it in <KeyboardMappingProvider>. */
+   page-level dialogs, context menu and toasts. It renders inside a design-system DsScope (shared components, the one
+   token source and the one tooltip layer). Mock state only; nothing here sends input, installs a hook, touches the
+   network or writes to disk. Wrap it in <KeyboardMappingProvider>. */
+// the design-system scope first, so the design-system stylesheets precede the module's own
+import { DsScope } from "@/components/ui/ds-scope";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Keyboard } from "lucide-react";
+import { ToastStack } from "@/components/ui/feedback";
+import { cx } from "@/components/ui/ds-context";
 import { HeaderControls } from "./components/HeaderControls";
-import "./keyboardMapping.tokens.css";
 import "./styles/keyboardMapping.components.css";
 import "./styles/keyboardMapping.layout.css";
 import "./styles/keyboardMapping.responsive.css";
 import { IconDefs } from "./components/icons";
-import { KeyMenu, Toasts, TooltipLayer, type MenuState } from "./components/overlays";
-import { cx } from "./components/primitives";
+import { KeyMenu, type MenuState } from "./components/overlays";
 import { KeyboardMappingTabs, panelId, tabId } from "./KeyboardMappingTabs";
 import type { TabId } from "./keyboardMapping.types";
 import { KEY_BY_ID, RESERVED_KEYS } from "./state/keyboardLayout";
@@ -33,7 +36,6 @@ export function KeyboardMappingPage({ className, tooltips = true, headerSlot }: 
   className?: string; tooltips?: boolean; headerSlot?: HTMLElement | null;
 }) {
   const { state, dispatch, d } = useKM();
-  const root = useRef<HTMLDivElement>(null);
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pickFile, setPickFile] = useState(false);
@@ -62,7 +64,7 @@ export function KeyboardMappingPage({ className, tooltips = true, headerSlot }: 
   const menuKey = menu ? d.keys.get(menu.keyId) : undefined;
   return (
     <UiCtx.Provider value={ui}>
-      <div ref={root} className={cx("km-root", "km-page", className)}>
+      <DsScope className={cx("km-page", className)} tooltips={tooltips}>
         <IconDefs />
         <div className="km-page__head">
           <header className="km-heading">
@@ -99,9 +101,8 @@ export function KeyboardMappingPage({ className, tooltips = true, headerSlot }: 
             onClear={() => menuKey?.bindings.forEach((b) => dispatch({ type: "assign", actionId: b.actionId, keyCode: null }))} />
         )}
         {headerSlot && createPortal(<HeaderControls />, headerSlot)}
-        {tooltips && <TooltipLayer root={root} />}
-        <Toasts toasts={state.toasts} dismiss={dismiss} />
-      </div>
+        <ToastStack items={state.toasts} onDismiss={dismiss} />
+      </DsScope>
     </UiCtx.Provider>
   );
 }
