@@ -184,7 +184,7 @@ class TestEndToEnd(PackageCase):
         self.package(sign=other.sign)
         with self.assertRaises(SignatureError):
             self.updater().check()
-        with self.assertRaises(SignatureError):                            # the built-in keys: none
+        with self.assertRaises(SignatureError):                            # the built-in (owner's) key: not this one
             U.Updater("1.0.0", LocalFileSource(self.out), staging_parent=self.parent).check()
         self.assertEqual(self.versions(), ["1.0.0"])
 
