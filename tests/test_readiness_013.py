@@ -1,0 +1,675 @@
+"""Release 0.1.3, package C1: the Smart Patrol readiness core (msbot.readiness), the Start gate in FarmPanel's start
+chain and the feet / name dependency of the calibration (plan C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/
+RELEASE_0_1_3_PLAN.md, section 0.3; root cause INSTALLED_0_1_2_RUNTIME_INVESTIGATION.md F1 / F2 / F5).
+
+OFFLINE ONLY. Synthetic profiles shaped like the real ones (no user file or image is copied): the installed 0.1.2 one
+(feet offset 0, name tag calibrated against it: name_dy 66) and the development one (feet 60). The Start gate runs
+through the REAL MainWindow / FarmPanel start chain with the F-13 wiring fakes (tests/test_f13_app_wiring: a fake
+window API, a recording keyboard mock, a fake key-release guard, fake lab verification, fake R-B8): nothing can reach
+the OS."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from msbot import map_settings as MS  # noqa: E402
+from msbot import readiness as RD  # noqa: E402
+from msbot.calibration_flow import CalibrationFlow  # noqa: E402
+from msbot.config import ConfigStore, character_key  # noqa: E402
+from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.farm.input import SCAN  # noqa: E402
+from msbot.farm.loop import FarmLoop  # noqa: E402
+from msbot.observation import CaptureStatus, MinimapObs, Observation, Status, VitalObs  # noqa: E402
+from msbot.smart_patrol import app_config as AC  # noqa: E402
+from msbot.smart_patrol import app_run as AR  # noqa: E402
+from msbot.ui.farm_panel import FarmPanel  # noqa: E402
+from tests import synthetic as S  # noqa: E402
+from tests.test_f13_app_wiring import FSOE, HHG1, HHG2, _Panel  # noqa: E402
+from tests.test_name_tag import name_template, scene as name_scene  # noqa: E402
+
+NOW = 1000.0
+ITEM_KEYS = {"id", "label", "level", "status", "reason", "evidence", "fix"}
+IDS = ["connection", "map", "minimap", "character_head", "character_feet", "character_name", "hp_bar", "mp_bar", "keys",
+       "monster_data", "cap_combat", "cap_potions", "cap_native", "cap_stand_jump_grab", "cap_located_walk"]
+FEET_REFUSAL = ("Smart Patrol cannot start: Character feet not calibrated - open Setup > Character feet. No input is "
+                "sent.")
+
+
+def installed():
+    """Shaped like the installed 0.1.2 character profile: heads, HP / MP, the name tag calibrated while the feet offset
+    was still 0 (name_dx 10, name_dy 66), feet offset 0."""
+    p = S.profile().with_template(character_key("name"), name_template())
+    return replace(p, character=replace(p.character, feet_offset=0, name_dx=10, name_dy=66))
+
+
+def development():
+    """Shaped like the development profiles: feet offset 60, name tag 11 px under the feet."""
+    p = S.profile().with_template(character_key("name"), name_template())
+    return replace(p, character=replace(p.character, feet_offset=60, name_dx=10, name_dy=11))
+
+
+def obs(**over):
+    """An observation of a usable foreground picture: minimap, marker, HP and MP read."""
+    o = Observation(frame_id=1, t=NOW, capture=CaptureStatus.OK, frame_size=(1366, 768), foreground=True,
+                    minimap=MinimapObs(S.MAP_RECT, "auto"), minimap_status=Status.OK, marker=(60.0, 90.0),
+                    marker_status=Status.OK, hp=VitalObs(100.0), hp_status=Status.OK, mp=VitalObs(80.0),
+                    mp_status=Status.OK)
+    return replace(o, **over)
+
+
+class _Store(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        self.store = ConfigStore(d)
+
+    def resolved(self, mid=FSOE, attack="ctrl", **req):
+        """app_config.resolve on complete map settings (attack ctrl, HP potion delete at 50 %)."""
+        MS.save(self.store, mid, replace(FarmConfig(), key_attack=attack, hp_potion_key="delete", hp_potion_pct=50.0),
+                source="test")
+        return AC.resolve(self.store, mid, AC.RunRequest(**req), "ctrl", sorted(SCAN))
+
+    def report(self, profile, **kw):
+        args = dict(obs=obs(), connected=True, now=NOW, client={"label": "Cosmic"}, map_id=FSOE, map_geometry=True,
+                    map_status="ok", map_label="The Forest South of Ellinia (100040000)")
+        if "resolved" not in kw:
+            args["resolved"] = self.resolved()
+        args.update(kw)
+        return RD.evaluate(profile, **args)
+
+
+def item(rep, iid):
+    return next(i for i in rep["items"] if i["id"] == iid)
+
+
+NO_DATA = ("Smart Patrol cannot start: No monster data for this map: combat cannot work here - switch Combat off or "
+           "choose another map. No input is sent.")
+# monster id -> (maps, {frame: usable}); default: FSOE ok, HHG1 partial, HHG2 no usable reference
+CATALOG = {"100": ([FSOE, HHG1], {"a": True, "b": False}), "200": ([HHG1], {"a": False}), "300": ([HHG2], {"a": False})}
+
+
+def make_catalog(root, spec=CATALOG, built=True):
+    """A synthetic R-B8 catalog folder (<monster id>/meta.json + RGBA sprites: opaque = a usable reference, fully
+    transparent = none) and, when built, its cache written by the REAL rb8.catalog.Catalog.load. (src, cache)."""
+    import cv2
+    import numpy as np
+    from rb8 import catalog as RC
+    src, cache = Path(root) / "catalog", Path(root) / "cache"
+    for mid, (maps, frames) in spec.items():
+        d = src / mid; d.mkdir(parents=True)
+        (d / "meta.json").write_text(json.dumps({"name": f"monster {mid}", "frames": list(frames), "maps": maps}),
+                                     encoding="utf-8")
+        for fr, usable in frames.items():
+            a = np.zeros((24, 24, 4), np.uint8); a[..., :3] = (40, 120, 200); a[..., 3] = 255 if usable else 0
+            cv2.imwrite(str(d / f"{fr}.png"), a)
+    if built:
+        RC.Catalog(src, cache).load()
+    return src, cache
+
+
+class TestContract(_Store):
+    def test_shape_ids_levels_and_json(self):
+        rep = self.report(development())
+        self.assertEqual(set(rep), {"items", "start_ok", "blocking"})
+        self.assertEqual([i["id"] for i in rep["items"]], IDS)
+        for i in rep["items"]:
+            keys = set(i) - ({"requested", "approved", "effective"} if i["id"].startswith("cap_") else set())
+            self.assertEqual(keys, ITEM_KEYS, i)
+            self.assertIn(i["level"], (RD.MANDATORY, RD.RECOMMENDED, RD.OPTIONAL))
+            self.assertIn(i["status"], (RD.READY, RD.ACTION, RD.UNAVAILABLE, RD.NOT_VERIFIED))
+            self.assertTrue(i["fix"] is None or i["fix"] in RD.STEPS, i)
+            self.assertTrue(i["reason"] and i["evidence"], i)
+        self.assertEqual(RD.STEPS, ("welcome", "connection", "map", "appearance", "feet", "name", "bars", "keys",
+                                    "final"))
+        json.loads(json.dumps(rep))                                       # JSON-able as it is
+        levels = {i["id"]: i["level"] for i in rep["items"]}
+        for iid in ("connection", "map", "minimap", "character_head", "character_feet", "hp_bar", "mp_bar", "keys"):
+            self.assertEqual(levels[iid], RD.MANDATORY, iid)              # mp_bar: acceptance K-2 (review M-2)
+        self.assertEqual(levels["character_name"], RD.RECOMMENDED)
+        self.assertEqual(levels["monster_data"], RD.MANDATORY)            # combat is on by default
+        self.assertEqual(levels["cap_combat"], RD.OPTIONAL)
+
+
+class TestProfiles(_Store):
+    def test_installed_profile_feet_zero_refuses_with_the_feet_reason(self):
+        rep = self.report(installed())
+        feet = item(rep, "character_feet")
+        self.assertEqual((feet["status"], feet["fix"]), (RD.ACTION, "feet"))
+        self.assertEqual(feet["evidence"], "feet offset 0 px; valid 4-150 px")
+        self.assertFalse(rep["start_ok"]); self.assertEqual(rep["blocking"], ["character_feet"])
+        self.assertEqual(RD.refusal(rep), (FEET_REFUSAL, "feet"))
+        name = item(rep, "character_name")                                # its place depends on the feet: not judged
+        self.assertEqual((name["status"], name["level"]), (RD.NOT_VERIFIED, RD.RECOMMENDED))
+        self.assertIn("66 px below the head top", name["evidence"])
+
+    def test_development_profile_feet_60_is_ready(self):
+        rep = self.report(development())
+        self.assertEqual(item(rep, "character_feet")["status"], RD.READY)
+        self.assertEqual(item(rep, "character_name")["status"], RD.READY)
+        self.assertTrue(rep["start_ok"], rep["blocking"]); self.assertEqual(rep["blocking"], [])
+        self.assertIsNone(RD.refusal(rep))
+
+    def test_feet_only_inside_the_existing_range(self):
+        for off, ok in ((None, False), (0, False), (3, False), (4, True), (60, True), (150, True), (151, False),
+                        (200, False), (-5, False)):
+            with self.subTest(off):
+                p = development()
+                p = replace(p, character=replace(p.character, feet_offset=off))
+                self.assertEqual(RD.feet_ok(p), ok)
+                if off is not None:
+                    self.assertEqual(item(self.report(p), "character_feet")["status"], RD.READY if ok else RD.ACTION)
+        self.assertFalse(RD.feet_ok(None))
+
+    def test_missing_head_template(self):
+        p = development().without_template(character_key("right"))
+        rep = self.report(p)
+        head = item(rep, "character_head")
+        self.assertEqual((head["status"], head["fix"]), (RD.ACTION, "appearance"))
+        self.assertIn("facing right missing", head["reason"])
+        self.assertEqual(rep["blocking"], ["character_head"])
+        p = p.without_template(character_key("left"))                     # F2: no character at all
+        rep = self.report(replace(p, character=replace(p.character, feet_offset=0)))
+        self.assertEqual(rep["blocking"], ["character_head", "character_feet"])
+        self.assertEqual(RD.refusal(rep)[0], "Smart Patrol cannot start: Character head not calibrated - open Setup > "
+                                             "Character head (1 more item to fix in Setup). No input is sent.")
+
+    def test_missing_hp_or_mp_region_blocks(self):
+        p = development()
+        rep = self.report(replace(p, vitals=replace(p.vitals, hp_rect=None)))
+        hp = item(rep, "hp_bar")
+        self.assertEqual((hp["status"], hp["level"], hp["fix"]), (RD.ACTION, RD.MANDATORY, "bars"))
+        self.assertEqual(rep["blocking"], ["hp_bar"])
+        self.assertIn("HP bar not calibrated - open Setup > HP and MP bars", RD.refusal(rep)[0])
+        rep = self.report(replace(p, vitals=replace(p.vitals, mp_rect=None)))   # review M-2: acceptance K-2
+        mp = item(rep, "mp_bar")
+        self.assertEqual((mp["status"], mp["level"], mp["fix"]), (RD.ACTION, RD.MANDATORY, "bars"))
+        self.assertEqual(rep["blocking"], ["mp_bar"])
+        self.assertEqual(RD.refusal(rep), ("Smart Patrol cannot start: MP bar not calibrated - open Setup > HP and MP "
+                                           "bars. No input is sent.", "bars"))
+        rep = self.report(replace(p, vitals=replace(p.vitals, hp_rect=None, mp_rect=None)))
+        self.assertEqual(rep["blocking"], ["hp_bar", "mp_bar"])
+        # a temporarily unreadable MP bar (a calibrated region) never blocks: the same picture rule as HP
+        for o in (obs(mp=None, mp_status=Status.EMPTY_OR_MISALIGNED, mp_detail="animating"), obs(t=NOW - 5.0), None):
+            with self.subTest(o=o):
+                rep = self.report(p, obs=o, connected=True)
+                self.assertEqual(item(rep, "mp_bar")["status"], RD.NOT_VERIFIED); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, obs=obs(mp=None, mp_status=Status.OUT_OF_FRAME, mp_detail="does not fit 800x600"))
+        self.assertEqual(rep["blocking"], ["mp_bar"])                     # a current picture: the region misfits
+
+    def test_name_tag_is_recommended_never_blocking(self):
+        p = development().without_template(character_key("name"))
+        rep = self.report(p)
+        self.assertEqual(item(rep, "character_name")["status"], RD.ACTION)
+        self.assertTrue(rep["start_ok"])
+        stale = replace(development(), character=replace(development().character, name_dy=71))   # feet re-set alone
+        name = item(self.report(stale), "character_name")                 # (0.1.2): the name sits 60 px too low
+        self.assertEqual((name["status"], name["fix"]), (RD.ACTION, "name"))
+        self.assertTrue(self.report(stale)["start_ok"])
+
+    def test_live_items_follow_the_latest_picture(self):
+        p = development()
+        rep = self.report(p, obs=None, connected=True)                    # capture running, no picture yet
+        for iid in ("connection", "minimap", "hp_bar", "mp_bar"):
+            self.assertEqual(item(rep, iid)["status"], RD.NOT_VERIFIED, iid)
+        self.assertTrue(rep["start_ok"])                                  # not verified never blocks
+        rep = self.report(p, obs=None, connected=False)
+        self.assertEqual(rep["blocking"], ["connection"])
+        old = self.report(p, obs=obs(t=NOW - 5.0))                        # older than the session's stale limit
+        self.assertEqual(item(old, "hp_bar")["status"], RD.NOT_VERIFIED)
+        self.assertIn("5.0 s old", item(old, "hp_bar")["evidence"])
+        for cap in (CaptureStatus.WINDOW_MINIMIZED, CaptureStatus.WINDOW_NOT_FOUND):   # S1 checks the window at Start
+            rep = self.report(p, obs=obs(capture=cap))                    # (a picture of it may predate its return)
+            con = item(rep, "connection")
+            self.assertEqual((con["status"], con["fix"], rep["start_ok"]), (RD.NOT_VERIFIED, "connection", True), cap)
+            self.assertIn("MapleStory", con["reason"])
+        rep = self.report(p, obs=obs(capture=CaptureStatus.WRONG_RESOLUTION))    # a current picture: wrong size
+        self.assertEqual((item(rep, "connection")["status"], rep["blocking"]), (RD.ACTION, ["connection"]))
+        rep = self.report(p, obs=obs(capture=CaptureStatus.WRONG_RESOLUTION, t=NOW - 5.0))
+        self.assertEqual(item(rep, "connection")["status"], RD.NOT_VERIFIED); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, obs=obs(capture=CaptureStatus.EMPTY_FRAME))  # loading / covered: transient
+        self.assertEqual(item(rep, "connection")["status"], RD.NOT_VERIFIED); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, obs=obs(foreground=False))                   # not in front: still connected
+        self.assertEqual(item(rep, "connection")["status"], RD.READY)
+        self.assertIn("not in front", item(rep, "connection")["evidence"])
+        rep = self.report(p, obs=obs(hp=None, hp_status=Status.EMPTY_OR_MISALIGNED, hp_detail="HP bar is animating"))
+        self.assertEqual(item(rep, "hp_bar")["status"], RD.NOT_VERIFIED); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, obs=obs(hp=None, hp_status=Status.OUT_OF_FRAME, hp_detail="does not fit 800x600"))
+        self.assertEqual((item(rep, "hp_bar")["status"], rep["blocking"]), (RD.ACTION, ["hp_bar"]))
+        rep = self.report(p, obs=obs(marker=None, marker_status=Status.AMBIGUOUS))   # transient (seen live)
+        self.assertEqual(item(rep, "minimap")["status"], RD.NOT_VERIFIED); self.assertTrue(rep["start_ok"])
+        q = replace(p, minimap=replace(p.minimap, mode="manual", manual_rect=None))
+        self.assertEqual(self.report(q)["blocking"], ["minimap"])
+
+    def test_map_rules(self):
+        p = development()
+        rep = self.report(p, map_id=None, map_geometry=False, map_status="none", resolved=None)
+        self.assertEqual(rep["blocking"], ["map"])
+        rep = self.report(p, map_status="wrong", shown_label="Henesys Hunting Ground I (104040000)")
+        self.assertIn("The game shows Henesys Hunting Ground I", item(rep, "map")["reason"])
+        self.assertEqual(rep["blocking"], ["map"])
+        self.assertEqual(self.report(p, map_status="unseen")["blocking"], ["map"])
+        self.assertTrue(self.report(p, map_status="unseen", obs=None)["start_ok"])   # as start_check_map: no frame
+        # review minor 2: a window-state picture (minimized, empty, none, too old) never makes the map refuse
+        for o in (obs(capture=CaptureStatus.WINDOW_MINIMIZED), obs(capture=CaptureStatus.EMPTY_FRAME), None,
+                  obs(t=NOW - 5.0)):
+            for st in ("wrong", "unseen"):
+                with self.subTest(o=o, st=st):
+                    rep = self.report(p, obs=o, connected=True, map_status=st, shown_label="Henesys Hunting Ground I")
+                    m = item(rep, "map")
+                    self.assertEqual((m["status"], m["fix"], rep["start_ok"]), (RD.NOT_VERIFIED, "map", True), m)
+                    self.assertIn(f"map identity {st}", m["evidence"])
+        off = self.report(p, map_status="off")                            # no title: the start gate confirms it
+        self.assertEqual(item(off, "map")["status"], RD.NOT_VERIFIED); self.assertTrue(off["start_ok"])
+
+
+class TestCapabilities(_Store):
+    def test_combat_requested_but_feet_not_ready_is_not_effective_with_the_reason(self):
+        rep = self.report(installed())
+        c = item(rep, "cap_combat")
+        self.assertEqual((c["requested"], c["approved"], c["effective"]), (True, True, False))
+        self.assertEqual(c["status"], RD.ACTION)
+        self.assertEqual(c["reason"], "On - NOT READY: Character feet not calibrated")
+        self.assertEqual(c["fix"], "feet")
+        self.assertEqual(item(rep, "cap_potions")["status"], RD.READY)    # potions need HP and keys only
+
+    def test_rows_requested_approved_effective(self):
+        rep = self.report(development())
+        for iid in ("cap_potions", "cap_native", "cap_stand_jump_grab", "cap_located_walk"):
+            r = item(rep, iid)
+            self.assertEqual((r["status"], r["requested"], r["approved"], r["effective"]), (RD.READY, True, True, True),
+                             r)
+        c = item(rep, "cap_combat")                                       # R-B8 not loaded here: not verified
+        self.assertEqual((c["status"], c["effective"]), (RD.NOT_VERIFIED, None))
+        self.assertIn("Monster data", c["evidence"])
+        res = self.resolved(combat=False, located_walk=False)
+        rep = self.report(development(), resolved=res)
+        for iid in ("cap_combat", "cap_located_walk"):
+            r = item(rep, iid)
+            self.assertEqual((r["status"], r["reason"], r["requested"], r["effective"]),
+                             (RD.UNAVAILABLE, "Off (your setting)", False, False))
+        self.assertEqual(item(rep, "monster_data")["level"], RD.OPTIONAL)
+        with mock.patch.object(AC, "APP_STAND_JUMP_GRAB_APPROVED", False):
+            r = item(self.report(development()), "cap_stand_jump_grab")
+        self.assertEqual((r["status"], r["approved"], r["effective"]), (RD.UNAVAILABLE, False, False))
+        self.assertIn("not approved", r["reason"])
+        r = item(self.report(development(), native_fault="fault inside native code: test"), "cap_native")
+        self.assertEqual((r["status"], r["effective"]), (RD.UNAVAILABLE, False))
+
+    def test_monster_data_from_an_already_loaded_catalog(self):
+        def rb8(status):
+            return SimpleNamespace(cat=SimpleNamespace(references_for_map=lambda mid: (status, [{}] * 3 if status in
+                                                                                         ("ok", "partial") else [])),
+                                   error=None)
+        rep = self.report(development(), rb8=rb8("ok"))
+        self.assertEqual(item(rep, "monster_data")["status"], RD.READY)
+        self.assertEqual((item(rep, "cap_combat")["status"], item(rep, "cap_combat")["effective"]), (RD.READY, True))
+        rep = self.report(development(), rb8=rb8("unknown_map"))          # combat on a map without monster data
+        self.assertEqual(rep["blocking"], ["monster_data"])
+        self.assertIn("switch Combat off", item(rep, "monster_data")["reason"])
+        self.assertEqual(item(rep, "cap_combat")["status"], RD.ACTION)
+        rep = self.report(development(), rb8=rb8("unknown_map"), resolved=self.resolved(combat=False))
+        self.assertEqual((item(rep, "monster_data")["status"], rep["start_ok"]), (RD.UNAVAILABLE, True))
+        bad = SimpleNamespace(cat=None, error="catalog unavailable: test")
+        self.assertEqual(self.report(development(), rb8=bad)["blocking"], ["monster_data"])
+
+    def test_keys_follow_the_resolved_configuration(self):
+        rep = self.report(development(), resolved=self.resolved(attack="x"))   # the map's saved key differs
+        k = item(rep, "keys")
+        self.assertEqual((k["status"], k["fix"]), (RD.ACTION, "keys"))
+        self.assertIn("attack key", k["reason"])
+        self.assertEqual(rep["blocking"], ["keys"])
+        self.assertEqual(item(rep, "cap_combat")["status"], RD.ACTION)
+        k = item(self.report(development()), "keys")
+        self.assertEqual(k["status"], RD.READY)
+        self.assertIn("F12 reserved for the emergency stop", k["evidence"])
+        self.assertIn("HP potion 'delete' below 50 %", k["evidence"])
+        self.assertEqual(item(self.report(development(), resolved=None), "keys")["status"], RD.NOT_VERIFIED)
+
+    def test_f12_in_the_session_keys_is_refused(self):
+        """Review minor 5: F12 is the emergency stop; a configuration that would press it blocks the Start."""
+        res = self.resolved(combat=False)
+        for k in ("f12", "F12"):
+            with self.subTest(k=k):
+                rep = self.report(development(), resolved=replace(res, session_keys=tuple(res.session_keys) + (k,)))
+                keys = item(rep, "keys")
+                self.assertEqual((keys["status"], keys["fix"]), (RD.ACTION, "keys"))
+                self.assertEqual(keys["reason"], "F12 is reserved for the emergency stop")
+                self.assertEqual(rep["blocking"], ["keys"])
+                self.assertEqual(RD.refusal(rep), ("Smart Patrol cannot start: F12 is reserved for the emergency stop "
+                                                   "- open Setup > Keys. No input is sent.", "keys"))
+
+
+class TestMonsterCatalog(_Store):
+    """Review M-1: monster data read-only from the R-B8 catalog's map index and cache (readiness.catalog_status)."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_the_status_matches_the_real_catalog(self):
+        from rb8 import catalog as RC
+        src, cache = make_catalog(self.root)
+        cat = RC.Catalog(src, cache).load()
+        for m, want in ((FSOE, "ok"), (HHG1, "partial"), (HHG2, "no_usable_references"), ("103000000", "unknown_map"),
+                        ("abc", "invalid_map_id")):
+            with self.subTest(m=m):
+                got, ev = RD.catalog_status(src, cache, m)
+                self.assertEqual((got, cat.references_for_map(m)[0]), (want, want))
+                self.assertTrue(ev)
+
+    def test_without_a_current_cache_a_listed_map_is_not_verified_and_nothing_is_written(self):
+        src, cache = make_catalog(self.root, built=False)
+        self.assertEqual(RD.catalog_status(src, cache, FSOE)[0], "listed")
+        self.assertEqual(RD.catalog_status(src, cache, "103000000")[0], "unknown_map")   # the index alone suffices
+        self.assertFalse(cache.exists())                                  # read-only: no cache was built
+        before = sorted((p.relative_to(src).as_posix(), p.stat().st_mtime_ns) for p in src.rglob("*"))
+        from rb8 import catalog as RC
+        RC.Catalog(src, cache).load()
+        self.assertEqual(RD.catalog_status(src, cache, FSOE)[0], "ok")
+        png = src / "100" / "a.png"; st = png.stat()
+        os.utime(png, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))   # the catalog changed since the cache
+        self.assertEqual(RD.catalog_status(src, cache, FSOE)[0], "listed")
+        self.assertEqual(RD.catalog_status(src, cache, HHG2)[0], "no_usable_references")   # its files are unchanged
+        self.assertEqual(len(before), len(list(src.rglob("*"))))
+        with self.assertRaises(OSError):                                  # the catalog itself cannot be read
+            RD.catalog_status(self.root / "missing", cache, FSOE)
+
+    def test_readiness_and_the_combat_row(self):
+        dirs = make_catalog(self.root)
+        p = development()
+        rep = self.report(p, monster_catalog=dirs)                        # FSOE: references
+        md, c = item(rep, "monster_data"), item(rep, "cap_combat")
+        self.assertEqual((md["status"], md["level"]), (RD.READY, RD.MANDATORY))
+        self.assertIn("1 of 1 monster(s) listing map 100040000 have usable references", md["evidence"])
+        self.assertEqual((c["status"], c["effective"]), (RD.READY, True)); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, monster_catalog=dirs, map_id=HHG1, resolved=self.resolved(mid=HHG1))   # partial
+        self.assertEqual(item(rep, "monster_data")["status"], RD.READY)
+        for m in (HHG2, "103000000"):                                     # no usable reference / not in the catalog
+            with self.subTest(m=m):
+                rep = self.report(p, monster_catalog=dirs, map_id=m, resolved=self.resolved(mid=m))
+                self.assertEqual((item(rep, "monster_data")["status"], rep["blocking"]), (RD.ACTION, ["monster_data"]))
+                self.assertEqual(RD.refusal(rep), (NO_DATA, None))
+                self.assertEqual(item(rep, "cap_combat")["status"], RD.ACTION)
+                rep = self.report(p, monster_catalog=dirs, map_id=m, resolved=self.resolved(mid=m, combat=False))
+                self.assertEqual((item(rep, "monster_data")["status"], item(rep, "monster_data")["level"],
+                                  rep["start_ok"]), (RD.UNAVAILABLE, RD.OPTIONAL, True))
+        bare = make_catalog(self.root / "bare", built=False)              # never loaded on this computer
+        rep = self.report(p, monster_catalog=bare)
+        self.assertEqual((item(rep, "monster_data")["status"], rep["start_ok"]), (RD.NOT_VERIFIED, True))
+        self.assertEqual(item(rep, "cap_combat")["status"], RD.NOT_VERIFIED)
+        rep = self.report(p, monster_catalog=(self.root / "missing", self.root / "c"))   # unreadable catalog
+        md = item(rep, "monster_data")
+        self.assertEqual((md["status"], md["reason"], rep["start_ok"]),
+                         (RD.NOT_VERIFIED, "The monster catalog could not be read", True))
+        loaded = SimpleNamespace(cat=SimpleNamespace(references_for_map=lambda mid: ("unknown_map", [])), error=None)
+        rep = self.report(p, monster_catalog=dirs, rb8=loaded)            # a loaded catalog answers first
+        self.assertEqual(rep["blocking"], ["monster_data"])
+
+
+class TestFeetNameDependency(unittest.TestCase):
+    """The name offset is stored relative to the feet; when the feet change, the name keeps its place under the head."""
+    CHAR = (640, 400, "left")
+
+    def flow(self, p, frame):
+        fl = CalibrationFlow(p, frame)
+        fl.confirm = lambda title, text: True
+        return fl
+
+    def name_rect(self):
+        return 612, 462, 690, 490                                         # around the drawn name (test_name_tag)
+
+    def feet_point(self):
+        return 640 + S.HEAD[0] + 7, 400 + S.HEAD[1] + S.CHAR_FEET         # where the synthetic feet touch the ground
+
+    def name_y(self, p, head_top):
+        return head_top + p.character.feet_offset + p.character.name_dy  # the name centre on the screen
+
+    def test_name_first_with_feet_zero_then_feet(self):
+        frame = name_scene(self.CHAR)
+        p0 = replace(S.profile(), character=replace(S.profile().character, feet_offset=0))
+        fl = self.flow(p0, frame)
+        fl.target = "char_name"; fl.select_rect(*self.name_rect())
+        self.assertFalse(fl.apply().error)
+        head_top = 400 + S.HEAD[1]
+        first = fl.profile.character
+        self.assertEqual(first.feet_offset, 0)
+        self.assertGreater(first.name_dy, S.CHAR_FEET)                    # measured against feet 0 (0.1.2: 66)
+        y0, dx0 = self.name_y(fl.profile, head_top), first.name_dx
+        fl.target = "char_feet"; fl.select_point(*self.feet_point())
+        say = fl.apply()
+        self.assertFalse(say.error)
+        c = fl.profile.character
+        self.assertEqual(c.feet_offset, S.CHAR_FEET)
+        self.assertEqual(c.name_dy, first.name_dy - S.CHAR_FEET)          # moved by the same 62 px
+        self.assertEqual(self.name_y(fl.profile, head_top), y0)           # the same screen position
+        self.assertEqual(c.name_dx, dx0)
+        self.assertIn("name tag keeps its place", say.text)
+        fl.undo()                                                         # Undo restores both together
+        self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (0, first.name_dy))
+        # the same result in the other order (feet first, then the name)
+        fl2 = self.flow(p0, frame)
+        fl2.target = "char_feet"; fl2.select_point(*self.feet_point()); fl2.apply()
+        fl2.target = "char_name"; fl2.select_rect(*self.name_rect()); fl2.apply()
+        self.assertEqual((fl2.profile.character.feet_offset, fl2.profile.character.name_dy), (c.feet_offset, c.name_dy))
+
+    def test_installed_shape_66_then_feet_60(self):
+        """The plan's case: name_dy 66 calibrated with feet 0; the feet then set to 60 -> the name at the same place."""
+        frame = name_scene(self.CHAR)
+        p = installed()
+        fl = self.flow(p, frame)
+        head_top = 400 + S.HEAD[1]
+        fl.target = "char_feet"; fl.select_point(self.feet_point()[0], head_top + 60)
+        self.assertFalse(fl.apply().error)
+        self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (60, 6))
+        self.assertEqual(self.name_y(fl.profile, head_top), self.name_y(p, head_top))
+        self.assertEqual(fl.profile.character.name_dx, 10)
+        fl.select_point(self.feet_point()[0], head_top + 62)              # set again: still the same place
+        fl.apply()
+        self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (62, 4))
+        self.assertEqual(self.name_y(fl.profile, head_top), self.name_y(p, head_top))
+
+    def test_head_recrop_then_feet_needs_the_name_again(self):
+        """Review minor 1: a new head crop moves the reference of the feet and name offsets. Re-clicking the feet puts
+        the feet right again, but the stored name follows the feet change and ends up off by the crop shift: the rule
+        (readiness.redo_after) tells the wizard to redo the feet and then the name tag. Documented, not corrected."""
+        self.assertEqual(RD.redo_after("appearance"), ("feet", "name"))
+        self.assertEqual((RD.redo_after("feet"), RD.redo_after("name"), RD.redo_after("bars")), ((), (), ()))
+        frame = name_scene(self.CHAR)
+        p0 = replace(S.profile(), character=replace(S.profile().character, feet_offset=0))
+        fl = self.flow(p0, frame)
+        fl.target = "char_feet"; fl.select_point(*self.feet_point()); self.assertFalse(fl.apply().error)
+        fl.target = "char_name"; fl.select_rect(*self.name_rect()); self.assertFalse(fl.apply().error)
+        hx, hy = 640 + S.HEAD[0], 400 + S.HEAD[1]
+        feet_y0, name_y0 = hy + fl.profile.character.feet_offset, self.name_y(fl.profile, hy)
+        shift = 2                                                         # the new crop starts 2 px higher
+        fl.target = "char_left"; fl.select_rect(hx, hy - shift, hx + 15, hy + 15 - shift)
+        self.assertFalse(fl.apply().error)
+        fl.target = "char_feet"; fl.select_point(*self.feet_point())
+        say = fl.apply()
+        self.assertFalse(say.error, say.text)
+        c, top = fl.profile.character, hy - shift                         # the new head top on the screen
+        self.assertEqual(top + c.feet_offset, feet_y0)                    # the feet: right again
+        self.assertEqual(self.name_y(fl.profile, top), name_y0 - shift)   # the name: off by the crop shift -> redo it
+
+    def test_feet_calibration_uses_the_readiness_range(self):
+        """Review minor 3: one range (auto_template.FEET_RANGE) for the calibration and readiness; stricter only."""
+        from msbot.perception.auto_template import FEET_RANGE
+        p = replace(S.profile(), character=replace(S.profile().character, feet_offset=60))
+        head_top = 400 + S.HEAD[1]
+        for off, ok in ((0, False), (3, False), (4, True), (62, True), (150, True), (151, False), (200, False)):
+            with self.subTest(off=off):
+                fl = self.flow(p, S.scene(char=self.CHAR))
+                fl.target = "char_feet"; fl.select_point(self.feet_point()[0], head_top + off)
+                say = fl.apply()
+                if ok:
+                    self.assertFalse(say.error); self.assertEqual(fl.profile.character.feet_offset, off)
+                    self.assertTrue(RD.feet_ok(fl.profile))
+                else:
+                    self.assertEqual(say.text, f"Feet offset {off}px is implausible: click just under the character.")
+                    self.assertEqual(fl.profile.character.feet_offset, 60)           # nothing changed
+        self.assertEqual(FEET_RANGE, (4, 150))
+
+    def test_without_a_name_tag_nothing_else_changes(self):
+        p = replace(S.profile(), character=replace(S.profile().character, feet_offset=0))
+        fl = self.flow(p, S.scene(char=self.CHAR))
+        fl.target = "char_feet"; fl.select_point(*self.feet_point())
+        say = fl.apply()
+        self.assertEqual(say.text, f"Character feet offset = {S.CHAR_FEET}px below the head template.")
+        self.assertEqual(fl.profile.character.name_dy, p.character.name_dy)    # the default, untouched
+        self.assertEqual(replace(fl.profile.character, feet_offset=0), p.character)
+
+
+class TestStartGate(_Panel):
+    """The ONE readiness refusal in FarmPanel's Smart Patrol start chain (the real MainWindow / FarmPanel)."""
+
+    def use(self, w, p):
+        w.profile = p                                                     # the engine's profile the panel reads
+
+    def shaped(self, w, **char):
+        self.use(w, replace(w.profile, character=replace(w.profile.character, **char)))
+
+    def test_installed_profile_is_refused_after_every_existing_check_and_before_the_guard(self):
+        w = self.make(); f = w.farm
+        self.shaped(w, feet_offset=0, name_dy=66)
+        self.calls.clear()
+        resolve0, room0, map0 = AC.resolve, AR.evidence_room, f.smart_patrol_map
+        f.smart_patrol_map = lambda: (self.calls.append("map"), map0())[1]
+        with mock.patch.object(AC, "resolve", lambda *a, **k: (self.calls.append("resolve"), resolve0(*a, **k))[1]), \
+                mock.patch.object(AR, "evidence_room", lambda root: (self.calls.append("evidence_room"), room0(root))[1]):
+            f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], FEET_REFUSAL)
+        self.assertEqual(self.calls, ["lab.verify", "S1", "map", "resolve", "resolve", "evidence_room"])
+        self.nothing_built()                                              # no guard, no confirmation, no keyboard
+        self.assertNotIn("confirm", self.calls)
+        self.shaped(w, feet_offset=S.CHAR_FEET, name_dy=11)               # calibrated: Start goes on unchanged
+        run = self.started()
+        self.assertEqual(run.map_id, FSOE); f.stop_farm()
+
+    def test_every_existing_refusal_still_fires_first(self):
+        w = self.make(); f = w.farm
+        self.shaped(w, feet_offset=0, name_dy=66)                         # not ready: only the LAST refusal is ours
+        f.lab.verify_why = "the game client is connected to a server that is not the private lab server on this PC"
+        f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], "Smart Patrol cannot send game input here: the game client is "
+                         "connected to a server that is not the private lab server on this PC. No input is sent.")
+        f.lab.verify_why = None
+        f.input_blocked = lambda hwnd: "S1 says no"
+        f.start_farm(); self.assertEqual(self.warned.call_args[0][0], "S1 says no")
+        f.input_blocked = lambda hwnd: None
+        f.watching.setChecked(False); f.start_farm()
+        self.assertIn("watching", self.warned.call_args[0][0])
+        f.watching.setChecked(True); f.estop.trigger("test"); f.start_farm()
+        self.assertIn("Emergency stop is latched", self.warned.call_args[0][0])
+        f.estop.reset()
+        w.live_map = lambda: ("VERIFIED", HHG1, frozenset({FSOE, HHG1, HHG2}))   # the map guard (start_check_map)
+        f.start_farm(); self.assertIn("The game shows Henesys Hunting Ground I", self.warned.call_args[0][0])
+        del w.live_map
+        w.map_id = "999999999"; f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], FarmPanel.SP_NO_MAP)
+        w.map_id = FSOE
+        self.save_map(FSOE, key_attack="x")                               # app_config.resolve's refusal
+        f.start_farm()
+        self.assertTrue(self.warned.call_args[0][0].startswith("Smart Patrol cannot start: combat cannot run: the "
+                                                               "map's saved attack key 'x'"), self.warned.call_args)
+        self.save_map(FSOE)
+        with mock.patch.object(AR, "RUNS_TOTAL_CAP", AR.SESSION_MAX_BYTES):   # the evidence room
+            d = self.store.root / "smart_patrol_runs" / "session_old"; d.mkdir(parents=True)
+            (d / "session.jsonl").write_text("x", encoding="utf-8")
+            f.start_farm()
+            self.assertIn("evidence folder is full", self.warned.call_args[0][0])
+            shutil.rmtree(d)
+        self.nothing_built()
+        f.start_farm()                                                    # everything else passes: readiness
+        self.assertEqual(self.warned.call_args[0][0], FEET_REFUSAL)
+        self.nothing_built()
+
+    def test_missing_head_and_missing_hp(self):
+        w = self.make(); f = w.farm
+        self.use(w, w.profile.without_template(character_key("left")).without_template(character_key("right")))
+        f.start_farm()
+        self.assertTrue(self.warned.call_args[0][0].startswith(
+            "Smart Patrol cannot start: Character head not calibrated - open Setup > Character head"))
+        self.nothing_built()
+        self.use(w, S.profile())
+        self.use(w, replace(w.profile, vitals=replace(w.profile.vitals, hp_rect=None)))
+        f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], "Smart Patrol cannot start: HP bar not calibrated - open Setup > "
+                                                      "HP and MP bars. No input is sent.")
+        self.nothing_built()
+
+    def test_a_failing_readiness_check_refuses(self):
+        w = self.make(); f = w.farm
+        with mock.patch.object(RD, "evaluate", side_effect=RuntimeError("boom")):
+            f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], "Smart Patrol could not check its readiness (RuntimeError). No "
+                                                      "input is sent.")
+        self.nothing_built()
+
+    def catalog(self, f, **kw):
+        """The panel's R-B8 folders -> a synthetic catalog (the real one is the lab's or the bundled copy)."""
+        root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, root, True)
+        dirs = make_catalog(root, **kw)
+        f._rb8_dirs = lambda: dirs
+        return dirs
+
+    def test_the_panel_report_for_the_wizard(self):
+        w = self.make(); f = w.farm
+        self.catalog(f, built=False)                                      # never loaded: references not checked
+        rep = f.sp_readiness()                                            # no argument: everything found here
+        json.loads(json.dumps(rep))
+        self.assertTrue(rep["start_ok"], rep["blocking"])
+        self.assertEqual(item(rep, "connection")["status"], RD.READY)
+        self.assertEqual(item(rep, "hp_bar")["status"], RD.READY)        # read on the capture's latest picture
+        self.assertEqual(item(rep, "keys")["status"], RD.READY)
+        self.assertEqual(item(rep, "monster_data")["status"], RD.NOT_VERIFIED)   # nothing loaded for readiness
+        self.catalog(f)                                                   # a cache from an earlier load
+        self.assertEqual(item(f.sp_readiness(), "monster_data")["status"], RD.READY)
+        self.shaped(w, feet_offset=0, name_dy=66)
+        rep = f.sp_readiness()
+        self.assertEqual(rep["blocking"], ["character_feet"])
+        self.assertEqual(item(rep, "cap_combat")["reason"], "On - NOT READY: Character feet not calibrated")
+
+    def test_combat_on_a_map_without_monster_references_is_refused(self):
+        """Review M-1 (a): the customer configuration has no loaded R-B8; the catalog's index decides at Start."""
+        w = self.make(); f = w.farm
+        src, cache = self.catalog(f, spec={"300": ([HHG2], {"a": True})})   # FSOE is in no monster's map list
+        self.calls.clear()
+        f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], NO_DATA)
+        self.nothing_built()
+        self.assertFalse(any(c.startswith("rb8") for c in self.calls), self.calls)   # nothing loaded for it
+        self.catalog(f)                                                   # FSOE has references: Start goes on
+        run = self.started()
+        self.assertEqual(run.map_id, FSOE); f.stop_farm()
+
+    def test_a_map_identity_error_is_shown_not_hidden(self):
+        """Review minor 4: an exception reading the map identity is the map item's error, not a silent 'no map'."""
+        w = self.make(); f = w.farm
+        with mock.patch.object(FarmPanel, "sp_identity", side_effect=RuntimeError("title check broke")):
+            rep = f.sp_readiness()
+        m = item(rep, "map")
+        self.assertEqual((m["status"], m["fix"]), (RD.NOT_VERIFIED, "map"))
+        self.assertEqual(m["reason"], "The map could not be checked (error)")
+        self.assertEqual(m["evidence"], "map identity failed: RuntimeError: title check broke")
+        self.assertTrue(rep["start_ok"])                                  # the chain's own map checks own the Start
+
+    def test_legacy_farm_loop_modes_are_unchanged(self):
+        w = self.make(); f = w.farm
+        self.shaped(w, feet_offset=0, name_dy=66)                         # not ready for Smart Patrol
+        f.mode.setCurrentIndex(f.mode.findData("movement_only"))
+        f.start_farm()
+        self.assertIsInstance(f.loop, FarmLoop)
+        self.assertTrue(f.loop.snapshot().running)
+        for c in self.warned.call_args_list:
+            self.assertNotIn("Setup >", c[0][0])
+        f.stop_farm()
+
+
+if __name__ == "__main__":
+    unittest.main()

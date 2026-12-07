@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 
 from .config import NAME_RE, MonsterConfig, character_key, crop, monster_key, validate
+from .perception.auto_template import FEET_RANGE
 from .perception.character import detect_character
 from .perception.matching import split_mask
 from .perception.monsters import detect_monsters
@@ -386,6 +387,9 @@ class CalibrationFlow:
                                                                                     f"template with this selection?"):
                 return None
             if key.startswith("char"):
+                # A new head crop moves the reference the feet offset (head top) and the name offsets (head centre,
+                # feet) were measured from: both are stale until redone (msbot.readiness.redo_after('appearance')).
+                # Nothing is moved here.
                 self.profile = p.with_template(tk, t)
                 return f"Character {facing} template set ({t.shape[1]}x{t.shape[0]}). Now set the feet point."
             self.profile = p.with_template(tk, t)
@@ -414,10 +418,18 @@ class CalibrationFlow:
             if pl is None:
                 raise ValueError(f"The character must be recognised on this frame first ({st.value}: {det}).")
             off = int(self.point[1] - pl.box[1])
-            if not 0 <= off <= 200:
+            if not FEET_RANGE[0] <= off <= FEET_RANGE[1]:        # 0.1.3 C1: the one range readiness also checks
                 raise ValueError(f"Feet offset {off}px is implausible: click just under the character.")
-            self.profile = replace(p, character=replace(p.character, feet_offset=off))
-            return f"Character feet offset = {off}px below the head template."
+            c, note = replace(p.character, feet_offset=off), ""
+            if p.template(character_key("name")) is not None and off != p.character.feet_offset:
+                # 0.1.3 C1: the name offset is stored relative to the feet (char_name above). The feet moved, so it
+                # moves by the same amount: the name tag keeps its calibrated place under the head, in any order.
+                # Not after a head re-crop: then the head top moved, the stored name is that far off and the name
+                # step must be redone (msbot.readiness.redo_after('appearance')).
+                c = replace(c, name_dy=p.character.name_dy - (off - p.character.feet_offset))
+                note = f" The name tag keeps its place ({c.name_dy:+d} px from the new feet)."
+            self.profile = replace(p, character=c)
+            return f"Character feet offset = {off}px below the head template." + note
         if key == "mon_feet":
             m = self._monster()
             if m is None or m.name not in self.last_monster_top:
