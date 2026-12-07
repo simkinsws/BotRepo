@@ -1,9 +1,11 @@
 MS Farm Bot - HOW TO REPLACE THE QT LIBRARIES
 
 MS Farm Bot uses Qt 6, Qt for Python (PySide6 and shiboken6) and Qt WebEngine under the GNU Lesser General Public
-License version 3 (LGPL-3.0; the texts are in LGPL-3.0.txt and GPL-3.0.txt in this folder). They are shared
+License version 3 (LGPL-3.0; the texts are in LGPL-3.0.txt and GPL-3.0.txt in this folder). Qt WebEngine contains
+Chromium, parts of which (among them FFmpeg) are under the LGPL version 2.1 (LGPL-2.1.txt). They are shared
 libraries: separate files beside the program, never built into its EXE. You may replace them with your own modified
-or rebuilt versions.
+or rebuilt versions (LGPL-3.0 section 4; LGPL-2.1 section 6). Nothing in MS Farm Bot's terms forbids this, or reverse
+engineering MS Farm Bot for debugging such modifications.
 
 WHERE THEY ARE
   MS Farm Bot is installed for your Windows user only, in
@@ -24,7 +26,10 @@ WHAT A REPLACEMENT NEEDS
   - Binary compatibility with what ships: build from Qt 6.12.0 (or your modification of it) and keep the file names.
     PySide6 and shiboken6 6.12.0 are built for that Qt; if you change the Qt version, rebuild them from the matching
     Qt for Python source (pyside-setup) as well.
-  - Qt6WebEngineCore.dll, QtWebEngineProcess.exe and Qt WebEngine's data files must come from the same build.
+  - Qt WebEngine is built from its own source (Qt WebEngine 6.140.0-rc, with Chromium 140.0.7339.225); Chromium and
+    its LGPL-2.1 parts, such as FFmpeg, are built into Qt6WebEngineCore.dll. Qt6WebEngineCore.dll,
+    QtWebEngineProcess.exe and Qt WebEngine's data files must come from the same build.
+  - The exact sources of what ships are listed in SOURCE_OFFER.txt.
 
 HOW
   1. Close MS Farm Bot.

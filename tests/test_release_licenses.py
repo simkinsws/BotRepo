@@ -1,20 +1,26 @@
-"""Third-party licence notices, the licence checks of a customer build and the user's decision gates
-(release_build/licenses.py, decisions.py, installer.iss; R3 2026-12-06, licence compliance 2026-12-07) - OFFLINE: the
-installed packages' metadata, the pinned texts and fake file lists. Nothing is built, downloaded or installed."""
+"""Third-party licence notices, the licence checks of a customer build, the user's decision gates and the LGPL
+source manifest (release_build/licenses.py, decisions.py, lgpl_sources.py, installer.iss; R3 2026-12-06, licence
+compliance 2026-12-07) - OFFLINE: the installed packages' metadata, the pinned texts, fake file lists, small archives
+made here and a fake network. Nothing is built, downloaded or installed."""
 import ast
+import hashlib
 import importlib.metadata as md
+import io
+import json
 import platform
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
 from msbot import release
-from release_build import decisions, licenses as LIC
+from release_build import decisions, lgpl_sources as SRC, licenses as LIC
 from tests.test_release_build import iss_sections
 
 ROOT = release.SOURCE_ROOT
@@ -70,7 +76,8 @@ GOOD_BUNDLE = (
 class _Notices(unittest.TestCase):
     """A complete notices folder in a temporary place: the pinned texts, the user's final texts and the generated Qt /
     Chromium notices for VERSIONS, plus a React notices file."""
-    VERSIONS = {"Qt": "6.12.0", "PySide6": "6.12.0", "PySide6-WebEngine": "6.12.0.140", "Chromium": "140.0.7339.225"}
+    VERSIONS = {"Qt": "6.12.0", "PySide6": "6.12.0", "shiboken6": "6.12.0", "PySide6-WebEngine": "6.12.0.140",
+                "Chromium": "140.0.7339.225"}
 
     def setUp(self):
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
@@ -158,17 +165,50 @@ class TestPinnedTexts(unittest.TestCase):
         self.assertEqual(section, LIC._read(LIC.NOTICES_DIR / LIC.PYTHON_NOTICES))
         self.assertTrue(section.startswith(LIC.PY_SECTION))
 
-    def test_the_users_texts_are_drafts_and_the_instructions_exist(self):
-        problems = LIC.draft_problems()
-        self.assertEqual(sorted(problems), sorted(f"{n} is still the DRAFT placeholder: the user's text is needed"
-                                                  for n in LIC.DRAFT_FILES))
-        for name in LIC.DRAFT_FILES:
-            first = (LIC.NOTICES_DIR / name).read_text(encoding="utf-8").split("\n")[0]
-            self.assertEqual(first, LIC.DRAFT_MARKER)                         # installer.iss reads the first line
+    def test_the_owners_texts_wait_for_the_owner_and_the_instructions_exist(self):
+        """The end-user terms are a DRAFT (END_USER_TERMS_DECISION open); the source offer is final but for its
+        <CONTACT>. Both refuse a distributable build until the owner fills them in."""
+        self.assertEqual(LIC.draft_problems(), [
+            "END_USER_TERMS.txt is still the DRAFT placeholder: the user's text is needed",
+            "SOURCE_OFFER.txt still has the owner's placeholders to fill in: <CONTACT>"])
+        terms = (LIC.NOTICES_DIR / "END_USER_TERMS.txt").read_text(encoding="utf-8")
+        self.assertEqual(terms.split("\n")[0], LIC.DRAFT_MARKER)               # installer.iss reads the first line
         qt = (LIC.NOTICES_DIR / "REPLACING_QT.txt").read_text(encoding="utf-8")
         for fact in (r"versions\<version>", r"_internal\PySide6\Qt6*.dll", "QtWebEngineProcess.exe", "shiboken6",
-                     "does not check the Qt files' hashes", "SOURCE_OFFER.txt", "Visual C++ 2022", "Qt 6.12.0"):
+                     "does not check the Qt files' hashes", "SOURCE_OFFER.txt", "Visual C++ 2022", "Qt 6.12.0",
+                     "LGPL-3.0 section 4", "LGPL-2.1 section 6", "reverse\nengineering MS Farm Bot for debugging",
+                     "Qt WebEngine 6.140.0-rc", "Chromium 140.0.7339.225"):
             self.assertIn(fact, qt)
+
+    def test_the_draft_end_user_terms_carry_what_the_licences_require(self):
+        terms = (LIC.NOTICES_DIR / "END_USER_TERMS.txt").read_text(encoding="utf-8")
+        flat = " ".join(terms.split())
+        for fact in ("Nothing in these terms restricts the rights those licences give you",
+                     "reverse engineer the Program to debug such modifications", "REPLACING_QT.txt",
+                     "SOURCE_OFFER.txt", "THIRD_PARTY_NOTICES.txt", "Microsoft Distributable Code",
+                     "alter any copyright, trademark or patent notice", "malicious, deceptive or unlawful programs",
+                     "one free trial of 60 minutes", "no payment is requested", "Firebase",
+                     "does not save screen recordings, frames or screenshots to disk",
+                     "your email address, your account identifier, when your trial started and your account role",
+                     "terms of service", "without warranty of any kind", "LIMITATION OF LIABILITY", "TERMINATION",
+                     "closed source"):
+            self.assertIn(fact, flat)
+        for ph in ("<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>", "<LIABILITY_CAP>"):
+            self.assertIn(ph, terms)
+        self.assertNotIn("reverse engineer", flat.split("3. THIRD-PARTY")[0])    # no reverse-engineering ban
+
+    def test_the_source_offer_names_every_pinned_archive_and_both_ways(self):
+        offer = (LIC.NOTICES_DIR / "SOURCE_OFFER.txt").read_text(encoding="utf-8")
+        flat = " ".join(offer.split())
+        self.assertNotIn(LIC.DRAFT_MARKER, offer)
+        for s in SRC.SOURCES:
+            self.assertIn(s.archive, offer); self.assertIn(s.sha256, offer)
+        for fact in ("from the same place as the installer", "at least three years", "Written offer", "<CONTACT>",
+                     "free of charge", "no more than our cost of physically performing that distribution",
+                     "Chromium 140.0.7339.225", "FFmpeg", "LGPL-2.1.txt", "LGPL-3.0.txt", "REPLACING_QT.txt",
+                     "its own source code is not offered"):
+            self.assertIn(fact, flat)
+        offer.encode("ascii")
 
 
 class TestNotices(unittest.TestCase):
@@ -201,21 +241,28 @@ class TestNotices(unittest.TestCase):
         for p in problems:
             self.assertIn(p, head)
 
-    def test_today_only_the_users_items_and_the_qt_notices_are_open(self):
-        """The engineering texts are complete; what is open is the user's or the Qt / Chromium generation."""
+    def test_today_only_the_owners_items_and_the_exact_chromium_credits_are_open(self):
+        """The engineering texts are complete and the Qt notices exact; what is open is the owner's (the end-user
+        terms, the <CONTACT>, the owner-managed gates) or the packaging step (the exact Chromium credits)."""
         problems = LIC.distributable_problems(self.report)
         for name, _ in decisions.GATES:
-            self.assertEqual(sum(name in p for p in problems), 1, name)
-        for rel in (LIC.QT_NOTICES, LIC.CHROMIUM_NOTICES):
-            self.assertTrue(any(p.startswith(f"{rel} is missing") for p in problems), rel)
+            self.assertEqual(sum(name in p for p in problems), 0 if decisions.recorded(name) else 1, name)
+        self.assertEqual([p for p in problems if LIC.QT_NOTICES in p], [])
+        if self.report["packages"] and LIC.installed_versions().get("Chromium") == "140.0.7339.225":
+            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p],
+                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.0.140",
+                              f"{LIC.CHROMIUM_NOTICES} names Chromium 140.0.7339.264, the build ships 140.0.7339.225"])
+        self.assertEqual([p for p in problems if "lgpl_sources" in p], [])         # the manifest matches this venv
         for name in LIC.DRAFT_FILES:
-            self.assertTrue(any(name in p and "DRAFT" in p for p in problems), name)
+            self.assertEqual(sum(name in p for p in problems), 1, name)
         rest = [p for p in problems if not any(k in p for k in [n for n, _ in decisions.GATES] + list(LIC.QT_HEADERS)
                                                + list(LIC.DRAFT_FILES))]
         allowed = ["the notices of React interface", f"{LIC.PYTHON_NOTICES} is pinned for Python"]   # environment
         self.assertEqual([p for p in rest if not any(a in p for a in allowed)], [])
-        self.assertFalse({"qt", "chromium"} & set(self.report["have"]))
+        self.assertIn("qt", self.report["have"]); self.assertNotIn("chromium", self.report["have"])
         self.assertTrue({"lgpl", "microsoft", "msbot", "numpy"} <= set(self.report["have"]))
+        head = self.text.split("== Qt and the GNU LGPL")[0]
+        self.assertEqual(head.count(decisions.OWNER_MANAGED_LABEL), 2)          # game images, map data
 
 
 class TestDistributableCheck(_Notices):
@@ -309,16 +356,23 @@ class TestDistributableCheck(_Notices):
                 self.assertEqual(LIC.distributable_problems(self.report()),
                                  [f"{rel} does not say what it was generated from"])
             (self.nd / rel).write_text(text, encoding="utf-8")
+        manifest = "the LGPL source manifest (release_build/lgpl_sources.py) is pinned for"
         newer = {**self.VERSIONS, "Qt": "6.12.1", "PySide6": "6.12.1"}
         with all_recorded():
             self.assertEqual(LIC.distributable_problems(self.report(versions=newer)),
                              [f"{LIC.QT_NOTICES} names Qt 6.12.0, the build ships 6.12.1",
-                              f"{LIC.QT_NOTICES} names PySide6 6.12.0, the build ships 6.12.1"])
+                              f"{LIC.QT_NOTICES} names PySide6 6.12.0, the build ships 6.12.1",
+                              f"{manifest} Qt 6.12.0, the build ships 6.12.1: pin the matching source archives",
+                              f"{manifest} PySide6 6.12.0, the build ships 6.12.1: pin the matching source archives"])
             unknown = {**self.VERSIONS, "PySide6-WebEngine": "6.13.0.150"}
             unknown.pop("Chromium")
             self.assertEqual(LIC.distributable_problems(self.report(versions=unknown)),
                              [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine 6.12.0.140, the build ships 6.13.0.150",
-                              f"{LIC.CHROMIUM_NOTICES}: the build environment's Chromium version is unknown"])
+                              f"{LIC.CHROMIUM_NOTICES}: the build environment's Chromium version is unknown",
+                              f"{manifest} PySide6-WebEngine 6.12.0.140, the build ships 6.13.0.150: pin the matching "
+                              "source archives",
+                              f"{manifest} Chromium 140.0.7339.225; the build environment's Chromium version is "
+                              "unknown"])
 
     def test_the_installed_versions_name_the_measured_chromium(self):
         v = LIC.installed_versions()
@@ -342,11 +396,19 @@ class TestDistributableCheck(_Notices):
                          ROOT / LIC.REACT_NOTICES)
 
     def test_draft_end_user_terms_or_source_offer_fail_the_check(self):
+        today = {"END_USER_TERMS.txt": "END_USER_TERMS.txt is still the DRAFT placeholder: the user's text is needed",
+                 "SOURCE_OFFER.txt": "SOURCE_OFFER.txt still has the owner's placeholders to fill in: <CONTACT>"}
         for name in LIC.DRAFT_FILES:
             shutil.copy(LIC.NOTICES_DIR / name, self.nd / name)
             with all_recorded():
+                self.assertEqual(LIC.distributable_problems(self.report()), [today[name]])
+            (self.nd / name).write_text("Final text. Ask <CONTACT> or <OWNER_NAME>.\n", encoding="utf-8")
+            with all_recorded():
                 self.assertEqual(LIC.distributable_problems(self.report()),
-                                 [f"{name} is still the DRAFT placeholder: the user's text is needed"])
+                                 [f"{name} still has the owner's placeholders to fill in: <CONTACT>, <OWNER_NAME>"])
+            (self.nd / name).write_text("Final text, versions\\<version>\\licenses, a <b> tag.\n", encoding="utf-8")
+            with all_recorded():
+                self.assertEqual(LIC.distributable_problems(self.report()), [], name)   # not placeholders
             (self.nd / name).unlink()
             with all_recorded():
                 self.assertEqual(LIC.distributable_problems(self.report()),
@@ -375,21 +437,49 @@ class TestDistributableCheck(_Notices):
 
 
 class TestDecisionGates(_Notices):
-    def test_every_gate_is_open_on_this_branch(self):
-        """No decision is recorded here: only the user records one, by a reviewed commit."""
-        self.assertEqual([n for n, _ in decisions.open_gates()], [n for n, _ in decisions.GATES])
+    def test_the_users_decisions_of_2026_12_07_as_recorded(self):
+        """F-08 (React only) and the LGPL route are recorded; the end-user terms are open; game images and map data are
+        owner-managed, NOT verified, and their gates stay closed."""
         self.assertEqual({n for n, _ in decisions.GATES},
                          {"F08_UI_LIBRARY_DECISION", "MAP_DATA_DISTRIBUTION_DECISION", "LGPL_SOURCE_DECISION",
                           "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"})
-        for name, _ in decisions.GATES:
+        for name, words in (("F08_UI_LIBRARY_DECISION", ("React is the only customer-facing UI", "QFluentWidgets",
+                                                          "Classic", "removed", "2026-12-07")),
+                            ("LGPL_SOURCE_DECISION", ("LGPL route", "no paid commercial licence", "own source closed",
+                                                      "same place as the installer", "at least three years",
+                                                      "2026-12-07"))):
+            self.assertTrue(decisions.recorded(name), name)
+            for w in words:
+                self.assertIn(w, getattr(decisions, name), (name, w))
+        self.assertEqual([n for n, _ in decisions.open_gates()],
+                         ["MAP_DATA_DISTRIBUTION_DECISION", "END_USER_TERMS_DECISION",
+                          "GAME_ASSET_DISTRIBUTION_DECISION"])
+        for name in ("MAP_DATA_DISTRIBUTION_DECISION", "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"):
             self.assertIsNone(getattr(decisions, name), name)
+
+    def test_owner_managed_gates_stay_closed_and_say_not_verified(self):
+        self.assertEqual(set(decisions.OWNER_MANAGED),
+                         {"GAME_ASSET_DISTRIBUTION_DECISION", "MAP_DATA_DISTRIBUTION_DECISION"})
+        self.assertEqual(decisions.OWNER_MANAGED_LABEL, "owner-managed, not verified")
+        gates = dict(decisions.open_gates())
+        for name, (words, date) in decisions.OWNER_MANAGED.items():
+            self.assertIn(name, dict(decisions.GATES)); self.assertFalse(decisions.recorded(name))
+            self.assertEqual(date, "2026-12-07"); self.assertIn("the owner handles these personally", words)
+            self.assertIn(f"[owner-managed, not verified: {words.rstrip('.')}, {date}]", gates[name])
+            self.assertNotIn("verified", words)                         # never claims a verified right
+        self.assertNotIn("owner-managed", gates["END_USER_TERMS_DECISION"])
+        with mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", "rights established, 2026-12-20, ref"):
+            self.assertNotIn("MAP_DATA_DISTRIBUTION_DECISION", dict(decisions.open_gates()))   # recorded = resolved
+        problems = LIC.distributable_problems(self.report())
+        self.assertEqual(sum(decisions.OWNER_MANAGED_LABEL in p for p in problems), 2)
 
     def test_each_gate_refuses_a_distributable_build_until_recorded(self):
         rep = self.report()
-        for name, what in decisions.GATES:
+        for name, _ in decisions.GATES:
             with all_recorded(), mock.patch.object(decisions, name, None):
                 self.assertEqual(LIC.distributable_problems(rep),
-                                 [f"unrecorded user decision: {what} (release_build/decisions.py {name} is None)"])
+                                 [f"unrecorded user decision: {decisions.describe(name)} (release_build/decisions.py "
+                                  f"{name} is None)"])
             with all_recorded(), mock.patch.object(decisions, name, "  "):
                 self.assertEqual(len(LIC.distributable_problems(rep)), 1, name)
         with all_recorded():
@@ -456,6 +546,332 @@ class TestInstallerLicences(unittest.TestCase):
     def test_still_per_user_and_writable_by_the_user(self):
         self.assertEqual(self.setup["PrivilegesRequired"], "lowest")
         self.assertNotIn("Permissions:", self.text)                # no ACL that would stop the Qt files' replacement
+
+
+# ------------------------------------------------------------------------------------- the LGPL source manifest
+def make_tar(path, top, files):
+    """A .tar.xz with `files` {relative path: text} under the folder `top`."""
+    with tarfile.open(path, "w:xz") as t:
+        for rel, text in files.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(f"{top}/{rel}"); info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return path
+
+
+class FakeNet:
+    """urllib's urlopen for lgpl_sources: {url: bytes}; HEAD answers Content-Length. Records the URLs asked."""
+
+    def __init__(self, pages):
+        self.pages, self.asked = dict(pages), []
+
+    def __call__(self, url, method="GET", timeout=None):
+        self.asked.append((method, url))
+        if url not in self.pages:
+            raise OSError(f"404 {url}")
+        body = self.pages[url]
+        r = io.BytesIO(b"" if method == "HEAD" else body)
+        r.headers = {"Content-Length": str(len(body))}
+        return _Ctx(r)
+
+
+class _Ctx:
+    def __init__(self, r):
+        self.r = r
+
+    def __enter__(self):
+        return self.r
+
+    def __exit__(self, *a):
+        return False
+
+
+def fake_source(key, data, md5sums=True):
+    url = f"https://download.qt.io/official_releases/x/{key}.tar.xz"
+    return SRC.Source(key, "1.0", hashlib.sha256(data).hexdigest(), (url,),
+                      "https://download.qt.io/official_releases/x/md5sums.txt" if md5sums else "", "v1.0", "test")
+
+
+def published(sources, payloads, md5=True):
+    pages = {}
+    for s, data in zip(sources, payloads):
+        pages[s.urls[0]] = data
+        pages[s.urls[0] + ".sha256"] = f"{hashlib.sha256(data).hexdigest()}  {s.archive}\n".encode()
+    if md5:
+        pages["https://download.qt.io/official_releases/x/md5sums.txt"] = "".join(
+            f"{hashlib.md5(d).hexdigest()}  {s.archive}\n" for s, d in zip(sources, payloads)).encode()
+    return pages
+
+
+class TestSourceManifest(unittest.TestCase):
+    def test_the_manifest_matches_this_build_environment(self):
+        """Fails when the venv's Qt / PySide6 / WebEngine change: pin the matching archives (and regenerate the
+        notices) in the same change."""
+        self.assertEqual(SRC.manifest_problems(LIC.installed_versions()), [])
+        self.assertEqual(SRC.BUILT_FOR["Chromium"], LIC.CHROMIUM_OF_WEBENGINE[SRC.BUILT_FOR["PySide6-WebEngine"]])
+        self.assertEqual(SRC.BY_KEY["qtwebengine"].version, "6.140.0-rc")          # the Chromium .225 release
+        problems = SRC.manifest_problems({**SRC.BUILT_FOR, "Qt": "6.12.1", "Chromium": None})
+        self.assertEqual(len(problems), 2)
+        self.assertIn("pinned for Qt 6.12.0, the build ships 6.12.1", problems[0])
+        self.assertIn("Chromium version is unknown", problems[1])
+
+    def test_every_pin_is_an_official_archive_with_its_published_checksum(self):
+        names = [s.archive for s in SRC.SOURCES]
+        self.assertEqual(len(names), len(set(names)))
+        for s in SRC.SOURCES:
+            self.assertRegex(s.sha256, r"^[0-9a-f]{64}$")
+            self.assertTrue(s.archive.endswith(".tar.xz") and s.archive.startswith(s.key + "-everywhere-src-"), s)
+            for u in s.urls:
+                self.assertTrue(u.startswith("https://download.qt.io/") and u.endswith("/" + s.archive), u)
+            self.assertIn(s.version, s.archive)
+        self.assertEqual({s.key for s in SRC.SOURCES},
+                         {"qtbase", "qtdeclarative", "qtsvg", "qtimageformats", "qtpositioning", "qtwebchannel",
+                          "qttranslations", "qtwebengine", "pyside-setup"})
+
+    def test_every_allowed_qt_binary_and_lgpl_wheel_has_its_source(self):
+        self.assertEqual(set(SRC.QT_MODULE_SOURCE), set(LIC.QT_LGPL_MODULES) | {"WebEngineCore"})
+        self.assertEqual(set(SRC.QT_PLUGIN_SOURCE), set(LIC.QT_PLUGINS))
+        for key in list(SRC.QT_MODULE_SOURCE.values()) + list(SRC.QT_PLUGIN_SOURCE.values()):
+            self.assertIn(key, SRC.BY_KEY)
+        for wheel, keys in SRC.LGPL_WHEELS.items():
+            for key in keys or ():
+                self.assertIn(key, SRC.BY_KEY, wheel)
+        lgpl = {n for n, d in LIC.runtime_distributions().items() if "LGPL" in LIC.declared_licence(d)}
+        self.assertTrue({"pyside6-essentials", "pyside6-webengine", "shiboken6"} <= lgpl, lgpl)
+        self.assertEqual(SRC.wheel_problems(lgpl), [])
+        self.assertEqual(SRC.wheel_problems({"somelgpl"}),
+                         ["somelgpl is an LGPL distribution with no pinned source (release_build/lgpl_sources.py "
+                          "LGPL_WHEELS)"])
+
+
+class TestFetchAndCheck(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
+        self.data = [b"qt source " * 1000, b"pyside source " * 700]
+        self.sources = (fake_source("qtbase-everywhere-src-1.0", self.data[0]),
+                        fake_source("pyside-setup-everywhere-src-1.0", self.data[1], md5sums=False))
+
+    def test_fetch_downloads_verifies_and_writes_the_published_folder(self):
+        net, lines = FakeNet(published(self.sources, self.data)), []
+        dest = SRC.fetch(self.t / "out", opener=net, out=lines.append, sources=self.sources)
+        for s, d in zip(self.sources, self.data):
+            self.assertEqual((dest / s.archive).read_bytes(), d)
+        self.assertEqual((dest / "SHA256SUMS.txt").read_text("utf-8"),
+                         "".join(f"{s.sha256}  {s.archive}\n" for s in self.sources))
+        self.assertIn(self.sources[0].sha256, (dest / "README.txt").read_text("utf-8"))
+        self.assertEqual(sorted(p.name for p in dest.iterdir()),
+                         sorted([s.archive for s in self.sources] + ["SHA256SUMS.txt", "README.txt"]))
+        gets = len([a for a in net.asked if a[1] in (s.urls[0] for s in self.sources)])
+        SRC.fetch(dest, opener=net, out=lines.append, sources=self.sources)          # verified files are kept
+        self.assertEqual(len([a for a in net.asked if a[1] in (s.urls[0] for s in self.sources)]), gets)
+
+    def test_a_wrong_download_or_publication_is_refused_and_nothing_is_kept(self):
+        pages = published(self.sources, self.data)
+        pages[self.sources[0].urls[0]] = b"tampered"                     # the download differs from the pin
+        with self.assertRaises(SRC.SourceError):
+            SRC.fetch(self.t / "a", opener=FakeNet(pages), out=lambda *_: None, sources=self.sources)
+        self.assertEqual(list((self.t / "a").iterdir()), [])
+        pages = published(self.sources, self.data)
+        pages[self.sources[0].urls[0] + ".sha256"] = f"{'0' * 64}  {self.sources[0].archive}\n".encode()
+        net = FakeNet(pages)
+        with self.assertRaises(SRC.SourceError):                         # refused before downloading
+            SRC.fetch(self.t / "b", opener=net, out=lambda *_: None, sources=self.sources)
+        self.assertNotIn(("GET", self.sources[0].urls[0]), net.asked)
+        pages = published(self.sources, self.data)
+        pages["https://download.qt.io/official_releases/x/md5sums.txt"] = f"{'0' * 32}  {self.sources[0].archive}\n".encode()
+        with self.assertRaises(SRC.SourceError):                         # Qt's own md5sums.txt disagrees
+            SRC.fetch(self.t / "c", opener=FakeNet(pages), out=lambda *_: None, sources=self.sources)
+        self.assertEqual(list((self.t / "c").iterdir()), [])
+
+    def test_fetch_refuses_a_folder_inside_the_checkout(self):
+        net = FakeNet(published(self.sources, self.data))
+        with self.assertRaises(SRC.SourceError):
+            SRC.fetch(ROOT / "release_build" / "sources_here", opener=net, out=lambda *_: None, sources=self.sources)
+        self.assertFalse((ROOT / "release_build" / "sources_here").exists()); self.assertEqual(net.asked, [])
+
+    def test_check_heads_every_pinned_archive_and_compares_the_published_checksums(self):
+        pages = {}                                                          # only HEAD and the checksums
+        for s in SRC.SOURCES:
+            pages[s.urls[0]] = b"x" * 10
+            pages[s.urls[0] + ".sha256"] = f"{s.sha256}  {s.archive}\n".encode()
+            if s.md5sums:
+                pages.setdefault(s.md5sums, b"")
+                pages[s.md5sums] += f"{'a' * 32}  {s.archive}\n".encode()
+        net, lines = FakeNet(pages), []
+        self.assertEqual(SRC.check(opener=net, out=lines.append), [])
+        self.assertEqual(len(lines), len(SRC.SOURCES))
+        self.assertFalse([a for a in net.asked if a[0] == "GET" and a[1] in [s.urls[0] for s in SRC.SOURCES]])
+        pages[SRC.SOURCES[0].urls[0] + ".sha256"] = f"{'1' * 64}  {SRC.SOURCES[0].archive}\n".encode()
+        self.assertEqual(len(SRC.check(opener=FakeNet(pages), out=lambda *_: None)), 1)
+
+
+class TestNoticeGenerators(unittest.TestCase):
+    """The generators read only text out of archives (nothing is extracted or run) and never invent a text."""
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
+
+    def qt_tar(self, extra=None):
+        attribution = [{"Id": "zlib", "Name": "zlib", "QDocModule": "qtcore", "License": "zlib License",
+                        "LicenseId": "Zlib", "LicenseFile": "LICENSE", "Copyright": "(C) Jean-loup Gailly",
+                        "Version": "1.3"},
+                       {"Id": "md4", "Name": "MD4", "QDocModule": "qtcore", "License": "Public Domain",
+                        "LicenseId": "CC0-1.0", "Copyright": ["Written by\tSolar Designer"]},
+                       {"Id": "demo", "Name": "Demo icons", "QDocModule": "qtcore", "QtParts": ["examples"],
+                        "LicenseId": "MIT", "License": "MIT"},
+                       {"Id": "sqlite", "Name": "SQLite", "QDocModule": "qtsql", "LicenseId": "blessing",
+                        "License": "Public Domain"}]
+        files = {"src/3rdparty/zlib/qt_attribution.json": json.dumps(attribution).replace("Written by\\t",
+                                                                                          "Written by\t"),
+                 "src/3rdparty/zlib/LICENSE": "zlib licence text\n", "LICENSES/CC0-1.0.txt": "CC0 text\n",
+                 ".cmake.conf": 'set(QT_REPO_MODULE_VERSION "6.12.0")\n', "src/corelib/qstring.cpp": "code"}
+        files.update(extra or {})
+        return SRC.TarArchive(make_tar(self.t / "qtbase.tar.xz", "qtbase-everywhere-src-6.12.0", files),
+                              SRC._qt_wanted, "qtbase-everywhere-src-6.12.0.tar.xz")
+
+    def test_qt_notices_come_from_the_attributions_of_the_shipped_modules(self):
+        text = SRC.qt_notices([self.qt_tar()], "test archives")
+        self.assertEqual(LIC.HEADER.match(text.split("\n")[0]).groups(), ("Qt", "6.12.0"))
+        self.assertIn("PySide6 version: 6.12.0\n", text); self.assertIn("Generated from: test archives\n", text)
+        self.assertIn("zlib licence text", text); self.assertIn("--- LICENSES/CC0-1.0.txt\nCC0 text", text)
+        self.assertIn("Written by\tSolar Designer", text)                      # Qt's JSON has raw control characters
+        self.assertIn("Components: 2", text)
+        self.assertNotIn("Demo icons", text); self.assertNotIn("SQLite", text)  # examples; a module that never ships
+        self.assertNotIn("qstring", text)
+
+    def test_a_missing_licence_file_is_refused_not_invented(self):
+        tar = self.qt_tar()
+        tar._texts.pop("src/3rdparty/zlib/LICENSE"); tar._names.discard("src/3rdparty/zlib/LICENSE")
+        with self.assertRaises(SRC.SourceError):
+            SRC.qt_notices([tar], "test archives")
+        with self.assertRaises(SRC.SourceError):
+            SRC.qt_notices([SRC.TarArchive(make_tar(self.t / "x.tar.xz", "x", {"a.txt": "a"}), SRC._qt_wanted)], "x")
+
+    def webengine_tar(self, version="140.0.7339.225"):
+        root = SRC.CHROMIUM_ROOT
+        major, minor, build, patch = version.split(".")
+        files = {root + "LICENSE": "Chromium BSD\n",
+                 root + "chrome/VERSION": f"MAJOR={major}\nMINOR={minor}\nBUILD={build}\nPATCH={patch}\n",
+                 root + "third_party/ffmpeg/README.chromium": "Name: ffmpeg\nURL: https://ffmpeg.org\nLicense: "
+                 "LGPL-2.1\nLicense File: COPYING.LGPLv2.1, /third_party/ffmpeg/LICENSE.md\nShipped: yes\n"
+                 "Description:\nLicense File: not-a-field\n",
+                 root + "third_party/ffmpeg/COPYING.LGPLv2.1": "LGPL 2.1 text\n",
+                 root + "third_party/ffmpeg/LICENSE.md": "FFmpeg licence summary\n",
+                 root + "third_party/two/README.chromium": "Name: one\nLicense: MIT\nLicense File: a/ONE_TERMS\n"
+                 "------------------- DEPENDENCY DIVIDER -------------------\nName: two\nLicense: ISC\n"
+                 "License File: TWO_TERMS\n",
+                 root + "third_party/two/a/ONE_TERMS": "one terms\n", root + "third_party/two/TWO_TERMS": "two terms\n",
+                 root + "third_party/hidden/README.chromium": "Name: hidden\nLicense File: LICENSE\nShipped: no\n",
+                 root + "third_party/hidden/LICENSE": "hidden\n",
+                 root + "third_party/nolic/README.chromium": "Name: nolic\nLicense File: NOT_SHIPPED\n",
+                 root + "testing/thing/README.chromium": "Name: testthing\nLicense File: LICENSE\n",
+                 root + "testing/thing/LICENSE": "test\n",
+                 root + "third_party/gone/README.chromium": "Name: gone\nLicense: MIT\nLicense File: LICENSE\n"}
+        return SRC.TarArchive(make_tar(self.t / f"we{version}.tar.xz", "qtwebengine-everywhere-src-6.140.0-rc", files),
+                              lambda rel: SRC._qt_wanted(rel) or rel.endswith("/README.chromium")
+                              or rel == SRC.CHROMIUM_ROOT + "chrome/VERSION", "qtwebengine-everywhere-src-6.140.0-rc")
+
+    def test_exact_chromium_credits_from_the_qt_webengine_source(self):
+        text = SRC.chromium_credits_from_source(self.webengine_tar())
+        self.assertTrue(text.startswith("PySide6-WebEngine version: 6.12.0.140\nChromium version: 140.0.7339.225\n"))
+        for s in ("Chromium BSD", "LGPL 2.1 text", "FFmpeg licence summary", "one terms", "two terms", "Components: 5",
+                  "--- third_party/gone/LICENSE: named by the README.chromium, NOT in the Qt WebEngine source",
+                  "Licence files named but not in the source: 1"):
+            self.assertIn(s, text)                                   # a missing text is reported, never invented
+        for s in ("hidden", "nolic", "testthing"):
+            self.assertNotIn(s, text)
+        with self.assertRaises(SRC.SourceError):                     # another Chromium than the build's
+            SRC.chromium_credits_from_source(self.webengine_tar("140.0.7339.264"))
+
+    def test_the_documentation_listing_is_labelled_and_refused_by_the_check(self):
+        base = "https://doc.example/"
+        listing = ('<title>Qt WebEngine Licensing | Qt WebEngine 6.140.0</title><table><tr class="odd topAlign">'
+                   '<td class="tblName" translate="no"><p><a href="qtwebengine-3rdparty-ffmpeg.html">ffmpeg</a></p>'
+                   '</td><td class="tblDescr"><p>lgpl-2.1, mit</p></td></tr></table>')
+        detail = ('<div class="descr" id="details"><p><a href="https://git.ffmpeg.org/ffmpeg.git">Project Homepage</a>'
+                  '</p><div class="pre"><pre class="cpp plain"><code class="text">FFmpeg &amp;lt;LGPL&amp;gt; '
+                  'Ty Coon&amp;#x27;s</code></pre></div></div><!-- @@@x -->')
+        sub = json.dumps({"sha": "abc"}).encode()
+        net = FakeNet({base + "qtwebengine-licensing.html": listing.encode(),
+                       base + "qtwebengine-3rdparty-ffmpeg.html": detail.encode(),
+                       SRC.GITHUB_API + "qtwebengine/contents/src/3rdparty?ref=v6.140.0": sub,
+                       SRC.GITHUB_RAW + "qtwebengine-chromium/abc/chromium/chrome/VERSION":
+                           b"MAJOR=140\nMINOR=0\nBUILD=7339\nPATCH=264\n"})
+        text = SRC.chromium_credits_from_docs(opener=net, base=base)
+        self.assertIn("FFmpeg <LGPL> Ty Coon's", text); self.assertIn("Home page: https://git.ffmpeg.org", text)
+        self.assertIn("NOT THE EXACT CREDITS OF THIS PROGRAM", text)
+        nd = self.t / "n"; (nd / "qt").mkdir(parents=True)
+        (nd / LIC.CHROMIUM_NOTICES).write_text(text, encoding="utf-8")
+        probs = LIC.qt_notice_problems(nd, _Notices.VERSIONS)[LIC.CHROMIUM_NOTICES]
+        self.assertEqual(probs, [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.0.140",
+                                 f"{LIC.CHROMIUM_NOTICES} names Chromium 140.0.7339.264, the build ships "
+                                 "140.0.7339.225"])
+
+    def test_the_committed_qt_notices_are_generated_for_this_build(self):
+        qt = LIC.notice_header(LIC.NOTICES_DIR / LIC.QT_NOTICES)
+        self.assertEqual((qt["Qt"], qt["PySide6"]), ("6.12.0", "6.12.0"))
+        self.assertIn("qt_attribution.json", qt["Generated from"]); self.assertIn("v6.12.0", qt["Generated from"])
+        self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.QT_NOTICES], [])
+        text = (LIC.NOTICES_DIR / LIC.QT_NOTICES).read_text(encoding="utf-8")
+        for component in ("zlib", "PCRE2", "HarfBuzz", "libpng", "libjpeg", "FreeType", "libtiff", "libwebp"):
+            self.assertIn(component.lower(), text.lower())
+        self.assertNotIn("(the source has no licence file", text)
+        credits = (LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES).read_text(encoding="utf-8")
+        self.assertIn("NOT THE EXACT CREDITS OF THIS PROGRAM", credits)
+        self.assertTrue(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.CHROMIUM_NOTICES])   # refused
+
+
+class TestLicencesFolder(unittest.TestCase):
+    """The licences folder reaches every install: the installer's and an update's (the package carries it)."""
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
+        self.app = self.t / "MSFarmBot-app"; (self.app / "_internal").mkdir(parents=True)
+        (self.app / "MSFarmBot.exe").write_bytes(b"MZ"); (self.app / LIC.NOTICES_FILE).write_text("notices\n")
+
+    def zip_of(self, folder):
+        z = self.t / "pkg.zip"
+        z.unlink(missing_ok=True)
+        with zipfile.ZipFile(z, "w") as zf:
+            for p in sorted(folder.rglob("*")):
+                if p.is_file():
+                    zf.write(p, p.relative_to(folder).as_posix())
+        return z
+
+    def test_a_build_folder_with_the_copied_licences_passes_and_so_does_its_package(self):
+        self.assertIn(f"{LIC.LICENCES_FOLDER}/SOURCE_OFFER.txt is missing", LIC.app_folder_problems(self.app))
+        LIC.copy_licences(self.app)
+        self.assertEqual(LIC.app_folder_problems(self.app), [])
+        self.assertEqual(LIC.package_problems(self.zip_of(self.app)), [])
+        for rel in ("SOURCE_OFFER.txt", "LGPL-3.0.txt", LIC.QT_NOTICES, LIC.CHROMIUM_NOTICES, "REPLACING_QT.txt"):
+            self.assertIn(rel, LIC.licence_folder())
+
+    def test_the_update_package_builder_carries_the_folder_once_the_build_folder_has_it(self):
+        """release_build/package_update.py packs every file of the build folder: with copy_licences() in the build
+        folder (build.py, F1), an update installs the same licences folder as the installer."""
+        from release_build import package_update
+        (self.app / "_internal" / "x.pyd").write_bytes(b"x")
+        z = self.t / "MSFarmBot-1.0.1.zip"
+        package_update.build_zip(self.app, z)
+        self.assertIn(f"{LIC.LICENCES_FOLDER}/SOURCE_OFFER.txt is missing", LIC.package_problems(z))
+        z.unlink()
+        LIC.copy_licences(self.app)
+        package_update.build_zip(self.app, z)
+        self.assertEqual(LIC.package_problems(z), [])
+
+    def test_a_package_without_the_folder_or_with_a_changed_or_extra_file_is_refused(self):
+        self.assertTrue(LIC.package_problems(self.zip_of(self.app)))            # today's package builder: no folder
+        LIC.copy_licences(self.app)
+        lic = self.app / LIC.LICENCES_FOLDER
+        (lic / "SOURCE_OFFER.txt").write_bytes((lic / "SOURCE_OFFER.txt").read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(LIC.package_problems(self.zip_of(self.app)), [])       # line ends do not matter
+        (lic / "SOURCE_OFFER.txt").write_text("changed\n", encoding="utf-8")
+        (lic / "extra.txt").write_text("x\n", encoding="utf-8")
+        (self.app / LIC.NOTICES_FILE).unlink()
+        self.assertEqual(LIC.package_problems(self.zip_of(self.app)),
+                         [f"{LIC.NOTICES_FILE} is missing from the root",
+                          f"{LIC.LICENCES_FOLDER}/SOURCE_OFFER.txt differs from release_build/notices/SOURCE_OFFER.txt",
+                          f"{LIC.LICENCES_FOLDER}/extra.txt is not in release_build/notices"])
 
 
 if __name__ == "__main__":

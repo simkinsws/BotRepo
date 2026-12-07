@@ -1,18 +1,51 @@
-DRAFT - NOT FOR DISTRIBUTION
+MS Farm Bot - SOURCE CODE OF THE LGPL PARTS
 
-MS Farm Bot - SOURCE CODE OF THE LGPL PARTS: PLACEHOLDER
+MS Farm Bot contains these libraries, unmodified, under the GNU Lesser General Public License (LGPL):
+- Qt 6.12.0 (Copyright (C) The Qt Company Ltd. and other contributors): LGPL version 3 (LGPL-3.0.txt, which
+  incorporates GPL-3.0.txt; both are in this folder);
+- Qt for Python 6.12.0, that is PySide6 and shiboken6: LGPL version 3;
+- Qt WebEngine (PySide6-WebEngine 6.12.0.140): LGPL version 3. It contains Chromium 140.0.7339.225, parts of which,
+  among them FFmpeg, are under the LGPL version 2.1 (LGPL-2.1.txt in this folder).
+The rest of MS Farm Bot is not covered by the LGPL, and its own source code is not offered here.
 
-This text is a placeholder. How the source code of the LGPL parts is delivered is the user's decision
-(release_build/decisions.py, LGPL_SOURCE_DECISION). A distributable installer is refused while this file still
-contains the line "DRAFT - NOT FOR DISTRIBUTION" (release_build/licenses.py).
+THE SOURCE CODE
+The complete corresponding source code of these libraries is the following unmodified upstream source archives (with
+their SHA-256 checksums):
+  qtbase-everywhere-src-6.12.0.tar.xz
+      a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307
+  qtdeclarative-everywhere-src-6.12.0.tar.xz
+      311f3a2603e1973bb59baef9dfa740a376de713157d4782ee043681e889c9260
+  qtsvg-everywhere-src-6.12.0.tar.xz
+      e4ab39534ec97987b1b9b60ef7f4d3253d5912a69f8c713a01753174a4029331
+  qtimageformats-everywhere-src-6.12.0.tar.xz
+      0943132b5db8de6b6a7f1d162682173e8763c7ed94e80fd39113292845f67762
+  qtpositioning-everywhere-src-6.12.0.tar.xz
+      b060d410fac7413b05a0e7938bbf3325f7ad08d7df14af3956270f0696e76763
+  qtwebchannel-everywhere-src-6.12.0.tar.xz
+      9afdfb64855b33c1cc16a4fdce69a556876f0d5b9df79d88de7306ffa2dca327
+  qttranslations-everywhere-src-6.12.0.tar.xz
+      85929c0c30d6f273f23bd879bb69803ea17b010ab73cab2f8abf95357f6f6bbb
+  qtwebengine-everywhere-src-6.140.0-rc.tar.xz (Qt WebEngine with Chromium 140.0.7339.225 and FFmpeg)
+      61257967afd9803a1db6403e86ea25c4efff8fad479bda365a9d81bfd709f621
+  pyside-setup-everywhere-src-6.12.0.tar.xz (Qt for Python: PySide6 and shiboken6)
+      099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751
 
-The options (V1_LICENSING_STATUS.md, section 3; not legal advice):
-- a copy of the source next to the installer download (recommended by the analysis);
-- a written offer, valid for at least three years, naming who answers requests;
-- a Qt commercial licence (Qt's LGPL duties then fall away; Chromium's notices are still needed).
+HOW TO GET IT
+1. Download, from the same place as the installer. The archives are available for download, free of charge, from the
+   same place you downloaded the MS Farm Bot installer from: that place lists them next to the installer, in a folder
+   with the archives, SHA256SUMS.txt and README.txt. They stay available there for at least three years after we last
+   distribute this version of MS Farm Bot.
 
-The final text must name the exact source of what ships, and where and for how long it is available:
-- Qt 6.12.0 (the modules the program ships);
-- Qt WebEngine for Qt 6.12.0 (PySide6-WebEngine 6.12.0.140, Chromium 140.0.7339.225), which contains Chromium and
-  FFmpeg;
-- Qt for Python (pyside-setup) 6.12.0: PySide6 and shiboken6.
+2. Written offer. In addition, for at least three years from the date you received this version of MS Farm Bot, and
+   for as long as we offer customer support for it, we will give anyone who received it a complete copy of the source
+   code listed above, either for download free of charge or on a physical medium for no more than our cost of
+   physically performing that distribution. Ask:
+       <CONTACT>
+
+The Qt Company also publishes these archives at https://download.qt.io (the exact addresses are in README.txt next to
+the archives). That copy is a convenience; it does not replace items 1 and 2.
+
+YOUR RIGHTS
+You may modify these libraries and use MS Farm Bot with your modified versions: see REPLACING_QT.txt in this folder.
+Nothing in MS Farm Bot's terms restricts the rights these licences give you, including modifying the libraries and
+reverse engineering MS Farm Bot for debugging such modifications.

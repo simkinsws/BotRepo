@@ -1,15 +1,83 @@
 DRAFT - NOT FOR DISTRIBUTION
 
-MS Farm Bot - END-USER TERMS: PLACEHOLDER
+MS Farm Bot - END-USER TERMS (DRAFT for the owner's and a lawyer's review; not legal advice)
 
-This text is a placeholder. The end-user terms are the user's decision (release_build/decisions.py,
-END_USER_TERMS_DECISION) and are not written yet. A distributable installer is refused while this file still
-contains the line "DRAFT - NOT FOR DISTRIBUTION" (release_build/licenses.py and installer.iss).
+[Review notes, to be removed with the DRAFT line: the owner fills in every <PLACEHOLDER>, chooses the governing law
+and has the text reviewed. A distributable installer is refused while the first line says DRAFT
+(release_build/licenses.py, installer.iss; decision END_USER_TERMS_DECISION in release_build/decisions.py). Section 4
+must be checked against Microsoft's current terms for Visual C++ Distributable Code. Sections 3 and 4 must stay
+compatible: nothing may restrict the rights the LGPL gives.]
 
-What the final terms must carry (V1_LICENSING_STATUS.md, sections 0 and 3; not legal advice):
-- Terms that protect the Microsoft Distributable Code inside the program (the Visual C++ runtime in every .exe, .dll
-  and .pyd) at least as much as Microsoft's own terms. The Python Windows build's LICENSE.txt requires this of
-  whoever redistributes it.
-- No restriction on modifying the parts of the program that are under the GNU LGPL (Qt, Qt for Python, Qt WebEngine)
-  or on reverse engineering for debugging such modifications (LGPL-3.0, section 4).
-- A pointer to the third-party notices (THIRD_PARTY_NOTICES.txt and the "licenses" folder beside the program).
+Effective date: <EFFECTIVE_DATE>
+
+These terms are an agreement between you and <OWNER_NAME> ("we", "us") about MS Farm Bot (the "Program"). By
+installing or using the Program you accept them. If you do not accept them, do not install or use the Program.
+
+1. LICENCE
+We grant you a personal, non-exclusive, non-transferable licence to install and use the Program on computers you own
+or control, under these terms. The Program's own code is closed source; we keep all rights in it that these terms do
+not grant you. Except as section 3 allows, you may not sell, rent, sublicense or redistribute the Program.
+
+2. ACCOUNT AND FREE TRIAL
+Using the Program requires an account (a verified email address and a password) with our account service, which runs
+on Google Firebase. Each account has one free trial of 60 minutes. It is counted from the moment the trial starts, by
+the account service's clock, and runs on whether or not the Program is in use; it cannot be paused, repeated or reset.
+The trial is free: no payment is requested and no payment details are collected.
+Keep your password private; you are responsible for activity under your account. We may suspend or close accounts
+that break these terms.
+
+3. THIRD-PARTY SOFTWARE AND THE LGPL
+The Program includes third-party software under its own licences, listed in THIRD_PARTY_NOTICES.txt and the
+"licenses" folder in the Program's version folder. Those licences, not these terms, govern those components. In
+particular, Qt, Qt for Python (PySide6, shiboken6) and Qt WebEngine are used under the GNU Lesser General Public
+License version 3, and parts of Chromium inside Qt WebEngine under version 2.1. Nothing in these terms restricts the
+rights those licences give you. You may modify those libraries, replace them in your installation with modified
+versions (see REPLACING_QT.txt) and reverse engineer the Program to debug such modifications. Their source code is
+available as described in SOURCE_OFFER.txt.
+
+4. MICROSOFT RUNTIME FILES
+The Program contains Microsoft Visual C++ runtime code (Microsoft Distributable Code) in its .exe, .dll and .pyd files.
+Microsoft Corporation owns it. You may not: alter any copyright, trademark or patent notice in it; use Microsoft's
+trademarks in a way that suggests the Program comes from or is endorsed by Microsoft; run it on a platform other than
+Microsoft operating systems, run-time technologies or application platforms; or include it in malicious, deceptive or
+unlawful programs. Microsoft provides that code "as is" and is not responsible to you for it. These restrictions apply
+only to the Microsoft code, not to the components section 3 covers.
+
+5. YOUR RESPONSIBILITY
+The Program automates play in a game. You are solely responsible for using it in accordance with the terms of service,
+rules and policies of the game and of any server you connect to, and with applicable law. Automation may be forbidden
+there and may lead to the suspension or loss of your game account; we are not responsible for that. Use the Program
+only where you are allowed to.
+
+6. PRIVACY
+- The Program reads the game window's picture on your computer to work. It does not save screen recordings, frames or
+  screenshots to disk, and does not send them to us.
+- Our account service stores your email address, your account identifier, when your trial started and your account
+  role. Your password is handled by the account service (Firebase Authentication); the Program does not store it.
+- On your computer, the Program keeps your sign-in (a renewal token, your account identifier and your email address)
+  encrypted for your Windows user, and its settings and calibrations in your Windows user's application data folder.
+- The Program connects to the account service to sign you in and to check your trial. <PRIVACY_CONTACT> answers
+  questions and requests about your data. <PRIVACY_POLICY_REFERENCE>
+
+7. UPDATES
+The Program can tell you about updates. An update is installed only after you confirm it. These terms apply to updates
+unless an update comes with new terms.
+
+8. NO WARRANTY
+The Program is provided "as is" and "as available", without warranty of any kind, express or implied, including
+merchantability, fitness for a particular purpose and non-infringement, to the extent the law allows. We do not
+promise that it works without errors or interruption, or that it suits any game or server.
+
+9. LIMITATION OF LIABILITY
+To the extent the law allows, we are not liable for any indirect, incidental, special or consequential damages, or for
+any loss of data, game items, game accounts or profits, arising from the Program or these terms. Our total liability
+is limited to <LIABILITY_CAP>. Nothing here limits liability that cannot be limited by law.
+
+10. TERMINATION
+These terms apply until ended. You may end them at any time by uninstalling the Program. They end automatically if you
+break them; we may also end them, or your account, by notice. When they end you must stop using the Program and
+uninstall it. Sections 3 (as far as the third-party licences give you rights), 4, 8, 9 and 11 survive.
+
+11. GENERAL
+These terms are governed by the law of <GOVERNING_LAW>. If a provision is invalid, the rest stays in force. These terms
+are the whole agreement about the Program. Contact: <CONTACT>
