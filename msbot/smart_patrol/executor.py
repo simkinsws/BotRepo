@@ -10,7 +10,8 @@ Intent -> keys:  left / right / up / down -> hold(key, lease)   tap_left / tap_r
                  only if allow_attack (stage 3); otherwise released and logged   PAUSED / LATCHED / WAIT / None -> release_all
 Session guards (SmartPatrolSession, mirroring the farm loop's latched stops): E-stop, character lost >= lost_stop_s,
 HP < min_hp_pct, HP unreadable > 1 s, stale observation -> pause, session time / climb-attempt limits, any exception
--> release_all + latched stop. The controller's own rules S1-S8 apply first."""
+-> release_all + latched stop. The controller's own rules S1-S8 apply first. A frame taken with the game not in front
+-> paused, keys released, no verdict (the farm loop's B2 rule; V1 foreground safety F6)."""
 import json
 import time
 from dataclasses import dataclass, replace
@@ -255,6 +256,15 @@ class SmartPatrolSession:
                     prof.stop("safety: Lie Detector check", tok)
                 if seen:
                     return self._w(now, None, self._stop("LIE DETECTOR on screen - stopped; pass it by hand in the game"))
+            if obs.foreground is False:
+                # V1 foreground safety F6 = the farm loop's B2 rule (msbot/farm/loop.py): a frame taken with the game
+                # NOT in front is UNAVAILABLE information - no key, every key released, paused. It gives no verdict
+                # and counts toward no perception / progress stop: their timers restart on the next foreground frame.
+                # The E-stop, the Lie Detector and the session time limit above still apply.
+                self.lost_since = self.hp_bad_since = self.map_unconfirmed_since = self._stale_since = None
+                self.move_ref = None; self._mv_ok_t = self.last_progress = now
+                self.located.reset(); self.ctl.interrupt_observation()
+                self.engine.release_all(); return self._w(now, None, "game window not in front: paused, keys released")
             if obs.player is None:
                 if self.lost_since is None:
                     self.lost_since = now

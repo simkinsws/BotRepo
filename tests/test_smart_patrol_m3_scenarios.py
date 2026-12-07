@@ -304,18 +304,18 @@ def s8(where, what):
 
 RUNG_SETTLE = "edge step back left released: settling (0.0 s"
 AUTH = "lab authorization ended (S8: the lab grant was revoked)"
+FOCUS = "game window not in front: paused, keys released"     # V1 foreground safety F6: the farm loop's B2 rule
 # (where, what) -> (state, reason prefix, sent) of the FIRST injected row, as d04cf2f produces them; then the session's
 # end (None = it goes on after the window). SAFETY IDENTITY for M3 (decision 6.3 S8): the same on the same tick.
 S8_EXPECT = {
     ("rung", "stale"): (None, None, "stale observation: paused, keys released", None),
-    ("rung", "focus"): ("RECOVER", RUNG_SETTLE, "released", None),
+    ("rung", "focus"): (None, None, FOCUS, None),                       # V1 F6 (2026-12-07): was the rung's settle row
     ("rung", "registration"): ("RECOVER", RUNG_SETTLE, "released", None),
     ("rung", "marker"): ("RECOVER", RUNG_SETTLE, "released", None),
     ("rung", "estop"): (None, None, "emergency stop: S8 test", "emergency stop: S8 test"),
     ("rung", "auth"): (None, None, "stopped: " + AUTH, AUTH),
     ("rope", "stale"): (None, None, "stale observation: paused, keys released", None),
-    ("rope", "focus"): ("CLIMB", "grabbing rope 2 walking", "hold left+up: game window is not in front - nothing sent",
-                        None),
+    ("rope", "focus"): (None, None, FOCUS, None),                       # V1 F6: was the InputEngine's refusal row
     ("rope", "registration"): ("PAUSED", "climbing: position uncertain", "released", None),
     ("rope", "marker"): ("PAUSED", "climbing: position missing", "released", None),
     ("rope", "estop"): (None, None, "emergency stop: S8 test", "emergency stop: S8 test"),
@@ -328,9 +328,10 @@ class TestS8HardSafety(unittest.TestCase):
     a rope leg (up held, on the rope). Pinned: the first injected tick's state / reason / sent text, every key released
     on it (the session's row AND the fake keyboard after the watchdog pass), no key-down for the whole window (pauses)
     or for the rest of the run (stops), and the session's end. Notes (d04cf2f, recorded, not changed):
-      - focus lost on the rope: the controller keeps asking for 'up'; the InputEngine refuses every key-down ('game window
-        is not in front - nothing sent') and the watchdog releases - the hard-safety layer, not the controller, acts;
-      - focus / registration / marker during the rung: the rung's walk ends on that tick ('released: settling'), its
+      - focus lost (V1 F6, 2026-12-07, user-approved change of this pin): the session pauses on the background frame
+        before the controller, every key released (the farm loop's B2 rule); at d04cf2f the controller kept asking for
+        'up' on the rope and the InputEngine refused every key-down, and the rung's walk ended ('released: settling');
+      - registration / marker during the rung: the rung's walk ends on that tick ('released: settling'), its
         result judged later; the stale frame never reaches the controller ('stale observation: paused');
       - the map-guard stop (6 s), the capture-stall stop (30 s) and 'character lost' (3 s) are not reached by a 0.5 s
         window; their own clocks are pinned in tests/test_smart_patrol_i1_safety.py and the M2 S5 scenarios."""

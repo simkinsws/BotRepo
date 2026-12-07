@@ -186,7 +186,7 @@ class TestSessionLocated(unittest.TestCase):
             "HP unreadable": (lambda o, off: (replace(o, hp=None), off), "HP not readable"),
             "knock-back": (lambda o, off: (replace(o, marker=(o.marker[0] + JX + 1, o.marker[1])), off),
                            "marker jumped"),
-            "disconnect: not in front": (lambda o, off: (replace(o, foreground=False), off), "game not in front"),
+            # "disconnect: not in front": V1 F6 (2026-12-07) - see test_a_background_frame_pauses_before_located
             "disconnect: minimap lost": (lambda o, off: (replace(o, marker=None, marker_status=Status.SKIPPED,
                                                                  minimap=None), None),
                                          "marker missing or not unique"),
@@ -200,6 +200,20 @@ class TestSessionLocated(unittest.TestCase):
                 self.assertEqual(nxt["sent"], "character missing: paused, keys released", why)
                 r.step()                                                        # ... until a recognition
                 self.assertEqual(r.step(hide)["located"], "located", why)
+
+    def test_a_background_frame_pauses_before_located(self):
+        """V1 foreground safety F6 (2026-12-07; the farm loop's B2 rule): a frame with the game not in front never
+        reaches the LOCATED evaluation (formerly refused there as 'game not in front'): paused, every key released, and
+        the run is broken until the next recognition, as for every other refusal."""
+        r = Rig()
+        first = r.step(hide)
+        self.assertEqual((first["located"], first["state"]), ("located", "LOCATED"))
+        rec = r.step(lambda o, off: (replace(hide(o, off)[0], foreground=False), off))
+        self.assertEqual(rec["sent"], "game window not in front: paused, keys released")
+        self.assertIsNone(rec["located"]); self.assertEqual(r.eng.held, set())
+        self.assertEqual(r.step(hide)["sent"], "character missing: paused, keys released")   # the run stays broken
+        r.step()                                                                               # ... until a recognition
+        self.assertEqual(r.step(hide)["located"], "located")
 
     def test_death_stops_as_before(self):
         r, rec = self.check_refused(lambda o, off: (replace(o, hp=VitalObs(0.0)), off), "death")

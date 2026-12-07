@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -191,6 +192,78 @@ class TestSessionGuards(unittest.TestCase):
         for k in range(int(MAP_UNCONFIRMED_STOP_S * 10) + 2):                      # the real wrong-map results, in turn
             self.run_ticks(ses, clk, 1, offset=wrong_offsets[k % len(wrong_offsets)])
         self.assertIn("map not confirmed", ses.stopped)
+
+
+class TestBackgroundFramesB2(unittest.TestCase):
+    """V1 foreground safety F6 (user, 2026-12-07): Smart Patrol gets the farm loop's B2 rule (msbot/farm/loop.py,
+    tests/test_farm_input test_b2_*). A frame with the game NOT in front sends no key, releases every held key, reads
+    paused, and counts toward no 'character lost', 'HP unreadable' or 'map not confirmed' stop; those timers restart on
+    fresh foreground frames. Foreground frames keep every stop at its unchanged time; the session time limit counts."""
+    session, BLANK = TestSessionGuards.session, TestSessionGuards.BLANK       # the same real session, scripted ctl
+    FOCUS = "game window not in front: paused, keys released"
+    WALK = Intent("SEARCH", "right", "searching", 3)
+
+    def background(self, ses, clk, n):
+        out = []
+        for _ in range(n):                    # what a covered game captures: no character, no HP bar, no minimap
+            clk.t = round(clk.t + 0.1, 3)
+            o = obs_at(clk.t)
+            out.append(ses.tick(replace(o, foreground=False, player=None, hp=None, marker=None), None, None,
+                                image=self.BLANK))
+        return out
+
+    def ticks(self, ses, clk, n, player=True, hp=True, offset=(2, 1, 0.9)):
+        out = []
+        for _ in range(n):
+            clk.t = round(clk.t + 0.1, 3)
+            o = obs_at(clk.t)
+            o = replace(o, player=o.player if player else None, hp=o.hp if hp else None)
+            out.append(ses.tick(o, offset, None, image=self.BLANK))
+            if ses.stopped:
+                break
+        return out
+
+    def test_background_frames_pause_release_and_never_stop(self):
+        kb, es, clk, eng, ses = self.session([self.WALK] * 400)
+        self.ticks(ses, clk, 3); self.assertEqual(kb.down_keys, {"right"})
+        n = len(kb.events)
+        recs = self.background(ses, clk, 100)                                     # 10 s > 3 s / 1 s / 6 s
+        self.assertIsNone(ses.stopped)
+        self.assertTrue(all(r["sent"] == self.FOCUS and r["state"] is None for r in recs))
+        self.assertEqual(kb.down_keys, set()); self.assertEqual(eng.held, set())
+        self.assertEqual([e for e in kb.events[n:] if e[0] == "down"], [])          # no key-down while not in front
+        self.ticks(ses, clk, 2)                                                   # focus back: it simply goes on
+        self.assertIsNone(ses.stopped); self.assertEqual(kb.down_keys, {"right"})
+
+    def test_foreground_stops_keep_their_unchanged_time_after_a_background_period(self):
+        """character lost (3 s), HP unreadable (> 1 s), map not confirmed (6 s): counted from the first foreground
+        frame, exactly as in a session that never lost focus."""
+        for what, kw, stop in (("lost", dict(player=False), "character lost"),
+                               ("hp", dict(hp=False), "HP unreadable"),
+                               ("map", dict(offset=None), "map not confirmed")):
+            n_ref = None
+            for focus_lost in (False, True):
+                with self.subTest(what, focus_lost=focus_lost):
+                    kb, es, clk, eng, ses = self.session([Intent("WAIT", None, "waiting", 3)] * 400)
+                    self.ticks(ses, clk, 3)
+                    (self.background if focus_lost else self.ticks)(ses, clk, 100)    # the same clock either way
+                    self.assertIsNone(ses.stopped)
+                    recs = self.ticks(ses, clk, 100, **kw)
+                    self.assertIn(stop, ses.stopped); self.assertEqual(kb.down_keys, set())
+                    n_ref = len(recs) if n_ref is None else n_ref
+                    self.assertEqual(len(recs), n_ref)                            # the same tick after focus returned
+
+    def test_the_session_time_limit_still_counts_while_paused(self):
+        kb, es, clk, eng, ses = self.session([self.WALK] * 50, limits=SessionLimits(max_seconds=2.0))
+        self.ticks(ses, clk, 3)
+        self.background(ses, clk, 30)
+        self.assertIn("session time limit", ses.stopped); self.assertEqual(kb.down_keys, set())
+
+    def test_the_emergency_stop_still_acts_on_background_frames(self):
+        kb, es, clk, eng, ses = self.session([self.WALK] * 50)
+        self.ticks(ses, clk, 3)
+        es.trigger("test"); self.background(ses, clk, 1)
+        self.assertIn("emergency stop", ses.stopped); self.assertEqual(kb.down_keys, set())
 
 
 class TestClosedLoopCombat(unittest.TestCase):
