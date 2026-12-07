@@ -308,7 +308,7 @@ class FarmPanel(QGroupBox):
         if st == "wrong":
             self.on_wrong_map(r.image, shown)
         elif st == "unseen" and self._lab_read_only():
-            self._note = self.LAB_NOTE                    # lab Dry run: warn only, no input is ever sent
+            self._note = self.LAB_NOTE                    # lab / Cosmic Dry run: warn only, no input is ever sent
         elif st == "unseen":
             since = getattr(self, "_map_unseen_since", None)
             if since is None:
@@ -392,10 +392,11 @@ class FarmPanel(QGroupBox):
                 "Movement and attacks need a confirmed map.")
 
     def _lab_read_only(self):
-        """Cosmic lab launcher, Dry run selected: an unconfirmed map only warns (read-only diagnostics). Every other
-        case keeps the normal guard: Movement / attacks are refused or stopped exactly as before."""
+        """Cosmic lab launcher or an identified Cosmic client (msbot.client; its title-less packs read 'unseen', see
+        map_status), Dry run selected: an unconfirmed map only warns (read-only diagnostics). Every other case keeps
+        the normal guard: Movement / attacks are refused or stopped exactly as before."""
         from .. import maplib
-        if not maplib.lab_mode():
+        if not (maplib.lab_mode() or game_client.is_cosmic()):
             return False
         if self.loop is not None and self.loop.snapshot().running:   # the RUNNING loop's mode, not the combo box
             return self.loop.snapshot().mode == "dry_run"

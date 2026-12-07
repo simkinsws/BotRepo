@@ -341,3 +341,47 @@ class TestCosmicPackWithoutTitle(unittest.TestCase):
         with mock.patch("msbot.release.lab_mode", return_value=True):                    # the lab: as before
             client.set_manual(client.AUTO); client.observe(None)
             self.assertEqual(FarmPanel.map_status(me, None), ("unseen", None))
+
+
+class TestCosmicPracticeWithoutTitle(_Base):
+    """Review M2 (2026-12-07): outside the lab, an identified Cosmic client with a title-less pack ('unseen') gets the
+    lab's read-only rule: Practice warns and starts (and keeps running past the 6 s unseen stop); Movement / attacks
+    are still refused at the start."""
+
+    def setUp(self):
+        super().setUp()
+        from msbot import client
+        self.addCleanup(lambda: (client.set_manual(client.AUTO), client.observe(None)))
+        p = mock.patch("msbot.release.lab_mode", return_value=False); p.start(); self.addCleanup(p.stop)
+
+    def panel(self, mode):
+        from types import SimpleNamespace
+        from msbot import client
+        w = self.window(lambda: Loop(S.scene()))
+        client.set_manual(client.COSMIC)                  # identified Cosmic (after the window loaded the saved choice)
+        w.farm.expected_map = lambda: SimpleNamespace(id="test_map", name="Test map", title=None)
+        w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
+        w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None and w.worker.latest().image is not None, 10))
+        w.farm.mode.setCurrentIndex(mode)
+        return w
+
+    def test_practice_warns_and_starts(self):
+        w = self.panel(0)
+        with mock.patch("msbot.ui.farm_panel.Win32Keyboard") as kb:
+            w.farm.start_farm()
+            kb.assert_not_called()
+        self.warned.assert_not_called()                                           # not refused
+        self.assertEqual(w.farm._note, w.farm.LAB_NOTE)                           # the warning
+        self.assertTrue(w.farm.loop.snapshot().running); self.assertIsNone(w.farm.loop.engine)
+        t = [w.farm.clock()]; w.farm.clock = lambda: t[0]
+        for _ in range(4):                                                        # 10 s > MAP_UNSEEN_STOP_S
+            t[0] += 2.5; self.assertEqual(w.farm.check_map(), "unseen")
+        self.assertTrue(w.farm.loop.snapshot().running); w.farm.alarm.assert_not_called(); w.farm.push.assert_not_called()
+
+    def test_an_input_mode_is_still_refused(self):
+        w = self.panel(1)
+        with mock.patch("msbot.ui.farm_panel.Win32Keyboard") as kb:
+            w.farm.start_farm()
+            kb.assert_not_called()
+        self.assertIn("cannot confirm the map", self.warned.call_args[0][0])
+        self.assertIsNone(w.farm.loop); self.assertEqual(self.guards, [])
