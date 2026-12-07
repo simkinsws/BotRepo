@@ -334,15 +334,14 @@ class MainWindow(QMainWindow):
                 w = self.worker; r = w.latest() if w is not None else None
                 return None if r is None or r.image is None else (r.image, r.obs.frame_id, r.obs.t,
                                                                   getattr(r, "capture_ms", None))
-            # Session measurements and evidence frames are written only when the session may record
-            # (settings_model.diagnostic_recording: as before in development / lab; the user's consent in a release
-            # build, where one recording is bounded and all of them share a storage budget). Otherwise R-B8 works in
-            # RAM and writes nothing.
-            rec = bool(self.settings_model.diagnostic_recording) and release.recording_room(self.store.root)[0]
+            # Session measurements and evidence frames are written only in development / lab while the session may
+            # record (settings_model.diagnostic_recording), as before. Never in the release configuration
+            # (msbot.release.may_write_screen_images): there R-B8 works in RAM and writes nothing.
+            rec = bool(self.settings_model.diagnostic_recording) and release.may_write_screen_images()
             ev = rec and os.environ.get("MSBOT_RB8_EVIDENCE") == "1"   # validation launcher: evidence frames
             self.rb8.start(frame, lambda: self._rb8_map, interval_s=self.profile.monster_interval_s,
                            record_dir=self.store.root / "rb8_sessions" if rec else None,
-                           evidence_every_s=2.0 if ev else None, record_limits=release.recording_limits())
+                           evidence_every_s=2.0 if ev else None)
         elif not on and self.rb8 is not None and self.rb8.running:
             self.rb8.stop()
 
