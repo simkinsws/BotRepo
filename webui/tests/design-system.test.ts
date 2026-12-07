@@ -256,6 +256,18 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   assert.deepEqual(bad, []);
 });
 
+test("(b) cascade layers: components in Tailwind's 'components' layer, element defaults in 'base', so utilities win", () => {
+  assert.match(read("src/design-system/tokens.css"), /^@layer theme, base, components, utilities;$/m);
+  const outside = (f: string, layer: string, pick: (prelude: string) => boolean) =>
+    parseCss(f).filter((b) => isRule(b) && pick(b.prelude) && !b.at.includes(`@layer ${layer}`)).map((b) => `${f}:${b.line} ${b.prelude}`);
+  assert.deepEqual(outside("src/design-system/components.css", "components", () => true), []);
+  // the scope's text defaults and the :where element defaults; the focus ring, scrollbars and reduced motion stay unlayered
+  assert.deepEqual(outside("src/design-system/base.css", "base", (p) => p === ".ds-root" || p.startsWith(":where(")), []);
+  const unlayered = parseCss("src/design-system/base.css").filter((b) => isRule(b) && b.at.some((a) => a.startsWith("@layer")))
+    .flatMap((b) => selectors(b.prelude)).filter((s) => /focus-visible|scrollbar/.test(s));
+  assert.deepEqual(unlayered, []);
+});
+
 test("(b) the stylesheets are imported only where allowed", () => {
   const imports: Record<string, string[]> = {};
   for (const f of walk("src").filter((x) => SCRIPT.test(x))) {
@@ -287,7 +299,9 @@ test("(c) legacy identity: outside a DsScope every legacy case renders exactly t
   assert.equal(Object.keys(golden.cases).length, 74);
   for (const f of golden.files) assert.ok(fs.existsSync(path.join(WEBUI, f)), `${f} still exists`);
   assert.deepEqual(Object.keys(current).sort(), Object.keys(golden.cases).sort());
-  for (const [name, html] of Object.entries(golden.cases)) assert.equal(current[name], html, `legacy markup changed: ${name}`);
+  // line endings normalised: on a core.autocrlf=true checkout a multi-line class literal renders CRLF (QA F2)
+  const lf = (s: string | undefined) => s?.replace(/\r\n?/g, "\n");
+  for (const [name, html] of Object.entries(golden.cases)) assert.equal(lf(current[name]), lf(html as string), `legacy markup changed: ${name}`);
 });
 
 // ================================================================================================ design rules

@@ -233,7 +233,8 @@ button.km-row__name:hover { color: var(--ds-text-on-accent); }
 .km-pdetails__tagrow { grid-column: 1 / -1; }
 .km-pdetails__tags[aria-disabled="true"] { border-color: var(--ds-disabled-border); background: var(--ds-disabled-bg); color: var(--ds-disabled-fg); }
 .km-plegend { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); white-space: nowrap; }
-.km-pdetails__viewall { color: var(--ds-info); }
+/* only at rest: the shared ghost button's hover and disabled colours (layered component rules) still apply */
+.km-pdetails__viewall:not(:hover):not(:disabled) { color: var(--ds-info); }
 .km-pdetails__viewall svg { width: 14px; height: 14px; }
 .km-pdetails__preview .km-board-wrap { max-width: 640px; margin-inline: auto; }
 button.km-catcard { font: inherit; color: var(--ds-text-primary); text-align: left; cursor: pointer;

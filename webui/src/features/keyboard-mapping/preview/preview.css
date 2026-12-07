@@ -31,7 +31,8 @@ body { background: var(--ds-bg-app); }
 .kmp-shell nav { margin-top: 10px; }
 .kmp-sidebar__bottom { margin-top: auto; display: flex; flex-direction: column; gap: 5px; }
 .kmp-divider { width: 100%; height: 1px; margin: 6px 0; border: 0; background: var(--ds-border-default); }
-.kmp-collapse { color: var(--ds-text-muted); }
+/* only at rest: the shared nav item's hover colour (a layered component rule) still applies */
+.kmp-collapse:not(:hover) { color: var(--ds-text-muted); }
 
 .kmp-shell[data-collapsed="true"] .kmp-sidebar { width: 56px; padding: 0 7px 12px; }
 .kmp-shell[data-collapsed="true"] .kmp-logo { justify-content: center; }

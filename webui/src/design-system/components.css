@@ -1,5 +1,9 @@
 /* Shared component styles of the design system (the DsScope path of src/components/ui). Every selector is a .ds-*
-   class; every visual value is a token from tokens.css. Static gradients, borders and shadows only. */
+   class; every visual value is a token from tokens.css. Static gradients, borders and shadows only.
+   Cascade layer: everything here is in Tailwind's "components" layer (order declared at the top of tokens.css), so a
+   Tailwind utility on a shared component (a Card's padding, "hidden" on a Button) wins inside a DsScope, and any
+   unlayered module stylesheet still overrides a component, as before. Not indented, to keep the rules readable. */
+@layer components {
 
 /* ------------------------------------------------------------------------------------------------ card */
 .ds-card {
@@ -531,3 +535,5 @@
   .ds-tab svg { display: none; }
   .ds-sticky-bar .ds-btn { min-width: 0; flex: 1 1 auto; }
 }
+
+} /* @layer components */

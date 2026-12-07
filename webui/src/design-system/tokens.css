@@ -8,6 +8,10 @@
    additions of the design-system audit (U3 stale, U4 combat coral, disabled set, focus ring, layers).
    Breakpoints (CSS cannot read variables in @media; see breakpoints.ts): width 1279 condensed, 1099 compact, 899
    narrow; height 760 and 640. Only these appear in @media rules (tests/design-system.test.ts). */
+/* Tailwind's cascade-layer order (the same statement Tailwind emits). Declared here too, in the first design-system
+   file, so the order holds even if a host imports a DsScope before src/index.css: base.css element defaults are in
+   "base", components.css in "components", and Tailwind utilities win over both. */
+@layer theme, base, components, utilities;
 :root {
   /* ---------------------------------------------------------------------------------------------- base colours */
   --ds-bg-app: #080A17;
