@@ -753,6 +753,44 @@ class TestReleaseStart(_Panel):
         run = self.started(); f.stop_farm("stopped by user (STOP FARM)")
         self.assert_stopped(run, "stopped by user (STOP FARM)")
 
+    def test_release_the_hp_potion_setting_is_configuration_data_only(self):
+        """Correction 3 (user-approved 2026-12-07): in release the HP potion key and level are saved through the
+        existing map-settings path (farm.potion -> FarmPanel.save_sp_potion -> msbot.map_settings), refused while a run
+        is active; MP potions are never settable (no command, no argument, no setting). The runtime is unchanged: the
+        saved key is used only as app_config.resolve allows (APP_POTIONS_APPROVED; the lab verification at Start)."""
+        from msbot.settings_model import SPEC
+        from msbot.ui.command_bridge import CommandBridge, Rejected
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        f.input_blocked = self.s1(inp.LAB_GAME_EXE)
+        b = CommandBridge(SimpleNamespace(classic=w), None, lambda r: None)
+        b._later = lambda fn, *a: fn(*a)
+        self.assertEqual(b.farm_potion({"key": "insert", "pct": 40}), "potion setting requested")   # release: saved
+        cfg, _ = MS.load(self.store, FSOE)
+        self.assertEqual((cfg.hp_potion_key, cfg.hp_potion_pct, cfg.mp_potion_key), ("insert", 40.0, ""))
+        for bad in ({"key": "insert", "pct": 40, "mp": "end"}, {"key": "insert", "pct": 40, "mp_key": "end"},
+                    {"mp_key": "end", "mp_pct": 30}):                  # MP potions: refused, nothing saved
+            with self.assertRaises(Rejected, msg=bad):
+                b.farm_potion(bad)
+        for name in ("sp_mp_potions", "mp_potion_key", "mp_potion_pct"):
+            with self.assertRaises(Rejected, msg=name):
+                b.settings_set({"name": name, "value": "end"})
+        self.assertEqual([n for n in SPEC if "mp" in n.split("_")], [])   # no MP setting exists (the bridge's command
+        self.assertEqual(MS.load(self.store, FSOE)[0].mp_potion_key, "")  # list is pinned by test_command_bridge)
+        keys = sorted(inp.SCAN)                                        # runtime unchanged: resolve decides
+        res = AC.resolve(self.store, FSOE, AC.RunRequest(), w.settings_model.attack_key, keys)
+        self.assertTrue(res.hp_potions); self.assertEqual(res.farm_cfg.hp_potion_key, "insert")
+        with mock.patch.object(AC, "APP_POTIONS_APPROVED", False):
+            res = AC.resolve(self.store, FSOE, AC.RunRequest(), w.settings_model.attack_key, keys)
+            self.assertFalse(res.hp_potions)
+        self.assertIs(res.as_features()["mp_potions"], False); self.assertEqual(res.farm_cfg.mp_potion_key, "")
+        run = self.started()                                           # while a run is active: refused, unchanged
+        with self.assertRaises(Rejected):
+            b.farm_potion({"key": "delete", "pct": 50})
+        self.assertFalse(f.save_sp_potion("delete", 50))
+        cfg, _ = MS.load(self.store, FSOE)
+        self.assertEqual((cfg.hp_potion_key, cfg.hp_potion_pct), ("insert", 40.0))
+        f.stop_farm("stopped by user (STOP FARM)"); self.assert_stopped(run, "stopped by user (STOP FARM)")
+
     def test_b22_a_release_run_at_the_panel_writes_no_image(self):
         """B22 in release, through start_farm with the REAL SmartPatrolRun (its start gate refuses on the synthetic
         scene, no key): the data folder's image files before the Start are only the profile's calibration templates
