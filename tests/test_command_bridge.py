@@ -396,6 +396,28 @@ class Contract(unittest.TestCase):
         self.shell.farm_blocked = lambda: None
         self.assertTrue(self.cmd("farm.start")["ok"]); self.run_later(); self.app.start.assert_called_once_with()
 
+    def test_stop_and_emergency_stop_pass_after_a_command_burst(self):
+        """V1 foreground safety F5 (user, 2026-12-07): farm.stop and estop.trigger never count toward or meet the rate
+        limit; every other command stays limited, and the two still pass the other checks (form, allow-list, phase)."""
+        self.b.attach(self.win, None)
+
+        def send(rid, cmd):                                                                # the clock stands still:
+            self.b.handle(json.dumps({"id": rid, "cmd": cmd})); return self.replies[-1]   # all within one second
+        burst = [send(i, "map.detect")["detail"] for i in range(12)]
+        self.assertEqual(burst.count("too many commands"), 2)
+        for _ in range(3):
+            self.assertEqual(send(90, "map.detect")["detail"], "too many commands")      # others: still limited
+            r = send(91, "farm.stop"); self.assertTrue(r["ok"], r)
+            r = send(92, "estop.trigger"); self.assertTrue(r["ok"], r)
+        self.assertEqual(self.classic.farm.estop.trigger.call_count, 3)                   # immediate, every time
+        self.run_later(); self.assertEqual(self.app.stop.call_count, 3)
+        for raw, why in (('{"id":93,"cmd":"farm.stop","x":1}', "malformed"),
+                         ('{"id":94,"cmd":"farm.stop","args":{"now":1}}', "takes no arguments"),
+                         ('{"id":95,"cmd":"estop.trigger","args":[]}', "malformed")):
+            self.b.handle(raw); self.assertFalse(self.replies[-1]["ok"]); self.assertIn(why, self.replies[-1]["detail"])
+        self.b.detach(); self.b.handle(json.dumps({"id": 96, "cmd": "farm.stop"}))
+        self.assertIn("open a map first", self.replies[-1]["detail"])                    # the phase rule stays
+
 
 if __name__ == "__main__":
     unittest.main()

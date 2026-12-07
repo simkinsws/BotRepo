@@ -63,6 +63,9 @@ PHASELESS = ("prompt.answer", "map.choose", "map.monsters", "map.detect", "app.q
 CHECKED_MAX = 200                                                # map.monsters: at most this many ticked monsters
 MODAL_OK = ("prompt.answer", "estop.trigger", "farm.stop", "app.quit", "logs.copy", "logs.export", "logs.history",
             "map.preview", "diag.copy")                          # allowed while a prompt is open
+# V1 foreground safety F5 (user, 2026-12-07): stopping is always possible - these never count toward or meet the rate
+# limit. They still pass every other check (local page, size, JSON form, allow-list, phase) and can only stop.
+RATE_EXEMPT = ("farm.stop", "estop.trigger")
 TEXT_MAX = 200
 
 
@@ -172,12 +175,15 @@ class CommandBridge:
             now = self.clock()
             while self._times and now - self._times[0] > RATE_S:
                 self._times.popleft()
-            if len(self._times) >= RATE_N:
-                raise Rejected("too many commands")
-            self._times.append(now)
             try:
                 m = json.loads(raw)
             except ValueError:
+                m = None
+            if not (isinstance(m, dict) and m.get("cmd") in RATE_EXEMPT):     # F5: Stop / E-stop are never limited
+                if len(self._times) >= RATE_N:
+                    raise Rejected("too many commands")
+                self._times.append(now)
+            if m is None:
                 raise Rejected("not JSON")
             if not isinstance(m, dict) or set(m) - {"id", "cmd", "args"}:
                 raise Rejected("malformed command")
