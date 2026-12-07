@@ -1,0 +1,140 @@
+/* Keyboard Mapping design tokens (spec 4.1). Scoped to .km-root, not :root: the production app's own tokens
+   (src/index.css) stay untouched. Integration point: when the module is mounted in the app, its root element carries
+   .km-root. */
+.km-root {
+  --bg-app: #080A17;
+  --bg-sidebar: #101122;
+  --bg-header: #0D0F1F;
+
+  --surface-card: #111426;
+  --surface-elevated: #191C33;
+  --surface-input: #0D1021;
+  --surface-hover: #20243D;
+
+  --border-default: #30344E;
+  --border-subtle: #252940;
+  --border-strong: #505575;
+
+  --text-primary: #F4F5FC;
+  --text-secondary: #B5B9D0;
+  --text-muted: #9096B2;
+  --text-disabled: #636982;
+
+  --accent-purple: #A855F7;
+  --accent-purple-light: #C084FC;
+  --accent-purple-dark: #6D28D9;
+
+  --accent-cyan: #22D3EE;
+  --accent-blue: #438BFF;
+  --accent-red: #FB526C;
+  --accent-gold: #FBBF24;
+  --accent-green: #2DE6A0;
+
+  --danger: #FB526C;
+  --warning: #FBBF24;
+  --success: #2DE6A0;
+
+  --radius-card: 12px;
+  --radius-button: 8px;
+  --radius-key: 6px;
+  --radius-input: 8px;
+  --radius-modal: 16px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* module-level tokens derived from the spec's component values */
+  --input-border: #3A3F59;
+  --input-height: 36px;
+  --tooltip-bg: #252940;
+  --tooltip-border: #4B506B;
+  --pill-bg: #20243A;
+  --pill-border: #626887;
+  --scroll-thumb: #424861;
+  --scroll-thumb-hover: #626987;
+
+  --cat-movement: #22D3EE;
+  --cat-combat: #FB526C;
+  --cat-potions: #FBBF24;
+  --cat-skills: #A855F7;
+  --cat-app: #438BFF;
+
+  /* typography (spec 4.7): desktop values; the compact media block below lowers them */
+  --fs-page-title: 26px;
+  --fs-card-title: 17px;
+  --fs-section: 15px;
+  --fs-text: 14px;
+  --fs-button: 13px;
+  --fs-desc: 12px;
+  --fs-key: 12px;
+  --fs-meta: 11px;
+  --fs-stat: 24px;
+
+  --key-h: 38px;
+  --tab-h: 42px;
+  --tab-gap: 8px;
+  --gap: 16px;
+
+  font-family: Inter, "Segoe UI", sans-serif;
+  font-size: var(--fs-text);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (max-width: 1279px) {
+  .km-root { --gap: 12px; }
+}
+
+@media (max-width: 1099px) {
+  .km-root {
+    --fs-page-title: 23px;
+    --fs-card-title: 16px;
+    --fs-section: 14px;
+    --fs-text: 13px;
+    --fs-button: 12px;
+    --fs-key: 11px;
+    --fs-stat: 20px;
+    --key-h: 32px;
+    --tab-h: 36px;
+    --tab-gap: 6px;
+    --input-height: 34px;
+    --gap: 12px;
+  }
+}
+
+/* category colours as data attributes: one rule set for keys, rows, cards and swatches */
+.km-root [data-cat="movement"] { --cat: var(--cat-movement); --cat-rgb: 34, 211, 238; }
+.km-root [data-cat="combat"] { --cat: var(--cat-combat); --cat-rgb: 251, 82, 108; }
+.km-root [data-cat="potions"] { --cat: var(--cat-potions); --cat-rgb: 251, 191, 36; }
+.km-root [data-cat="skills"] { --cat: var(--cat-skills); --cat-rgb: 168, 85, 247; }
+.km-root [data-cat="app-control"] { --cat: var(--cat-app); --cat-rgb: 67, 139, 255; }
+.km-root [data-cat="unassigned"] { --cat: #6B7090; --cat-rgb: 107, 112, 144; }
+.km-root [data-cat="reserved"] { --cat: #636982; --cat-rgb: 99, 105, 130; }
+
+/* scrollbars (spec 6.5): 8px, transparent track. The standard properties are reset so Chromium uses these. */
+.km-root,
+.km-root * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.km-root ::-webkit-scrollbar { width: 8px; height: 8px; }
+.km-root ::-webkit-scrollbar-track { background: transparent; }
+.km-root ::-webkit-scrollbar-corner { background: transparent; }
+.km-root ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border: 0; border-radius: 8px; }
+.km-root ::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+
+@media (prefers-reduced-motion: reduce) {
+  .km-root *,
+  .km-root *::before,
+  .km-root *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

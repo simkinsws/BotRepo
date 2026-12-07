@@ -1,0 +1,105 @@
+/* Keyboard Mapping breakpoints (spec 6.1): >= 1440 full desktop, 1280-1439 standard, 1100-1279 condensed,
+   900-1099 compact stacked, < 900 narrow fallback. Overrides only; the base rules are in the layout and component
+   files, so desktop and compact share one definition of each component. */
+
+/* ------------------------------------------------------------------------------------------------ condensed desktop */
+@media (max-width: 1279px) {
+  .km-kb-grid { grid-template-columns: minmax(0, 1fr) 268px; gap: 12px; }
+  .km-ab-grid { grid-template-columns: minmax(0, 1fr) 290px; }
+  .km-profiles-grid { grid-template-columns: 220px minmax(0, 1fr); }
+  .km-profiles-grid > .km-profiles-side { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  .km-ab-cat { grid-template-columns: 160px minmax(0, 1fr); }
+  .km-ab-row { grid-template-columns: 18px minmax(110px, 1fr) minmax(0, 0.8fr) 58px auto; }
+  .km-hotbar-card { grid-template-columns: minmax(0, 1fr); }
+  .km-hotbar-help { display: none; }
+  .km-hotbar-note { display: block; }
+  .km-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ------------------------------------------------------------------------------------------------ compact stacked */
+@media (max-width: 1099px) {
+  .km-page__head { padding: 14px 14px 0; }
+  .km-page__panel { padding: 0 14px 14px; }
+  .km-heading { margin-bottom: 12px; gap: 12px; }
+  .km-heading__icon { width: 40px; height: 40px; }
+  .km-card { padding: 12px; }
+  .km-btn { min-height: 34px; padding: 0 14px; }
+  .km-btn--primary { padding: 0 16px; }
+  .km-btn--icon { width: 34px; height: 34px; min-height: 34px; padding: 0; }
+  .km-tab svg { width: 18px; height: 18px; }
+
+  .km-kb-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "toolbar" "board" "insp" "hotbar" "import";
+  }
+  .km-toolbar { padding: 8px 12px; min-height: 50px; }
+  .km-toolbar__select { width: 240px; }
+  .km-insp__cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 8px; }
+  .km-slot { --slot: 46px; }
+  .km-slot--sm { --slot: 30px; }
+
+  .km-ab-grid { grid-template-columns: minmax(0, 1fr); }
+  .km-ab-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+  .km-ab-cat { grid-template-columns: minmax(0, 1fr); }
+  .km-ab-cat__side { flex-direction: row; align-items: center; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid rgba(48, 52, 78, 0.6);
+    padding: 8px 12px; }
+  .km-ab-cat__title > svg { width: 20px; height: 20px; }
+  .km-ab-cat__desc { flex: 1 1 200px; }
+  .km-ab-cat__foot { margin: 0 0 0 auto; padding: 0; }
+  .km-ab-row { grid-template-columns: 18px minmax(0, 1fr) 58px auto; min-height: 34px; }
+  .km-ab-row__desc { display: none; }
+  .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
+
+  .km-profiles-grid { grid-template-columns: minmax(0, 1fr); }
+  .km-plib__list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .km-pdetails__cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .km-import-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .km-dropzone { min-height: 140px; }
+  .km-add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+  .km-add__buttons { justify-content: flex-start; }
+  .km-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .km-import-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+
+  /* the review table becomes stacked rows with visible labels (10.6) */
+  .km-table thead { display: none; }
+  .km-table, .km-table tbody, .km-table tr, .km-table td { display: block; width: 100%; }
+  .km-table tr { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)) auto; gap: 4px 10px; align-items: center;
+    padding: 8px 6px; border-bottom: 1px solid rgba(48, 52, 78, 0.5); }
+  .km-table tr:last-child { border-bottom: 0; }
+  .km-table td { padding: 0; border: 0; background: transparent !important; }
+  .km-table__cell-label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+
+  .km-footer { padding: 10px 12px; }
+  .km-footer .km-btn { min-width: 120px; }
+}
+
+@media (max-width: 1099px) and (max-height: 760px) {
+  .km-footer__note { display: none; }
+}
+
+/* ------------------------------------------------------------------------------------------------ narrow fallback */
+@media (max-width: 899px) {
+  .km-page__head { padding: 10px 10px 0; }
+  .km-page__panel { padding: 0 10px 10px; }
+  .km-tab { gap: 6px; padding: 0 6px; }
+  .km-tab svg { display: none; }
+  .km-toolbar__select { width: 100%; }
+  .km-toolbar__actions { margin-left: 0; }
+  .km-ab-side { grid-template-columns: minmax(0, 1fr); }
+  .km-plib__list { grid-template-columns: minmax(0, 1fr); }
+  .km-pdetails__form { grid-template-columns: minmax(0, 1fr); }
+  .km-pdetails__cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .km-add { grid-template-columns: minmax(0, 1fr); }
+  .km-items { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .km-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .km-table tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .km-footer .km-btn { min-width: 0; flex: 1 1 auto; }
+}
+
+/* short windows: let the heading and tabs scroll with the content so the panel keeps room */
+@media (max-height: 640px) {
+  .km-page { overflow-y: auto; }
+  .km-page__scroll { flex: none; overflow: visible; }
+}
