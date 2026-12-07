@@ -20,7 +20,8 @@ from tests.test_modern_ui import HAVE
 
 REPO = GC.ROOT
 FIX = Path(__file__).resolve().parent / "fixtures" / "map_titles"
-MG, HHG1, PSC = "104030001", "104040000", "101040000"
+MG, HHG1 = "104030001", "104040000"
+NO_GEO = "001000001"            # Amherst Weapon Store: no valid geometry (map coverage gave Perion Street Corner one)
 MG_TITLE = cv2.imread(str(FIX / "mg_title.png"))
 RECT = (40, 90, 200, 220)
 
@@ -63,7 +64,8 @@ class TestResolveMap(unittest.TestCase):
         self.assertEqual(self.mp.payload(MG)["id"], MG)
 
     def test_observed_without_geometry_is_said_not_drawn(self):
-        out = self.mp.resolve_map({"id": PSC, "label": "Perion Street Corner (Victoria Road)"}, None)
+        self.assertFalse(self.mp.catalog.has(NO_GEO))
+        out = self.mp.resolve_map({"id": NO_GEO, "label": "Amherst Weapon Store (Rainbow Street)"}, None)
         self.assertIsNone(out["id"]); self.assertIn("no geometry", out["reason"]); self.assertIsNone(self.mp.last_id)
 
     def test_not_recognised_now_is_never_a_stale_map(self):

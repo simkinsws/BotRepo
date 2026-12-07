@@ -51,9 +51,14 @@ class TestPackLinks(unittest.TestCase):
         for l in self.data["links"].values():
             mid, geo = l["cosmic"]["map_id"], l["cosmic"]["geometry"]
             self.assertEqual(geo == "VALID", self.cat.has(mid), mid)
+        for u in self.data["unresolved"].values():                                  # candidates too, incl. "none"
+            for c in u.get("cosmic_candidates", []):
+                self.assertEqual(c["geometry"] == "VALID", self.cat.has(c["map_id"]), c["map_id"])
         psc = self.data["links"]["perion_street_corner"]["cosmic"]
-        self.assertEqual((psc["map_id"], psc["geometry"]), ("101040000", "none"))   # linked, no geometry
-        self.assertFalse(self.cat.has("101040000"))
+        self.assertEqual((psc["map_id"], psc["geometry"]), ("101040000", "VALID"))  # geometry from map coverage
+        self.assertTrue(self.cat.has("101040000"))
+        snow = [c for c in self.data["unresolved"]["dangerous_forest"]["cosmic_candidates"] if c["map_id"] == "140010000"]
+        self.assertEqual([c["geometry"] for c in snow], ["none"])                   # a candidate without geometry
 
     def test_unresolved_packs_keep_their_candidates_and_reason(self):
         u = self.data["unresolved"]

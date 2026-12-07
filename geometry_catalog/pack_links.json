@@ -35,7 +35,7 @@
           "name + street match exactly one Cosmic id (Perion Street Corner / Victoria Road)",
           "Cosmic lab title present (lab_titles/perion_street_corner.png)"
         ],
-        "geometry": "none"
+        "geometry": "VALID"
       },
       "classic": null
     }
@@ -54,7 +54,7 @@
         {
           "map_id": "000050000",
           "street": "Maple Road",
-          "geometry": "none"
+          "geometry": "VALID"
         },
         {
           "map_id": "140010000",
@@ -97,7 +97,7 @@
         {
           "map_id": "100040100",
           "street": "Victoria Road",
-          "geometry": "none"
+          "geometry": "VALID"
         }
       ],
       "reason": "name + street match one Cosmic id, but the pack has no Cosmic title evidence (built from Classic data)"
@@ -126,7 +126,7 @@
         {
           "map_id": "001000004",
           "street": "Rainbow Street",
-          "geometry": "none"
+          "geometry": "VALID"
         }
       ],
       "reason": "name + street match one Cosmic id, but the pack has no Cosmic title evidence (built from Classic data)"

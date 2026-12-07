@@ -16,9 +16,8 @@ data lives in msbot.release.data_root()), recordings, videos, logs and lab evide
 (.claude), research and developer documents, virtual environments, the native component's sources and build files,
 and the geometry catalog's developer sources (names_source, README).
 
-PENDING: R5's dashboard statistics assets (msbot/assets/stats/*) are not on smart-patrol-v1 yet (R5 is isolated). The
-msbot/assets entry has no pattern for them, so they are NOT bundled until R5 is integrated and adds its pattern here
-(the coverage test in tests/test_release_bundle.py then has to pass with R5's loader)."""
+R5's dashboard statistics assets (msbot/assets/stats/*: the EXP / LV label templates and the digit glyphs) are part of
+the msbot/assets entry since R5's integration (67633ae); nothing is pending."""
 import hashlib
 import os
 from dataclasses import dataclass
@@ -50,15 +49,17 @@ ENTRIES = (
                                "titles/*/*.png", "title_bands/*/*.png"),
           why="map geometry (incl. msbot.map_import's source/imported/<id>/), its WZ enrichment, names and titles: "
               "msbot.geometry_catalog.ROOT, msbot.map_names.ROOT"),
-    Entry("msbot/assets", ("lie_detector_header.png", "icons/lucide/*.svg", "icons/lucide/LICENSE"),
-          why="Lie Detector template (perception.verification.TEMPLATE), Lucide icons (ui.modern.icons.DIR)"),
+    Entry("msbot/assets", ("lie_detector_header.png", "icons/lucide/*.svg", "icons/lucide/LICENSE",
+                           "stats/exp_label.png", "stats/lv_label.png", "stats/glyphs.json"),
+          why="Lie Detector template (perception.verification.TEMPLATE), Lucide icons (ui.modern.icons.DIR), R5 status-bar "
+              "statistics templates and glyphs (perception.stats.ASSETS)"),
     Entry(NATIVE_DLL, why="native R-B8 pre-pass (perception.native_match.DLL), SHA-256 pinned", pinned_sha256=True),
     Entry(release.RB8_CATALOG, ("[0-9]*/meta.json", "[0-9]*/*.png"), source=EXTERNAL,
           why="R-B8 monster catalog: rb8.diagnostics.default_catalog() in a frozen build"),
 )
 
-# Recorded for R5: these assets exist only on R5's branch; nothing is bundled for them on this branch.
-PENDING = {"msbot/assets/stats": "R5 dashboard statistics reader (F-15): add its file patterns when R5 is integrated"}
+# Bundled files still waiting for their feature's integration (none since R5 was integrated).
+PENDING = {}
 
 # Names never present in a bundle: at its top level and anywhere below msbot/ or rb8/.
 EXCLUDED_NAMES = frozenset({

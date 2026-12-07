@@ -91,7 +91,9 @@ class TestStartupIdentity(Base):
         self.assertEqual(s.identity[:2], ("cosmic", HHG2)); self.assertIsNone(s.identity[3])
 
     def test_geometry_is_not_required(self):
-        """Perion Street Corner: linked pack title, catalog id 101040000 has NO geometry - still recognised."""
+        """Perion Street Corner: linked pack title, catalog id 101040000 WITHOUT geometry - still recognised. Map
+        coverage imported its geometry, so the catalog here leaves it out (as before the import)."""
+        self.cat._valid = self.cat._valid - {PSC}
         t = next(p.title for p in self.packs if p.id == "perion_street_corner")
         f = np.zeros((215, 430, 3), np.uint8); f[40:40 + t.shape[0], 60:60 + t.shape[1]] = t
         s = self.session([f])

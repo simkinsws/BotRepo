@@ -227,11 +227,13 @@ class TestManifest(_Bundle):
             if src.suffix == ".json":
                 self.assertIsNone(DRIVE_PATH.search(src.read_text(encoding="utf-8-sig")), dest)
 
-    def test_r5_statistics_assets_are_a_pending_entry(self):
-        self.assertIn("msbot/assets/stats", BM.PENDING)
-        self.assertFalse((ROOT / "msbot/assets/stats").exists(),
-                         "R5 is integrated: add its patterns to the msbot/assets entry and clear PENDING")
-        self.assertFalse(any(k.startswith("msbot/assets/stats/") for k in BM.files(external=self.ext)))
+    def test_r5_statistics_assets_are_bundled(self):
+        self.assertEqual(BM.PENDING, {})
+        got = sorted(k for k in BM.files(external=self.ext) if k.startswith("msbot/assets/stats/"))
+        self.assertEqual(got, ["msbot/assets/stats/exp_label.png", "msbot/assets/stats/glyphs.json",
+                               "msbot/assets/stats/lv_label.png"])
+        self.assertEqual(sorted(p.name for p in (ROOT / "msbot/assets/stats").iterdir()),
+                         ["exp_label.png", "glyphs.json", "lv_label.png"])          # nothing in the folder left out
 
     def test_the_native_binary_has_one_pin(self):
         man = json.loads((ROOT / "msbot/native/BINARY.json").read_text(encoding="utf-8"))
