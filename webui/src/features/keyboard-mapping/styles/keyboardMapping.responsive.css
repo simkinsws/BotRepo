@@ -37,7 +37,6 @@
   .km-toolbar__select { width: 240px; }
   .km-insp__cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 8px; }
   .km-slot { --slot: 46px; }
-  .km-slot--sm { --slot: 30px; }
 
   .km-ab-grid { grid-template-columns: minmax(0, 1fr); }
   .km-ab-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }

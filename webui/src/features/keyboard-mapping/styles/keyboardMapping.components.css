@@ -565,10 +565,14 @@
 .km-slot__box[data-changed="true"] { outline: 2px solid rgba(192, 132, 252, 0.85); outline-offset: 2px; }
 .km-slot__box > svg { width: 70%; height: 70%; }
 .km-slot__box > .km-slot__plus { width: 40%; height: 40%; color: #5D6280; }
+.km-slot__box { color: var(--cat, var(--text-secondary)); }
 .km-slot__key { font-size: 14px; font-weight: 600; color: var(--text-primary); line-height: 1; }
-.km-slot--sm { --slot: 34px; }
-.km-slot--sm .km-slot__key { font-size: 12px; }
-.km-slot--sm .km-slot__box { border-radius: 6px; }
+/* "fit": ten slots that share the available width (side panels, Before / After) */
+.km-hotbar--fit { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; }
+.km-hotbar--fit .km-slot { min-width: 0; }
+.km-hotbar--fit .km-slot__box { width: 100%; height: auto; aspect-ratio: 1; max-width: 46px; border-radius: 6px; }
+.km-hotbar--fit .km-slot__key { font-size: 12px; }
+.km-hotbar--fit .km-key__warn { width: 11px; height: 11px; top: -4px; right: -4px; }
 
 /* ------------------------------------------------------------------------------------------------ statistic tiles (8.6) */
 .km-stat {
