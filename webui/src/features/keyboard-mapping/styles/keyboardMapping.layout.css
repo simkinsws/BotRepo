@@ -37,7 +37,9 @@
   background: linear-gradient(180deg, rgba(22, 25, 46, 0.97), rgba(13, 15, 31, 0.98));
   box-shadow: 0 -8px 20px rgba(4, 5, 14, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
-.km-footer__note { margin-right: auto; font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* the note takes the room the buttons leave and wraps its own text, so the buttons stay on one row */
+.km-footer__note { flex: 1 1 180px; margin-right: auto; font-size: 12px; line-height: 1.35; color: var(--text-muted); display: flex;
+  align-items: center; gap: 8px; min-width: 0; }
 .km-footer__note svg { width: 16px; height: 16px; flex: none; }
 .km-footer .km-btn { min-width: 150px; }
 /* the Actions & Bindings footer spreads its four buttons over the column (reference 03) */
@@ -327,8 +329,8 @@ button.km-catcard:focus-visible { outline: 2px solid var(--cat); outline-offset:
 .km-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .km-add__buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
 .km-add__side { display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; }
-.km-add__hint { display: none; margin: 0; font-size: 12px; color: var(--text-secondary); }
-.km-add__hint svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; color: var(--accent-cyan); }
+.km-add__hint { display: none; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; color: var(--text-secondary); }
+.km-add__hint svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--accent-cyan); }
 .km-shot--drop { border: 2px dashed #A855F7; background: linear-gradient(145deg, rgba(109, 40, 217, 0.13), rgba(5, 6, 14, 0.9));
   grid-template-rows: minmax(0, 1fr) auto; gap: 6px; padding: 10px 10px 8px; cursor: pointer; }
 .km-shot--drop[data-dragging="true"] { border-color: #D8B4FE; background: rgba(168, 85, 247, 0.16); }
@@ -368,9 +370,18 @@ button.km-catcard:focus-visible { outline: 2px solid var(--cat); outline-offset:
 .km-item__edit svg { width: 12px; height: 12px; }
 .km-item__edit:hover { color: #FFFFFF; border-color: #C084FC; }
 .km-item__slot { font-size: 13px; font-weight: 600; }
-.km-item__status { max-width: 100%; }
-.km-item__status .km-badge { height: 18px; padding: 0 5px; font-size: 10px; gap: 3px; max-width: 100%; overflow: hidden; }
-.km-item__status .km-badge svg { width: 10px; height: 10px; }
+/* item state: an icon chip under each slot, named by the legend below the row */
+.km-item__state, .km-item-legend li { --tone: var(--text-muted); --tone-rgb: 140, 146, 178; }
+:is(.km-item__state, .km-item-legend li)[data-tone="green"] { --tone: #7FF5C8; --tone-rgb: 45, 230, 160; }
+:is(.km-item__state, .km-item-legend li)[data-tone="amber"] { --tone: #FCD877; --tone-rgb: 251, 191, 36; }
+:is(.km-item__state, .km-item-legend li)[data-tone="red"] { --tone: #FF9AAB; --tone-rgb: 251, 82, 108; }
+:is(.km-item__state, .km-item-legend li)[data-tone="purple"] { --tone: #DDB8FF; --tone-rgb: 192, 132, 252; }
+.km-item__state { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--tone);
+  border: 1px solid rgba(var(--tone-rgb), 0.6); background: rgba(var(--tone-rgb), 0.12); }
+.km-item__state svg { width: 13px; height: 13px; }
+.km-item-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 10px 0 0; padding: 0; }
+.km-item-legend li { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-secondary); }
+.km-item-legend svg { width: 13px; height: 13px; color: var(--tone); }
 .km-demo-note { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: #FCD877; }
 .km-demo-note svg { width: 15px; height: 15px; flex: none; }
 

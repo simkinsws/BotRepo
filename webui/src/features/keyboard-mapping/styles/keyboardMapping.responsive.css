@@ -78,7 +78,7 @@
   .km-dropzone { min-height: 140px; }
   .km-add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
   .km-add__buttons { justify-content: flex-start; }
-  .km-add__hint { display: block; }
+  .km-add__hint { display: flex; }
   .km-demo-shot__box { width: 30px; height: 30px; }
   .km-demo-shot__box > svg { width: 24px; height: 24px; }
   .km-demo-shot__bar { gap: 4px; padding: 6px 8px 4px; }

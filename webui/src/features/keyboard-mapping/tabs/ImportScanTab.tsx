@@ -4,8 +4,8 @@
    image stays in memory (one object URL, released on replace, remove and unmount). */
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
-  ArrowRight, Ban, Check, CircleCheck, CircleHelp, ClipboardPaste, Eraser, Eye, Filter, Image as ImageIcon, ImageUp,
-  Keyboard, Layers, Lightbulb, ListChecks, Pencil, Plus, RotateCcw, Save, ScanLine, Settings2, Sparkles, Trash2, TriangleAlert,
+  ArrowRight, Ban, Check, CircleCheck, CircleDashed, CircleHelp, ClipboardPaste, Eraser, Eye, Filter, Image as ImageIcon, ImageUp,
+  Keyboard, Layers, Lightbulb, ListChecks, Minus, Pencil, Plus, RotateCcw, Save, ScanLine, Settings2, Sparkles, Trash2, TriangleAlert,
   Upload, Wand2, X, type LucideIcon,
 } from "lucide-react";
 import type { DetectedItem, Suggestion, SuggestionState } from "../keyboardMapping.types";
@@ -27,13 +27,15 @@ const STATE_TONE: Record<SuggestionState, Tone> = {
   "invalid-key": "red", reserved: "red", conflict: "red", empty: "muted",
 };
 
-function itemStatus(x: DetectedItem, s: Suggestion | undefined): { text: string; tone: Tone; icon?: LucideIcon } {
-  if (x.review === "empty") return { text: "Empty", tone: "muted" };
+function itemStatus(x: DetectedItem, s: Suggestion | undefined): { text: string; tone: Tone; icon: LucideIcon } {
+  if (x.review === "empty") return { text: "Empty", tone: "muted", icon: Minus };
   if (s?.state === "conflict") return { text: "Conflict", tone: "red", icon: TriangleAlert };
   if (x.review === "unknown" || !x.actionId) return { text: "Unknown", tone: "amber", icon: CircleHelp };
   if (x.review === "confirmed") return { text: "Confirmed", tone: "green", icon: Check };
-  return x.demo ? { text: "Demo", tone: "purple", icon: Sparkles } : { text: "Unreviewed", tone: "amber" };
+  return x.demo ? { text: "Demo", tone: "purple", icon: Sparkles } : { text: "Unreviewed", tone: "amber", icon: CircleDashed };
 }
+/** Legend order of the item states (10.4); the legend lists only the states present. */
+const STATE_ORDER = ["Confirmed", "Unreviewed", "Demo", "Unknown", "Conflict", "Empty"];
 
 function StepHead({ n, title, desc, icon: Icon }: { n: number; title: string; desc: string; icon: LucideIcon }) {
   return (
@@ -223,13 +225,27 @@ export function ImportScanTab() {
                         </button>
                       </div>
                       <span className="km-item__slot" aria-hidden="true">{x.slot}</span>
-                      <span className="km-item__status"><Badge tone={st.tone} icon={st.icon} tipText={text}>{st.text}</Badge></span>
+                      {/* one row of ten slots leaves no room for readable state words, so each slot shows its state icon
+                          and the legend below names them (text stays >= 11px, spec 4.7) */}
+                      <span className="km-item__state" data-tone={st.tone} {...tip(text)}>
+                        <st.icon aria-hidden="true" /><span className="km-sr-only">{st.text}</span>
+                      </span>
                     </li>
                   );
                 })}
               </ul>
             ) : (
               <p className="km-ab-empty">{detected.length ? "No item matches the import settings." : "Import a screenshot (or use the demonstration) to review items here."}</p>
+            )}
+            {visible.length > 0 && (
+              <ul className="km-item-legend" aria-label="Item states">
+                {STATE_ORDER.map((name) => {
+                  const hit = visible.map((x) => itemStatus(x, sugBySlot.get(x.slot))).find((st) => st.text === name);
+                  return hit && (
+                    <li key={name} data-tone={hit.tone}><hit.icon aria-hidden="true" />{name}</li>
+                  );
+                })}
+              </ul>
             )}
             {!detected.length && (
               <div className="km-table-actions" style={{ justifyContent: "center" }}>

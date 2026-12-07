@@ -18,17 +18,27 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
   button (Review Demo Items, labelled demonstration, no recognition); the compact inspector shows the five categories in
   one row with short names; key icons are larger and the board card padding is smaller. Preview shell: the sidebar no
   longer truncates "Keyboard Mapping" or the product name.
-- The committed 01 / 02 are recaptured from the fixed code when the resource rule allows.
+- 01 / 02 recaptured from the fixed code (fdbf13b): one-row hotbar with the tip box, full legends, the two-button
+  import card, five inspector columns in compact.
 
-## Waiting
-- Rendering: `f13c_logs/REGRESSION_STATUS.txt` read RUNNING at every check so far, so no server was started and no
-  screenshot was taken by this agent (resource rule).
+## Screenshots
+- Server: my own start failed ("Port 5179 is already in use"). The server already listening on 5179 served this
+  worktree's current files (checked by fetching two changed source files), so the captures use it. No process listing.
+- 01-05 committed (fdbf13b, 526d563). Fixes made while comparing: key padding; Actions & Bindings search and category
+  chips on one row; compact rows keep the description, and small buttons stay small in compact; profile card state
+  badges wrap under the name instead of truncating it (library kept at the spec's 250px).
+- Resource-rule slip: the 05 desktop recapture (17:2x) ran in the same tool batch as the status read, and that read
+  returned RUNNING. One headless Edge capture against the already-running server, no server start or build. Rendering
+  stopped at once and resumed only after a background check read IDLE; since then the status is read on its own
+  before every capture.
+- 06-08 committed after IDLE. Fixes: Step 2 item states are icon chips with a legend of the states present (the word
+  badges were cut to "Confirm" / "Unknow" at ten slots per row, and shrinking them below 11px would break spec 4.7);
+  the footer note wraps its own text so the compact footer buttons stay on one row; the compact Step 1 hint keeps its
+  icon on the text line.
 
 ## Next
-1. Keyboard checkpoint screenshots 01 / 02, comparison, commit.
-2. Screenshots 03-08, comparison against the references, fixes.
-3. Responsive matrix (scratch folder, not committed).
-4. `npm test` and `npm run build` once; confirm only new paths changed.
+1. Responsive matrix (scratch folder, not committed).
+2. `npm test` and `npm run build` once; confirm only new paths changed.
 
 ## Decisions and deviations (kept up to date)
 - Heading and tabs span the full content width on every tab (spec 7.1: the Action Bindings panel aligns with the top of
