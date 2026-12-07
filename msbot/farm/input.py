@@ -39,11 +39,17 @@ class InputRefused(PermissionError):
 
 
 def environment_blocked_reason():
-    """None only inside the authorized Cosmic lab environment (lab launcher on Windows); otherwise why not."""
+    """None only inside the authorized Cosmic lab environment (lab launcher on Windows); otherwise why not.
+    Release configuration (F-13 completion, user 2026-12-07): None ONLY while the lab verification
+    (msbot.farm.lab_verification: V0-V4, re-checked every second) is active and fresh; otherwise the same text as
+    before. The development path below is unchanged."""
     if sys.platform != "win32":
         return "automated input needs Windows: no input is sent"
     from .. import release
     if release.is_release():
+        from . import lab_verification
+        if lab_verification.blocked_reason() is None:
+            return None
         return "automated input is not available in this build. No input is sent."
     from ..maplib import lab_mode
     if not lab_mode():

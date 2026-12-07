@@ -39,6 +39,25 @@ class TestRecordingKeyboard(unittest.TestCase):
         import tools.smart_patrol_session as T
         self.assertIs(T.RecordingKeyboard, assembly.RecordingKeyboard)      # re-exported (plan correction 4)
 
+    def test_the_moved_helpers_are_the_same_objects_in_the_tool(self):
+        """F-13 completion A1 / B16: registration_gate (+ GATE_*), rb8_stats and effective_config moved into the
+        assembly; the tool re-exports the SAME objects, and no msbot module imports tools."""
+        import ast
+        import tools.smart_patrol_session as T
+        for name in ("registration_gate", "rb8_stats", "effective_config", "GATE_FRAMES", "GATE_NEED",
+                     "GATE_LOCK_WAIT_S", "GATE_MAX_FRAMES"):
+            self.assertIs(getattr(T, name), getattr(assembly, name), name)
+        self.assertEqual((T.GATE_FRAMES, T.GATE_NEED, T.GATE_LOCK_WAIT_S, T.GATE_MAX_FRAMES), (6, 5, 2.0, 120))
+        src = Path(T.__file__).read_text(encoding="utf-8")
+        defined = {n.name for n in ast.parse(src).body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        self.assertEqual(defined & {"registration_gate", "rb8_stats", "effective_config"}, set())   # no second copy
+        root = Path(assembly.__file__).resolve().parents[2]
+        for f in (root / "msbot").rglob("*.py"):
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                mods = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                        else [node.module or ""] if isinstance(node, ast.ImportFrom) and node.level == 0 else [])
+                self.assertFalse([m for m in mods if m == "tools" or m.startswith("tools.")], f)
+
 
 class TestRegistration(unittest.TestCase):
     def test_a_catalog_map_and_an_unknown_one(self):
@@ -114,6 +133,20 @@ class TestBuild(unittest.TestCase):
             ses, ctl, _, _ = assembly.build(self.cat, MAP, FarmConfig(), self.eng, self.es, None, sp, ex, lim)
         self.assertIs(ctl, C.return_value); self.assertIs(ses, S.return_value)
         self.assertEqual(S.call_args[0][3], None)                                 # no log folder: no session log
+
+    def test_session_limits_keep_the_climb_test_cap_rate(self):
+        """F-13 completion A1: the rule of ms/lab-long-session 45345d9 - the cap once per started 300 s."""
+        lim = EX.SessionLimits()
+        for s in (60.0, 120.0, 300.0):
+            self.assertIs(assembly.session_limits(lim, s), lim)               # <= 300 s: the same object
+        self.assertEqual(assembly.session_limits(lim, 300.5).max_climb_attempts, 20)
+        self.assertEqual(assembly.session_limits(lim, 1830.0).max_climb_attempts, 70)
+        self.assertEqual(assembly.session_limits(lim, 2400.0).max_climb_attempts, 80)
+        product = EX.SessionLimits(max_climb_attempts=None)
+        self.assertIs(assembly.session_limits(product, 2400.0), product)     # product behaviour: no cap, unchanged
+        long = assembly.session_limits(lim, 2400.0)
+        changed = {f.name for f in fields(lim) if getattr(lim, f.name) != getattr(long, f.name)}
+        self.assertEqual(changed, {"max_climb_attempts"})                    # nothing else
 
     def test_no_key_limits_turn_off_only_the_open_loop_watchdogs(self):
         lim = EX.SessionLimits()

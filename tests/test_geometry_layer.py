@@ -156,18 +156,46 @@ class TestIsolation(unittest.TestCase):
             self.assertNotIn("geometry", f.read_text(encoding="utf-8").lower().replace("geometry_", "x"), f.name)
 
     def test_classic_window_has_no_geometry_layer(self):
+        """A Classic client gets no map geometry and no title identity. F-13 completion (2026-12-07): the layer and the
+        title confirmer OBJECTS exist in every configuration (the client is identified only once connected, by window
+        size), so the invariant is checked on behaviour while frames flow: outside the lab, with the Classic client, no
+        geometry toggle, the layer never enabled and never updated (nothing drawn), no title check ever run (state
+        NONE), titles_on() False, live_map() / map_observed() / map_identity() None. The positive cases exist
+        elsewhere: the lab toggle below, the identified Cosmic client in
+        tests/test_f13_app_wiring.TestIdentity.test_b12_the_title_identity_runs_for_an_identified_cosmic_client."""
         import shutil, tempfile
+        from msbot import client
+        from msbot import title_check as TC
         from msbot.config import ConfigStore
         from tests.test_farm_ui import _Base  # noqa: F401  (QApplication)
+        from tests.test_ui import Loop, pump
         from tests import synthetic as S
         from msbot.ui.main_window import MainWindow
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         st = ConfigStore(d); st.save_profile(S.profile())
-        with mock.patch.dict(os.environ, {}, clear=False):
+        self.addCleanup(lambda: (client.set_manual(client.AUTO), client.observe(None)))
+        with mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(G.GeometryLayer, "update", autospec=True, side_effect=G.GeometryLayer.update) as gu, \
+                mock.patch.object(TC.TitleConfirmer, "update", autospec=True,
+                                  side_effect=TC.TitleConfirmer.update) as tu:
             os.environ.pop("MSBOT_LAB", None)
-            w = MainWindow(st); self.addCleanup(w.close)
-            self.assertIsNone(w.geometry); self.assertIsNone(w.geometry_chk)
-            self.assertIsNone(w._geometry_for(None))
+            w = MainWindow(st, source_factory=lambda: Loop(S.scene())); self.addCleanup(w.close)
+            client.set_manual(client.CLASSIC)                 # the Classic client (after the window loaded the choice)
+            w.start(); self.addCleanup(w.stop)
+            self.assertTrue(pump(lambda: w._shown_id is not None and w._shown_id >= 5, 10))   # frames went through poll
+            from dataclasses import replace
+            from types import SimpleNamespace
+            r = w.worker.latest()                            # the same picture WITH a located minimap (the synthetic
+            r = SimpleNamespace(obs=replace(r.obs, minimap=SimpleNamespace(rect=(30, 70, 175, 184))), image=r.image)
+            w._observe_map(r)                                # scene has none): still no title check for Classic
+            self.assertIsNone(w.geometry_chk)                                    # no toggle outside the lab
+            self.assertFalse(w.geometry.enabled)                                 # never enabled ...
+            self.assertIsNone(w._geometry_for(r))
+            self.assertEqual(gu.call_count, 0)                                   # ... never updated: nothing drawn
+            self.assertEqual(tu.call_count, 0)                                   # no title check ever ran
+            self.assertEqual(w.geo_title.state.status, "NONE")
+            self.assertFalse(w.titles_on())
+            self.assertIsNone(w.live_map()); self.assertIsNone(w.map_observed()); self.assertIsNone(w.map_identity())
 
     def test_lab_window_offers_the_toggle_off_by_default(self):
         import shutil, tempfile

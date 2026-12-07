@@ -1,13 +1,16 @@
 /* Farming: where the bot farms (edges) and how it fights. Texts follow the Qt Farming page's own rules. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
-import { ArrowLeftToLine, ArrowRightToLine, Eraser, MoveHorizontal, OctagonX, Save, Swords } from "lucide-react";
+import { ArrowLeftToLine, ArrowRightToLine, Eraser, MoveHorizontal, OctagonX, Route, Save, Swords } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Section, field } from "@/components/common";
 import { ActionButton, EstopButton, ReplyNote, ResetEstopButton, useLatestMsg } from "@/components/controls";
 import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
+import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
+import { capabilityText, minutesValue, normalizeSmartPatrol, potionPct, type SpSettings } from "./farming-model";
 
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. */
 function CombatForm({ d }: { d: any }) {
@@ -37,8 +40,60 @@ function CombatForm({ d }: { d: any }) {
   );
 }
 
+/* F-13 completion: the Smart Patrol session settings (settings.set sp_*; farm.potion for the map's HP potion). Every
+   change is refused while a run is active; the Start confirmation names what is on. MP potions are never settable. */
+const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
+
+function SmartPatrolForm({ s }: { s: SpSettings }) {
+  const [minutes, setMinutes] = useState<string>(String(s.minutes));
+  const [key, setKey] = useState<string>(s.potion?.key ?? "");
+  const [pct, setPct] = useState<string>(String(s.potion?.pct ?? 50));
+  const [msg, setMsg] = useLatestMsg();
+  const off = s.running;
+  const saveMinutes = async () => {
+    const n = minutesValue(minutes, s);
+    if (n == null) { setMsg(local(`minutes must be a whole number from ${s.minMinutes} to ${s.maxMinutes}`)); return; }
+    setMsg(await send("settings.set", { name: "sp_minutes", value: n }));
+  };
+  const savePotion = async () => {
+    const n = potionPct(pct);
+    if (n == null) { setMsg(local("the HP potion level must be between 1 and 95 %")); return; }
+    setMsg(await send("farm.potion", { key, pct: n }));
+  };
+  return (
+    <div className="flex flex-col gap-2 text-[13px]">
+      {s.running && <div className="text-[12.5px] text-warning">Smart Patrol is running - stop it to change these settings.</div>}
+      {s.mapRefusal && <div className="text-[12.5px] text-warning">{s.mapRefusal}</div>}
+      <label className="flex items-center gap-3"><span className="w-36 text-muted">Session length (minutes)</span>
+        <input type="number" min={s.minMinutes} max={s.maxMinutes} disabled={off} className={cn(field, "w-24")} value={minutes}
+          onChange={(e) => setMinutes(e.target.value)} />
+        <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>
+      {s.capabilities.map((c) => (
+        <div key={c.name} className="flex items-center gap-3">
+          <span className="w-36 text-muted">{c.label[0].toUpperCase() + c.label.slice(1)}</span>
+          <Switch checked={c.on} disabled={off || !c.approved} aria-label={c.label}
+            onCheckedChange={async (v) => setMsg(await send("settings.set", { name: c.name, value: v === true }))} />
+          <span className="text-[12px] text-faint">{capabilityText(c)}</span>
+        </div>))}
+      {s.potion && <div className="flex flex-wrap items-center gap-3">
+        <span className="w-36 text-muted">HP potion key</span>
+        <select className={field} disabled={off} value={key} onChange={(e) => setKey(e.target.value)}>
+          <option value="">none (off)</option>{s.potionKeys.map((k) => <option key={k} value={k}>{k}</option>)}</select>
+        <span className="text-muted">below</span>
+        <input type="number" min={1} max={95} disabled={off} className={cn(field, "w-20")} value={pct} onChange={(e) => setPct(e.target.value)} />
+        <span className="text-muted">% HP</span>
+        <Button size="sm" disabled={off} onClick={savePotion}><Save />Save for this map</Button>
+        <div className="w-full text-[12px] text-faint">For {s.potion.label} ({s.potion.source}). Attack key saved for this map: {s.potion.attackKey || "-"}.</div>
+      </div>}
+      <div className="text-[12.5px] text-muted">{s.mp}</div>
+      <ReplyNote r={msg} />
+    </div>
+  );
+}
+
 export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
   const f = (v: number | null) => (v == null ? "not set" : v.toFixed(1));
+  const sp = normalizeSmartPatrol(d.smart_patrol);
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
       {/* F-13: the LEFT / RIGHT edges belong to the internal FarmLoop modes - not in the customer build (Smart Patrol) */}
@@ -61,6 +116,10 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
           <ActionButton label="Set left edge here" icon={ArrowLeftToLine} cmd="edges.set" args={{ side: "left" }} />
           <ActionButton label="Set right edge here" icon={ArrowRightToLine} cmd="edges.set" args={{ side: "right" }} />
           <ActionButton label="Clear edges" icon={Eraser} cmd="edges.clear" destructive ask="Remove both edges? (Not saved until Save farm settings.)" /></div>
+      </Section>}
+      {sp && <Section title="Smart Patrol" icon={Route}>
+        {/* key: a new payload after a save / map change starts the form from the app's values */}
+        <SmartPatrolForm key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
       </Section>}
       <Section title="Combat" icon={Swords}>
         <CombatForm d={d} />

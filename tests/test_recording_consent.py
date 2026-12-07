@@ -100,7 +100,7 @@ class TestWindowConfiguration(_Base):
 
 class TestWalkRun(_Base):
     """A Walk run with a mocked keyboard (no key is ever sent) in development / lab; in release, the customer Start
-    (Smart Patrol, the only mode there; F-13 D9), which the existing input gate refuses."""
+    (Smart Patrol, the only mode there; F-13 D9), which the lab verification pre-check refuses (F-13 completion)."""
 
     def walk(self, **env):
         c = configuration(**env); c.start(); self.addCleanup(c.stop)        # the configuration of the WHOLE run
@@ -113,9 +113,15 @@ class TestWalkRun(_Base):
         return w
 
     def release_start(self, **env):
-        """F-13 (D9): the release configuration's Start is Smart Patrol, its only mode. It goes through the REAL input
-        gate (the base class stubs it), which refuses it in this build: nothing is built - no loop, guard or keyboard."""
+        """F-13 (D9): the release configuration's Start is Smart Patrol, its only mode. F-13 completion (the approved
+        start order): in release the lab verification pre-check (V0-V4) runs first and refuses here, before anything
+        is built - no loop, guard or keyboard. The REAL input gate stays installed (the base class stubs it). No
+        account provider is connected (nothing left behind by earlier tests), so the pre-check refuses in a clean shell
+        and in an agent shell alike; which V-check refuses first depends on the shell, so only the refusal's frame is
+        asserted."""
+        from msbot.farm import lab_verification as LV
         from msbot.farm.input import input_blocked_reason
+        LV.end(); LV.set_account(None); self.addCleanup(LV.end); self.addCleanup(LV.set_account, None)
         c = configuration(**env); c.start(); self.addCleanup(c.stop)        # the configuration of the WHOLE run
         w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
         w.farm.input_blocked = input_blocked_reason
@@ -123,7 +129,9 @@ class TestWalkRun(_Base):
         self.assertEqual(w.farm.mode.currentData(), "smart_patrol"); w.farm.watching.setChecked(True)
         p = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); kb = p.start(); self.addCleanup(p.stop)
         w.farm.start_farm()
-        self.assertIn("not available in this build", self.warned.call_args[0][0])
+        shown = self.warned.call_args[0][0]                                 # the lab verification's refusal
+        self.assertTrue(shown.startswith("Smart Patrol cannot send game input here: "), shown)
+        self.assertTrue(shown.endswith("No input is sent."), shown)
         self.assertIsNone(w.farm.loop); self.assertEqual(self.guards, []); kb.assert_not_called()
         return w
 

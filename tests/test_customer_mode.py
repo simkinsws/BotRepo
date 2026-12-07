@@ -1,10 +1,11 @@
 """F-13 slice 1 (2026-12-07; plan C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md): Smart
 Patrol is the ONE customer mode.
 - A2: the release configuration (MSBOT_RELEASE=1 from source, or a frozen build) accepts only "smart_patrol" - the
-  settings validator, the page's settings command, the Qt combo - and its Start is refused by the EXISTING input gate
-  ("automated input is not available in this build"): no guard, keyboard, F12 poller or loop is built.
-- Development: "smart_patrol" passes every existing input gate and is THEN refused, still before anything is built
-  (game input from the app is slice 2).
+  settings validator, the page's settings command, the Qt combo.
+- F-13 completion: "smart_patrol" runs WITH game input through the full start chain (tests/test_f13_app_wiring.py).
+  Its first gate, in every configuration, is the lab verification's new-access pre-check (msbot.farm.lab_verification):
+  without the signed-in administrator account (and the rest of V0-V4) the Start is refused with its reason and nothing
+  - no guard, keyboard, F12 poller or loop - is built; then the existing gates (S1, "I'm watching", the E-stop latch).
 - A5 / D1: a map without Smart Patrol geometry is refused with its message - never a FarmLoop fallback.
 - D2: the map identity is main.map_id, else the Cosmic pack link; Classic has none (D8).
 - The status tile: Smart Patrol shows the map's geometry instead of the farming edges.
@@ -18,6 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from msbot import release  # noqa: E402
 from msbot.capture import WindowSource  # noqa: E402
+from msbot.farm import lab_verification as LV  # noqa: E402
 from msbot.farm.input import input_blocked_reason  # noqa: E402
 from msbot.settings_model import CUSTOMER_MODES, MODES, NO_KEY_MODES, SPEC, SettingsModel  # noqa: E402
 from msbot.ui.farm_panel import FarmPanel  # noqa: E402
@@ -88,15 +90,26 @@ class TestCustomerStart(_Base):
         self.assertIsNone(w.farm.loop); self.assertEqual(self.guards, []); self.kb.assert_not_called()
         self.assertIsNone(w.farm.estop._poller); w.farm.confirm.assert_not_called()
 
-    def test_release_offers_only_smart_patrol_and_the_input_gate_refuses_it(self):
+    NO_ACCOUNT = ("Smart Patrol cannot send game input here: no account is connected: lab input needs the signed-in "
+                  "administrator account. No input is sent.")
+
+    def no_agent_no_account(self):
+        """The lab verification as the app's user sees it without a signed-in account: the agent-session variable of
+        this test run removed (tests/test_f13_app_wiring covers its own refusal), no account connected."""
+        env = mock.patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
+        os.environ.pop(LV.AGENT_ENV, None)
+        LV.end(); LV.set_account(None); self.addCleanup(LV.end)
+
+    def test_release_offers_only_smart_patrol_and_the_lab_verification_refuses_it_first(self):
         c = configuration(**{R: "1"}); c.start(); self.addCleanup(c.stop)
+        self.no_agent_no_account()
         w = self.window_on_game()
         w.farm.input_blocked = input_blocked_reason                   # the REAL gate (the base class stubs it)
         self.assertEqual([w.farm.mode.itemData(i) for i in range(w.farm.mode.count())], ["smart_patrol"])
         self.assertEqual(w.settings_model.mode, "smart_patrol")
         w.map_id = MAP; w.farm.watching.setChecked(True)               # even with map data and "I'm watching"
         w.farm.start_farm()
-        self.assertEqual(self.warned.call_args[0][0], "automated input is not available in this build. No input is sent.")
+        self.assertEqual(self.warned.call_args[0][0], self.NO_ACCOUNT)
         self.nothing_built(w)
         w.settings_model._v["mode"] = "movement_only"                  # a mode that bypassed the validator: refused
         w.farm.start_farm()
@@ -104,19 +117,23 @@ class TestCustomerStart(_Base):
         self.nothing_built(w)
         w.stop()
 
-    def test_development_smart_patrol_passes_every_gate_then_is_refused_before_anything_is_built(self):
+    def test_development_smart_patrol_needs_the_lab_verification_then_every_existing_gate(self):
         with configuration():
+            self.no_agent_no_account()
             w = self.window_on_game()
             self.assertEqual([w.farm.mode.itemData(i) for i in range(w.farm.mode.count())], DEV_COMBO)
             w.farm.mode.setCurrentIndex(DEV_COMBO.index("smart_patrol")); w.map_id = MAP
-            w.farm.start_farm()                                        # the existing gates first
+            w.farm.watching.setChecked(True)
+            w.farm.start_farm()                                        # the lab verification first (every config)
+            self.assertEqual(self.warned.call_args[0][0], self.NO_ACCOUNT); self.nothing_built(w)
+            w.farm.lab = SimpleNamespace(verify=lambda hwnd, running=False: None)   # (passing; the rest: F-13 tests)
+            w.farm.watching.setChecked(False)
+            w.farm.start_farm()                                        # then the existing gates
             self.assertIn("watching", self.warned.call_args[0][0]); self.nothing_built(w)
             w.farm.watching.setChecked(True); w.farm.estop.trigger("test")
             w.farm.start_farm()
             self.assertIn("Emergency stop is latched", self.warned.call_args[0][0]); self.nothing_built(w)
             w.farm.estop.reset()
-            w.farm.start_farm()                                        # every gate passed: refused, nothing built
-            self.assertEqual(self.warned.call_args[0][0], FarmPanel.SP_INPUT_LATER); self.nothing_built(w)
             w.map_id = None
             w.farm.start_farm()                                        # A5: no map data -> that message
             self.assertEqual(self.warned.call_args[0][0], FarmPanel.SP_NO_MAP); self.nothing_built(w)

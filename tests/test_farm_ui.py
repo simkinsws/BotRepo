@@ -376,7 +376,9 @@ class TestCosmicPackWithoutTitle(unittest.TestCase):
         from msbot import client
         from msbot.ui.farm_panel import FarmPanel
         self.addCleanup(lambda: (client.set_manual(client.AUTO), client.observe(None)))
-        me = NS(expected_map=lambda: NS(id="some_map", title=None))
+        me = NS(expected_map=lambda: NS(id="some_map", title=None),
+                _sp_guarded=lambda: False)                  # F-13 completion: not the Smart Patrol input mode
+
         cases = ((client.COSMIC, None, "unseen"), (client.AUTO, (800, 600), "unseen"),     # Cosmic: manual / measured
                  (client.CLASSIC, (800, 600), "off"), (client.AUTO, (1366, 768), "off"),   # Classic: unchanged
                  (client.AUTO, None, "off"))                                               # not identified: unchanged

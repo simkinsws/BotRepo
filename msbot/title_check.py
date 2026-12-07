@@ -24,6 +24,7 @@ import cv2
 from . import maplib as M
 
 log = logging.getLogger("msbot.title_check")
+TIMINGS_MAX = 600             # check timings kept (measurement only; F-13 completion: bounded memory)
 CHECK_S = 0.5                 # time between title checks (detection delay); every check can drop the identity
 CONFIRMATIONS = 2             # consecutive agreeing checks needed before an identity is VERIFIED
 
@@ -113,7 +114,7 @@ class TitleConfirmer:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.state = TitleState(); self._cand = None; self._n = 0; self._checked = -1e9
-        self.timings_ms = []
+        self.timings_ms = []          # bounded to TIMINGS_MAX: the check now runs for the whole session (F-13)
 
     def reset(self, reason="reset"):
         self._cand = None; self._n = 0; self._checked = -1e9; self._set(TitleState(reason=reason))
@@ -129,6 +130,8 @@ class TitleConfirmer:
         roi = M.TITLE_ROI if rect is None else title_roi(rect, frame.shape)
         t0 = time.perf_counter(); status, mid, reason = decide(observe(frame, titles, roi))
         self.timings_ms.append((time.perf_counter() - t0) * 1000)
+        if len(self.timings_ms) > TIMINGS_MAX:
+            del self.timings_ms[:-TIMINGS_MAX]
         if status != "MATCH":
             self._cand = None; self._n = 0; self._set(TitleState(status, None, reason)); return self.state
         self._n = self._n + 1 if mid == self._cand else 1; self._cand = mid

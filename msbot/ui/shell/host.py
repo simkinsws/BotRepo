@@ -260,6 +260,7 @@ def _classes():
             self.extensions = self._register_extensions()
             from .account_gate import AccountGate
             self.account = self._account_object()
+            self._wire_lab_account()
             self.gate = AccountGate(self.account, self._gate_changed, self._account_stop)
             self.gate.update()
             P.register(self.presenter)
@@ -302,6 +303,14 @@ def _classes():
                 except Exception:
                     log.exception("React shell: the extension %s could not be registered", mod_name)
             return tuple(names)
+
+        def _wire_lab_account(self):
+            """F-13 completion: the lab verification's V2 (msbot.farm.lab_verification.set_account) reads the signed-in
+            account through THIS app's AccountService (its facts). Without one every Smart Patrol input start is
+            refused (fail closed)."""
+            from ...farm import lab_verification
+            facts = getattr(getattr(self.account, "service", None), "facts", None)
+            lab_verification.set_account(facts if callable(facts) else None)
 
         def _account_object(self):
             """The AccountCommands behind the "account.*" handlers, or None (then the shell stays in "account")."""

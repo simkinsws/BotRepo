@@ -1,4 +1,5 @@
 """Display-only map-title confirmation for the lab geometry layer (msbot.title_check; F1/F2 2026-11-27)."""
+import ast
 import unittest
 from pathlib import Path
 
@@ -111,17 +112,72 @@ class TestConfirmation(unittest.TestCase):
         self.assertEqual(self.c.update(None, TITLES).status, "NONE")
 
 
+def _imports(path):
+    """Every module name an import statement in `path` names (parsed, not text: docstrings and comments do not
+    count). `from .. import title_check` gives 'title_check'; `from ..title_check import X` gives '..title_check'."""
+    out = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            out += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            mod = "." * node.level + (node.module or "")
+            out += [mod] + [a.name for a in node.names]
+    return out
+
+
+def _readers(src, attr):
+    """{(file relative to src, enclosing function)} of every place in msbot that READS `attr`: an attribute access
+    `x.attr` or the name as a string (getattr(x, "attr")). Function definitions named `attr` are not reads."""
+    out = set()
+
+    def visit(node, rel, owner):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            owner = node.name                                   # the innermost enclosing function
+        if (isinstance(node, ast.Attribute) and node.attr == attr) or \
+                (isinstance(node, ast.Constant) and node.value == attr):
+            out.add((rel, owner))
+        for child in ast.iter_child_nodes(node):
+            visit(child, rel, owner)
+    for f in src.rglob("*.py"):
+        visit(ast.parse(f.read_text(encoding="utf-8")), f.relative_to(src).as_posix(), "<module>")
+    return out
+
+
 class TestDisplayOnly(unittest.TestCase):
     def test_no_decision_or_safety_module_uses_title_check(self):
-        """The wrong-map guard (farm_panel), the farm loop, input, engine and capture never use title_check. Map
-        architecture step 2 (approved 2026-11-28): maps_app uses it ONLY for the start-up identity (which map to open)."""
+        """The farm loop and its modules (farm/: input, the lab verification, the release guard, ...), the engine,
+        maplib, capture, EVERY Smart Patrol module (the executor, the controller, app_run, app_config, assembly and the
+        rest; review nit, 2026-12-07) and the farm panel (the FarmLoop map guard) never import title_check (an import
+        check: the farm panel's docstrings may name it). Map architecture step 2 (approved 2026-11-28): maps_app
+        imports it ONLY for the start-up identity (which map to open)."""
         src = ROOT / "msbot"
-        for f in list((src / "farm").glob("*.py")) + [src / "engine.py", src / "maplib.py", src / "capture.py",
-                                                       src / "ui" / "farm_panel.py"]:
-            self.assertNotIn("title_check", f.read_text(encoding="utf-8"), f.name)
-        uses = [ln.strip() for ln in (src / "maps_app.py").read_text(encoding="utf-8").splitlines()
-                if "title_check" in ln and ln.strip().startswith(("from", "import"))]
-        self.assertEqual(uses, ["from . import title_check as TC"])               # one import, in _catalog_pack
+        sp = sorted((src / "smart_patrol").rglob("*.py"))
+        files = list((src / "farm").glob("*.py")) + [src / "engine.py", src / "maplib.py", src / "capture.py",
+                                                     src / "ui" / "farm_panel.py"] + sp
+        self.assertIn(src / "farm" / "input.py", files)
+        for name in ("executor", "controller", "app_run", "app_config", "assembly"):
+            self.assertIn(src / "smart_patrol" / f"{name}.py", sp)
+        for f in files:
+            names = _imports(f)
+            self.assertFalse([n for n in names if "title_check" in n or n == "TitleConfirmer"], f.name)
+        uses = [n for n in _imports(src / "maps_app.py") if "title_check" in n]
+        self.assertEqual(uses, ["title_check"])                                    # one import, in _catalog_pack
+
+    def test_the_smart_patrol_identity_is_the_only_decision_reader_of_the_live_title(self):
+        """F-13 completion (2026-12-07): the live title identity reaches a decision through ONE function,
+        FarmPanel.sp_identity (Smart Patrol's map identity), via MainWindow.live_map. The other readers of the title
+        state are display only (map_observed / map_identity: the pages, the status, the map preview). That identity
+        never bypasses the run's registration start gate: tests/test_f13_app_wiring.TestEndToEnd.test_b19_b22_real_run
+        starts through start_farm with the REAL SmartPatrolRun and shows the gate refusing before any key-down, and
+        TestIdentity.test_b12_a_geometry_map_without_a_title_starts_only_through_the_gate shows an unconfirmed
+        identity left to the gate."""
+        src = ROOT / "msbot"
+        self.assertEqual(_readers(src, "live_map"), {("ui/farm_panel.py", "sp_identity")})
+        title_state = {r for r in _readers(src, "geo_title") if r[0] != "ui/main_window.py"}
+        self.assertEqual({f for f, _ in title_state}, {"ui/page_data.py"})          # the lab page's display row
+        for f, _ in _readers(src, "map_observed") | _readers(src, "map_identity"):
+            self.assertIn(f, ("ui/main_window.py", "ui/page_data.py", "ui/status_service.py", "ui/map_preview.py",
+                              "ui/shell/status_view.py"), f)
 
 
 if __name__ == "__main__":

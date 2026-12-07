@@ -428,6 +428,48 @@ class TestStagedBundle(_Bundle):
         self.assertEqual(BM.check_modules(["msbot.maps_app", "msbot.ui.main_window", "msbot.ui.farm_panel",
                                            "msbot.ui.calibration", "msbot.monster_flow", "msbot.ui.map_chooser"]), [])
 
+    def test_the_installed_smart_patrol_run_reaches_only_bundled_modules(self):
+        """F-13 completion: everything the installed app's Smart Patrol run imports (also inside functions - the
+        analysis follows those) is reached statically from the farming panel, and none of it is a module the build
+        refuses (tests, lab tools, the build tooling, licence-banned or classic-only). Its data (geometry catalog,
+        titles, the R-B8 catalog, the native binary) is covered by the manifest tests above."""
+        def module_file(m):
+            p = ROOT.joinpath(*m.split("."))
+            return next((c for c in (p.with_suffix(".py"), p / "__init__.py") if c.is_file()), None)
+        tops = ("msbot", "rb8", "tools", "tests", "release_build")
+        # the farming panel (the start chain and the run) and what the window adds for it: the live title identity
+        # and the overlay's geometry drawing (the window itself also reaches the classic-only Monster Wizard, which
+        # the build excludes by design: test above)
+        seen, todo = set(), ["msbot.ui.farm_panel", "msbot.title_check", "msbot.geometry", "msbot.geometry_catalog"]
+        while todo:
+            m = todo.pop()
+            f = module_file(m)
+            if m in seen or f is None:
+                continue
+            seen.add(m)
+            parts = m.split(".")
+            todo += [".".join(parts[:i]) for i in range(1, len(parts))]
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    base = node.module or ""
+                    if node.level:
+                        pkg = m if f.name == "__init__.py" else m.rsplit(".", 1)[0]
+                        for _ in range(node.level - 1):
+                            pkg = pkg.rsplit(".", 1)[0]
+                        base = pkg + ("." + base if base else "")
+                    names = [base] + [f"{base}.{a.name}" for a in node.names]
+                else:
+                    continue
+                todo += [n for n in names if n.split(".")[0] in tops]
+        needed = {"msbot.smart_patrol.app_run", "msbot.smart_patrol.app_config", "msbot.smart_patrol.assembly",
+                  "msbot.smart_patrol.session_keys", "msbot.farm.lab_verification", "msbot.farm.release_guard",
+                  "msbot.title_check", "msbot.geometry", "rb8.diagnostics", "msbot.perception.native_match",
+                  "msbot.account.entitlement"}
+        self.assertEqual(needed - seen, set())
+        self.assertEqual(BM.check_modules(sorted(seen)), [])
+
 
 # ------------------------------------------------------------------------------------------ licensing bans (files)
 # The Qt WebEngine runtime as PyInstaller lays it out (bundle-relative), with Python's own OpenSSL.

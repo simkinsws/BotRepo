@@ -259,6 +259,25 @@ def floor_on_edge(crop, geo, dx, dy):
     return float((near >= thr).mean())
 
 
+def draw_geometry(floors, ropes, rect, dx, dy):
+    """The minimap drawing of map geometry at the registration offset (dx, dy) inside the minimap rect (x1, y1, x2, y2)
+    in frame pixels: dict(floors=[(x1, y1, x2, y2)], ropes=[(x, top, x, bottom)], clip=rect). floors: geometry floor
+    segments; ropes: (x, top, bottom, ...) per rope. Display only. GeometryLayer and the Smart Patrol overlay layer
+    (F-13 completion) draw through this one function."""
+    x1, y1, x2, y2 = (int(v) for v in rect)
+    ox, oy = x1 + dx, y1 + dy
+    return dict(floors=[(a + ox, b + oy, c + ox, d + oy) for a, b, c, d in floors],
+                ropes=[(r[0] + ox, r[1] + oy, r[0] + ox, r[2] + oy) for r in ropes], clip=(x1, y1, x2, y2))
+
+
+TIMINGS_MAX = 600     # timings kept per kind (measurement only; F-13 completion: the layer runs all session)
+
+
+def _trim(xs):
+    if len(xs) > TIMINGS_MAX:
+        del xs[:-TIMINGS_MAX]
+
+
 class GeometryLayer:
     """See the module doc. `run_async=False` registers synchronously (tests)."""
 
@@ -322,6 +341,7 @@ class GeometryLayer:
         if now - self._verified_t >= VERIFY_S:
             t0 = time.perf_counter(); fe = floor_on_edge(crop, self.catalog.geometry(gid), *self._offset)
             self.timings_ms["verify"].append((time.perf_counter() - t0) * 1000); self._verified_t = now
+            _trim(self.timings_ms["verify"])
             if fe < FLOOR_OK:
                 self._known.pop(self._key, None)
                 self._offset = None; self._failed_t = now - RETRY_S + 0.5      # hide now, re-register shortly
@@ -329,10 +349,8 @@ class GeometryLayer:
             self._score = fe
         dx, dy = self._offset
         if self._draw is None or self._draw[0] != (x1, y1, dx, dy):
-            geo = self.catalog.geometry(gid); ox, oy = x1 + dx, y1 + dy
-            floors = [(a + ox, b + oy, c + ox, d + oy) for a, b, c, d in geo["floors"]]
-            ropes = [(x + ox, t + oy, x + ox, b + oy) for x, t, b, _ in geo["ropes"]]
-            self._draw = ((x1, y1, dx, dy), dict(floors=floors, ropes=ropes, clip=(x1, y1, x2, y2)))
+            geo = self.catalog.geometry(gid)
+            self._draw = ((x1, y1, dx, dy), draw_geometry(geo["floors"], geo["ropes"], (x1, y1, x2, y2), dx, dy))
         self._set("OK", f"{gid} offset {dx:+d},{dy:+d} floor-on-edge {self._score:.2f}")
         return self._draw[1]
 
@@ -372,6 +390,7 @@ class GeometryLayer:
             return
         _, c, dx, dy, fe, ms = res
         self.timings_ms["register"].append(ms)
+        _trim(self.timings_ms["register"])
         if fe >= FLOOR_OK and c >= CORR_OK:
             self._offset = (dx, dy); self._score = fe; self._verified_t = self.clock(); self._remember(key, (dx, dy))
         else:

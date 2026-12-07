@@ -68,6 +68,25 @@ class TestWindow(_Dyn):
         self.env = mock.patch.dict(os.environ, {"RB8_CATALOG": str(CATALOG)}); self.env.start()
         self.addCleanup(self.env.stop)
 
+    def window(self, lab=True):
+        """Test lifecycle only. Closing the window does not stop the classic window's 33 ms poll timer, and
+        connected() gives that window a fake engine, so a surviving window kept polling (and printing tracebacks)
+        in later tests that pump events. Its poll timer is stopped first, the window's own close follows, and both
+        windows are disposed last."""
+        from PySide6.QtCore import QCoreApplication, QEvent
+        made = []
+
+        def dispose():                                              # cleanups run last-in first-out: after the close
+            for w in made:
+                c = w.classic
+                w.deleteLater(); c.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.addCleanup(dispose)
+        out = super().window(lab)
+        made.append(out[0])
+        self.addCleanup(out[1].timer.stop)                          # first: no poll after the test
+        return out
+
     def connected(self, c, img):
         from types import SimpleNamespace
         from msbot.observation import CaptureStatus, MinimapObs, Observation

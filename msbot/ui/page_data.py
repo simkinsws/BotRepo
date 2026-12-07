@@ -55,7 +55,9 @@ class PageData:
         pack = f.expected_map()
         cat = self.mp.catalog
         store = getattr(cat, "user_titles", None)
-        geo = getattr(c, "geometry", None)
+        # the geometry layer as a lab display (its toggle exists); since F-13 completion the layer object exists in
+        # every configuration (Smart Patrol's overlay), but the maps page's geometry / calibration rows stay lab-only
+        geo = getattr(c, "geometry", None) if getattr(c, "geometry_chk", None) is not None else None
         client = getattr(c, "GEO_CLIENT", None) if geo is not None else None   # the controller's own client, if any
         rows = []
         for mid in sorted(cat.maps):
@@ -150,7 +152,7 @@ class PageData:
             rows.append({"name": t.verticalHeaderItem(i).text(), "value": " - ".join(x for x in cells if x) or "-",
                          "state": "ok" if bg == GOOD else "bad" if bg == BAD else "none"})
         w = c.worker; r = w.latest() if w is not None and w.running else None
-        geo = getattr(c, "geometry", None)
+        geo = getattr(c, "geometry", None) if getattr(c, "geometry_chk", None) is not None else None   # lab display
         return {"connected": bool(w is not None and w.running), "fps": round(r.fps, 1) if r is not None else None,
                 "frame": list(r.obs.frame_size) if r is not None and getattr(r.obs, "frame_size", None) else None,
                 "capture": r.obs.capture.value if r is not None else None,
@@ -190,7 +192,41 @@ class PageData:
                 "values_for": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
                 "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
                 "identity": _identity(c),
-                "identity_values": self.identity_values()}
+                "identity_values": self.identity_values(),
+                "smart_patrol": self.smart_patrol()}
+
+    def smart_patrol(self):
+        """F-13 completion: the Smart Patrol session settings for the Farming page - the minutes, the five capabilities
+        (on / off, approved for the app), the HP potion key and level of the map Smart Patrol would run on (that map's
+        settings: what the run reads), MP potions as not authorized, and whether a run is active (then every change is
+        refused). Read only."""
+        from ..farm.config import POTION_KEY_NAMES
+        from ..smart_patrol import app_config as AC
+        c = self.w.classic; f = c.farm; v = c.settings_model.values()
+        caps = [{"name": "sp_" + cap, "label": label, "on": bool(v.get("sp_" + cap)), "approved": AC.approved(const)}
+                for cap, const, label in AC.CAPABILITIES]
+        mid, why = f.smart_patrol_map() if callable(getattr(f, "smart_patrol_map", None)) else (None, None)
+        potion = None
+        if mid:
+            from .. import map_settings as MS
+            try:                                                   # review minor 6: an unreadable map setting shows a
+                fp = MS.folder(c.store, mid) / "farm.json"         # fallback state, never an error in the page
+                key = (mid, fp.stat().st_mtime_ns if fp.is_file() else None)
+                if getattr(self, "_sp_key", None) != key:          # read once per map / per save
+                    cfg, src = MS.load(c.store, mid)
+                    self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
+                                                       "attack_key": cfg.key_attack, "source": src}
+                potion = dict(self._sp_pot, map=mid, label=f._map_label(mid) if hasattr(f, "_map_label") else mid)
+            except Exception as e:
+                log.warning("Smart Patrol map settings of %s unreadable: %s", mid, e)
+                self._sp_key = None; potion = None
+                why = (f"The saved settings of this map could not be read ({type(e).__name__}); the HP potion setting is "
+                       f"not shown. Smart Patrol refuses to start until they can be read.")
+        loop = f.loop
+        return {"minutes": v.get("sp_minutes"), "capabilities": caps, "potion": potion, "potion_keys": list(POTION_KEY_NAMES),
+                "map_refusal": why, "mp_potions": "not authorized (outstanding V1 requirement)",
+                "running": bool(loop is not None and loop.snapshot().running),
+                "max_minutes": int(AC.MAX_SECONDS // 60), "min_minutes": 1}
 
     def identity_values(self):
         """Step 7: the DISPLAYED map's own saved values (or its defaults) when they are not the values the bot holds -
