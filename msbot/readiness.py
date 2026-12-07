@@ -1,0 +1,379 @@
+"""Smart Patrol readiness (release 0.1.3, package C1; plan C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/RELEASE_0_1_3_PLAN.md,
+section 0.3, approved by the user 2026-12-07).
+
+ONE function, evaluate(), tells whether Smart Patrol can start and what the user still has to do. Every item is read
+from an EXISTING source and says what was checked (its evidence). Nothing here captures a picture, recognises
+anything, sends a key or writes a file: the live items read the observation the application already has.
+
+Report (JSON-able; the onboarding wizard and the Farming page read it; the contract is fixed):
+  {"items": [item, ...] in wizard order, "start_ok": bool, "blocking": [item id, ...]}
+  item = {"id", "label", "level": mandatory | recommended | optional,
+          "status": ready | action_required | unavailable | not_verified,
+          "reason" (plain short text), "evidence" (what was checked), "fix" (a wizard step id, or None)}
+  The capability rows (cap_<name>) also carry "requested", "approved" and "effective" (bool; None = not verified).
+start_ok is False exactly when a MANDATORY item is action_required; "blocking" lists those items in order. A
+not_verified item (no current picture, nothing loaded yet) never blocks: the session's own run-time guards stay the
+authority (the registration start gate, 'character lost', 'HP unreadable', 'map not confirmed').
+
+Levels, from the engine's verified behaviour (code read 2026-12-07):
+  connection      mandatory    no picture, no Smart Patrol (capture.WindowSource; status_view's Game tile states).
+                               Blocks only when the capture is off or a current picture has the wrong window size; a
+                               closed / minimized window is reported, not blocking (S1 checks the window at Start)
+  map             mandatory    FarmPanel.smart_patrol_map / sp_identity / start_check_map: the existing map rules
+  minimap         mandatory    registration and localisation read the minimap and its marker; without them the run's
+                               start gate refuses and 'map not confirmed' stops (smart_patrol/executor.py)
+  character_head  mandatory    no head template = obs.player None on every frame: 'character missing', then the
+                               'character lost' stop after lost_stop_s (perception/character.py _detect_all;
+                               smart_patrol/executor.py _tick) - installed 0.1.2 run 1
+  character_feet  mandatory    feet_y = head top + feet_offset (perception/character.py): combat's level test
+                               (controller._on_platform, level_tol_px), the F1 sightings and the top-entry rope band
+                               (rope_screen.top_entry_hit, feet_y + TOP_ROWS) all read it - installed 0.1.2 run 2
+  character_name  recommended  OPTIONAL in the engine (engine.process runs the name step only with a name template;
+                               no Smart Patrol decision, gate or stop reads player_source): the name only supplies the
+                               position when the head is lost (engine._name_step) and enables L1b covered-head
+                               tracking (character._track_covered). Without it recognition is head-only.
+  hp_bar          mandatory    HP unreadable for hp_unreadable_s stops the session; combat pauses on every frame
+                               without an HP reading (smart_patrol/executor.py _tick)
+  mp_bar          recommended  Smart Patrol never reads MP for a decision (executor logs it only); MP potions are
+                               always off in the app (app_config.MP_NOTE)
+  keys            mandatory    app_config.resolve's refusal (the keys the enabled capabilities need)
+  monster_data    mandatory with combat, else optional: combat without an R-B8 picture of the map stops the run
+                               ('no usable monster picture', monster_source.usable)
+  cap_<name>      optional     the user's switches (app_config.CAPABILITIES): requested / approved / effective
+"""
+import time
+
+from .perception.auto_template import FEET_RANGE
+
+MANDATORY, RECOMMENDED, OPTIONAL = "mandatory", "recommended", "optional"
+READY, ACTION, UNAVAILABLE, NOT_VERIFIED = "ready", "action_required", "unavailable", "not_verified"
+STEPS = ("welcome", "connection", "map", "appearance", "feet", "name", "bars", "keys", "final")   # the wizard's step ids
+STEP_TITLES = {"welcome": "Welcome", "connection": "Game connection", "map": "Map", "appearance": "Character head",
+               "feet": "Character feet", "name": "Name tag", "bars": "HP and MP bars", "keys": "Keys",
+               "final": "Final check"}
+CAP_IDS = {"combat": "cap_combat", "hp_potions": "cap_potions", "native": "cap_native",
+           "stand_jump_grab": "cap_stand_jump_grab", "located_walk": "cap_located_walk"}
+# the items a capability needs beyond Smart Patrol itself (its "NOT READY" reason is the first of them not ready)
+CAP_NEEDS = {"combat": ("character_head", "character_feet", "hp_bar", "monster_data", "keys"),
+             "hp_potions": ("hp_bar", "keys"), "native": (), "stand_jump_grab": (), "located_walk": ()}
+# Window states the user can change at any moment. They never block: at Start the existing chain checks the window
+# NOW (S1: the window and its process), and a run pauses on focus loss / stops when the window closes. An older
+# picture of a closed or minimized window is no reason to refuse a window that is back.
+_WINDOW_STATE = {"WINDOW_NOT_FOUND": "MapleStory window not found - start the game",
+                 "WINDOW_MINIMIZED": "MapleStory is minimized - restore its window"}
+_WRONG_SIZE = "The game window has an unsupported size"
+
+
+def _item(id, label, level, status, reason, evidence, fix):
+    if fix is not None and fix not in STEPS:
+        raise ValueError(f"unknown wizard step {fix!r}")
+    return {"id": id, "label": label, "level": level, "status": status, "reason": reason, "evidence": evidence,
+            "fix": fix}
+
+
+def _stale_s():
+    from .smart_patrol.executor import SessionLimits
+    return SessionLimits().stale_s                      # the session's own limit for a current picture
+
+
+def _picture(obs, now):
+    """(usable, why not): the latest observation is a picture of the game taken within the session's stale limit."""
+    if obs is None:
+        return False, "no picture from the game yet"
+    cap = getattr(obs.capture, "value", obs.capture)
+    if cap != "OK":
+        return False, f"no usable picture ({cap})"
+    age = now - obs.t
+    if age > _stale_s():
+        return False, f"the latest picture is {age:.1f} s old"
+    return True, ""
+
+
+def _connection(obs, connected, now, client):
+    lab = (client or {}).get("label") or "client not identified yet"
+    if connected is False or (connected is None and obs is None):
+        return _item("connection", "Game connection", MANDATORY, ACTION, "Not connected to the game",
+                     "the capture is not running", "connection")
+    if obs is None:
+        return _item("connection", "Game connection", MANDATORY, NOT_VERIFIED, "Waiting for the first picture",
+                     "capture running, no picture yet", "connection")
+    cap = getattr(obs.capture, "value", obs.capture)
+    ev = f"capture {cap}: {obs.capture_detail}".strip(": ")
+    if cap in _WINDOW_STATE:
+        return _item("connection", "Game connection", MANDATORY, NOT_VERIFIED, _WINDOW_STATE[cap], ev, "connection")
+    if cap == "WRONG_RESOLUTION":                       # like a region that does not fit: only a current picture counts
+        current = now - obs.t <= _stale_s()
+        return _item("connection", "Game connection", MANDATORY, ACTION if current else NOT_VERIFIED, _WRONG_SIZE,
+                     ev if current else f"{ev}; the latest picture is {now - obs.t:.1f} s old", "connection")
+    ok, why = _picture(obs, now)
+    if not ok:
+        return _item("connection", "Game connection", MANDATORY, NOT_VERIFIED, "No current picture from the game",
+                     why, "connection")
+    w, h = obs.frame_size
+    front = "" if obs.foreground is not False else "; the game is not in front"
+    return _item("connection", "Game connection", MANDATORY, READY, "Connected to the game",
+                 f"{w}x{h} picture, {lab}{front}", None)
+
+
+def _map(map_id, geometry, status, label, shown, has_picture):
+    name = label or map_id
+    if not map_id or not geometry:
+        what = f"map {name}" if map_id else "the map (none chosen or recognised)"
+        return _item("map", "Map", MANDATORY, ACTION, "Smart Patrol has no map data for this map",
+                     f"no Smart Patrol map data for {what}", "map")
+    if status == "wrong":
+        return _item("map", "Map", MANDATORY, ACTION, f"The game shows {shown or 'another map'}, not {name}",
+                     "minimap title verified for another map", "map")
+    if status == "unseen" and has_picture:
+        return _item("map", "Map", MANDATORY, ACTION,
+                     f"The minimap title of {name} is not visible - open the minimap in the game (M)",
+                     "map has a title, title not seen", "map")
+    if status == "ok":
+        return _item("map", "Map", MANDATORY, READY, f"{name}", "verified by the minimap title; map data present",
+                     None)
+    if status == "off":
+        return _item("map", "Map", MANDATORY, NOT_VERIFIED, f"{name}: confirmed by the minimap when Smart Patrol starts",
+                     "no minimap title to check for this map; the registration start gate checks it before any key",
+                     "map")
+    return _item("map", "Map", MANDATORY, NOT_VERIFIED, f"{name}: the map is not confirmed yet",
+                 f"map identity {status or 'unknown'}", "map")
+
+
+def _minimap(p, obs, now):
+    mm = p.minimap
+    if mm.mode == "manual" and mm.manual_rect is None:
+        return _item("minimap", "Minimap and marker", MANDATORY, ACTION,
+                     "Minimap set to manual, but its area is not calibrated", "minimap mode manual, no area", "map")
+    ok, why = _picture(obs, now)
+    if not ok:
+        return _item("minimap", "Minimap and marker", MANDATORY, NOT_VERIFIED, "Minimap not checked yet",
+                     f"{why}; minimap mode {mm.mode}", "map")
+    st = getattr(obs.minimap_status, "value", obs.minimap_status)
+    mk = getattr(obs.marker_status, "value", obs.marker_status)
+    if st == "OUT_OF_FRAME":
+        return _item("minimap", "Minimap and marker", MANDATORY, ACTION,
+                     "The calibrated minimap area does not fit the game picture", f"minimap {st}: {obs.minimap_detail}",
+                     "map")
+    if st == "OK" and mk == "OK":
+        src = obs.minimap.source if obs.minimap is not None else "?"
+        return _item("minimap", "Minimap and marker", MANDATORY, READY, "Minimap and your marker found",
+                     f"minimap ({src}) and marker found on the latest picture", None)
+    detail = f"minimap {st} {obs.minimap_detail}".strip() + f"; marker {mk} {obs.marker_detail}".rstrip()
+    return _item("minimap", "Minimap and marker", MANDATORY, NOT_VERIFIED,
+                 "Minimap or marker not found on the latest picture - keep the minimap open in the game (M)",
+                 f"{detail}; the start gate checks it on new pictures before any key", "map")
+
+
+def _head(p):
+    have = {f: p.template(f"character_{f}") for f in ("left", "right")}
+    missing = [f for f, t in have.items() if t is None]
+    if missing:
+        return _item("character_head", "Character head (left and right)", MANDATORY, ACTION,
+                     "Character head not calibrated" + ("" if len(missing) == 2 else f" (facing {missing[0]} missing)"),
+                     f"head templates missing: {', '.join(missing)}", "appearance")
+    sizes = ", ".join(f"{f} {t.shape[1]}x{t.shape[0]} px" for f, t in have.items())
+    return _item("character_head", "Character head (left and right)", MANDATORY, READY, "Calibrated",
+                 f"head templates: {sizes}", None)
+
+
+def feet_ok(p):
+    """The character feet offset is inside the existing plausibility range (auto_template.FEET_RANGE). 0 or missing is
+    never valid."""
+    off = None if p is None else getattr(p.character, "feet_offset", None)
+    return off is not None and FEET_RANGE[0] <= off <= FEET_RANGE[1]
+
+
+def _feet(p):
+    off = p.character.feet_offset
+    ev = f"feet offset {off} px; valid {FEET_RANGE[0]}-{FEET_RANGE[1]} px"
+    if feet_ok(p):
+        return _item("character_feet", "Character feet", MANDATORY, READY, "Calibrated", ev, None)
+    why = "Character feet not calibrated" if not off else f"Character feet offset {off} px is not plausible"
+    return _item("character_feet", "Character feet", MANDATORY, ACTION, why, ev, "feet")
+
+
+def _name(p):
+    from .engine import NAME_WIN_DOWN, NAME_WIN_UP
+    c = p.character
+    if p.template("character_name") is None:
+        return _item("character_name", "Character name tag", RECOMMENDED, ACTION,
+                     "Name tag not calibrated (recommended: it helps when the face is hidden)",
+                     "no name tag template; recognition is head-only", "name")
+    below_head = c.feet_offset + c.name_dy
+    if not feet_ok(p):
+        return _item("character_name", "Character name tag", RECOMMENDED, NOT_VERIFIED,
+                     "Name tag set; its place is checked once the feet are calibrated",
+                     f"name centre {below_head} px below the head top", "feet")
+    ev = f"name centre {c.name_dy:+d} px from the feet; the engine looks {-NAME_WIN_UP:+d} to {NAME_WIN_DOWN:+d} px"
+    if -NAME_WIN_UP <= c.name_dy <= NAME_WIN_DOWN:
+        return _item("character_name", "Character name tag", RECOMMENDED, READY, "Calibrated", ev, None)
+    return _item("character_name", "Character name tag", RECOMMENDED, ACTION,
+                 "Name tag place does not match the feet - calibrate the name tag again", ev, "name")
+
+
+def _bar(p, obs, now, kind):
+    rect = getattr(p.vitals, f"{kind}_rect")
+    iid, label = f"{kind}_bar", f"{kind.upper()} bar"
+    level = MANDATORY if kind == "hp" else RECOMMENDED
+    note = "" if kind == "hp" else "; Smart Patrol does not use MP (MP potions are off)"
+    if rect is None:
+        return _item(iid, label, level, ACTION, f"{label} not calibrated", f"no {label} region{note}", "bars")
+    ok, why = _picture(obs, now)
+    if not ok:
+        return _item(iid, label, level, NOT_VERIFIED, f"{label} calibrated, not read yet", f"region {tuple(rect)}; "
+                     f"{why}{note}", "bars")
+    st = getattr(obs, f"{kind}_status")
+    st = getattr(st, "value", st)
+    detail = getattr(obs, f"{kind}_detail")
+    v = getattr(obs, kind)
+    if st == "OK" and v is not None:
+        return _item(iid, label, level, READY, f"{label} read: {v.percent:.0f} %",
+                     f"region {tuple(rect)} read on the latest picture{note}", None)
+    if st == "OUT_OF_FRAME":
+        return _item(iid, label, level, ACTION, f"The {label} region does not fit the game picture - calibrate it again",
+                     f"{st}: {detail}", "bars")
+    return _item(iid, label, level, NOT_VERIFIED, f"{label} not readable on the latest picture",
+                 f"region {tuple(rect)}: {st} {detail}".rstrip() + note, "bars")
+
+
+def _keys(resolved):
+    if resolved is None:
+        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED, "Checked once a map with Smart Patrol data is chosen",
+                     "no map configuration resolved", "keys")
+    if resolved.refusal:
+        return _item("keys", "Keys", MANDATORY, ACTION, f"Key or potion settings: {resolved.refusal}",
+                     "app_config.resolve refused", "keys")
+    keys = list(resolved.session_keys)
+    reserved = [k for k in keys if str(k).lower() == "f12"]
+    if reserved:
+        return _item("keys", "Keys", MANDATORY, ACTION, "F12 is reserved for the emergency stop",
+                     f"session keys {keys}", "keys")
+    fc = resolved.farm_cfg
+    ev = [f"session keys {', '.join(keys)}"]
+    if resolved.combat:
+        ev.append(f"attack '{fc.key_attack}'")
+    if resolved.hp_potions:
+        ev.append(f"HP potion '{fc.hp_potion_key}' below {fc.hp_potion_pct:.0f} %")
+    ev.append("F12 reserved for the emergency stop")
+    return _item("keys", "Keys", MANDATORY, READY, "Keys set", "; ".join(ev), None)
+
+
+def _monster_data(map_id, combat, rb8):
+    level = MANDATORY if combat else OPTIONAL
+    missing = ACTION if combat else UNAVAILABLE
+    if not map_id:
+        return _item("monster_data", "Monster data", level, NOT_VERIFIED, "Checked once a map is chosen", "no map",
+                     None)
+    cat = getattr(rb8, "cat", None) if rb8 is not None else None
+    err = getattr(rb8, "error", None) if rb8 is not None else None
+    if cat is None and err:
+        return _item("monster_data", "Monster data", level, missing, "Monster recognition data could not be loaded",
+                     str(err), None)
+    if cat is None:
+        return _item("monster_data", "Monster data", level, NOT_VERIFIED,
+                     "Checked when Smart Patrol loads monster recognition", "R-B8 catalog not loaded yet", None)
+    status, refs = cat.references_for_map(map_id)
+    if status in ("ok", "partial"):
+        return _item("monster_data", "Monster data", level, READY, "Monster data for this map",
+                     f"R-B8 catalog: {len(refs)} reference(s), status {status}", None)
+    why = ("No monster data for this map: combat cannot work here - switch Combat off or choose another map"
+           if combat else "No monster data for this map")
+    return _item("monster_data", "Monster data", level, missing, why, f"R-B8 catalog status {status}", None)
+
+
+def _caps(request, resolved, items, native_fault):
+    from .smart_patrol import app_config as AC
+    by_id = {i["id"]: i for i in items}
+    out = []
+    for cap, const, label in AC.CAPABILITIES:
+        name = label[0].upper() + label[1:]
+        req, ok = bool(getattr(request, cap)), AC.approved(const)
+        row = dict(requested=req, approved=ok)
+        if not req:
+            it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE, "Off (your setting)", "switched off", None)
+            effective = False
+        elif not ok:
+            it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE, "Off (not approved for the app)",
+                       f"{const} is False", None)
+            effective = False
+        elif cap == "native" and native_fault:
+            it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE,
+                       "Off: a native recognition fault happened - restart the application", str(native_fault), None)
+            effective = False
+        else:
+            needs = [by_id[n] for n in CAP_NEEDS[cap] if n in by_id]
+            bad = next((n for n in needs if n["status"] in (ACTION, UNAVAILABLE)), None)
+            open_ = next((n for n in needs if n["status"] == NOT_VERIFIED), None)
+            if bad is not None:
+                it = _item(CAP_IDS[cap], name, OPTIONAL, ACTION, f"On - NOT READY: {bad['reason']}",
+                           f"needs {bad['label']} ({bad['status']}: {bad['evidence']})", bad["fix"])
+                effective = False
+            elif resolved is not None and not getattr(resolved, cap):
+                it = _item(CAP_IDS[cap], name, OPTIONAL, ACTION, "On - NOT READY: its settings refuse it",
+                           "app_config.resolve turned it off", "keys")
+                effective = False
+            elif resolved is None or open_ is not None:
+                why = (f"needs {open_['label']}: {open_['reason']}" if open_ is not None
+                       else "checked once a map with Smart Patrol data is chosen")
+                it = _item(CAP_IDS[cap], name, OPTIONAL, NOT_VERIFIED, "On - not verified yet", why,
+                           open_["fix"] if open_ is not None else None)
+                effective = None
+            else:
+                ev = "requested and approved; every item it needs is ready"
+                if cap == "native":
+                    ev = "requested and approved; its self-test runs at Start (a fallback is shown as DEGRADED)"
+                it = _item(CAP_IDS[cap], name, OPTIONAL, READY, "On - ready", ev, None)
+                effective = True
+        it.update(row, effective=effective)
+        out.append(it)
+    return out
+
+
+def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
+             map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
+             native_fault=None):
+    """The readiness report (module docstring). Read-only; every argument comes from an existing source:
+      profile       the profile the engine recognises with (MainWindow.profile: character, HP / MP, minimap);
+      obs           the latest Observation the application already has (VisionWorker.latest().obs), or None;
+      connected     the capture is running (None: inferred from obs);
+      now           time.monotonic() (default: now) - the picture's age;
+      client        msbot.client.describe();
+      map_id, map_geometry, map_status, map_label, shown_label
+                    FarmPanel.sp_identity / smart_patrol_map: the map, whether Smart Patrol has its data, the identity
+                    ('ok' | 'wrong' | 'unseen' | 'off' | 'none'), its label and the other map's label when 'wrong';
+      request       app_config.RunRequest (the Farming page's switches; default: resolved.request or the defaults);
+      resolved      app_config.resolve() for this map, or None;
+      rb8           an R-B8 Diagnostics whose catalog is ALREADY loaded (its .cat), or None (never loaded here);
+      native_fault  the process's latched native fault reason, or None."""
+    from .smart_patrol import app_config as AC
+    now = time.monotonic() if now is None else now
+    if request is None:
+        request = resolved.request if resolved is not None else AC.RunRequest()
+    picture = obs is not None
+    if profile is None:
+        from .config import Profile
+        profile = Profile()
+    combat = bool(request.combat) and AC.approved("APP_COMBAT_APPROVED")
+    items = [_connection(obs, connected, now, client),
+             _map(map_id, map_geometry, map_status, map_label, shown_label, picture),
+             _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
+             _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"), _keys(resolved),
+             _monster_data(map_id if map_geometry else None, combat, rb8)]
+    items += _caps(request, resolved, items, native_fault)
+    blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] == ACTION]
+    return {"items": items, "start_ok": not blocking, "blocking": blocking}
+
+
+def refusal(report):
+    """(text, fix step id) for the Start refusal: the FIRST blocking item in plain words and where to fix it; None when
+    Smart Patrol may start."""
+    if report["start_ok"]:
+        return None
+    first = next(i for i in report["items"] if i["id"] == report["blocking"][0])
+    text = f"Smart Patrol cannot start: {first['reason']}"
+    if first["fix"]:
+        text += f" - open Setup > {STEP_TITLES[first['fix']]}"
+    more = len(report["blocking"]) - 1
+    if more:
+        text += f" ({more} more item{'s' if more > 1 else ''} to fix in Setup)"
+    return text + ". No input is sent.", first["fix"]
