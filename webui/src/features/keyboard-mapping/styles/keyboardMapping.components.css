@@ -264,7 +264,7 @@
   align-items: center;
   justify-content: center;
   gap: 1px;
-  padding: 0 2px;
+  padding: 0 1px;
   border: 1px solid #484D69;
   border-radius: var(--radius-key);
   background: linear-gradient(180deg, #2A2E48 0%, #1B1E34 54%, #111426 100%);
