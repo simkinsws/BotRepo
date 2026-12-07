@@ -29,8 +29,8 @@ import time
 import cv2
 import numpy as np
 
-from ..calibration_flow import (METHODS, MINIMAP_MODES, NAME_PROMPT, POINT_TARGETS, SPINS, TARGET_HOW, TARGET_KEYS,
-                                TARGET_SHORT, TARGETS, TIP, CalibrationFlow, short_name)
+from ..calibration_flow import (ADD_PROMPT, METHODS, MINIMAP_MODES, NAME_PROMPT, POINT_TARGETS, SPINS, TARGET_HOW,
+                                TARGET_KEYS, TARGET_SHORT, TARGETS, TIP, CalibrationFlow, short_name)
 from ..monster_flow import RECORD_S, SAMPLE_S, STEPS, MonsterWizardFlow
 from .command_bridge import Rejected
 
@@ -236,10 +236,11 @@ class Screens:
                "feet": fl.feet_text(), "undo": bool(fl.undo_stack), "can_grab": fl.grab_frame is not None,
                "message": s.message}
         if full:
-            out.update(tip=TIP, targets=[{"key": k, "label": t, "short": TARGET_SHORT.get(k, t),
-                                          "how": TARGET_HOW.get(k, t), "kind": "point" if k in POINT_TARGETS
-                                          else "rect"} for k, t in TARGETS],
-                       options={"methods": [list(m) for m in METHODS], "minimap_modes": [list(m) for m in MINIMAP_MODES],
+            out.update(tip=TIP, add_prompt=ADD_PROMPT, name_max=NAME_MAX,
+                       targets=[{"key": k, "label": t, "short": TARGET_SHORT.get(k, t), "how": TARGET_HOW.get(k, t),
+                                 "kind": "point" if k in POINT_TARGETS else "rect"} for k, t in TARGETS],
+                       options={"methods": [list(m) for m in METHODS],
+                                "minimap_modes": [list(m) for m in MINIMAP_MODES],
                                 "spins": {k: list(v) for k, v in SPINS.items()}})
         if full or s.sent.get("view") is not fl.view:
             s.sent["view"] = fl.view
@@ -425,7 +426,7 @@ class Screens:
                "rec_info": fl.rec_info, "analysing": fl.thread is not None, "an_value": fl.an_value,
                "an_info": fl.an_info, "message": s.message}
         if full:
-            out.update(record_s=RECORD_S, steps=list(STEPS))
+            out.update(record_s=RECORD_S, steps=list(STEPS), name_max=NAME_MAX)
         if full or s.sent.get("frame") is not fl.frame:
             s.sent["frame"] = fl.frame
             out["frame"] = None if fl.frame is None else _frame_payload(s.seq, fl.frame)

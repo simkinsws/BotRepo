@@ -5,6 +5,7 @@
 - Bad arguments are rejected and change nothing; nothing is saved by a rejected command.
 - Save goes through the controller's own save path; its failures are reported to the page, never raised.
 No game, no input: a fake controller, fake prompts, the synthetic scenes."""
+import json
 import os
 import unittest
 from dataclasses import replace
@@ -74,6 +75,7 @@ class Ctx:
         self.controller, self.prompts, self.pushes = controller, prompts, []
 
     def push(self, channel, payload):
+        json.dumps(payload, ensure_ascii=True)       # as the shell (msbot.ui.shell.host._json): JSON or nothing arrives
         self.pushes.append((channel, payload))
 
     def state(self, channel):
