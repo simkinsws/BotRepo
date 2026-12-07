@@ -1,49 +1,96 @@
-"""The application's Smart Patrol run (F-13 slice 1, 2026-12-07; plan
+"""The application's Smart Patrol run (F-13 slice 1 and the F-13 completion, 2026-12-07; plan
 C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md).
 
-SmartPatrolRun is the INTERNAL no-key run (mode "smart_patrol_dry", development / lab only): Smart Patrol driven by the
-application's own capture, with the FarmLoop interface the farm panel and the screens already read (start / stop /
-snapshot, a FarmStatus). It is the offline validation vehicle of the app path; game input from the app is slice 2.
+SmartPatrolRun drives Smart Patrol from the application's own capture, with the FarmLoop interface the farm panel and
+the screens already read (start / stop / snapshot, a FarmStatus). Two modes:
 
-What it is built from - nothing new:
-  - the ONE session assembly (assembly.py, shared with the lab session tool): the map's registration, one frame's
-    registration + reference marker, the controller + SmartPatrolSession;
-  - the production profile (profile.product, movement only, no combat) and the default farm settings, exactly as the
-    tool's movement-only session;
-  - an InputEngine on assembly.RecordingKeyboard ONLY: key events are recorded (bounded), never sent. This module never
-    imports or builds the real keyboard, the key-release guard, the F12 hotkey poller or an input owner (a static test
-    checks its imports and names);
+NO_KEY_MODE "smart_patrol_dry" (slice 1, development / lab only), unchanged:
+  - an InputEngine on assembly.RecordingKeyboard ONLY: key events are recorded (bounded), never sent;
+  - the production profile (profile.product, movement only, no combat) and the default farm settings;
   - the session limits with only the open-loop watchdogs off (assembly.no_key_limits, decision D3): nothing moves the
     character, so 'no movement while walking', 'no progress', the climb cap and the time cap cannot hold. Every other
     guard of the session stays: the emergency stop, the Lie Detector, focus (a background frame pauses), character
     lost, HP, stale / stalled capture and the map registration.
 
+INPUT_MODE "smart_patrol" (F-13 completion, package A3): the VALIDATED lab configuration with game input.
+  - Keys go ONLY through the InputEngine the CALLER built and injected (the farm panel: the real keyboard behind every
+    gate, the key-release guard, F12). Without an injected engine AND a resolved configuration (app_config.resolve)
+    prepare / start raise and build nothing. This module never imports or names the real keyboard, the key-release
+    guard, the F12 poller or an input owner (a static test checks its imports and names).
+  - The session: profile.product with the resolved capabilities (combat, J2, the located walk), the REAL limits
+    (assembly.session_limits: the time cap = the session length, the climb test cap at its rate, no movement, no
+    progress - the no-key relief D3 never applies to input), the resolved farm settings (the React attack key, HP
+    potions only; MP potions never).
+  - On the run thread, BEFORE the first tick: the registration START gate (assembly.registration_gate, the lab
+    tool's, on the run's own frames: the capture's newest result + assembly.register; FLOOR_OK). Refused: the run ends
+    with the gate's reason and no key was sent.
+  - R-B8: the caller's loaded Diagnostics (native as resolved) is started by the run (the map's profile, then the
+    thread, as the lab tool; a failure there with combat ends the run before any key, without combat the run goes on
+    without R-B8) on the run's OWN frames (the newest captured frame, no second capture), stopped and joined at the
+    end. Its result reaches the session as the monster source (monster_source.from_rb8) ONLY with combat. A native
+    fault (rb8.fatal) stops the run: "R-B8 native fault: session stopped", every key released. A native fallback (requested, not active) is DEGRADED in the status
+    and the summary, never silent. rb8.presented() is called only by the run's own R-B8 log row (as the lab tool):
+    the status carries the latest boxes for the overlay, which never calls it.
+  - Evidence (any configuration, only when the caller gives log_root): session_<ts>/ with the session log, summary.json
+    in the lab session tool's field names, rb8_log.jsonl (one row per decision tick, joined with the session log by
+    msbot.smart_patrol.session_checks) and the R-B8 metrics (rb8/diagnostics.Recorder in its TEXT-ONLY form: never an
+    image, in any configuration). TEXT ONLY and BOUNDED: per-file byte caps (a capped file stops growing and says so;
+    the summary names it) and evidence_room(root) for the caller's Start check when the folder is full. The program
+    never deletes evidence.
+
 Thread: one daemon thread ticks the session at most every TICK_S on NEW frames; a repeated frame is ticked again only
 once it is older than the session's stale_s, so the stale-observation pause and the capture-stall stop still work.
 SmartPatrolSession is not thread-safe (R10): decide() and stop() are serialised by one lock, and the thread is joined
-outside it. snapshot() reads a copy under its own lock (any thread)."""
+outside it. snapshot() reads a copy under its own lock (any thread); the status's dict / tuple fields are replaced,
+never changed in place, so a snapshot may share them."""
+import json
 import logging
+import shutil
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ..farm.loop import FarmStatus
+from ..farm.loop import SAFETY_STALE_S, FarmStatus
 from . import assembly
 
 log = logging.getLogger("msbot.smart_patrol")
 
 NO_KEY_MODE = "smart_patrol_dry"
+INPUT_MODE = "smart_patrol"
 TICK_S = 0.1                    # at most 10 decisions per second
 EVENTS_MAX = 2000               # recorded (never sent) key events kept: bounded memory
 LD_REASON = "LIE DETECTOR"      # the session's own Lie Detector stop reason starts with it (status_view reads it too)
+NATIVE_FAULT_STOP = "R-B8 native fault: session stopped"   # the lab session tool's text
+GATE_FRAME_WAIT_S = 1.0         # start gate: the longest wait for a NEW frame; none -> a sample without a minimap
+NATIVE_CHECK_S = 1.0            # the native path's state is re-read this often (a recoverable fallback mid-run)
+TEARDOWN_WAIT_S = 5.0           # stop() waits this long for a teardown running on the run thread (R-B8 join <= 3 s)
 _REGISTER = object()            # decide(): register the frame's minimap here (the default)
 
+# Evidence caps (text only). Measured on the V3 lab sessions (batch_20261206-092130, 300 s each): session.jsonl about
+# 1.8 MB, rb8_log.jsonl about 0.2 MB, R-B8 metrics.jsonl about 0.6 MB, summary.json about 12 KB - so a 2,400 s session
+# writes about 15 / 1.6 / 5 MB. Each cap is several times that.
+SESSION_LOG_CAP = 64 * 2**20    # session.jsonl (the executor's log)
+RB8_LOG_CAP = 16 * 2**20        # rb8_log.jsonl
+RB8_METRICS_CAP = 32 * 2**20    # the R-B8 recorder's metrics.jsonl
+RB8_SERIES = 30_000             # R-B8 recorder samples kept in RAM per measure (2,400 s x 10 Hz = 24,000)
+RB8_ROWS_MAX = 30_000           # rb8_log statistics rows kept in RAM (one per tick)
+SUMMARY_RESERVE = 2**20         # summary.json + the recorder's summary.json (both written once, about 12 KB)
+SESSION_MAX_BYTES = SESSION_LOG_CAP + RB8_LOG_CAP + RB8_METRICS_CAP + SUMMARY_RESERVE   # one session, at most
+RUNS_TOTAL_CAP = 2 * 2**30      # the whole runs folder: a Start is refused once one more session might not fit
+MIN_FREE_BYTES = 2**30          # free disk space kept beyond one session
+ROW_MARGIN = 64 * 2**10         # a tick's rows are written only while BOTH logs have this much room left (so the
+                                # two files always hold the same ticks: one row each, joined by session_checks)
 
-def _new_log_dir(root):
-    """A NEW folder for one run's session log: two Starts in the same second never share (overwrite) one."""
-    base = "app_session_" + time.strftime("%Y%m%d-%H%M%S")
+
+class _Stopped(Exception):
+    """the run was told to stop while it waited for a frame (start gate)."""
+
+
+def _new_log_dir(root, prefix="app_session_"):
+    """A NEW folder for one run's evidence: two Starts in the same second never share (overwrite) one."""
+    base = prefix + time.strftime("%Y%m%d-%H%M%S")
     root = Path(root); root.mkdir(parents=True, exist_ok=True)
     for n in range(1, 1000):
         d = root / (base if n == 1 else f"{base}_{n}")
@@ -55,35 +102,144 @@ def _new_log_dir(root):
     raise OSError(f"no free session log folder for {base} in {root}")
 
 
+class _CappedText:
+    """A text file that stops growing at `cap` bytes: the write that would pass it - and every later one - is dropped
+    and ONE truncation line (no 't' field, so the session checks ignore it) says so. final(): exactly one more write
+    goes through (the session log's end row, written by SmartPatrolSession.stop). The file object interface the
+    executor uses (write, flush, close, closed)."""
+
+    def __init__(self, f, cap, name):
+        self.f, self.cap, self.name = f, int(cap), name
+        self.n, self.truncated, self._final = 0, None, False
+
+    @property
+    def closed(self):
+        return self.f.closed
+
+    def room(self):
+        return self.cap - self.n
+
+    def write(self, s):
+        if self.f.closed:
+            return 0
+        b = len(s.encode("utf-8"))
+        if self._final:
+            self._final = False
+        elif self.truncated is None and self.n + b > self.cap:
+            self.truncate(f"byte cap {self.cap} reached")
+        if self.truncated is not None and b and not s.startswith('{"end"'):
+            return 0
+        self.n += b
+        return self.f.write(s)
+
+    def truncate(self, why):
+        if self.truncated is None and not self.f.closed:
+            self.truncated = why
+            line = json.dumps({"truncated": why, "file": self.name}) + "\n"
+            self.n += len(line.encode("utf-8")); self.f.write(line); self.f.flush()
+
+    def final(self):
+        self._final = True
+
+    def flush(self):
+        if not self.f.closed:
+            self.f.flush()
+
+    def close(self):
+        self.f.close()
+
+
+def evidence_room(root):
+    """(ok, reason): may a new run write its evidence under `root`? False when the folder already holds so much that one
+    more session (SESSION_MAX_BYTES, every cap full) could pass RUNS_TOTAL_CAP, when the disk has less than one session
+    + MIN_FREE_BYTES free, or when the check itself fails (fail closed). The caller refuses the Start with the reason:
+    the program never deletes evidence."""
+    try:
+        root = Path(root)
+        used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0
+        if used + SESSION_MAX_BYTES > RUNS_TOTAL_CAP:
+            return False, (f"The Smart Patrol evidence folder is full: {used / 2**20:.0f} MiB used of "
+                           f"{RUNS_TOTAL_CAP / 2**20:.0f} MiB, and one session may need {SESSION_MAX_BYTES / 2**20:.0f} "
+                           f"MiB. The program never deletes evidence: move or delete old session folders in {root}, "
+                           f"then press Start again.")
+        probe = root
+        while not probe.exists() and probe.parent != probe:
+            probe = probe.parent
+        free = shutil.disk_usage(probe).free
+        need = SESSION_MAX_BYTES + MIN_FREE_BYTES
+        if free < need:
+            return False, (f"Not enough free disk space for the Smart Patrol evidence: {free / 2**30:.2f} GiB free, "
+                           f"{need / 2**30:.2f} GiB needed. Free some space, then press Start again.")
+        return True, ""
+    except Exception as e:
+        return False, f"The Smart Patrol evidence folder could not be checked ({type(e).__name__}: {e})."
+
+
 @dataclass
 class SmartPatrolStatus(FarmStatus):
-    """FarmStatus (what the screens read) + the Smart Patrol facts of the run."""
+    """FarmStatus (what the screens read) + the Smart Patrol facts of the run. Input mode also fills: attempted (the
+    REAL keys sent on the last tick and the keys held), attacks / turns (the farm loop's attack gate), hp_potions /
+    potion (its potion step), native, rb8_age_ms, monsters, plan, reg_score, features and gate."""
     navigation: str = "smart_patrol"
     map_id: str = ""
     verified: int = 0           # accepted level changes with their strict evidence (verified=True)
     unverified: int = 0         # accepted level changes WITHOUT it: never counted as a success
+    native: str = ""            # input mode: "active" / "off (...)" / "DEGRADED: <state>: <reason>" / "FAULT: ..."
+    rb8_age_ms: float = None    # age of the R-B8 picture at the last decision (ms); None: no picture
+    monsters: dict = None       # the latest R-B8 result for the overlay: map, frame, frame_t, status, boxes, heights
+    plan: dict = None           # what the controller is doing (read-only, from the session row): state, platform,
+                                # rope / direction / rope_x of the leg, goal, marker, offset
+    reg_score: float = None     # the map registration score of the last decision
+    features: dict = None       # Resolved.as_features(): capabilities on / off and why
+    gate: dict = None           # the registration start gate: ok, reason, confirmed / need / of
+    sent: str = ""              # the executor's text of what it sent on the last tick (real keys in input mode)
+    held: tuple = ()            # keys held after the last tick
 
 
 class SmartPatrolRun:
     def __init__(self, latest, catalog, map_id, estop, minimap_cfg=None, notify=None, clock=time.monotonic,
-                 log_root=None):
+                 log_root=None, rb8_interval_s=0.2, safety_age=None):
         """latest() -> the capture's newest result (obs, image) or None (VisionWorker.latest); catalog: the geometry
         catalog; map_id: a catalog map id WITH geometry (the caller checked it); estop: the application's emergency
         stop; minimap_cfg: the profile's minimap settings (reference marker); notify(text): the panel's stop notice
-        (farm-loop parity); log_root: a folder for the session log (None: no log written)."""
+        (farm-loop parity); log_root: a folder for the evidence (None: nothing written); rb8_interval_s: R-B8's
+        detection period (the profile's monster_interval_s); safety_age() (input mode, optional): seconds since the
+        panel's UI-side safety checks last ran, or None - older than the farm loop's SAFETY_STALE_S stops the run with
+        the farm loop's text (FarmLoop parity)."""
         self.latest, self.catalog, self.map_id, self.estop = latest, catalog, str(map_id), estop
         self.minimap_cfg, self.notify, self.clock, self.log_root = minimap_cfg, notify, clock, log_root
+        self.rb8_interval_s, self.safety_age = rb8_interval_s, safety_age
         self.engine = self.session = self.ctl = self.map_info = self._reg = None
+        self.mode = None; self.resolved = self.rb8 = None
         self._ld_image = None           # the frame on which the session's OWN Lie Detector check stopped the run
         self.status = SmartPatrolStatus(map_id=self.map_id)
         self._tick_lock = threading.Lock(); self._status_lock = threading.Lock()
         self._stop_ev = threading.Event(); self._thread = None; self._ended = False
+        self._done = threading.Event()
+        self._reset_input()
+
+    def _reset_input(self):
+        self.log_dir = self.profiler = self.gate_check = None
+        self._slog = self._rlog = None; self._rb8_rows = None; self._rb8_frame = None
+        self._rb8_started = False; self._rb8_err = None; self._rb8_alive = None; self._rb8_rec = None
+        self._native_fault = None; self._native_t = None; self._ticks = 0
+        self._wall0 = time.monotonic(); self._cpu0 = time.process_time(); self._ram = None
 
     # ---------------------------------------------------------------- control (UI thread)
-    def prepare(self, mode=NO_KEY_MODE):
-        """Build the session (no thread, no watchdog): the closed-loop tests drive decide() themselves."""
-        if mode != NO_KEY_MODE:
+    def prepare(self, mode=NO_KEY_MODE, engine=None, resolved=None, rb8=None):
+        """Build the session (no thread, no watchdog): the closed-loop tests drive decide() themselves.
+        NO_KEY_MODE: its own recording keyboard (engine / resolved / rb8 must not be given). INPUT_MODE: the caller's
+        InputEngine, the Resolved configuration (app_config.resolve, without a refusal) and, for combat, the loaded R-B8
+        Diagnostics - else ValueError and NOTHING is built."""
+        if mode == NO_KEY_MODE:
+            if engine is not None or resolved is not None or rb8 is not None:
+                raise ValueError("the no-key run builds its own recording keyboard: no engine, configuration or R-B8")
+            return self._prepare_no_key(mode)
+        if mode != INPUT_MODE:
             raise ValueError(f"mode {mode!r} is not available for the app's Smart Patrol run")
+        return self._prepare_input(engine, resolved, rb8)
+
+    def _prepare_no_key(self, mode):
         from ..farm.config import FarmConfig
         from ..farm.input import InputEngine
         from . import profile as PROFILE
@@ -95,32 +251,117 @@ class SmartPatrolRun:
         self.session, self.ctl, _, self.map_info = assembly.build(
             self.catalog, self.map_id, FarmConfig(), self.engine, self.estop, log_dir, sp_cfg, ex_cfg,
             assembly.no_key_limits(limits), clock=self.clock)
+        self._cap_session_log()
         for n in self.map_info["notes"]:
             log.info("smart patrol run: %s", n)
+        self.mode = mode
         with self._status_lock:
             self.status = SmartPatrolStatus(mode=mode, running=True, state="-", reason="starting",
                                             attempted="nothing sent: no-key run", map_id=self.map_id)
             self._ld_image = None
-        self._ended = False
+        self._ended = False; self._done = threading.Event()
 
-    def start(self, mode):
-        """Build the session and start the decision thread. Only the internal no-key mode exists here."""
-        self.prepare(mode)
-        self.engine.start_watchdog()                    # releases (recorded) held keys when their lease runs out
+    def _prepare_input(self, engine, resolved, rb8):
+        if engine is None or resolved is None:
+            raise ValueError("Smart Patrol with game input needs the caller's input engine and a resolved "
+                             "configuration (app_config.resolve) - nothing was built")
+        if resolved.refusal:
+            raise ValueError(f"Smart Patrol refused: {resolved.refusal}")
+        if str(resolved.map_id) != self.map_id:
+            raise ValueError(f"the configuration was resolved for map {resolved.map_id}, not {self.map_id}")
+        if resolved.farm_cfg.mp_potion_key:
+            raise ValueError("MP potions are not authorized (outstanding V1 requirement) - nothing was built")
+        if resolved.combat and rb8 is None:
+            raise ValueError("combat needs R-B8 (its monster source) - nothing was built")
+        if rb8 is not None and getattr(rb8, "fatal", None):
+            raise ValueError(f"{NATIVE_FAULT_STOP} before the start ({rb8.fatal}) - nothing was built")
+        from . import profile as PROFILE
+        from ..stage_profile import StageProfiler
+        _, reg = assembly.registration(self.catalog, self.map_id)
+        sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
+                                                 located_walk=resolved.located_walk, seconds=resolved.seconds)
+        ex_cfg = replace(ex_cfg, key_attack=resolved.farm_cfg.key_attack)   # the React key (resolve checked it)
+        limits = assembly.session_limits(limits, resolved.seconds)          # REAL limits: no no-key relief
+        if limits.max_climb_attempts != resolved.climb_cap or limits.max_seconds != resolved.seconds:
+            raise ValueError("the session limits differ from the resolved configuration - nothing was built")
+        self._reset_input()
+        log_dir = None if self.log_root is None else _new_log_dir(self.log_root, "session_")
+        self.session, self.ctl, _, self.map_info = assembly.build(
+            self.catalog, self.map_id, resolved.farm_cfg, engine, self.estop, log_dir, sp_cfg, ex_cfg, limits,
+            clock=self.clock)
+        self._reg, self.engine, self.resolved, self.rb8, self.log_dir = reg, engine, resolved, rb8, log_dir
+        self.mode = INPUT_MODE
+        self.profiler = sp = StageProfiler()
+        self.session.profiler = sp
+        if rb8 is not None:
+            rb8.profiler = sp
+        self._cap_session_log()
+        if log_dir is not None and rb8 is not None:
+            self._rlog = _CappedText(open(log_dir / "rb8_log.jsonl", "w", encoding="utf-8"), RB8_LOG_CAP,
+                                     "rb8_log.jsonl")
+            self._rb8_rows = deque(maxlen=RB8_ROWS_MAX)
+        for n in self.map_info["notes"]:
+            log.info("smart patrol run: %s", n)
+        for n in resolved.notes:
+            log.info("smart patrol run: %s", n)
+        with self._status_lock:
+            self.status = SmartPatrolStatus(mode=INPUT_MODE, running=True, state="-",
+                                            reason="checking the map registration (start gate)", attempted="-",
+                                            map_id=self.map_id, features=resolved.as_features(),
+                                            native=self._native_text())
+            self._ld_image = None
+        self._ended = False; self._done = threading.Event()
+
+    def _cap_session_log(self):
+        """the executor's session.jsonl behind its byte cap (same file, same rows; it stops growing at the cap)."""
+        lg = None if self.session is None else getattr(self.session, "log", None)
+        if lg is not None and not isinstance(lg, _CappedText):
+            self._slog = self.session.log = _CappedText(lg, SESSION_LOG_CAP, "session.jsonl")
+
+    def start(self, mode, engine=None, resolved=None, rb8=None):
+        """Build the session and start the decision thread (input mode: and R-B8 on the run's frames). Arguments as
+        prepare()."""
+        self.prepare(mode, engine, resolved, rb8)
+        self.engine.start_watchdog()                    # releases held keys when their lease runs out
+        if self.mode == INPUT_MODE and self.rb8 is not None:
+            try:                                        # as the lab tool: the map's profile, then the thread
+                rec_dir = None if self.log_dir is None else self.log_dir / "rb8"
+                self.rb8.map_profile(self.map_id)       # the map's R-B8 references (cached; the caller loaded R-B8)
+                self.rb8.start(lambda: self._rb8_frame, lambda: self.map_id, interval_s=self.rb8_interval_s,
+                               record_dir=rec_dir, record_limits={"series": RB8_SERIES, "bytes": RB8_METRICS_CAP},
+                               record_text_only=True)
+                self._rb8_started = True
+                st = self._native_status()
+                log.info("smart patrol run: R-B8 started, pre-pass %s (%s; self-test %s ms)", st.get("state"),
+                         st.get("reason"), st.get("self_test_ms"))
+            except Exception as e:
+                self._rb8_err = f"not started: {type(e).__name__}: {e}"
+                if self.resolved.combat:                # no monster source: no combat run (fail closed)
+                    why = f"R-B8 could not start ({type(e).__name__}: {e}) - no key sent"
+                    self._end(why)
+                    raise RuntimeError(why) from e
+                log.warning("smart patrol run: R-B8 %s (no combat: the run goes on without it)", self._rb8_err)
         self._stop_ev.clear()
         self._thread = threading.Thread(target=self._run, name="smart-patrol-app", daemon=True)
         self._thread.start()
-        log.info("smart patrol run started (no keys are sent): map %s", self.map_id)
+        if self.mode == INPUT_MODE:
+            log.info("smart patrol run started WITH GAME INPUT: map %s, %.0f s, keys %s", self.map_id,
+                     self.resolved.seconds, list(self.resolved.session_keys))
+        else:
+            log.info("smart patrol run started (no keys are sent): map %s", self.map_id)
 
     def stop(self, reason="stopped by user"):
         """End the run (idempotent; any thread): the thread is told to end and joined OUTSIDE the decision lock, then
-        the session stops (it keeps its first stop reason) and every recorded key is released."""
+        the session stops (it keeps its first stop reason) and every key is released; then R-B8 stops and the evidence
+        is written (input mode). Waits for a teardown the run thread is doing (at most TEARDOWN_WAIT_S)."""
         self._stop_ev.set()
         th = self._thread
         if th is not None and th is not threading.current_thread():
             th.join(2.0)
         self._thread = None
         self._end(reason)
+        if th is not threading.current_thread():
+            self._done.wait(TEARDOWN_WAIT_S)
 
     def snapshot(self):
         with self._status_lock:
@@ -139,37 +380,171 @@ class SmartPatrolRun:
     def decide(self, obs, image=None, offset=_REGISTER):
         """ONE Smart Patrol decision on observation `obs` (its frame `image`). offset: the minimap registration
         (dx, dy, score) when the caller already has it (the closed-loop mock); by default it is computed here from the
-        frame exactly as the lab tool does (assembly.register). Returns the session's record, or None once ended."""
+        frame exactly as the lab tool does (assembly.register). Input mode: the R-B8 result reaches the session only
+        with combat, and one rb8_log row is written per session row. Returns the session's record, or None once
+        ended."""
+        rec, why = None, None
         with self._tick_lock:
             if self._ended or self.session is None:
                 return None
-            if offset is _REGISTER:
-                obs, offset = (assembly.register(obs, image, self._reg, self.minimap_cfg) if image is not None
-                               else (obs, None))
-            before = self.session.stopped
-            rec = self.session.tick(obs, offset, None, image=image)
-            self._show(rec)
-            why = self.session.stopped
-            if why and not before and image is not None and str(why).startswith(LD_REASON):
-                with self._status_lock:
-                    self._ld_image = image              # the panel alerts for it (take_lie_detector)
+            why = self._input_stop()
+            if why is None:
+                inp = self.mode == INPUT_MODE
+                if inp and image is not None:
+                    self._rb8_frame = (image, obs.frame_id, obs.t, None)   # R-B8 analyses the run's own frame
+                if offset is _REGISTER:
+                    obs, offset = (assembly.register(obs, image, self._reg, self.minimap_cfg, self._timed)
+                                   if image is not None else (obs, None))
+                r8 = mv = None
+                if inp and self.rb8 is not None:
+                    r8 = self.rb8.latest()
+                    if self.resolved.combat and r8 is not None:
+                        from .monster_source import from_rb8
+                        mv = from_rb8(r8)               # movement only: None (R-B8 never reaches the session)
+                if inp:
+                    self._before_tick()
+                before = self.session.stopped
+                t_dec = self.clock()
+                rec = self._timed("decision: session tick", lambda: self.session.tick(obs, offset, mv, image=image))
+                if inp:
+                    self._ticks += 1
+                    if self.rb8 is not None:
+                        self._timed("recording: R-B8 log", lambda: self._rb8_row(r8, t_dec))
+                self._show(rec)
+                why = self.session.stopped
+                if why and not before and image is not None and str(why).startswith(LD_REASON):
+                    with self._status_lock:
+                        self._ld_image = image              # the panel alerts for it (take_lie_detector)
         if why:
             self._end(why, own=True)
         return rec
+
+    def _timed(self, name, fn):
+        p = self.profiler
+        if p is None:
+            return fn()
+        tok = p.start()
+        try:
+            return fn()
+        finally:
+            p.stop(name, tok)
+
+    def _input_stop(self):
+        """Input mode, before each decision: a native fault in R-B8 (memory can no longer be trusted: the run stops, it
+        does not go on) and the panel's safety heartbeat (FarmLoop parity). None: go on."""
+        if self.mode != INPUT_MODE:
+            return None
+        fatal = None if self.rb8 is None else getattr(self.rb8, "fatal", None)
+        if fatal:
+            self._native_fault = self._native_fault or str(fatal)
+            return NATIVE_FAULT_STOP
+        if self.safety_age is not None:
+            try:
+                age = self.safety_age()
+            except Exception:
+                age = None
+            if age is None or age > SAFETY_STALE_S:             # the farm loop's latch text (msbot/farm/loop.py)
+                return ("SAFETY CHECKS DELAYED - the Lie Detector / map checks " +
+                        ("have not run yet" if age is None else f"have not run for {age:.1f}s (window not responding)") +
+                        " - stopped (latched), all keys released. Press Start to continue.")
+        return None
+
+    def _before_tick(self):
+        """Evidence bound: the tick's two rows (session log, R-B8 log) are written only while BOTH files have
+        ROW_MARGIN left - so they always hold the same ticks."""
+        s, r = self._slog, self._rlog
+        full = [f for f in (s, r) if f is not None and f.truncated is None and f.room() < ROW_MARGIN]
+        if full:
+            why = f"byte cap reached ({', '.join(f.name for f in full)})"
+            for f in (s, r):
+                if f is not None:
+                    f.truncate(why)
+
+    def _rb8_row(self, r, now):
+        """one row per decision tick (the lab tool's rb8_note): what a decision at `now` could have seen."""
+        age = None if r is None or r.frame_t is None else now - r.frame_t
+        with self._status_lock:
+            self.status.rb8_age_ms = None if age is None else round(age * 1000, 1)
+            self.status.monsters = None if r is None else dict(
+                map=r.map_id, frame=r.frame_id, frame_t=r.frame_t, status=r.status, boxes=tuple(r.monsters),
+                heights=dict(r.heights or {}))
+        try:
+            if self._rb8_rows is not None:
+                self._rb8_rows.append((age, None if r is None else r.status, None if r is None else r.ms))
+            if r is not None:
+                self.rb8.presented(r, now)                  # the Recorder's own picture-age measure (run only)
+            if self._rlog is not None:
+                self._rlog.write(json.dumps({
+                    "t": round(now - self.session.t0, 3), "age_ms": None if age is None else round(age * 1000, 1),
+                    "status": None if r is None else r.status, "frame": None if r is None else r.frame_id,
+                    "det_ms": None if r is None else round(r.ms, 1),
+                    "boxes": None if r is None else len(r.monsters)}) + "\n")
+        except Exception as e:
+            self._rb8_err = self._rb8_err or f"log: {type(e).__name__}: {e}"
 
     def _show(self, rec):
         state = rec.get("state") or "PAUSED"              # a guard's pause (focus, stale, missing) has no intent
         reason = rec.get("reason") if rec.get("state") else rec.get("sent")
         lc = rec.get("level_change")
+        inp = self.mode == INPUT_MODE
+        native = None
+        if inp and (self._native_t is None or self.clock() - self._native_t >= NATIVE_CHECK_S):
+            self._native_t = self.clock(); native = self._native_text()
         with self._status_lock:
             s = self.status
             s.state, s.reason = state, str(reason or "")
-            s.attempted = f"nothing sent (no-key run): {rec.get('sent') or '-'}"
+            if inp:
+                held = tuple(rec.get("held") or ())
+                s.sent, s.held = str(rec.get("sent") or "-"), held
+                s.attempted = f"{s.sent} | held: {', '.join(held) or 'none'}"
+                s.reg_score = rec.get("reg_score")
+                leg = rec.get("leg")
+                s.plan = dict(state=rec.get("state"), platform=rec.get("platform"),
+                              rope=None if not leg else leg[0], direction=None if not leg else leg[1],
+                              rope_x=None if not leg else leg[3], goal=rec.get("goal"), marker=rec.get("marker"),
+                              offset=rec.get("offset"), loc=rec.get("loc"))
+                g = self.session.attack_gate
+                if g is not None:
+                    s.attacks, s.turns = g.status.attacks, g.status.turns
+                p = self.session.potion_gate
+                if p is not None:
+                    s.hp_potions, s.mp_potions, s.potion = p.status.hp_potions, p.status.mp_potions, p.status.potion
+                if native is not None:
+                    s.native = native
+            else:
+                s.attempted = f"nothing sent (no-key run): {rec.get('sent') or '-'}"
             if lc:
                 if rec.get("verified"):
                     s.verified += 1
                 else:
                     s.unverified += 1
+
+    def _native_status(self):
+        f = None if self.rb8 is None else getattr(self.rb8, "native_status", None)
+        try:
+            return dict(f()) if callable(f) else {}
+        except Exception as e:
+            return {"state": "unknown", "reason": f"{type(e).__name__}: {e}"}
+
+    def _native_text(self):
+        """The native pre-pass state for the status and the summary - a requested path that is not active is DEGRADED,
+        never silent."""
+        res = self.resolved
+        if res is None:
+            return ""
+        if not res.native:
+            note = next((n for n in res.notes if n.startswith("native R-B8 pre-pass")), "native R-B8 pre-pass: off")
+            return note.split(": ", 1)[1] if ": " in note else note
+        if self._native_fault:
+            return f"FAULT: {self._native_fault}"
+        if self.rb8 is None:
+            return "DEGRADED: R-B8 is not running"
+        st = self._native_status()
+        if st.get("fatal"):
+            return f"FAULT: {st.get('fatal')}"
+        if st.get("state") == "active":
+            return "active"
+        return f"DEGRADED: {st.get('state')}: {st.get('reason')}"
 
     def _end(self, why, own=False):
         with self._tick_lock:
@@ -178,10 +553,12 @@ class SmartPatrolRun:
             self._ended = True
             self._stop_ev.set()
             if self.session is not None:
+                if self._slog is not None:
+                    self._slog.final()                  # the session log's end row is always written
                 self.session.stop(why)                  # keeps the session's own first reason; releases every key
                 why = self.session.stopped or why
             if self.engine is not None:
-                self.engine.stop_watchdog()             # also releases every (recorded) held key
+                self.engine.stop_watchdog()             # also releases every held key
             with self._status_lock:
                 if self.status.running:
                     self.status.running = False; self.status.stopped_reason = why
@@ -191,12 +568,136 @@ class SmartPatrolRun:
                 self.notify(why)
             except Exception:
                 log.exception("smart patrol stop notice failed")
+        try:
+            if self.mode == INPUT_MODE and self.session is not None:
+                self._teardown(why)                     # after every key is released
+        except Exception:
+            log.exception("smart patrol run teardown failed")
+        finally:
+            self._done.set()
+
+    def _teardown(self, why):
+        """Input mode, after every key was released: the profile, R-B8 stopped and joined, the R-B8 log closed, then
+        summary.json (when evidence is written)."""
+        sp = self.profiler
+        if sp is not None:
+            try:
+                sp.finish()                             # every thread's CPU, BEFORE R-B8's thread is stopped
+            except Exception:
+                log.exception("smart patrol run profile")
+        if self.rb8 is not None and self._rb8_started:
+            th = getattr(self.rb8, "_thread", None)
+            self._rb8_rec = getattr(self.rb8, "recorder", None)
+            try:
+                self.rb8.stop()
+                self._rb8_alive = bool(th is not None and th.is_alive())
+            except Exception as e:
+                self._rb8_err = self._rb8_err or f"stop: {type(e).__name__}: {e}"
+            self._rb8_started = False
+        if self._rlog is not None and not self._rlog.closed:
+            self._rlog.close()
+        if self.log_dir is not None:
+            self._write_summary(why)
+
+    def _write_summary(self, why):
+        """summary.json in the lab session tool's field names (tools/smart_patrol_session.py), text only."""
+        ses, res = self.session, self.resolved
+        wall = max(0.1, time.monotonic() - self._wall0)
+        gc = self.gate_check
+        gate = None if gc is not None and gc.get("ok") else (
+            "start gate not run" if gc is None else f"start gate refused: {gc.get('reason')}")
+        rec = self._rb8_rec
+        out = dict(live=True, gate=gate, gate_check=gc, map=self.map_id, map_data=self.map_info, mode="product",
+                   jump_grab=self.ctl.cfg.jump_grab, stand_jump_grab=res.stand_jump_grab,
+                   located_walk=res.located_walk, seconds=round(self.clock() - ses.t0, 1), end=why,
+                   counts=ses.counts, events=ses.events,
+                   cpu_cores=round((time.process_time() - self._cpu0) / wall, 2),
+                   ram_mb=None if self._ram is None else [round(self._ram, 1)], estop_release_ms=None, keys_down=None,
+                   release_guard=None, native_fault=self._native_fault, native_state=self._native_text(),
+                   features=res.as_features(), blocker=ses.blocker,
+                   app=dict(run=INPUT_MODE, ticks=self._ticks, verified=self.status.verified,
+                            unverified=self.status.unverified, attacks=self.status.attacks,
+                            hp_potions=self.status.hp_potions,
+                            evidence=dict(text_only=True, caps=dict(session_log=SESSION_LOG_CAP, rb8_log=RB8_LOG_CAP,
+                                                                    rb8_metrics=RB8_METRICS_CAP),
+                                          truncated={"session.jsonl": None if self._slog is None else self._slog.truncated,
+                                                     "rb8_log.jsonl": None if self._rlog is None else self._rlog.truncated,
+                                                     "rb8 metrics": getattr(rec, "truncated", None)})))
+        try:
+            out["profile"] = self.profiler.summary()    # measurement only (msbot/stage_profile.py)
+        except Exception as e:                          # a profile never costs the session's record
+            out["profile"] = {"error": f"{type(e).__name__}: {e}"}
+        if self.rb8 is not None:
+            from .controller import SmartPatrolConfig
+            out["rb8_log"] = dict(assembly.rb8_stats(list(self._rb8_rows or ()), SmartPatrolConfig().max_monster_age_s,
+                                                     self._ticks),
+                                  started=self._rb8_err is None or not self._rb8_err.startswith("not started"),
+                                  thread_alive_after_stop=self._rb8_alive, error=self._rb8_err,
+                                  native_requested=res.native, native_note=None, native=self._native_status())
+        (self.log_dir / "summary.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
+
+    # ---------------------------------------------------------------- the run thread
+    def _gate(self):
+        """The registration START gate before the first tick (input mode): the lab tool's assembly.registration_gate on
+        the run's own NEW frames. True: passed; False: the run ended with the gate's reason (no key was sent)."""
+        from .localize import FLOOR_OK
+        seen = [None]
+
+        def frame():
+            end = time.monotonic() + GATE_FRAME_WAIT_S
+            while True:
+                if self._stop_ev.is_set():
+                    raise _Stopped()
+                r = self.latest()
+                obs = getattr(r, "obs", None)
+                if obs is not None and obs.frame_id != seen[0]:
+                    break
+                if time.monotonic() >= end:             # no new frame: a sample without a minimap (fail closed)
+                    return None, None, None
+                self._stop_ev.wait(0.02)
+            seen[0] = obs.frame_id
+            image = getattr(r, "image", None)
+            if image is None:
+                return r, obs, None
+            self._rb8_frame = (image, obs.frame_id, obs.t, None)
+            o, off = assembly.register(obs, image, self._reg, self.minimap_cfg, self._timed)
+            return r, o, off
+        ok, rec = assembly.registration_gate(frame, FLOOR_OK, self.clock)
+        self.gate_check = rec
+        with self._status_lock:
+            self.status.gate = dict(ok=ok, reason=rec["reason"], confirmed=rec["confirmed"], need=rec["need"],
+                                    of=rec["of"])
+            if ok:
+                self.status.reason = "start gate passed"
+        if ok:
+            log.info("smart patrol run: start gate passed (%s)", rec["reason"])
+            return True
+        self._end(f"start gate: the geometry of map {self.map_id} does not match the live minimap ({rec['reason']}) "
+                  f"- no key sent", own=True)
+        return False
 
     def _run(self):
-        last_id, last_t = None, None
+        last_id, last_t, prev_s = None, None, None
         stale_s = self.session.lim.stale_s
+        inp = self.mode == INPUT_MODE
+        ram = None
+        if inp:
+            try:
+                from rb8.diagnostics import _process_ram_mb as ram
+            except Exception:                           # pragma: no cover
+                ram = None
         try:
+            if inp and not self._gate():
+                return
             while not self._stop_ev.is_set():
+                if inp:
+                    why = self._input_stop()            # also while no new frame comes
+                    if why:
+                        self._end(why, own=True); return
+                    if ram is not None and self.profiler is not None:
+                        self.profiler.sample(ram)
+                        if self.profiler.ram:
+                            self._ram = self.profiler.ram[-1][1]
                 r = self.latest()
                 obs = getattr(r, "obs", None)
                 now = self.clock()
@@ -205,8 +706,16 @@ class SmartPatrolRun:
                 if last_t is not None and now - last_t < TICK_S:
                     self._stop_ev.wait(TICK_S - (now - last_t)); continue
                 last_id, last_t = obs.frame_id, now
+                s = time.perf_counter()
+                if inp and prev_s is not None and self.profiler is not None:
+                    self.profiler.value("loop: tick period ms", (s - prev_s) * 1000)
+                prev_s = s
                 if self.decide(obs, getattr(r, "image", None)) is None:
                     return
-        except Exception as e:                          # never leave a (recorded) key held on an error
+                if inp and self.profiler is not None:
+                    self.profiler.value("loop: busy ms", (time.perf_counter() - s) * 1000)
+        except _Stopped:
+            return
+        except Exception as e:                          # never leave a key held on an error
             log.exception("smart patrol run error")
             self._end(f"error: {type(e).__name__}: {e}", own=True)
