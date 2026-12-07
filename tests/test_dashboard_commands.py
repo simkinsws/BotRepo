@@ -1,0 +1,425 @@
+"""React Dashboard / Mini Dashboard session statistics (msbot.ui.dashboard_commands; F-15, V1 React UI, 2026-12-07).
+
+- The session follows the farm session (start on farm start, stop on stop, a new loop = a new session, a map change =
+  a new session object); each vision-worker frame is given to the REAL provider (msbot.dashboard_stats) once; a frame
+  taken with the game not in front reads unknown; the HP / MP regions follow the profile.
+- Channel "dash": the provider's figures unchanged and JSON-safe (unknown = null, never 0; ranges as lists), at most
+  once per second, only while a map is open; a snapshot that cannot be taken or sent is skipped, never raised.
+- dash.state / dash.reset: strict arguments (Rejected, nothing done), reset by the provider's rule.
+- Privacy and input: no frame kept, no disk write, the controller is only read (worker, farm loop state, profile).
+No game, no input: a fake controller and worker, the provider's own test fixtures (painted HP / MP bars) and its
+stand-in status-bar reader."""
+import builtins
+import dataclasses
+import gc
+import json
+import os
+import unittest
+import weakref
+from types import SimpleNamespace
+from unittest import mock
+
+import cv2
+import numpy as np
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from msbot import dashboard_stats as ds                                       # noqa: E402
+from msbot.config import VitalsConfig                                         # noqa: E402
+from msbot.ui import dashboard_commands as DC                                 # noqa: E402
+from msbot.ui.command_bridge import CommandBridge, Rejected                   # noqa: E402
+from tests.test_dashboard_stats import LAB_VITALS, FakeReader, lab_bars      # noqa: E402
+
+FIGURES = ("session_s", "hp_pct", "mp_pct", "hp_status", "mp_status", "level", "exp", "exp_pct", "exp_gained",
+           "exp_gained_range", "exp_per_hour", "exp_per_hour_range", "levels_gained", "levels_gained_min")
+KEYS = {"schema", "state", "unknown", "partial", "excluded", "unresolved", "exp_reads", "exp_reads_ok", "read_errors",
+        "mesos"} | set(FIGURES)
+
+
+# ------------------------------------------------------------------------------------------ fakes
+class FakeTicker:
+    def __init__(self, callback):
+        self.callback, self.ms = callback, None
+
+    def start(self, ms):
+        self.ms = ms
+
+    def stop(self):
+        self.ms = None
+
+
+class Clock:
+    def __init__(self, t=100.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class Loop:
+    def __init__(self, running=False):
+        self.running, self.fail = running, False
+
+    def snapshot(self):
+        if self.fail:
+            raise RuntimeError("farm state unreadable")
+        return SimpleNamespace(running=self.running)
+
+
+class Worker:
+    def __init__(self):
+        self.result = None
+
+    def latest(self):
+        return self.result
+
+
+class Controller:
+    """Only what the module may read. Any other attribute (an input engine, a key method, ...) is recorded and fails."""
+
+    def __init__(self, vitals=LAB_VITALS):
+        self.profile = SimpleNamespace(vitals=vitals)
+        self.farm = SimpleNamespace(loop=Loop())
+        self.worker = Worker()
+        self.touched = []
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        self.__dict__.setdefault("touched", []).append(name)
+        raise AttributeError(name)
+
+
+class Ctx:
+    def __init__(self, controller=None):
+        self.controller, self.pushes, self.fail = controller, [], False
+
+    def push(self, channel, payload):
+        if self.fail:
+            raise RuntimeError("page gone")
+        json.dumps(payload, ensure_ascii=True, allow_nan=False)   # as the shell sends it; NaN / Infinity refused
+        self.pushes.append((channel, payload))
+
+    def last(self):
+        return self.pushes[-1][1]
+
+
+def frame_result(fid, t, image=None, foreground=True):
+    return SimpleNamespace(obs=SimpleNamespace(frame_id=fid, t=t, foreground=foreground),
+                           image=lab_bars("lab_4160") if image is None else image)
+
+
+class Rig:
+    """One Dashboard on a fake shell, with the real provider and the provider's stand-in status-bar reader."""
+
+    def __init__(self, controller="new", farming=False):
+        self.clock = Clock()
+        self.c = Controller() if controller == "new" else controller
+        if self.c is not None:
+            self.c.farm.loop.running = farming
+        self.ctx = Ctx(self.c)
+        self.reader = FakeReader()
+        self.made = []
+
+        def factory(vitals):
+            d = ds.DashboardStats(vitals=vitals, reader=self.reader)
+            self.made.append(d)
+            return d
+        self.h = DC.handlers(self.ctx, ticker=FakeTicker, clock=self.clock, factory=factory)
+        self.d = self.h["dash.state"].__self__
+        self.fid = 0
+
+    def step(self, dt=0.5, frame=True, value="keep", **kw):
+        """Advance the clock, optionally give the worker a new frame (captured now), run one timer tick."""
+        self.clock.t += dt
+        if value != "keep":
+            self.reader.value = value
+        if frame:
+            self.fid += 1
+            self.c.worker.result = frame_result(self.fid, self.clock.t, **kw)
+        self.d.tick()
+
+    def snap(self):
+        return self.d.stats.snapshot(self.clock.t)
+
+
+# ------------------------------------------------------------------------------------------ tests
+class TestHandlers(unittest.TestCase):
+    def test_names_one_dashboard_and_the_timer(self):
+        r = Rig()
+        self.assertEqual(set(r.h), {"dash.state", "dash.reset"})
+        self.assertIs(r.h["dash.reset"].__self__, r.d)
+        self.assertEqual(r.d.ticker.ms, DC.FEED_MS)
+        self.assertLessEqual(DC.FEED_MS, 1000 * ds.EXP_READ_INTERVAL_S)    # the provider's read rate is reachable
+        bridge = CommandBridge(None, None, reply=lambda d: None)
+        self.assertEqual(bridge.extend("dash", r.h), ("dash.reset", "dash.state"))
+        r.d.close()
+        self.assertIsNone(r.d.ticker)
+
+    def test_strict_arguments_do_nothing(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50)); r.step()
+        before, pushes = r.snap(), len(r.ctx.pushes)
+        for name in ("dash.state", "dash.reset"):
+            for bad in (None, [], "x", 1, {"a": 1}, {"x": None}, {"": ""}):
+                with self.assertRaises(Rejected, msg=f"{name} {bad!r}"):
+                    r.h[name](bad)
+        self.assertEqual(len(r.ctx.pushes), pushes)
+        self.assertEqual(r.snap(), before)
+
+    def test_no_map_open_nothing_is_sent(self):
+        r = Rig(controller=None)
+        for _ in range(8):
+            r.clock.t += 0.5; r.d.tick()
+        self.assertEqual(r.ctx.pushes, [])
+        self.assertEqual(r.made, [])
+        for name in ("dash.state", "dash.reset"):
+            with self.assertRaisesRegex(Rejected, "open a map first"):
+                r.h[name]({})
+
+
+class TestPayload(unittest.TestCase):
+    def test_idle_payload_is_unknown_not_zero(self):
+        r = Rig()
+        r.d.tick()
+        ch, p = r.ctx.pushes[-1]
+        self.assertEqual(ch, "dash")
+        self.assertEqual(set(p), KEYS)
+        self.assertEqual((p["schema"], p["state"], p["unknown"], p["partial"], p["mesos"]), (1, "idle", True, False, None))
+        for k in FIGURES:
+            self.assertIsNone(p[k], k)
+        self.assertEqual((p["exp_reads"], p["exp_reads_ok"], p["read_errors"], p["excluded"]), (0, 0, 0, 0))
+
+    def test_figures_unchanged_and_json_safe(self):
+        s = ds.DashboardStats().snapshot()
+        s = dataclasses.replace(s, state="running", session_s=1800.0, hp_pct=np.float64(60.0), mp_pct=float("nan"),
+                                hp_status=ds.Status.OK, mp_status=ds.Status.EMPTY_OR_MISALIGNED, level=9, exp=77,
+                                exp_pct=6.2, exp_gained=None, exp_gained_range=(1150, 1300), exp_per_hour=None,
+                                exp_per_hour_range=(2300.0, float("inf")), levels_gained=None, levels_gained_min=1,
+                                unknown=False, partial=False, unresolved="x", exp_reads=3, exp_reads_ok=2)
+        p = DC.payload(s)
+        json.dumps(p, allow_nan=False)
+        self.assertEqual((p["hp_pct"], p["mp_pct"], p["hp_status"], p["mp_status"]),
+                         (60.0, None, "OK", "EMPTY_OR_MISALIGNED"))
+        self.assertIs(type(p["hp_pct"]), float)
+        self.assertEqual((p["level"], p["exp"], p["exp_pct"], p["exp_gained"]), (9, 77, 6.2, None))
+        self.assertEqual(p["exp_gained_range"], [1150, 1300])
+        self.assertEqual(p["exp_per_hour_range"], [2300.0, None])           # no finite upper bound: a lower bound
+        self.assertEqual((p["levels_gained"], p["levels_gained_min"], p["unresolved"]), (None, 1, "x"))
+
+
+class TestSession(unittest.TestCase):
+    def test_follows_the_farm_session(self):
+        r = Rig()
+        r.step(value=(1000, 1000, 50)); r.step()
+        self.assertEqual(r.snap().state, "idle")                        # not farming: nothing is fed
+        self.assertEqual(r.reader.calls, 0)
+        r.c.farm.loop.running = True
+        r.step(); r.step()                                               # farm start: a new session, frames fed
+        s = r.snap()
+        self.assertEqual((s.state, s.exp, s.level, s.exp_gained), ("running", 1000, 50, 0))
+        r.step(value=(1500, 1500, 50)); r.step()
+        s = r.snap()
+        self.assertEqual((s.exp_gained, s.exp_gained_range, s.levels_gained), (500, (500, 500), 0))
+        self.assertEqual((s.hp_pct, s.mp_pct), (60.0, 100.0))           # real bars, the customer's regions
+        r.c.farm.loop.running = False
+        r.step()
+        s1 = r.snap()
+        self.assertEqual((s1.state, s1.exp_gained), ("stopped", 500))   # the figures stay, the duration is frozen
+        calls = r.reader.calls
+        r.step(value=(9999, 9999, 51)); r.step()
+        self.assertEqual(r.reader.calls, calls)                          # stopped: nothing more is fed
+        self.assertEqual(r.snap(), s1)
+        r.c.farm.loop.running = True
+        r.step()                                                         # the next Start: a new session
+        s = r.snap()
+        self.assertEqual((s.state, s.unknown, s.exp_gained), ("running", True, None))
+        self.assertEqual(len(r.made), 1)
+
+    def test_each_frame_once(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50))
+        for _ in range(6):
+            r.step(frame=False)                                          # the worker has no newer frame
+        self.assertEqual(r.reader.calls, 1)
+        self.assertEqual(r.snap().exp_reads, 1)
+
+    def test_frame_from_before_the_start_is_not_counted(self):
+        r = Rig()
+        r.c.worker.result = frame_result(1, r.clock.t - 0.2)            # captured before the farm started
+        r.c.farm.loop.running = True
+        r.clock.t += 0.25; r.d.tick()
+        self.assertEqual(r.snap().exp_reads, 0)
+
+    def test_game_not_in_front_reads_unknown(self):
+        r = Rig(farming=True)
+        r.step()
+        s = r.snap()
+        self.assertEqual((s.hp_pct, s.hp_status), (60.0, ds.Status.OK))
+        r.step(foreground=False)                                         # another window's pixels are not read
+        s = r.snap()
+        self.assertEqual((s.hp_pct, s.mp_pct, s.hp_status, s.mp_status), (None, None, ds.Status.SKIPPED, ds.Status.SKIPPED))
+        r.step(foreground=None)                                          # unknown foreground: read (as the farm loop)
+        self.assertEqual(r.snap().hp_pct, 60.0)
+
+    def test_capture_failed_frame_reads_unknown(self):
+        r = Rig(farming=True)
+        r.clock.t += 0.5
+        r.c.worker.result = SimpleNamespace(obs=SimpleNamespace(frame_id=7, t=r.clock.t, foreground=True), image=None)
+        r.d.tick()
+        self.assertEqual((r.snap().hp_pct, r.snap().hp_status), (None, ds.Status.SKIPPED))
+
+    def test_hp_mp_regions_follow_the_profile(self):
+        r = Rig(controller=Controller(vitals=VitalsConfig()), farming=True)
+        r.step()
+        self.assertEqual((r.snap().hp_pct, r.snap().hp_status), (None, ds.Status.NOT_CONFIGURED))
+        r.c.profile = SimpleNamespace(vitals=LAB_VITALS)                 # saved after a recalibration
+        r.step()
+        self.assertEqual((r.snap().hp_pct, r.snap().mp_pct), (60.0, 100.0))
+        self.assertEqual(len(r.made), 1)                                 # the session's figures are kept
+
+    def test_a_new_farm_loop_is_a_new_session(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50)); r.step(); r.step(value=(1200, 1200, 50)); r.step()
+        self.assertEqual(r.snap().exp_gained, 200)
+        r.c.farm.loop = Loop(running=True)                               # FarmPanel replaced the loop (a restart)
+        r.step()
+        s = r.snap()
+        self.assertEqual((s.state, s.exp_reads, s.exp_gained), ("running", 1, None))
+
+    def test_unreadable_farm_state_changes_nothing(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50)); r.step()
+        r.c.farm.loop.fail = True
+        r.step(); r.step()
+        self.assertEqual(r.snap().state, "running")
+        self.assertEqual(r.reader.calls, 4)                              # still fed
+        self.assertEqual(r.d.errors, 0)
+
+    def test_map_change_is_a_new_session_object_sent_at_once(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50)); r.step()
+        old = r.d.stats
+        r.c = r.ctx.controller = Controller()                            # Change map: another controller
+        r.clock.t += 0.25; r.d.tick()
+        self.assertEqual(old.snapshot().state, "stopped")
+        self.assertIsNot(r.d.stats, old)
+        self.assertEqual(r.ctx.last()["state"], "idle")                  # pushed at once, not after a second
+        r.ctx.controller = None                                          # back to the map chooser
+        n = len(r.ctx.pushes)
+        for _ in range(8):
+            r.clock.t += 0.5; r.d.tick()
+        self.assertEqual(len(r.ctx.pushes), n)
+
+    def test_push_at_most_once_per_second(self):
+        r = Rig(farming=True)
+        start, times = r.clock.t + 0.25, []
+        for i in range(40):
+            r.step(dt=0.25, value=(1000 + 10 * (i // 2), 1000 + 10 * (i // 2), 50))
+            if len(r.ctx.pushes) > len(times):
+                times.append(r.clock.t)
+        self.assertGreaterEqual(len(times), 9)
+        self.assertTrue(all(b - a >= DC.PUSH_S - 1e-9 for a, b in zip(times, times[1:])), times)
+        p = r.ctx.last()
+        self.assertEqual(p["state"], "running")
+        self.assertAlmostEqual(p["session_s"], times[-1] - start, places=6)   # the duration at that push
+
+    def test_snapshot_or_send_failure_is_skipped_never_raised(self):
+        class Broken:
+            vitals = VitalsConfig()
+
+            def snapshot(self, now=None):
+                raise RuntimeError("no snapshot")
+
+            def __getattr__(self, name):
+                return lambda *a, **k: True
+        r = Rig()
+        r.d.factory = lambda vitals: Broken()
+        r.d.controller = None                                            # re-attach with the broken provider
+        with self.assertLogs("msbot.ui.dashboard_commands", "ERROR") as logs:
+            for _ in range(4):
+                r.clock.t += 1.0; r.d.tick()
+        self.assertEqual(len(logs.records), 1)                            # logged once, counted every time
+        self.assertEqual((r.ctx.pushes, r.d.errors), ([], 4))
+        with self.assertRaisesRegex(Rejected, "not available"):
+            r.h["dash.state"]({})
+        r2 = Rig()
+        r2.ctx.fail = True
+        with self.assertLogs("msbot.ui.dashboard_commands", "ERROR"):
+            r2.d.tick()
+        self.assertEqual(r2.d.errors, 1)
+
+
+class TestCommands(unittest.TestCase):
+    def test_state_pushes_now(self):
+        r = Rig()
+        r.d.tick()
+        n = len(r.ctx.pushes)
+        r.clock.t += 0.1
+        self.assertEqual(r.h["dash.state"]({}), "sent")
+        self.assertEqual(len(r.ctx.pushes), n + 1)
+        self.assertEqual(r.ctx.last()["state"], "idle")
+
+    def test_reset_while_farming_starts_a_new_session(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50)); r.step(); r.step(value=(1300, 1300, 50)); r.step()
+        self.assertEqual(r.snap().exp_gained, 300)
+        r.clock.t += 0.1
+        self.assertEqual(r.h["dash.reset"]({}), "new session started")
+        p = r.ctx.last()
+        self.assertEqual((p["state"], p["unknown"], p["exp_gained"], p["exp_reads"], p["session_s"]),
+                         ("running", True, None, 0, 0.0))
+        r.step(); r.step()                                               # counting goes on from now
+        self.assertEqual((r.snap().exp, r.snap().exp_gained), (1300, 0))
+
+    def test_reset_when_not_farming_goes_back_to_unknown(self):
+        r = Rig(farming=True)
+        r.step(value=(1000, 1000, 50)); r.step()
+        r.c.farm.loop.running = False
+        r.clock.t += 0.1                                                 # the farm stopped since the last tick
+        self.assertEqual(r.h["dash.reset"]({}), "session statistics cleared")
+        p = r.ctx.last()
+        self.assertEqual((p["state"], p["unknown"], p["session_s"], p["exp"]), ("idle", True, None, None))
+
+
+class TestPrivacyAndInput(unittest.TestCase):
+    def test_no_frame_is_kept(self):
+        r = Rig(farming=True)
+        frame = lab_bars("lab_4160")
+        ref = weakref.ref(frame)
+        r.step(value=(1000, 1000, 50), image=frame)
+        r.step(frame=False)
+        r.h["dash.state"]({})
+        r.c.worker.result = None                                         # the worker moved on
+        del frame
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_no_disk_write_and_the_controller_is_only_read(self):
+        r = Rig(farming=True)
+        calls = []
+
+        def spy(name):
+            return lambda *a, **k: calls.append(name)
+        patches = [mock.patch.object(builtins, "open", spy("open")), mock.patch.object(cv2, "imwrite", spy("imwrite")),
+                   mock.patch.object(np, "save", spy("np.save")), mock.patch.object(os, "replace", spy("os.replace")),
+                   mock.patch.object(os, "remove", spy("os.remove")), mock.patch.object(os, "makedirs", spy("makedirs"))]
+        frames = [lab_bars("lab_4160") for _ in range(2)]
+        for p in patches:
+            p.start()
+        try:
+            for i in range(12):
+                r.step(value=(1000 + 100 * (i // 2), 1000 + 100 * (i // 2), 50), image=frames[i % 2])
+            r.h["dash.state"]({}); r.h["dash.reset"]({})
+            r.c.farm.loop.running = False
+            r.step()
+        finally:
+            for p in patches:
+                p.stop()
+        self.assertEqual(calls, [])
+        self.assertEqual(r.c.touched, [])                                # profile, farm.loop, worker only: no key path
+        self.assertEqual(r.d.errors, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
