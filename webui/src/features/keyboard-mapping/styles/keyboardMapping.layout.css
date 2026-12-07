@@ -299,11 +299,39 @@ button.km-catcard:focus-visible { outline: 2px solid var(--cat); outline-offset:
   border: 1.5px solid #C084FC; color: #E9D5FF; font-size: 14px; font-weight: 700;
   background: rgba(168, 85, 247, 0.12);
 }
+.km-step-head__icon { width: 22px; height: 22px; flex: none; color: #C084FC; }
+.km-step-head__icon--lead { width: 26px; height: 26px; color: var(--text-primary); }
 .km-step-head h3 { margin: 0; font-size: var(--fs-card-title); font-weight: 600; }
 .km-step-head h3 em { font-style: normal; color: #C084FC; }
 .km-step-head p { margin: 1px 0 0; font-size: 12px; color: var(--text-secondary); }
 .km-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .km-add__buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+.km-add__side { display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; }
+.km-add__hint { display: none; margin: 0; font-size: 12px; color: var(--text-secondary); }
+.km-add__hint svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; color: var(--accent-cyan); }
+.km-shot--drop { border: 2px dashed #A855F7; background: linear-gradient(145deg, rgba(109, 40, 217, 0.13), rgba(5, 6, 14, 0.9));
+  grid-template-rows: minmax(0, 1fr) auto; gap: 6px; padding: 10px 10px 8px; cursor: pointer; }
+.km-shot--drop[data-dragging="true"] { border-color: #D8B4FE; background: rgba(168, 85, 247, 0.16); }
+.km-shot--drop:focus-visible { outline: none; border-color: #D8B4FE; box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.2); }
+.km-shot__hint { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.km-shot__hint svg { width: 16px; height: 16px; }
+.km-shot--drop .km-shot__meta { bottom: 34px; }
+/* the demonstration image: an original illustration of a hotbar over a dim scene (never a real screenshot) */
+.km-demo-shot {
+  display: grid; place-items: center; width: 100%; min-height: 128px; padding: 18px 10px; border-radius: 8px;
+  background:
+    radial-gradient(ellipse at 20% 10%, rgba(64, 120, 160, 0.35), transparent 55%),
+    radial-gradient(ellipse at 80% 0%, rgba(110, 60, 160, 0.35), transparent 60%),
+    linear-gradient(180deg, #1A2A3E 0%, #142030 45%, #0C1220 100%);
+}
+.km-demo-shot__bar { display: flex; gap: 6px; padding: 8px 10px 6px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px;
+  background: rgba(8, 10, 20, 0.82); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
+.km-demo-shot__slot { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.km-demo-shot__box { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #5A5F80; border-radius: 6px;
+  background: linear-gradient(180deg, #2A2E48, #14172A); }
+.km-demo-shot__box > svg { width: 30px; height: 30px; }
+.km-demo-shot__box .km-slot__plus { width: 14px; height: 14px; color: #6B7090; }
+.km-demo-shot__n { font-size: 11px; font-weight: 600; color: #E5E7F5; }
 .km-items { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px; }
 .km-item { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
 .km-item__box {
@@ -336,6 +364,15 @@ button.km-catcard:focus-visible { outline: 2px solid var(--cat); outline-offset:
 .km-table__item { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .km-table__item > svg, .km-table__item > .km-table__icon { width: 18px; height: 18px; flex: none; }
 .km-table__arrow { color: var(--text-muted); width: 14px; height: 14px; }
+.km-table__icon { display: grid; place-items: center; color: var(--cat, var(--text-muted)); }
+.km-table__icon svg { width: 18px; height: 18px; }
+.km-table__name { font-weight: 500; }
+.km-table tr[data-state="excluded"] td { opacity: 0.7; }
+.km-item__box[data-state="red"] { border-color: #FB526C; box-shadow: 0 0 10px rgba(251, 82, 108, 0.35); }
+.km-item__box[data-state="green"] { box-shadow: 0 0 10px rgba(45, 230, 160, 0.25); }
+.km-stat--plain { --tone: var(--text-muted); }
+.km-edit-item { display: flex; gap: 16px; align-items: flex-start; }
+.km-edit-item__preview { width: 64px; max-width: 64px; flex: none; }
 .km-table__cell-label { display: none; }
 .km-table-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 
