@@ -482,8 +482,9 @@ class MainWindow(QMainWindow):
 
     def calibrate_map_title(self):
         """Lab only, display only: the self-service map-title calibration dialog (msbot.map_titles). Since F-13
-        completion the geometry exists in every configuration, so the lab rule is the window's own _titles_lab."""
-        if not self._titles_lab or self.geometry is None or self._developer_only("Calibrate map title"):
+        completion the geometry exists in every configuration, so the lab rule is the window's own _titles_lab (after
+        the release refusal, which keeps its own log line and message)."""
+        if self._developer_only("Calibrate map title") or not self._titles_lab or self.geometry is None:
             return None
         try:                                     # the Map Calibration wizard (modern look): developer interface only
             from .modern.map_title_wizard import MapTitleWizard
