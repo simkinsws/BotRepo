@@ -1,16 +1,6 @@
 /* Shared component styles of the design system (the DsScope path of src/components/ui). Every selector is a .ds-*
    class; every visual value is a token from tokens.css. Static gradients, borders and shadows only. */
 
-/* ------------------------------------------------------------------------------------------------ icon tones */
-/* a decorative icon in a semantic colour (never the only carrier of meaning) */
-.ds-tone-accent { color: var(--ds-accent-light); }
-.ds-tone-info { color: var(--ds-info); }
-.ds-tone-success { color: var(--ds-success); }
-.ds-tone-warning { color: var(--ds-warning-text); }
-.ds-tone-danger { color: var(--ds-danger); }
-.ds-tone-secondary { color: var(--ds-text-secondary); }
-.ds-tone-primary { color: var(--ds-text-primary); }
-
 /* ------------------------------------------------------------------------------------------------ card */
 .ds-card {
   min-width: 0;
@@ -512,6 +502,17 @@
 .ds-toast[data-kind="info"] > svg { color: var(--ds-info); }
 .ds-toast__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ds-toast__dismiss { margin: -4px -4px -4px 0; }
+
+/* ------------------------------------------------------------------------------------------------ tones */
+/* a semantic colour for an icon or an icon-only button's glyph (never the only carrier of meaning); after the
+   components so it wins over their own colour, but not over :disabled */
+.ds-tone-accent { color: var(--ds-accent-light); }
+.ds-tone-info { color: var(--ds-info); }
+.ds-tone-success { color: var(--ds-success); }
+.ds-tone-warning { color: var(--ds-warning-text); }
+.ds-tone-danger { color: var(--ds-danger); }
+.ds-tone-secondary { color: var(--ds-text-secondary); }
+.ds-tone-primary { color: var(--ds-text-primary); }
 
 /* ------------------------------------------------------------------------------------------------ compact stacked */
 @media (max-width: 1099px) {
