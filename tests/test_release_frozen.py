@@ -25,6 +25,7 @@ from msbot.farm import release_guard as RG
 from msbot.perception import native_match as NM
 from release_build import bundle_manifest as BM
 from tests.test_native_match import HAVE, Calls, make_catalog
+from tests.test_release_bundle import fake_web_build
 
 ENTRY = release.SOURCE_ROOT / "release_build" / "msbot_entry.py"
 HEAVY = ("PySide6", "cv2", "numpy", "qfluentwidgets", "msbot.modern_app", "msbot.ui", "msbot.farm.input", "rb8")
@@ -127,7 +128,8 @@ class TestNativeInTheBundle(_Tmp):
         self.D = Diagnostics
         self.scene = make_catalog(self.t / "rb8src")
         self.bundle = self.t / "_internal"
-        BM.stage(self.bundle, external={release.RB8_CATALOG: self.t / "rb8src"})
+        self.ext = {release.RB8_CATALOG: self.t / "rb8src", release.WEB_UI: fake_web_build(self.t / "websrc")}
+        BM.stage(self.bundle, external=self.ext)
 
     def detect(self, matcher):
         """One R-B8 detection from the BUNDLED catalog with the given process matcher; (result, Calls, status)."""
@@ -146,7 +148,7 @@ class TestNativeInTheBundle(_Tmp):
         return [(o.name, o.box, o.confidence) for o in r.monsters], c
 
     def test_the_bundled_binary_is_the_pinned_one_and_loads(self):
-        self.assertEqual(BM.verify_bundle(self.bundle, external={release.RB8_CATALOG: self.t / "rb8src"}), [])
+        self.assertEqual(BM.verify_bundle(self.bundle, external=self.ext), [])
         with frozen_build(self.bundle):
             dll = release.resource_path(BM.NATIVE_DLL)
         self.assertEqual(dll, self.bundle / "msbot" / "native" / "rb8_norm2.dll")

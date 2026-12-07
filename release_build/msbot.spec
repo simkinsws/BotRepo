@@ -7,8 +7,19 @@
 #    One folder, not one file: the LGPL Qt libraries stay separate, replaceable files (_internal/PySide6), the program
 #    starts without unpacking to a temporary folder, and the installer still ships it all as ONE setup EXE.
 #    Data files come ONLY from the bundle manifest (release_build/bundle_manifest.py); modules of tests, lab tools and
-#    the build tooling are refused (check_modules). Qt WebEngine (the lab-only React preview) and Qt Multimedia (not
-#    used) are excluded.
+#    the build tooling are refused (check_modules).
+#    The interface is the React shell (msbot.ui.shell.host, V1 React UI 2026-12-07): Qt WebEngine ships (its Python
+#    bindings are imported lazily, so they are named as hidden imports). QFluentWidgets and msbot.ui.modern (the
+#    developer interface) never ship: excluded here and refused by check_modules (BM.BANNED_MODULES).
+#    Licensing (V1_LICENSING_STATUS.md): the Qt bindings the application never imports are excluded (BM.QT_EXCLUDED_MODULES,
+#    so their hooks do not collect the QML tree); the collected binaries and data are then filtered (BM.keep:
+#    GPL-only Qt modules, the QML tree, Qt Multimedia, Qt PDF, Qt's OpenSSL TLS backend, OpenCV's FFmpeg, debug
+#    resources, software OpenGL, Pillow's FreeType, pywin32), modules the program never imports are excluded
+#    (BM.UNUSED_MODULES), and a binary from outside this Python / venv / checkout refuses the build
+#    (BM.foreign_binaries: the first internal build copied Git for Windows' OpenSSL from PATH). What was kept and
+#    dropped, with its source, and the archive's module names are written to collected.json beside the build inputs;
+#    build.py checks them again after the build (its own bans and licenses.bundle_problems).
+#    PySide6 and shiboken6 Python modules are collected as plain files outside the PYZ archive (LGPL: replaceable).
 # 2. The launcher: a small ONE-FILE EXE, <dist>/MSFarmBot-launcher.exe, installed as <install root>/MSFarmBot.exe
 #    (msbot.install_layout.LAUNCHER_EXE). Standard library and the layout contract only.
 # No UPX (it alters the binaries, including the hash-pinned native DLL's neighbours, and upsets virus scanners). No code
@@ -25,27 +36,39 @@ from msbot import install_layout as L                      # noqa: E402
 from msbot import release                                  # noqa: E402
 from release_build import bundle_manifest as BM            # noqa: E402
 
-inputs = json.loads(Path(os.environ["MSBOT_BUILD_INPUTS"]).read_text(encoding="utf-8"))
-external = {release.RB8_CATALOG: inputs["rb8_catalog"]}
+INPUTS = Path(os.environ["MSBOT_BUILD_INPUTS"])
+inputs = json.loads(INPUTS.read_text(encoding="utf-8"))
+external = {release.RB8_CATALOG: inputs["rb8_catalog"], release.WEB_UI: inputs["web_ui"]}
 
 APP_NAME = L.APP_EXE[:-len(".exe")]
 LAUNCHER_NAME = "MSFarmBot-launcher"
-NOT_SHIPPED = ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
-               "PySide6.QtWebChannel", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
-               "qfluentwidgets.multimedia", "tkinter")
+NOT_SHIPPED = BM.BANNED_MODULES + BM.QT_EXCLUDED_MODULES + BM.UNUSED_MODULES + ("tkinter",)
 HEAVY = ("PySide6", "shiboken6", "cv2", "numpy", "PIL", "qfluentwidgets", "qframelesswindow")
+WEB_ENGINE = ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets")    # imported lazily by msbot.ui.shell.host
 
 a = Analysis(                                              # noqa: F821
     [str(REPO / "release_build" / "msbot_entry.py")],
     pathex=[str(REPO)],
     datas=BM.pyinstaller_datas(external=external),
-    hiddenimports=["msbot.farm.release_guard", "msbot.farm.input"],     # the guard's key-up primitive (lazy import)
+    hiddenimports=["msbot.farm.release_guard", "msbot.farm.input", *WEB_ENGINE],   # the guard's key-up primitive
     excludes=list(BM.EXCLUDED_MODULES + NOT_SHIPPED),
+    module_collection_mode={"PySide6": "py", "shiboken6": "py"},        # LGPL: plain files, not inside the PYZ
     noarchive=False,
 )
 refused = BM.check_modules([entry[0] for entry in a.pure])
 if refused:
     raise SystemExit("REFUSED by the bundle manifest: " + "; ".join(refused))
+a.binaries, dropped_bin = BM.keep(a.binaries)
+a.datas, dropped_dat = BM.keep(a.datas)
+foreign = BM.foreign_binaries(a.binaries)
+(INPUTS.parent / "collected.json").write_text(json.dumps({
+    "roots": list(BM.build_roots()),
+    "binaries": [list(e[:3]) for e in a.binaries], "datas": [list(e[:3]) for e in a.datas],
+    "dropped": [list(e[:3]) for e in dropped_bin + dropped_dat],
+    "modules": sorted(entry[0] for entry in a.pure)}, indent=1), encoding="utf-8")   # licenses.bundle_problems
+if foreign:
+    raise SystemExit("REFUSED: binaries from outside this Python / venv / checkout: "
+                     + "; ".join(f"{d} <- {s}" for d, s in foreign))
 pyz = PYZ(a.pure)                                          # noqa: F821
 exe = EXE(                                                 # noqa: F821
     pyz, a.scripts, [],

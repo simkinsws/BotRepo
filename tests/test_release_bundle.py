@@ -57,6 +57,17 @@ def fake_rb8_catalog(folder):
     return Path(folder)
 
 
+def fake_web_build(folder):
+    """A tiny React build (what `npm run build` writes to msbot/ui/web) for tests that do not need the real one."""
+    d = Path(folder); (d / "assets").mkdir(parents=True, exist_ok=True)
+    (d / "index.html").write_text('<!doctype html><script type="module" src="./assets/index-x.js"></script>', "utf-8")
+    (d / "THIRD_PARTY_NOTICES.txt").write_text("THIRD-PARTY SOFTWARE NOTICES\nreact (MIT)\n", "utf-8")
+    (d / "assets" / "index-x.js").write_text("console.log(1)", "utf-8")
+    (d / "assets" / "index-x.css").write_text("body{}", "utf-8")
+    (d / "assets" / "index-x.js.map").write_text("{}", "utf-8")                # a source map: not bundled
+    return d
+
+
 # ------------------------------------------------------------------------------------------ static anchor scanner
 def _evaluate(node, module):
     """The path a static expression names, or None. Understands Path(__file__) with .resolve(), .parent, .parents[n]
@@ -136,7 +147,8 @@ def covered(rel, dests):
 class _Bundle(unittest.TestCase):
     def setUp(self):
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
-        self.ext = {release.RB8_CATALOG: fake_rb8_catalog(self.t / "rb8src")}
+        self.ext = {release.RB8_CATALOG: fake_rb8_catalog(self.t / "rb8src"),
+                    release.WEB_UI: fake_web_build(self.t / "websrc")}
         self.bundle = self.t / "bundle"
 
     def stage(self):
@@ -153,7 +165,7 @@ class TestManifest(_Bundle):
             self.assertEqual(release.resource_path(e.dest, frozen=False), ROOT / e.dest)     # refuses unsafe paths
             self.assertTrue(e.source is None or e.source == BM.EXTERNAL, e.dest)
             self.assertTrue(e.why, e.dest)
-        self.assertEqual([e.dest for e in BM.ENTRIES if e.source == BM.EXTERNAL], [release.RB8_CATALOG])
+        self.assertEqual([e.dest for e in BM.ENTRIES if e.source == BM.EXTERNAL], [release.RB8_CATALOG, release.WEB_UI])
 
     def test_the_manifest_names_no_absolute_path(self):
         text = (ROOT / "release_build" / "bundle_manifest.py").read_text(encoding="utf-8")
@@ -168,6 +180,17 @@ class TestManifest(_Bundle):
         with self.assertRaises(BM.ManifestError):
             BM.files(external={release.RB8_CATALOG: self.t / "missing"})
 
+    def test_the_react_build_is_a_build_input_and_only_its_shipped_files_are_bundled(self):
+        with self.assertRaises(BM.ManifestError):                           # not given / missing: refused, not skipped
+            BM.files(external={release.RB8_CATALOG: self.ext[release.RB8_CATALOG]})
+        with self.assertRaises(BM.ManifestError):
+            BM.files(external=dict(self.ext, **{release.WEB_UI: self.t / "missing"}))
+        got = sorted(k for k in BM.files(external=self.ext) if k.startswith(release.WEB_UI + "/"))
+        self.assertEqual(got, [f"{release.WEB_UI}/{n}" for n in ("THIRD_PARTY_NOTICES.txt", "assets/index-x.css",
+                                                                 "assets/index-x.js", "index.html")])
+        m = BM.measure(external={release.RB8_CATALOG: self.ext[release.RB8_CATALOG]}, skip=(release.WEB_UI,))
+        self.assertNotIn(release.WEB_UI, m)                                  # build.py --check before the React build
+
     def test_lab_and_developer_material_is_excluded(self):
         got = BM.files(external=self.ext)
         for dest, src in got.items():
@@ -176,7 +199,7 @@ class TestManifest(_Bundle):
             self.assertFalse(any(p.startswith(BM.EXCLUDED_PREFIXES) for p in parts), dest)
             self.assertNotIn(PurePosixPath(dest).suffix, BM.RECORDING_SUFFIXES, dest)
             self.assertNotIn(parts[-1], BM.SETTINGS_FILES, dest)
-            if not dest.startswith(release.RB8_CATALOG + "/"):
+            if not dest.startswith((release.RB8_CATALOG + "/", release.WEB_UI + "/")):
                 srel = src.resolve().relative_to(ROOT).as_posix()
                 self.assertFalse(srel.split("/")[0] in ("tests", "tools", "data", "data_maps", "data_lab",
                                                         "data_test800", "research", "docs", ".claude"), srel)
@@ -391,6 +414,96 @@ class TestStagedBundle(_Bundle):
                 "numpy", "toolsx", "testsuite", "PySide6.QtCore", "unittest", "unittest.mock"]
         self.assertEqual(BM.check_modules(good), [])
         self.assertEqual(BM.check_modules(bad), [f"module must not be bundled: {n}" for n in sorted(bad)])
+
+    def test_the_developer_interface_and_qfluentwidgets_are_never_bundled_as_modules(self):
+        bad = ["qfluentwidgets", "qfluentwidgets.components", "qframelesswindow", "darkdetect", "msbot.ui.modern",
+               "msbot.ui.modern.window"]
+        self.assertEqual(BM.check_modules(bad), [f"module must not be bundled: {n}" for n in sorted(bad)])
+        self.assertEqual(BM.check_modules(["msbot.ui.modernity", "msbot.ui.shell.host", "msbot.ui.web_x"]), [])
+
+
+# ------------------------------------------------------------------------------------------ licensing bans (files)
+# The Qt WebEngine runtime as PyInstaller lays it out (bundle-relative), with Python's own OpenSSL.
+QT_KEPT = ("PySide6/Qt6Core.dll", "PySide6/Qt6Gui.dll", "PySide6/Qt6Widgets.dll", "PySide6/Qt6Network.dll",
+           "PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6WebEngineWidgets.dll", "PySide6/QtWebEngineProcess.exe",
+           "PySide6/Qt6Qml.dll", "PySide6/Qt6QmlMeta.dll", "PySide6/Qt6QmlModels.dll", "PySide6/Qt6Quick.dll",
+           "PySide6/Qt6QuickWidgets.dll", "PySide6/Qt6WebChannel.dll", "PySide6/Qt6Positioning.dll",
+           "PySide6/Qt6OpenGL.dll", "PySide6/Qt6PrintSupport.dll", "PySide6/QtWebEngineCore.pyd",
+           "PySide6/QtWebEngineWidgets.pyd", "PySide6/resources/icudtl.dat",
+           "PySide6/resources/qtwebengine_resources.pak", "PySide6/resources/v8_context_snapshot.bin",
+           "PySide6/plugins/platforms/qwindows.dll", "PySide6/plugins/tls/qschannelbackend.dll",
+           "PySide6/plugins/imageformats/qjpeg.dll", "libssl-3.dll", "libcrypto-3.dll", "_ssl.pyd",
+           "PIL/_imaging.cp314-win_amd64.pyd", "cv2/cv2.pyd", "msbot/ui/web/index.html")
+BANNED = {"qfluentwidgets/__init__.pyc": "QFluentWidgets", "msbot/ui/modern/window.pyc": "developer interface",
+          "PySide6/qml/QtQuick3D/qmldir": "QML tree", "PySide6/plugins/qmltooling/qmldbg_debugger.dll": "QML tooling",
+          "PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll": "Virtual Keyboard",
+          "PySide6/Qt6VirtualKeyboard.dll": "Virtual Keyboard", "PySide6/Qt6Quick3D.dll": "Quick 3D",
+          "PySide6/Qt6Graphs.dll": "Graphs", "PySide6/Qt6QuickTimeline.dll": "Quick Timeline",
+          "PySide6/Qt6Charts.dll": "Charts", "PySide6/Qt6Multimedia.dll": "Multimedia",
+          "PySide6/plugins/multimedia/ffmpegmediaplugin.dll": "Multimedia", "PySide6/avcodec-61.dll": "FFmpeg",
+          "PySide6/plugins/imageformats/qpdf.dll": "PDF", "PySide6/Qt6Pdf.dll": "PDF",
+          "PySide6/plugins/tls/qopensslbackend.dll": "OpenSSL", "libssl-3-x64.dll": "OpenSSL",
+          "libcrypto-3-x64.dll": "OpenSSL", "cv2/opencv_videoio_ffmpeg4110_64.dll": "FFmpeg",
+          "PySide6/resources/qtwebengine_devtools_resources.debug.pak": "debug",
+          "PySide6/opengl32sw.dll": "OpenGL", "PIL/_imagingft.cp314-win_amd64.pyd": "FreeType",
+          "pywin32_system32/pywintypes314.dll": "pywin32", "win32/win32api.pyd": "pywin32",
+          "darkdetect/__init__.pyc": "QFluentWidgets dependency"}
+
+
+class TestLicensingBans(unittest.TestCase):
+    def test_banned_files_and_the_kept_web_engine_runtime(self):
+        for rel in QT_KEPT:
+            self.assertIsNone(BM.banned_reason(rel), rel)
+            self.assertIsNone(BM.banned_reason(rel.replace("/", "\\")), rel)
+        for rel, word in BANNED.items():
+            why = BM.banned_reason(rel)
+            self.assertIsNotNone(why, rel)
+            self.assertIn(word.split()[0].lower(), (why + " " + rel).lower(), rel)
+            self.assertIsNotNone(BM.banned_reason(rel.upper()), rel)            # case does not matter (Windows)
+        self.assertEqual(BM.runtime_missing(QT_KEPT), [])
+        self.assertEqual(BM.runtime_missing([r for r in QT_KEPT if "Quick" not in r]),
+                         ["Qt6Quick.dll", "Qt6QuickWidgets.dll"])
+
+    def test_keep_drops_banned_entries_of_a_toc(self):
+        toc = [(rel, "src/" + rel, "BINARY") for rel in QT_KEPT] + [(rel, "src/" + rel, "DATA") for rel in BANNED]
+        kept, dropped = BM.keep(toc)
+        self.assertEqual([e[0] for e in kept], list(QT_KEPT)); self.assertEqual([e[0] for e in dropped], list(BANNED))
+
+    def test_a_binary_from_outside_the_build_roots_is_foreign(self):
+        t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
+        venv, other = t / "venv", t / "Git" / "mingw64" / "bin"
+        toc = [("PySide6/Qt6Core.dll", str(venv / "Lib/site-packages/PySide6/Qt6Core.dll"), "BINARY"),
+               ("libssl-3.dll", str(other / "libssl-3.dll"), "BINARY"),
+               ("cv2/cv2.pyd", str(other / ".." / ".." / "x" / "cv2.pyd"), "EXTENSION"),
+               ("msbot/ui/web/index.html", str(other / "index.html"), "DATA"),          # data: the manifest's own rule
+               ("python3.dll", "", "BINARY")]
+        self.assertEqual(BM.foreign_binaries(toc, roots=(str(venv),)),
+                         [("libssl-3.dll", str(other / "libssl-3.dll")),
+                          ("cv2/cv2.pyd", str(other / ".." / ".." / "x" / "cv2.pyd"))])
+        self.assertEqual(BM.foreign_binaries(toc[:1], roots=(str(venv / "Lib"),)), [])
+        roots = BM.build_roots()
+        self.assertIn(str(Path(sys.prefix).resolve()), roots); self.assertIn(str(ROOT.resolve()), roots)
+
+    def test_the_spec_record_is_checked_again_after_the_build(self):
+        good = {"roots": [str(ROOT)], "binaries": [["msbot/native/rb8_norm2.dll", str(ROOT / BM.NATIVE_DLL), "BINARY"]],
+                "datas": [["msbot/ui/web/index.html", str(ROOT / "x"), "DATA"]], "dropped": [], "modules": []}
+        self.assertEqual(BM.collected_problems(good), [])
+        bad = dict(good, binaries=good["binaries"] + [["libssl-3.dll", r"Z:\Git\bin\libssl-3.dll", "BINARY"]],
+                   datas=good["datas"] + [["PySide6/qml/QtQuick/qmldir", str(ROOT / "q"), "DATA"]])
+        problems = BM.collected_problems(bad)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(problems[0].startswith("binary from outside this Python / venv / checkout: libssl-3.dll"))
+        self.assertTrue(problems[1].startswith("banned from a customer build (the QML tree"))
+
+    def test_verify_refuses_a_banned_file_in_the_bundle(self):
+        t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
+        ext = {release.RB8_CATALOG: fake_rb8_catalog(t / "rb8"), release.WEB_UI: fake_web_build(t / "web")}
+        bundle = t / "bundle"; BM.stage(bundle, external=ext)
+        self.assertEqual(BM.verify_bundle(bundle, external=ext), [])
+        for rel in ("qfluentwidgets/__init__.pyc", "PySide6/opengl32sw.dll"):
+            (bundle / rel).parent.mkdir(parents=True, exist_ok=True); (bundle / rel).write_bytes(b"x")
+        problems = [p for p in BM.verify_bundle(bundle, external=ext) if p.startswith("banned")]
+        self.assertEqual(len(problems), 2, problems)
 
 
 if __name__ == "__main__":

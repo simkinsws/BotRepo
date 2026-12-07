@@ -17,7 +17,26 @@ data lives in msbot.release.data_root()), recordings, videos, logs and lab evide
 and the geometry catalog's developer sources (names_source, README).
 
 R5's dashboard statistics assets (msbot/assets/stats/*: the EXP / LV label templates and the digit glyphs) are part of
-the msbot/assets entry since R5's integration (67633ae); nothing is pending."""
+the msbot/assets entry since R5's integration (67633ae); nothing is pending.
+
+The React interface (V1, 2026-12-07): the web build (webui: `npm run build` writes msbot/ui/web, git-ignored) is a BUILD
+INPUT as well: release_build/build.py builds it and passes the folder; the customer window loads it from
+release.resource_path(release.WEB_UI).
+
+Licensing bans (V1_LICENSING_STATUS.md, 2026-12-07): never in a customer build, refused by check_modules (modules),
+banned_in / verify_bundle (files) and foreign_binaries (where a binary came from):
+- QFluentWidgets (GPLv3 or commercial) and its dependencies, and msbot.ui.modern, the developer interface built on it;
+- the GPL-only Qt modules PyInstaller's Qt hooks pull in with Qt WebEngine (Qt Quick 3D, Qt Graphs, Qt Quick Timeline,
+  Qt Virtual Keyboard, Qt Charts, Qt Data Visualization), the whole QML tree (PySide6/qml, qmltooling), Qt Multimedia,
+  the Qt PDF image plugin and Qt PDF, Qt's OpenSSL TLS backend plugin (the page is local; Schannel stays) and the
+  OpenSSL DLLs only it needs, Qt WebEngine's debug resources;
+- OpenCV's FFmpeg DLL (opencv_videoio_ffmpeg*: LGPL-2.1, unused - no cv2.VideoCapture / VideoWriter in msbot or rb8);
+- any DLL / EXE / PYD collected from outside the Python installation, the build's virtual environment or the checkout
+  (the first internal build copied Git for Windows' OpenSSL from PATH).
+Qt WebEngine's own link closure stays (Qt6Qml, Qt6QmlMeta, Qt6QmlModels, Qt6Quick, Qt6QuickWidgets, Qt6Positioning,
+Qt6WebChannel, Qt6OpenGL, Qt6PrintSupport: LGPLv3, measured with pefile 2026-12-07); only their Python bindings that the
+application never imports are excluded (QT_EXCLUDED_MODULES), so the Qt hooks do not collect the QML tree."""
+import fnmatch
 import hashlib
 import os
 from dataclasses import dataclass
@@ -56,6 +75,9 @@ ENTRIES = (
     Entry(NATIVE_DLL, why="native R-B8 pre-pass (perception.native_match.DLL), SHA-256 pinned", pinned_sha256=True),
     Entry(release.RB8_CATALOG, ("[0-9]*/meta.json", "[0-9]*/*.png"), source=EXTERNAL,
           why="R-B8 monster catalog: rb8.diagnostics.default_catalog() in a frozen build"),
+    Entry(release.WEB_UI, ("index.html", "THIRD_PARTY_NOTICES.txt", "assets/*.js", "assets/*.css", "assets/*.svg",
+                           "assets/*.png", "assets/*.woff2"), source=EXTERNAL,
+          why="the React interface (webui: npm run build): msbot.ui.shell.host.build_dir(), its npm licence notices"),
 )
 
 # Bundled files still waiting for their feature's integration (none since R5 was integrated).
@@ -73,6 +95,62 @@ RECORDING_SUFFIXES = frozenset({".mp4", ".mkv", ".avi", ".mov", ".gif", ".jsonl"
 SETTINGS_FILES = frozenset({"config.json", "profile.json", "farm.json", "character.json", "record.json"})
 EXCLUDED_MODULES = ("tests", "tools", "rb8.tests", "release_build", "pytest")     # the standard library's own
                                                                                   # unittest stays: libraries may need it
+# Licensing (see the module text): modules never in a customer build ...
+BANNED_MODULES = ("qfluentwidgets", "qframelesswindow", "darkdetect", "msbot.ui.modern")
+# ... Python bindings of Qt modules the application never imports (their PyInstaller hooks collect the QML tree and
+# GPL-only modules); the Qt libraries Qt WebEngine links against still ship as binaries.
+QT_EXCLUDED_MODULES = ("PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets", "PySide6.QtQuickControls2",
+                       "PySide6.QtQuickTest", "PySide6.QtQuick3D", "PySide6.QtGraphs", "PySide6.QtGraphsWidgets",
+                       "PySide6.QtWebEngineQuick", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
+                       "PySide6.QtSpatialAudio", "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtCharts",
+                       "PySide6.QtDataVisualization", "PySide6.QtLocation", "PySide6.QtTextToSpeech",
+                       "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.Qt3DInput", "PySide6.Qt3DLogic",
+                       "PySide6.Qt3DAnimation", "PySide6.Qt3DExtras")
+# ... and modules the program never imports whose binaries no reviewed notice covers (release_build/licenses.py
+# UNMAPPED): Pillow's FreeType binding (no msbot / rb8 code draws text with Pillow) and pywin32 (only QFluentWidgets'
+# frameless window used it; msbot / rb8 call the Windows API through ctypes).
+UNUSED_MODULES = ("PIL.ImageFont", "PIL._imagingft", "win32api", "win32con", "win32gui", "win32com", "win32ui",
+                  "pythoncom", "pywintypes", "pythonwin")
+# File bans: (pattern, reason). Matched, lower case, against the bundle-relative path (with "/") when the pattern has a
+# "/", else against every component of it (a file or folder name). fnmatch syntax.
+BANNED_FILES = (
+    ("*qfluentwidgets*", "QFluentWidgets (GPLv3)"), ("*qframelesswindow*", "QFluentWidgets dependency"),
+    ("*darkdetect*", "QFluentWidgets dependency"),
+    ("msbot/ui/modern/*", "the developer interface (QFluentWidgets)"),
+    ("pyside6/qml/*", "the QML tree (not used; GPL-only modules inside)"), ("*/qmltooling/*", "QML tooling"),
+    ("*virtualkeyboard*", "Qt Virtual Keyboard (GPL-only)"), ("qt6quick3d*", "Qt Quick 3D (GPL-only)"),
+    ("qtquick3d*", "Qt Quick 3D (GPL-only)"), ("qt6graphs*", "Qt Graphs (GPL-only)"), ("qtgraphs*", "Qt Graphs (GPL-only)"),
+    ("qt6quicktimeline*", "Qt Quick Timeline (GPL-only)"), ("qt6charts*", "Qt Charts (GPL-only)"),
+    ("qtcharts*", "Qt Charts (GPL-only)"), ("qt6datavisualization*", "Qt Data Visualization (GPL-only)"),
+    ("qtdatavisualization*", "Qt Data Visualization (GPL-only)"),
+    ("qt6multimedia*", "Qt Multimedia (not used)"), ("qtmultimedia*", "Qt Multimedia (not used)"),
+    ("*/plugins/multimedia/*", "Qt Multimedia plugins (not used)"), ("qt6spatialaudio*", "Qt Spatial Audio (not used)"),
+    ("qt6webenginequick*", "Qt WebEngine Quick (QML; not used)"), ("qtwebenginequick*", "Qt WebEngine Quick (QML; not used)"),
+    ("qpdf.dll", "the Qt PDF image plugin (not used)"), ("qt6pdf*", "Qt PDF (not used)"),
+    ("qopensslbackend.dll", "Qt's OpenSSL TLS backend (not used: the page is local; Schannel stays)"),
+    ("libssl-3-x64.dll", "OpenSSL for Qt's TLS backend (not used; once copied from PATH)"),
+    ("libcrypto-3-x64.dll", "OpenSSL for Qt's TLS backend (not used; once copied from PATH)"),
+    ("opencv_videoio_ffmpeg*", "OpenCV's FFmpeg (LGPL-2.1; not used)"),
+    ("avcodec-*.dll", "FFmpeg of Qt Multimedia (not used)"), ("avformat-*.dll", "FFmpeg of Qt Multimedia (not used)"),
+    ("avutil-*.dll", "FFmpeg of Qt Multimedia (not used)"), ("swresample-*.dll", "FFmpeg of Qt Multimedia (not used)"),
+    ("swscale-*.dll", "FFmpeg of Qt Multimedia (not used)"),
+    ("*.debug.pak", "Qt WebEngine debug resources"), ("*.debug.bin", "Qt WebEngine debug resources"),
+    ("opengl32sw.dll", "software OpenGL (Mesa llvmpipe; no reviewed notice): Qt's OpenGL fallback only - Qt 6 renders "
+                       "Qt Quick / Qt WebEngine through Direct3D 11 on Windows by default (ASSUMED: to be confirmed on "
+                       "the real build, also on a PC without a GPU driver)"),
+    ("_imagingft*", "Pillow's FreeType binding (not used; no reviewed notice)"),
+    ("pywin32_system32", "pywin32 (not used)"), ("pywintypes*", "pywin32 (not used)"), ("pythoncom*", "pywin32 (not used)"),
+    ("win32com", "pywin32 (not used)"), ("pythonwin", "pywin32 (not used)"), ("win32api*.pyd", "pywin32 (not used)"),
+    ("win32gui*.pyd", "pywin32 (not used)"), ("_win32sysloader*.pyd", "pywin32 (not used)"),
+)
+BINARY_SUFFIXES = (".dll", ".pyd", ".exe")
+# The Qt WebEngine runtime the React shell needs (file names, anywhere in the bundle): a build without one of them would
+# give the customer a window that cannot show the interface. Qt WebEngine's link closure (see the module text).
+WEB_ENGINE_RUNTIME = ("Qt6WebEngineCore.dll", "Qt6WebEngineWidgets.dll", "QtWebEngineProcess.exe",
+                      "QtWebEngineCore.pyd", "QtWebEngineWidgets.pyd", "Qt6Qml.dll", "Qt6QmlMeta.dll",
+                      "Qt6QmlModels.dll", "Qt6Quick.dll", "Qt6QuickWidgets.dll", "Qt6WebChannel.dll",
+                      "Qt6Positioning.dll", "Qt6OpenGL.dll", "Qt6PrintSupport.dll", "icudtl.dat",
+                      "qtwebengine_resources.pak", "v8_context_snapshot.bin")
 
 
 class ManifestError(Exception):
@@ -159,10 +237,13 @@ def stage(bundle_root, src_root=None, external=None):
     return sorted(out)
 
 
-def measure(src_root=None, external=None):
-    """E-11: {dest: (files, bytes)} per entry and "total", measured on the sources the build would bundle."""
+def measure(src_root=None, external=None, skip=()):
+    """E-11: {dest: (files, bytes)} per entry and "total", measured on the sources the build would bundle. skip: entries
+    not measured (build.py --check before the React build exists)."""
     out, n, b = {}, 0, 0
     for e in ENTRIES:
+        if e.dest in skip:
+            continue
         fs = entry_files(e, src_root, external)
         size = sum(p.stat().st_size for p in fs.values())
         out[e.dest] = (len(fs), size); n += len(fs); b += size
@@ -215,6 +296,7 @@ def verify_bundle(bundle_root, src_root=None, external=None):
     - every manifest file is present with the same bytes (SHA-256) as its source;
     - the native binary matches its pinned SHA-256 (a different file would never be loaded: the build must not ship it);
     - no excluded material (user data, settings, recordings, logs, tests, lab tools, developer sources) is present;
+    - no licence-banned file (BANNED_FILES: QFluentWidgets, GPL-only Qt modules, the QML tree, OpenCV's FFmpeg ...);
     - the geometry catalog's index is current (a stale one would make the program write into the install folder)."""
     root, problems = Path(bundle_root), []
     want = files(src_root, external)
@@ -228,6 +310,7 @@ def verify_bundle(bundle_root, src_root=None, external=None):
     if dll.is_file() and sha256(dll) != native_pin():
         problems.append(f"{NATIVE_DLL} is not the tested binary (SHA-256 pin)")
     problems += [f"must not be bundled ({why}): {rel}" for rel, why in excluded_in(root, set(want))]
+    problems += [f"banned from a customer build ({why}): {rel}" for rel, why in banned_in(bundle_files(root))]
     from msbot import geometry_catalog as GC
     if (root / "geometry_catalog").is_dir() and GC.is_stale(root / "geometry_catalog"):
         problems.append("geometry_catalog/catalog.json is stale: rebuild it in the checkout before the build")
@@ -235,7 +318,78 @@ def verify_bundle(bundle_root, src_root=None, external=None):
 
 
 def check_modules(names):
-    """Problems of the Python modules a build would contain (the Analysis' pure modules): tests, lab tools and the
-    build tooling never go into a customer build."""
-    bad = sorted(n for n in names for x in EXCLUDED_MODULES if n == x or n.startswith(x + "."))
+    """Problems of the Python modules a build would contain (the Analysis' pure modules): tests, lab tools, the build
+    tooling and the licence-banned modules (BANNED_MODULES) never go into a customer build."""
+    bad = sorted({n for n in names for x in EXCLUDED_MODULES + BANNED_MODULES if n == x or n.startswith(x + ".")})
     return [f"module must not be bundled: {n}" for n in bad]
+
+
+def banned_reason(rel):
+    """Why the bundle-relative file `rel` must never ship (BANNED_FILES), or None."""
+    path = PurePosixPath(str(rel).replace("\\", "/")).as_posix().lower()
+    parts = path.split("/")
+    for pat, why in BANNED_FILES:
+        if "/" in pat:
+            if fnmatch.fnmatchcase(path, pat) or fnmatch.fnmatchcase("/" + path, pat):
+                return why
+        elif any(fnmatch.fnmatchcase(x, pat) for x in parts):
+            return why
+    return None
+
+
+def banned_in(paths):
+    """[(path, reason)] of the banned files among bundle-relative `paths`."""
+    return [(p, why) for p in paths for why in (banned_reason(p),) if why]
+
+
+def keep(toc):
+    """A PyInstaller TOC (binaries or datas: (dest, source, typecode)) without the banned files. Returns
+    (kept, dropped)."""
+    kept, dropped = [], []
+    for entry in toc:
+        (dropped if banned_reason(entry[0]) else kept).append(entry)
+    return kept, dropped
+
+
+def _inside(path, root):
+    p, r = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+    return p == r or p.startswith(r.rstrip("\\/") + os.sep)
+
+
+def build_roots():
+    """Where a shipped binary may come from: this Python's installation, the build's virtual environment, the checkout."""
+    import sys
+    return tuple(dict.fromkeys(str(Path(x).resolve()) for x in (sys.base_prefix, sys.prefix, release.SOURCE_ROOT)))
+
+
+def foreign_binaries(toc, roots=None):
+    """[(dest, source)] of the binaries (.dll / .pyd / .exe) in `toc` whose source lies outside `roots`
+    (build_roots()): a DLL picked up from PATH or another program is never shipped."""
+    roots = build_roots() if roots is None else roots
+    return [(e[0], e[1]) for e in toc if str(e[0]).lower().endswith(BINARY_SUFFIXES) and e[1]
+            and not any(_inside(e[1], r) for r in roots)]
+
+
+def runtime_missing(paths):
+    """The WEB_ENGINE_RUNTIME file names absent from bundle-relative `paths`."""
+    names = {PurePosixPath(p).name.lower() for p in paths}
+    return [n for n in WEB_ENGINE_RUNTIME if n.lower() not in names]
+
+
+def collected_problems(collected, roots=None):
+    """Problems recorded by the spec's collected.json (a dict: roots, binaries, datas, dropped): a kept binary from
+    outside the build roots, or a kept banned file. [] = good."""
+    kept = [tuple(e) for e in collected.get("binaries", ())] + [tuple(e) for e in collected.get("datas", ())]
+    out = [f"binary from outside this Python / venv / checkout: {d} <- {src}"
+           for d, src in foreign_binaries(kept, roots if roots is not None else collected.get("roots") or None)]
+    out += [f"banned from a customer build ({why}): {d}" for d, why in banned_in([e[0] for e in kept])]
+    return out
+
+
+def bundle_files(bundle_root):
+    """Every file below `bundle_root`, bundle-relative with "/" (links are not entered)."""
+    root, out = Path(bundle_root), []
+    for d, dirs, names in os.walk(root):
+        dirs[:] = [n for n in dirs if not _is_link(os.path.join(d, n))]
+        out += [(Path(d) / n).relative_to(root).as_posix() for n in names]
+    return sorted(out)

@@ -24,7 +24,7 @@ from release_build import build as B
 from release_build import bundle_manifest as BM
 from release_build import decisions, launcher
 from release_build import licenses as LIC
-from tests.test_release_bundle import fake_rb8_catalog
+from tests.test_release_bundle import fake_rb8_catalog, fake_web_build
 
 HERE = release.SOURCE_ROOT / "release_build"
 LICENSING_GATES = ("LGPL_SOURCE_DECISION", "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION")
@@ -34,6 +34,7 @@ class _Tmp(unittest.TestCase):
     def setUp(self):
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
         self.rb8 = fake_rb8_catalog(self.t / "rb8src")
+        self.web = fake_web_build(self.t / "websrc")
 
 
 # ------------------------------------------------------------------------------------------ the PyInstaller spec
@@ -43,16 +44,23 @@ class Recorder:
 
     def __init__(self, kind, *args, **kw):
         self.kind, self.args, self.kw = kind, args, kw
-        self.pure, self.scripts, self.binaries, self.datas = list(Recorder.pure), ["script"], ["bin"], kw.get("datas", [])
+        self.pure, self.scripts = list(Recorder.pure), ["script"]
+        self.binaries, self.datas = list(Recorder.binaries), list(kw.get("datas", [])) + list(Recorder.extra_datas)
         Recorder.calls.append(self)
 
     pure = [("msbot.modern_app", "x", "PYMODULE"), ("cv2", "x", "PYMODULE")]
+    SITE = Path(sys.prefix) / "Lib" / "site-packages"
+    binaries = [("PySide6/Qt6WebEngineCore.dll", str(SITE / "PySide6/Qt6WebEngineCore.dll"), "BINARY"),
+                ("PySide6/Qt6Quick.dll", str(SITE / "PySide6/Qt6Quick.dll"), "BINARY"),            # WebEngine links it
+                ("PySide6/Qt6Quick3D.dll", str(SITE / "PySide6/Qt6Quick3D.dll"), "BINARY"),        # GPL-only: dropped
+                ("cv2/opencv_videoio_ffmpeg4110_64.dll", str(SITE / "cv2/opencv_videoio_ffmpeg4110_64.dll"), "BINARY")]
+    extra_datas = [("PySide6/qml/QtQuick/qmldir", str(SITE / "PySide6/qml/QtQuick/qmldir"), "DATA")]
 
 
 class TestSpec(_Tmp):
-    def run_spec(self, pure=None):
+    def run_spec(self, pure=None, binaries=None):
         inputs = self.t / "inputs.json"
-        inputs.write_text(json.dumps({"rb8_catalog": str(self.rb8)}), encoding="utf-8")
+        inputs.write_text(json.dumps({"rb8_catalog": str(self.rb8), "web_ui": str(self.web)}), encoding="utf-8")
         Recorder.calls = []
         g = {"SPECPATH": str(HERE), "__name__": "__spec__"}
         for k in ("Analysis", "PYZ", "EXE", "COLLECT"):
@@ -60,6 +68,7 @@ class TestSpec(_Tmp):
         code = compile((HERE / "msbot.spec").read_text(encoding="utf-8"), str(HERE / "msbot.spec"), "exec")
         with mock.patch.dict(os.environ, {"MSBOT_BUILD_INPUTS": str(inputs)}), \
                 mock.patch.object(Recorder, "pure", pure if pure is not None else Recorder.pure), \
+                mock.patch.object(Recorder, "binaries", binaries if binaries is not None else Recorder.binaries), \
                 mock.patch.object(sys, "path", list(sys.path)):
             exec(code, g)
         return Recorder.calls
@@ -70,11 +79,27 @@ class TestSpec(_Tmp):
         self.assertEqual(kinds, ["Analysis", "PYZ", "EXE", "COLLECT", "Analysis", "PYZ", "EXE"])
         app_a, _, app_exe, coll, la, _, lexe = calls
         self.assertEqual(app_a.args[0], [str(HERE / "msbot_entry.py")])
-        self.assertEqual(sorted(app_a.kw["datas"]), sorted(BM.pyinstaller_datas(external={release.RB8_CATALOG: self.rb8})))
+        self.assertEqual(sorted(app_a.kw["datas"]), sorted(BM.pyinstaller_datas(
+            external={release.RB8_CATALOG: self.rb8, release.WEB_UI: self.web})))       # the React build ships
         self.assertTrue(set(BM.EXCLUDED_MODULES) <= set(app_a.kw["excludes"]))
-        for qt in ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtMultimedia"):
+        for group in (BM.BANNED_MODULES, BM.QT_EXCLUDED_MODULES, BM.UNUSED_MODULES):    # licensing (V1 React UI)
+            self.assertTrue(set(group) <= set(app_a.kw["excludes"]), group)
+        self.assertIn("msbot.ui.modern", app_a.kw["excludes"]); self.assertIn("qfluentwidgets", app_a.kw["excludes"])
+        for qt in ("PySide6.QtMultimedia", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtPdf"):
             self.assertIn(qt, app_a.kw["excludes"])
+        for qt in ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebChannel"):
+            self.assertNotIn(qt, app_a.kw["excludes"])                  # the React shell's Qt WebEngine ships
         self.assertIn("msbot.farm.release_guard", app_a.kw["hiddenimports"])
+        for qt in ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"):          # imported lazily by the shell
+            self.assertIn(qt, app_a.kw["hiddenimports"])
+        self.assertEqual(app_a.kw["module_collection_mode"], {"PySide6": "py", "shiboken6": "py"})   # LGPL: plain files
+        self.assertEqual([e[0] for e in app_a.binaries], ["PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6Quick.dll"])
+        self.assertNotIn("PySide6/qml/QtQuick/qmldir", [e[0] for e in app_a.datas])
+        rec = json.loads((self.t / "collected.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(e[0] for e in rec["dropped"]), ["PySide6/Qt6Quick3D.dll", "PySide6/qml/QtQuick/qmldir",
+                                                                "cv2/opencv_videoio_ffmpeg4110_64.dll"])
+        self.assertEqual(rec["modules"], ["cv2", "msbot.modern_app"])          # for licenses.bundle_problems
+        self.assertEqual(BM.collected_problems(rec), [])
         self.assertEqual((app_exe.kw["name"] + ".exe", app_exe.kw["exclude_binaries"], app_exe.kw["console"],
                           app_exe.kw["upx"], app_exe.kw["contents_directory"]), (L.APP_EXE, True, False, False, "_internal"))
         self.assertIs(coll.args[0], app_exe); self.assertEqual(coll.kw["name"], B.APP_FOLDER); self.assertFalse(coll.kw["upx"])
@@ -93,10 +118,19 @@ class TestSpec(_Tmp):
         self.assertIn("SetupLogging=no", iss)                               # no log with profile paths left in %TEMP%
 
     def test_the_spec_refuses_tests_and_lab_tools(self):
-        for bad in ("tests.test_x", "tools.lab_batch", "rb8.tests.test_frozen"):
+        for bad in ("tests.test_x", "tools.lab_batch", "rb8.tests.test_frozen", "qfluentwidgets", "msbot.ui.modern.window"):
             with self.assertRaises(SystemExit) as e:
                 self.run_spec(pure=[("msbot.release", "x", "PYMODULE"), (bad, "x", "PYMODULE")])
             self.assertIn(bad, str(e.exception.code))
+
+    def test_the_spec_refuses_a_binary_from_outside_this_python(self):
+        """The first internal build copied Git for Windows' OpenSSL from PATH (V1_LICENSING_STATUS.md)."""
+        stray = str(self.t / "Git" / "mingw64" / "bin" / "zlib1.dll")
+        with self.assertRaises(SystemExit) as e:
+            self.run_spec(binaries=Recorder.binaries + [("zlib1.dll", stray, "BINARY")])
+        self.assertIn("outside this Python", str(e.exception.code)); self.assertIn(stray, str(e.exception.code))
+        rec = json.loads((self.t / "collected.json").read_text(encoding="utf-8"))   # recorded before the refusal
+        self.assertIn(["zlib1.dll", stray, "BINARY"], rec["binaries"])
 
 
 # ------------------------------------------------------------------------------------------ the installer script
@@ -174,22 +208,42 @@ class TestInstallerScript(unittest.TestCase):
 
 
 # ------------------------------------------------------------------------------------------ the build script
-class FakeRun:
-    """Stands in for subprocess.run: 'PyInstaller' stages a bundle from the manifest, 'ISCC' writes nothing."""
+# The Qt WebEngine runtime of a bundle (bundle-relative) and the Python parts of PySide6 / shiboken6 as plain files.
+QT_RUNTIME = tuple(("PySide6/resources/" if not n.lower().endswith(BM.BINARY_SUFFIXES) else "PySide6/") + n
+                   for n in BM.WEB_ENGINE_RUNTIME) + ("PySide6/__init__.py", "shiboken6/__init__.py")
+ALL_NOTICES = sorted({k for _, keys in LIC.BINARY_NOTICES for k in keys})
 
-    def __init__(self, external, extra=None, pyinstaller_rc=0):
+
+class FakeRun:
+    """Stands in for subprocess.run: 'npm run build' writes a React build into web_out; 'PyInstaller' stages a bundle
+    from the manifest plus the Qt WebEngine runtime, and writes the spec's record (collected.json, `collected`
+    overrides it; None: not written); 'ISCC' writes nothing."""
+
+    def __init__(self, external, extra=None, pyinstaller_rc=0, npm_rc=0, collected=(), web_out=None):
         self.calls, self.external, self.extra, self.rc = [], external, extra or {}, pyinstaller_rc
+        self.npm_rc, self.collected, self.web_out = npm_rc, collected, web_out
 
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
+        if cmd[1:] == ["run", "build"]:
+            if self.npm_rc == 0 and self.web_out is not None:
+                fake_web_build(self.web_out)
+            return mock.Mock(returncode=self.npm_rc)
         if cmd[1:3] == ["-m", "PyInstaller"] and self.rc == 0:
             dist = Path(cmd[cmd.index("--distpath") + 1])
             app = dist / B.APP_FOLDER
             BM.stage(app / L.BUNDLE_DIR, external=self.external)
+            for rel in QT_RUNTIME:
+                (app / L.BUNDLE_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
+                (app / L.BUNDLE_DIR / rel).write_bytes(b"MZ")
             (app / L.APP_EXE).write_bytes(b"MZ"); (dist / B.LAUNCHER).write_bytes(b"MZ")
             for rel, data in self.extra.items():
                 (app / L.BUNDLE_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
                 (app / L.BUNDLE_DIR / rel).write_bytes(data)
+            record = {"roots": [str(release.SOURCE_ROOT)], "binaries": [], "datas": [], "dropped": [],
+                      "modules": ["msbot.modern_app"]} if self.collected == () else self.collected
+            if record is not None:
+                (Path(cmd[cmd.index("--workpath") + 1]) / B.COLLECTED).write_text(json.dumps(record), encoding="utf-8")
         return mock.Mock(returncode=self.rc if cmd[1:3] == ["-m", "PyInstaller"] else 0)
 
 
@@ -198,14 +252,32 @@ def pyinstaller_calls(run):
     return [c for c in run.calls if c[0][1:3] == ["-m", "PyInstaller"]]
 
 
+def npm_calls(run):
+    return [c for c in run.calls if c[0][1:] == ["run", "build"]]
+
+
+def iscc_calls(run):
+    return [c for c in run.calls if str(c[0][0]).endswith("ISCC.exe")]
+
+
 class TestBuildScript(_Tmp):
-    def build(self, argv, tools=True, f08=None, run=None, notices_ok=None, maps=None, licensing=None):
+    def setUp(self):
+        super().setUp()
+        self.webui, self.web_out = self.t / "webui", self.t / "web_out"          # the build's own React folders
+        (self.webui / "node_modules").mkdir(parents=True); (self.webui / "package.json").write_text("{}", "utf-8")
+
+    def fake_run(self, **kw):
+        return FakeRun({release.RB8_CATALOG: self.rb8, release.WEB_UI: self.web_out}, web_out=self.web_out, **kw)
+
+    def build(self, argv, tools=True, f08=None, run=None, notices_ok=None, maps=None, licensing=None, npm=True):
         """licensing: the value of the licence decision gates (LGPL source, end-user terms, game assets), or a dict
-        {gate: value}."""
+        {gate: value}. npm: Node.js found (the React build's tool)."""
         lines = []
-        run = run or FakeRun({release.RB8_CATALOG: self.rb8})
+        run = run or self.fake_run()
         patches = [mock.patch.object(B, "find_iscc", return_value=Path(r"C:\Inno\ISCC.exe") if tools else None),
                    mock.patch.object(B, "pyinstaller_version", return_value=(6, 11) if tools else None),
+                   mock.patch.object(B, "find_npm", return_value=Path(r"C:\node\npm.cmd") if npm else None),
+                   mock.patch.object(B, "WEBUI", self.webui), mock.patch.object(B, "WEB_OUT", self.web_out),
                    mock.patch.object(decisions, "F08_UI_LIBRARY_DECISION", f08),
                    mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", maps)]
         values = licensing if isinstance(licensing, dict) else dict.fromkeys(LICENSING_GATES, licensing)
@@ -213,7 +285,7 @@ class TestBuildScript(_Tmp):
         if notices_ok is not None:
             rep = {"packages": [], "missing_texts": [], "build_tools_missing": [] if notices_ok else ["pyinstaller"],
                    "gpl_ui_library": False, "python_licence": True, "python_notices": [], "qt_notices": [],
-                   "drafts": [], "missing_extra": [], "forbidden": [], "have": []}
+                   "drafts": [], "missing_extra": [], "forbidden": [], "have": ALL_NOTICES if notices_ok else []}
             patches.append(mock.patch.object(LIC, "generate", return_value=("notices\n", rep)))
         with contextlib.ExitStack() as st:
             for p in patches:
@@ -262,16 +334,21 @@ class TestBuildScript(_Tmp):
     def test_an_internal_build_is_still_made_while_the_map_data_decision_is_open(self):
         rc, text, run = self.build([], f08="decided, 2026-12-10, ref", maps=None)
         self.assertEqual(rc, 0, text); self.assertIn(B.MAP_DATA_NOT_FOR_DISTRIBUTION, text)
-        self.assertNotIn("/DDistributable=1", run.calls[1][0])
+        self.assertNotIn("/DDistributable=1", run.calls[-1][0])
 
     def test_an_internal_build_is_labelled_not_for_distribution(self):
         rc, text, run = self.build([])
         self.assertEqual(rc, 0, text)
         self.assertIn(B.NOT_FOR_DISTRIBUTION, text); self.assertIn("UNSIGNED", text)
-        pyi, iscc = run.calls
+        npm, pyi, iscc = run.calls                                         # the React build first
+        self.assertEqual((npm[0], npm[1]["cwd"]), ([str(Path(r"C:\node\npm.cmd")), "run", "build"], str(self.webui)))
         self.assertEqual(pyi[0][1:4], ["-m", "PyInstaller", str(B.SPEC)])
         inputs = json.loads(Path(pyi[1]["env"]["MSBOT_BUILD_INPUTS"]).read_text(encoding="utf-8"))
-        self.assertEqual(inputs, {"rb8_catalog": str(self.rb8), "version": VERSION})
+        self.assertEqual(inputs, {"rb8_catalog": str(self.rb8), "web_ui": str(self.web_out), "version": VERSION})
+        self.assertIn("WARNING (licence check of the bundle)", text)        # internal: the notices only warn
+        app = self.t / "out" / "dist" / B.APP_FOLDER / L.BUNDLE_DIR
+        self.assertTrue((app / "msbot/ui/web/index.html").is_file())
+        self.assertTrue((app / LIC.REACT_NOTICES).is_file())
         self.assertIn(f"/DAppVersion={VERSION}", iscc[0]); self.assertNotIn("/DDistributable=1", iscc[0])
         self.assertEqual(iscc[0][-1], str(B.ISS))
         self.assertTrue((self.t / "out" / "dist" / B.APP_FOLDER / B.NOTICES).is_file())
@@ -302,16 +379,86 @@ class TestBuildScript(_Tmp):
     def test_a_bundle_that_fails_verification_makes_no_installer(self):
         for extra in ({"tests/test_x.py": b"x"}, {"data_lab/config.json": b"{}"}, {"poc_out/v.mp4": b"x"},
                       {BM.NATIVE_DLL: b"not the tested binary"}):
-            run = FakeRun({release.RB8_CATALOG: self.rb8}, extra=extra)
+            run = self.fake_run(extra=extra)
             rc, text, _ = self.build([], run=run)
             self.assertEqual(rc, 7, extra); self.assertIn("No installer was made", text)
-            self.assertEqual(len(run.calls), 1)                              # ISCC never ran
+            self.assertEqual(len(pyinstaller_calls(run)), 1); self.assertEqual(iscc_calls(run), [])   # ISCC never ran
             shutil.rmtree(self.t / "out")
 
-    def test_a_pyinstaller_failure_makes_no_installer(self):
-        run = FakeRun({release.RB8_CATALOG: self.rb8}, pyinstaller_rc=1)
+    def test_the_post_build_licence_bans_refuse_every_build(self):
+        """V1 licensing: banned files, a binary from outside this Python / venv / checkout, a missing record and an
+        incomplete Qt WebEngine runtime refuse an internal build too (exit 7), before any installer."""
+        outside = {"roots": [str(release.SOURCE_ROOT)], "dropped": [], "datas": [], "modules": [],
+                   "binaries": [["libssl-3.dll", r"C:\Program Files\Git\mingw64\bin\libssl-3.dll", "BINARY"]]}
+        cases = [(dict(extra={"PySide6/qml/QtQuick3D/qmldir": b"x"}), "the QML tree"),
+                 (dict(extra={"qfluentwidgets/__init__.pyc": b"x"}), "QFluentWidgets"),
+                 (dict(extra={"cv2/opencv_videoio_ffmpeg4110_64.dll": b"MZ"}), "FFmpeg"),
+                 (dict(extra={"PySide6/opengl32sw.dll": b"MZ"}), "software OpenGL"),
+                 (dict(collected=outside), "outside this Python / venv / checkout: libssl-3.dll"),
+                 (dict(collected=None), "did not record where its binaries came from")]
+        for kw, word in cases:
+            run = self.fake_run(**kw)
+            rc, text, _ = self.build([], run=run)
+            self.assertEqual(rc, 7, word); self.assertIn(word, text); self.assertEqual(iscc_calls(run), [], word)
+            shutil.rmtree(self.t / "out")
+        with mock.patch.object(BM, "WEB_ENGINE_RUNTIME", BM.WEB_ENGINE_RUNTIME + ("Qt6Missing.dll",)):
+            rc, text, run = self.build([])
+        self.assertEqual(rc, 7); self.assertIn("Qt WebEngine runtime file missing (the interface could not start): "
+                                               "Qt6Missing.dll", text)
+
+    def test_the_bundle_licence_check_refuses_only_a_distributable_build(self):
+        decided = "decided, 2026-12-10, ref"
+        run = self.fake_run(extra={"PySide6/Qt6Unknown.dll": b"MZ"})             # a binary no reviewed notice covers
+        rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
+                                 run=run)
+        self.assertEqual(rc, 5, text); self.assertIn("failed the licence check", text)
+        self.assertIn("no notice covers PySide6/Qt6Unknown.dll", text); self.assertEqual(iscc_calls(run), [])
+        shutil.rmtree(self.t / "out")
+        run = self.fake_run(extra={"PySide6/Qt6Unknown.dll": b"MZ"})
+        rc, text, _ = self.build([], run=run)                                 # internal: a warning, the installer is made
+        self.assertEqual(rc, 0, text); self.assertEqual(len(iscc_calls(run)), 1)
+        self.assertIn("WARNING (licence check of the bundle): no notice covers PySide6/Qt6Unknown.dll", text)
+
+    def test_the_react_build_runs_first_and_refuses_on_failure(self):
+        run = self.fake_run(npm_rc=1)
         rc, text, _ = self.build([], run=run)
-        self.assertEqual(rc, 6); self.assertEqual(len(run.calls), 1)
+        self.assertEqual(rc, 9); self.assertIn("the React build failed (npm exit 1)", text)
+        self.assertEqual((len(npm_calls(run)), pyinstaller_calls(run)), (1, []))
+        run = FakeRun({}, web_out=None)                                       # npm "succeeds" but writes nothing
+        rc, text, _ = self.build([], run=run)
+        self.assertEqual(rc, 9); self.assertIn("wrote no", text); self.assertEqual(pyinstaller_calls(run), [])
+
+    def test_the_react_build_needs_npm_and_installed_web_dependencies_and_installs_nothing(self):
+        rc, text, run = self.build([], npm=False)
+        self.assertEqual(rc, 2); self.assertIn("MISSING: npm (Node.js) was not found", text)
+        self.assertEqual(run.calls, [])
+        shutil.rmtree(self.webui / "node_modules")
+        rc, text, run = self.build([])
+        self.assertEqual(rc, 2); self.assertIn("webui/node_modules is missing", text)
+        self.assertIn("nothing was downloaded", text); self.assertEqual(run.calls, [])
+        self.assertTrue(all("ci" not in c[0] and "install" not in c[0] for c in run.calls))
+        self.assertEqual(B.web_problems(self.t / "nowhere", npm=Path("npm.cmd")),
+                         [f"the React sources are missing ({self.t / 'nowhere' / 'package.json'})"])
+
+    def test_a_check_before_the_react_build_reports_it_unmeasured(self):
+        rc, text, run = self.build(["--check"])
+        self.assertEqual(rc, 0, text); self.assertEqual(run.calls, [])         # --check never runs npm
+        self.assertIn(f"{release.WEB_UI:<30} not built yet", text)
+        fake_web_build(self.web_out)
+        rc, text, _ = self.build(["--check"])
+        self.assertNotIn("not built yet", text); self.assertIn(release.WEB_UI, text)
+
+    def test_a_distributable_refusal_lists_the_open_decisions(self):
+        rc, text, _ = self.build(["--distributable"], f08=None)
+        self.assertEqual(rc, 3)
+        self.assertIn("Open decisions: F08_UI_LIBRARY_DECISION (", text)
+        for name in LICENSING_GATES:
+            self.assertIn(name, text)
+
+    def test_a_pyinstaller_failure_makes_no_installer(self):
+        run = self.fake_run(pyinstaller_rc=1)
+        rc, text, _ = self.build([], run=run)
+        self.assertEqual(rc, 6); self.assertEqual(len(pyinstaller_calls(run)), 1); self.assertEqual(iscc_calls(run), [])
 
     def test_a_missing_r_b8_catalog_is_refused(self):
         lines = []
