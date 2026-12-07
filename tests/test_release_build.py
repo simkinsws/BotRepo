@@ -419,6 +419,34 @@ class TestLauncher(_Tmp):
         choose.assert_called_once_with(root, self.data)
         popen.assert_called_once()
 
+    def test_a_data_folder_that_cannot_be_found_or_resolved_still_starts(self):
+        """Review M-3, both inputs: release.data_root() raises RuntimeError (no LOCALAPPDATA and no profile folder), or
+        the data root cannot be resolved (realpath raises OSError: an unreachable junction target, here simulated).
+        A settled install starts its current version as before M9; a pending one starts it WITHOUT counting the
+        launch; nothing is written and no message is shown."""
+        from tests.update_helpers import unreachable
+        root = self.install("1.0.0")
+        self.install("1.0.1", state=False)
+        inputs = {
+            "data_root raises": lambda: (mock.patch.object(launcher.release, "data_root",
+                                                           side_effect=RuntimeError("Could not determine home "
+                                                                                    "directory.")), None),
+            "unresolvable": lambda: (unreachable(self.data), self.data),
+        }
+        for name, make in inputs.items():
+            for state in (L.InstallState("1.0.1", "1.0.0"), L.InstallState("1.0.1", "1.0.0", "1.0.1")):
+                with self.subTest(input=name, pending=state.pending):
+                    L.write_state(root, state)
+                    patch, data = make()
+                    popen = mock.Mock()
+                    with patch, mock.patch.object(launcher, "_message") as msg, \
+                            self.assertLogs("msbot.update", "WARNING"):
+                        self.assertEqual(launcher.main([], root=root, popen=popen, data=data), 0)
+                    msg.assert_not_called()
+                    self.assertEqual(Path(popen.call_args[0][0][0]), root / "versions" / "1.0.1" / L.APP_EXE)
+                    self.assertEqual(L.read_state(root), state)                  # not counted, nothing rolled back
+                    self.assertFalse(self.data.exists())                         # no record anywhere
+
     def test_the_launcher_is_never_a_guard(self):
         self.assertEqual(launcher.GUARD_FLAG, RG.FROZEN_FLAG)
         popen = mock.Mock()

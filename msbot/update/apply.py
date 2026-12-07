@@ -14,7 +14,8 @@ unchanged:
   2. Input (A1): only a StagedPackage from Updater.run(), whose manifest is a VerifiedManifest. The install state must
      be settled (pending null: the running version has proven that it starts), the offer newer than `current`,
      `current` at or above min_version, `current` a complete folder, and the offer not a version that a rollback
-     recorded as failed (A5, startup.failed_versions).
+     recorded as failed (A5, startup.failed_versions). The user's data root is resolved ONCE (a data root that is a
+     junction is followed, as the launcher follows it; review M-4) and must not overlap the install root.
   3. ONE handle (R4 section 6 item 9): the staged file is opened once with CreateFile, share mode read only (no write,
      no delete or rename by any other program while it is open), and never through a link. Its size and SHA-256 are
      checked against the signed manifest from that handle, and the ZIP is extracted from that SAME handle.
@@ -50,7 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import install_layout as L
-from .cleanup import is_link, remove_version_folder
+from .cleanup import is_link, remove_version_folder, resolved
 from .errors import ApplyError, PackageError
 from .manifest import _DEVICES, MAX_PACKAGE_BYTES, is_verified, parse_version
 from .startup import failed_versions, state_lock
@@ -281,8 +282,7 @@ def _no_links(folder):
 
 # ------------------------------------------------------------------ apply
 def _require_settled(root, data, manifest):
-    if data is None:
-        raise ApplyError("apply refused: the user's data root is required")
+    """The install state apply starts from; `data` is the data root as apply_update resolved it."""
     try:
         L.separate(root, data)
         state = L.read_state(root)
@@ -322,6 +322,12 @@ def apply_update(staged, root, data, *, quiesced):
         raise ApplyError("apply needs a StagedPackage from Updater.run(), with a verified manifest")
     manifest, root = staged.manifest, Path(root)
     try:
+        if data is None:
+            raise ApplyError("apply refused: the user's data root is required")
+        # ONCE (review M-4), and used for everything below: a data root that is a junction is checked for overlap
+        # with the install root as choose_version and mark_started see it, so apply never flips the pointer of an
+        # install whose every launch the launcher would then refuse. ApplyError when it cannot be resolved.
+        data = resolved(data)
         state = _require_settled(root, data, manifest)
         partial = L.partial_dir(root, manifest.version)
         final = L.version_dir(root, manifest.version)

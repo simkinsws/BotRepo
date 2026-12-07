@@ -10,6 +10,8 @@ THE LAUNCHER (R3, release_build/launcher.py) calls, before it starts anything:
 
   A LayoutError means that nothing can be started safely (no valid current.json, or no complete version folder to
   start): start nothing and show the error. decision.rolled_back and decision.reason are for the launcher's log.
+  When release.data_root() itself raises (RuntimeError / OSError), the launcher calls without_records(install_root,
+  reason) instead (review M-3; below).
 
 THE APPLICATION calls, once per start, AFTER its own start-up checks passed, WHILE it holds its single-instance lock
 and BEFORE any update check (every version, also the one a rollback went back to, which then removes the failed
@@ -36,6 +38,10 @@ Records in the per-user data folder (msbot.release.data_root()), in <data>\\upda
                         lock when its holder ends, also after a crash.
 The data root is resolved once (review m4): a data root that is itself a junction or link (the user moved the folder)
 is followed like every other use of the data folder; a link BELOW it (the records folder, a record) is still refused.
+A data root that cannot be determined (release.data_root() raises RuntimeError without LOCALAPPDATA and a profile
+folder) or resolved (an unreachable junction target, OSError) never stops a start (review M-3): the launcher decides
+without_records - a settled install starts its current version as before M9, a pending one starts it WITHOUT counting
+the launch - and mark_started returns False (logged).
 
 choose_version, when current.json's pending names the current version (applied, not yet proven):
   - while the application runs (its single-instance lock is held, app_running()), a launch is NOT counted and nothing
@@ -57,6 +63,7 @@ mark_started(version) clears pending (the new version has proven that it starts;
 current.json is still the state it read), removes the migration backup and the start record, and keeps exactly the
 current and one previous version folder (cleanup.prune_versions)."""
 import ctypes
+import errno
 import json
 import logging
 import math
@@ -212,9 +219,13 @@ def _record_failed(data, version):
 
 
 # ------------------------------------------------------------------ the state lock (review M2)
+_HELD = (errno.EACCES, errno.EDEADLOCK)   # msvcrt.locking: the byte is locked by another handle (review M-1)
+
+
 def _lock(data, wait_s):
     """Take the state lock; returns its file descriptor. StateBusy when another program holds it for longer than
-    wait_s; ApplyError / OSError when the records folder or the lock file is unusable (a link, not a file)."""
+    wait_s; ApplyError / OSError when the records folder or the lock file is unusable (a link, not a file, or a locking
+    error other than 'held by another handle': raised at once, never waited for)."""
     try:
         import msvcrt
     except ImportError:
@@ -235,7 +246,9 @@ def _lock(data, wait_s):
             try:
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                 return fd
-            except OSError:
+            except OSError as e:
+                if e.errno not in _HELD:                    # not "locked by another program": the file is unusable
+                    raise
                 if time.monotonic() >= deadline:
                     raise StateBusy(f"the update state is locked by another program (waited {wait_s:g} s)") from None
                 time.sleep(LOCK_POLL_S)
@@ -305,7 +318,10 @@ def choose_version(root, data, now=None, *, running=None):
     now = time.time() if now is None else now
     if data is None:
         raise L.LayoutError("the user's data root is required (the start records live there)")
-    data = resolved(data)
+    try:
+        data = resolved(data)
+    except ApplyError as e:                             # review M-3: an unreachable target never stops a start
+        return without_records(root, str(e))
     state = L.read_state(root)
     L.separate(root, data)
     if state.pending is None:
@@ -320,15 +336,36 @@ def choose_version(root, data, now=None, *, running=None):
     except StateBusy as e:
         return _unchanged(root, state, f"{e}: this launch is not counted, nothing rolled back")
     except (ApplyError, OSError) as e:
-        # The records folder is unusable, so nothing can take the lock there (the application's mark_started and
-        # apply cannot write current.json either). Decide as before the lock existed: the start record cannot be read,
-        # so a pending version with a previous one rolls back (fail closed).
+        # The lock cannot be taken: the records folder is unusable (a link, not writable) or the lock file is (a
+        # folder of that name; an os.open or locking error other than "held by another handle", which can also be
+        # transient and hit this launcher only, while the application takes the lock normally). Decide as before the
+        # lock existed, on the records as they read now: records that cannot be read or written roll a pending version
+        # back (fail closed); usable ones are counted as usual. Without the lock, what keeps this launcher from writing
+        # over the application's mark_started is app_running(): the application calls mark_started only while it
+        # holds its single-instance lock, and _pending checks that lock again right before it counts or rolls back.
+        # Not covered: the about 1-2 s between the new version's process start and its single-instance lock (the
+        # module docstring's residual). A rollback that passed that re-check inside the window and is still running
+        # (a long backup restore) when the starting version calls mark_started is not excluded on this path.
         log.warning("update: the state lock is unavailable (%s)", e)
         return _pending(root, data, now, is_running)
     try:
         return _pending(root, data, now, is_running)
     finally:
         _unlock(fd)
+
+
+def without_records(root, reason):
+    """The launcher's decision when the user's data root cannot be determined or resolved (review M-3), so no record
+    can be read or written: nothing is counted, recorded or rolled back. A settled install starts its current version,
+    exactly as the launcher did before M9; a pending one starts its current version (else the previous one) WITHOUT
+    counting this launch, as when the state lock is busy. LayoutError when nothing can be started."""
+    state = L.read_state(root)
+    if state.pending is None:
+        if not L.startable(root, state.current):
+            raise L.LayoutError(f"version {state.current} is not a complete version folder")
+        log.warning("update: %s; %s started without the update records", reason, state.current)
+        return StartDecision(state.current, reason=reason)
+    return _unchanged(root, state, f"{reason}: this launch is not counted, nothing rolled back")
 
 
 def _unchanged(root, state, reason):
@@ -411,14 +448,14 @@ def mark_started(root, data, version):
     """Record that `version` started: called by the application after its own start-up checks passed. Clears pending
     when it names `version`, removes the migration backup and the start record, and prunes the version folders. True
     when `version` is the current version and its start is recorded; False (logged) otherwise. Never raises for a
-    layout, record or removal problem: the application keeps running."""
+    layout, record or removal problem, nor for a data root that cannot be resolved: the application keeps running."""
     try:
         if data is None:
             raise L.LayoutError("the user's data root is required")
-        data = resolved(data)
+        data = resolved(data)                            # ApplyError when it cannot be resolved (review M-3)
         state = L.read_state(root)
         L.separate(root, data)
-    except L.LayoutError as e:
+    except (L.LayoutError, ApplyError) as e:
         log.warning("update: the start of %s is not recorded (%s)", version, e)
         return False
     if state.current != version:
