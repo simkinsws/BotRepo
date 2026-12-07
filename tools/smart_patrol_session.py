@@ -37,6 +37,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from msbot.smart_patrol import assembly  # noqa: E402  (the ONE session assembly, shared with the app: F-13 D4)
+from msbot.smart_patrol.assembly import RecordingKeyboard  # noqa: E402,F401  (DRY keyboard; module-level for the tests)
+
 MAX_SECONDS = 300.0
 NATIVE_LIVE_APPROVED = True        # --rb8-native on the REAL game window: APPROVED by the user 2026-12-03 for the
                                    # authorized private Cosmic lab - used live ONLY under a lab grant (or an operator's
@@ -92,19 +95,6 @@ def registration_gate(frame, floor_ok, clock=time.monotonic):
               f"registration confirmed on {n} of the {GATE_FRAMES} frames after the minimap lock (needs {GATE_NEED})")
     return passed, dict(ok=passed, reason=reason, lock_frame=lock, confirmed=n, need=GATE_NEED, of=GATE_FRAMES,
                         floor_ok=floor_ok, lock_wait_s=GATE_LOCK_WAIT_S, frames=rows)
-
-
-class RecordingKeyboard:
-    """DRY keyboard: records, never sends (same InputEngine code path as a real run)."""
-
-    def __init__(self):
-        self.events = []
-
-    def down(self, key):
-        self.events.append(("down", key, time.monotonic()))
-
-    def up(self, key):
-        self.events.append(("up", key, time.monotonic()))
 
 
 class TimedKeyboard:
@@ -381,23 +371,22 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     from msbot.engine import PerceptionEngine
     from msbot.farm.config import FarmConfig
     from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
-    from msbot.smart_patrol import map_data as MAP_DATA
     from msbot.smart_patrol import profile as PROFILE
     from msbot.smart_patrol import session_keys as SK
     from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
-    from msbot.smart_patrol.executor import ExecConfig, SmartPatrolSession
-    from msbot.smart_patrol.localize import FLOOR_OK, RegistrationOffset, reference_marker
+    from msbot.smart_patrol.executor import ExecConfig
+    from msbot.smart_patrol.localize import FLOOR_OK
 
     cat = GC.Catalog(GC.ROOT)
-    if not cat.has(args.map):
-        print(f"map {args.map} has no catalog geometry"); return 2
-    e = cat.maps[args.map]
+    try:
+        _, reg = assembly.registration(cat, args.map)     # the map's RegistrationOffset (the shared assembly)
+    except LookupError as err:
+        print(err); return 2
     enable_dpi_awareness()
     store = ConfigStore(ROOT / "data_lab"); app = store.load_app(); prof, _ = store.load_profile(app["active_profile"])
     src = source if source is not None else WindowSource(args.title or app.get("window_title") or "MapleStory")
     eng_p = PerceptionEngine(prof); eng_p.monster_search = False
-    reg = RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
-    runs = (runs_dir if runs_dir is not None else Path(args.runs_dir) if args.runs_dir
+    runs =(runs_dir if runs_dir is not None else Path(args.runs_dir) if args.runs_dir
             else ROOT / "data_lab" / "smart_patrol_runs")
     out = runs / ("session_" + time.strftime("%Y%m%d-%H%M%S")); out.mkdir(parents=True)
     stop_files = [Path(p) for p in args.stop_file]
@@ -441,12 +430,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         f = timed("capture", src.grab)
         if args.rb8_log and f.image is not None:
             rb8_frame[0] = (f.image, f.frame_id, f.t, (time.monotonic() - s) * 1000)
-        o = eng_p.process(f); off = None                              # (its stages: 'perception: <name>')
-        if o.minimap is not None:
-            x1, y1, x2, y2 = (int(v) for v in o.minimap.rect)
-            off = timed("map: registration", lambda: reg(f.image[y1:y2, x1:x2]))
-            o = timed("map: reference marker", lambda: reference_marker(o, f.image, reg, off, prof.minimap))
-        return f, o, off
+        o, off = assembly.register(eng_p.process(f), f.image, reg, prof.minimap, timed)   # (its stages: 'perception:
+        return f, o, off                                                  # <name>', 'map: registration' / 'reference marker')
 
     offset_ok, gate_check = registration_gate(frame, FLOOR_OK)            # registration check (read-only, logged)
     hwnd = getattr(src, "hwnd", None)
@@ -533,11 +518,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                                              seconds=args.seconds)        # the ONE production profile (M1)
     # the map's geometry with its WZ semantics (map coverage): the WZ map scale, ladder and foothold flags; a map
     # without them keeps the default scale (logged)
-    geo, farm_cfg, map_info = MAP_DATA.load(cat, args.map, farm_cfg)
+    ses, ctl, farm_cfg, map_info = assembly.build(cat, args.map, farm_cfg, engine, estop, out, sp_cfg, ex_cfg, limits,
+                                                  controller_cls=Controller)       # (Controller: JumpProbe for --probe)
     for n_ in map_info["notes"]:
         print(n_)
-    ctl = Controller(geo, farm_cfg, sp_cfg)
-    ses = SmartPatrolSession(ctl, engine, estop, out, ex_cfg, limits)
     if combat or potions:
         where = "injected frames" if source is not None else "real game window: approved and authorized"
         print(f"CAPABILITIES ON: combat={combat} potions={potions} ({where}); keys {keys}")
