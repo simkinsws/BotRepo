@@ -418,6 +418,24 @@ class Contract(unittest.TestCase):
         self.b.detach(); self.b.handle(json.dumps({"id": 96, "cmd": "farm.stop"}))
         self.assertIn("open a map first", self.replies[-1]["detail"])                    # the phase rule stays
 
+    def test_the_game_client_choice_is_accepted_only_while_not_farming(self):
+        """React Settings 'Game client' (msbot.client; settings_model SPEC 'game_client'): auto / cosmic / classic go
+        to the settings model like every other setting; anything else is refused; refused while farming."""
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        self.b.attach(self.win, None); self.classic.settings_model.set = setter = mock.Mock()
+        for v in ("cosmic", "classic", "auto"):
+            r = self.cmd("settings.set", {"name": "game_client", "value": v}); self.assertTrue(r["ok"], r)
+        for v in ("maplestory", "", None, 1):
+            self.assertIn("invalid value", self.cmd("settings.set", {"name": "game_client", "value": v})["detail"], v)
+        self.run_later()
+        self.assertEqual([c.args for c in setter.call_args_list],
+                         [("game_client", "cosmic"), ("game_client", "classic"), ("game_client", "auto")])
+        self.classic.farm.loop = NS(snapshot=lambda: NS(running=True))
+        r = self.cmd("settings.set", {"name": "game_client", "value": "cosmic"})
+        self.assertIn("stop farming first", r["detail"])
+        self.run_later(); self.assertEqual(setter.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

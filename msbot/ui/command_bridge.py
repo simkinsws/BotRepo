@@ -446,7 +446,8 @@ class CommandBridge:
     # FarmPanel.start_farm (live game window, input gate, "I'm watching", emergency stop, key-release guard, the
     # movement / attack confirmation). F12 and the emergency-stop latch are engine-side: React is one more trigger.
     SETTINGS = ("mode", "watching", "overlay", "geometry", "rb8_diagnostics", "attack_key", "attack_range_px",
-                "platform_tol_px")
+                "platform_tol_px", "game_client")        # game_client: Settings "Game client" (msbot.client), auto /
+    #                                                      cosmic / classic; identification only, never authorization
 
     def _later(self, fn, *args):
         from PySide6.QtCore import QTimer
@@ -495,7 +496,7 @@ class CommandBridge:
             raise Rejected("unknown attack key")
         f = c.farm
         if f.loop is not None and f.loop.snapshot().running and name in ("mode", "attack_key", "attack_range_px",
-                                                                           "platform_tol_px"):
+                                                                           "platform_tol_px", "game_client"):
             raise Rejected("stop farming first")
         try:
             from ..settings_model import SPEC
