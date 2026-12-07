@@ -1,6 +1,6 @@
 /* Status pieces shared by the Dashboard and the other screens (from the prototype). */
 import { memo } from "react";
-import { Activity, Clock, Footprints, Hourglass, Info, Repeat, Unplug, Zap } from "lucide-react";
+import { Activity, CircleCheck, CircleHelp, Clock, Cpu, Footprints, Heart, Hourglass, Image as ImageIcon, Info, Repeat, Unplug, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Area, MapPayload, ReceivedSnapshot, Snapshot } from "@/bridge/types";
 import type { Icon } from "./common";
@@ -28,7 +28,10 @@ export function AreaBar({ a, small }: { a: Area; small?: boolean }) {
   );
 }
 
-const CHIP_ICON: Record<string, Icon> = { Attacks: Zap, Walks: Footprints, Turns: Repeat };
+/* F-13 completion: the Smart Patrol input run adds verified / unverified level changes, HP potions, the native state
+   (DEGRADED / FAULT shown as the app writes it) and the R-B8 picture age (msbot/ui/shell/status_view.py). */
+const CHIP_ICON: Record<string, Icon> = { Attacks: Zap, Walks: Footprints, Turns: Repeat, "Verified level changes": CircleCheck,
+  Unverified: CircleHelp, "HP potions": Heart, Native: Cpu, "R-B8 picture": ImageIcon };
 export function StatChips({ stats }: { stats: [string, string][] }) {
   if (!stats.length) return null;
   return (

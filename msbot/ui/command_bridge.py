@@ -12,7 +12,9 @@ emergency-stop latch engine-side).
     private one, send a test push (in the background, at most once per 10 s);
   - the bot controls of the Qt window: start / stop (any mode the controller offers), connect / disconnect, the
     emergency stop and its reset, settings (mode, watching, overlay, geometry, R-B8, attack key / range, platform
-    tolerance), farming edges, saving, the capture settings;
+    tolerance; F-13 completion: the Smart Patrol minutes and five capabilities, and `farm.potion` - the HP potion key
+    and level of the map Smart Patrol runs on; refused while a run is active), farming edges, saving, the capture
+    settings;
   - prompts: `prompt.answer` (the ONE open prompt; msbot/ui/shell/presenter.py);
   - the map chooser: `map.monsters` (the monsters to hunt, as the Qt chooser's ticks), `map.detect` (its "Find my map")
     and `map.choose` (its "Open the bot"); `map.change` (the Change map flow, which asks Save / Discard / Cancel);
@@ -119,7 +121,8 @@ class CommandBridge:
                          "settings.set": self.settings_set, "capture.connect": self.capture_connect,
                          "capture.disconnect": self.capture_disconnect, "edges.set": self.edges_set,
                          "edges.clear": self.edges_clear, "farm.save": self.farm_save,
-                         "setup.save": self.setup_save, "capture.config": self.capture_config}
+                         "setup.save": self.setup_save, "capture.config": self.capture_config,
+                         "farm.potion": self.farm_potion}
 
     CORE_PREFIXES = ("logs", "map", "diag", "alerts", "ui", "prompt", "app", "farm", "estop", "settings", "capture",
                      "edges", "setup")
@@ -446,8 +449,12 @@ class CommandBridge:
     # FarmPanel.start_farm (live game window, input gate, "I'm watching", emergency stop, key-release guard, the
     # movement / attack confirmation). F12 and the emergency-stop latch are engine-side: React is one more trigger.
     SETTINGS = ("mode", "watching", "overlay", "geometry", "rb8_diagnostics", "attack_key", "attack_range_px",
-                "platform_tol_px", "game_client")        # game_client: Settings "Game client" (msbot.client), auto /
+                "platform_tol_px", "game_client",        # game_client: Settings "Game client" (msbot.client), auto /
     #                                                      cosmic / classic; identification only, never authorization
+                "sp_minutes", "sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk")
+    # F-13 completion: the Smart Patrol session settings (settings_model); refused while a run is active, as below
+    RUN_LOCKED = ("mode", "watching", "attack_key", "attack_range_px", "platform_tol_px", "game_client", "sp_minutes",
+                  "sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk")
 
     def _later(self, fn, *args):
         from PySide6.QtCore import QTimer
@@ -495,9 +502,7 @@ class CommandBridge:
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
             raise Rejected("unknown attack key")
         f = c.farm                       # watching: the start-time authorization never changes under a running session
-        if f.loop is not None and f.loop.snapshot().running and name in ("mode", "watching", "attack_key",
-                                                                           "attack_range_px", "platform_tol_px",
-                                                                           "game_client"):
+        if f.loop is not None and f.loop.snapshot().running and name in self.RUN_LOCKED:
             raise Rejected("stop farming first")
         try:
             from ..settings_model import SPEC
@@ -507,6 +512,23 @@ class CommandBridge:
             raise Rejected("unknown setting")
         self._later(c.settings_model.set, name, value)        # -> the bound Qt widget -> its existing handlers
         return f"{name} set"
+
+    def farm_potion(self, a):
+        """F-13 completion: the HP potion key ("" = off) and level of the map Smart Patrol runs on, saved in that map's
+        settings (FarmPanel.save_sp_potion). MP potions are not settable (not authorized). Refused while running."""
+        if set(a) != {"key", "pct"}:
+            raise Rejected("unknown potion setting")
+        from ..farm.config import POTION_KEY_NAMES
+        key, pct = a["key"], a["pct"]
+        if not isinstance(key, str) or (key and key not in POTION_KEY_NAMES):
+            raise Rejected("unknown potion key")
+        if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 1 <= pct <= 95:
+            raise Rejected("the HP potion level must be between 1 and 95 %")
+        f = self.w.classic.farm
+        if f.loop is not None and f.loop.snapshot().running:
+            raise Rejected("stop farming first")
+        self._later(f.save_sp_potion, key, float(pct))
+        return "potion setting requested"
 
     def capture_connect(self, a):
         _no_args(a)

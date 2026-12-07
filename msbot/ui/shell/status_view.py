@@ -141,7 +141,8 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         msg = snap.stopped_reason
         bad = any(k in msg for k in ("LIE DETECTOR", "WRONG MAP", "MAP NOT CONFIRMED", "HP", "fell", "dropped",
                                      "character not seen", "latched",
-                                     "character lost", "map not confirmed", "capture stalled"))   # (Smart Patrol's)
+                                     "character lost", "map not confirmed", "capture stalled",    # (Smart Patrol's)
+                                     "LAB VERIFICATION LOST", "KEY-RELEASE GUARD LOST", "native fault"))   # (F-13)
         head, tone, det = "Stopped", BAD if bad else WARN, simple(msg)
     elif capturing and obs is None:
         head, tone, det = "Connecting", INFO, "Looking for the game window..."
@@ -216,7 +217,15 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         tiles.append(Tile("area", "Farming area", "Inside" if inside else "Outside", OK if inside else WARN,
                           f"{x - cfg.left_bound:.0f} from left, {cfg.right_bound - x:.0f} to right"))
     stats = []
-    if snap is not None and snap.mode != "off":
+    if snap is not None and snap.mode == "smart_patrol":     # F-13 completion: the Smart Patrol input run's counters
+        age = getattr(snap, "rb8_age_ms", None)
+        native = str(getattr(snap, "native", "") or "-")
+        stats = [("Verified level changes", str(getattr(snap, "verified", 0))),
+                 ("Unverified", str(getattr(snap, "unverified", 0))), ("Attacks", str(snap.attacks)),
+                 ("HP potions", str(getattr(snap, "hp_potions", 0))),
+                 ("Native", native if len(native) <= 60 else native[:57] + "..."),   # DEGRADED / FAULT shown plainly
+                 ("R-B8 picture", "-" if age is None else f"{age:.0f} ms")]
+    elif snap is not None and snap.mode != "off":
         stats = [("Attacks", str(snap.attacks)), ("Walks", str(snap.pulses)), ("Turns", str(snap.turns))]
     adv = [(k, v) for k, v in (labels or {}).items() if v and v != "-"]
     adv += [(f"Recognition: {r}", " - ".join(x for x in (v, s, d) if x)) for r, v, s, d in table]

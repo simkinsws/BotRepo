@@ -1,0 +1,60 @@
+/* F-13 completion: the Farming page's Smart Patrol settings payload (msbot/ui/page_data.py PageData.smart_patrol).
+   Run: npm test. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MP_TEXT, capabilityText, minutesValue, normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
+
+/* the provider's shape (tests/test_f13_app_wiring.py builds the same) */
+const RAW = {
+  minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null,
+  mp_potions: "not authorized (outstanding V1 requirement)", potion_keys: ["insert", "delete"],
+  capabilities: [
+    { name: "sp_combat", label: "combat", on: true, approved: true },
+    { name: "sp_hp_potions", label: "HP potions", on: true, approved: true },
+    { name: "sp_native", label: "native R-B8 pre-pass", on: false, approved: true },
+    { name: "sp_stand_jump_grab", label: "standing jump-grab (J2)", on: true, approved: false },
+    { name: "sp_located_walk", label: "located walk (occlusion recovery)", on: true, approved: true },
+  ],
+  potion: { key: "delete", pct: 50, attack_key: "ctrl", source: "map settings", map: "100040000", label: "FSoE (100040000)" },
+};
+
+test("the payload is read as the app sends it", () => {
+  const s = normalizeSmartPatrol(RAW)!;
+  assert.equal(s.minutes, 5); assert.equal(s.maxMinutes, 40); assert.equal(s.running, false);
+  assert.deepEqual(s.capabilities.map((c) => c.name), ["sp_combat", "sp_hp_potions", "sp_native", "sp_stand_jump_grab", "sp_located_walk"]);
+  assert.deepEqual(s.potion, { key: "delete", pct: 50, attackKey: "ctrl", source: "map settings", map: "100040000", label: "FSoE (100040000)" });
+  assert.equal(s.mapRefusal, null);
+});
+
+test("MP potions are never settable: always the not-authorized text, whatever the payload says", () => {
+  assert.equal(normalizeSmartPatrol({ ...RAW, mp_potions: "on" })!.mp, MP_TEXT);
+  assert.ok(!normalizeSmartPatrol({ ...RAW, capabilities: [...RAW.capabilities, { name: "sp_mp_potions", label: "MP", on: true, approved: true }] })!
+    .capabilities.some((c) => c.name === "sp_mp_potions"));
+});
+
+test("fails closed: unreadable payload -> no section; running unless an explicit false", () => {
+  assert.equal(normalizeSmartPatrol(null), null);
+  assert.equal(normalizeSmartPatrol({ ...RAW, minutes: "5" }), null);
+  assert.equal(normalizeSmartPatrol({ ...RAW, capabilities: "x" }), null);
+  const { running: _r, ...noRunning } = RAW; void _r;
+  assert.equal(normalizeSmartPatrol(noRunning)!.running, true);
+  assert.equal(normalizeSmartPatrol({ ...RAW, potion: { key: "delete" } })!.potion, null);
+});
+
+test("capability lines: on, off by choice, not approved", () => {
+  const s = normalizeSmartPatrol(RAW)!;
+  assert.deepEqual(s.capabilities.map(capabilityText), ["on", "on", "off (your setting)", "off - not approved for this app", "on"]);
+});
+
+test("minutes and potion level are accepted only inside their ranges", () => {
+  const s = normalizeSmartPatrol(RAW)!;
+  assert.equal(minutesValue("5", s), 5); assert.equal(minutesValue("40", s), 40);
+  for (const v of ["0", "41", "2.5", "", "x", "-3"]) assert.equal(minutesValue(v, s), null, v);
+  assert.equal(potionPct("50"), 50); assert.equal(potionPct("12.5"), 12.5);
+  for (const v of ["0", "96", "", "x", "-1"]) assert.equal(potionPct(v), null, v);
+});
+
+test("a refusal of the map is shown as the app wrote it", () => {
+  const s = normalizeSmartPatrol({ ...RAW, potion: null, map_refusal: "Smart Patrol has no map data for this map yet. No input is sent." })!;
+  assert.equal(s.potion, null); assert.match(s.mapRefusal!, /no map data/);
+});
