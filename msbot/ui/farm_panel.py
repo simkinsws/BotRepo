@@ -913,13 +913,18 @@ class FarmPanel(QGroupBox):
         fault = native_fault()
         if fault is not None:
             raise RuntimeError(native_fault_refusal(fault))
-        import os
-        from pathlib import Path
-        from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
-        d = Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.main.store.root / "rb8_cache",
-                        native=bool(native))
+        from rb8.diagnostics import Diagnostics
+        d = Diagnostics(*self._rb8_dirs(), native=bool(native))
         d.on_fatal = latch_native_fault
         return d
+
+    def _rb8_dirs(self):
+        """(R-B8 catalog folder, R-B8 cache folder) of a Smart Patrol run: the run's Diagnostics loads these, and the
+        readiness check reads the same ones (read-only)."""
+        import os
+        from pathlib import Path
+        from rb8.diagnostics import DEFAULT_CATALOG
+        return Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.main.store.root / "rb8_cache"
 
     def _sp_resolve(self, mid):
         """(guard keys, app_config.Resolved) of the Farming page's Smart Patrol choices on map `mid`. The guard releases
@@ -933,9 +938,10 @@ class FarmPanel(QGroupBox):
     def sp_readiness(self, res=None, mid=None):
         """0.1.3 C1: the Smart Patrol readiness report (msbot.readiness.evaluate) from this panel's own sources: the
         engine's profile, the capture's latest observation, the client detection, the Smart Patrol map identity, the
-        Farming page's switches resolved for that map, an R-B8 catalog only if one is ALREADY loaded (the running
-        run's, else the display one), the native-fault latch. mid / res: the start chain's map (smart_patrol_map
-        passed) and its app_config.resolve result; None: found here. Read-only: no capture, no key, nothing loaded."""
+        Farming page's switches resolved for that map, an R-B8 catalog if one is ALREADY loaded (the running run's,
+        else the display one), else the run's R-B8 folders read without loading them (readiness.catalog_status), the
+        native-fault latch. mid / res: the start chain's map (smart_patrol_map passed) and its app_config.resolve
+        result; None: found here. Read-only: no capture, no key, nothing loaded or written."""
         from .. import readiness as RD
         w = self.main.worker
         running = w is not None and w.running
@@ -961,7 +967,7 @@ class FarmPanel(QGroupBox):
                            map_label=self._map_label(mid) if mid else None,
                            shown_label=self._map_label(shown) if shown else None,
                            request=self.sp_request() if res is None else res.request, resolved=res, rb8=rb8,
-                           native_fault=native_fault())
+                           native_fault=native_fault(), monster_catalog=self._rb8_dirs())
 
     def _sp_not_ready(self, res, mid):
         """0.1.3 C1: the ONE readiness refusal of the Smart Patrol start (msbot.readiness.refusal): the first blocking

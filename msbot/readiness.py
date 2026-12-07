@@ -38,7 +38,8 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                always off in the app (app_config.MP_NOTE)
   keys            mandatory    app_config.resolve's refusal (the keys the enabled capabilities need)
   monster_data    mandatory with combat, else optional: combat without an R-B8 picture of the map stops the run
-                               ('no usable monster picture', monster_source.usable)
+                               ('no usable monster picture', monster_source.usable). Read from an already loaded
+                               catalog, else read-only from the catalog's map index and cache (catalog_status)
   cap_<name>      optional     the user's switches (app_config.CAPABILITIES): requested / approved / effective
 """
 import time
@@ -258,7 +259,68 @@ def _keys(resolved):
     return _item("keys", "Keys", MANDATORY, READY, "Keys set", "; ".join(ev), None)
 
 
-def _monster_data(map_id, combat, rb8):
+def catalog_status(catalog_dir, cache_dir, map_id):
+    """READ-ONLY (status, evidence) of the R-B8 catalog for ONE map, without loading it (rb8.catalog.Catalog.load may
+    build and write its cache; the Diagnostics run detection). Statuses as Catalog.references_for_map, plus 'listed'.
+      - The map index is the source's <monster id>/meta.json 'maps' lists, read exactly as Catalog._build reads them
+        (unreadable or malformed meta.json: skipped, as there). No monster lists the map -> 'unknown_map'.
+      - Whether the listed monsters have usable references comes from the cache manifest a previous Catalog.load
+        wrote (<cache_dir>/manifest.json: sprites -> ref), used only when it is valid (rb8.catalog._manifest_error),
+        has the current reference rules and records the same size + mtime for every meta.json and for the listed
+        monsters' sprites (the stats Catalog._read_cache checks first). The npz arrays are never read.
+      - No such manifest (never loaded on this computer, or the catalog changed since): 'listed' - monsters list the
+        map, their references are checked when Smart Patrol loads the catalog.
+    Nothing is decoded, built or written. Raises OSError when the catalog folder cannot be read."""
+    import json
+    from pathlib import Path
+    from rb8 import catalog as RC
+    k = RC.map_key(map_id)
+    if k is None:
+        return "invalid_map_id", f"map id {map_id!r} is not a catalog map id"
+    src, metas, stats = Path(catalog_dir), {}, {}
+    for d in sorted(src.iterdir()):                     # OSError: the catalog itself cannot be read
+        if not (d.is_dir() and d.name.isdigit()):
+            continue
+        f = d / "meta.json"
+        try:
+            st = f.stat(); meta = json.loads(f.read_bytes().decode("utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        stats[f"{d.name}/meta.json"] = [st.st_size, st.st_mtime_ns]
+        if isinstance(meta, dict) and isinstance(meta.get("maps"), list) and isinstance(meta.get("frames"), list):
+            metas[d.name] = meta
+    listed = sorted(m for m, meta in metas.items() if k in {RC.map_key(x) for x in meta["maps"]})
+    if not listed:
+        return "unknown_map", f"R-B8 catalog: no monster lists map {k} ({len(metas)} monsters read)"
+    man = None
+    try:
+        man = json.loads((Path(cache_dir) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if man is not None and RC._manifest_error(man) is None and man["rules"] == RC.RULES:
+        files = man["files"]
+        need = dict(stats)
+        for m in listed:
+            for fr in metas[m]["frames"]:
+                try:
+                    st = (src / m / f"{fr}.png").stat(); need[f"{m}/{fr}.png"] = [st.st_size, st.st_mtime_ns]
+                except OSError:
+                    need[f"{m}/{fr}.png"] = None
+        same = ({f for f in files if f.endswith("/meta.json") and f.split("/")[0].isdigit()} == set(stats)
+                and all(st is not None and f in files and files[f][:2] == st and files[f][2] is not None
+                        for f, st in need.items()))
+        if same:
+            usable = {n.split("/")[0] for n, s in man["sprites"].items() if s.get("ref") and n.split("/")[0] in listed}
+            ev = f"R-B8 catalog: {len(usable)} of {len(listed)} monster(s) listing map {k} have usable references"
+            if not usable:
+                return "no_usable_references", ev
+            return ("ok" if len(usable) == len(listed) else "partial"), ev
+    return "listed", (f"R-B8 catalog: {len(listed)} monster(s) list map {k}; their references are checked when Smart "
+                      f"Patrol loads the catalog (no current catalog cache)")
+
+
+def _monster_data(map_id, combat, rb8, index):
+    """index: (status, evidence) from catalog_status, or ('unreadable', why); None = not asked."""
     level = MANDATORY if combat else OPTIONAL
     missing = ACTION if combat else UNAVAILABLE
     if not map_id:
@@ -266,19 +328,29 @@ def _monster_data(map_id, combat, rb8):
                      None)
     cat = getattr(rb8, "cat", None) if rb8 is not None else None
     err = getattr(rb8, "error", None) if rb8 is not None else None
-    if cat is None and err:
+    if cat is not None:                                 # an already loaded catalog: its own answer
+        status, refs = cat.references_for_map(map_id)
+        ev = f"R-B8 catalog (loaded): {len(refs)} reference(s), status {status}"
+    elif index is not None and index[0] == "unreadable":
+        return _item("monster_data", "Monster data", level, NOT_VERIFIED, "The monster catalog could not be read",
+                     index[1], None)
+    elif index is not None:
+        status, ev = index
+    elif err:
         return _item("monster_data", "Monster data", level, missing, "Monster recognition data could not be loaded",
                      str(err), None)
-    if cat is None:
+    else:
         return _item("monster_data", "Monster data", level, NOT_VERIFIED,
-                     "Checked when Smart Patrol loads monster recognition", "R-B8 catalog not loaded yet", None)
-    status, refs = cat.references_for_map(map_id)
+                     "Checked when Smart Patrol loads monster recognition", "R-B8 catalog not read", None)
     if status in ("ok", "partial"):
-        return _item("monster_data", "Monster data", level, READY, "Monster data for this map",
-                     f"R-B8 catalog: {len(refs)} reference(s), status {status}", None)
+        return _item("monster_data", "Monster data", level, READY, "Monster data for this map", ev, None)
+    if status == "listed":
+        return _item("monster_data", "Monster data", level, NOT_VERIFIED,
+                     "Monsters of this map are in the catalog; their pictures are checked when Smart Patrol starts",
+                     ev, None)
     why = ("No monster data for this map: combat cannot work here - switch Combat off or choose another map"
            if combat else "No monster data for this map")
-    return _item("monster_data", "Monster data", level, missing, why, f"R-B8 catalog status {status}", None)
+    return _item("monster_data", "Monster data", level, missing, why, f"{ev} (status {status})", None)
 
 
 def _caps(request, resolved, items, native_fault):
@@ -331,7 +403,7 @@ def _caps(request, resolved, items, native_fault):
 
 def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
              map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
-             native_fault=None):
+             native_fault=None, monster_catalog=None):
     """The readiness report (module docstring). Read-only; every argument comes from an existing source:
       profile       the profile the engine recognises with (MainWindow.profile: character, HP / MP, minimap);
       obs           the latest Observation the application already has (VisionWorker.latest().obs), or None;
@@ -344,7 +416,10 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
       request       app_config.RunRequest (the Farming page's switches; default: resolved.request or the defaults);
       resolved      app_config.resolve() for this map, or None;
       rb8           an R-B8 Diagnostics whose catalog is ALREADY loaded (its .cat), or None (never loaded here);
-      native_fault  the process's latched native fault reason, or None."""
+      native_fault  the process's latched native fault reason, or None;
+      monster_catalog
+                    (R-B8 catalog folder, R-B8 cache folder) - the run's own (FarmPanel._rb8_dirs): read with
+                    catalog_status when no loaded catalog answers; never loaded or written here."""
     from .smart_patrol import app_config as AC
     now = time.monotonic() if now is None else now
     if request is None:
@@ -354,11 +429,17 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
         from .config import Profile
         profile = Profile()
     combat = bool(request.combat) and AC.approved("APP_COMBAT_APPROVED")
+    index = None
+    if map_id and map_geometry and monster_catalog is not None and getattr(rb8, "cat", None) is None:
+        try:
+            index = catalog_status(*monster_catalog, map_id)
+        except Exception as e:                          # the catalog itself cannot be read
+            index = ("unreadable", f"R-B8 catalog {monster_catalog[0]}: {type(e).__name__}: {e}")
     items = [_connection(obs, connected, now, client),
              _map(map_id, map_geometry, map_status, map_label, shown_label, picture),
              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
              _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"), _keys(resolved),
-             _monster_data(map_id if map_geometry else None, combat, rb8)]
+             _monster_data(map_id if map_geometry else None, combat, rb8, index)]
     items += _caps(request, resolved, items, native_fault)
     blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] == ACTION]
     return {"items": items, "start_ok": not blocking, "blocking": blocking}
