@@ -137,13 +137,15 @@ class ShellSession(MapSession):
         return found.id if found is not None else None
 
     def _no_window_text(self):
-        """Find my map without a game window: the window size of the identified client (msbot.client; the catalog rows
-        are shown only for a Cosmic client)."""
+        """Find my map without a game window: the window size of the identified client (msbot.client). Classic (the
+        user's Settings choice, or the last measured window): the Classic text, unchanged. Cosmic, or the catalog rows
+        (shown only for a Cosmic client): 800x600. Not identified (Automatic, no window measured - a failed grab
+        observes None): both sizes."""
         from ... import client as game_client
-        c = game_client.COSMIC if self._rows_catalog else game_client.client()
+        c = game_client.client()
         if self.catalog is None or c == game_client.CLASSIC:          # unchanged
             return "The game window was not found. Start MapleStory (windowed 1366x768) and try again."
-        if c == game_client.COSMIC:
+        if c == game_client.COSMIC or self._rows_catalog:
             return "The game window was not found. Start MapleStory (windowed 800x600) and try again."
         return ("The game window was not found. Start MapleStory in a window (Cosmic 800x600, Classic 1366x768) and "
                 "try again.")
@@ -288,16 +290,16 @@ class ShellSession(MapSession):
             from PySide6.QtCore import Qt
             w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         name, text, current = pack.shown_name, None, pack.id
-        if self.catalog_flow:                        # 0.1.3: the catalog map, and how it is known (never "verified")
-            if self.identity is not None:
-                _, mid, label, _ = self.identity
-                e = (self.catalog.maps.get(mid) or {}) if self.catalog is not None else {}
+        if self.catalog_flow:                        # 0.1.3: the catalog map and how the window was OPENED for it - a
+            if self.identity is not None:            # static line that stays true (no claim about the current map, its
+                _, mid, label, _ = self.identity     # verification or whether Smart Patrol can run: the screens'
+                e = (self.catalog.maps.get(mid) or {}) if self.catalog is not None else {}   # live status says that)
                 name, current = e.get("name") or label, mid
-                text = f"Map: {label} - " + ("chosen by hand, not verified" if self.identity_chosen
-                                             else "recognised from the minimap title")
+                text = f"Map: {label} - " + ("chosen by hand" if self.identity_chosen
+                                             else "identified at start-up from the minimap title")
             elif maplib.is_unknown(pack):
                 name, current = NOT_LISTED, maplib.UNKNOWN_MAP_ID
-                text = "Map: not listed - no map geometry, so Smart Patrol cannot run here"
+                text = "Map: not listed - chosen by hand"
             self._last_catalog = current
         title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {name}"
         w.setWindowTitle(title)
