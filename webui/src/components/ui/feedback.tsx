@@ -4,7 +4,7 @@ import { CircleAlert, CircleCheck, Info, TriangleAlert, X, type LucideIcon } fro
 import { IconButton } from "./button";
 import { cx } from "./ds-context";
 
-/** An inline message. danger (default): conflicts, errors, danger, with a red bar; info, warning, accent: notes. Give
+/** A message in the page flow. danger (default): conflicts, errors, danger, with a red bar; info, warning, accent: notes. Give
     it role="alert" for an error that appears, role="status" or "note" otherwise. Never colour alone: an icon and text. */
 export function AlertBanner({ tone = "danger", icon: Icon, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & {
   tone?: "danger" | "info" | "warning" | "accent"; icon?: LucideIcon;

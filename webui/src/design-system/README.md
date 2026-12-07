@@ -136,6 +136,21 @@ While a dialog is open, page tooltips are not shown and toasts stay under the ba
 - Only the topmost dialog reacts to keys, and only to keys typed inside it.
 - The application's `PromptHost` (the engine's prompts) is a separate component and is not changed by DS1.
 
+## Focus
+
+Every interactive element shows the one focus outline, `--ds-focus-ring` from `base.css`, on keyboard focus. Two
+exceptions, both checked by the test: a control that covers its whole card (the profile card's select button) moves the
+outline to the card with `:has(...:focus-visible)`, and the items of the Keyboard Mapping key menu show keyboard focus
+as the highlighted item, as menus do (as at the base). Select-list items show both the highlight and the outline.
+
+## Tailwind scanning
+
+Tailwind's automatic source detection reads every text file of `webui/` (not the stylesheets), this folder and `tests/`
+included, and the production stylesheet is built from what it finds. A word in a comment, a string or this README that
+is also a utility name no production screen uses yet adds an unused rule to the production stylesheet. Keep such words
+out of new text (DS1 does: the production CSS has the same rules as at the base), or compare the production CSS with
+the base after a change.
+
 ## Breakpoints
 
 Width 1279 (condensed), 1099 (compact), 899 (narrow); height 760 and 640 (`breakpoints.ts`). Only these values appear in
