@@ -22,8 +22,10 @@ uploads, publishes, tags or pushes anything.
    - The command prints the public key and the line for `keys.py`.
 2. Custody:
    - The key file is NOT encrypted.
-   - Keep it offline, keep a second copy in another safe place, and never put it in a repository, a release, a chat or
-     a cloud folder that others can read.
+   - Keep it offline, keep a second copy in another safe place, and never put it in a repository, a release or a chat.
+   - Never put it, or a copy, in ANY cloud-synced or backed-up folder: Google Drive, OneDrive, Dropbox, iCloud, the
+     project's Drive backup set included, even a private one. The tool refuses Git checkouts (also through a junction
+     or a link) but does NOT recognise synced folders: choosing the folder is your job.
    - Whoever holds this file can sign updates that every installed copy accepts.
    - If the key is lost, installed copies can no longer be updated automatically: they need the full installer.
 3. Paste the printed line into `msbot/update/keys.py`, `TRUSTED_PUBLIC_KEYS = ("04...",)`, through a reviewed commit.

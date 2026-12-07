@@ -87,6 +87,20 @@ class TestReleaseKey(unittest.TestCase):
         with self.assertRaisesRegex(R.ReleaseKeyError, "does not exist"):
             R.generate(self.t / "missing" / "k.key")
 
+    def test_a_junction_into_a_git_checkout_is_inside_it(self):
+        """M9 review m-2: a folder outside every checkout that is a junction into one leads the key into the tree."""
+        from tests.update_helpers import make_junction
+        other = self.t / "another-repo"
+        (other / ".git").mkdir(parents=True)
+        (other / "sub").mkdir()
+        link = self.t / "outside"
+        make_junction(other / "sub", link)
+        self.assertFalse(any((d / ".git").exists() for d in (link / "k.key").parents))   # not inside as written
+        self.assertTrue(R.in_git_tree(link / "k.key"))
+        with self.assertRaisesRegex(R.ReleaseKeyError, "Git checkout"):
+            R.generate(link / "k.key")
+        self.assertEqual(sorted(p.name for p in (other / "sub").iterdir()), [])
+
     def test_a_file_that_is_not_a_key_is_refused(self):
         for name, data in (("empty", b""), ("short", b"x" * 50), ("long", b"x" * 200),
                            ("public", struct.pack("<II", R.PUBLIC_MAGIC, 32) + b"\x01" * 96)):

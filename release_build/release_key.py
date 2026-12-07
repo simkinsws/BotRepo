@@ -120,9 +120,13 @@ class _Key:
 
 
 def in_git_tree(path):
-    """True when `path` lies inside a Git working tree (a .git file or folder in one of its parent folders)."""
-    p = Path(os.path.abspath(path))
-    return any((d / ".git").exists() for d in p.parents)
+    """True when `path` lies inside a Git working tree (a .git file or folder in one of its parent folders), as written
+    OR as resolved (os.path.realpath: a junction or a symbolic link outside the tree that leads into it counts as
+    inside). The file need not exist; its existing folders are resolved."""
+    for p in (Path(os.path.abspath(path)), Path(os.path.realpath(path))):
+        if any((d / ".git").exists() for d in p.parents):
+            return True
+    return False
 
 
 def _self_check(key, public):
