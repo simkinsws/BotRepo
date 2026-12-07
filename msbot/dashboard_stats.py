@@ -1,0 +1,231 @@
+"""Data layer of the V1 Dashboard and Mini Dashboard (F-15, roadmap M8). UI-framework independent: no UI, no host.
+
+`DashboardStats` turns the game frames the host's loop already has into one immutable `DashboardSnapshot`:
+- HP % and MP %: the existing vitals reader (`perception.vitals.bar_percent`, the customer's calibrated bar regions),
+  on every update, as the perception engine reads them;
+- current level, current EXP and EXP %, GROSS session EXP gained, EXP/hour, levels gained: the R5 status-bar reader
+  (`perception.stats.StatsReader`) and its `ExpTracker`, read at most every EXP_READ_INTERVAL_S.
+Every figure is passed on exactly as the tracker reports it: exact, a range, or partial (a lower bound). Nothing is
+estimated here; an unknown value is None, never 0. The only rules added are the two ends of the session the tracker
+cannot see (see `snapshot`). Mesos are NOT read (optional F-15 item, not implemented: they are not on the status bar).
+
+Threads: one loop thread calls update(); any thread may call snapshot() while it runs (the readers work outside the
+state lock, so a snapshot never waits for a frame to be read). start / stop / reset may come from any thread.
+Privacy and memory: a frame is read in RAM and no reference to it is kept after update() returns; nothing is written
+to disk; the state is a fixed set of numbers (the optional profiler keeps its own bounded samples)."""
+import logging
+import threading
+from dataclasses import dataclass
+
+import numpy as np
+
+from .config import VitalsConfig
+from .observation import Status
+from .perception.stats import GAP_MAX_S, ExpTracker, StatsReader, StatsReading
+from .perception.vitals import bar_percent
+
+log = logging.getLogger(__name__)
+
+EXP_READ_INTERVAL_S = 1 / 3   # EXP / level reads: about 3 Hz, the rate of R5's replay evidence (3 Hz: 41 / 41 sessions
+                              # identical; 1 Hz: 40 / 41). The tracker needs >= 1 Hz (a value needs 2 readings)
+STAGE_VITALS = "dashboard: hp/mp"       # optional profiler stages (msbot.stage_profile.StageProfiler)
+STAGE_EXP = "dashboard: exp/level"
+IDLE, RUNNING, STOPPED = "idle", "running", "stopped"
+
+
+@dataclass(frozen=True)
+class DashboardSnapshot:
+    """One immutable view of the session. None = unknown (never shown as 0). A range (lo, hi) holds the true figure;
+    hi None = partial, only the lower bound is known."""
+    state: str                        # "idle" (before start / after reset), "running", "stopped"
+    session_s: float | None           # session duration: start(now) -> the latest update (or snapshot's now; frozen
+                                      # at stop). None while idle
+    hp_pct: float | None              # HP % of the latest update; None when unreadable or not calibrated
+    mp_pct: float | None
+    hp_status: Status | None          # why: OK, NOT_CONFIGURED, EMPTY_OR_MISALIGNED (e.g. the damage animation), ...
+    mp_status: Status | None          # None before the first update
+    level: int | None                 # current level: the latest level read on the current EXP value (display only)
+    exp: int | None                   # current EXP value and EXP % (the latest CONFIRMED status-bar value)
+    exp_pct: float | None
+    exp_gained: int | None            # GROSS session EXP (a death's loss never deducted), only when EXACT
+    exp_gained_range: tuple | None    # (lo, hi): lo <= gross EXP <= hi; hi None while partial
+    exp_per_hour: float | None        # exp_gained per hour of session_s, only when exact
+    exp_per_hour_range: tuple | None  # exp_gained_range per hour of session_s (hi None while partial)
+    levels_gained: int | None         # level-ups, only when every step is determined
+    levels_gained_min: int | None     # level-ups the EXP establishes: a lower bound (= levels_gained when that is given)
+    unknown: bool                     # no confirmed EXP reading in this session yet: no EXP figure at all
+    partial: bool                     # only lower bounds: a stretch was not accounted. Not latched (it can clear)
+    excluded: int                     # tracker steps not (fully) accounted
+    unresolved: str | None            # why a figure is a range or partial; None when exact
+    exp_reads: int                    # status-bar reads in this session (rate-limited)
+    exp_reads_ok: int                 # ... of which gave the EXP and the percentage
+    read_errors: int                  # reader exceptions (contained: that value reads None)
+
+
+class DashboardStats:
+    """Session figures for the dashboard. Host contract: start(now) when the session starts (a new start, or reset(),
+    at every character change: another character reads like a death or a level-up); update(frame, now) with every
+    loop frame (BGR ndarray of the game client; at least 1 Hz); snapshot() from any thread; stop() at the end. `now` is
+    the host's monotonic clock in seconds, the same for every call. `vitals` is the customer's calibration
+    (`config.VitalsConfig`); without it HP / MP read NOT_CONFIGURED."""
+
+    def __init__(self, vitals=None, reader=None, confirm=2, exp_interval_s=EXP_READ_INTERVAL_S, profiler=None):
+        self.vitals = vitals if vitals is not None else VitalsConfig()
+        self.profiler = profiler          # optional msbot.stage_profile.StageProfiler: measurement only
+        self.exp_interval_s = exp_interval_s
+        self._reader = reader if reader is not None else StatsReader()
+        self._tracker = ExpTracker(confirm)
+        self._update_lock = threading.Lock()   # one update at a time (the reader keeps its label positions)
+        self._lock = threading.Lock()          # the session state (update writes it, snapshot reads it)
+        self._gen = 0
+        self._clear()
+
+    # ------------------------------------------------------------------------------------------------ control
+    def _clear(self):
+        self._gen += 1                    # an update still reading for the old session is discarded
+        self._state = IDLE
+        self._t_start = self._t_last = self._t_stop = self._next_exp = None
+        self._hp = self._mp = self._hp_status = self._mp_status = None
+        self._run_key = self._run_t = self._acct_from = None
+        self._errors = 0
+        self._tracker.reset()
+
+    def start(self, now):
+        """A new session at `now` (clears the previous one)."""
+        with self._lock:
+            self._clear()
+            self._state = RUNNING
+            self._t_start = self._t_last = self._next_exp = float(now)
+
+    def stop(self, now=None):
+        """End of the session: the figures stay, the duration is frozen at `now` (default: the latest update)."""
+        with self._lock:
+            if self._state == RUNNING:
+                self._t_stop = self._t_last if now is None else max(float(now), self._t_last)
+                self._state = STOPPED
+
+    def reset(self):
+        """Back to idle: every figure unknown until the next start()."""
+        with self._lock:
+            self._clear()
+
+    # ------------------------------------------------------------------------------------------------ reading
+    def update(self, frame, now):
+        """Read one frame: HP / MP always, the status bar when EXP_READ_INTERVAL_S has passed. False when ignored (not
+        running, or `now` earlier than the previous update). The frame is not kept."""
+        now = float(now)
+        with self._update_lock:
+            with self._lock:
+                if self._state != RUNNING or now < self._t_last:
+                    return False
+                gen, read_exp = self._gen, now >= self._next_exp
+                if read_exp:                       # about 3 Hz; after a stall one read, then the rate again
+                    self._next_exp += self.exp_interval_s
+                    if self._next_exp <= now:
+                        self._next_exp = now + self.exp_interval_s
+            usable = isinstance(frame, np.ndarray) and frame.ndim == 3
+            errors = []
+            vit = self._read_vitals(frame if usable else None, errors)
+            reading = self._read_exp(frame if usable else None, errors) if read_exp else None
+            with self._lock:
+                if self._gen != gen or self._state != RUNNING:
+                    return False                   # stopped or restarted meanwhile
+                first_error = bool(errors) and self._errors == 0
+                self._errors += len(errors)
+                self._t_last = max(self._t_last, now)
+                (self._hp, self._hp_status), (self._mp, self._mp_status) = vit
+                if reading is not None:
+                    self._feed(now, reading)
+            if first_error:                        # once per session; every failure is counted in read_errors
+                log.warning("dashboard read failed (counted, value unknown): %s", errors[0])
+            return True
+
+    def _timed(self):
+        prof = self.profiler
+        return (prof, prof.start()) if prof is not None else (None, None)
+
+    def _read_vitals(self, frame, errors):
+        prof, tok = self._timed()
+        try:
+            out = []
+            for kind, rect in (("hp", self.vitals.hp_rect), ("mp", self.vitals.mp_rect)):
+                if frame is None:
+                    out.append((None, Status.SKIPPED))
+                    continue
+                try:
+                    obs, st, _ = bar_percent(frame, rect, kind, self.vitals.min_column_fraction)
+                    out.append((None if obs is None else obs.percent, st))
+                except Exception as e:             # a broken reader never stops the loop: that value is unknown
+                    errors.append(f"{kind}: {type(e).__name__}: {e}")
+                    out.append((None, Status.ERROR))
+            return out
+        finally:
+            if tok is not None:
+                prof.stop(STAGE_VITALS, tok)
+
+    def _read_exp(self, frame, errors):
+        prof, tok = self._timed()
+        try:
+            return self._reader.read(frame)        # None / unusable frame: an unread reading (counts as a failed read)
+        except Exception as e:
+            errors.append(f"status bar: {type(e).__name__}: {e}")
+            return StatsReading(None, None, None, Status.ERROR, "reader failed")
+        finally:
+            if tok is not None:
+                prof.stop(STAGE_EXP, tok)
+
+    def _feed(self, now, reading):
+        """Under the lock. The tracker gets every read, failed ones too (an unread reading before a fall is evidence).
+        The run of identical values mirrors the tracker's candidate: its first read is when the accounting began."""
+        if reading.exp is not None and reading.pct_h is not None:
+            key = (reading.exp, reading.pct_h)
+            if key != self._run_key:
+                self._run_key, self._run_t = key, now
+        self._tracker.update(now, reading)
+        if self._acct_from is None and self._tracker.start is not None:
+            self._acct_from = self._run_t
+
+    # ------------------------------------------------------------------------------------------------ snapshot
+    def snapshot(self, now=None):
+        """The current figures (any thread). `now` (host clock) extends a running session's duration past the latest
+        update. Passed on from the tracker unchanged, except at the two ends of the session it cannot see, where an
+        unaccounted stretch over the tracker's own GAP_MAX_S makes the figures partial (lower bounds), never exact:
+        - the first confirmed EXP value was first read more than GAP_MAX_S after start(): gains before it are unknown;
+        - the current EXP value was last read more than GAP_MAX_S before the session's end (now): gains since are
+          unknown. Not latched: it clears when the value is read again (as the tracker's own partial flag)."""
+        with self._lock:
+            if self._state == IDLE:
+                return DashboardSnapshot(IDLE, None, None, None, None, None, None, None, None, None, None, None, None,
+                                         None, None, True, False, 0, None, 0, 0, 0)
+            if self._state == STOPPED:
+                end = self._t_stop
+            else:
+                end = self._t_last if now is None else max(float(now), self._t_last)
+            state, session = self._state, end - self._t_start
+            s = self._tracker.summary(now=end)
+            last_read = None if self._tracker.current is None else self._tracker.current[3]
+            hp, mp, hps, mps, errors = self._hp, self._mp, self._hp_status, self._mp_status, self._errors
+            late = None if self._acct_from is None else self._acct_from - self._t_start
+        known = s.start is not None
+        rng, exact, levels, partial = s.exp_gained_range, s.exp_gained, s.levels_gained, s.partial
+        reasons = [s.unresolved] if s.unresolved else []
+        if known:
+            stale = end - last_read
+            ends = ([f"EXP first read {late:.1f} s after the session start"] if late > GAP_MAX_S else []) + \
+                   ([f"EXP not read for the last {stale:.1f} s"] if stale > GAP_MAX_S else [])
+            if ends:
+                rng, exact, levels, partial = (rng[0], None), None, None, True
+                reasons += ends
+
+        def per_hour(v):
+            return None if v is None or session <= 0 else v * 3600.0 / session
+        cur = s.current
+        return DashboardSnapshot(
+            state=state, session_s=session, hp_pct=hp, mp_pct=mp, hp_status=hps, mp_status=mps,
+            level=None if cur is None else cur[0], exp=None if cur is None else cur[1],
+            exp_pct=None if cur is None else cur[2], exp_gained=exact, exp_gained_range=rng,
+            exp_per_hour=per_hour(exact),
+            exp_per_hour_range=None if rng is None or session <= 0 else (per_hour(rng[0]), per_hour(rng[1])),
+            levels_gained=levels, levels_gained_min=s.levels_gained_min if known else None, unknown=not known,
+            partial=partial, excluded=s.excluded, unresolved="; ".join(reasons) or None, exp_reads=s.frames,
+            exp_reads_ok=s.frames_read, read_errors=errors)
