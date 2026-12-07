@@ -53,6 +53,38 @@ def guard_keys(cfg):
     return sorted(k for k in names if k in SCAN)
 
 
+# Review M-1 (2026-12-07): ONE process-wide latch of an unrecoverable native fault. AGENTS.md: a fault inside native
+# code is NEVER treated as safe to continue (the lab session tool exits with code 5). It is set the moment the
+# application sees one: the Smart Patrol run's own native-fault stop (app_run.NATIVE_FAULT_STOP), the run's R-B8 (built,
+# loaded or running: Diagnostics.fatal / on_fatal), or the display R-B8 (MainWindow._sync_rb8). Nothing clears it within
+# the process: every later input Start (all input modes) and every R-B8 (re)start is refused; restart the application.
+_native_lock = threading.Lock()
+_native_fault = None
+
+
+def latch_native_fault(reason):
+    """Latch the process-wide native fault (any thread). True for the first call only."""
+    global _native_fault
+    with _native_lock:
+        if _native_fault is not None:
+            return False
+        _native_fault = str(reason or "native fault")
+    log.critical("NATIVE FAULT latched for this process (%s): no game input and no R-B8 until the application is "
+                 "restarted", _native_fault)
+    return True
+
+
+def native_fault():
+    """The reason of the latched native fault, or None."""
+    with _native_lock:
+        return _native_fault
+
+
+def native_fault_refusal(reason):
+    return (f"An unrecoverable fault happened inside the native recognition code ({reason}). Game input and R-B8 "
+            f"monster recognition stay off: restart the application. No input is sent.")
+
+
 from ..confirmations import RequestBroker
 from .. import release
 from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allowed
@@ -598,6 +630,10 @@ class FarmPanel(QGroupBox):
         if not mode_allowed(mode):                       # F-13: release offers Smart Patrol only (fail closed)
             log.warning("START FARM refused: mode %r is not available in this configuration", mode)
             self.warn("This mode is not available in this version."); return
+        fault = native_fault()
+        if fault is not None and mode in INPUT_MODES:   # M-1: never input again in this process after a native fault
+            log.error("START FARM refused: native fault latched (%s)", fault)
+            self.warn(native_fault_refusal(fault)); return
         w = self.main.worker
         if w is None or not w.running:
             self.warn("Press START (capture) first."); return
@@ -864,12 +900,17 @@ class FarmPanel(QGroupBox):
 
     def _new_rb8(self, native):
         """The R-B8 Diagnostics of ONE Smart Patrol input run (the lab tool's: the catalog, the cache, native as
-        resolved)."""
+        resolved). Refused after a native fault (M-1); its own native fault latches it at once (on_fatal)."""
+        fault = native_fault()
+        if fault is not None:
+            raise RuntimeError(native_fault_refusal(fault))
         import os
         from pathlib import Path
         from rb8.diagnostics import DEFAULT_CATALOG, Diagnostics
-        return Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.main.store.root / "rb8_cache",
-                           native=bool(native))
+        d = Diagnostics(Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.main.store.root / "rb8_cache",
+                        native=bool(native))
+        d.on_fatal = latch_native_fault
+        return d
 
     def _sp_refuse(self, why):
         log.warning("START FARM refused (Smart Patrol): %s", str(why).replace(chr(10), " ")); self.warn(why)
@@ -967,11 +1008,20 @@ class FarmPanel(QGroupBox):
             if shown is not None and getattr(shown, "running", False):
                 shown.stop()                            # the display-only R-B8 pauses: the run owns one (rb8_active)
             rb8 = sp["rb8"] = self.rb8_factory(res.native)
-            if rb8.load() is None:
+            loaded = rb8.load()
+            fatal = getattr(rb8, "fatal", None)
+            if fatal:                                   # M-1: a native fault while loading (the self-test)
+                latch_native_fault(fatal)
+                return self._sp_abort(native_fault_refusal(fatal))
+            if loaded is None:
                 raise RuntimeError(getattr(rb8, "error", None) or "R-B8 catalog unavailable")
             rb8.map_profile(mid)
         except Exception as e:
             log.exception("Smart Patrol R-B8 not loaded")
+            from ..perception.native_match import NativeFault
+            if isinstance(e, NativeFault):              # M-1: never continue after a fault inside native code
+                latch_native_fault(e)
+                return self._sp_abort(native_fault_refusal(e))
             return self._sp_abort(f"R-B8 monster recognition could not be loaded ({type(e).__name__}: {e}). No input "
                                   f"is sent.")
         eng = getattr(self.main, "engine", None)
@@ -1014,6 +1064,10 @@ class FarmPanel(QGroupBox):
         the emergency stop. Short text, no path."""
         self._note = why
         text = str(why or "")
+        from ..smart_patrol.app_run import NATIVE_FAULT_STOP
+        if text.startswith(NATIVE_FAULT_STOP):          # M-1: latched the moment the run reports it
+            sp = self._sp
+            latch_native_fault((getattr(sp.get("rb8"), "fatal", None) if sp else None) or text)
         if text.startswith(self.PUSH_NOT):
             return
         t = self.settings_model.alert_topic.strip()
@@ -1085,6 +1139,10 @@ class FarmPanel(QGroupBox):
         self._disarm_guard()                             # after the loop released its keys: the guard sends nothing
         sp, self._sp = self._sp, None
         if sp is not None:
+            fatal = getattr(sp.get("rb8"), "fatal", None)
+            from ..smart_patrol.app_run import NATIVE_FAULT_STOP
+            if fatal or str(reason).startswith(NATIVE_FAULT_STOP):   # M-1: the run's native-fault stop
+                latch_native_fault(fatal or reason)
             try:
                 self.lab.end()
             except Exception:
@@ -1203,6 +1261,12 @@ class FarmPanel(QGroupBox):
         pin = self._pin                                     # F2: the input mode's game window was closed (or replaced)
         if pin is not None and s.running and (pin[0].hwnd != pin[1] or not pin[0].api.exists(pin[1])):
             msg = "game window closed - bot STOPPED, all keys released. Open the game, then press Start to continue."
+            self.stop_farm(msg); self._note = msg
+            s = self.loop.snapshot()
+        fault = native_fault()                              # M-1: never input after a native fault (any input mode)
+        if fault is not None and s.running and s.mode in INPUT_MODES:
+            from ..smart_patrol.app_run import NATIVE_FAULT_STOP
+            msg = f"{NATIVE_FAULT_STOP} ({fault}) - bot STOPPED, all keys released. Restart the application."
             self.stop_farm(msg); self._note = msg
             s = self.loop.snapshot()
         sp = self._sp                                       # F-13 completion: the Smart Patrol input run

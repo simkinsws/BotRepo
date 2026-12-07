@@ -382,8 +382,14 @@ class MainWindow(QMainWindow):
         return not walking
 
     def _sync_rb8(self):
-        """Exclusive recognition source: R-B8 on -> the engine's monster search off, and back. Idempotent."""
-        on = self.rb8_active()
+        """Exclusive recognition source: R-B8 on -> the engine's monster search off, and back. Idempotent.
+        Review M-1: a native fault (this R-B8's own, or the process-wide latch, msbot.ui.farm_panel) stops it and it is
+        never started again in this process."""
+        from .farm_panel import latch_native_fault, native_fault
+        fatal = getattr(self.rb8, "fatal", None) if self.rb8 is not None else None
+        if isinstance(fatal, str) and fatal:
+            latch_native_fault(fatal)
+        on = self.rb8_active() and native_fault() is None
         ident = self.map_identity() if on else None
         self._rb8_map = ident["id"] if ident else None
         if self.engine is not None:              # F-13 completion: a Smart Patrol input run keeps it off (its R-B8)

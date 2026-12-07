@@ -180,6 +180,7 @@ class _Panel(_Base):
         super().setUp()
         env = configuration(); env.start(); self.addCleanup(env.stop)              # development: no release
         LV.end(); LV.set_account(None); self.addCleanup(LV.end); self.addCleanup(LV.set_account, None)
+        p = mock.patch.object(FP, "_native_fault", None); p.start(); self.addCleanup(p.stop)   # M-1: per test only
         self.calls, self.runs, self.run_start_error, self.search_at_start = [], [], None, None
         self.rb8s = []
 
@@ -533,6 +534,102 @@ class TestStopPaths(_Panel):
                     self.assert_stopped(run, f"emergency stop: {why}")
                 finally:
                     self.w.farm.estop.reset()
+
+
+class TestNativeFaultLatch(_Panel):
+    """Review M-1 (2026-12-07): ONE process-wide latch of an unrecoverable native fault (farm_panel.latch_native_fault).
+    Once set, every later input Start (all input modes, native off too) is refused before anything is built, and no
+    R-B8 is (re)started. Nothing clears it within the process (the tests restore it: _Panel.setUp)."""
+
+    def refused_before_anything(self, fault):
+        """Every input mode refused with the latch's text; no lab check, guard, keyboard, F12 or run."""
+        f = self.w.farm
+        n_guards, n_kb = len(self.guards), self.kb.call_count
+        for mode in ("smart_patrol", "movement_only", "attack"):
+            with self.subTest(mode):
+                f.mode.setCurrentIndex(f.mode.findData(mode)); self.calls.clear()
+                f.start_farm()
+                self.assertEqual(self.warned.call_args[0][0], FP.native_fault_refusal(fault))
+                # nothing asked, nothing built (a previous, already stopped run is told to stop again: the existing
+                # restart rule at the top of start_farm, idempotent)
+                self.assertIn(self.calls, ([], ["run.stop"]))
+                self.assertEqual((len(self.guards), self.kb.call_count), (n_guards, n_kb))
+                self.assertIsNone(f.loop); self.assertIsNone(f._sp); self.assertIsNone(f.guard)
+                self.assertFalse(self.f12_on())
+        f.mode.setCurrentIndex(f.mode.findData("smart_patrol"))
+
+    def test_m1_the_runs_native_fault_stop_refuses_every_later_input_start(self):
+        w = self.make(); f = w.farm
+        self.assertIsNone(FP.native_fault())                           # no fault: no latch, Start works
+        run = self.started()
+        self.rb8s[-1].fatal = "NativeFault: access violation in the pre-pass"
+        run.own_stop(AR.NATIVE_FAULT_STOP)                             # the run's own stop (notify -> the panel)
+        self.assertEqual(FP.native_fault(), "NativeFault: access violation in the pre-pass")   # latched at once
+        self.assert_stopped(run, AR.NATIVE_FAULT_STOP)
+        f.settings_model.set("sp_native", False)                       # native switched off: still refused
+        self.refused_before_anything(FP.native_fault())
+        self.assertEqual(FP.native_fault(), "NativeFault: access violation in the pre-pass")   # never cleared
+
+    def test_m1_a_fault_while_r_b8_loads_refuses_and_latches(self):
+        w = self.make(); f = w.farm
+
+        class Faulted(Rb8):
+            def load(self):
+                self.calls.append("rb8.load"); self.fatal = "native self-test failed: access violation"
+                return None
+        f.rb8_factory = lambda native: (self.rb8s.append(Faulted(self.calls, native)), self.rb8s[-1])[1]
+        f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0],
+                         FP.native_fault_refusal("native self-test failed: access violation"))
+        self.nothing_built(guard=True, begun=True, keyboard=True)       # aborted in the stop order, no key
+        self.assertNotIn("run.new", self.calls)
+        self.refused_before_anything("native self-test failed: access violation")
+
+    def test_m1_a_native_fault_exception_while_loading_latches(self):
+        from msbot.perception.native_match import NativeFault
+        w = self.make(); f = w.farm
+
+        class Raising(Rb8):
+            def load(self):
+                raise NativeFault("fault inside native code")
+        f.rb8_factory = lambda native: Raising(self.calls, native)
+        f.start_farm()
+        self.assertEqual(FP.native_fault(), "fault inside native code")
+        self.nothing_built(guard=True, begun=True, keyboard=True)
+        self.refused_before_anything("fault inside native code")
+
+    def test_m1_r_b8_reports_its_fault_the_panel_stops_the_run_and_builds_no_r_b8(self):
+        w = self.make(); f = w.farm
+        real = f._new_rb8(True)                                        # the real Diagnostics (not loaded)
+        self.assertIs(real.on_fatal, FP.latch_native_fault)            # its own fault latches at once
+        run = self.started()
+        real.on_fatal("NativeFault: from the R-B8 thread")             # (the run has not seen it yet)
+        self.assert_stopped(run, AR.NATIVE_FAULT_STOP)                 # the panel stops it on its next refresh
+        with self.assertRaises(RuntimeError):
+            f._new_rb8(False)                                           # no R-B8 is built any more
+        self.refused_before_anything("NativeFault: from the R-B8 thread")
+
+    def test_m1_the_display_r_b8_is_never_started_after_the_fault(self):
+        from msbot.ui.main_window import MainWindow
+
+        def fake(rb8):
+            m = mock.Mock(); m.rb8_active.return_value = True; m.map_identity.return_value = None
+            m.engine = None; m.worker = None; m.rb8 = rb8; m.settings_model.diagnostic_recording = False
+            m.profile.monster_interval_s = 0.2; m.store.root = self.store.root
+            return m
+        ok = fake(mock.Mock(running=False, fatal=None))
+        MainWindow._sync_rb8(ok); ok.rb8.start.assert_called_once()     # no fault: started as before
+        own = fake(mock.Mock(running=True, fatal="NativeFault: display R-B8"))
+        MainWindow._sync_rb8(own)                                       # its own fault: latched, stopped
+        self.assertEqual(FP.native_fault(), "NativeFault: display R-B8")
+        own.rb8.stop.assert_called_once(); own.rb8.start.assert_not_called()
+        for rb8 in (None, mock.Mock(running=False, fatal=None)):        # after the fault: nothing built or started
+            m = fake(rb8)
+            with mock.patch("rb8.diagnostics.Diagnostics") as built:
+                MainWindow._sync_rb8(m)
+            built.assert_not_called(); self.assertIs(m.rb8, rb8)
+            if rb8 is not None:
+                rb8.start.assert_not_called()
 
 
 class TestNotifications(_Panel):
