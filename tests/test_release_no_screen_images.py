@@ -7,7 +7,8 @@ environment variable says (msbot.release.may_write_screen_images). Each writer r
   the start-up-check snapshot (msbot.diagnostics.save_snapshot, and MainWindow.diagnostics that calls it),
   the farm-run recorder (msbot.farm.recorder.FarmRecorder),
   the Lie Detector screenshot (FarmPanel.on_lie_detector - the stop, the alarm and the push still happen),
-  the R-B8 session recorder and its evidence frames (rb8.diagnostics.Recorder / Diagnostics.start, MainWindow._sync_rb8),
+  the R-B8 session recorder and its evidence frames (rb8.diagnostics.Recorder / Diagnostics.start, MainWindow._sync_rb8;
+  the app's Smart Patrol run asks it for the TEXT measurements only, which never contain an image),
   the every-frame recorder (msbot.diag_record.DiagRecorder).
 Every release case runs twice: MSBOT_RELEASE=1 from source, and a simulated frozen build with MSBOT_RELEASE=0. Both set
 every recording variable and feed the writers a "recording on" setting where they take one. cv2.imwrite / imencode /
@@ -267,8 +268,12 @@ class TestLieDetectorScreenshot(_Tmp):
 
 
 # ----------------------------------------------------------------------------- the R-B8 recorder and its evidence
+def detections(rec):
+    return sum(m["detections"] for m in rec.maps.values())
+
+
 class TestRb8Recording(_Tmp):
-    def run_diagnostics(self, record_dir, wait_for):
+    def run_diagnostics(self, record_dir, wait_for, **kw):
         """Diagnostics.start with an explicit record_dir and evidence on every frame; a missing catalog (R-B8 then
         shows nothing, as designed) - only the recording matters here."""
         cat = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, cat, True)
@@ -278,7 +283,7 @@ class TestRb8Recording(_Tmp):
         def frame():
             n["i"] += 1
             return IMG, n["i"], time.monotonic(), 5.0
-        d.start(frame, lambda: None, interval_s=0.02, record_dir=record_dir, evidence_every_s=1e-6)
+        d.start(frame, lambda: None, interval_s=0.02, record_dir=record_dir, evidence_every_s=1e-6, **kw)
         end = time.monotonic() + 10
         while not wait_for(d, n) and time.monotonic() < end:
             time.sleep(0.02)
@@ -318,6 +323,55 @@ class TestRb8Recording(_Tmp):
         want = encoded(".jpg", IMG, [cv2.IMWRITE_JPEG_QUALITY, 90])
         self.assertTrue(all(f.read_bytes() == want for f in ev))
         self.assertTrue(all(c[2] == [cv2.IMWRITE_JPEG_QUALITY, 90] for c in calls["imwrite"]))
+
+    def test_text_only_writes_the_measurements_and_never_an_image_in_every_configuration(self):
+        """F-13 completion A4 / B22: the app's Smart Patrol run asks for the TEXT measurements only (metrics.jsonl,
+        summary.json) - also in release. Evidence on every frame is requested and must be ignored: before / after
+        scan, no image file, no evidence folder, no cv2 image call."""
+        for kind in RELEASE_KINDS + ("development",):
+            root = self.root(kind)
+            self.assertEqual(list(root.rglob("*")), [], kind)                           # before
+            with configuration(kind), image_spy() as calls:
+                rec, frames = self.run_diagnostics(root / "rb8", lambda d, n: d.recorder is not None
+                                                   and detections(d.recorder) >= 3, record_text_only=True)
+                direct = RD.Recorder(root / "direct", evidence_every_s=1e-6, text_only=True)
+                direct.detection(RD.Result(1, time.monotonic(), "999", "ok", 4, (), {}, 100.0), 5.0, IMG)
+                direct.close()
+            self.assertIsNotNone(rec, kind); self.assertGreaterEqual(detections(rec), 3, kind)
+            self.assertEqual((rec.ev_n, direct.ev_n, rec.ev_every, direct.ev_every), (0, 0, None, None), kind)
+            files = sorted((p.parent.parent.name, p.name) for p in root.rglob("*") if p.is_file())
+            self.assertEqual(files, [("direct", "metrics.jsonl"), ("direct", "summary.json"),
+                                     ("rb8", "metrics.jsonl"), ("rb8", "summary.json")], kind)    # after
+            self.assertEqual([p for p in root.rglob("*") if p.is_dir() and p.name == "evidence"], [], kind)
+            self.assertEqual(calls, {"imwrite": [], "imencode": [], "VideoWriter": []}, kind)
+            for f in root.rglob("*"):
+                if f.is_file():
+                    self.assertNotIn(f.suffix.lower(), (".jpg", ".jpeg", ".png", ".bmp", ".mp4", ".avi"), kind)
+            lines = [json.loads(x) for x in next((root / "rb8").iterdir()).joinpath("metrics.jsonl")
+                     .read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(lines and all(x.get("evidence") is None for x in lines if x["k"] == "det"), kind)
+
+    def test_without_text_only_the_release_refusal_is_unchanged(self):
+        for kind in RELEASE_KINDS:
+            with configuration(kind):
+                with self.assertRaises(PermissionError):
+                    RD.Recorder(self.root(kind) / "rb8", evidence_every_s=None, text_only=False)
+
+    def test_a_byte_limit_stops_the_metrics_file_with_one_line_and_says_so(self):
+        root = self.root("cap")
+        with configuration("frozen build"):
+            rec = RD.Recorder(root / "rb8", limits={"bytes": 400}, text_only=True)
+            for i in range(50):
+                rec.note("x", {"i": i, "pad": "p" * 20})
+            out = rec.close()
+        text = (rec.dir / "metrics.jsonl").read_text(encoding="utf-8")
+        rows = [json.loads(x) for x in text.splitlines()]
+        self.assertEqual(rows[-1], {"k": "truncated", "reason": "byte limit 400 reached"})
+        self.assertEqual([r for r in rows if r["k"] == "truncated"], rows[-1:])           # once
+        self.assertLessEqual(len(text.encode("utf-8")) - len(json.dumps(rows[-1])) - 1, 400)
+        self.assertEqual(out["truncated"], "byte limit 400 reached")
+        self.assertEqual(json.loads((rec.dir / "summary.json").read_text(encoding="utf-8"))["truncated"],
+                         "byte limit 400 reached")
 
     def sync(self, root):
         fake = mock.Mock(); fake.rb8_active.return_value = True; fake.map_identity.return_value = None

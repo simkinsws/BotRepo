@@ -42,7 +42,9 @@ DEFAULT_CATALOG = default_catalog()
 
 def _may_record():
     """msbot.release.may_write_screen_images(): False in the release configuration, where R-B8 runs in RAM only and
-    writes nothing (no session folder, metrics, summary or evidence frame). Development / lab: True, as before."""
+    writes nothing (no session folder, metrics, summary or evidence frame) - unless the host asks for the TEXT-ONLY
+    measurements (Recorder text_only / Diagnostics.start record_text_only: metrics.jsonl and summary.json, never an
+    image). Development / lab: True, as before."""
     from msbot import release
     return release.may_write_screen_images()
 
@@ -93,17 +95,24 @@ class Recorder:
     metrics.jsonl lines - "det" (capture ms, detection ms, map, status, refs, boxes, evidence frame), "show" (age of
     the analysed picture and of the result when the overlay presents it), "res" (process CPU cores, RAM MB, 1 s);
     optional evidence: every `evidence_every_s` one JPEG of the analysed frame (boxes are in the "det" line);
-    summary.json on stop (median / p95 per measure, CPU / RAM over time, per-map counts)."""
+    summary.json on stop (median / p95 per measure, CPU / RAM over time, per-map counts).
+    text_only (F-13 completion A4, 2026-12-07; the app's Smart Patrol run): the TEXT measurements only - metrics.jsonl
+    and summary.json - in EVERY configuration, the release one included; never an evidence frame or its folder
+    (evidence_every_s is ignored), and the evidence write point still asks the release rule (_may_record)."""
 
-    def __init__(self, root, evidence_every_s=None, limits=None):
-        """limits (optional): {"series": samples kept in RAM per measure, "lines": lines of metrics.jsonl,
-        "evidence": evidence frames} - the bounds of this ONE recording; None = unlimited, as lab recordings always
-        were. Release configuration: PermissionError, before anything is created (_may_record)."""
-        if not _may_record():
+    def __init__(self, root, evidence_every_s=None, limits=None, text_only=False):
+        """limits (optional): {"series": samples kept in RAM per measure, "lines": lines of metrics.jsonl, "bytes":
+        bytes of metrics.jsonl, "evidence": evidence frames} - the bounds of this ONE recording; None = unlimited, as
+        lab recordings always were. Release configuration without text_only: PermissionError, before anything is
+        created (_may_record)."""
+        if not text_only and not _may_record():
             from msbot import release
             raise PermissionError(f"no R-B8 session recording: {release.NO_SCREEN_IMAGES}")
         lim = limits or {}
         self.series_max, self.lines_max, self.evidence_max = lim.get("series"), lim.get("lines"), lim.get("evidence")
+        self.bytes_max, self.text_only, self.truncated, self.nbytes = lim.get("bytes"), bool(text_only), None, 0
+        if self.text_only:
+            evidence_every_s = None                                            # never an image, in any configuration
         self.dir = Path(root) / time.strftime("%Y%m%d-%H%M%S"); self.dir.mkdir(parents=True, exist_ok=True)
         self.f = open(self.dir / "metrics.jsonl", "a", encoding="utf-8"); self.lock = threading.Lock()
         self.ev_every, self.ev_last, self.ev_n = evidence_every_s, -1e9, 0
@@ -116,12 +125,19 @@ class Recorder:
 
     def _w(self, d):
         with self.lock:
-            if self.f.closed or (self.lines_max is not None and self.lines > self.lines_max):
+            if self.f.closed or (self.lines_max is not None and self.lines > self.lines_max) or \
+                    (self.truncated is not None and self.bytes_max is not None):
                 return
             self.lines += 1
             if self.lines_max is not None and self.lines > self.lines_max:    # once: say that it stopped growing
                 d = {"k": "truncated", "reason": f"line limit {self.lines_max} reached"}
-            self.f.write(json.dumps(d) + "\n")
+                self.truncated = d["reason"]
+            line = json.dumps(d) + "\n"
+            if self.bytes_max is not None and self.nbytes + len(line) > self.bytes_max:   # once, the same way
+                self.truncated = f"byte limit {self.bytes_max} reached"
+                line = json.dumps({"k": "truncated", "reason": self.truncated}) + "\n"
+            self.nbytes += len(line)
+            self.f.write(line)
 
     def detection(self, r, capture_ms, image):
         ev = None
@@ -185,6 +201,8 @@ class Recorder:
                    "maps": self.maps, "evidence_frames": self.ev_n}
             if native is not None:
                 out["native"] = native                          # which pre-pass path ran, and why
+            if self.truncated is not None:
+                out["truncated"] = self.truncated               # metrics.jsonl stopped growing at a limit
             self.f.close()
         (self.dir / "summary.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
         log.info("R-B8 session saved: %s %s", self.dir, json.dumps(out)[:400])
@@ -311,18 +329,22 @@ class Diagnostics:
         return Result(frame_id, time.monotonic(), map_id, status, nrefs, mons, heights, ms, frame_t)
 
     # ------------------------------------------------------------------ background thread
-    def start(self, get_frame, get_map_id, interval_s=0.2, record_dir=None, evidence_every_s=None, record_limits=None):
+    def start(self, get_frame, get_map_id, interval_s=0.2, record_dir=None, evidence_every_s=None, record_limits=None,
+              record_text_only=False):
         """get_frame() -> (image, frame_id, capture time, capture ms) or None (no new frame); get_map_id() -> map id
         or None. record_dir: session measurements (Recorder) go there - None: nothing is written; evidence_every_s:
-        also save frames; record_limits: bounds of this recording (None = unlimited, see Recorder)."""
+        also save frames; record_limits: bounds of this recording (None = unlimited, see Recorder);
+        record_text_only: the Recorder's text measurements only, in every configuration - never an image (the app's
+        Smart Patrol run, F-13 completion A4)."""
         if self._thread is not None:
             return
         from msbot.perception.native_match import NativeFault
         self._stop.clear()
-        if record_dir and not _may_record():            # release: R-B8 works in RAM, nothing is written
+        if record_dir and not record_text_only and not _may_record():   # release: R-B8 works in RAM, nothing written
             log.info("R-B8 session not recorded: the release configuration writes no screen images")
             record_dir = None
-        self.recorder = Recorder(record_dir, evidence_every_s, record_limits) if record_dir else None
+        self.recorder = (Recorder(record_dir, None if record_text_only else evidence_every_s, record_limits,
+                                  text_only=record_text_only) if record_dir else None)
 
         def loop():
             last_id = None
