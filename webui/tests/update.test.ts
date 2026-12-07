@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, UPDATE_STATES, closeIn,
-  closing, confirmDialog, normalizeUpdate, notice, percent, shouldAutoCheck, unavailable, wantsState, type UpdateInfo }
-  from "../src/screens/update/model.ts";
+  closing, confirmDialog, normalizeUpdate, notice, percent, restarts, shouldAutoCheck, unavailable, wantsState,
+  type UpdateInfo } from "../src/screens/update/model.ts";
 
 const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, progress: null,
                            error: null };
@@ -52,9 +52,16 @@ test("notice: available offers Install... and Later; the steps are busy without 
 });
 
 test("notice: the outcome - installed and closing, failed (retry), rolled back and manual (dismiss only)", () => {
-  const r = notice(at({ state: "ready", available_version: "1.0.1" }))!;
-  assert.equal(r.tone, "ok"); assert.deepEqual(r.actions, ["close_now"]); assert.match(r.text, /Start it again/);
-  assert.match(r.text, /previous version comes back/);
+  const ready = at({ state: "ready", available_version: "1.0.1" });
+  const r = notice(ready)!;
+  assert.equal(r.tone, "ok"); assert.deepEqual(r.actions, ["close_now"]); assert.match(r.text, /restarts now/);
+  assert.match(r.text, /previous version comes back/); assert.equal(restarts(ready), true);
+  const noRestart = at({ state: "ready", available_version: "1.0.1", error: { code: "relaunch",
+    message: "Version 1.0.1 is installed, but MS Farm Bot could not restart by itself. Start it again from the Start menu." } });
+  const nr = notice(noRestart)!;
+  assert.equal(nr.tone, "ok"); assert.deepEqual(nr.actions, ["close_now"]); assert.match(nr.text, /Start it again/);
+  assert.doesNotMatch(nr.text, /restarts now/); assert.equal(restarts(noRestart), false);
+  assert.equal(restarts(offer), false); assert.equal(restarts(null), false);
   const f = notice(at({ state: "failed", error: { code: "package", message: "The update package was refused." } }))!;
   assert.equal(f.tone, "bad"); assert.equal(f.text, "The update package was refused."); assert.deepEqual(f.actions, ["retry", "dismiss"]);
   const rb = notice(at({ state: "failed", error: { code: "rolled_back", message: "Version 1.0.1 could not start." } }))!;
@@ -76,6 +83,7 @@ test("confirmDialog: only for an offer; the version and the notes as plain text"
   assert.match(d.text, /You have version 1\.0\.0\./);
   assert.match(d.text, /What's new in 1\.0\.1:\nWhat's new:\n- faster/);
   assert.match(d.text, /signature/); assert.match(d.text, /settings, profiles and calibration are kept/);
+  assert.match(d.text, /restarts by itself/);
   assert.match(confirmDialog({ ...offer, notes: "  " })!.text, /No release notes\./);
   assert.match(confirmDialog({ ...offer, notes: "<b>x</b>" })!.text, /<b>x<\/b>/);       // text, never HTML
   for (const u of [null, base, at({ state: "available" }), at({ state: "downloading", available_version: "1.0.1" })])

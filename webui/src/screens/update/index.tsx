@@ -8,8 +8,9 @@
    - Once a map is open the page asks for the state, then checks once by itself (update.check) when updates are
      available in this build. Idle, a quiet check, "up to date" and "not available in this build" show nothing.
    - "ready" (installed, pending its first start): the page closes the application through the normal close (app.quit)
-     after a short countdown, or at once with Close now; the user starts it again and the launcher starts the new
-     version (or the previous one when the new one cannot start).
+     after a short countdown, or at once with Restart now. The launcher Python started waits for that close, then
+     starts the new version (or the previous one when the new one cannot start). With the error "relaunch" the
+     launcher could not be started: the card says so and the user starts the app again.
    - While a question is open the card is inert, as the rest of the page. A failure in this card never takes the rest
      of the app down (the boundary shows nothing). */
 import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
@@ -19,8 +20,8 @@ import { Card } from "@/components/ui/card";
 import { act, confirmLocal, send, subscribe } from "@/bridge/client";
 import { useApp, useNow, usePrompts, useWindowSize } from "@/bridge/hooks";
 import { cn } from "@/lib/utils";
-import { ASK_START, AUTO_START, closeIn, closing, confirmDialog, notice, normalizeUpdate, shouldAutoCheck, wantsState,
-  type AutoCheck, type Notice, type NoticeAction, type Tries, type UpdateInfo } from "./model";
+import { ASK_START, AUTO_START, closeIn, closing, confirmDialog, notice, normalizeUpdate, restarts, shouldAutoCheck,
+  wantsState, type AutoCheck, type Notice, type NoticeAction, type Tries, type UpdateInfo } from "./model";
 
 const TONE: Record<Notice["tone"], string> = {
   info: "border-primary/45", ok: "border-success/45", warn: "border-warning/50", bad: "border-danger/55",
@@ -97,7 +98,8 @@ function UpdateCard() {
     else if (a === "close_now") { quitSent.current = true; void act("Close MS Farm Bot", "app.quit"); }
   };
   const label: Record<NoticeAction, string> = {
-    install: "Install...", later: "Later", retry: "Try again", dismiss: "Dismiss", close_now: "Close now",
+    install: "Install...", later: "Later", retry: "Try again", dismiss: "Dismiss",
+    close_now: restarts(u) ? "Restart now" : "Close now",
   };
   const I = n.busy ? Loader2 : n.tone === "ok" ? CircleCheck : n.tone === "info" ? Download : AlertTriangle;
   return (
@@ -109,7 +111,9 @@ function UpdateCard() {
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold leading-snug">{n.title}</div>
             <div className="whitespace-pre-line break-words text-[12.5px] leading-snug text-foreground/85">{n.text}</div>
-            {left != null && left > 0 && <div className="mt-1 text-[11.5px] text-faint">Closing in {left} s</div>}
+            {left != null && left > 0 && (
+              <div className="mt-1 text-[11.5px] text-faint">{restarts(u) ? "Restarting" : "Closing"} in {left} s</div>
+            )}
           </div>
         </div>
         {n.progress != null && (

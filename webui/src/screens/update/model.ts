@@ -10,7 +10,7 @@ export type UpdateStateName = (typeof UPDATE_STATES)[number];
 
 /** error.code values Python sends; an unknown code is still shown with its message. */
 export type UpdateErrorCode = "unavailable" | "farming" | "signature" | "manifest" | "package" | "apply" |
-  "manual_required" | "changed" | "rolled_back" | "error";
+  "manual_required" | "changed" | "rolled_back" | "error" | "relaunch";
 export interface UpdateError { code: string; message: string }
 
 /** channel "update" (a full payload every time) */
@@ -53,6 +53,10 @@ export const unavailable = (u: UpdateInfo | null) => !!u && u.error?.code === "u
 /** The app closes right after these: the notice stays visible above everything else. */
 export const closing = (u: UpdateInfo | null) => !!u && (u.state === "installing" || u.state === "ready");
 
+/** Installed, and the launcher was started to restart the app once it has closed ("ready" without the "relaunch"
+    error). With that error the user starts the app again. */
+export const restarts = (u: UpdateInfo | null) => !!u && u.state === "ready" && u.error?.code !== "relaunch";
+
 export type NoticeAction = "install" | "later" | "retry" | "dismiss" | "close_now";
 export interface Notice {
   tone: "info" | "ok" | "warn" | "bad";
@@ -87,8 +91,9 @@ export function notice(u: UpdateInfo | null): Notice | null {
       return n("info", `Installing version ${v}`, "MS Farm Bot closes when the update is installed.", [], true);
     case "ready":
       return n("ok", `Version ${v} installed`,
-               "MS Farm Bot closes now to finish the update. Start it again from the Start menu. If the new version " +
-               "cannot start, the previous version comes back by itself.", ["close_now"]);
+               (restarts(u) ? "MS Farm Bot restarts now to finish the update."
+                            : u.error?.message ?? "MS Farm Bot closes now. Start it again from the Start menu.") +
+               " If the new version cannot start, the previous version comes back by itself.", ["close_now"]);
     case "failed": {
       const code = u.error?.code ?? "error";
       const final = code === "manual_required" || code === "rolled_back";
@@ -110,8 +115,8 @@ export function confirmDialog(u: UpdateInfo | null): { title: string; text: stri
     title: `Install version ${u.available_version}?`,
     text: [`You have version ${u.current_version}.`, notes,
            "The update is downloaded and its signature and contents are checked before anything is installed. " +
-           "Farming must be stopped. MS Farm Bot then closes; start it again to finish. Your settings, profiles " +
-           "and calibration are kept."].join("\n\n"),
+           "Farming must be stopped. MS Farm Bot then restarts by itself. Your settings, profiles and calibration " +
+           "are kept."].join("\n\n"),
     confirm: `Install ${u.available_version}`,
   };
 }
@@ -121,7 +126,8 @@ export const ASK_STATE_MS = 3000;        // ask for the state at most this often
 export const ASK_TRIES = 5;              // then stop asking (e.g. the app has no update commands): no log spam
 export const AUTO_RETRY_MS = 30000;      // a refused automatic check (e.g. a question was open) is tried again later
 export const AUTO_TRIES = 3;
-export const CLOSE_AFTER_S = 5;          // "ready": the page closes the app (app.quit) after this countdown
+export const CLOSE_AFTER_S = 3;          // "ready": the page closes the app (app.quit) after this countdown; the
+                                         // launcher Python started then restarts it
 
 export interface Tries { tries: number; last: number }
 export interface AutoCheck extends Tries { done: boolean }
