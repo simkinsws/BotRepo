@@ -115,6 +115,10 @@ test("contract: app payload", () => {
   assert.equal(a.current_map, "2");
   assert.equal(normalizeApp({ phase: "main", maps: [], current_map: "100040000" })!.current_map, "100040000");
   assert.equal(normalizeApp({ phase: "other" }), null);
+  // release fails closed (F-13 review minor 2): only an explicit false is the development / lab configuration
+  assert.equal(a.release, false);
+  for (const r of [true, undefined, null, 0, "false"])
+    assert.equal(normalizeApp({ phase: "main", maps: [], release: r })!.release, true, String(r));
 });
 
 test("contract and toasts: notify", () => {

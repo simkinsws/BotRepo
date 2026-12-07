@@ -58,7 +58,9 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   const fresh = freshness(snap, now); const stale = fresh?.text ?? null;
   const model = fromSnapshot(snap);
   const lab = snap.lab || !!app?.lab;
-  const release = !!app?.release;              // F-13: the customer build - Smart Patrol only, no FarmLoop edges
+  // F-13: the customer build - Smart Patrol only, no FarmLoop edges. Fail closed: until the app info says development
+  // (release false), the mode selector and the farming-area screen stay hidden.
+  const release = app?.release !== false;
   const changeMap = app?.phase === "main" || snap.change_map;
   const latched = !!snap.view.estop;
   const silentMs = Math.max(0, now - snap.recv);
