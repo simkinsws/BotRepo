@@ -160,6 +160,10 @@ class TestCalibrationGolden(unittest.TestCase):
         self.assertEqual(st["selection"], [1, 2, 30, 9])
         h["calib.test"]({})
         self.assertFalse(ctx.pushes[-1][1]["frame"]["raw"])                 # the Test drawing (display only)
+        m = ctx.pushes[-1][1]["message"]                                    # 0.1.3 W2a: its text, and its data
+        self.assertTrue(m["text"].startswith("Capture: OK")); self.assertFalse(m["error"])
+        self.assertEqual(set(m["result"]), {"status", "player", "name", "hp", "mp", "frame_size"})
+        self.assertEqual(m["result"]["player"]["facing"], "left")
 
     def test_frame_wider_than_the_limit_is_scaled_for_the_page(self):
         uri, scale = CC.png_uri(np.zeros((10, 4000, 3), np.uint8), CC.MAX_FRAME_W)

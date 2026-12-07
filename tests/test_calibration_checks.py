@@ -180,6 +180,52 @@ class TestNameTag(unittest.TestCase):
         self.assertFalse(said.extra["check"]["feet_set"])
 
 
+RESULT_KEYS = {"status", "player", "name", "hp", "mp", "frame_size"}
+PLAYER_KEYS = {"facing", "x", "top", "feet_y", "confidence", "status"}
+
+
+class TestTestResult(unittest.TestCase):
+    """'Test on this frame' keeps its text and adds what the engine found as data (gap 5)."""
+    CHAR = (640, 400, "left")
+
+    def test_found_character_name_and_bars(self):
+        p = S.profile().with_template(character_key("name"), name_template())
+        fl = flow(p, name_scene(self.CHAR))
+        said = fl.test()
+        self.assertFalse(said.error)
+        self.assertTrue(said.text.startswith("Capture: OK"))
+        r = said.extra["result"]
+        json.dumps(r)                                                   # page data: JSON as it is sent
+        self.assertEqual(set(r), RESULT_KEYS)
+        self.assertEqual(r["status"], "OK")
+        pl = r["player"]
+        self.assertEqual(set(pl), PLAYER_KEYS)
+        x, feet = S.expected_player(self.CHAR)
+        self.assertEqual((pl["facing"], pl["x"], pl["feet_y"], pl["status"]), ("left", x, feet, "OK"))
+        self.assertEqual(pl["top"], 400 + S.HEAD[1])
+        self.assertGreaterEqual(pl["confidence"], 0.9)
+        self.assertEqual(set(r["name"]), {"x", "y", "dx"})
+        self.assertAlmostEqual(r["name"]["dx"], r["name"]["x"] - x, places=1)
+        self.assertGreater(r["name"]["y"], feet)                         # under the feet
+        self.assertEqual(r["hp"], {"percent": 100.0, "status": "OK"})
+        self.assertEqual(r["mp"], {"percent": 100.0, "status": "OK"})
+        self.assertEqual(r["frame_size"], [S.W, S.H])
+
+    def test_nothing_found(self):
+        fl = flow(Profile(), S.scene(char=None, monsters=()))
+        r = fl.test().extra["result"]
+        self.assertEqual(set(r), RESULT_KEYS)
+        self.assertIsNone(r["player"]); self.assertIsNone(r["name"])
+        self.assertIsNone(r["hp"]); self.assertIsNone(r["mp"])             # not calibrated: no reading
+        self.assertNotEqual(r["status"], "OK")
+
+    def test_a_misplaced_bar_reports_its_status(self):
+        p = replace(S.profile(), vitals=replace(S.profile().vitals, hp_rect=(20, 300, 120, 310)))
+        r = flow(p, S.scene()).test().extra["result"]
+        self.assertEqual(r["hp"]["status"], "EMPTY_OR_MISALIGNED")
+        self.assertIsNone(r["hp"]["percent"])
+
+
 class TestTexts(unittest.TestCase):
     def test_name_tag_is_recommended_and_the_head_how_to(self):
         from msbot.calibration_flow import TARGET_HOW, TARGET_SHORT, TARGETS

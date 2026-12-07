@@ -22,7 +22,8 @@ Selection checks of release 0.1.3 (W2 part 2a; no recognition-engine change, no 
   head-specific words; one template match per selection (head_problem);
 - the name tag's text must lie inside the engine's OWN name search window under the recognised head (name_window:
   engine.NAME_WIN_*, built as engine._name_step builds it), else the engine could never find it there.
-A refusal carries its numbers in Say.extra["check"] (the page can show them)."""
+A refusal carries its numbers in Say.extra["check"] (the page can show them); 'Test on this frame' carries what the
+engine found as data in Say.extra["result"] (observation_result), next to its unchanged text."""
 import time
 from collections import namedtuple
 from dataclasses import replace
@@ -32,10 +33,12 @@ import numpy as np
 
 from .config import NAME_RE, MonsterConfig, character_key, crop, monster_key, validate
 from .engine import NAME_WIN_DOWN, NAME_WIN_UP, NAME_WIN_X
+from .observation import Status
 from .perception.auto_template import FEET_RANGE, MAX_HITS, hits
 from .perception.character import detect_character
 from .perception.matching import split_mask
 from .perception.monsters import detect_monsters
+from .perception.name_tag import centre as name_centre
 
 TARGETS = [
     ("mon_quick", "Monster - QUICK SETUP: drag a ~10x10 box on its most distinctive part (e.g. the eye), near your "
@@ -137,6 +140,47 @@ def head_problem(frame, t):
 def name_window(player):
     """The engine's name search window under a directly matched head, exactly as engine._name_step builds it."""
     return (player.x - NAME_WIN_X, player.feet_y - NAME_WIN_UP, player.x + NAME_WIN_X, player.feet_y + NAME_WIN_DOWN)
+
+
+# ---------------------------------------------------------------------------------------------- structured results
+def _value(status):
+    return getattr(status, "value", status)
+
+
+def player_summary(o):
+    """The recognised character of an Observation as page data (None when it was not found)."""
+    pl = o.player
+    if pl is None:
+        return None
+    return {"facing": pl.facing, "x": round(float(pl.x), 1), "top": round(float(pl.box[1]), 1),
+            "feet_y": round(float(pl.feet_y), 1), "confidence": round(float(pl.confidence), 4),
+            "status": _value(o.player_status)}
+
+
+def name_summary(o, threshold):
+    """The name tag the engine found on this Observation (its best match at or above the profile's name threshold,
+    the engine's own test), or None. dx = name centre - character x (None without a character)."""
+    if o.name_box is None or threshold is None or o.name_score < threshold:
+        return None
+    x, y = name_centre(o.name_box)
+    return {"x": round(float(x), 1), "y": round(float(y), 1),
+            "dx": None if o.player is None else round(float(x - o.player.x), 1)}
+
+
+def vital_summary(v, status):
+    """An HP / MP reading as page data; None when no reading was attempted (not calibrated, perception skipped)."""
+    if _value(status) in (Status.NOT_CONFIGURED.value, Status.SKIPPED.value):
+        return None
+    return {"percent": None if v is None else round(float(v.percent), 1), "status": _value(status)}
+
+
+def observation_result(o, profile):
+    """'Test on this frame' as data (additive to its text): what the engine found on the frozen frame. "status" is
+    the character status (also when no character was found)."""
+    return {"status": _value(o.player_status), "player": player_summary(o),
+            "name": name_summary(o, profile.character.name_threshold),
+            "hp": vital_summary(o.hp, o.hp_status), "mp": vital_summary(o.mp, o.mp_status),
+            "frame_size": [int(v) for v in o.frame_size]}
 
 
 def _unanswered_confirm(title, text):
@@ -599,4 +643,5 @@ class CalibrationFlow:
             lines.insert(1, "Perception is skipped for this frame (see capture status).")
         from .overlay import draw_observation
         self.view = draw_observation(self.frame, o)
-        return self._say("\n".join(lines))
+        # 0.1.3 W2a: the same observation as data for the page (additive; the text above is unchanged)
+        return self._say("\n".join(lines), extra={"result": observation_result(o, p)})
