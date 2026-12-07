@@ -20,6 +20,9 @@ import { NAV, SCREENS, SETTINGS_NAV, Screen, isScreen, type PageKey } from "./sc
    its default export is mounted once at the app root, in both phases. It subscribes to its own channels. */
 const plugins = import.meta.glob<{ default?: ComponentType }>("./screens/calibration/index.tsx", { eager: true });
 const Plugin = Object.values(plugins)[0]?.default ?? null;
+/* The same pattern for the update notice (webui/src/screens/update/index.tsx, optional; channel "update"). */
+const updatePlugins = import.meta.glob<{ default?: ComponentType }>("./screens/update/index.tsx", { eager: true });
+const UpdatePlugin = Object.values(updatePlugins)[0]?.default ?? null;
 
 function Waiting() {
   return (
@@ -156,6 +159,7 @@ export default function App() {
         {choosing ? <MapChooser app={app} /> : snap ? <Main snap={snap} app={app} /> : <Waiting />}
       </div>
       {Plugin && <div id="app-plugins"><Plugin /></div>}
+      {UpdatePlugin && <div id="app-update"><UpdatePlugin /></div>}
       <PromptHost footer={choosing ? undefined : <ModalFooter latched={!!snap?.view.estop} />} />
       <Toaster />
     </CtlCtx.Provider>
