@@ -98,6 +98,7 @@ from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allo
 SP_INPUT = "smart_patrol"                       # the Smart Patrol run WITH game input (app_run.INPUT_MODE)
 from . import prompts as P
 from .settings_binding import bind
+from .shell.status_view import SP_CLASSIC as SP_CLASSIC_TEXT     # pure module (no widgets): one copy of the text
 
 class FarmPanel(QGroupBox):
     def __init__(self, main):
@@ -756,8 +757,7 @@ class FarmPanel(QGroupBox):
 
     # ---- Smart Patrol (F-13 slice 1 + completion; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md)
     SP_NO_MAP = "Smart Patrol has no map data for this map yet. No input is sent."
-    SP_CLASSIC = ("Smart Patrol runs only on the Cosmic client. The game client is set to or identified as Classic "
-                  "(Settings > Game client). No input is sent.")
+    SP_CLASSIC = SP_CLASSIC_TEXT                       # a client identified as Classic (status_view: its own tile)
 
     def _sp_catalog(self):
         """The geometry catalog Smart Patrol reads: the window's own (lab), else one opened once here."""

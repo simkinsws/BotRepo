@@ -412,7 +412,8 @@ class TestM4ClassicAndUnknownClientKeepThePackPath(Base):
         """M-4 in a Smart Patrol mode (a release build always is): a set-up opened from the pack chooser (the game
         window back, `size`) shows the legacy lines - the Maps page without a Smart Patrol map status (maps.tsx then
         shows the selected set-up, as in 0.1.2), the Map check tile "Setup: <set-up> - not connected", the F-13 Smart
-        Patrol tile and the pack header."""
+        Patrol tile and the pack header. The Smart Patrol tile of a client identified as Classic: CHANGED in 0.1.3
+        (finding 6) to its own true line, "Cosmic client only" with SP_CLASSIC; a client not identified: as in 0.1.2."""
         s.grab = lambda: (game_client.observe(size), game(size=size))[1]
         pack = next(p for p in self.packs if not maplib.is_unknown(p) and s.monsters(p))
         s.set_ticks(pack.id, [s.monsters(pack)[0]["id"]])
@@ -426,7 +427,10 @@ class TestM4ClassicAndUnknownClientKeepThePackPath(Base):
         self.assertIsNone(MF.sp_status(w))
         t = self.tiles(w)
         self.assertEqual(t["map"], ("Not checked", f"Setup: {pack.name} - not connected"))     # not "Classic profile"
-        self.assertEqual(t["area"], ("No map geometry", "Smart Patrol cannot run here"))       # F-13, as in 0.1.2
+        if game_client.client() == game_client.CLASSIC:                                         # finding 6
+            self.assertEqual(t["area"], ("Cosmic client only", w.farm.SP_CLASSIC))
+        else:
+            self.assertEqual(t["area"], ("No map geometry", "Smart Patrol cannot run here"))   # F-13, as in 0.1.2
         self.assertEqual(self.attached()[-1][2], f"Map: {pack.name} ({pack.region})" +
                          (maplib.DRAFT_SUFFIX if pack.draft else ""))
         return w
@@ -747,6 +751,9 @@ class TestFinding6ClassicIdentifiedBySize(_Panel):
         from msbot.ui.page_data import PageData
         page = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
         self.assertEqual(page.smart_patrol()["map_refusal"], f.SP_CLASSIC)           # where SP_NO_MAP shows
+        from msbot.ui.shell.facade import AppFacade
+        tiles = {t.key: (t.value, t.sub) for t in AppFacade(w).view().tiles}
+        self.assertEqual(tiles["area"], ("Cosmic client only", f.SP_CLASSIC))       # the Smart Patrol tile
         self.calls.clear(); self.warned.reset_mock()
         f.start_farm()
         self.assertEqual(self.warned.call_args[0][0], f.SP_CLASSIC)
