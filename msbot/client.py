@@ -2,8 +2,8 @@
 whole core (user, 2026-12-07: one installer, one launcher, one UI and one core serve both clients).
 
 client() -> "cosmic" | "classic" | None (not known yet), resolved on every call in this order:
-  1. the developer lab launcher forces Cosmic, exactly as before (lab_forced(): the ONE lab reader it uses,
-     msbot.maplib.lab_mode - so the installed-build rule for lab mode reaches this module by changing that function);
+  1. the developer lab launcher forces Cosmic, exactly as before (lab_forced(): msbot.release.lab_mode, the one
+     lab-mode rule - an installed build is never lab mode, so there the client is always 2. or 3.);
   2. the user's manual choice (Settings, "Game client": Cosmic or Classic);
   3. automatic: the game window's CLIENT size as the capture layer last measured it (capture.WindowSource.grab calls
      observe(); no second window search): 800x600 = Cosmic, 1366x768 = Classic. Any other size, no window yet, or the
@@ -24,6 +24,7 @@ Threads: observe() runs on the capture thread, the setters on the UI thread; eac
 reads work from any thread. Cheap: a few lookups per call, so readers call it per frame."""
 import logging
 
+from . import release
 from .config import CLASSIC_SIZE, COSMIC_SIZE
 
 log = logging.getLogger("msbot.client")
@@ -40,9 +41,9 @@ _size = None                               # (w, h) of the game window's client 
 
 
 def lab_forced():
-    """True when the developer lab launcher runs this process: Cosmic, as before. The one lab reader of this module."""
-    from .maplib import lab_mode
-    return lab_mode()
+    """True when the developer lab launcher runs this process (a development checkout; never an installed build):
+    Cosmic, as before. The one lab reader of this module: msbot.release.lab_mode, the one lab-mode rule."""
+    return release.lab_mode()
 
 
 def observe(size):

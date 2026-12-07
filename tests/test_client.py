@@ -15,7 +15,7 @@ from unittest import mock
 import cv2
 
 from msbot import capture as C
-from msbot import client, maplib
+from msbot import client, maplib, release
 from msbot.config import UNKNOWN_MAP_ID, ConfigStore, game_sizes
 from msbot.engine import PerceptionEngine
 from msbot.observation import CaptureStatus
@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
 
     def setUp(self):
         env = mock.patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
-        os.environ.pop("MSBOT_LAB", None)
+        os.environ.pop("MSBOT_LAB", None); os.environ.pop(release.RELEASE_ENV, None)
         reset(); self.addCleanup(reset)
 
 
@@ -70,10 +70,16 @@ class TestResolution(Base):
         with mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
             self.assertEqual((client.client(), client.source(), client.variant()), ("cosmic", "lab", "cosmic"))
         self.assertEqual(client.client(), "classic")
-        with mock.patch.object(maplib, "lab_mode", return_value=True) as lab:   # the forcing reads maplib.lab_mode only
+        with mock.patch.object(release, "lab_mode", return_value=True) as lab:  # the forcing reads release.lab_mode only
             self.assertEqual(client.client(), "cosmic"); lab.assert_called()
-        with mock.patch.object(maplib, "lab_mode", return_value=False), mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
+        with mock.patch.object(release, "lab_mode", return_value=False), mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
             self.assertEqual(client.client(), "classic")
+
+    def test_an_installed_build_is_never_forced_by_the_lab_variable(self):
+        client.observe((1366, 768))
+        with mock.patch.dict(os.environ, {"MSBOT_LAB": "1", release.RELEASE_ENV: "1"}):
+            self.assertEqual((client.client(), client.source()), ("classic", "automatic"))
+            client.observe((800, 600)); self.assertEqual((client.client(), client.source()), ("cosmic", "automatic"))
 
     def test_describe(self):
         client.observe((800, 600))
@@ -244,8 +250,10 @@ class TestInputUntouched(Base):
             self.assertNotIn("from .. import client", s, f)
         tree = ast.parse((ROOT / "msbot/client.py").read_text(encoding="utf-8"))
         imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        imported |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        self.assertEqual(imported, {"logging", "config", "maplib"})          # nothing of input, gates or the UI
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ImportFrom):                                 # "from .config import" / "from . import x"
+                imported |= {n.module} if n.module else {a.name for a in n.names}
+        self.assertEqual(imported, {"logging", "release", "config"})          # nothing of input, gates or the UI
 
     def test_cosmic_identified_without_the_lab_still_refuses_input(self):
         from msbot.farm import input as inp
