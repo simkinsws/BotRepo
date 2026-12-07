@@ -21,7 +21,7 @@ from .calibration import CalibrationDialog
 from .farm_panel import FarmPanel
 from .. import release
 from . import prompts as P
-from ..settings_model import NO_KEY_MODES, SettingsModel
+from ..settings_model import NO_KEY_MODES, SMART_PATROL_MODES, SettingsModel
 from .settings_binding import bind
 from .game_overlay import GameOverlay, heights_for
 from .widgets import ImageView
@@ -62,19 +62,26 @@ class MainWindow(QMainWindow):
         bind(self.settings_model, "overlay", self.overlay_chk, "check")      # before set_overlay: the model is current
         self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
         self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
-        # D49/D50: passive static map geometry on the debug overlay - Cosmic lab only, display only, OFF by default.
+        # D49/D50: passive static map geometry on the debug overlay - display only, OFF by default.
         # Geometry from the generic catalog (geometry_catalog/), identity from the catalog titles (title_check, F1/F2);
-        # no map pack involved.
+        # no map pack involved. F-13 completion (2026-12-07): the geometry layer and the live title identity exist in
+        # EVERY configuration and run for the Cosmic lab or an identified Cosmic client (titles_on): the title identity
+        # is Smart Patrol's map identity, and the Smart Patrol overlay layer reuses the geometry drawing. The geometry
+        # toggle, the R-B8 display, the map-title calibration and its user title store stay lab-only.
         from .. import maplib
-        self.geometry = None; self.geometry_chk = None; self.geo_title = None; self.rb8_chk = None; self.rb8 = None
+        from ..geometry import GeometryLayer
+        from ..geometry_catalog import Catalog
+        from ..title_check import TitleConfirmer
+        self.geometry_chk = None; self.rb8_chk = None; self.rb8 = None
         self._rb8_map = None
         self.sp_dry = None                      # Smart Patrol stage 1 dry run (MSBOT_SMART_PATROL_DRY=1; logs only)
         if maplib.lab_mode():
-            from ..geometry import GeometryLayer
-            from ..geometry_catalog import Catalog
-            from ..title_check import TitleConfirmer
             from ..map_titles import MapTitleStore
-            self.geometry = GeometryLayer(Catalog(user_titles=MapTitleStore())); self.geo_title = TitleConfirmer()
+            self.geometry = GeometryLayer(Catalog(user_titles=MapTitleStore()))
+        else:
+            self.geometry = GeometryLayer(Catalog())
+        self.geo_title = TitleConfirmer()
+        if maplib.lab_mode():
             self.geometry_chk = QCheckBox("Show map geometry")
             self.geometry_chk.setToolTip("Cosmic lab, display only: draws the map's static floors and ropes on the "
                                          "minimap when the map is identified by its title and the alignment is verified.")
@@ -316,9 +323,52 @@ class MainWindow(QMainWindow):
             return
         ov.follow(hwnd, tuple(rect))
         loop = self.farm.loop
-        obs, heights = self._overlay_monsters(r)
-        ov.set_data(obs, self.farm.cfg, loop.snapshot() if loop is not None else None, heights,
-                    geometry=self._geometry_for(r))
+        snap = loop.snapshot() if loop is not None else None
+        obs, heights = self._overlay_monsters(r, loop, snap)
+        res = getattr(loop, "resolved", None)                  # a Smart Patrol input run: ITS attack range
+        ov.set_data(obs, getattr(res, "farm_cfg", None) or self.farm.cfg, snap, heights,
+                    geometry=self._geometry_for(r), patrol=self._patrol_overlay(r, loop, snap))
+
+    def _patrol_overlay(self, r, loop, snap):
+        """F-13 completion: the Smart Patrol overlay layer, or None when no Smart Patrol mode is in use (the FarmLoop
+        edges are drawn then, as before). A dict: draw = the map's floors / ropes at the RUN's registration offset
+        (msbot.geometry.draw_geometry, the geometry layer's drawing) plus the run's plan (current platform, the leg's
+        rope, the goal platform) - only while the run's registration score is >= localize.CARRY_MIN_FE, else None -
+        and text (a short status line). Display only: nothing here reaches the run."""
+        from ..smart_patrol.app_run import INPUT_MODE, SmartPatrolRun
+        run = loop if isinstance(loop, SmartPatrolRun) else None
+        mode = snap.mode if run is not None and snap is not None and snap.running else self.settings_model.mode
+        if run is None and mode not in SMART_PATROL_MODES:
+            return None
+        out = {"draw": None, "text": None}
+        if run is None or snap is None or not snap.running or snap.mode != INPUT_MODE:
+            return out
+        from ..geometry import draw_geometry
+        from ..smart_patrol.localize import CARRY_MIN_FE
+        plan = snap.plan or {}; off = plan.get("offset"); score = snap.reg_score
+        mm = r.obs.minimap; rect = mm.rect if mm is not None else None
+        if rect is None or off is None or score is None or score < CARRY_MIN_FE:
+            out["text"] = "Smart Patrol: map alignment not confirmed - nothing drawn"
+            return out
+        try:
+            geo = self.geometry.catalog.geometry(run.map_id)
+            dx, dy = float(off[0]), float(off[1])
+            d = draw_geometry(geo["floors"], geo["ropes"], rect, dx, dy)
+            world = getattr(getattr(run, "ctl", None), "world", None)
+            here, goal, rope = plan.get("platform"), plan.get("goal"), plan.get("rope")
+            segs = getattr(world, "segs", {}) if world is not None else {}
+            ropes = [(x["x"], x["top"], x["bottom"]) for x in (world.g["ropes"] if world is not None else ())
+                     if x["i"] == rope]
+            d["here"] = draw_geometry(segs.get(here, ()), (), rect, dx, dy)["floors"]
+            d["goal"] = draw_geometry(segs.get(goal, ()) if goal != here else (), (), rect, dx, dy)["floors"]
+            d["rope"] = draw_geometry((), ropes, rect, dx, dy)["ropes"]
+        except Exception:                                    # display only: never break the window
+            log.exception("Smart Patrol overlay layer failed")
+            return out
+        out["draw"] = d
+        out["text"] = f"Smart Patrol: {plan.get('state') or '-'} on platform {here}" + (
+            f", rope {rope}" if rope is not None else "") + (f", goal {goal}" if goal is not None else "")
+        return out
 
     # ---------------------------------------------------------------- R-B8 diagnostics (lab, display only)
     def rb8_active(self):
@@ -336,8 +386,8 @@ class MainWindow(QMainWindow):
         on = self.rb8_active()
         ident = self.map_identity() if on else None
         self._rb8_map = ident["id"] if ident else None
-        if self.engine is not None:
-            self.engine.monster_search = not on
+        if self.engine is not None:              # F-13 completion: a Smart Patrol input run keeps it off (its R-B8)
+            self.engine.monster_search = not on and not self.farm.monster_search_held()
         if on and (self.rb8 is None or not self.rb8.running):
             import os
             if self.rb8 is None:
@@ -377,10 +427,24 @@ class MainWindow(QMainWindow):
         elif not on and self.sp_dry is not None and self.sp_dry.running:
             self.sp_dry.stop()
 
-    def _overlay_monsters(self, r):
+    def _overlay_monsters(self, r, loop=None, snap=None):
         """(observation, heights) for the OVERLAY only. In R-B8 mode a copy of the observation carries the R-B8 boxes;
-        r.obs itself (what the farm loop and the guards use) is never changed."""
+        r.obs itself (what the farm loop and the guards use) is never changed. F-13 completion: while a Smart Patrol
+        input run runs, the boxes are the RUN's latest R-B8 result from its snapshot (the overlay never calls
+        presented(): that measure belongs to the run's own log row)."""
         heights = heights_for(self.profile)
+        from ..smart_patrol.app_run import INPUT_MODE, SmartPatrolRun
+        if isinstance(loop, SmartPatrolRun) and snap is not None and snap.running and snap.mode == INPUT_MODE:
+            m = snap.monsters
+            if not m:
+                return replace(r.obs, monsters=(), monsters_status=Status.OK,
+                               monsters_detail="Smart Patrol run: no R-B8 picture yet"), heights
+            age = time.monotonic() - m["frame_t"] if m.get("frame_t") is not None else 0.0
+            obs = replace(r.obs, monsters=tuple(m.get("boxes") or ()), monsters_status=Status.OK,
+                          monsters_detail=f"R-B8 (Smart Patrol run, {m.get('status')})",
+                          monsters_fresh=m.get("frame") == r.obs.frame_id, monsters_frame_id=m.get("frame"),
+                          monsters_age_s=round(max(0.0, age), 3))
+            return obs, dict(heights, **(m.get("heights") or {}))
         res = self.rb8.latest() if self.rb8 is not None and self.rb8.running else None
         if res is None or res.map_id != self._rb8_map:
             return r.obs, heights
@@ -392,7 +456,7 @@ class MainWindow(QMainWindow):
                       monsters_age_s=round(age, 3))
         return obs, dict(heights, **res.heights)
 
-    GEO_CLIENT = "cosmic"                                # the geometry layer exists in the Cosmic lab only
+    GEO_CLIENT = "cosmic"                                # the client of the title identity and the geometry layer
 
     def set_geometry(self, on):
         """Geometry toggle. Switching ON re-opens the catalog and regenerates its index if the files changed (refresh
@@ -441,10 +505,31 @@ class MainWindow(QMainWindow):
         dlg.exec()
         return dlg
 
+    def titles_on(self):
+        """F-13 completion: the live title identity runs for the Cosmic lab launcher or an identified Cosmic client
+        (msbot.client), in every configuration; never for Classic or an unidentified client."""
+        from .. import client as game_client
+        from .. import maplib
+        return self.geo_title is not None and self.geometry is not None and (maplib.lab_mode() or game_client.is_cosmic())
+
+    def live_map(self):
+        """F-13 completion, Smart Patrol's generic map identity (FarmPanel.sp_identity): (title status, map id - only
+        when VERIFIED -, the ids that HAVE a recognition title) of the live title check, or None when it does not run
+        (titles_on is False: Classic, not identified, or not connected)."""
+        if not self.titles_on() or self.worker is None or not self.worker.running:
+            return None
+        from ..geometry_catalog import recognition_titles
+        st = self.geo_title.state
+        titled = frozenset(m for m, _ in recognition_titles(self.geometry.catalog, self.GEO_CLIENT))
+        return st.status, (st.map_id if st.verified else None), titled
+
     def _observe_map(self, r):
-        """Lab: the OBSERVED map identity (client, catalog map id) from the title check on every new picture
-        (title_check throttles itself to CHECK_S). Display only: the map guard and the farm logic do not use it."""
-        if self.geo_title is None or self.geometry is None:
+        """The OBSERVED map identity (client, catalog map id) from the title check on every new picture (title_check
+        throttles itself to CHECK_S), while titles_on(). Display, and since F-13 completion Smart Patrol's map identity
+        (FarmPanel.sp_identity); the FarmLoop map guard does not use it."""
+        if not self.titles_on():
+            if self.geo_title is not None and self.geo_title.state.status != "NONE":
+                self.geo_title.reset("not a Cosmic client")
             return
         mm = r.obs.minimap; rect = mm.rect if mm is not None else None
         if rect is None:
@@ -454,9 +539,10 @@ class MainWindow(QMainWindow):
         self.geo_title.update(r.image, recognition_titles(self.geometry.catalog, self.GEO_CLIENT), rect)
 
     def map_observed(self):
-        """{client, id, label, status, reason, geometry} of the observed map (lab), or None. id only when VERIFIED.
-        Display only - not the selected setup, not a farming or safety decision."""
-        if self.geo_title is None or self.geometry is None:
+        """{client, id, label, status, reason, geometry} of the observed map (titles_on: the lab or an identified Cosmic
+        client), or None. id only when VERIFIED. Display only - not the selected setup, not a farming or safety
+        decision."""
+        if not self.titles_on():
             return None
         st, cat = self.geo_title.state, self.geometry.catalog
         mid = st.map_id if st.verified else None
