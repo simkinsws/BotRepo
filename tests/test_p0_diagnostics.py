@@ -8,7 +8,9 @@ Covered (brief C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/p0_installed/diag_
      draw ms that match the work done, bounded samples, stats().
   1. / 2. The app's Smart Patrol run: obs_age_ms = decision time - observation time, facing and player_x on every
      rb8_log row and the profile value; calibration facts in summary.json that match the profile; the app's thread
-     groups and the WebEngine keys in the summary; the release configuration still writes text only."""
+     groups and the WebEngine keys in the summary; the release configuration still writes text only.
+  A3. The added work per tick / frame, measured (printed) and bounded (< 0.2 ms median).
+Item 6 (POLL_STATS, the Qt main thread) is in tests/test_p0_poll_stats.py."""
 import os
 import subprocess
 import sys
@@ -382,6 +384,62 @@ class TestReleaseWritesNoImage(unittest.TestCase):
         self.assertTrue(files)
         for f in files:                                                               # only text files
             self.assertIn(f.suffix, (".json", ".jsonl"), f)
+
+
+# ----------------------------------------------------------------------------------------------------- A3 cost
+def median_us(fn, n=5000):
+    costs = []
+    for _ in range(n):
+        a = time.perf_counter(); fn(); costs.append(time.perf_counter() - a)
+    costs.sort()
+    return costs[len(costs) // 2] * 1e6, costs[int(0.95 * len(costs))] * 1e6
+
+
+class TestCost(unittest.TestCase):
+    """A3: the added work per decision tick (app run) and per frame (VisionWorker) is far below 0.2 ms (median)."""
+
+    def test_per_tick_added_work_of_the_app_run(self):
+        import json
+        from dataclasses import replace
+        from smart_patrol_sim_vitals import CombatGame
+        from msbot.smart_patrol import app_run as AR
+        o, _, _ = CombatGame("100040000", 1, contact_dmg=0.0, **CombatGame.MEASURED).observe()
+        o = replace(o, t=99.9)
+        p = SP.StageProfiler()
+
+        def added():
+            a = AR._ms_since(getattr(o, "t", None), 100.0); p.value(AR.OBS_AGE, a)
+            pl = getattr(o, "player", None)
+            return {"obs_age_ms": a, "facing": getattr(pl, "facing", None), "player_x": AR._num(getattr(pl, "x", None))}
+        base = {"t": 12.345, "age_ms": 412.3, "status": "ok", "frame": 1234, "det_ms": 201.4, "boxes": 3}
+        extra = added()
+        med, p95 = median_us(added)
+        d_with, _ = median_us(lambda: json.dumps(dict(base, **extra)))
+        d_without, _ = median_us(lambda: json.dumps(base))
+        total = med + max(0.0, d_with - d_without)
+        print(f"\nA3 app run added work per tick: median {med:.1f} us (p95 {p95:.1f}) + the row's 3 extra fields "
+              f"{max(0.0, d_with - d_without):.1f} us = {total:.1f} us")
+        self.assertLess(total, 200.0)
+
+    def test_per_frame_added_work_of_the_vision_worker(self):
+        import msbot.engine as E
+        w = E.VisionWorker(FakeSource(0), FakeEngine(), draw=lambda img, o: img)
+
+        def added():                                                                  # the statements _run gained
+            p0 = time.perf_counter(); p1 = time.perf_counter(); p2 = time.perf_counter()
+            drawn = bool(w.draw and p0 is not None); p3 = time.perf_counter()
+            vs = w._vs
+            vs["grab"].append((p1 - p0) * 1000.0); vs["process"].append((p2 - p1) * 1000.0)
+            if drawn:
+                vs["draw"].append((p3 - p2) * 1000.0)
+        med, p95 = median_us(added)
+        w._vs = w._new_vision_window()
+        for _ in range(150):                                                          # one window: 30 fps x 5 s
+            added()
+        t = time.perf_counter(); w._vision_window(5.0, 150); close_us = (time.perf_counter() - t) * 1e6
+        print(f"\nA3 VisionWorker added work per frame: median {med:.1f} us (p95 {p95:.1f}); window close every "
+              f"{E.STATS_EVERY_S:.0f} s (150 frames): {close_us:.0f} us = {close_us / 150:.1f} us per frame")
+        self.assertLess(med + close_us / 150, 200.0)
 
 
 if __name__ == "__main__":

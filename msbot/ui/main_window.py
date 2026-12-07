@@ -1,7 +1,9 @@
 """Main window: source, START/STOP, profiles, live preview with overlay, status table, log. Read-only: nothing here
 sends keyboard or mouse input to the game."""
+import collections
 import logging
 import queue
+import statistics
 import time
 from dataclasses import replace
 
@@ -29,6 +31,73 @@ from .widgets import ImageView
 log = logging.getLogger("msbot.ui")
 ROWS = ["Capture", "Foreground", "Character", "Monsters", "Minimap", "Marker", "HP", "MP", "Performance"]
 GOOD, BAD, NEUTRAL = QColor(205, 240, 205), QColor(250, 215, 205), QColor(235, 235, 235)
+POLL_STATS_S = 5.0          # POLL_STATS log line period (0.1.3 D-P0, measurement only)
+POLL_STATS_MAX = 1024       # samples kept per part and window (the timer: ~30 polls/s x 5 s = 150): bounded RAM
+
+
+class PollStats:
+    """Measurement only (0.1.3 D-P0): the wall time of MainWindow.poll and of each of its parts (perf_counter), kept per
+    POLL_STATS_S window (bounded) and logged as ONE `POLL_STATS` INFO line per window: polls per second, polls with a
+    new frame per second, the share of the window spent in poll (the Qt main thread's time in it), and median / p95 ms
+    per part. last() returns the latest window. Nothing in poll reads it."""
+
+    def __init__(self, every_s=POLL_STATS_S, clock=time.perf_counter, logger=None):
+        self.every_s, self.clock, self.log = every_s, clock, logger or log
+        self._parts = {}; self._polls = self._frames = 0; self._w0 = None; self._t = self._p0 = None
+        self._last = None
+
+    def begin(self):
+        self._t = self._p0 = self.clock()
+        if self._w0 is None:
+            self._w0 = self._t
+
+    def _add(self, part, ms):
+        d = self._parts.get(part)
+        if d is None:
+            d = self._parts[part] = collections.deque(maxlen=POLL_STATS_MAX)
+        d.append(ms)
+
+    def lap(self, part):
+        """the time since the previous lap (or begin) is `part`'s."""
+        now = self.clock()
+        self._add(part, (now - self._t) * 1000.0)
+        self._t = now
+
+    def end(self, frame=False):
+        """one poll ended (frame: it handled a new frame); closes the window once POLL_STATS_S has passed."""
+        if self._p0 is None:
+            return
+        now = self.clock()
+        self._add("total", (now - self._p0) * 1000.0)
+        self._polls += 1; self._frames += bool(frame); self._p0 = None
+        if now - self._w0 >= self.every_s:
+            self._close(now - self._w0)
+            self._w0 = now
+
+    def last(self):
+        return self._last
+
+    def _close(self, seconds):
+        parts, self._parts = self._parts, {}
+        polls, frames, self._polls, self._frames = self._polls, self._frames, 0, 0
+        q = {}
+        for k, v in parts.items():
+            v = sorted(v)
+            q[k] = dict(n=len(v), median=round(statistics.median(v), 3), p95=round(v[int(0.95 * (len(v) - 1))], 3))
+        busy = sum(parts.get("total", ())) / 1000.0
+        s = dict(seconds=round(seconds, 2), polls=polls, polls_per_s=round(polls / seconds, 2), frames=frames,
+                 frames_per_s=round(frames / seconds, 2), busy_share=round(busy / seconds, 4), parts=q)
+        self._last = s
+        self.log.info(format_poll_stats(s))
+
+
+def format_poll_stats(s):
+    """The POLL_STATS log line of one window (PollStats.last())."""
+    order = sorted(s["parts"], key=lambda k: k != "total")                # the whole poll first, then its parts
+    parts = ", ".join(f"{k} {s['parts'][k]['median']:.2f} / {s['parts'][k]['p95']:.2f}" for k in order)
+    return (f"POLL_STATS last {s['seconds']:.1f}s: polls {s['polls']} ({s['polls_per_s']:.1f}/s), new frames "
+            f"{s['frames']} ({s['frames_per_s']:.1f}/s), poll busy {s['busy_share'] * 100:.1f} %; ms median / p95: "
+            f"{parts}")
 
 
 class MainWindow(QMainWindow):
@@ -144,6 +213,7 @@ class MainWindow(QMainWindow):
         fs = QScrollArea(); fs.setWidget(self.farm); fs.setWidgetResizable(True)
         fs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tabs.insertTab(0, fs, "Farming"); self.tabs.setCurrentIndex(0)
+        self._poll_stats = PollStats()                                    # POLL_STATS (measurement only)
         self.timer = QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(33)
         if self.settings_model.overlay:
             self.set_overlay(True, quiet=True)
@@ -689,24 +759,32 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ live update (UI thread, ~30 Hz)
     def poll(self):
-        self._drain_log()
-        self.farm.refresh()
+        ps = self._poll_stats                     # measurement only: each part's wall time (POLL_STATS)
+        ps.begin()
+        self._drain_log(); ps.lap("drain_log")
+        self.farm.refresh(); ps.lap("farm.refresh")
         w = self.worker
         if w is None:
-            return
+            ps.end(); return
         if not w.running and self.stop_btn.isEnabled():
             self.start_btn.setEnabled(True); self.stop_btn.setEnabled(False)
             self.state_label.setText(f"Capture stopped{': ' + w.error if w.error else '.'}")
         r = w.latest()
         if r is None or r.obs.frame_id == self._shown_id:
-            return
+            ps.end(); return
         self._shown_id = r.obs.frame_id; self._last = r
-        self._observe_map(r)
-        self._sync_rb8()
-        self._sync_smart_patrol_dry()
-        self._update_overlay(r)
-        self.view.set_image(r.annotated if r.annotated is not None else None)
-        self._fill_table(r)
+        ps.lap("worker.latest")
+        self._observe_map(r); ps.lap("observe_map")
+        self._sync_rb8(); ps.lap("sync_rb8")
+        self._sync_smart_patrol_dry(); ps.lap("sync_sp_dry")
+        self._update_overlay(r); ps.lap("update_overlay")
+        self.view.set_image(r.annotated if r.annotated is not None else None); ps.lap("set_image")
+        self._fill_table(r); ps.lap("fill_table")
+        ps.end(frame=True)
+
+    def poll_stats(self):
+        """The latest POLL_STATS window (PollStats.last()), or None before the first one. Measurement only."""
+        return self._poll_stats.last()
 
     def _fill_table(self, r):
         o, now = r.obs, time.monotonic()
