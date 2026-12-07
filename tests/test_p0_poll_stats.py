@@ -72,10 +72,14 @@ class TestPollStats(unittest.TestCase):
                          (1.0, 2.0, 4.0))
         self.assertEqual(p["set_image"]["n"], s["frames"]); self.assertEqual(p["total"]["n"], s["polls"])
         self.assertEqual(p["total"]["p95"], 7.0)
+        self.assertEqual(p["frame total"]["n"], s["frames"])                        # frame polls only: 7 ms each
+        self.assertEqual((p["frame total"]["median"], p["frame total"]["p95"]), (7.0, 7.0))
         busy = (3.0 * s["polls"] + 4.0 * s["frames"]) / 1000.0 / s["seconds"]
         self.assertAlmostEqual(s["busy_share"], busy, delta=0.001)
         self.assertIn("POLL_STATS last 5.0s", lines[0]); self.assertIn("set_image 4.00 / 4.00", lines[0])
-        self.assertLess(lines[0].index("total"), lines[0].index("drain_log"))      # the whole poll first
+        self.assertIn("frame total 7.00 / 7.00", lines[0])
+        self.assertLess(lines[0].index("ms median / p95: total"), lines[0].index("frame total"))   # whole polls first
+        self.assertLess(lines[0].index("frame total"), lines[0].index("drain_log"))
 
     def test_an_unfinished_poll_is_not_counted(self):
         f = FakePolls()
@@ -130,13 +134,14 @@ class TestMainWindowPoll(unittest.TestCase):
             self.assertTrue(pump(lambda: (w.poll_stats() or {}).get("frames", 0) > 0, 15))
         s = w.poll_stats()
         self.assertTrue(any("POLL_STATS" in x for x in logs.output), logs.output)
-        want = {"total", "drain_log", "farm.refresh", "worker.latest", "observe_map", "sync_rb8", "sync_sp_dry",
-                "update_overlay", "set_image", "fill_table"}
+        want = {"total", "frame total", "drain_log", "farm.refresh", "worker.latest", "observe_map", "sync_rb8",
+                "sync_sp_dry", "update_overlay", "set_image", "fill_table"}
         self.assertTrue(want <= set(s["parts"]), s["parts"])
         for k, q in s["parts"].items():
             self.assertTrue(0.0 <= q["median"] <= q["p95"], (k, q))
         self.assertGreater(s["polls_per_s"], 0); self.assertLessEqual(s["frames"], s["polls"])
         self.assertEqual(s["parts"]["fill_table"]["n"], s["frames"])
+        self.assertEqual(s["parts"]["frame total"]["n"], s["frames"])
         self.assertEqual(w.table.item(2, 1).text(), "OK")                           # poll did its usual work
 
 

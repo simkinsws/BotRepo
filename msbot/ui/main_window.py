@@ -39,7 +39,8 @@ class PollStats:
     """Measurement only (0.1.3 D-P0): the wall time of MainWindow.poll and of each of its parts (perf_counter), kept per
     POLL_STATS_S window (bounded) and logged as ONE `POLL_STATS` INFO line per window: polls per second, polls with a
     new frame per second, the share of the window spent in poll (the Qt main thread's time in it), and median / p95 ms
-    per part. last() returns the latest window. Nothing in poll reads it."""
+    per part. "total" is every poll; "frame total" only the polls that handled a new frame (a frame poll's own cost).
+    last() returns the latest window. Nothing in poll reads it."""
 
     def __init__(self, every_s=POLL_STATS_S, clock=time.perf_counter, logger=None):
         self.every_s, self.clock, self.log = every_s, clock, logger or log
@@ -68,7 +69,10 @@ class PollStats:
         if self._p0 is None:
             return
         now = self.clock()
-        self._add("total", (now - self._p0) * 1000.0)
+        total = (now - self._p0) * 1000.0
+        self._add("total", total)                       # every poll, with or without a new frame
+        if frame:
+            self._add("frame total", total)             # only the polls that handled a new frame
         self._polls += 1; self._frames += bool(frame); self._p0 = None
         if now - self._w0 >= self.every_s:
             self._close(now - self._w0)
@@ -93,7 +97,7 @@ class PollStats:
 
 def format_poll_stats(s):
     """The POLL_STATS log line of one window (PollStats.last())."""
-    order = sorted(s["parts"], key=lambda k: k != "total")                # the whole poll first, then its parts
+    order = sorted(s["parts"], key=lambda k: (k != "total", k != "frame total"))   # whole polls first, then parts
     parts = ", ".join(f"{k} {s['parts'][k]['median']:.2f} / {s['parts'][k]['p95']:.2f}" for k in order)
     return (f"POLL_STATS last {s['seconds']:.1f}s: polls {s['polls']} ({s['polls_per_s']:.1f}/s), new frames "
             f"{s['frames']} ({s['frames_per_s']:.1f}/s), poll busy {s['busy_share'] * 100:.1f} %; ms median / p95: "
