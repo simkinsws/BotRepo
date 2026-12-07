@@ -65,6 +65,7 @@ class FarmPanel(QGroupBox):
         # V1 foreground safety (2026-12-07): the input mode's pinned (source, window handle) (F1 / F2), and the time of
         # the last focus pause still waiting for a fresh map confirmation (F3; time.monotonic, any thread)
         self._pin = None; self._refocus = None; self._map_frame_t = None; self._focus_lock = threading.Lock()
+        self._refocus_first = None          # (pause, id of the first frame seen stamped after it): never confirms (m2)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox(); self.mode.addItem("Practice (no keys are pressed)", "dry_run")
@@ -281,7 +282,10 @@ class FarmPanel(QGroupBox):
         F4 (V1 foreground safety): a frame taken with the game NOT in front is unavailable (B2, as the farm loop): it
         neither confirms nor counts toward MAP_UNSEEN_STOP_S; the unseen time restarts on foreground frames.
         F3: after a focus pause the check runs at once on the first frame taken after it with the game in front, and an
-        input mode sends no key until a check confirms afresh (the foreground test of start_farm)."""
+        input mode sends no key until a check confirms afresh (the foreground test of start_farm). WindowSource.grab
+        tests the foreground BEFORE the grab and stamps the frame AFTER it, so the first frame seen stamped after the
+        pause may have seen the game in front before it: only a frame with a greater id (grabbed after that one was
+        stamped) confirms, and a confirmation clears only the pause it was checked against (review m2)."""
         if self.loop is None or not self.loop.snapshot().running:
             self._map_unseen_since = None
             return None
@@ -294,8 +298,14 @@ class FarmPanel(QGroupBox):
         due = p is not None and (self._map_frame_t is None or self._map_frame_t <= p)
         if not due and now - getattr(self, "_map_checked", -1e9) < self.MAP_CHECK_S:
             return None
-        if p is not None and (r is None or r.image is None or r.obs.foreground is not True or r.obs.t <= p):
-            return None                                            # F3: only a frame taken after the pause confirms
+        if p is not None:                                          # F3: only a frame taken after the pause confirms
+            if r is None or r.image is None or r.obs.t <= p:
+                return None
+            k = self._refocus_first
+            if k is None or k[0] != p:
+                k = self._refocus_first = (p, r.obs.frame_id)      # stamped after the pause, tested maybe before it
+            if r.obs.frame_id <= k[1] or r.obs.foreground is not True:
+                return None
         self._map_checked = now
         if r is None or r.image is None:
             return None
@@ -317,7 +327,8 @@ class FarmPanel(QGroupBox):
                 self.on_wrong_map(r.image, None)
         else:
             self._map_unseen_since = None
-            self._focus_confirmed(r.obs.t)                         # 'ok' / 'off' (no guard): as at the start
+            if p is not None:
+                self._focus_confirmed(p)                           # 'ok' / 'off' (no guard): as at the start
         return st
 
     def _focus_pause(self, t):
@@ -327,9 +338,9 @@ class FarmPanel(QGroupBox):
             if self._refocus is None or t > self._refocus:
                 self._refocus = t
 
-    def _focus_confirmed(self, t):
-        with self._focus_lock:                                     # a newer pause (taken after this frame) stays
-            if self._refocus is not None and self._refocus < t:
+    def _focus_confirmed(self, p):
+        with self._focus_lock:                                     # a newer pause (recorded since) stays (m2)
+            if self._refocus == p:
                 self._refocus = None
 
     def _loop_obs(self):

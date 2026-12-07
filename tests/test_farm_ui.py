@@ -322,6 +322,30 @@ class TestForegroundSafety(_Base):
         self.assertTrue(pump(lambda: w.farm._refocus is None, 5))
         self.assertTrue(eng.is_foreground())                                     # keys resume automatically
 
+    def test_f3_the_first_frame_stamped_after_a_pause_does_not_confirm(self):
+        """Review m2: WindowSource.grab tests the foreground BEFORE the grab and stamps the frame AFTER it, so the
+        first frame stamped after a focus pause can read 'in front' from before the pause. It never confirms; the
+        next frame (a greater id) does, and a confirmation clears only the pause it was checked against."""
+        import time
+        from dataclasses import replace
+        w = self.ready(); eng = self.started(w); self.frozen(w)
+        w.farm.map_status = lambda image: ("ok", None)
+        r0 = w.worker.latest(); cur = [r0]; w.worker.latest = lambda: cur[0]          # the frames under test control
+        p = time.monotonic(); w.farm._focus_pause(p)
+
+        def frame(dt, n):
+            return replace(r0, obs=replace(r0.obs, t=p + dt, frame_id=r0.obs.frame_id + n, foreground=True))
+        self.assertFalse(eng.is_foreground())
+        cur[0] = frame(0.01, 1000)                           # stamped after the pause; its foreground test was before
+        self.assertIsNone(w.farm.check_map()); self.assertEqual(w.farm._refocus, p)
+        self.assertFalse(eng.is_foreground())
+        cur[0] = frame(0.02, 1000); self.assertIsNone(w.farm.check_map())              # the same frame again: no
+        cur[0] = frame(0.1, 1001)                            # grabbed after that frame was stamped: confirms
+        self.assertEqual(w.farm.check_map(), "ok"); self.assertIsNone(w.farm._refocus)
+        self.assertTrue(eng.is_foreground())
+        w.farm._focus_pause(p + 1.0); w.farm._focus_confirmed(p)                     # an older pause's confirmation
+        self.assertEqual(w.farm._refocus, p + 1.0)                                    # leaves a newer pause waiting
+
     def test_f4_a_covered_game_pauses_the_map_guard_and_a_visible_unconfirmed_map_still_stops(self):
         w = self.ready(); self.started(w); t = self.frozen(w)
         w.farm.map_status = lambda image: ("unseen", None)
