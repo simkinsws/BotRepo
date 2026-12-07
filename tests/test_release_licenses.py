@@ -58,10 +58,10 @@ class Dist:
 
 
 # A bundle (_internal) as the React build ships it: one of each kind of binary, the React notices, PySide6's plain
-# files.
+# files. Never Windows' own Universal C Runtime (ucrtbase.dll, api-ms-win-*.dll: bundle_manifest.OS_FILES).
 GOOD_BUNDLE = (
     "python314.dll", "python3.dll", "_ssl.pyd", "libssl-3.dll", "libcrypto-3.dll", "libffi-8.dll", "VCRUNTIME140.dll",
-    "ucrtbase.dll", "api-ms-win-crt-heap-l1-1-0.dll", "base_library.zip",
+    "base_library.zip",
     "numpy/_core/_multiarray_umath.cp314-win_amd64.pyd", "numpy.libs/libscipy_openblas64_-4e39871015dc.dll",
     "numpy.libs/msvcp140-a4c2229bdc2a.dll", "cv2/cv2.pyd", "PIL/_imaging.cp314-win_amd64.pyd",
     "PySide6/Qt6Core.dll", "PySide6/Qt6Widgets.dll", "PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6WebEngineWidgets.dll",
@@ -318,7 +318,8 @@ class TestDistributableCheck(_Notices):
                     "PySide6/opengl32sw.dll", "PIL/_imagingft.cp314-win_amd64.pyd", "PySide6/Qt6Charts.dll",
                     "PySide6/Qt6Quick3D.dll", "PySide6/plugins/tls/qopensslbackend.dll",
                     "PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.DLL", "somepkg/helper.dll",
-                    "somepkg/tool.exe", "PySide6/qml/QtQuick/Controls/qtquickcontrols2plugin.dll")
+                    "somepkg/tool.exe", "PySide6/qml/QtQuick/Controls/qtquickcontrols2plugin.dll",
+                    "ucrtbase.dll", "api-ms-win-crt-heap-l1-1-0.dll", "PySide6/api-ms-win-core-synch-l1-2-0.dll")
         for f in unmapped:
             problems = LIC.files_problems(GOOD_BUNDLE + (f,), rep)
             self.assertEqual(len(problems), 1, (f, problems))
@@ -327,6 +328,10 @@ class TestDistributableCheck(_Notices):
         self.assertIn("PATH", LIC.binary_notice("libssl-3-x64.dll")[1])
         self.assertEqual(LIC.binary_notice("PySide6/Qt6WebEngineCore.dll")[0], ("qt", "chromium"))
         self.assertEqual(LIC.binary_notice("shiboken6/MSVCP140.dll")[0], ("microsoft",))
+        self.assertEqual(LIC.binary_notice("VCRUNTIME140_1.dll")[0], ("microsoft",))
+        for f in ("ucrtbase.dll", "numpy.libs/API-MS-WIN-CRT-RUNTIME-L1-1-0.DLL"):     # Windows' own: never bundled
+            self.assertIn("Windows 10+ system component", LIC.binary_notice(f)[1], f)
+            self.assertIn("OS_FILES", LIC.binary_notice(f)[1], f)
         self.assertEqual(LIC.binary_notice("_ssl.pyd")[0], ("python",))
         self.assertIsNone(LIC.binary_notice("numpy/x/_ssl.pyd")[1])                 # numpy's, not Python's
         self.assertEqual(LIC.binary_notice("numpy/x/_ssl.pyd")[0], ("numpy",))

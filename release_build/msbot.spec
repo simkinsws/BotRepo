@@ -16,17 +16,19 @@
 #    Licensing (V1_LICENSING_STATUS.md): the Qt bindings the application never imports are excluded (BM.QT_EXCLUDED_MODULES,
 #    so their hooks do not collect the QML tree); the collected binaries and data are then filtered (BM.keep:
 #    GPL-only Qt modules, the QML tree, Qt Multimedia, Qt PDF, Qt's OpenSSL TLS backend, OpenCV's FFmpeg, debug
-#    resources, software OpenGL, Pillow's FreeType, pywin32), modules the program never imports are excluded
+#    resources, software OpenGL, Pillow's FreeType, pywin32; and Windows' own Universal C Runtime / API set files,
+#    BM.OS_FILES, wherever PATH let PyInstaller find them), modules the program never imports are excluded
 #    (BM.UNUSED_MODULES), and a binary from outside this Python / venv / checkout refuses the build
 #    (BM.foreign_binaries: the first internal build copied Git for Windows' OpenSSL from PATH). What was kept and
-#    dropped, with its source, and the archive's module names are written to collected.json beside the build inputs;
-#    build.py checks them again after the build (its own bans and licenses.bundle_problems).
+#    dropped (with the reason), with its source, and the archive's module names are written to collected.json beside
+#    the build inputs; build.py checks them again after the build (its own bans and licenses.bundle_problems).
 #    PySide6 and shiboken6 Python modules are collected as plain files outside the PYZ archive (LGPL: replaceable).
 # 2. The launcher: a small ONE-FILE EXE, <dist>/MSFarmBot-launcher.exe, installed as <install root>/MSFarmBot.exe
 #    (msbot.install_layout.LAUNCHER_EXE). It bundles the layout contract (msbot.install_layout, msbot.release), the
 #    update core's start decision (msbot.update.startup with the msbot.update.* modules it imports, and
 #    msbot.single_instance) and nothing else of msbot: all of it standard library only; every heavy library is
-#    excluded (HEAVY).
+#    excluded (HEAVY). Its binaries (this Python's runtime) go through the same keep() and foreign-binary refusal,
+#    recorded in collected.json as launcher_binaries / launcher_dropped.
 # No UPX (it alters the binaries, including the hash-pinned native DLL's neighbours, and upsets virus scanners). No code
 # signing here: final build only (M9).
 import json
@@ -42,6 +44,7 @@ from msbot import release                                  # noqa: E402
 from release_build import bundle_manifest as BM            # noqa: E402
 
 INPUTS = Path(os.environ["MSBOT_BUILD_INPUTS"])
+RECORD = INPUTS.parent / "collected.json"                  # licenses.bundle_problems, build.post_build_problems
 inputs = json.loads(INPUTS.read_text(encoding="utf-8"))
 external = {release.RB8_CATALOG: inputs["rb8_catalog"], release.WEB_UI: inputs["web_ui"]}
 
@@ -68,14 +71,14 @@ a = Analysis(                                              # noqa: F821
 refused = BM.check_modules([entry[0] for entry in a.pure])
 if refused:
     raise SystemExit("REFUSED by the bundle manifest: " + "; ".join(refused))
-a.binaries, dropped_bin = BM.keep(a.binaries)
+a.binaries, dropped_bin = BM.keep(a.binaries)              # before the foreign check: BM.OS_FILES too
 a.datas, dropped_dat = BM.keep(a.datas)
 foreign = BM.foreign_binaries(a.binaries)
-(INPUTS.parent / "collected.json").write_text(json.dumps({
-    "roots": list(BM.build_roots()),
-    "binaries": [list(e[:3]) for e in a.binaries], "datas": [list(e[:3]) for e in a.datas],
-    "dropped": [list(e[:3]) for e in dropped_bin + dropped_dat],
-    "modules": sorted(entry[0] for entry in a.pure)}, indent=1), encoding="utf-8")   # licenses.bundle_problems
+record = {"roots": list(BM.build_roots()),
+          "binaries": [list(e[:3]) for e in a.binaries], "datas": [list(e[:3]) for e in a.datas],
+          "dropped": [[*e[:3], BM.banned_reason(e[0])] for e in dropped_bin + dropped_dat],
+          "modules": sorted(entry[0] for entry in a.pure)}
+RECORD.write_text(json.dumps(record, indent=1), encoding="utf-8")
 if foreign:
     raise SystemExit("REFUSED: binaries from outside this Python / venv / checkout: "
                      + "; ".join(f"{d} <- {s}" for d, s in foreign))
@@ -101,6 +104,14 @@ la = Analysis(                                             # noqa: F821
 refused = BM.check_modules([entry[0] for entry in la.pure])
 if refused:
     raise SystemExit("REFUSED by the bundle manifest (launcher): " + "; ".join(refused))
+la.binaries, dropped_launcher = BM.keep(la.binaries)      # the same rules for the launcher's Python runtime
+foreign = BM.foreign_binaries(la.binaries)
+record["launcher_binaries"] = [list(e[:3]) for e in la.binaries]
+record["launcher_dropped"] = [[*e[:3], BM.banned_reason(e[0])] for e in dropped_launcher]
+RECORD.write_text(json.dumps(record, indent=1), encoding="utf-8")
+if foreign:
+    raise SystemExit("REFUSED: launcher binaries from outside this Python / venv / checkout: "
+                     + "; ".join(f"{d} <- {s}" for d, s in foreign))
 lpyz = PYZ(la.pure)                                        # noqa: F821
 launcher = EXE(                                            # noqa: F821
     lpyz, la.scripts, la.binaries, la.datas, [],

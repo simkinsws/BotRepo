@@ -47,7 +47,9 @@ class Recorder:
     def __init__(self, kind, *args, **kw):
         self.kind, self.args, self.kw = kind, args, kw
         self.pure, self.scripts = list(Recorder.pure), ["script"]
-        self.binaries, self.datas = list(Recorder.binaries), list(kw.get("datas", [])) + list(Recorder.extra_datas)
+        launcher = kind == "Analysis" and str(args[0][0]).endswith("launcher.py")
+        own = Recorder.launcher_binaries if launcher and Recorder.launcher_binaries is not None else Recorder.binaries
+        self.binaries, self.datas = list(own), list(kw.get("datas", [])) + list(Recorder.extra_datas)
         Recorder.calls.append(self)
 
     pure = [("msbot.modern_app", "x", "PYMODULE"), ("cv2", "x", "PYMODULE")]
@@ -57,6 +59,7 @@ class Recorder:
                 ("PySide6/Qt6Quick3D.dll", str(SITE / "PySide6/Qt6Quick3D.dll"), "BINARY"),        # GPL-only: dropped
                 ("cv2/opencv_videoio_ffmpeg4110_64.dll", str(SITE / "cv2/opencv_videoio_ffmpeg4110_64.dll"), "BINARY")]
     extra_datas = [("PySide6/qml/QtQuick/qmldir", str(SITE / "PySide6/qml/QtQuick/qmldir"), "DATA")]
+    launcher_binaries = None                       # the launcher's Analysis; None: the same as `binaries`
 
 
 class TestSpec(_Tmp):
@@ -137,6 +140,40 @@ class TestSpec(_Tmp):
         self.assertIn("outside this Python", str(e.exception.code)); self.assertIn(stray, str(e.exception.code))
         rec = json.loads((self.t / "collected.json").read_text(encoding="utf-8"))   # recorded before the refusal
         self.assertIn(["zlib1.dll", stray, "BINARY"], rec["binaries"])
+
+    def test_windows_own_c_runtime_found_on_path_is_dropped_not_refused(self):
+        """The first 2026-12-07 build was refused: PyInstaller took Windows' Universal C Runtime from the Windows
+        Performance Toolkit folder on the developer's PATH. A Windows 10+ component (BM.OS_FILES): the application and
+        the launcher drop it, with the reason in the record, and the build goes on as without that folder on PATH."""
+        wpt = self.t / "Windows Kits" / "10" / "Windows Performance Toolkit"
+        ucrt = [(n, str(wpt / n), "BINARY") for n in ("api-ms-win-crt-runtime-l1-1-0.dll", "ucrtbase.dll",
+                                                     "api-ms-win-core-synch-l1-2-0.dll")]
+        without = self.run_spec()
+        calls = self.run_spec(binaries=Recorder.binaries + ucrt)
+        for i in (0, 4):                                                  # the application's and the launcher's Analysis
+            self.assertEqual(calls[i].binaries, without[i].binaries)
+            self.assertEqual([e[0] for e in calls[i].binaries], ["PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6Quick.dll"])
+        self.assertIs(calls[6].args[2], calls[4].binaries)               # the one-file launcher gets the kept list
+        rec = json.loads((self.t / "collected.json").read_text(encoding="utf-8"))
+        self.assertEqual([e[0] for e in rec["launcher_binaries"]], ["PySide6/Qt6WebEngineCore.dll", "PySide6/Qt6Quick.dll"])
+        for key in ("dropped", "launcher_dropped"):
+            reasons = {e[0]: e[3] for e in rec[key]}
+            self.assertEqual({n: reasons.get(n) for n, _, _ in ucrt}, {n: BM.OS_COMPONENT for n, _, _ in ucrt}, key)
+            self.assertIn("Quick 3D", reasons["PySide6/Qt6Quick3D.dll"])             # every drop says why
+        self.assertEqual(BM.collected_problems(rec), [])
+
+    def test_the_launcher_refuses_a_binary_from_outside_this_python(self):
+        stray = str(self.t / "Git" / "mingw64" / "bin" / "zlib1.dll")
+        with mock.patch.object(Recorder, "launcher_binaries", Recorder.binaries + [("zlib1.dll", stray, "BINARY")]):
+            with self.assertRaises(SystemExit) as e:
+                self.run_spec()
+        self.assertIn("launcher binaries from outside this Python", str(e.exception.code))
+        self.assertIn(stray, str(e.exception.code))
+        self.assertEqual([c.kind for c in Recorder.calls], ["Analysis", "PYZ", "EXE", "COLLECT", "Analysis"])  # no EXE
+        rec = json.loads((self.t / "collected.json").read_text(encoding="utf-8"))   # recorded before the refusal
+        self.assertIn(["zlib1.dll", stray, "BINARY"], rec["launcher_binaries"])
+        self.assertTrue(BM.collected_problems(rec)[0].startswith("binary from outside this Python / venv / checkout: "
+                                                                 "zlib1.dll"))
 
 
 # ------------------------------------------------------------------------------------------ the installer script

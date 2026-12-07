@@ -455,6 +455,19 @@ BANNED = {"qfluentwidgets/__init__.pyc": "QFluentWidgets", "msbot/ui/modern/wind
           "PySide6/opengl32sw.dll": "OpenGL", "PIL/_imagingft.cp314-win_amd64.pyd": "FreeType",
           "pywin32_system32/pywintypes314.dll": "pywin32", "win32/win32api.pyd": "pywin32",
           "darkdetect/__init__.pyc": "QFluentWidgets dependency"}
+# The first 2026-12-07 build's refusal (poc_out/v1_install_smoke/build_log_attempt1_refused.txt), in its order: Windows'
+# Universal C Runtime and API set forwarders, found in the Windows Performance Toolkit folder on the developer's PATH.
+WPT = r"C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit"
+REFUSED_ATTEMPT_1 = tuple(
+    [f"api-ms-win-crt-{n}-l1-1-0.dll" for n in "process locale filesystem time string environment convert heap stdio runtime "
+                                        "conio math utility private".split()]
+    + ["ucrtbase.dll"]
+    + [f"api-ms-win-core-{n}.dll" for n in (
+        "synch-l1-2-0 handle-l1-1-0 interlocked-l1-1-0 profile-l1-1-0 localization-l1-2-0 processthreads-l1-1-0 "
+        "processthreads-l1-1-1 memory-l1-1-0 debug-l1-1-0 timezone-l1-1-0 datetime-l1-1-0 processenvironment-l1-1-0 "
+        "console-l1-1-0 synch-l1-1-0 fibers-l1-1-0 file-l2-1-0 file-l1-2-0 string-l1-1-0 errorhandling-l1-1-0 "
+        "sysinfo-l1-1-0 util-l1-1-0 file-l1-1-0 namedpipe-l1-1-0 heap-l1-1-0 rtlsupport-l1-1-0 "
+        "libraryloader-l1-1-0").split()])
 
 
 class TestLicensingBans(unittest.TestCase):
@@ -490,6 +503,42 @@ class TestLicensingBans(unittest.TestCase):
         self.assertEqual(BM.foreign_binaries(toc[:1], roots=(str(venv / "Lib"),)), [])
         roots = BM.build_roots()
         self.assertIn(str(Path(sys.prefix).resolve()), roots); self.assertIn(str(ROOT.resolve()), roots)
+
+    def test_windows_own_c_runtime_is_dropped_wherever_it_was_found(self):
+        """The first 2026-12-07 build (build_log_attempt1_refused.txt) was refused: PyInstaller took these 41 files from
+        the Windows Performance Toolkit folder on the developer's PATH. They are Windows 10+ components (OS_FILES): keep()
+        drops them before the foreign-binary check, which still refuses every other foreign binary."""
+        t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
+        python, venv = t / "python", t / "venv"
+        ours = [("python314.dll", str(python / "python314.dll"), "BINARY"),
+                ("VCRUNTIME140.dll", str(python / "VCRUNTIME140.dll"), "BINARY"),
+                ("PySide6/Qt6Core.dll", str(venv / "Lib/site-packages/PySide6/Qt6Core.dll"), "BINARY")]
+        roots = (str(python), str(venv))
+        ucrt = [(n, WPT + "\\" + n, "BINARY") for n in REFUSED_ATTEMPT_1]
+        self.assertEqual(len(ucrt), 41)
+        self.assertEqual(BM.foreign_binaries(ours + ucrt, roots), [(d, s) for d, s, _ in ucrt])   # what refused it
+        kept, dropped = BM.keep(ours + ucrt)
+        self.assertEqual((kept, dropped), (ours, ucrt))
+        self.assertEqual({BM.banned_reason(e[0]) for e in dropped}, {BM.OS_COMPONENT})
+        self.assertEqual(BM.foreign_binaries(kept, roots), [])
+        for rel in ("UCRTBASE.DLL", "numpy.libs/api-ms-win-crt-heap-l1-1-0.dll", "PySide6\\api-ms-win-core-file-l1-1-0.dll"):
+            self.assertEqual(BM.banned_reason(rel), BM.OS_COMPONENT, rel)              # from anywhere, any case
+        for rel in ("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "MSVCP140.dll", "PySide6/MSVCP140_2.dll"):
+            self.assertIsNone(BM.banned_reason(rel), rel)                             # the Visual C++ runtime ships
+        stray = [(n, WPT + "\\" + n, "BINARY") for n in ("perfcore.dll", "xperf.exe")] + \
+                [("zlib1.dll", r"C:\Program Files\Git\mingw64\bin\zlib1.dll", "BINARY")]
+        kept, dropped = BM.keep(ours + ucrt + stray)
+        self.assertEqual(dropped, ucrt)
+        self.assertEqual(BM.foreign_binaries(kept, roots), [(d, s) for d, s, _ in stray])     # still refused
+        # the record check after the build: one in the application or in the one-file launcher is refused
+        rec = {"roots": [str(ROOT)], "binaries": [["ucrtbase.dll", str(ROOT / "ucrtbase.dll"), "BINARY"]], "datas": [],
+               "launcher_binaries": [["api-ms-win-crt-heap-l1-1-0.dll", str(ROOT / "x.dll"), "BINARY"],
+                                     ["zlib1.dll", r"Z:\Git\bin\zlib1.dll", "BINARY"]]}
+        problems = BM.collected_problems(rec)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertTrue(problems[0].startswith("binary from outside this Python / venv / checkout: zlib1.dll"))
+        self.assertEqual(problems[1:], [f"banned from a customer build ({BM.OS_COMPONENT}): {n}"
+                                        for n in ("ucrtbase.dll", "api-ms-win-crt-heap-l1-1-0.dll")])
 
     def test_the_spec_record_is_checked_again_after_the_build(self):
         good = {"roots": [str(ROOT)], "binaries": [["msbot/native/rb8_norm2.dll", str(ROOT / BM.NATIVE_DLL), "BINARY"]],

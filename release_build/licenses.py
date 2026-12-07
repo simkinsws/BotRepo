@@ -131,7 +131,7 @@ QT_PLUGINS = ("platforms/*.dll", "styles/*.dll", "iconengines/*.dll", "generic/*
               "imageformats/qsvg.dll", "imageformats/qtga.dll", "imageformats/qtiff.dll", "imageformats/qwbmp.dll",
               "imageformats/qwebp.dll", "tls/qschannelbackend.dll", "tls/qcertonlybackend.dll")
 MICROSOFT_RUNTIME = ("vcruntime140*.dll", "msvcp140*.dll", "concrt140.dll", "vcomp140.dll", "vccorlib140.dll",
-                     "vcamp140.dll", "ucrtbase.dll", "api-ms-win-*.dll")
+                     "vcamp140.dll")        # the Visual C++ runtime; the Universal C Runtime is Windows' own (UNMAPPED)
 PYTHON_TOP_LEVEL = ("python3.dll", "python3*.dll", "*.pyd", "libssl-3.dll", "libcrypto-3.dll", "libffi-8.dll",
                     "sqlite3.dll", "zlib1.dll", "tcl86t.dll", "tk86t.dll")     # the python.org build's DLLs folder
 UNMAPPED = (             # known binaries no notice covers, with the reason (checked before BINARY_NOTICES)
@@ -141,6 +141,10 @@ UNMAPPED = (             # known binaries no notice covers, with the reason (che
     ("**/opencv_videoio_ffmpeg*.dll", "OpenCV's FFmpeg (LGPL-2.1) has no source plan and is unused: exclude it"),
     ("libssl-3-x64.dll", "not Python's OpenSSL (Git for Windows' copy on PATH)"),
     ("libcrypto-3-x64.dll", "not Python's OpenSSL (Git for Windows' copy on PATH)"),
+    ("**/ucrtbase.dll", "the Universal C Runtime is a Windows 10+ system component: never bundled "
+                        "(release_build/bundle_manifest.py OS_FILES)"),
+    ("**/api-ms-win-*.dll", "a Windows API set forwarder (Universal C Runtime) is a Windows 10+ system component: "
+                            "never bundled (release_build/bundle_manifest.py OS_FILES)"),
 )
 BINARY_NOTICES = (
     *((f"**/{n}", ("microsoft",)) for n in MICROSOFT_RUNTIME),

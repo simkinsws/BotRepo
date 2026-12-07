@@ -35,7 +35,12 @@ banned_in / verify_bundle (files) and foreign_binaries (where a binary came from
   (the first internal build copied Git for Windows' OpenSSL from PATH).
 Qt WebEngine's own link closure stays (Qt6Qml, Qt6QmlMeta, Qt6QmlModels, Qt6Quick, Qt6QuickWidgets, Qt6Positioning,
 Qt6WebChannel, Qt6OpenGL, Qt6PrintSupport: LGPLv3, measured with pefile 2026-12-07); only their Python bindings that the
-application never imports are excluded (QT_EXCLUDED_MODULES), so the Qt hooks do not collect the QML tree."""
+application never imports are excluded (QT_EXCLUDED_MODULES), so the Qt hooks do not collect the QML tree.
+
+Windows' own components (OS_FILES) are never bundled either, from anywhere: the Universal C Runtime (ucrtbase.dll) and
+the API set forwarders (api-ms-win-*.dll) are part of Windows 10 and later, which the installer requires. PyInstaller
+collects them whenever they are on the build's PATH (the Windows Performance Toolkit puts them there), so keep() drops
+them before the foreign-binary check: the build no longer depends on the developer's PATH."""
 import fnmatch
 import hashlib
 import os
@@ -117,6 +122,14 @@ UNUSED_MODULES = ("PIL.ImageFont", "PIL._imagingft", "win32api", "win32con", "wi
 # in a release build by MainWindow._developer_only) never ship. The hidden classic controller (msbot.ui.main_window
 # and what it imports at module level) stays: it is the React shell's backend.
 CLASSIC_ONLY_MODULES = ("msbot.app", "msbot.__main__", "msbot.ui.monster_wizard")
+# Windows' own components, never bundled from anywhere (part of BANNED_FILES, so keep() drops them before the
+# foreign-binary check and verify_bundle refuses a bundle that has them). The Universal C Runtime is a system component
+# of Windows 10 and later, updated by Windows Update, and Windows loads its own copy even when an application carries
+# one; the installer requires Windows 10 (installer.iss MinVersion=10.0). PyInstaller collects ucrtbase.dll and the
+# api-ms-win-* forwarders whenever it finds them on the build's PATH: the first 2026-12-07 build took 41 of them from
+# the Windows Performance Toolkit folder and was refused as foreign binaries.
+OS_COMPONENT = "a Windows 10+ system component (Universal C Runtime / API set; installer.iss MinVersion=10.0)"
+OS_FILES = (("api-ms-win-*.dll", OS_COMPONENT), ("ucrtbase.dll", OS_COMPONENT))
 # File bans: (pattern, reason). Matched, lower case, against the bundle-relative path (with "/") when the pattern has a
 # "/", else against every component of it (a file or folder name). fnmatch syntax.
 BANNED_FILES = (
@@ -148,7 +161,7 @@ BANNED_FILES = (
     ("pywin32_system32", "pywin32 (not used)"), ("pywintypes*", "pywin32 (not used)"), ("pythoncom*", "pywin32 (not used)"),
     ("win32com", "pywin32 (not used)"), ("pythonwin", "pywin32 (not used)"), ("win32api*.pyd", "pywin32 (not used)"),
     ("win32gui*.pyd", "pywin32 (not used)"), ("_win32sysloader*.pyd", "pywin32 (not used)"),
-)
+) + OS_FILES
 BINARY_SUFFIXES = (".dll", ".pyd", ".exe")
 # The Qt WebEngine runtime the React shell needs (file names, anywhere in the bundle): a build without one of them would
 # give the customer a window that cannot show the interface. Qt WebEngine's link closure (see the module text).
@@ -351,8 +364,8 @@ def banned_in(paths):
 
 
 def keep(toc):
-    """A PyInstaller TOC (binaries or datas: (dest, source, typecode)) without the banned files. Returns
-    (kept, dropped)."""
+    """A PyInstaller TOC (binaries or datas: (dest, source, typecode)) without the banned files, Windows' own
+    components (OS_FILES) among them, wherever they were found. Returns (kept, dropped)."""
     kept, dropped = [], []
     for entry in toc:
         (dropped if banned_reason(entry[0]) else kept).append(entry)
@@ -385,9 +398,9 @@ def runtime_missing(paths):
 
 
 def collected_problems(collected, roots=None):
-    """Problems recorded by the spec's collected.json (a dict: roots, binaries, datas, dropped): a kept binary from
-    outside the build roots, or a kept banned file. [] = good."""
-    kept = [tuple(e) for e in collected.get("binaries", ())] + [tuple(e) for e in collected.get("datas", ())]
+    """Problems recorded by the spec's collected.json (a dict: roots, binaries, datas, dropped, and the one-file
+    launcher's launcher_binaries): a kept binary from outside the build roots, or a kept banned file. [] = good."""
+    kept = [tuple(e) for key in ("binaries", "datas", "launcher_binaries") for e in collected.get(key, ())]
     out = [f"binary from outside this Python / venv / checkout: {d} <- {src}"
            for d, src in foreign_binaries(kept, roots if roots is not None else collected.get("roots") or None)]
     out += [f"banned from a customer build ({why}): {d}" for d, why in banned_in([e[0] for e in kept])]
