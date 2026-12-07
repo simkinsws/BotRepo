@@ -7,7 +7,11 @@ import {
   CLOSED, HEAD_DEFAULT, HEAD_MAX, HEAD_MIN, NEEDS_MAP_NOTE, STEP_IDS, boxAt, boxSize, defaultHeadBox, finishBlocked, fixOf,
   itemsOf, moveBox, navigate, newRequest, nextBlocked, normalize, reachable, resizeBox, shouldAutoOpen, type Nav, type ObState,
 } from "../src/screens/onboarding/model.ts";
-import { item, ready, report, state } from "./onboarding/fixtures.ts";
+import {
+  LINE_TEXT, LIVE_CMD, LIVE_DONE_CMD, LIVE_CHANNEL, LIVE_HOW, LIVE_PASS_FRAMES, LIVE_TEXT, NO_COUNTS, barVerdict, facingVerdict, liveLines,
+  livePass, liveState, overlayOf, partVerdicts, readLive, readResult, refusalExample, templateSizes,
+} from "../src/screens/onboarding/model.ts";
+import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -194,4 +198,147 @@ test("render: at the map chooser the steps after Map are marked unavailable with
   assert.match(c["no state"], /Loading the setup/);
   assert.doesNotMatch(c["welcome, map chooser"], /Emergency stop/, "no e-stop button where no bot runs (the F12 text is shown)");
   assert.match(c["welcome, map chooser"], /Press F12 at any time/);
+});
+
+// ------------------------------------------------------------------------------------------------ W2 part 2b: checks
+test("check result: the 2a Test data is read; older messages without it give null", () => {
+  const r = readResult(testMessage());
+  assert.deepEqual(r?.player, { facing: "left", x: 400, top: 300, feetY: 362, confidence: 0.9132, status: "OK" });
+  assert.deepEqual(r?.name, { x: 401.5, y: 375, dx: 1.5 });
+  assert.deepEqual([r?.hp?.percent, r?.mp?.status, r?.frameSize], [87.3, "EMPTY_OR_MISALIGNED", [800, 600]]);
+  assert.equal(readResult({ id: 1, error: false, text: "Capture: OK" }), null);
+  assert.equal(readResult(testMessage({ player: null }))?.player, null);
+});
+
+test("facing check: pass only when the character is found facing the asked way; wrong facing and not found fail", () => {
+  assert.deepEqual(facingVerdict(readResult(testMessage()), "left"), { ok: true, text: "Found facing left." });
+  const wrong = facingVerdict(readResult(testMessage()), "right");
+  assert.equal(wrong.ok, false);
+  assert.match(wrong.text, /Found facing left, not right/);
+  const none = facingVerdict(readResult(testMessage({ player: null, status: "NOT_FOUND" })), "right");
+  assert.equal(none.ok, false);
+  assert.match(none.text, /not found facing right.*Retry/);
+  assert.match(facingVerdict(readResult(testMessage({ player: null, status: "AMBIGUOUS" })), "left").text, /several places/);
+  assert.equal(facingVerdict(null, "left").ok, false);
+  assert.match(LINE_TEXT, /^The line must run through the middle of your head in BOTH facings\. If it sits on the face side or flips sides when you turn, redo the head box \(Retry\)\.$/);
+});
+
+test("check marks: the head box (template size) centred on the line at x, the feet mark, the name tag; bound to its picture", () => {
+  const sizes = templateSizes([{ key: "character_left", width: 14, height: 16 }, { key: "character_right", width: 12, height: 12 },
+    { key: "character_name", width: 30, height: 10 }, { key: "monster_x", width: 9, height: 9 }]);
+  assert.deepEqual(sizes, { left: [14, 16], right: [12, 12], name: [30, 10] });
+  const o = overlayOf(readResult(testMessage()), sizes, true, 42);
+  assert.deepEqual(o, { head: [393, 300, 407, 316], line: 400, feet: [400, 362], name: [386.5, 370, 416.5, 380], ok: true, frame: 42 });
+  assert.deepEqual(overlayOf(readResult(testMessage({ player: playerRaw("right") })), sizes, false)?.head, [394, 300, 406, 312]);
+  assert.deepEqual(overlayOf(readResult(testMessage()), {}, true)?.head, [392.5, 300, 407.5, 315], "no template yet: the recommended 15 x 15");
+  assert.equal(overlayOf(readResult(testMessage({ player: null })), sizes, true), null);
+  assert.equal(overlayOf(readResult(testMessage({ name: null })), sizes, true)?.name, null);
+});
+
+test("refusals: each 2a refusal shows the matching incorrect example", () => {
+  const msg = (text: string, kind?: string) => ({ id: 1, error: true, text, ...(kind ? { check: { kind } } : {}) });
+  assert.equal(refusalExample("char_left", msg("This box looks like 4 other place(s) in the picture", "head_alike")), "head_bad_eyes");
+  assert.equal(refusalExample("char_right", msg("This box is almost one flat colour", "head_flat")), "head_bad_eyes");
+  assert.equal(refusalExample("char_left", msg("Template must be between 4x4 and 80x80 px (recommended: 15x15 head, 10x10 monster).")), "head_bad_whole_character");
+  assert.equal(refusalExample("char_name", msg("The bot would never find this name tag: ...", "name_window")), "name_bad_whole_character");
+  assert.equal(refusalExample("char_name", msg("Set the feet point first: the bot looks for the name tag relative to the feet", "name_window")), null);
+  assert.equal(refusalExample("char_name", msg("There is no white name text in this box.")), "name_bad_below_tag");
+  assert.equal(refusalExample("char_feet", msg("Feet offset 1px is implausible")), "feet_bad_head");
+  assert.equal(refusalExample("char_left", msg("This looks like the monster 'Stump', not your character.")), null, "no example looks like it");
+  assert.equal(refusalExample("hp", msg("x")), null);
+});
+
+test("feet, name and bars checks: plain verdicts from the Test data", () => {
+  const r = readResult(testMessage());
+  assert.equal(partVerdicts("feet", r)[0].ok, true);
+  assert.equal(partVerdicts("feet", readResult(testMessage({ player: null })))[0].ok, false);
+  assert.equal(partVerdicts("name", r)[0].ok, true);
+  assert.match(partVerdicts("name", readResult(testMessage({ name: null })))[0].text, /name tag was not found/);
+  assert.deepEqual(partVerdicts("bars", r).map((v) => v.ok), [true, false]);
+  assert.equal(barVerdict(r!.hp, "HP").text, "HP bar read: 87 %.");
+  assert.match(barVerdict(r!.mp, "MP").text, /^MP bar not read: no coloured bar/);
+  assert.deepEqual(barVerdict(null, "MP"), { ok: false, set: false, text: "MP bar: not set yet." });
+});
+
+test("live check: the 2a payload and counts are read; the recorded push; malformed counts read as zero", () => {
+  assert.deepEqual([LIVE_CHANNEL, LIVE_CMD, LIVE_DONE_CMD], ["calib_live", "calib.live", "calib.live_done"]);
+  const l = readLive(livePush());
+  assert.ok(l);
+  assert.deepEqual([l.connected, l.frameId, l.ageMs, l.current, l.recorded, l.player?.facing], [true, 1234, 90, true, false, "left"]);
+  assert.deepEqual(l.counts, { frames: 9, left: 4, right: 3, other: 1, ambiguous: 1, nameLeft: 4, nameRight: 2 });
+  const rec = readLive(recordedPush());
+  assert.deepEqual([rec?.recorded, rec?.counts.frames, rec?.connected], [true, 9, false]);
+  assert.deepEqual(readLive(livePush({ check: { frames: -3, found_left: "x" } }))?.counts, NO_COUNTS);
+  assert.equal(readLive(null), null);
+});
+
+test("live check: recognised in both facings needs a direct head match facing each way; the panel's states", () => {
+  const c = (o: Record<string, number>) => readLive(livePush({ check: counts(o) }))!.counts;
+  assert.equal(LIVE_PASS_FRAMES, 3);
+  assert.equal(livePass(c({})), true);
+  assert.equal(livePass(c({ found_right: 2 })), false);
+  assert.equal(livePass(c({ found_left: 0, other: 9 })), false, "tracking without a direct head match does not count");
+  assert.equal(liveState(null).text, "Starting...");
+  assert.equal(liveState(readLive(livePush({ connected: false }))).tone, "warning");
+  assert.match(liveState(readLive(livePush({ templates_current: false }))).text, /Waiting for the bot to use your saved setup/);
+  assert.deepEqual(liveState(readLive(livePush({ check: counts({ found_right: 1 }) }))),
+    { tone: "neutral", text: "Not yet recognised facing right. Keep walking." });
+  assert.deepEqual(liveState(readLive(livePush())), { tone: "success", text: "Recognised in both facings." });
+  assert.equal(liveState(readLive(recordedPush())).text, "Recorded in the app log.");
+  const lines = liveLines(c({}));
+  assert.ok(lines.includes("Confused with something else on 1 picture."));
+  assert.equal(lines[0], "Head found facing left on 4 pictures, facing right on 3 pictures (of 9 pictures checked).");
+  assert.ok(!liveLines(c({ ambiguous: 0 })).some((t) => /Confused/.test(t)), "no ambiguity line without ambiguity");
+});
+
+test("render: a refusal shows the flow's text, the matching incorrect example and Retry (keeps the picture)", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const r = c["refusal, head"];
+  assert.match(r, /role="alert"/);
+  assert.match(r, /looks like 4 other place\(s\)/);
+  assert.match(r, /src="\.\/onboarding\/head_bad_eyes\.png"/);
+  assert.match(r, /Like your selection:/);
+  assert.match(r, />Retry</);
+  assert.match(r, /Retry keeps the picture and clears the box\./);
+});
+
+test("render: facing checks - the line instruction verbatim, both facings, a clear failure with Retry", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const k of ["facing, not checked", "facing, both found", "facing, wrong"]) assert.match(c[k], new RegExp(esc(LINE_TEXT)), k);
+  assert.match(c["facing, not checked"], /Check facing left/);
+  assert.match(c["facing, not checked"], /Check facing right/);
+  assert.equal((c["facing, not checked"].match(/<button[^>]*disabled/g) ?? []).length, 2, "disabled until both boxes are used");
+  assert.match(c["facing, both found"], /Found facing left\./);
+  assert.match(c["facing, both found"], /Found facing right\./);
+  assert.doesNotMatch(c["facing, both found"], />Retry</);
+  assert.match(c["facing, wrong"], /Failed/);
+  assert.match(c["facing, wrong"], /Found facing left, not right/);
+  assert.match(c["facing, wrong"], />Retry</);
+  assert.match(c["facing, wrong"], /head_bad_wrong_facing\.png/);
+});
+
+test("render: feet / name / bars verdicts; the live panel's counts, ambiguity, last reading, pass, record and refusal", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  assert.match(c["test, bars"], /HP bar read: 87 %\./);
+  assert.match(c["test, bars"], /MP bar not read/);
+  assert.match(c["test, name missing"], /name tag was not found/);
+  const counting = c["live, counting"];
+  for (const t of [LIVE_HOW, LIVE_TEXT]) assert.ok(counting.includes(t), t);
+  assert.match(counting, /Head found facing left on 4 pictures, facing right on 1 picture/);
+  assert.match(counting, /Confused with something else on 1 picture\./);
+  assert.match(counting, /Not yet recognised facing right/);
+  assert.match(counting, /role="img" aria-label="Last picture: facing left, feet at 362, name tag found\."/);
+  assert.match(c["live, passed"], /Recognised in both facings\./);
+  assert.match(c["live, waiting"], /Waiting for the bot to use your saved setup/);
+  const done = (h: string) => (h.match(/<button[^>]*>(?:(?!<button).)*?Done/s) ?? [""])[0];
+  assert.match(done(c["live, waiting"]), /aria-disabled="true"|disabled=""/, "Done needs something counted");
+  assert.doesNotMatch(done(c["live, counting"]), /aria-disabled="true"|disabled=""/);
+  assert.match(c["live, recorded"], /Recorded in the app log\./);
+  assert.match(c["live, recorded"], /Check again/);
+  assert.match(c["live, refused"], /Connect to the game first/);
+  assert.match(c["live, refused"], /Check again/);
 });

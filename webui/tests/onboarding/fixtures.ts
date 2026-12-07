@@ -63,3 +63,28 @@ export function state(o: {
 
 /** Everything ready (a valid, completed setup). */
 export const ready = () => report({ character_head: { status: "ready" }, character_feet: { status: "ready" }, character_name: { status: "ready" } });
+
+// ------------------------------------------------------------------------------------------------ W2 part 2a payloads
+/* As msbot/calibration_flow.py observation_result / player_summary / name_summary and msbot/ui/calibration_commands.py
+   calib_live / calib_live_done produce them (branch ms/013-calib-checks). */
+export const playerRaw = (facing = "left", x = 400, top = 300, feet_y = 362) =>
+  ({ facing, x, top, feet_y, confidence: 0.9132, status: "OK" });
+
+/** A 'Test on this frame' message (calib state "message") with its "result". */
+export const testMessage = (over: Record<string, unknown> = {}, id = 7) => ({
+  id, error: false, text: "Capture: OK \nCharacter: OK  -> x=400 feet_y=362\nHP: OK 87.3\nMP: EMPTY_OR_MISALIGNED",
+  result: { status: "OK", player: playerRaw(), name: { x: 401.5, y: 375, dx: 1.5 }, hp: { percent: 87.3, status: "OK" },
+    mp: { percent: null, status: "EMPTY_OR_MISALIGNED" }, frame_size: [800, 600], ...over },
+});
+
+export const counts = (over: Record<string, number> = {}) =>
+  ({ frames: 9, found_left: 4, found_right: 3, other: 1, ambiguous: 1, name_left: 4, name_right: 2, ...over });
+
+/** One calib.live push. */
+export const livePush = (over: Record<string, unknown> = {}) => ({
+  connected: true, frame_id: 1234, age_ms: 90, status: "OK", player: playerRaw(), name: { x: 401.5, y: 375, dx: 1.5 },
+  name_dx_learned: { left: 1.5, right: -2, n_left: 4, n_right: 3 }, templates_current: true, check: counts(), ...over,
+});
+
+/** The calib.live_done push. */
+export const recordedPush = () => ({ recorded: true, check: counts(), name_dx_learned: { left: 1.5, right: -2, n_left: 4, n_right: 3 } });

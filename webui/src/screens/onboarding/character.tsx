@@ -4,7 +4,8 @@
 
    Each step opens its own session (calib.open grabs a new picture), sets its target, lets the user select, applies
    (the flow may refuse with a plain message), checks (calib.test) and saves (calib.save, which closes the session:
-   gap 4, see session.ts). The checks of package W2 part 2b sit in checks.tsx. */
+   gap 4, see session.ts). The checks (package W2 part 2b) sit in checks.tsx: a refusal with its matching incorrect
+   example, "Check facing left / right" on the head step, the feet / name / bars checks and the live check. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Camera, Check, FlipHorizontal2, Pencil, RotateCcw, Save, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,11 +13,12 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/badge";
 import { useApp } from "@/bridge/hooks";
 import type { CalibState } from "@/screens/calibration/model";
-import { CalibFrame, type Overlay } from "./CalibFrame";
+import { CalibFrame } from "./CalibFrame";
 import { FacingChecks, LiveCheck, Refusal, TestCheck } from "./checks";
-import { PART_EXAMPLES, defaultHeadBox, boxText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, type ObState, type Pt, type Rect } from "./model";
+import { PART_EXAMPLES, defaultHeadBox, boxText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, type ObState, type Overlay, type Pt,
+  type Rect } from "./model";
 import { Busy, Examples, ItemList, Note, Steps } from "./parts";
-import { calibDo, calibSet, dirty, openSession, useCalib } from "./session";
+import { calibDo, calibSet, dirty, openSession, shownFrame, useCalib } from "./session";
 
 // ------------------------------------------------------------------------------------------------ the session
 type Open = { state: "opening" | "open" | "refused" | "saved"; detail: string | null };
@@ -80,6 +82,7 @@ function Bench({ c, mode, examples, highlight, box, onBox, onRect, onPoint, over
   overlay?: Overlay | null; zoom: number; setZoom: (z: number) => void; focus?: Pt | null; compact: boolean; label: string; below?: ReactNode;
 }) {
   const busy = !!c.busy;
+  const frame = shownFrame(c);
   return (
     <div className="ob-bench" data-compact={compact ? "true" : undefined}>
       <div className="ob-bench__main">
@@ -92,10 +95,9 @@ function Bench({ c, mode, examples, highlight, box, onBox, onRect, onPoint, over
             <Button size="sm" variant="ghost" icon={ZoomIn} disabled={zoom >= 4} onClick={() => setZoom(Math.min(4, zoom + 1))}>Zoom in</Button>
           </div>
           {busy && <Busy text="Working..." />}
-          {c.frame?.raw === false && <span className="ob-meta">Showing the check's drawing</span>}
         </div>
-        <CalibFrame frame={c.frame} mode={mode} box={box} onBox={onBox} selection={c.selection} point={c.point} marked={c.marked}
-          onRect={onRect} onPoint={onPoint} overlay={overlay} zoom={zoom} focus={focus} disabled={busy} label={label} className="ob-bench__frame" />
+        <CalibFrame frame={frame} mode={mode} box={box} onBox={onBox} selection={c.selection} point={c.point} marked={c.marked}
+          onRect={onRect} onPoint={onPoint} overlay={overlay && (overlay.frame == null || overlay.frame === frame?.id) ? overlay : null} zoom={zoom} focus={focus} disabled={busy} label={label} className="ob-bench__frame" />
         {below}
       </div>
       <aside className="ob-bench__side"><Examples ids={examples} highlight={highlight} /></aside>
@@ -170,7 +172,7 @@ export function HeadStep({ s, compact }: CalibStepProps) {
           </Card>
           <Bench c={c} mode="box" examples={PART_EXAMPLES.head} highlight={refused ? refusalExample(c.target, refused) : null} box={box} onBox={setBox}
             overlay={overlay} zoom={zoom} setZoom={setZoom} compact={compact} label="The game picture."
-            below={<FacingChecks c={c} disabled={busy || !(left && right)} onOverlay={setOverlay} />} />
+            below={<FacingChecks c={c} disabled={busy || !(left && right)} onOverlay={setOverlay} onRedo={() => void retry()} />} />
         </div>
       )}
     </SessionGate>
