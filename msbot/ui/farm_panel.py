@@ -266,8 +266,8 @@ class FarmPanel(QGroupBox):
         if maplib.is_unknown(pack):                    # unknown map: a KNOWN map's title means the map changed
             shown = maplib.recognised(image, getattr(self, "_all_packs", []))
             return ("wrong", shown) if shown is not None else ("ok", None)
-        if pack is not None and pack.title is None and maplib.lab_mode():
-            return "unseen", None                       # lab map without a lab title: never confirmed
+        if pack is not None and pack.title is None and (maplib.lab_mode() or game_client.is_cosmic()):
+            return "unseen", None                       # lab / Cosmic map without a title for it: never confirmed
         if pack is None or pack.title is None:
             return "off", None
         best = maplib.identify(image, getattr(self, "_all_packs", [pack]))

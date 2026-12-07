@@ -319,3 +319,25 @@ class TestForegroundSafety(_Base):
         t[0] += 3.5; w.farm.check_map()                                          # > 6 s unseen in front: unchanged stop
         s = w.farm.loop.snapshot()
         self.assertFalse(s.running); self.assertIn("MAP NOT CONFIRMED", s.stopped_reason)
+
+
+class TestCosmicPackWithoutTitle(unittest.TestCase):
+    """The map guard (FarmPanel.map_status): a map pack without a title for the identified client is never confirmed
+    ('unseen') in the lab AND for an identified Cosmic client (msbot.client); Classic / not identified: unchanged."""
+
+    def test_a_pack_without_a_title_reads_unseen_for_cosmic(self):
+        from types import SimpleNamespace as NS
+        from msbot import client
+        from msbot.ui.farm_panel import FarmPanel
+        self.addCleanup(lambda: (client.set_manual(client.AUTO), client.observe(None)))
+        me = NS(expected_map=lambda: NS(id="some_map", title=None))
+        cases = ((client.COSMIC, None, "unseen"), (client.AUTO, (800, 600), "unseen"),     # Cosmic: manual / measured
+                 (client.CLASSIC, (800, 600), "off"), (client.AUTO, (1366, 768), "off"),   # Classic: unchanged
+                 (client.AUTO, None, "off"))                                               # not identified: unchanged
+        with mock.patch("msbot.release.lab_mode", return_value=False):
+            for manual, size, want in cases:
+                client.set_manual(manual); client.observe(size)
+                self.assertEqual(FarmPanel.map_status(me, None), (want, None), (manual, size))
+        with mock.patch("msbot.release.lab_mode", return_value=True):                    # the lab: as before
+            client.set_manual(client.AUTO); client.observe(None)
+            self.assertEqual(FarmPanel.map_status(me, None), ("unseen", None))
