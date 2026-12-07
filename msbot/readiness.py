@@ -34,8 +34,9 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                tracking (character._track_covered). Without it recognition is head-only.
   hp_bar          mandatory    HP unreadable for hp_unreadable_s stops the session; combat pauses on every frame
                                without an HP reading (smart_patrol/executor.py _tick)
-  mp_bar          recommended  Smart Patrol never reads MP for a decision (executor logs it only); MP potions are
-                               always off in the app (app_config.MP_NOTE)
+  mp_bar          mandatory    the approved 0.1.3 acceptance K-2 (HP and MP regions; RELEASE_0_1_3_PLAN.md 0.5).
+                               The engine alone would allow recommended: Smart Patrol never reads MP for a decision
+                               (executor logs it only) and MP potions are always off (app_config.MP_NOTE)
   keys            mandatory    app_config.resolve's refusal (the keys the enabled capabilities need)
   monster_data    mandatory with combat, else optional: combat without an R-B8 picture of the map stops the run
                                ('no usable monster picture', monster_source.usable). Read from an already loaded
@@ -215,7 +216,7 @@ def _name(p):
 def _bar(p, obs, now, kind):
     rect = getattr(p.vitals, f"{kind}_rect")
     iid, label = f"{kind}_bar", f"{kind.upper()} bar"
-    level = MANDATORY if kind == "hp" else RECOMMENDED
+    level = MANDATORY                                   # HP: the engine's stops; MP: acceptance K-2 (module docstring)
     note = "" if kind == "hp" else "; Smart Patrol does not use MP (MP potions are off)"
     if rect is None:
         return _item(iid, label, level, ACTION, f"{label} not calibrated", f"no {label} region{note}", "bars")

@@ -104,10 +104,9 @@ class TestContract(_Store):
                                     "final"))
         json.loads(json.dumps(rep))                                       # JSON-able as it is
         levels = {i["id"]: i["level"] for i in rep["items"]}
-        for iid in ("connection", "map", "minimap", "character_head", "character_feet", "hp_bar", "keys"):
-            self.assertEqual(levels[iid], RD.MANDATORY, iid)
-        for iid in ("character_name", "mp_bar"):
-            self.assertEqual(levels[iid], RD.RECOMMENDED, iid)
+        for iid in ("connection", "map", "minimap", "character_head", "character_feet", "hp_bar", "mp_bar", "keys"):
+            self.assertEqual(levels[iid], RD.MANDATORY, iid)              # mp_bar: acceptance K-2 (review M-2)
+        self.assertEqual(levels["character_name"], RD.RECOMMENDED)
         self.assertEqual(levels["monster_data"], RD.MANDATORY)            # combat is on by default
         self.assertEqual(levels["cap_combat"], RD.OPTIONAL)
 
@@ -155,17 +154,28 @@ class TestProfiles(_Store):
         self.assertEqual(RD.refusal(rep)[0], "Smart Patrol cannot start: Character head not calibrated - open Setup > "
                                              "Character head (1 more item to fix in Setup). No input is sent.")
 
-    def test_missing_hp_region_blocks_and_missing_mp_does_not(self):
+    def test_missing_hp_or_mp_region_blocks(self):
         p = development()
         rep = self.report(replace(p, vitals=replace(p.vitals, hp_rect=None)))
         hp = item(rep, "hp_bar")
         self.assertEqual((hp["status"], hp["level"], hp["fix"]), (RD.ACTION, RD.MANDATORY, "bars"))
         self.assertEqual(rep["blocking"], ["hp_bar"])
         self.assertIn("HP bar not calibrated - open Setup > HP and MP bars", RD.refusal(rep)[0])
-        rep = self.report(replace(p, vitals=replace(p.vitals, mp_rect=None)))
+        rep = self.report(replace(p, vitals=replace(p.vitals, mp_rect=None)))   # review M-2: acceptance K-2
         mp = item(rep, "mp_bar")
-        self.assertEqual((mp["status"], mp["level"]), (RD.ACTION, RD.RECOMMENDED))
-        self.assertTrue(rep["start_ok"])
+        self.assertEqual((mp["status"], mp["level"], mp["fix"]), (RD.ACTION, RD.MANDATORY, "bars"))
+        self.assertEqual(rep["blocking"], ["mp_bar"])
+        self.assertEqual(RD.refusal(rep), ("Smart Patrol cannot start: MP bar not calibrated - open Setup > HP and MP "
+                                           "bars. No input is sent.", "bars"))
+        rep = self.report(replace(p, vitals=replace(p.vitals, hp_rect=None, mp_rect=None)))
+        self.assertEqual(rep["blocking"], ["hp_bar", "mp_bar"])
+        # a temporarily unreadable MP bar (a calibrated region) never blocks: the same picture rule as HP
+        for o in (obs(mp=None, mp_status=Status.EMPTY_OR_MISALIGNED, mp_detail="animating"), obs(t=NOW - 5.0), None):
+            with self.subTest(o=o):
+                rep = self.report(p, obs=o, connected=True)
+                self.assertEqual(item(rep, "mp_bar")["status"], RD.NOT_VERIFIED); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, obs=obs(mp=None, mp_status=Status.OUT_OF_FRAME, mp_detail="does not fit 800x600"))
+        self.assertEqual(rep["blocking"], ["mp_bar"])                     # a current picture: the region misfits
 
     def test_name_tag_is_recommended_never_blocking(self):
         p = development().without_template(character_key("name"))
