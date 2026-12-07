@@ -19,18 +19,29 @@ Pictures go to the page in memory only (PNG data URIs); nothing is written to di
 
 Channels:
 - "calib": the calibration state (full on open / calib.state; afterwards only what changed, keys merge on the page);
-- "monster": the Monster Wizard state (the same rule).
-Questions and save results that come after a command's reply arrive on the same channels."""
+- "monster": the Monster Wizard state (the same rule);
+- "calib_live": the live check's result (calib.live, calib.live_done; 0.1.3 W2a).
+Questions and save results that come after a command's reply arrive on the same channels.
+
+Live check (0.1.3 W2a, read only): after Save the running engine works with the new templates from its next frame
+(_save_profile: the controller's profile and engine.set_profile, the engine the VisionWorker runs). The user turns
+left and right; calib.live reads what the app ALREADY computed - the VisionWorker's latest result and its engine's
+learned name-tag offsets - with no capture, no picture and no recognition of its own, and counts the frames seen with
+the saved templates. calib.live_done writes that count as ONE text line (CALIBRATION_LIVE_CHECK) to the app log. No
+threshold and no pass / fail: the numbers are shown and recorded; the user judges the picture."""
 import base64
 import logging
 import math
+import statistics
 import time
 
 import cv2
 import numpy as np
 
 from ..calibration_flow import (ADD_PROMPT, METHODS, MINIMAP_MODES, NAME_PROMPT, POINT_TARGETS, SPINS, TARGET_HOW,
-                                TARGET_KEYS, TARGET_SHORT, TARGETS, TIP, CalibrationFlow, short_name)
+                                TARGET_KEYS, TARGET_SHORT, TARGETS, TIP, CalibrationFlow, name_summary, player_summary,
+                                short_name)
+from ..config import character_key
 from ..monster_flow import RECORD_S, SAMPLE_S, STEPS, MonsterWizardFlow
 from .command_bridge import Rejected
 
@@ -41,6 +52,11 @@ MAX_SHOTS_W = 720                 # the Monster Wizard's screenshot grids, as th
 NAME_MAX = 40                     # msbot.config.NAME_RE allows at most 40 characters
 CONNECT_FIRST = "Connect to the game first (Connect on the Dashboard) so there is a frame to calibrate on."
 CONNECT_WIZARD = "Connect to the game first (Connect on the Dashboard) so the wizard can see the game."
+CONNECT_LIVE = "Connect to the game first (Connect on the Dashboard) so the bot can see your character."
+LIVE_CHANNEL = "calib_live"
+LIVE_KEYS = (character_key("left"), character_key("right"), character_key("name"))
+LIVE_COUNTS = ("frames", "found_left", "found_right", "other", "ambiguous", "name_left", "name_right")
+LEARNED_MIN = 3                   # the engine uses a learned name offset from 3 values on (engine._learned_name_offsets)
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -115,6 +131,89 @@ def _farming(c):
         return True
 
 
+# ---------------------------------------------------------------------------------------------- live check (read only)
+def _connected(worker):
+    try:
+        return worker is not None and bool(worker.running)
+    except Exception:
+        return False
+
+
+def _value(v):
+    return getattr(v, "value", v)
+
+
+def _learned(engine):
+    """The name-tag offsets (name centre - head x) the running engine learned this session from direct head matches,
+    per facing: their median once the engine itself uses them (LEARNED_MIN values), else None; and how many."""
+    out = {"left": None, "right": None, "n_left": 0, "n_right": 0}
+    d = getattr(engine, "_name_dx", None)
+    if not isinstance(d, dict):
+        return out
+    for f in ("left", "right"):
+        try:
+            v = [float(x) for x in tuple(d.get(f) or ())]
+        except Exception:                                   # changed by the vision thread while read: next poll
+            continue
+        out["n_" + f] = len(v)
+        if len(v) >= LEARNED_MIN:
+            out[f] = round(statistics.median(v), 1)
+    return out
+
+
+def _template_refs(profile):
+    try:
+        return tuple(profile.template(k) for k in LIVE_KEYS)
+    except Exception:
+        return None
+
+
+def _same_refs(a, b):
+    return a is not None and b is not None and len(a) == len(b) and all(x is y for x, y in zip(a, b))
+
+
+def _templates_current(c, engine):
+    """True when the running engine works with the controller's head and name templates (a saved calibration is
+    handed over at the engine's next frame: set_profile -> _pending -> applied at the start of process)."""
+    if engine is None or getattr(engine, "_pending", None) is not None:
+        return False
+    return _same_refs(_template_refs(getattr(engine, "profile", None)), _template_refs(getattr(c, "profile", None)))
+
+
+def _live_read(c, worker):
+    """(payload, observation or None, templates current): the running engine's latest result, read only, fail-soft."""
+    out = {"connected": True, "frame_id": None, "age_ms": None, "status": None, "player": None, "name": None,
+           "name_dx_learned": _learned(None), "templates_current": False}
+    try:
+        eng = getattr(worker, "engine", None)
+        r = worker.latest()
+        o = getattr(r, "obs", None)
+        got = {"name_dx_learned": _learned(eng), "templates_current": _templates_current(c, eng)}
+        if o is not None:
+            thr = getattr(getattr(getattr(eng, "profile", None), "character", None), "name_threshold", None)
+            got.update(frame_id=int(o.frame_id), age_ms=int(round(max(0.0, time.monotonic() - o.t) * 1000)),
+                       status=_value(o.player_status), player=player_summary(o), name=name_summary(o, thr))
+        out.update(got)
+        return out, o, got["templates_current"]
+    except Exception:
+        log.exception("calib.live: the running engine's result could not be read")
+        return out, None, False
+
+
+def live_check_line(profile_name, counts, learned):
+    """The ONE log line of a finished live check: what was seen, as text (no threshold, no verdict)."""
+    def dx(f):
+        v = learned[f]
+        return ("-" if v is None else f"{v:+.1f}") + f" (n={learned['n_' + f]})"
+    lr = (learned["left"], learned["right"])
+    asym = "-" if None in lr else f"{lr[0] - lr[1]:.1f}"
+    return (f"CALIBRATION_LIVE_CHECK profile={profile_name!r} frames={counts['frames']} "
+            f"head_found_left={counts['found_left']} head_found_right={counts['found_right']} "
+            f"other={counts['other']} ambiguous={counts['ambiguous']} name_found_left={counts['name_left']} "
+            f"name_found_right={counts['name_right']} name_dx_left={dx('left')} name_dx_right={dx('right')} "
+            f"name_dx_asymmetry_l_minus_r={asym}")
+
+
 class _Session:
     def __init__(self, controller):
         self.controller = controller
@@ -145,6 +244,7 @@ class Screens:
         self.ticker_factory = ticker or _qt_ticker
         self.calib = self.wizard = None
         self.ticker = None
+        self.live = None                                    # the live check's counts (calib.live), or None
 
     # ------------------------------------------------------------------ common
     def _controller(self):
@@ -416,6 +516,69 @@ class Screens:
         self._defer("calib", s, "save", fn)
         return "save requested"
 
+    # ------------------------------------------------------------------ calibration: live check (read only)
+    def calib_live(self, a):
+        """The running engine's latest result for the live check, on LIVE_CHANNEL: "player" / "name" as Test's
+        result, "status", "frame_id", "age_ms", "connected", "name_dx_learned", "templates_current" (the engine
+        works with the saved templates) and "check" (the counts since the check began). Read only; never raises
+        except to refuse (not connected, bad arguments). {"reset": true} begins the counts again."""
+        _keys(a, optional=("reset",))
+        reset = a.get("reset", False)
+        if not isinstance(reset, bool):
+            raise Rejected("reset: true or false")
+        c = self._controller()
+        w = getattr(c, "worker", None)
+        if not _connected(w):
+            raise Rejected(CONNECT_LIVE)
+        out, o, current = _live_read(c, w)
+        out["check"] = self._live_count(c, o, current, out["name"] is not None, reset)
+        self._push(LIVE_CHANNEL, out)
+        return "live result sent"
+
+    def _live_count(self, c, o, current, named, reset):
+        """Counts frames seen with the saved templates only: a new calibration (other templates) or another map
+        begins again, and the first frame after the hand-over is not counted (it may come from before it)."""
+        refs = _template_refs(getattr(c, "profile", None))
+        t = self.live
+        if reset or t is None or t["controller"] is not c or not _same_refs(t["refs"], refs):
+            t = self.live = dict({k: 0 for k in LIVE_COUNTS}, controller=c, refs=refs, base=None, last=None)
+        try:
+            if not current or o is None:
+                t["base"] = None
+            elif t["base"] is None:
+                t["base"] = t["last"] = o.frame_id
+            elif o.frame_id > t["last"]:
+                t["last"] = o.frame_id
+                if _value(o.capture) == "OK":
+                    t["frames"] += 1
+                    pl = o.player
+                    if pl is not None and o.player_source == "head" and pl.facing in ("left", "right"):
+                        t["found_" + pl.facing] += 1                  # a DIRECT head match in that facing
+                        if named:                                     # its name tag found too
+                            t["name_" + pl.facing] += 1
+                    elif pl is not None:
+                        t["other"] += 1                               # tracked, or placed from the name tag
+                    if _value(o.player_status) == "AMBIGUOUS":
+                        t["ambiguous"] += 1
+        except Exception:
+            log.exception("calib.live: this frame could not be counted")
+        return {k: t[k] for k in LIVE_COUNTS}
+
+    def calib_live_done(self, a):
+        """The live check is finished: its counts and the engine's learned name offsets as ONE INFO line in the app
+        log (CALIBRATION_LIVE_CHECK). Text only, no threshold; the counts begin again."""
+        _keys(a)
+        c = self._controller()
+        t = self.live
+        if t is None or t["controller"] is not c or t["frames"] == 0:
+            raise Rejected("nothing to record yet - run the live check first (turn left and right)")
+        counts = {k: t[k] for k in LIVE_COUNTS}
+        learned = _learned(getattr(getattr(c, "worker", None), "engine", None))
+        log.info("%s", live_check_line(getattr(getattr(c, "profile", None), "name", None), counts, learned))
+        self.live = None
+        self._push(LIVE_CHANNEL, {"recorded": True, "check": counts, "name_dx_learned": learned})
+        return "live check recorded in the log"
+
     # ------------------------------------------------------------------ Monster Wizard: state
     def _send_wizard(self, full=False):
         s = self.wizard
@@ -627,7 +790,7 @@ def _qt_ticker(callback):
 
 
 COMMANDS = ("open", "state", "close", "target", "monster", "rect", "point", "clear", "settings", "apply", "mirror",
-            "undo", "grab", "fix_minimap", "test", "add_monster", "remove_monster", "save")
+            "undo", "grab", "fix_minimap", "test", "add_monster", "remove_monster", "save", "live", "live_done")
 WIZARD_COMMANDS = ("open", "state", "close", "picture", "box", "name", "next", "back", "record", "stop", "approve",
                    "reject", "restart", "save")
 
