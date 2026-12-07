@@ -6,22 +6,16 @@ Development / lab - a checkout run from source, as every launcher and tool of th
     environment-controlled diagnostic recorder and decision log, and the lab tools' own (mandatory) evidence.
     Nothing is limited and nothing is ever deleted.
 
-Customer / release - an installed, frozen build:
-    privacy first. Frames are processed in RAM. No frame, screenshot or recording is written to disk unless the USER
-    consented in THIS session, in the running program:
-      - the session setting 'diagnostic_recording' starts False and is never saved;
-      - NO environment variable can switch recording on (a variable can be set by accident, by another program or
-        for a whole machine - that is not consent):
-          MSBOT_DIAGNOSTIC_RECORDING   ignored (the setting starts False whatever it says);
-          MSBOT_DIAG_RECORD            ignored (the every-frame recorder is a development / lab tool);
-          MSBOT_SMART_PATROL_DRY       ignored (the decision log is a development / lab tool);
-          MSBOT_RB8_EVIDENCE           alone writes nothing; it only adds evidence frames to a CONSENTED recording;
-          MSBOT_RELEASE=0              does not turn a frozen build into a development one;
-      - the setting can be switched on only with the USER_CONSENT token, which the (future) consent control passes
-        after asking the user - no other code path can enable it;
-      - one recording is bounded (RECORDING_LIMITS) and all recordings together have a storage budget
-        (RECORDING_BUDGET_BYTES). The program never deletes a recording: a full budget stops NEW recordings until
-        the user removes old ones.
+Customer / release - an installed, frozen build (V1 product decision of the user, 2026-12-07):
+    screen processing stays in memory. NO screen image - frame, crop, screenshot, evidence picture or video - is
+    ever written to disk, by any source: no setting, saved file, consent or environment variable can change that
+    (may_write_screen_images(), asked by every writer at its write point). There is no consent control, no
+    retention and no recording budget in V1:
+      - the session setting 'diagnostic_recording' is False and cannot be switched on (it is never saved);
+      - every recording variable is ignored: MSBOT_DIAGNOSTIC_RECORDING, MSBOT_DIAG_RECORD, MSBOT_SMART_PATROL_DRY,
+        MSBOT_RB8_EVIDENCE; MSBOT_RELEASE=0 does not turn a frozen build into a development one.
+    Calibration the user saves explicitly (character head, name tag and monster templates; map titles) is a local
+    setting, not a recording, and is unchanged.
 
 The rule lives in this one module, so the eventual installer needs no setting of its own and cannot forget one: a
 frozen build IS the release configuration, whatever the environment says. MSBOT_RELEASE=1 selects it from source, to
@@ -32,7 +26,7 @@ edits the start-up files (config, settings model, entry points):
 
   data_root()            The user's WRITABLE data. The data folders keep their names below it: data_maps (the
                          map-library launchers; data_lab with MSBOT_LAB=1), data (the classic launcher) and
-                         data_test800. Settings, profiles, calibration, logs and consented recordings are inside them.
+                         data_test800. Settings, profiles, calibration and logs are inside them.
                            development / lab: SOURCE_ROOT, the checkout - every path is exactly as before;
                            release: user_folder() = %LOCALAPPDATA%\\<APP_DIR_NAME>, never beside the program.
   resource_root()        The READ-ONLY files the program ships. From source: SOURCE_ROOT. A frozen build: its bundle
@@ -51,8 +45,7 @@ edits the start-up files (config, settings model, entry points):
                          next start. The only things it ever removes are its own staging copies, in the hidden folder
                          MIGRATION_STAGING below data_root().
 
-The program never deletes a recording (F-04 retention is not decided). The per-user folder's name (APP_DIR_NAME) is
-PROVISIONAL: the user's decision."""
+The per-user folder's name (APP_DIR_NAME) is PROVISIONAL: the user's decision."""
 import contextlib
 import json
 import logging
@@ -86,17 +79,6 @@ BUNDLED_RESOURCES = ("maps", "library", "lab_titles", "geometry_catalog", "msbot
                      "msbot/native/rb8_norm2.dll", RB8_CATALOG, WEB_UI)
 RELEASE_ENV = "MSBOT_RELEASE"
 RECORDING_ENV = "MSBOT_DIAGNOSTIC_RECORDING"     # development / lab only: "0" switches the recordings off
-USER_CONSENT = object()                          # passed as `source` by the control that asked the user (release)
-
-# Bounds of ONE consented recording in the release configuration. Development / lab recordings are not limited.
-RECORDING_LIMITS = {"series": 100_000,       # samples kept in RAM per measure (R-B8 session measurements)
-                    "lines": 500_000,        # lines of one metrics file (about 50 MB)
-                    "evidence": 3_000}       # evidence frames of one R-B8 session
-# All consented recordings of a release installation together, checked before a NEW one starts (so the total can
-# pass the budget by at most the one recording that was running). PROVISIONAL value: one full farm-run recording is
-# about 90-135 MB (1,500 crops; measured on lab runs), so the budget holds roughly eight of them.
-RECORDING_FOLDERS = ("farm_runs", "alerts", "diagnostics", "rb8_sessions")     # under the data folder
-RECORDING_BUDGET_BYTES = 1024 ** 3
 
 
 def is_frozen(frozen=None):
@@ -328,21 +310,23 @@ def _migrate(old, new, out):
              out["status"], len(out["copied"]), old, new, len(out["kept"]), len(out["settled"]), len(out["failed"]))
 
 
+NO_SCREEN_IMAGES = "the release configuration never writes screen images to disk"
+
+
+def may_write_screen_images(env=None, frozen=None):
+    """THE release rule (V1, the user's decision of 2026-12-07): may a screen image - a frame, crop, screenshot,
+    evidence picture or video - be written to disk? Development / lab: yes, exactly as before. Release: NEVER,
+    whatever a setting, saved file or environment variable says. Every writer asks this at its write point."""
+    return not is_release(env, frozen)
+
+
 def recording_default(env=None, frozen=None):
-    """The start value of the session setting 'diagnostic_recording' (may recordings be written to disk?).
-    - release: ALWAYS False. Nothing in the environment changes that.
+    """The start value of the session setting 'diagnostic_recording'.
+    - release: False, and it cannot be switched on (settings_model);
     - development / lab: True - the existing recording and evidence capabilities stay exactly as they are;
       MSBOT_DIAGNOSTIC_RECORDING=0 switches them off for one run."""
     env = os.environ if env is None else env
-    if is_release(env, frozen):
-        return False
-    return env.get(RECORDING_ENV) != "0"
-
-
-def may_enable_recording(source, env=None, frozen=None):
-    """May 'diagnostic_recording' be switched ON by this caller? Development / lab: always. Release: only with the
-    USER_CONSENT token - the control that asked the user."""
-    return not is_release(env, frozen) or source is USER_CONSENT
+    return may_write_screen_images(env, frozen) and env.get(RECORDING_ENV) != "0"
 
 
 def env_recorders_allowed(env=None, frozen=None):
@@ -351,37 +335,7 @@ def env_recorders_allowed(env=None, frozen=None):
     return not is_release(env, frozen)
 
 
-def recording_limits(env=None, frozen=None):
-    """The bounds of one recording: RECORDING_LIMITS in the release configuration, None (as before) otherwise."""
-    return dict(RECORDING_LIMITS) if is_release(env, frozen) else None
-
-
-def recorded_bytes(root):
-    """Bytes of every recording stored under the data folder `root` (the folders the program records into)."""
-    total, stack = 0, [os.path.join(str(root), f) for f in RECORDING_FOLDERS]
-    while stack:
-        try:
-            with os.scandir(stack.pop()) as it:
-                for e in it:
-                    if e.is_dir(follow_symlinks=False):
-                        stack.append(e.path)
-                    elif e.is_file(follow_symlinks=False):
-                        total += e.stat(follow_symlinks=False).st_size
-        except OSError:                              # a folder that does not exist (yet) or cannot be read
-            continue
-    return total
-
-
-def recording_room(root, env=None, frozen=None):
-    """(room, detail). Development / lab: always (True, ""): no budget; lab evidence is never limited here.
-    Release: True while the recordings already stored are below RECORDING_BUDGET_BYTES. Nothing is deleted by the
-    program - when the budget is used up, new recordings do not start until the user removes old ones."""
-    if not is_release(env, frozen):
-        return True, ""
-    used = recorded_bytes(root)
-    if used < RECORDING_BUDGET_BYTES:
-        return True, ""
-    why = (f"recording storage is full ({used / 2 ** 20:.0f} MB of {RECORDING_BUDGET_BYTES / 2 ** 20:.0f} MB): "
-           f"remove old recordings to record again")
-    log.warning("no new recording: %s", why)
-    return False, why
+def recording_room(root=None, env=None, frozen=None):
+    """(allowed, detail) for the callers that ask before a recording or snapshot starts. There is no storage budget:
+    (True, "") in development / lab, as always; (False, NO_SCREEN_IMAGES) in release. `root` is not used."""
+    return (True, "") if may_write_screen_images(env, frozen) else (False, NO_SCREEN_IMAGES)

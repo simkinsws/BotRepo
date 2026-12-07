@@ -9,7 +9,7 @@ from pathlib import Path
 from msbot import install_layout as L
 from msbot.update import cleanup as C
 from msbot.update.errors import ApplyError
-from tests.update_helpers import make_junction, make_symlink
+from tests.update_helpers import make_junction, make_symlink, resolving_into
 
 
 class Layout(unittest.TestCase):
@@ -117,6 +117,15 @@ class TestRemoveVersionFolder(Layout):
         with self.assertRaises(ApplyError):
             C.remove_version_folder(self.root, "1.0.2", None)
         self.assertTrue((inside / L.APP_EXE).is_file())
+
+    def test_a_data_root_that_resolves_into_the_install_root_refuses_every_removal(self):
+        """Review M-4: the overlap rule sees the data root as it resolves (a junction into the install folder; here a
+        junction-like resolver, no junction is made), as the launcher and the update records see it."""
+        with resolving_into(self.data, self.root / "user data"):
+            with self.assertRaisesRegex(ApplyError, "overlap"):
+                C.remove_version_folder(self.root, "1.0.2", self.data)
+        self.assertEqual(self.names(), ["1.0.0", "1.0.1", "1.0.2"])
+        self.assertTrue(C.remove_version_folder(self.root, "1.0.2", self.data))    # resolved as itself: removed
 
     def test_an_extended_length_path_form_does_not_defeat_the_data_root_protection(self):
         """Review M1: realpath keeps a \\\\?\\ prefix, so both path forms must compare as one folder."""

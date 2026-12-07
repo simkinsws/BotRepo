@@ -45,6 +45,19 @@ def is_link(path):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE)
 
 
+def resolved(data):
+    """The user's data root in ONE resolved form, used by the update records and the migration backup (review m4). A
+    data root that is itself a junction or link (the user moved the folder and left a link) is followed once, as every
+    other use of the data folder follows it, so it works like any other data root. Links BELOW it stay refused by each
+    caller; a missing path stays as it is (and its callers refuse it if it is a link). ApplyError when it cannot be
+    resolved at all (realpath raises OSError, for example Windows errors 1231 / 59 / 64 for an unreachable junction
+    target): every caller treats that as an unusable data root (review M-3), never as an unexpected error."""
+    try:
+        return Path(os.path.realpath(data))
+    except OSError as e:
+        raise ApplyError(f"the user's data root {data} cannot be resolved ({e})") from None
+
+
 def _norm(path):
     """One comparable form of a path: resolved, case-folded, and without the Windows extended-length prefix
     (realpath keeps a \\\\?\\ prefix when the input had one, so two forms of one folder would not compare equal)."""
@@ -103,11 +116,13 @@ def remove_confined(parent, name, name_ok, protected=()):
 
 def remove_version_folder(root, name, data):
     """Remove <root>\\versions\\<name> (a '<x.y.z>' version folder or a '<x.y.z>.partial' extraction). Refused
-    (ApplyError) for anything remove_confined refuses, when the install and data roots overlap, when the install root
-    or its state cannot be read, and for the version current.json names as current or previous."""
+    (ApplyError) for anything remove_confined refuses, when the install and data roots overlap (the data root
+    resolved, as the update records see it), when the install root or its state cannot be read, and for the version
+    current.json names as current or previous."""
     root = Path(root)
     if data is None:
         raise ApplyError("the user's data root is required (it is protected from every removal)")
+    data = resolved(data)              # review M-4: the overlap rule sees a data root that is a junction as it resolves
     if is_link(root):
         raise ApplyError(f"refused to remove below {root}: the install root is a link or junction")
     try:

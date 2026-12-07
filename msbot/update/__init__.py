@@ -16,11 +16,14 @@ Windows CNG now, replaceable by a library without changing the manifest format. 
 and only a result that `is True`.
 
 APPLY AND ROLLBACK: IMPLEMENTED OFFLINE (2026-12-06) on R3's install layout (msbot.install_layout) and R1's per-user
-data folder; NOT wired into the launcher or the application yet, and not validated on a real install (M9):
+data folder; not validated on a real install. M9 wiring (2026-12-07, offline): the launcher calls choose_version; the
+application's start hook (startup.on_application_start) exists, its call in msbot.modern_app.main is still to be
+added; apply has no caller yet (UI confirmation and the quiescence facts are M9 / the user's):
   apply.py      apply_update(staged, install_root, data_root, quiesced=Quiesced(...)): A1 (without Authenticode), A2,
                 A4, A7; one handle with write sharing denied for the hash and the extraction (R4 section 6 item 9).
   startup.py    choose_version(install_root, data_root): the launcher's start decision and rollback (A5);
-                mark_started(install_root, data_root, version): the application's "started" record; failed_versions.
+                mark_started(install_root, data_root, version): the application's "started" record; failed_versions;
+                state_lock (review M2); on_application_start (the application's hook).
   migration.py  backup_before_change / restore_backup / discard_backup (A6).
   cleanup.py    every removal, confined (A7): never a link, the data root, or the current or previous version.
 Rationale and open decisions: C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/R4_UPDATE_CORE.md, sections 5 to 7.

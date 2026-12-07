@@ -23,7 +23,10 @@
 #    build.py checks them again after the build (its own bans and licenses.bundle_problems).
 #    PySide6 and shiboken6 Python modules are collected as plain files outside the PYZ archive (LGPL: replaceable).
 # 2. The launcher: a small ONE-FILE EXE, <dist>/MSFarmBot-launcher.exe, installed as <install root>/MSFarmBot.exe
-#    (msbot.install_layout.LAUNCHER_EXE). Standard library and the layout contract only.
+#    (msbot.install_layout.LAUNCHER_EXE). It bundles the layout contract (msbot.install_layout, msbot.release), the
+#    update core's start decision (msbot.update.startup with the msbot.update.* modules it imports, and
+#    msbot.single_instance) and nothing else of msbot: all of it standard library only; every heavy library is
+#    excluded (HEAVY).
 # No UPX (it alters the binaries, including the hash-pinned native DLL's neighbours, and upsets virus scanners). No code
 # signing here: final build only (M9).
 import json
