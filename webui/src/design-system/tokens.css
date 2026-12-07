@@ -1,0 +1,415 @@
+/* The design system's ONE token source (DS1). Every visual constant of the shared components (components/ui inside a
+   DsScope) and of the modules built on them lives here, and only here: colours, surfaces, ambient light, gradients,
+   glossy reflections, inner and outer shadows, borders, radii, typography, icon sizes, control heights, transitions,
+   states, scrollbars and layers. Every property is --ds-* (no collision with Tailwind's --color-*, --font-*, --radius-*,
+   --text-* in src/index.css). Declared at :root so a portal (dialog, select list, tooltip) sees them too; the rules only
+   take effect inside .ds-root, which only a DsScope renders, so production screens are unchanged.
+   Values: the Keyboard Mapping module's approved tokens (polish pass, reference screenshots 6783d49) plus the semantic
+   additions of the design-system audit (U3 stale, U4 combat coral, disabled set, focus ring, layers).
+   Breakpoints (CSS cannot read variables in @media; see breakpoints.ts): width 1279 condensed, 1099 compact, 899
+   narrow; height 760 and 640. Only these appear in @media rules (tests/design-system.test.ts). */
+:root {
+  /* ---------------------------------------------------------------------------------------------- base colours */
+  --ds-bg-app: #080A17;
+  --ds-bg-sidebar: #101122;
+  --ds-bg-header: #0D0F1F;
+  --ds-surface-card: #111426;
+  --ds-surface-elevated: #191C33;
+  --ds-surface-input: #0D1021;
+  --ds-surface-hover: #20243D;
+  --ds-surface-deep: #05060E;
+  --ds-surface-well: rgba(12, 14, 30, 0.55);
+  --ds-surface-option: #14172B;
+
+  --ds-border-default: #30344E;
+  --ds-border-subtle: #252940;
+  --ds-border-strong: #505575;
+  --ds-border-input: #3A3F59;
+  --ds-border-control: #444966;
+  --ds-border-control-hover: #777DA2;
+  --ds-border-popover: #4B506B;
+  --ds-border-dashed: #4A4F6A;
+
+  --ds-text-primary: #F4F5FC;
+  --ds-text-secondary: #C2C6DB;
+  --ds-text-muted: #9EA4BF;
+  --ds-text-faint: #636982;
+  --ds-text-placeholder: #9096B2;
+  --ds-text-on-accent: #FFFFFF;
+  --ds-text-control: #E7E9F5;
+
+  /* rgb triplets for tints: rgba(var(--ds-x-rgb), alpha) is the one allowed tint form outside this file */
+  --ds-white-rgb: 255, 255, 255;
+  --ds-black-rgb: 0, 0, 0;
+  --ds-line-rgb: 48, 52, 78;
+  --ds-ink-rgb: 12, 14, 30;
+
+  /* ---------------------------------------------------------------------------------------------- accent (purple) */
+  --ds-accent: #A855F7;
+  --ds-accent-light: #C084FC;
+  --ds-accent-dark: #6D28D9;
+  --ds-accent-pale: #D8B4FE;
+  --ds-accent-text: #DDB8FF;
+  --ds-accent-text-soft: #E9D5FF;
+  --ds-accent-rgb: 168, 85, 247;
+  --ds-accent-light-rgb: 192, 132, 252;
+  --ds-accent-dark-rgb: 109, 40, 217;
+  /* the ONE accent fill: primary button, active tab and active navigation item */
+  --ds-accent-fill: linear-gradient(180deg, #A334F0 0%, #7925D0 48%, #4B168E 100%);
+  --ds-accent-fill-inner: inset 0 1px 1px rgba(255, 255, 255, 0.35), inset 0 -2px 5px rgba(33, 4, 69, 0.45);
+  --ds-accent-fill-inner-hover: inset 0 1px 1px rgba(255, 255, 255, 0.42);
+  --ds-accent-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.02));
+  --ds-glow-accent: 0 0 12px rgba(168, 85, 247, 0.24);
+  --ds-glow-accent-hover: 0 0 16px rgba(168, 85, 247, 0.38);
+  --ds-glow-accent-tab: 0 0 14px rgba(168, 85, 247, 0.32);
+  --ds-glow-accent-nav: 0 0 9px rgba(168, 85, 247, 0.22);
+  --ds-glow-accent-soft: 0 0 10px rgba(168, 85, 247, 0.22);
+  --ds-glow-accent-card: 0 0 14px rgba(168, 85, 247, 0.28);
+  --ds-hover-brightness: 1.1;
+  --ds-press-brightness: 0.96;
+
+  /* ---------------------------------------------------------------------------------------------- semantic colours */
+  --ds-info: #22D3EE;
+  --ds-info-rgb: 34, 211, 238;
+  --ds-info-text: #8BEBFA;
+  --ds-blue: #438BFF;
+  --ds-blue-rgb: 67, 139, 255;
+  --ds-success: #2DE6A0;
+  --ds-success-rgb: 45, 230, 160;
+  --ds-success-text: #7FF5C8;
+  --ds-warning: #FBBF24;
+  --ds-warning-rgb: 251, 191, 36;
+  --ds-warning-text: #FCD877;
+  /* red is reserved for conflicts, errors, danger and the emergency stop (U4), never for a category */
+  --ds-danger: #FB526C;
+  --ds-danger-rgb: 251, 82, 108;
+  --ds-danger-text: #FF9AAB;
+  --ds-danger-text-strong: #FFD0D8;
+  --ds-error-text: #FF8A9C;
+  --ds-conflict: #FB526C;
+  --ds-conflict-rgb: 251, 82, 108;
+  --ds-conflict-text: #FFB3C0;
+  --ds-conflict-glow: 0 0 12px rgba(251, 82, 108, 0.5);
+  --ds-conflict-bar: inset 3px 0 0 #FB526C;
+  /* stale (U3): neutral grey, always with the word "Stale" and / or a clock icon */
+  --ds-stale: #9EA4BF;
+  --ds-stale-rgb: 158, 164, 191;
+
+  /* ---------------------------------------------------------------------------------------------- categories */
+  --ds-cat-movement: #22D3EE;
+  --ds-cat-movement-rgb: 34, 211, 238;
+  /* combat (U4): a distinct coral, measured OKLab delta E 10.4 from danger; never colour alone (icon + label) */
+  --ds-cat-combat: #FF7F50;
+  --ds-cat-combat-rgb: 255, 127, 80;
+  --ds-cat-potions: #FBBF24;
+  --ds-cat-potions-rgb: 251, 191, 36;
+  --ds-cat-skills: #A855F7;
+  --ds-cat-skills-rgb: 168, 85, 247;
+  --ds-cat-app: #438BFF;
+  --ds-cat-app-rgb: 67, 139, 255;
+  --ds-cat-unassigned: #6B7090;
+  --ds-cat-unassigned-rgb: 107, 112, 144;
+  --ds-cat-reserved: #636982;
+  --ds-cat-reserved-rgb: 99, 105, 130;
+
+  /* ---------------------------------------------------------------------------------------------- states */
+  /* disabled: a neutral set, no opacity and no gradient or glow; the label stays >= 4.5:1 (5.3:1 measured) */
+  --ds-disabled-bg: #191C33;
+  --ds-disabled-border: #30344E;
+  --ds-disabled-fg: #8A90AA;
+  /* focus-visible: one ring for every interactive component (6.9:1 against a card) */
+  --ds-focus-ring: 2px solid #C084FC;
+  --ds-focus-offset: 2px;
+  --ds-hover-wash: rgba(255, 255, 255, 0.04);
+  --ds-press-shift: translateY(1px);
+
+  /* ---------------------------------------------------------------------------------------------- surfaces and depth */
+  /* the host shell's ambient light */
+  --ds-ambient-bg:
+    radial-gradient(ellipse at 0% 95%, rgba(109, 40, 217, 0.27), transparent 40%),
+    radial-gradient(ellipse at 78% 0%, rgba(88, 28, 135, 0.17), transparent 40%),
+    radial-gradient(ellipse at 100% 100%, rgba(76, 29, 149, 0.1), transparent 45%),
+    #080A17;
+  --ds-sidebar-bg: linear-gradient(180deg, rgba(16, 17, 34, 0.94), rgba(16, 17, 34, 0.74));
+  /* depth level 1, card: a layered surface with an inner highlight and a soft drop shadow */
+  --ds-card-bg:
+    radial-gradient(130% 90% at 0% 0%, rgba(124, 58, 237, 0.07), transparent 52%),
+    linear-gradient(155deg, rgba(30, 33, 60, 0.96) 0%, rgba(17, 20, 39, 0.98) 50%, rgba(12, 15, 30, 0.98) 100%);
+  --ds-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 -14px 24px -20px rgba(0, 0, 0, 0.5),
+    0 1px 1px rgba(0, 0, 0, 0.35),
+    0 8px 22px rgba(0, 0, 0, 0.3);
+  /* depth level 2, inset / tile: one surface for inset panels, statistic tiles and selectable cards */
+  --ds-inset-bg: linear-gradient(160deg, rgba(30, 33, 58, 0.9), rgba(15, 18, 35, 0.9));
+  --ds-inset-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.24);
+  --ds-well-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  /* depth level 3, popover: menus, dialogs, toasts and tooltips */
+  --ds-popover-bg: linear-gradient(160deg, #22263F, #14172B);
+  --ds-popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --ds-toast-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --ds-tooltip-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --ds-dialog-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 18px rgba(168, 85, 247, 0.12);
+  --ds-backdrop: rgba(3, 5, 14, 0.76);
+  --ds-sticky-bg: linear-gradient(180deg, rgba(22, 25, 46, 0.97), rgba(13, 15, 31, 0.98));
+  --ds-sticky-shadow: 0 -8px 20px rgba(4, 5, 14, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  /* ---------------------------------------------------------------------------------------------- controls */
+  --ds-btn-secondary-bg: linear-gradient(180deg, #22263E, #14172B);
+  --ds-btn-secondary-bg-hover: linear-gradient(180deg, #2E3350, #1D2138);
+  --ds-btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 5px rgba(0, 0, 0, 0.18);
+  --ds-btn-danger-bg: linear-gradient(180deg, #4A1726, #2A0D18);
+  --ds-btn-danger-bg-hover: linear-gradient(180deg, #5C1C2F, #33101D);
+  --ds-btn-danger-fg: #FFD5DC;
+  --ds-btn-danger-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 10px rgba(251, 82, 108, 0.12);
+  --ds-btn-info-bg: linear-gradient(180deg, #0F3A48, #0A2130);
+  --ds-btn-info-bg-hover: linear-gradient(180deg, #134656, #0C2938);
+  --ds-btn-info-fg: #E6FBFF;
+  --ds-btn-info-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 12px rgba(34, 211, 238, 0.18);
+  --ds-btn-success-bg: linear-gradient(180deg, #0F3D30, #0A231D);
+  --ds-btn-success-bg-hover: linear-gradient(180deg, #134A3A, #0C2B23);
+  --ds-btn-success-fg: #DFFFF1;
+  --ds-btn-success-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 12px rgba(45, 230, 160, 0.16);
+  --ds-btn-warning-bg: linear-gradient(180deg, #47360F, #281E08);
+  --ds-btn-warning-bg-hover: linear-gradient(180deg, #574213, #31250A);
+  --ds-btn-warning-fg: #FFF1C7;
+  --ds-btn-warning-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 10px rgba(251, 191, 36, 0.14);
+  --ds-tab-bg: linear-gradient(180deg, #1A1D33, #111426);
+  --ds-tab-bg-hover: linear-gradient(180deg, #22263E, #161A2E);
+  --ds-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ds-switch-track: #1A1D31;
+  --ds-switch-on-bg: linear-gradient(180deg, #A334F0, #6D28D9);
+  --ds-switch-on-shadow: 0 0 10px rgba(168, 85, 247, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  --ds-switch-thumb: #FFFFFF;
+  --ds-switch-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --ds-check-on-bg: linear-gradient(180deg, #9B30EA, #6A22C4);
+  --ds-tooltip-bg: #252940;
+  --ds-scroll-thumb: #424861;
+  --ds-scroll-thumb-hover: #626987;
+  --ds-scrollbar-size: 8px;
+
+  /* control heights, one per size for buttons, inputs and selects (the compact block lowers them) */
+  --ds-control-sm: 30px;
+  --ds-control-md: 38px;
+  --ds-control-lg: 42px;
+  --ds-btn-pad-sm: 10px;
+  --ds-btn-pad-md: 16px;
+  --ds-btn-pad-md-accent: 18px;
+  --ds-btn-pad-lg: 22px;
+  --ds-btn-pad-lg-accent: 22px;
+  --ds-tab-h: 42px;
+  --ds-tab-gap: 8px;
+  --ds-nav-h: 42px;
+
+  /* ---------------------------------------------------------------------------------------------- shape */
+  --ds-radius-xs: 4px;
+  --ds-radius-tag: 5px;
+  --ds-radius-sm: 6px;
+  --ds-radius-control-sm: 7px;
+  --ds-radius-md: 8px;
+  --ds-radius-lg: 10px;
+  --ds-radius-xl: 12px;
+  --ds-radius-2xl: 16px;
+  --ds-radius-pill: 999px;
+  --ds-radius-round: 50%;
+  --ds-radius-key: 6px;
+  --ds-radius-sheen: 6px 6px 3px 3px;
+  --ds-radius-lg-top: 10px 10px 0 0;
+
+  /* ---------------------------------------------------------------------------------------------- typography */
+  --ds-font-family: Inter, "Segoe UI", sans-serif;
+  --ds-font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --ds-fw-regular: 400;
+  --ds-fw-medium: 500;
+  --ds-fw-semibold: 600;
+  --ds-fw-bold: 700;
+  --ds-lh-tight: 1.1;
+  --ds-lh-snug: 1.25;
+  --ds-lh-text: 1.45;
+  /* role sizes (desktop; the compact block lowers them) */
+  --ds-fs-page-title: 26px;
+  --ds-fs-card-title: 17px;
+  --ds-fs-section: 15px;
+  --ds-fs-text: 14px;
+  --ds-fs-button: 13px;
+  --ds-fs-desc: 12px;
+  --ds-fs-key: 12px;
+  --ds-fs-meta: 11px;
+  --ds-fs-stat: 24px;
+  /* the fixed scale; 11px is the minimum. --ds-fs-tiny (10px) is allowed only at the four documented keyboard places
+     (README "10px exceptions"; enforced by tests/design-system.test.ts) */
+  --ds-fs-tiny: 10px;
+  --ds-fs-xs: 11px;
+  --ds-fs-sm: 12px;
+  --ds-fs-md: 13px;
+  --ds-fs-lg: 14px;
+  --ds-fs-xl: 15px;
+  --ds-fs-2xl: 18px;
+  --ds-fs-logo: 19px;
+  --ds-fs-3xl: 20px;
+  --ds-fs-display: 26px;
+
+  /* ---------------------------------------------------------------------------------------------- icons */
+  --ds-icon-xs: 12px;
+  --ds-icon-sm: 14px;
+  --ds-icon-md: 16px;
+  --ds-icon-lg: 18px;
+  --ds-icon-xl: 20px;
+  --ds-icon-2xl: 22px;
+  --ds-icon-stroke: 2;
+
+  /* ---------------------------------------------------------------------------------------------- spacing */
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 20px;
+  --ds-space-6: 24px;
+  --ds-space-8: 32px;
+  --ds-gap: 16px;
+  --ds-card-pad: 16px;
+
+  /* ---------------------------------------------------------------------------------------------- motion */
+  --ds-dur-fast: 100ms;
+  --ds-dur-base: 140ms;
+  --ds-dur-slow: 170ms;
+  --ds-ease: ease;
+  --ds-dur-none: 0.01ms;
+
+  /* ---------------------------------------------------------------------------------------------- layers */
+  --ds-z-below: -1;
+  --ds-z-raised: 1;
+  --ds-z-sticky: 10;
+  --ds-z-menu: 20;
+  --ds-z-tooltip: 30;
+  --ds-z-toast: 40;
+  --ds-z-dialog: 50;
+  --ds-z-dialog-popover: 60;
+
+  /* ---------------------------------------------------------------------------------------------- feature: keyboard mapping */
+  /* keycaps (spec 7.4): light from above, tinted in the category colour when assigned */
+  --ds-km-key-h: 38px;
+  --ds-km-key-border: #484D69;
+  --ds-km-key-bg: linear-gradient(180deg, #2A2E48 0%, #1B1E34 54%, #111426 100%);
+  --ds-km-key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -2px 0 rgba(0, 0, 0, 0.3), 0 2px 3px rgba(0, 0, 0, 0.45);
+  --ds-km-key-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.015));
+  --ds-km-key-sheen-radius: calc(var(--ds-radius-key) - 1px) calc(var(--ds-radius-key) - 1px) 3px 3px;
+  --ds-km-key-tint: 0.26;
+  --ds-km-key-glow: 0.34;
+  --ds-km-key-label-assigned: rgba(244, 245, 252, 0.94);
+  --ds-km-key-movement-bg: linear-gradient(180deg, #123345, #0C192C);
+  --ds-km-key-reserved-border: #3E425B;
+  --ds-km-key-reserved-bg: linear-gradient(180deg, #1D2033, #14172A);
+  --ds-km-key-reserved-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ds-km-key-reserved-icon: #8A8FA8;
+  --ds-km-key-conflict-bg: linear-gradient(180deg, rgba(251, 82, 108, 0.32), rgba(251, 82, 108, 0.1) 60%, rgba(60, 14, 28, 0.92));
+  --ds-km-key-conflict-shadow: inset 0 0 0 1px rgba(251, 82, 108, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 12px rgba(251, 82, 108, 0.5);
+  --ds-km-warn-bg: #2A0D18;
+  --ds-km-warn-shadow: 0 0 0 1.5px #14060C, 0 0 6px rgba(251, 82, 108, 0.6);
+  --ds-km-mini-radius: 4px;
+  --ds-km-pill-bg: #20243A;
+  --ds-km-pill-border: #626887;
+  --ds-km-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --ds-km-pill-conflict-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 8px rgba(251, 82, 108, 0.45);
+  --ds-km-chip-bg: linear-gradient(180deg, #1C1F36, #13162A);
+  --ds-km-chip-on-bg: linear-gradient(180deg, rgba(168, 85, 247, 0.32), rgba(109, 40, 217, 0.2));
+  --ds-km-chip-on-shadow: 0 0 10px rgba(168, 85, 247, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --ds-km-slot-bg: linear-gradient(180deg, #23273F, #121528);
+  --ds-km-slot-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.4);
+  --ds-km-slot-plus: #5D6280;
+  --ds-km-slot-conflict-shadow: inset 0 0 0 1px rgba(251, 82, 108, 0.55), 0 0 12px rgba(251, 82, 108, 0.5);
+  --ds-km-item-success-glow: 0 0 10px rgba(45, 230, 160, 0.25);
+  --ds-km-row-selected-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.45);
+  --ds-km-row-conflict-shadow: inset 3px 0 0 #FB526C, inset 0 0 0 1px rgba(251, 82, 108, 0.85);
+  --ds-km-abrow-selected-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.4);
+  --ds-km-abrow-conflict-bg: linear-gradient(90deg, rgba(251, 82, 108, 0.18), rgba(251, 82, 108, 0.08));
+  --ds-km-abrow-conflict-shadow: inset 3px 0 0 #FB526C, inset 0 0 0 1px rgba(251, 82, 108, 0.9);
+  --ds-km-heading-icon-bg: linear-gradient(160deg, rgba(34, 211, 238, 0.14), rgba(34, 211, 238, 0.03));
+  --ds-km-heading-icon-shadow: 0 0 12px rgba(34, 211, 238, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ds-km-pcard-current-bg: linear-gradient(160deg, rgba(126, 46, 214, 0.32), rgba(40, 18, 72, 0.6) 55%, rgba(16, 14, 34, 0.9));
+  --ds-km-pcard-current-shadow: 0 0 14px rgba(168, 85, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ds-km-star-glow: drop-shadow(0 0 6px rgba(251, 191, 36, 0.45));
+  --ds-km-after-glow: 0 0 12px rgba(168, 85, 247, 0.12);
+  --ds-km-stat-danger-bg: linear-gradient(160deg, rgba(251, 82, 108, 0.22), rgba(40, 12, 24, 0.9));
+  --ds-km-stat-danger-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.24), 0 0 12px rgba(251, 82, 108, 0.2);
+  --ds-km-stat-success-bg: linear-gradient(160deg, rgba(45, 230, 160, 0.12), rgba(10, 30, 28, 0.9));
+  --ds-km-stat-warning-bg: linear-gradient(160deg, rgba(251, 191, 36, 0.12), rgba(36, 28, 10, 0.9));
+  --ds-km-stat-info-bg: linear-gradient(160deg, rgba(34, 211, 238, 0.12), rgba(10, 26, 36, 0.9));
+  --ds-km-stat-accent-bg: linear-gradient(160deg, rgba(168, 85, 247, 0.16), rgba(26, 14, 44, 0.9));
+  --ds-km-drop-bg: linear-gradient(145deg, rgba(109, 40, 217, 0.13), rgba(168, 85, 247, 0.035));
+  --ds-km-drop-shot-bg: linear-gradient(145deg, rgba(109, 40, 217, 0.13), rgba(5, 6, 14, 0.9));
+  --ds-km-capture-bg: linear-gradient(145deg, rgba(109, 40, 217, 0.14), rgba(168, 85, 247, 0.03));
+  --ds-km-drop-focus: 0 0 0 3px rgba(168, 85, 247, 0.2);
+  /* the original demonstration illustration of a hotbar over a dim scene (never a real screenshot) */
+  --ds-km-demo-scene:
+    radial-gradient(ellipse at 20% 10%, rgba(64, 120, 160, 0.35), transparent 55%),
+    radial-gradient(ellipse at 80% 0%, rgba(110, 60, 160, 0.35), transparent 60%),
+    linear-gradient(180deg, #1A2A3E 0%, #142030 45%, #0C1220 100%);
+  --ds-km-demo-bar-bg: rgba(8, 10, 20, 0.82);
+  --ds-km-demo-bar-border: rgba(255, 255, 255, 0.12);
+  --ds-km-demo-bar-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --ds-km-demo-box-border: #5A5F80;
+  --ds-km-demo-box-bg: linear-gradient(180deg, #2A2E48, #14172A);
+  --ds-km-demo-plus: #6B7090;
+  --ds-km-demo-n: #E5E7F5;
+  --ds-km-item-edit-bg: #1B1E34;
+  --ds-km-tone-neutral-rgb: 140, 146, 178;
+}
+
+/* compact desktop (<= 1279px): tighter gaps */
+@media (max-width: 1279px) {
+  :root { --ds-gap: 12px; }
+}
+
+/* compact stacked (<= 1099px): smaller type and controls */
+@media (max-width: 1099px) {
+  :root {
+    --ds-fs-page-title: 23px;
+    --ds-fs-card-title: 16px;
+    --ds-fs-section: 14px;
+    --ds-fs-text: 13px;
+    --ds-fs-button: 12px;
+    --ds-fs-key: 11px;
+    --ds-fs-stat: 20px;
+    --ds-control-sm: 28px;
+    --ds-control-md: 34px;
+    /* the accepted compact screenshots draw large buttons at the medium height */
+    --ds-control-lg: 34px;
+    --ds-btn-pad-md: 14px;
+    --ds-btn-pad-md-accent: 16px;
+    --ds-btn-pad-lg: 14px;
+    --ds-btn-pad-lg-accent: 16px;
+    --ds-tab-h: 36px;
+    --ds-tab-gap: 6px;
+    --ds-km-key-h: 32px;
+    --ds-gap: 12px;
+    --ds-card-pad: 12px;
+  }
+}
+
+/* category colours as data attributes: one rule set for keys, rows, cards, swatches and chips. The derived values
+   use the element's own --ds-cat-rgb, so they are declared where data-cat is set (a custom property is resolved on
+   the element that declares it). */
+.ds-root [data-cat="movement"] { --ds-cat: var(--ds-cat-movement); --ds-cat-rgb: var(--ds-cat-movement-rgb); }
+.ds-root [data-cat="combat"] { --ds-cat: var(--ds-cat-combat); --ds-cat-rgb: var(--ds-cat-combat-rgb); }
+.ds-root [data-cat="potions"] { --ds-cat: var(--ds-cat-potions); --ds-cat-rgb: var(--ds-cat-potions-rgb); }
+.ds-root [data-cat="skills"] { --ds-cat: var(--ds-cat-skills); --ds-cat-rgb: var(--ds-cat-skills-rgb); }
+.ds-root [data-cat="app-control"] { --ds-cat: var(--ds-cat-app); --ds-cat-rgb: var(--ds-cat-app-rgb); }
+.ds-root [data-cat="unassigned"] { --ds-cat: var(--ds-cat-unassigned); --ds-cat-rgb: var(--ds-cat-unassigned-rgb); }
+.ds-root [data-cat="reserved"] { --ds-cat: var(--ds-cat-reserved); --ds-cat-rgb: var(--ds-cat-reserved-rgb); }
+.ds-root .km-swatch--conflict { --ds-cat: var(--ds-conflict); --ds-cat-rgb: var(--ds-conflict-rgb); }
+.ds-root [data-cat],
+.ds-root .km-swatch--conflict {
+  --ds-cat-key-bg: linear-gradient(180deg, rgba(var(--ds-cat-rgb), var(--ds-km-key-tint)), rgba(var(--ds-cat-rgb), 0.08) 60%, rgba(12, 16, 32, 0.9));
+  --ds-cat-key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 10px rgba(var(--ds-cat-rgb), 0.16), inset 0 -2px 0 rgba(0, 0, 0, 0.3),
+    0 0 11px rgba(var(--ds-cat-rgb), var(--ds-km-key-glow));
+  --ds-cat-band: linear-gradient(90deg, rgba(var(--ds-cat-rgb), 0.12), rgba(var(--ds-cat-rgb), 0.015));
+  --ds-cat-icon-glow: drop-shadow(0 0 8px rgba(var(--ds-cat-rgb), 0.5));
+  --ds-cat-swatch-glow: 0 0 6px rgba(var(--ds-cat-rgb), 0.25);
+  --ds-cat-slot-bg: radial-gradient(circle at 50% 35%, rgba(var(--ds-cat-rgb), 0.22), rgba(13, 16, 33, 0.95) 70%);
+  --ds-cat-slot-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 8px rgba(var(--ds-cat-rgb), 0.2);
+  --ds-cat-item-bg: radial-gradient(circle at 50% 35%, rgba(var(--ds-cat-rgb), 0.2), rgba(13, 16, 33, 0.95) 70%);
+  --ds-cat-card-bg: linear-gradient(160deg, rgba(var(--ds-cat-rgb), 0.16), rgba(12, 15, 30, 0.92) 70%);
+  --ds-cat-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 10px rgba(var(--ds-cat-rgb), 0.12);
+  --ds-cat-card-hover: 0 0 14px rgba(var(--ds-cat-rgb), 0.25);
+}
