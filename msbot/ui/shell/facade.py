@@ -134,11 +134,19 @@ class AppFacade:
     def _map(self, image):
         f = self.c.farm
         exp = f.expected_map()
+        name = exp.name if exp else None
+        sp = getattr(f, "_sp_guarded", None)
+        if callable(sp) and sp():                    # 0.1.3: the Smart Patrol map (its guard), not the legacy setup's
+            try:                                     # name ("Unknown map") - display only
+                _, mid, _ = f._sp_map_status()
+                name = f._map_label(mid) if mid else None
+            except Exception:
+                log.exception("Smart Patrol map name unreadable (display only)")
         if image is None:
-            return ("off", exp.name if exp else None, None)
+            return ("off", name, None)
         if f.clock() - self._map_t >= 2.0 or self._map_state is None:
             st, shown = f.map_status(image)
-            self._map_state = (st, exp.name if exp else None, shown.name if shown else None)
+            self._map_state = (st, name, shown.name if shown else None)
             self._map_t = f.clock()
         return self._map_state
 
@@ -174,8 +182,19 @@ class AppFacade:
         now = f.clock()
         cached = getattr(self, "_patrol_cache", None)
         if cached is None or now - cached[0] >= 2.0:
-            cached = self._patrol_cache = (now, f.smart_patrol_map())
+            cached = self._patrol_cache = (now, f.smart_patrol_map() + (self._patrol_note(),))
         return cached[1]
+
+    def _patrol_note(self):
+        """0.1.3: the Smart Patrol tile's line - the map and how it is known (map_facts.sp_status: recognised, chosen by
+        hand and not verified, wrong map, no map data), or None. Display only."""
+        try:
+            from ... import map_facts as MF
+            st = MF.sp_status(self.c)
+            return st["tile"] if st else None
+        except Exception:
+            log.exception("Smart Patrol map status unreadable (display only)")
+            return None
 
     # ---------------------------------------------------------------- the map
     def set_map(self, text, on_change=None):
