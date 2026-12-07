@@ -24,8 +24,8 @@ cannot be verified, and any exception, is a refusal (fail closed):
       MEASURED 2026-12-07 (netstat, read-only): the lab client's only TCP connection was 127.0.0.1:49757 ->
       127.0.0.2:7577; the private Cosmic server listens on 127.0.0.2 ports 7575-7577 and 8484 inside Docker on the
       same PC.
-Admin and the window alone never pass: V1 and V4 are always required. The operator's Start confirmation (V5) is the
-caller's.
+Every check is required: admin and the window alone never pass (V4, the private server, is always checked). The
+operator's Start confirmation (V5, the plan's "always required" second item) is the caller's.
 
 begin(hwnd, on_lost) verifies (new access) and, on success, keeps the verification ACTIVE for that window and its
 process id: a daemon thread re-verifies (running session, the same window AND the same process id) every RECHECK_S.
@@ -199,12 +199,12 @@ def _check(hwnd, running, expect_pid, env=None, platform=None, account=None, pro
         with _lock:
             account = _account
     why = _account_reason(account, running)                                                      # V2
-    if why:
+    if why is not None:
         return why, None
     if not hwnd:                                                                                 # V3
         return "no game window is selected: no input is sent", None
     why = target_blocked_reason((process_name or _process_name)(hwnd))
-    if why:
+    if why is not None:
         return why, None
     from ..config import COSMIC_SIZE
     size = (client_size or _client_size)(hwnd)
@@ -217,7 +217,7 @@ def _check(hwnd, running, expect_pid, env=None, platform=None, account=None, pro
     if expect_pid is not None and pid != expect_pid:
         return "the game window belongs to another process now", None
     why = _server_reason(pid, list((tcp_rows or read_tcp_rows)()))
-    return (why, None) if why else (None, pid)
+    return (why, None) if why is not None else (None, pid)
 
 
 def _safe_check(hwnd, running, expect_pid, inj):
@@ -252,7 +252,7 @@ def begin(hwnd, on_lost=None, clock=time.monotonic, recheck_s=RECHECK_S, **injec
         end()
         t0 = clock()
         why, pid = _safe_check(hwnd, False, None, injectables)
-        if why:
+        if why is not None:
             log.warning("lab verification refused: %s", why)
             return why
         s = _Session(hwnd, pid, on_lost, injectables, clock, recheck_s, t0)
