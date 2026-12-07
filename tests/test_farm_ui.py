@@ -265,6 +265,23 @@ class TestForegroundSafety(_Base):
         self.assertTrue(pump(lambda: not w.farm.loop.snapshot().running, 5))    # and the input mode stopped (F2)
         self.assertIn("game window closed", w.farm.loop.snapshot().stopped_reason)
 
+    def test_f1_a_window_changed_during_the_confirmation_refuses_the_start(self):
+        """Review m1: the gate checked one window; another one (same title) found while the question was open is
+        refused before any keyboard exists, and the guard is sent away."""
+        w = self.ready()
+
+        def confirm(*a):
+            self.api.alive, self.api.windows = {202}, [(202, "MapleStory")]   # closed; another one, same title
+            return pump(lambda: w.worker.source.hwnd == 202, 5)
+        w.farm.confirm = mock.Mock(side_effect=confirm)
+        with mock.patch(self.KEYBOARD) as kb:
+            w.farm.start_farm()
+            kb.assert_not_called()
+        self.assertTrue(w.farm.confirm.called); self.assertEqual(w.worker.source.hwnd, 202)
+        self.assertIn("game window changed", self.warned.call_args[0][0])
+        self.assertIsNone(w.farm.loop); self.assertIsNone(w.farm._pin); self.assertIsNone(w.farm.guard)
+        self.assertEqual(self.guards[-1].events, ["start", "disarm"])
+
     def test_f2_closing_the_game_window_stops_the_input_mode(self):
         w = self.ready(); eng = self.started(w)
         self.api.alive, self.api.windows = set(), []

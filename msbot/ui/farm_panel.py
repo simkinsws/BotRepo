@@ -510,7 +510,8 @@ class FarmPanel(QGroupBox):
         if mode in ("movement_only", "attack"):
             if not isinstance(w.source, WindowSource):
                 self.warn("Movement only / attacks need the live game window as the source (not a screenshot)."); return
-            blocked = self.input_blocked(w.source.hwnd)
+            src, hwnd_gate = w.source, w.source.hwnd          # the window this gate checks (F1: pinned below)
+            blocked = self.input_blocked(hwnd_gate)
             if blocked:
                 self.warn(blocked); return
             if not self.settings_model.watching:
@@ -539,8 +540,11 @@ class FarmPanel(QGroupBox):
             if self.guard is not guard or not guard.alive():        # lost (or replaced) while the question was open
                 self._disarm_guard(); self.warn("The key-release guard stopped. No keys are sent. Press Start again.")
                 return
-            src = w.source
-            hwnd0, size0 = src.hwnd, game_client.measured()
+            if w.source is not src or src.hwnd != hwnd_gate:          # another window while the question was open
+                log.warning("START FARM refused: the game window changed during the confirmation")
+                self._disarm_guard(); self.warn("The game window changed - no keys are sent. Press Start again.")
+                return
+            hwnd0, size0 = hwnd_gate, game_client.measured()
             # S1: "in front" for input = the game window is in front AND it is still the authorized Cosmic lab client
             # (re-verified on every check; Win32Keyboard verifies the foreground process again on every key-down).
             # V1 foreground safety (2026-12-07): F1 the window the start gate checked (pinned: never a window of the
