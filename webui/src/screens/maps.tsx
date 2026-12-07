@@ -9,6 +9,24 @@ import { MapPreviewCard } from "@/components/status";
 import { send } from "@/bridge/client";
 import { useCatalogMap } from "@/bridge/hooks";
 import { cn } from "@/lib/utils";
+import { FactList } from "./chooser";
+
+/* 0.1.3: Smart Patrol's map and how it is known (msbot/map_facts.py sp_status), in words - a map chosen by hand is
+   always "not verified". */
+const SP_STATE: Record<string, [string, "ok" | "info" | "warn" | "bad"]> = {
+  recognised: ["Recognised", "ok"], recognised_startup: ["Recognised at start - not live", "info"],
+  chosen: ["Chosen by hand - not verified", "warn"], wrong: ["Wrong map", "bad"], none: ["No map data", "bad"],
+};
+
+function SmartPatrolMap({ s }: { s: any }) {
+  const [word, tone] = SP_STATE[s.state] ?? ["Unknown", "warn"];
+  return <>
+    <div className="flex flex-wrap items-center gap-2"><span className="text-[16px] font-semibold">{s.label ?? "No map for Smart Patrol"}</span>
+      <Badge tone={tone}>{word}</Badge></div>
+    <div className="text-[13px] text-muted">{s.text}</div>
+    {Array.isArray(s.facts) && s.facts.length > 0 && <FactList facts={s.facts} className="mb-2 mt-1.5" />}
+  </>;
+}
 
 export function MapsScreen({ d, preview, changeMap }: { d: any; preview: ReactNode; changeMap: boolean }) {
   const userTitle = (u: any) => !u ? "-" : u.active ? `confirmed (v${u.active})` : u.state;
@@ -48,7 +66,7 @@ export function MapsScreen({ d, preview, changeMap }: { d: any; preview: ReactNo
       </div>
       <div className="flex flex-col gap-3">
         <Section title="Current map" icon={Map}>
-          {d.identity?.id ? <>
+          {d.smart_patrol ? <SmartPatrolMap s={d.smart_patrol} /> : d.identity?.id ? <>
             {/* the displayed map (live title check, or the start-up identity while not connected) */}
             <div className="text-[16px] font-semibold">{d.identity.label}</div>
             <div className="text-[13px] text-muted">{d.identity.basis === "startup" ? "Recognised when the bot started - not live (Connect to check)" : "Recognised by its title (live)"} · {d.identity.client} {d.identity.id} · geometry {d.identity.geometry === "VALID" ? "available" : "not in the catalog"}</div>
