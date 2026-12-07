@@ -174,9 +174,16 @@ class FarmPanel(QGroupBox):
             "Phone alerts", "Test sent - did your phone show it?" if ok else f"Sending failed: {detail}", self)
 
     def check_lie_detector(self):
-        """Twice a second while the farm loop runs: is the Lie Detector window on screen?"""
-        if self.loop is None or not self.loop.snapshot().running:
+        """Twice a second while the farm loop runs: is the Lie Detector window on screen? A Smart Patrol run also checks
+        it itself and may stop first: that stop gets this alarm and push too, once (F-13 review M1)."""
+        if self.loop is None:
             return False
+        if not self.loop.snapshot().running:
+            image = self._run_lie_detector()
+            if image is None:
+                return False
+            self.on_lie_detector(image, None, None)
+            return True
         now = self.clock()
         if now - self._ld_checked < 0.5:
             return False
@@ -190,11 +197,20 @@ class FarmPanel(QGroupBox):
         self.on_lie_detector(r.image, score, loc)
         return True
 
+    def _run_lie_detector(self):
+        """The frame on which a Smart Patrol run's OWN Lie Detector check stopped it (SmartPatrolRun.take_lie_detector),
+        taken once; None for a FarmLoop (it has no check of its own) or when there is none."""
+        from ..smart_patrol.app_run import SmartPatrolRun
+        return self.loop.take_lie_detector() if isinstance(self.loop, SmartPatrolRun) else None
+
     def on_lie_detector(self, image, score, loc):
+        """score / loc: the panel's own detection; None when a Smart Patrol run's own check stopped it first."""
         msg = "LIE DETECTOR on screen - bot STOPPED. Pass it yourself in the game, then start again."
         self.stop_farm(msg)                                        # releases every key at once
+        self._run_lie_detector()                                   # the run may ALSO have stopped for it: one alert
         self._note = msg
-        log.warning("Lie Detector window detected (score %.3f at %s) - farm stopped, alerting", score, loc)
+        log.warning("Lie Detector window detected (%s) - farm stopped, alerting",
+                    "by the Smart Patrol run's own check" if score is None else f"score {score:.3f} at {loc}")
         self.alarm()
         t = self.settings_model.alert_topic.strip()
         if t:
@@ -524,6 +540,9 @@ class FarmPanel(QGroupBox):
     def start_farm(self):
         if self.loop is not None:                        # never two loops (bug seen live: both sent pulses)
             self.loop.stop("restarted")
+            image = self._run_lie_detector()
+            if image is not None:                        # a run's own Lie Detector stop not yet alerted: alert, no start
+                self.on_lie_detector(image, None, None); return
             self.loop = None
         self._disarm_guard()                             # the previous loop has released its keys
         mode = self.settings_model.mode
@@ -805,6 +824,8 @@ class FarmPanel(QGroupBox):
                 self.recorder.stop()
         if not s.running and self.estop._poller is not None:
             self.estop.stop_hotkey(); self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
+        if not s.running and s.mode == "smart_patrol_dry":  # the no-key run stopped by itself (it has no F12 poller)
+            self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
         self.labels["State"].setText(f"{s.state}  ({s.mode}, {'running' if s.running else 'stopped'})")
         self.labels["State"].setStyleSheet(f"font-weight: bold; color: {STATE_COL.get(s.state, '#555')};")
         self.labels["Reason / pause"].setText(s.reason)

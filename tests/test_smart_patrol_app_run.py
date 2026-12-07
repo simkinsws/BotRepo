@@ -6,6 +6,7 @@ import ast
 import os
 import sys
 import threading
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -163,6 +164,38 @@ class TestRunGuards(unittest.TestCase):
         snap = self.run.snapshot()
         self.assertFalse(snap.running); self.assertEqual(snap.stopped_reason, "stopped by user (STOP FARM)")
         self.assertEqual(self.run.session.stopped, "stopped by user (STOP FARM)")
+        self.assertIsNone(self.run.take_lie_detector())                # no Lie Detector stop: nothing to alert
+
+    def test_the_sessions_own_lie_detector_stop_is_handed_to_the_panel_once(self):
+        """Review M1: the session's own check (executor, unchanged) stops the run; the panel takes its frame ONCE."""
+        self.tick()
+        with mock.patch("msbot.perception.verification.lie_detector_on_screen", return_value=True):
+            for _ in range(10):                                        # its check runs every LD_CHECK_S (0.5 s)
+                rec = self.tick()
+                if not self.run.snapshot().running:
+                    break
+        self.assertTrue(rec["sent"].startswith("LIE DETECTOR"), rec)
+        snap = self.run.snapshot()
+        self.assertFalse(snap.running); self.assertTrue(snap.stopped_reason.startswith(AR.LD_REASON))
+        self.assertIsNotNone(self.run.take_lie_detector()); self.assertIsNone(self.run.take_lie_detector())
+
+
+class TestLogFolder(unittest.TestCase):
+    """Review minor 7b: two Starts in the same second never share (overwrite) one session-log folder."""
+
+    def test_two_runs_in_the_same_second_get_their_own_folders(self):
+        import tempfile
+        root = Path(tempfile.mkdtemp()); self.addCleanup(__import__("shutil").rmtree, root, True)
+        with mock.patch.object(AR.time, "strftime", return_value="20261207-120000"):     # the same second, 3 times
+            for _ in range(3):
+                run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), MAP, FastEStop(), clock=Clock(),
+                                        log_root=root)
+                run.prepare("smart_patrol_dry"); run.stop("test end")
+        made = sorted(p.name for p in root.iterdir())
+        self.assertEqual(made, ["app_session_20261207-120000", "app_session_20261207-120000_2",
+                                "app_session_20261207-120000_3"])
+        for name in made:                                              # each run wrote its own session log
+            self.assertTrue((root / name / "session.jsonl").is_file(), name)
 
 
 class TestRunThread(unittest.TestCase):
@@ -272,12 +305,73 @@ class TestAppPath(_Base):
         self.ended(run, "signed out (account)")
         w.stop()
 
-    def test_lie_detector(self):
-        w, run = self.started()
+    # ---- the Lie Detector (review M1): the panel's alarm and phone push exactly once, whichever check sees it first.
+    PANEL = "msbot.ui.farm_panel.find_lie_detector"                    # the panel's check
+    SESSION = "msbot.perception.verification.lie_detector_on_screen"   # the session's own check (executor, unchanged)
+
+    def alerts(self, w):
         w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
-        with mock.patch("msbot.ui.farm_panel.find_lie_detector", return_value=(0.99, (10, 10))):
+        w.farm.settings_model.set("alert_topic", "f13-test-channel")
+        return w.farm.alarm, w.farm.push
+
+    def alerted_once(self, w, alarm, push):
+        pump(lambda: False, 1.5)                                       # more refreshes: never a second alert
+        alarm.assert_called_once(); push.assert_called_once()
+        self.assertEqual(push.call_args[0][1], "MapleStory: Lie Detector!")
+        self.assertIn("LIE DETECTOR", w.farm.labels["Stopped"].text())
+
+    def test_lie_detector_seen_by_the_panel(self):
+        w, run = self.started(); alarm, push = self.alerts(w)
+        with mock.patch(self.PANEL, return_value=(0.99, (10, 10))):
             self.ended(run, "LIE DETECTOR")
-        w.farm.alarm.assert_called_once()
+            self.alerted_once(w, alarm, push)
+        w.stop()
+
+    def test_lie_detector_seen_first_by_the_runs_own_check(self):
+        w, run = self.started(); alarm, push = self.alerts(w)
+        with mock.patch(self.PANEL, return_value=(0.0, (0, 0))), mock.patch(self.SESSION, return_value=True):
+            self.ended(run, "pass it by hand in the game")              # the SESSION's stop reason: it was first
+            self.alerted_once(w, alarm, push)
+        w.stop()
+
+    def test_lie_detector_seen_by_both_the_panel_first(self):
+        """The session's check sees it too, but is held until the panel's check has seen it: the panel stops the run
+        while the session latches; still one alert."""
+        w, run = self.started(); alarm, push = self.alerts(w)
+        in_check, panel_saw = threading.Event(), threading.Event()
+
+        def session_check(image):
+            in_check.set(); panel_saw.wait(5); return True
+
+        def panel_check(image):
+            if not in_check.is_set():
+                return 0.0, (0, 0)
+            panel_saw.set(); return 0.99, (10, 10)
+        with mock.patch(self.PANEL, side_effect=panel_check), mock.patch(self.SESSION, side_effect=session_check):
+            self.ended(run, "LIE DETECTOR")
+            self.alerted_once(w, alarm, push)
+        self.assertTrue(panel_saw.is_set())
+        w.stop()
+
+    def test_a_start_right_after_the_runs_own_lie_detector_stop_alerts_and_does_not_start(self):
+        w, run = self.started(); alarm, push = self.alerts(w)
+        with mock.patch(self.PANEL, return_value=(0.0, (0, 0))), mock.patch(self.SESSION, return_value=True):
+            end = time.monotonic() + 5
+            while run.snapshot().running and time.monotonic() < end:  # no Qt events: no panel refresh meanwhile
+                time.sleep(0.01)
+            self.assertFalse(run.snapshot().running); alarm.assert_not_called()
+            w.farm.start_farm()
+            self.assertIs(w.farm.loop, run)                            # not restarted
+            self.alerted_once(w, alarm, push)
+        w.stop()
+
+    def test_after_the_run_stops_by_itself_the_profile_and_calibration_are_usable_again(self):
+        """Review minor 6: a no-key run has no F12 poller; its own stop re-enables them (as Stop does)."""
+        w, run = self.started()
+        self.assertFalse(w.profile_box.isEnabled()); self.assertFalse(w.calib_btn.isEnabled())
+        run.stop("character lost")                                     # the run's own stop (not the panel's Stop)
+        self.assertTrue(pump(lambda: w.profile_box.isEnabled() and w.calib_btn.isEnabled(), 5))
+        self.assertIs(w.farm.loop, run)
         w.stop()
 
 

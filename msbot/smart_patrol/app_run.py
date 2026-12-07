@@ -37,7 +37,22 @@ log = logging.getLogger("msbot.smart_patrol")
 NO_KEY_MODE = "smart_patrol_dry"
 TICK_S = 0.1                    # at most 10 decisions per second
 EVENTS_MAX = 2000               # recorded (never sent) key events kept: bounded memory
+LD_REASON = "LIE DETECTOR"      # the session's own Lie Detector stop reason starts with it (status_view reads it too)
 _REGISTER = object()            # decide(): register the frame's minimap here (the default)
+
+
+def _new_log_dir(root):
+    """A NEW folder for one run's session log: two Starts in the same second never share (overwrite) one."""
+    base = "app_session_" + time.strftime("%Y%m%d-%H%M%S")
+    root = Path(root); root.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        d = root / (base if n == 1 else f"{base}_{n}")
+        try:
+            d.mkdir()
+            return d
+        except FileExistsError:
+            continue
+    raise OSError(f"no free session log folder for {base} in {root}")
 
 
 @dataclass
@@ -59,6 +74,7 @@ class SmartPatrolRun:
         self.latest, self.catalog, self.map_id, self.estop = latest, catalog, str(map_id), estop
         self.minimap_cfg, self.notify, self.clock, self.log_root = minimap_cfg, notify, clock, log_root
         self.engine = self.session = self.ctl = self.map_info = self._reg = None
+        self._ld_image = None           # the frame on which the session's OWN Lie Detector check stopped the run
         self.status = SmartPatrolStatus(map_id=self.map_id)
         self._tick_lock = threading.Lock(); self._status_lock = threading.Lock()
         self._stop_ev = threading.Event(); self._thread = None; self._ended = False
@@ -75,10 +91,7 @@ class SmartPatrolRun:
         self.engine = InputEngine(assembly.RecordingKeyboard(maxlen=EVENTS_MAX), lambda: True, self.estop,
                                   clock=self.clock)
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=False)
-        log_dir = None
-        if self.log_root is not None:
-            log_dir = Path(self.log_root) / ("app_session_" + time.strftime("%Y%m%d-%H%M%S"))
-            log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir = None if self.log_root is None else _new_log_dir(self.log_root)
         self.session, self.ctl, _, self.map_info = assembly.build(
             self.catalog, self.map_id, FarmConfig(), self.engine, self.estop, log_dir, sp_cfg, ex_cfg,
             assembly.no_key_limits(limits), clock=self.clock)
@@ -87,6 +100,7 @@ class SmartPatrolRun:
         with self._status_lock:
             self.status = SmartPatrolStatus(mode=mode, running=True, state="-", reason="starting",
                                             attempted="nothing sent: no-key run", map_id=self.map_id)
+            self._ld_image = None
         self._ended = False
 
     def start(self, mode):
@@ -112,6 +126,15 @@ class SmartPatrolRun:
         with self._status_lock:
             return replace(self.status, latency_ms=deque(self.status.latency_ms))
 
+    def take_lie_detector(self):
+        """The frame on which the session's OWN Lie Detector check (executor, every LD_CHECK_S) stopped this run, ONCE
+        (then None). The farm panel raises its alarm and phone push for it (F-13 review M1): the session's check can
+        latch before the panel's, and the panel alerts once whichever saw it first. Final once stop() has returned
+        (stop waits for a decision in progress)."""
+        with self._status_lock:
+            image, self._ld_image = self._ld_image, None
+        return image
+
     # ---------------------------------------------------------------- decisions (run thread, or tests)
     def decide(self, obs, image=None, offset=_REGISTER):
         """ONE Smart Patrol decision on observation `obs` (its frame `image`). offset: the minimap registration
@@ -123,9 +146,13 @@ class SmartPatrolRun:
             if offset is _REGISTER:
                 obs, offset = (assembly.register(obs, image, self._reg, self.minimap_cfg) if image is not None
                                else (obs, None))
+            before = self.session.stopped
             rec = self.session.tick(obs, offset, None, image=image)
             self._show(rec)
             why = self.session.stopped
+            if why and not before and image is not None and str(why).startswith(LD_REASON):
+                with self._status_lock:
+                    self._ld_image = image              # the panel alerts for it (take_lie_detector)
         if why:
             self._end(why, own=True)
         return rec
