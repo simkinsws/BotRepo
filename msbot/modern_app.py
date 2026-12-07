@@ -39,6 +39,8 @@ def _start_up(argv):
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
+    from . import client as game_client
+    game_client.load(store)                       # the saved game client choice (Automatic / Cosmic / Classic)
     return store
 
 

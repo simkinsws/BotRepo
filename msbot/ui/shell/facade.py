@@ -154,9 +154,10 @@ class AppFacade:
             if any(cells):
                 table.append((t.verticalHeaderItem(i).text(), *cells))
         labels = {k: v.text() for k, v in f.labels.items()}
+        from ... import client as game_client
         return S.build(capturing, r.obs if r is not None else None, snap, f.cfg,
                        self._map(r.image if capturing and r is not None else None),
-                       f.estop.reason if f.estop.latched else "", labels, table)
+                       f.estop.reason if f.estop.latched else "", labels, table, client=game_client.describe())
 
     # ---------------------------------------------------------------- the map
     def set_map(self, text, on_change=None):

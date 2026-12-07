@@ -39,6 +39,8 @@ class MainWindow(QMainWindow):
         self.source_factory = source_factory          # tests inject a source; None = real window/file
         self.settings_model = SettingsModel(            # phase 3: the UI settings, read by the controller (widgets bound)
             diagnostic_recording=release.recording_default())   # development / lab: as before; release: needs consent
+        from .. import client as game_client                      # the game client setting: saved choice in, changes saved
+        game_client.bind(self.settings_model, self.store)
         self.worker = None; self.engine = None; self._shown_id = None; self._last = None
         self.setWindowTitle("MS Farm Bot - recognition + farming (input only in Movement mode, F12 = stop)")
         self.resize(540, 1000)            # narrow: 1366 (game) + 540 fits a 1920 px screen

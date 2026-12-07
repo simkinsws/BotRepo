@@ -5,7 +5,7 @@ bot, and nothing is computed that the bot does not already have.
 - maps: the selected map, its catalog preview reference, the geometry catalog with title evidence, the user
   calibration state and the geometry layer state.
 - settings: the SettingsModel values (the alert channel only as set / not set: it is private), the farm settings
-  (FarmConfig), the capture source and the profile.
+  (FarmConfig), the capture source, the profile and the game client (msbot.client.describe()).
 - monsters: the profile's monsters as the Qt Monsters page shows them (picture, name, hunting, pose group,
   template size, threshold, feet). Pictures are cached per profile signature.
 - logs: the last LOG_LINES lines of the log view, parsed like the Qt Logs page.
@@ -35,6 +35,7 @@ def _png_uri(img, max_w=200, max_h=90):
     return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
 
 
+from .. import client as game_client  # noqa: E402
 from ..maplib import UNKNOWN_MAP_ID as UNKNOWN_SETUP  # noqa: E402
 
 def _identity(c):
@@ -89,6 +90,7 @@ class PageData:
                             "file": bool(getattr(c, "file_path", None))},
                 "profile": c.profile.name,
                 "character": self.character(),
+                "client": game_client.describe(),               # the Game client card (msbot.client)
                 "rb8": self.rb8()}
 
     def rb8(self):

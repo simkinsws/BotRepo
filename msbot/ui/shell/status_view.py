@@ -79,10 +79,25 @@ def target_name(target):
     return name.replace("_", " "), dx
 
 
-def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=()):
+SOURCES = {"automatic": "Automatic", "manual": "Manual", "lab": "Lab"}
+
+
+def client_text(client):
+    """The game client for the Game tile: 'Cosmic (Automatic)', 'Classic (Manual)', 'Not identified yet'; '' without
+    a msbot.client.describe() dict."""
+    if not isinstance(client, dict):
+        return ""
+    if not client.get("client"):
+        return client.get("label") or "Not identified yet"
+    how = SOURCES.get(client.get("source"))
+    return f"{client.get('label')} ({how})" if how else str(client.get("label"))
+
+
+def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None):
     """capturing: capture thread running; obs: latest Observation or None; snap: FarmLoop snapshot or None;
     cfg: FarmConfig; map_state: (status, expected_name, shown_name) from the map guard; labels: classic farm labels
-    {name: text}; table: [(row, value, status, detail)] of the classic recognition table."""
+    {name: text}; table: [(row, value, status, detail)] of the classic recognition table; client: the game client
+    (msbot.client.describe()) for the Game tile, or None."""
     farming = bool(snap is not None and snap.running)
     # ---------------- headline
     if estop_reason:
@@ -135,8 +150,9 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     elif obs.foreground is False:
         tiles.append(Tile("game", "Game", "Not in front", WARN, "Click the game window"))
     else:
-        tiles.append(Tile("game", "Game", "Connected", OK, "%d x %d" % tuple(obs.frame_size)
-                          if getattr(obs, "frame_size", None) else "1366 x 768"))
+        size = "%d x %d" % tuple(obs.frame_size) if getattr(obs, "frame_size", None) else "1366 x 768"
+        which = client_text(client)
+        tiles.append(Tile("game", "Game", "Connected", OK, f"{size} · {which}" if which else size))
     live = capturing and obs is not None and obs.capture.value == "OK"
     if not live:
         for k, title in (("character", "Character"), ("monsters", "Monsters"), ("hp", "HP")):

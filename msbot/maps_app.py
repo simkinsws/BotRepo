@@ -285,6 +285,8 @@ def main(argv=None):
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
+    from . import client as game_client
+    game_client.load(store)                       # the saved game client choice (Automatic / Cosmic / Classic)
     from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv if argv is None else argv)
     from . import single_instance
