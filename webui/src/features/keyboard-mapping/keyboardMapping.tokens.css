@@ -16,8 +16,9 @@
   --border-strong: #505575;
 
   --text-primary: #F4F5FC;
-  --text-secondary: #B5B9D0;
-  --text-muted: #9096B2;
+  /* polish pass: one step brighter than spec 4.1 (#B5B9D0 / #9096B2) for secondary and muted text */
+  --text-secondary: #C2C6DB;
+  --text-muted: #9EA4BF;
   --text-disabled: #636982;
 
   --accent-purple: #A855F7;
@@ -63,6 +64,30 @@
   --cat-potions: #FBBF24;
   --cat-skills: #A855F7;
   --cat-app: #438BFF;
+
+  /* depth (spec 4.2, 4.3; polish pass): the host shell's ambient light, layered card surfaces with an inner highlight
+     and a soft drop shadow, keycap illumination, and one conflict treatment for keys, rows, pills and banners */
+  --ambient-bg:
+    radial-gradient(ellipse at 0% 95%, rgba(109, 40, 217, 0.27), transparent 40%),
+    radial-gradient(ellipse at 78% 0%, rgba(88, 28, 135, 0.17), transparent 40%),
+    radial-gradient(ellipse at 100% 100%, rgba(76, 29, 149, 0.1), transparent 45%),
+    #080A17;
+  --card-bg:
+    radial-gradient(130% 90% at 0% 0%, rgba(124, 58, 237, 0.07), transparent 52%),
+    linear-gradient(155deg, rgba(30, 33, 60, 0.96) 0%, rgba(17, 20, 39, 0.98) 50%, rgba(12, 15, 30, 0.98) 100%);
+  --card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 -14px 24px -20px rgba(0, 0, 0, 0.5),
+    0 1px 1px rgba(0, 0, 0, 0.35),
+    0 8px 22px rgba(0, 0, 0, 0.3);
+  --tile-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.24);
+  --key-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.015));
+  --key-tint: 0.26;
+  --key-glow: 0.34;
+  --conflict: #FB526C;
+  --conflict-rgb: 251, 82, 108;
+  --conflict-text: #FFB3C0;
+  --conflict-glow: 0 0 12px rgba(251, 82, 108, 0.5);
 
   /* typography (spec 4.7): desktop values; the compact media block below lowers them */
   --fs-page-title: 26px;

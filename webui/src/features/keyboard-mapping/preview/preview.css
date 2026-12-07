@@ -8,10 +8,7 @@ body { background: #080A17; }
   min-height: 0;
   overflow: hidden;
   color: var(--text-primary);
-  background:
-    radial-gradient(ellipse at 0% 95%, rgba(109, 40, 217, 0.20), transparent 34%),
-    radial-gradient(ellipse at 78% 0%, rgba(88, 28, 135, 0.12), transparent 35%),
-    #080A17;
+  background: var(--ambient-bg);
 }
 
 /* ------------------------------------------------------------------------------------------------ sidebar */
@@ -22,7 +19,7 @@ body { background: #080A17; }
   width: 204px;
   padding: 0 10px 12px;
   border-right: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, rgba(16, 17, 34, 0.96), rgba(16, 17, 34, 0.82));
+  background: linear-gradient(180deg, rgba(16, 17, 34, 0.94), rgba(16, 17, 34, 0.74));
   overflow: hidden;
 }
 .kmp-logo { display: flex; align-items: center; gap: 10px; height: 64px; min-width: 0; }
