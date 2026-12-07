@@ -1,0 +1,109 @@
+/* The keyboard visualisation (spec 7.3-7.5): one component for the full editor, the mini previews and every
+   breakpoint. Keys are placed on a quarter-unit CSS grid from the layout data; each key is memoised so a change to
+   one binding re-renders only the keys whose state changed. Clicking or right-clicking only changes prototype state. */
+import { memo, useState, type MouseEvent } from "react";
+import { ChevronDown, Lock, TriangleAlert } from "lucide-react";
+import type { KeyDef, KeySection } from "../keyboardMapping.types";
+import { keysIn } from "../state/keyboardLayout";
+import type { KeyState } from "../state/keyboardMappingSelectors";
+import { ActionIcon } from "./icons";
+import { Button } from "@/components/ui/button";
+import { cx, tip } from "@/components/ui/ds-context";
+
+/** Shorter legends for the mini previews, where a key unit is under 20px wide (the full name stays in the tooltip). */
+const MINI_LABEL: Record<string, string> = { Backspace: "Bksp", ContextMenu: "☰" };
+
+interface KeyProps {
+  k: KeyDef;
+  mini: boolean;
+  visual: KeyState["visual"];
+  conflict: boolean;
+  iconId: string | null;
+  tipText: string;
+  selected: boolean;
+  interactive: boolean;
+  onSelect?: (id: string) => void;
+  onMenu?: (id: string, x: number, y: number) => void;
+}
+
+const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, conflict, iconId, tipText, selected, interactive, onSelect, onMenu }: KeyProps) {
+  const assigned = visual !== "unassigned" && visual !== "reserved";
+  const style = { gridColumn: `${k.x * 4 + 1} / span ${k.w * 4}`, gridRow: `${k.y === 0 ? 1 : k.y + 2} / span ${k.h}` };
+  const content = (
+    <>
+      <span className="km-key__label">{(mini && MINI_LABEL[k.id]) || k.label}</span>
+      {visual === "reserved" ? <span className="km-key__icon"><Lock aria-hidden="true" /></span>
+        : assigned ? <span className="km-key__icon">{iconId && <ActionIcon iconId={iconId} />}</span>
+          : k.sub ? <span className="km-key__sub">{k.sub}</span> : null}
+      {conflict && <span className="km-key__warn" aria-hidden="true"><TriangleAlert /></span>}
+    </>
+  );
+  // a legend longer than about three characters per key unit, or a two-line legend (Num / Lock), uses the small
+  // legend size (11px); data-key lets the stylesheet give the few legends that still need it 10px on narrow boards
+  const common = { className: "km-key", "data-key": k.id, "data-cat": visual, "data-assigned": assigned ? "true" : undefined,
+    "data-small": k.label.length > Math.floor(k.w * 3.5) || (k.sub?.length ?? 0) > 1 ? "true" : undefined,
+    "data-selected": selected ? "true" : undefined, "data-conflict": conflict ? "true" : undefined };
+  if (!interactive) {
+    return <div className="km-key-wrap" style={style}><span {...common} {...tip(tipText)} role="img" aria-label={tipText}>{content}</span></div>;
+  }
+  return (
+    <div className="km-key-wrap" style={style}>
+      <button type="button" {...common} {...tip(tipText)} aria-label={tipText} aria-pressed={selected}
+        onClick={() => onSelect?.(k.id)}
+        onContextMenu={(e: MouseEvent) => {
+          e.preventDefault();
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          const x = e.clientX || r.left + r.width / 2, y = e.clientY || r.bottom;
+          onMenu?.(k.id, x, y);
+        }}>
+        {content}
+      </button>
+    </div>
+  );
+});
+
+function Section({ section, keys, selected, interactive, mini, onSelect, onMenu }: {
+  section: KeySection; keys: Map<string, KeyState>; selected: string | null; interactive: boolean; mini: boolean;
+  onSelect?: (id: string) => void; onMenu?: (id: string, x: number, y: number) => void;
+}) {
+  const label = section === "main" ? "Main keys" : section === "nav" ? "Navigation keys" : "Numeric keypad";
+  return (
+    <div className="km-board-section" data-section={section} role="group" aria-label={label}>
+      {keysIn(section).map((k) => {
+        const s = keys.get(k.id)!;
+        return <KeyboardKey key={k.id} k={k} mini={mini} visual={s.visual} conflict={s.conflict} iconId={s.bindings[0]?.iconId ?? null}
+          tipText={s.tip} selected={selected === k.id} interactive={interactive} onSelect={onSelect} onMenu={onMenu} />;
+      })}
+    </div>
+  );
+}
+
+export function KeyboardBoard({ keys, selected = null, variant = "full", sections = ["main", "nav", "numpad"], onSelect, onMenu, label }: {
+  keys: Map<string, KeyState>; selected?: string | null; variant?: "full" | "mini"; sections?: KeySection[];
+  onSelect?: (id: string) => void; onMenu?: (id: string, x: number, y: number) => void; label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const interactive = variant === "full" && !!onSelect;
+  const mini = variant === "mini";
+  const secondary = sections.filter((s) => s !== "main");
+  const cols = sections.length === 3 ? undefined
+    : { gridTemplateColumns: sections.map((s) => `minmax(0, ${s === "main" ? 15 : s === "nav" ? 3 : 4}fr)`).join(" ") };
+  return (
+    <div className="km-board-wrap">
+      <div className={cx("km-board", variant === "mini" && "km-board--mini")} style={cols} role="group" aria-label={label}>
+        {sections.includes("main") && <Section section="main" keys={keys} selected={selected} interactive={interactive} mini={mini} onSelect={onSelect} onMenu={onMenu} />}
+        {secondary.length > 0 && (
+          <>
+            <Button size="sm" className="km-board-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+              <ChevronDown aria-hidden="true" style={{ transform: open ? "rotate(180deg)" : undefined }} />
+              {open ? "Hide navigation keys and keypad" : "Show navigation keys and keypad"}
+            </Button>
+            <div className="km-board-secondary" data-open={open}>
+              {secondary.map((s) => <Section key={s} section={s} keys={keys} selected={selected} interactive={interactive} mini={mini} onSelect={onSelect} onMenu={onMenu} />)}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,50 @@
+/* Design-system base styles. Only inside .ds-root (rendered by DsScope); nothing here reaches a production screen. */
+/* Tailwind's "base" layer: the scope's text defaults and the element-level defaults, so a utility class on a DsScope or
+   a component wins. Element defaults use :where (zero specificity), so every component class (.ds-btn, .ds-tab,
+   .ds-nav-item, a feature's own classes) sets its own font and colour. */
+@layer base {
+  .ds-root {
+    font-family: var(--ds-font-family);
+    font-size: var(--ds-fs-text);
+    font-weight: var(--ds-fw-regular);
+    line-height: var(--ds-lh-text);
+    color: var(--ds-text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+  :where(.ds-root) *,
+  :where(.ds-root) *::before,
+  :where(.ds-root) *::after { box-sizing: border-box; }
+  :where(.ds-root) button { font: inherit; color: inherit; }
+}
+/* Unlayered on purpose: the focus ring, the scrollbars and the reduced-motion rule must keep overriding the unlayered
+   globals of src/index.css (its * scrollbar rule) and any module rule, exactly as before. */
+/* the one focus ring (keyboard focus only) */
+.ds-root :focus-visible { outline: var(--ds-focus-ring); outline-offset: var(--ds-focus-offset); }
+.ds-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* scrollbars: 8px, transparent track. The standard properties are reset so Chromium uses these. */
+.ds-root,
+.ds-root * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.ds-root ::-webkit-scrollbar { width: var(--ds-scrollbar-size); height: var(--ds-scrollbar-size); }
+.ds-root ::-webkit-scrollbar-track { background: transparent; }
+.ds-root ::-webkit-scrollbar-corner { background: transparent; }
+.ds-root ::-webkit-scrollbar-thumb { background: var(--ds-scroll-thumb); border: 0; border-radius: var(--ds-radius-md); }
+.ds-root ::-webkit-scrollbar-thumb:hover { background: var(--ds-scroll-thumb-hover); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-root *,
+  .ds-root *::before,
+  .ds-root *::after {
+    animation-duration: var(--ds-dur-none) !important;
+    transition-duration: var(--ds-dur-none) !important;
+  }
+}
+
+@keyframes ds-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ds-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

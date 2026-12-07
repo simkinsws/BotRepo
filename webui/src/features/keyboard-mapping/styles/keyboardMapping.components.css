@@ -1,0 +1,449 @@
+/* Keyboard Mapping components (spec sections 4, 7-11) that are specific to this module: the page heading, the
+   keyboard board and keycaps, legend, key pills, filter chips, action rows, hotbar, statistic tiles, the key menu,
+   the key-capture area and the screenshot drop zone. The generic controls (buttons, cards, inputs, selects, tabs,
+   switches, badges, banners, dialogs, tooltips, toasts) are the design system's (src/design-system). Every visual
+   value is a design-system token. Static gradients, borders and shadows only. */
+
+/* ------------------------------------------------------------------------------------------------ page heading (5.4) */
+.km-heading { display: flex; align-items: center; gap: 14px; min-width: 0; margin-bottom: 16px; }
+.km-heading__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--ds-radius-lg);
+  color: var(--ds-info);
+  border: 1px solid rgba(var(--ds-info-rgb), 0.35);
+  background: var(--ds-km-heading-icon-bg);
+  box-shadow: var(--ds-km-heading-icon-shadow);
+}
+.km-heading__icon svg { width: 30px; height: 30px; }
+.km-heading h1 { margin: 0; font-size: var(--ds-fs-page-title); font-weight: var(--ds-fw-bold); line-height: 1.2; letter-spacing: -0.01em; }
+.km-heading p { margin: 2px 0 0; font-size: var(--ds-fs-text); color: var(--ds-text-secondary); }
+.km-tabs { margin-bottom: var(--ds-gap); }
+.km-section-title { margin: 0; font-size: var(--ds-fs-section); font-weight: var(--ds-fw-semibold); }
+
+/* ------------------------------------------------------------------------------------------------ keyboard (7.3, 7.4) */
+.km-board-wrap { container-type: inline-size; container-name: kmboard; min-width: 0; }
+.km-board {
+  display: grid;
+  grid-template-columns: minmax(0, 15fr) minmax(0, 3fr) minmax(0, 4fr);
+  gap: 12px;
+  min-width: 0;
+}
+.km-board-secondary { display: contents; }
+.km-board-toggle { display: none; }
+.km-board-section {
+  --cols: 60;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: var(--key-row) var(--fn-gap) repeat(5, var(--key-row));
+  --key-row: calc(var(--ds-km-key-h) + 4px);
+  --fn-gap: 8px;
+  min-width: 0;
+}
+.km-board-section[data-section="nav"] { --cols: 12; }
+.km-board-section[data-section="numpad"] { --cols: 16; }
+.km-key-wrap { min-width: 0; padding: 2px; display: flex; }
+
+.km-key {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 1px;
+  border: 1px solid var(--ds-km-key-border);
+  border-radius: var(--ds-radius-key);
+  background: var(--ds-km-key-bg);
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-km-key-shadow);
+  font-size: var(--ds-fs-key);
+  font-weight: var(--ds-fw-medium);
+  line-height: var(--ds-lh-tight);
+  cursor: pointer;
+  transition: filter var(--ds-dur-fast) var(--ds-ease), border-color var(--ds-dur-fast) var(--ds-ease);
+}
+/* the keycap's upper surface catches the light (static, behind the legend) */
+.km-key::before {
+  content: "";
+  position: absolute;
+  z-index: var(--ds-z-below);
+  inset: 1px 1px 52% 1px;
+  border-radius: var(--ds-km-key-sheen-radius);
+  background: var(--ds-km-key-sheen);
+  pointer-events: none;
+}
+.km-key:hover { filter: brightness(1.18); }
+.km-key:active { transform: var(--ds-press-shift); }
+.km-key__label { display: block; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.km-key__sub { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; font-size: var(--ds-fs-xs); color: var(--ds-text-secondary); line-height: 1; }
+.km-key__label + .km-key__sub { margin-top: 1px; }
+/* small legends (spec 4.7: 11px); two-line legends and long words use them */
+.km-key[data-small="true"] { padding: 0 1px; }
+.km-key[data-small="true"] .km-key__label { font-size: var(--ds-fs-xs); letter-spacing: -0.02em; }
+.km-key[data-small="true"] .km-key__sub { letter-spacing: -0.02em; }
+/* 10px only where 11px would be cut off (the four documented exceptions, README). A 1-unit key's legend room is
+   (board - 24) / 22 - 8 px; the widest navigation legends need, at 11px: Home 28.6, SysRq 27.2, Pause 26.9 (measured),
+   so each drops to 10px only on a board narrower than its own width + 0.2px allows. Boards narrower than 780px move the
+   cluster below (see the container rule). */
+@container kmboard (width < 834px) {
+  .km-board:not(.km-board--mini) .km-key[data-key="Home"] .km-key__label { font-size: var(--ds-fs-tiny); }
+}
+@container kmboard (width < 803px) {
+  .km-board:not(.km-board--mini) .km-key[data-key="PrintScreen"] .km-key__sub { font-size: var(--ds-fs-tiny); }
+}
+@container kmboard (width < 797px) {
+  .km-board:not(.km-board--mini) .km-key[data-key="Pause"] .km-key__label { font-size: var(--ds-fs-tiny); }
+}
+.km-key__icon { display: flex; width: var(--ds-icon-xl); height: var(--ds-icon-xl); flex: none; }
+.km-key__icon svg { width: 100%; height: 100%; }
+.km-key[data-assigned="true"] .km-key__label { font-size: var(--ds-fs-xs); line-height: 1; color: var(--ds-km-key-label-assigned); }
+/* assigned keys: a tinted cap lit in the category colour (spec 7.4: coloured border, tinted, never solid) */
+.km-key[data-cat]:not([data-cat="unassigned"]):not([data-cat="reserved"]) {
+  border-color: var(--ds-cat);
+  background: var(--ds-cat-key-bg);
+  box-shadow: var(--ds-cat-key-shadow);
+}
+.km-key[data-cat="reserved"] {
+  border-color: var(--ds-km-key-reserved-border);
+  color: var(--ds-text-muted);          /* the emergency-stop legend stays readable (>= 4.5:1, QA F8) */
+  background: var(--ds-km-key-reserved-bg);
+  box-shadow: var(--ds-km-key-reserved-shadow);
+  cursor: not-allowed;
+}
+.km-key[data-cat="reserved"]::before { opacity: 0.4; }
+.km-key[data-cat="reserved"] .km-key__icon { color: var(--ds-km-key-reserved-icon); width: 13px; height: 13px; }
+.km-key[data-selected="true"] { outline: var(--ds-focus-ring); outline-offset: var(--ds-focus-offset); }
+.km-key[data-conflict="true"] {
+  border-color: var(--ds-conflict);
+  background: var(--ds-km-key-conflict-bg);
+  box-shadow: var(--ds-km-key-conflict-shadow);
+}
+.km-key__warn { position: absolute; top: -6px; right: -6px; width: 15px; height: 15px; color: var(--ds-conflict);
+  background: var(--ds-km-warn-bg); border-radius: var(--ds-radius-round); box-shadow: var(--ds-km-warn-shadow); }
+.km-key__warn svg { width: 100%; height: 100%; }
+
+/* the mini (non-editing) variant: same component, denser */
+.km-board--mini { gap: 8px; }
+.km-board--mini .km-board-section { --key-row: calc(var(--key-h-mini, 24px) + 2px); --fn-gap: 4px; }
+.km-board--mini .km-key-wrap { padding: 1px; }
+.km-board--mini .km-key { border-radius: var(--ds-km-mini-radius); padding: 0; font-size: var(--ds-fs-xs); letter-spacing: -0.02em; cursor: default; }
+.km-board--mini .km-key:hover { filter: none; }
+.km-board--mini .km-key:active { transform: none; }
+.km-board--mini .km-key__sub { display: none; }
+.km-board--mini .km-key__icon { display: none; }
+.km-board--mini .km-key[data-assigned="true"] .km-key__label { font-size: var(--ds-fs-xs); color: var(--ds-text-on-accent); }
+.km-board--mini .km-key[data-cat="reserved"] .km-key__icon { display: flex; width: 10px; height: 10px; }
+.km-board--mini .km-key[data-cat="reserved"] .km-key__label { display: none; }
+.km-board--mini .km-key__warn { width: 11px; height: 11px; top: -4px; right: -4px; }
+.km-board--mini .km-key::before { opacity: 0.7; }
+/* 10px only where 11px would be cut off: in a mini board under 294px (the 320px side column) a 1-unit key leaves
+   board / 15 - 4 px, less than "F10" needs at 11px (15.4px measured) */
+@container kmboard (width < 294px) {
+  .km-board--mini .km-key[data-key="F10"] .km-key__label { font-size: var(--ds-fs-tiny); }
+}
+
+/* narrow board: the navigation cluster and keypad move below and can be opened separately (spec 7.4, 6.4). Below 780px
+   the navigation legends would be cut off even at 10px (Home needs 772px); below 728px a key would also drop under the
+   spec's 28px minimum. */
+@container kmboard (width < 780px) {
+  .km-board:not(.km-board--mini) { grid-template-columns: minmax(0, 1fr); }
+  .km-board:not(.km-board--mini) .km-board-toggle { display: flex; }
+  .km-board:not(.km-board--mini) .km-board-secondary {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 4fr);
+    gap: 12px;
+    max-width: 420px;
+  }
+  .km-board:not(.km-board--mini) .km-board-secondary[data-open="false"] { display: none; }
+}
+
+/* ------------------------------------------------------------------------------------------------ legend (7.6) */
+.km-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 22px; margin-top: 12px; }
+.km-legend__item { display: inline-flex; align-items: center; gap: 8px; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--ds-cat);
+  border-radius: var(--ds-radius-xs);
+  background: rgba(var(--ds-cat-rgb), 0.2);
+  box-shadow: var(--ds-cat-swatch-glow);
+}
+.km-swatch--lock { display: grid; place-items: center; box-shadow: none; }
+.km-swatch--lock svg { width: 9px; height: 9px; color: var(--ds-text-muted); }
+
+/* ------------------------------------------------------------------------------------------------ key pills and filter chips */
+.km-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-km-pill-border);
+  border-radius: var(--ds-radius-tag);
+  background: var(--ds-km-pill-bg);
+  color: var(--ds-text-primary);
+  font-size: var(--ds-fs-xs);
+  font-weight: var(--ds-fw-semibold);
+  white-space: nowrap;
+  box-shadow: var(--ds-km-pill-shadow);
+}
+.km-pill[data-cat]:not([data-cat="unassigned"]) { border-color: rgba(var(--ds-cat-rgb), 0.7); }
+.km-pill--empty { color: var(--ds-text-faint); border-style: dashed; border-color: var(--ds-border-dashed); }
+.km-pill--conflict { border-color: var(--ds-conflict) !important; color: var(--ds-danger-text-strong); background: rgba(var(--ds-conflict-rgb), 0.24);
+  box-shadow: var(--ds-km-pill-conflict-shadow); }
+.km-pill--reserved { color: var(--ds-text-muted); border-color: var(--ds-border-dashed); gap: 4px; }
+.km-pill--reserved svg { width: 11px; height: 11px; }
+.km-pill--lg { min-width: 52px; height: 28px; font-size: var(--ds-fs-sm); }
+
+.km-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-control-sm);
+  background: var(--ds-km-chip-bg);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.km-chip svg { width: 15px; height: 15px; flex: none; color: var(--ds-cat, currentColor); }
+.km-chip:hover { border-color: var(--ds-border-strong); color: var(--ds-text-primary); }
+.km-chip:active { transform: var(--ds-press-shift); }
+.km-chip[aria-pressed="true"] {
+  border-color: var(--ds-accent);
+  color: var(--ds-text-on-accent);
+  background: var(--ds-km-chip-on-bg);
+  box-shadow: var(--ds-km-chip-on-shadow);
+}
+
+/* ------------------------------------------------------------------------------------------------ action rows (7.7, 8.3) */
+.km-cat {
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-well);
+  box-shadow: var(--ds-well-shadow);
+  min-width: 0;
+}
+.km-cat__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ds-radius-lg-top);
+  background: var(--ds-cat-band);
+  color: var(--ds-text-primary);
+  font-size: var(--ds-fs-section);
+  font-weight: var(--ds-fw-semibold);
+  text-align: left;
+  cursor: pointer;
+}
+.km-cat__head:hover { color: var(--ds-text-on-accent); }
+.km-cat[data-open="false"] .km-cat__head { border-radius: var(--ds-radius-lg); }
+.km-cat__head > svg:first-child { width: 18px; height: 18px; color: var(--ds-cat); flex: none; }
+.km-cat__chev { margin-left: auto; width: 16px; height: 16px; color: var(--ds-text-secondary); transition: transform var(--ds-dur-slow) var(--ds-ease); }
+.km-cat[data-open="false"] .km-cat__chev { transform: rotate(180deg); }
+.km-cat__list { list-style: none; margin: 0; padding: 4px 8px 6px; }
+.km-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-sm);
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-primary);
+}
+.km-row + .km-row { border-top: 1px solid rgba(var(--ds-line-rgb), 0.45); }
+.km-row__icon { display: flex; width: 16px; height: 16px; flex: none; color: var(--ds-cat); }
+.km-row__icon svg { width: 100%; height: 100%; }
+/* a long name wraps to a second line instead of being cut (fix: "Emergency Stop" at 1000px) */
+.km-row__name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow-wrap: anywhere; }
+/* a safety label is never truncated */
+.km-row--reserved .km-row__name { display: block; overflow: visible; -webkit-line-clamp: none; overflow-wrap: break-word; }
+.km-row__edit { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent;
+  border-radius: var(--ds-radius-sm); background: transparent; color: var(--ds-text-muted); cursor: pointer; }
+.km-row__edit:hover { color: var(--ds-text-primary); border-color: var(--ds-border-default); background: var(--ds-hover-wash); }
+.km-row__edit:active { transform: var(--ds-press-shift); }
+.km-row__edit svg { width: 14px; height: 14px; }
+.km-row[data-selected="true"] { background: rgba(var(--ds-accent-rgb), 0.12); box-shadow: var(--ds-km-row-selected-shadow); }
+.km-row[data-conflict="true"] { background: rgba(var(--ds-conflict-rgb), 0.14); box-shadow: var(--ds-km-row-conflict-shadow); }
+.km-row--reserved { color: var(--ds-text-muted); }
+.km-row--reserved .km-row__icon { color: var(--ds-text-muted); }
+
+/* ------------------------------------------------------------------------------------------------ hotbar (7.8) */
+.km-hotbar { display: flex; gap: 8px; flex-wrap: wrap; }
+.km-slot { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: none; }
+.km-slot__box {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--slot, 52px);
+  height: var(--slot, 52px);
+  border: 1px solid var(--ds-km-key-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-km-slot-bg);
+  box-shadow: var(--ds-km-slot-shadow);
+  color: var(--ds-cat, var(--ds-text-secondary));
+}
+.km-slot__box[data-cat]:not([data-cat="unassigned"]) {
+  border-color: rgba(var(--ds-cat-rgb), 0.8);
+  background: var(--ds-cat-slot-bg);
+  box-shadow: var(--ds-cat-slot-shadow);
+}
+.km-slot__box[data-conflict="true"] { border-color: var(--ds-conflict); box-shadow: var(--ds-km-slot-conflict-shadow); }
+.km-slot__box[data-changed="true"] { outline: 2px solid rgba(var(--ds-accent-light-rgb), 0.85); outline-offset: 2px; }
+.km-slot__box > svg { width: 70%; height: 70%; }
+.km-slot__box > .km-slot__plus { width: 40%; height: 40%; color: var(--ds-km-slot-plus); }
+.km-slot__key { font-size: var(--ds-fs-lg); font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); line-height: 1; }
+/* "fit": ten slots that share the available width (side panels, Before / After) */
+.km-hotbar--fit { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; }
+.km-hotbar--fit .km-slot { min-width: 0; }
+.km-hotbar--fit .km-slot__box { width: 100%; height: auto; aspect-ratio: 1; max-width: 46px; border-radius: var(--ds-radius-sm); }
+.km-hotbar--fit .km-slot__key { font-size: var(--ds-fs-sm); }
+.km-hotbar--fit .km-key__warn { width: 11px; height: 11px; top: -4px; right: -4px; }
+.km-hotbar--wide { gap: 8px; }
+.km-hotbar--wide .km-slot__box { max-width: 58px; border-radius: var(--ds-radius-md); }
+.km-hotbar--wide .km-slot__key { font-size: var(--ds-fs-lg); }
+.km-hotbar--wide .km-key__warn { width: 13px; height: 13px; top: -5px; right: -5px; }
+
+/* ------------------------------------------------------------------------------------------------ statistic tiles (8.6) */
+/* a tile is the design system's inset surface (depth level 2) with a tone */
+.km-stat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-inset-bg);
+  box-shadow: var(--ds-inset-shadow);
+}
+.km-stat > svg { width: 18px; height: 18px; flex: none; color: var(--tone, var(--ds-accent-light)); }
+.km-stat__value { display: block; font-size: var(--ds-fs-stat); font-weight: var(--ds-fw-bold); line-height: 1.05; color: var(--ds-text-primary); }
+.km-stat__label { display: block; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-stat--red { --tone: var(--ds-conflict); border-color: rgba(var(--ds-conflict-rgb), 0.8); background: var(--ds-km-stat-danger-bg);
+  box-shadow: var(--ds-km-stat-danger-shadow); }
+.km-stat--green { --tone: var(--ds-success); border-color: rgba(var(--ds-success-rgb), 0.5); background: var(--ds-km-stat-success-bg); }
+.km-stat--amber { --tone: var(--ds-warning); border-color: rgba(var(--ds-warning-rgb), 0.5); background: var(--ds-km-stat-warning-bg); }
+.km-stat--cyan { --tone: var(--ds-info); border-color: rgba(var(--ds-info-rgb), 0.45); background: var(--ds-km-stat-info-bg); }
+.km-stat--purple { --tone: var(--ds-accent-light); border-color: rgba(var(--ds-accent-light-rgb), 0.5); background: var(--ds-km-stat-accent-bg); }
+
+/* ------------------------------------------------------------------------------------------------ key context menu (7.5) */
+.km-menu {
+  position: fixed;
+  z-index: var(--ds-z-menu);
+  min-width: 170px;
+  padding: 6px;
+  border: 1px solid var(--ds-border-popover);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-popover-bg);
+  box-shadow: var(--ds-popover-shadow);
+}
+.km-menu__title { padding: 4px 8px 6px; font-size: var(--ds-fs-xs); color: var(--ds-text-muted); border-bottom: 1px solid var(--ds-border-subtle); margin-bottom: 4px; }
+.km-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-text-primary);
+  font-size: var(--ds-fs-md);
+  text-align: left;
+  cursor: pointer;
+}
+.km-menu__item svg { width: 15px; height: 15px; color: var(--ds-text-secondary); }
+.km-menu__item:hover:not(:disabled) { background: rgba(var(--ds-accent-rgb), 0.16); }
+/* keyboard focus: the shared ring (inset, inside the menu's padding), distinct from the hover fill */
+.km-menu__item:focus-visible { outline: var(--ds-focus-ring); outline-offset: calc(var(--ds-focus-offset) * -1); }
+.km-menu__item:active:not(:disabled) { transform: var(--ds-press-shift); }
+.km-menu__item:disabled { color: var(--ds-disabled-fg); cursor: not-allowed; }
+.km-menu__item:disabled svg { color: var(--ds-disabled-fg); }
+.km-menu__item--danger { color: var(--ds-danger-text); }
+
+/* ------------------------------------------------------------------------------------------------ key capture (11.1) */
+.km-capture {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  min-height: 132px;
+  padding: 16px;
+  border: 2px dashed rgba(var(--ds-accent-rgb), 0.7);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-km-capture-bg);
+  text-align: center;
+  cursor: text;
+}
+.km-capture:hover { border-color: var(--ds-accent-light); }
+.km-capture:focus-visible { border-color: var(--ds-accent-pale); }
+.km-capture__key { font-size: var(--ds-fs-display); font-weight: var(--ds-fw-bold); letter-spacing: 0.01em; }
+.km-capture__hint { font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; font-size: var(--ds-fs-md); }
+.km-kv dt { color: var(--ds-text-muted); }
+.km-kv dd { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* ------------------------------------------------------------------------------------------------ dropzone (10.2) */
+.km-dropzone {
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  padding: 20px;
+  border: 2px dashed var(--ds-accent);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-km-drop-bg);
+  text-align: center;
+  cursor: pointer;
+}
+.km-dropzone:hover { border-color: var(--ds-accent-light); }
+.km-dropzone[data-dragging="true"] { border-color: var(--ds-accent-pale); background: rgba(var(--ds-accent-rgb), 0.16); }
+.km-dropzone:focus-visible { border-color: var(--ds-accent-pale); }
+.km-dropzone__icon { width: 36px; height: 36px; color: var(--ds-accent-light); }
+.km-dropzone__title { margin: 8px 0 2px; font-size: var(--ds-fs-xl); font-weight: var(--ds-fw-semibold); }
+.km-dropzone__desc { margin: 0; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-dropzone__formats {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 4px 12px;
+  border: 1px solid rgba(var(--ds-accent-light-rgb), 0.35);
+  border-radius: var(--ds-radius-pill);
+  background: rgba(var(--ds-accent-rgb), 0.1);
+  font-size: var(--ds-fs-xs);
+  color: var(--ds-text-secondary);
+}
+.km-shot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface-deep);
+  overflow: hidden;
+}
+.km-shot img, .km-shot svg.km-shot__demo { display: block; max-width: 100%; max-height: 260px; width: auto; height: auto; object-fit: contain; }
+.km-shot svg.km-shot__demo { width: 100%; height: auto; }
+.km-shot__tag { position: absolute; left: 10px; top: 10px; }
+.km-shot__meta { position: absolute; right: 10px; bottom: 10px; }

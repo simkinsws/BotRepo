@@ -1,0 +1,124 @@
+/* Keyboard Mapping breakpoints (spec 6.1): >= 1440 full desktop, 1280-1439 standard, 1100-1279 condensed,
+   900-1099 compact stacked, < 900 narrow fallback. Overrides only; the base rules are in the layout and component
+   files, so desktop and compact share one definition of each component. The design system's own components (buttons,
+   tabs, cards, the sticky action bar) follow the same breakpoints through tokens.css and components.css. */
+
+/* ------------------------------------------------------------------------------------------------ condensed desktop */
+@media (max-width: 1279px) {
+  .km-kb-grid { grid-template-columns: minmax(0, 1fr) 268px; gap: 12px; }
+  /* the inspector head keeps "Action Bindings" on one line; the switch keeps its own accessible name */
+  .km-insp__mode-label { display: none; }
+  /* the narrower inspector uses the short action names (full names stay in the accessible name and tooltip) */
+  .km-insp .km-long { display: none; }
+  .km-insp .km-short { display: inline; }
+  .km-profiles-grid { grid-template-columns: 220px minmax(0, 1fr); }
+  .km-profiles-grid > .km-profiles-side { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+  /* Actions & Bindings keeps its 320px side column (the mini keyboard legends need it) and gives the action rows the
+     full card width: the category header moves above its rows */
+  .km-ab-cat { grid-template-columns: minmax(0, 1fr); }
+  .km-ab-cat__side { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px 12px; border-right: 0;
+    border-bottom: 1px solid rgba(var(--ds-line-rgb), 0.6); padding: 8px 12px; }
+  .km-ab-cat__title { display: flex; align-items: center; gap: 10px; }
+  .km-ab-cat__title > svg { width: 22px; height: 22px; margin: 0; }
+  .km-ab-cat__desc { flex: 1 1 200px; }
+  .km-ab-cat__foot { margin: 0 0 0 auto; padding: 0; }
+  /* the name column keeps room for the longest action name ("Show / Hide Overlay", 121px); the description gives way */
+  .km-ab-row { grid-template-columns: 18px minmax(124px, 1fr) minmax(0, 1fr) 58px auto; gap: 8px; }
+  .km-hotbar-card { grid-template-columns: minmax(0, 1fr); }
+  .km-hotbar-help { display: none; }
+  .km-hotbar-note { display: block; }
+  .km-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ------------------------------------------------------------------------------------------------ compact stacked */
+@media (max-width: 1099px) {
+  .km-page__head { padding: 14px 14px 0; }
+  .km-page__panel { padding: 0 14px 14px; }
+  .km-heading { margin-bottom: 12px; gap: 12px; }
+  .km-heading__icon { width: 40px; height: 40px; }
+
+  .km-kb-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "toolbar" "board" "insp" "hotbar" "import";
+  }
+  .km-area-board { padding: 12px; }
+  .km-toolbar { padding: 8px 12px; min-height: 50px; }
+  .km-toolbar__select { width: 240px; }
+  /* the five categories in one row of compact cards (reference 02); a row's name selects it, and the selected-key
+     panel above the cards offers Edit / Clear, so the per-row pencil is not needed here */
+  .km-insp__cats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: start; }
+  .km-insp__cats .km-row__edit { display: none; }
+  .km-insp .km-cat__head { min-height: 30px; padding: 0 8px; gap: 6px; font-size: var(--ds-fs-md); }
+  .km-insp .km-cat__head > svg:first-child { width: 16px; height: 16px; }
+  .km-insp .km-cat__chev { width: 14px; height: 14px; }
+  .km-insp .km-cat__list { padding: 2px 4px 4px; }
+  .km-insp .km-row { gap: 6px; padding: 0 3px; font-size: var(--ds-fs-sm); }
+  .km-insp .km-row__icon { width: 14px; height: 14px; }
+  .km-insp .km-row .km-pill { min-width: 34px; height: 21px; padding: 0 5px; font-size: var(--ds-fs-xs); }
+  .km-key__icon { width: 17px; height: 17px; }
+  .km-slot { --slot: 46px; }
+  .km-hotbar--wide .km-slot__box { max-width: 48px; }
+
+  .km-insp__mode-label { display: inline; }
+  .km-ab-grid { grid-template-columns: minmax(0, 1fr); }
+  .km-ab-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+  .km-ab-row { min-height: 34px; }
+
+  .km-profiles-grid { grid-template-columns: minmax(0, 1fr); }
+  .km-plib__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .km-plib__sub { display: inline; }
+  .km-plib .ds-card-header { flex-wrap: wrap; }
+  .km-pdetails__cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .km-profiles-side > :first-child { grid-column: 1 / -1; }
+  .km-pactions { flex-direction: row; flex-wrap: wrap; }
+  .km-pactions .ds-btn { width: auto; flex: 1 1 96px; }
+
+  .km-import-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .km-dropzone { min-height: 140px; }
+  .km-add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+  .km-add__buttons { justify-content: flex-start; }
+  .km-add__hint { display: flex; }
+  .km-demo-shot__bar { grid-template-columns: repeat(10, minmax(0, 30px)); gap: 4px; padding: 6px 8px 4px; }
+  .km-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .km-import-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+
+  /* the review table becomes stacked rows with visible labels (10.6) */
+  .km-table thead { display: none; }
+  .km-table, .km-table tbody, .km-table tr, .km-table td { display: block; width: 100%; }
+  .km-table tr { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)) auto; gap: 4px 10px; align-items: center;
+    padding: 8px 6px; border-bottom: 1px solid rgba(var(--ds-line-rgb), 0.5); }
+  .km-table tr:last-child { border-bottom: 0; }
+  .km-table td { padding: 0; border: 0; background: transparent !important; }
+  /* the stacked row carries the conflict tint and bar that the table cells carry on desktop */
+  .km-table tr[data-state="conflict"] { background: rgba(var(--ds-conflict-rgb), 0.12); box-shadow: var(--ds-conflict-bar); }
+  .km-table tr[data-state="conflict"] td:first-child { box-shadow: none; }
+  .km-table__cell-label { display: block; font-size: var(--ds-fs-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-muted); }
+}
+
+/* ------------------------------------------------------------------------------------------------ narrow fallback */
+@media (max-width: 899px) {
+  .km-page__head { padding: 10px 10px 0; }
+  .km-page__panel { padding: 0 10px 10px; }
+  .km-toolbar__select { width: 100%; }
+  .km-toolbar__actions { margin-left: 0; }
+  .km-insp__cats { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+  .km-ab-side { grid-template-columns: minmax(0, 1fr); }
+  /* the secondary description gives way first (8.3); a conflict text moves under the row instead */
+  .km-ab-row { grid-template-columns: 18px minmax(0, 1fr) 58px auto; }
+  .km-ab-row__desc { display: none; }
+  .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
+  .km-plib__list { grid-template-columns: minmax(0, 1fr); }
+  .km-pdetails__form { grid-template-columns: minmax(0, 1fr); }
+  .km-pdetails__cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .km-add { grid-template-columns: minmax(0, 1fr); }
+  .km-items { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .km-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .km-table tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+/* short windows: let the heading and tabs scroll with the content so the panel keeps room */
+@media (max-height: 640px) {
+  .km-page { overflow-y: auto; }
+  .km-page__scroll { flex: none; overflow: visible; }
+}
