@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from unittest import mock
 from msbot import install_layout as L
 from msbot import release, single_instance
 from msbot.farm import release_guard as RG
+from msbot.update import startup as US
 from msbot.update.manifest import parse_version
 from msbot.version import VERSION
 from release_build import build as B
@@ -336,6 +338,15 @@ class TestEntryScript(unittest.TestCase):
 
 
 class TestLauncher(_Tmp):
+    """The launcher with a fake install tree, a temporary data root and an injected process starter: nothing is ever
+    started. The application is not running unless a test says so (the update core's app_running is patched)."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = self.t / "data root"
+        patcher = mock.patch.object(US, "app_running", return_value=False)
+        patcher.start(); self.addCleanup(patcher.stop)
+
     def install(self, version="1.0.0", state=True):
         root = self.t / "Programs" / release.APP_DIR_NAME
         (root / "versions" / version / "_internal").mkdir(parents=True)
@@ -344,38 +355,118 @@ class TestLauncher(_Tmp):
             L.write_state(root, L.InstallState(version))
         return root
 
+    def launch(self, root, argv=(), **kw):
+        popen = mock.Mock()
+        self.assertEqual(launcher.main(list(argv), root=root, popen=popen, data=self.data, **kw), 0)
+        cmd, kwargs = popen.call_args
+        return Path(cmd[0][0]), cmd[0][1:], kwargs
+
     def test_it_starts_the_current_version_with_the_same_arguments(self):
         root = self.install()
-        popen = mock.Mock()
-        self.assertEqual(launcher.main(["--x", "y"], root=root, popen=popen), 0)
-        cmd, kw = popen.call_args
-        exe = root / "versions" / "1.0.0" / L.APP_EXE
-        self.assertEqual(cmd[0], [str(exe), "--x", "y"])
+        exe, args, kw = self.launch(root, ["--x", "y"])
+        self.assertEqual(exe, root / "versions" / "1.0.0" / L.APP_EXE)
+        self.assertEqual(args, ["--x", "y"])
         self.assertEqual(kw["cwd"], str(exe.parent)); self.assertEqual(kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+        self.assertFalse((self.data / US.RECORDS_DIR).exists())                # a settled install records nothing
 
     def test_a_broken_install_starts_nothing_and_says_reinstall(self):
         cases = [self.install(state=False)]                                     # no record
         r2 = self.t / "two"; (r2).mkdir(); L.write_state(r2, L.InstallState("2.0.0")); cases.append(r2)   # no folder
         r3 = self.t / "three"; r3.mkdir(); (r3 / L.STATE_FILE).write_text("{bad", encoding="utf-8"); cases.append(r3)
+        r4 = self.t / "four" / "Programs"; r4.mkdir(parents=True); L.write_state(r4, L.InstallState("1.0.0"))
+        (r4 / "versions" / "1.0.0").mkdir(parents=True); (r4 / "versions" / "1.0.0" / L.APP_EXE).write_bytes(b"MZ")
+        cases.append(r4)                                                        # the data root inside the install
         for root in cases:
             popen = mock.Mock()
+            data = root / "data" if root == r4 else self.data
             with mock.patch.object(launcher, "_message") as msg:
-                self.assertEqual(launcher.main([], root=root, popen=popen), 2, root)
+                self.assertEqual(launcher.main([], root=root, popen=popen, data=data), 2, root)
             popen.assert_not_called(); self.assertIn("reinstall", msg.call_args[0][0])
+
+    def test_a_pending_update_is_counted_and_rolled_back_by_the_update_core(self):
+        """M9 launcher wiring: choose_version decides. N launches start the pending version, the next one rolls back
+        to the previous version (R4 A5), and the version that failed is recorded."""
+        root = self.install("1.0.0")
+        self.install("1.0.1", state=False)
+        L.write_state(root, L.InstallState("1.0.1", "1.0.0", "1.0.1"))
+        for k in range(1, US.MAX_START_ATTEMPTS + 1):
+            exe, _args, _kw = self.launch(root)
+            self.assertEqual(exe, root / "versions" / "1.0.1" / L.APP_EXE, k)
+        with self.assertLogs("msbot.update", "ERROR"):
+            exe, _args, _kw = self.launch(root)
+        self.assertEqual(exe, root / "versions" / "1.0.0" / L.APP_EXE)
+        self.assertEqual(L.read_state(root), L.InstallState("1.0.0"))
+        self.assertEqual(US.failed_versions(self.data), {"1.0.1"})
+
+    def test_a_launch_while_the_application_runs_is_not_counted(self):
+        root = self.install("1.0.0")
+        self.install("1.0.1", state=False)
+        L.write_state(root, L.InstallState("1.0.1", "1.0.0", "1.0.1"))
+        with mock.patch.object(US, "app_running", return_value=True), self.assertLogs("msbot.update", "WARNING"):
+            for _ in range(US.MAX_START_ATTEMPTS + 2):
+                exe, _args, _kw = self.launch(root)
+                self.assertEqual(exe, root / "versions" / "1.0.1" / L.APP_EXE)
+        self.assertEqual(L.read_state(root), L.InstallState("1.0.1", "1.0.0", "1.0.1"))
+        self.assertFalse((self.data / US.RECORDS_DIR / US.START_RECORD).exists())
+
+    def test_the_data_root_is_the_release_data_root(self):
+        root = self.install()
+        popen = mock.Mock()
+        with mock.patch.object(launcher.release, "data_root", return_value=self.data) as data_root, \
+                mock.patch.object(launcher, "choose_version", wraps=US.choose_version) as choose:
+            self.assertEqual(launcher.main([], root=root, popen=popen), 0)
+        data_root.assert_called_once_with()
+        choose.assert_called_once_with(root, self.data)
+        popen.assert_called_once()
+
+    def test_a_data_folder_that_cannot_be_found_or_resolved_still_starts(self):
+        """Review M-3, both inputs: release.data_root() raises RuntimeError (no LOCALAPPDATA and no profile folder), or
+        the data root cannot be resolved (realpath raises OSError: an unreachable junction target, here simulated).
+        A settled install starts its current version as before M9; a pending one starts it WITHOUT counting the
+        launch; nothing is written and no message is shown."""
+        from tests.update_helpers import unreachable
+        root = self.install("1.0.0")
+        self.install("1.0.1", state=False)
+        inputs = {
+            "data_root raises": lambda: (mock.patch.object(launcher.release, "data_root",
+                                                           side_effect=RuntimeError("Could not determine home "
+                                                                                    "directory.")), None),
+            "unresolvable": lambda: (unreachable(self.data), self.data),
+        }
+        for name, make in inputs.items():
+            for state in (L.InstallState("1.0.1", "1.0.0"), L.InstallState("1.0.1", "1.0.0", "1.0.1")):
+                with self.subTest(input=name, pending=state.pending):
+                    L.write_state(root, state)
+                    patch, data = make()
+                    popen = mock.Mock()
+                    with patch, mock.patch.object(launcher, "_message") as msg, \
+                            self.assertLogs("msbot.update", "WARNING"):
+                        self.assertEqual(launcher.main([], root=root, popen=popen, data=data), 0)
+                    msg.assert_not_called()
+                    self.assertEqual(Path(popen.call_args[0][0][0]), root / "versions" / "1.0.1" / L.APP_EXE)
+                    self.assertEqual(L.read_state(root), state)                  # not counted, nothing rolled back
+                    self.assertFalse(self.data.exists())                         # no record anywhere
 
     def test_the_launcher_is_never_a_guard(self):
         self.assertEqual(launcher.GUARD_FLAG, RG.FROZEN_FLAG)
         popen = mock.Mock()
         with mock.patch.object(launcher, "_message"):
             self.assertEqual(launcher.main([RG.FROZEN_FLAG, "--pid", "1", "--keys", "x"], root=self.install(),
-                                           popen=popen), 2)
+                                           popen=popen, data=self.data), 2)
         popen.assert_not_called()
 
     def test_the_launcher_imports_no_heavy_library(self):
         tree = ast.parse((HERE / "launcher.py").read_text(encoding="utf-8"))
         mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
             {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        self.assertTrue(mods <= {"os", "subprocess", "sys", "pathlib", "ctypes", "msbot"}, mods)
+        self.assertTrue(mods <= {"os", "subprocess", "sys", "pathlib", "ctypes", "msbot", "msbot.update.startup"},
+                        mods)
+        code = ("import sys, release_build.launcher; "
+                "print(sorted(m for m in sys.modules if m.split('.')[0] in "
+                "('PySide6', 'cv2', 'numpy', 'PIL', 'qfluentwidgets', 'rb8') or m.startswith('msbot.ui')))")
+        out = subprocess.run([sys.executable, "-c", code], cwd=str(release.SOURCE_ROOT), capture_output=True,
+                             text=True, timeout=60)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, "[]"), out.stderr)
 
 
 if __name__ == "__main__":

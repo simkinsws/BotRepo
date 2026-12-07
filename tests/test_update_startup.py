@@ -1,11 +1,18 @@
 """The launcher's start decision, the "started" record, rollback and the migration backup (msbot.update.startup and
 msbot.update.migration; R4 design A5, A6, A7) - OFFLINE: temporary install and data roots only (never the real
-%LOCALAPPDATA%), and nothing is ever started: the decision is only returned."""
+%LOCALAPPDATA%), and nothing is ever started: the decision is only returned (one test starts a Python child process
+that only holds the state lock). M9: the review's M2 (launches while the application runs, compare-and-swap of
+current.json), m3 (pinned, the user's decision) and m4 (a data root that is a junction), and the application's start
+hook (on_application_start)."""
+import errno
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -16,15 +23,24 @@ from msbot.update import updater as U
 from msbot.update.errors import ApplyError, PackageError
 from msbot.update.source import LocalFileSource
 from tests.test_update_apply import ApplyCase
-from tests.update_helpers import make_junction
+from tests.update_helpers import make_junction, resolving_into, unreachable
 
 N = S.MAX_START_ATTEMPTS
+
+
+def not_running(case):
+    """The application is not running (its single-instance lock is not held): launches count. create=True lets the
+    review-M2 tests also run against the code before the fix (red check)."""
+    patcher = mock.patch.object(S, "app_running", return_value=False, create=True)
+    patcher.start()
+    case.addCleanup(patcher.stop)
 
 
 class Base(unittest.TestCase):
     """As right after an apply: current = pending = 1.0.1, previous = 1.0.0; a separate data root."""
 
     def setUp(self):
+        not_running(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.t = Path(tmp.name).resolve()
@@ -357,8 +373,433 @@ class TestMigrationBackup(Base):
         self.assertEqual((self.outside / "keep.txt").read_text(), "keep")
 
 
+class TestReviewM2(Base):
+    """Review M2: a launch while the application runs is not counted and rolls nothing back, and current.json is
+    changed only under the state lock, on the state read again under it (compare-and-swap between the launcher and
+    the application). Probes R2 / R3 of the review, as tests."""
+
+    def setUp(self):
+        super().setUp()
+        M.backup_before_change(self.data, "1.0.0", "1.0.1", "data/config.json")
+        (self.data / "data" / "config.json").write_text("migrated by 1.0.1")
+
+    def config(self):
+        return (self.data / "data" / "config.json").read_text()
+
+    def test_launches_while_the_application_runs_are_not_counted(self):
+        """Probe R2: the user starts 1.0.1, then clicks the shortcut again while it is still starting."""
+        self.assertEqual(self.choose(now=1000.0).attempt, 1)                # the real start
+        with mock.patch.object(S, "app_running", return_value=True, create=True), \
+                self.assertLogs("msbot.update", "WARNING"):
+            for now in [1001.0 + k for k in range(N + 2)] + [1000.0 + S.START_DEADLINE_S + 5]:
+                d = self.choose(now=now)
+                self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, None))
+        self.assertEqual(self.record()["attempts"], 1)
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(self.config(), "migrated by 1.0.1")                # no backup restored under it
+        self.assertEqual(S.failed_versions(self.data), frozenset())
+        self.assertTrue(S.mark_started(self.root, self.data, "1.0.1"))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+        self.assertFalse((self.data / M.BACKUP_DIR / "1.0.0-1.0.1").exists())
+        self.assertEqual(self.config(), "migrated by 1.0.1")
+
+    def test_a_rollback_cannot_land_inside_mark_started(self):
+        """Probe R3: a launcher that does not see the application tries to roll back while mark_started writes."""
+        for k in range(N):
+            self.choose(now=1000.0 + k)                                    # the next counted launch rolls back
+        real_write, inner = L.write_state, []
+
+        def interleaved(root, state):
+            if not inner:
+                inner.append(None)
+                inner[0] = S.choose_version(self.root, self.data, now=2000.0)        # the launcher, mid-write
+            return real_write(root, state)
+
+        with mock.patch.object(S, "LOCK_WAIT_S", 0.2, create=True), \
+                mock.patch.object(L, "write_state", side_effect=interleaved), \
+                self.assertLogs("msbot.update", "WARNING"):
+            self.assertTrue(S.mark_started(self.root, self.data, "1.0.1"))
+        self.assertEqual((inner[0].version, inner[0].rolled_back), ("1.0.1", False))
+        self.assertIn("locked", inner[0].reason)
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+        self.assertEqual(S.failed_versions(self.data), frozenset())
+        self.assertEqual(self.config(), "migrated by 1.0.1")
+
+    def test_mark_started_writes_only_the_state_it_read(self):
+        """A rollback completed between mark_started's first read and its lock: nothing is written over it."""
+        for k in range(N):
+            self.choose(now=1000.0 + k)
+        real_lock, first = getattr(S, "_lock", None), []
+
+        def rollback_first(data, wait_s):
+            if not first:
+                first.append(None)
+                first[0] = S.choose_version(self.root, self.data, now=2000.0)
+            return real_lock(data, wait_s)
+
+        with mock.patch.object(S, "_lock", side_effect=rollback_first, create=True), \
+                self.assertLogs("msbot.update", "WARNING") as logs:
+            self.assertFalse(S.mark_started(self.root, self.data, "1.0.1"))
+        self.assertTrue(first[0].rolled_back)
+        self.assertEqual(self.read(), ("1.0.0", None, None))
+        self.assertEqual(S.failed_versions(self.data), {"1.0.1"})
+        self.assertEqual(self.config(), "old")
+        self.assertTrue(any("changed meanwhile" in m for m in logs.output), logs.output)
+
+    def test_a_held_state_lock_blocks_every_writer_until_released(self):
+        with mock.patch.object(S, "LOCK_WAIT_S", 0.1), S.state_lock(self.data):
+            with self.assertLogs("msbot.update", "WARNING"):
+                d = self.choose()
+            self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, None))
+            self.assertIn("locked", d.reason)
+            self.assertIsNone(self.record())
+            with self.assertLogs("msbot.update", "ERROR"):
+                self.assertFalse(S.mark_started(self.root, self.data, "1.0.1"))
+            self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(self.choose().attempt, 1)
+        self.assertTrue(S.mark_started(self.root, self.data, "1.0.1"))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+
+    def test_the_application_lock_is_checked_again_under_the_state_lock(self):
+        """Review M-6b: the application took its single-instance lock between the first check and the state lock. The
+        launch that would roll back is not counted and rolls nothing back."""
+        self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": N, "first": 999.0})
+        with mock.patch.object(S, "app_running", side_effect=[False, True]) as running, \
+                self.assertLogs("msbot.update", "WARNING"):
+            d = self.choose()
+        self.assertEqual(running.call_count, 2)
+        self.assertEqual((d.version, d.rolled_back, d.attempt, d.reason), ("1.0.1", False, None, S.RUNNING))
+        self.assertEqual(self.record()["attempts"], N)
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(S.failed_versions(self.data), frozenset())
+        self.assertEqual(self.config(), "migrated by 1.0.1")
+
+    def test_a_usable_records_folder_with_an_unusable_lock_file_decides_as_before_the_lock(self):
+        """Review M-6c: the lock file cannot be opened (a folder of its name), the records folder works: each launch
+        is counted without the lock, and the launch after N rolls back."""
+        (self.data / S.RECORDS_DIR / S.LOCK_FILE).mkdir(parents=True)
+        for k in range(1, N + 1):
+            with self.assertLogs("msbot.update", "WARNING") as logs:
+                d = self.choose(now=1000.0 + k)
+            self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, k))
+            self.assertTrue(any("state lock is unavailable" in m for m in logs.output), logs.output)
+        with self.assertLogs("msbot.update", "ERROR"):
+            d = self.choose(now=1000.0 + N + 1)
+        self.assertIn(f"after {N} attempts", d.reason)
+        self.assert_rolled_back(d)
+        self.assertEqual(self.config(), "old")
+
+
+class TestStateLock(Base):
+    def test_exclusive_between_handles_and_released_on_exit(self):
+        with S.state_lock(self.data):
+            with self.assertRaises(S.StateBusy):
+                with S.state_lock(self.data, wait_s=0.1):
+                    pass
+        with S.state_lock(self.data, wait_s=0.1):
+            pass
+        self.assertTrue((self.data / S.RECORDS_DIR / S.LOCK_FILE).is_file())
+
+    def test_windows_releases_it_when_the_holder_process_ends(self):
+        code = ("import sys; from msbot.update import startup as S; held = S.state_lock(sys.argv[1]); "
+                "held.__enter__(); print('locked', flush=True); sys.stdin.read()")
+        child = subprocess.Popen([sys.executable, "-c", code, str(self.data)], cwd=str(Path(S.__file__).parents[2]),
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.stdin.close)
+        self.addCleanup(child.stdout.close)
+        self.addCleanup(child.wait, 10)
+        self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline().strip(), "locked")
+        with self.assertRaises(S.StateBusy):
+            with S.state_lock(self.data, wait_s=0.2):
+                pass
+        child.kill()
+        child.wait(10)
+        with S.state_lock(self.data, wait_s=5.0):                          # the killed holder never unlocked it
+            pass
+
+    def test_never_through_a_link_or_onto_a_folder(self):
+        make_junction(self.outside, self.data / S.RECORDS_DIR)
+        with self.assertRaises(ApplyError):
+            with S.state_lock(self.data, wait_s=0.1):
+                pass
+        self.assertEqual(sorted(p.name for p in self.outside.iterdir()), ["keep.txt"])
+        os.rmdir(self.data / S.RECORDS_DIR)                                # removes the junction only
+        (self.data / S.RECORDS_DIR / S.LOCK_FILE).mkdir(parents=True)
+        with self.assertRaises((ApplyError, OSError)):
+            with S.state_lock(self.data, wait_s=0.1):
+                pass
+
+    def test_only_a_lock_held_elsewhere_is_waited_for(self):
+        """Review M-1: msvcrt.locking reports a byte locked by another handle as EACCES (EDEADLOCK alike); any other
+        error means the lock file is unusable: raised at once (the callers' 'unusable' fallback), never StateBusy."""
+        import msvcrt
+        for code in (errno.EBADF, errno.EINVAL, errno.EIO):
+            with self.subTest(errno=code), \
+                    mock.patch.object(msvcrt, "locking", side_effect=OSError(code, os.strerror(code))) as locking:
+                with self.assertRaises(OSError) as raised:
+                    S._lock(self.data, 30.0)
+                self.assertNotIsInstance(raised.exception, S.StateBusy)
+                self.assertEqual(raised.exception.errno, code)
+                self.assertEqual(locking.call_count, 1)                    # not retried until the deadline
+        for code in (errno.EACCES, errno.EDEADLOCK):
+            with self.subTest(errno=code), \
+                    mock.patch.object(msvcrt, "locking", side_effect=OSError(code, os.strerror(code))) as locking:
+                with self.assertRaises(S.StateBusy):
+                    S._lock(self.data, 0.2)
+                self.assertGreater(locking.call_count, 1)                  # waited for the holder
+        with S.state_lock(self.data, wait_s=0.1):                          # every descriptor was closed
+            pass
+
+    def test_a_locking_error_sends_the_launcher_to_the_unusable_fallback(self):
+        import msvcrt
+        with mock.patch.object(S, "LOCK_WAIT_S", 0.3), \
+                mock.patch.object(msvcrt, "locking", side_effect=OSError(errno.EINVAL, "Invalid argument")), \
+                self.assertLogs("msbot.update", "WARNING") as logs:
+            d = self.choose()
+        self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, 1))     # counted, not "locked"
+        self.assertTrue(any("state lock is unavailable" in m for m in logs.output), logs.output)
+
+
+class TestAppRunning(unittest.TestCase):
+    def test_true_only_while_the_named_lock_exists_and_never_creates_it(self):
+        from msbot import single_instance
+        name = f"Local\\MSFarmBot.UpdateTest.{os.getpid()}.{uuid.uuid4().hex}"
+        # Never created: a mutex app_running created would give a handle, so this first call would read True (it
+        # closes every handle at once, so the acquire below could not show a creation: the mutex would be gone).
+        self.assertFalse(S.app_running(name))
+        handle = single_instance.acquire(name)                             # this process now holds the named lock
+        self.assertTrue(handle and handle is not True)
+        try:
+            self.assertTrue(S.app_running(name))
+            with mock.patch.object(S.single_instance, "NAME", name):
+                self.assertTrue(S.app_running())                           # the default: the application's lock
+        finally:
+            single_instance.release(handle)
+        self.assertFalse(S.app_running(name))
+
+
+class TestReviewM4(Base):
+    """Review m4: a data root that is itself a junction (the user moved the folder) works like any data root: launches
+    are counted, a rollback is recorded and the failed version is withheld (A5); links below it are still refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.real = self.t / "moved data"
+        self.data.rename(self.real)
+        make_junction(self.real, self.data)
+
+    def test_launches_count_and_a_rollback_is_recorded_and_withheld(self):
+        M.backup_before_change(self.real, "1.0.0", "1.0.1", "data/config.json")
+        (self.data / "data" / "config.json").write_text("migrated by 1.0.1")
+        for k in range(1, N + 1):
+            d = self.choose(now=1000.0 + k)
+            self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, k))
+        with self.assertLogs("msbot.update", "ERROR"):
+            d = self.choose(now=2000.0)
+        self.assertIn(f"after {N} attempts", d.reason)
+        self.assertEqual(self.read(), ("1.0.0", None, None))
+        self.assertEqual(S.failed_versions(self.data), {"1.0.1"})        # A5: not offered again
+        self.assertEqual(S.failed_versions(self.real), {"1.0.1"})
+        self.assertEqual((self.real / "data" / "config.json").read_text(), "old")      # A6: restored
+        self.assertFalse((self.real / M.BACKUP_DIR / "1.0.0-1.0.1").exists())
+        self.assertTrue(S.mark_started(self.root, self.data, "1.0.0"))
+        self.assertEqual(self.versions(), ["1.0.0"])
+
+    def test_the_new_version_can_back_up_through_it(self):
+        """The application passes release.data_root(), the junction itself, to the migration backup (A6)."""
+        dst = M.backup_before_change(self.data, "1.0.0", "1.0.1", "data/config.json")
+        self.assertEqual(dst, self.real / M.BACKUP_DIR / "1.0.0-1.0.1" / "data" / "config.json")
+        (self.data / "data" / "config.json").write_text("migrated by 1.0.1")
+        self.assertEqual(M.restore_backup(self.data, "1.0.0", "1.0.1"), 1)
+        self.assertEqual((self.real / "data" / "config.json").read_text(), "old")
+        self.assertTrue(M.discard_backup(self.data, "1.0.0", "1.0.1"))
+        self.assertTrue(self.data.is_dir() and (self.real / "data").is_dir())
+
+    def test_a_link_below_the_data_root_is_still_refused(self):
+        make_junction(self.outside, self.real / S.RECORDS_DIR)
+        with self.assertLogs("msbot.update", "ERROR"):
+            d = self.choose()
+        self.assertEqual((d.version, d.rolled_back), ("1.0.0", True))
+        self.assertEqual(sorted(p.name for p in self.outside.iterdir()), ["keep.txt"])
+
+
+class TestUnresolvableDataRoot(Base):
+    """Review M-3: a data root that cannot be resolved (an unreachable junction target: realpath raises OSError, here
+    Windows error 1231 without a real junction) never stops a start and never raises from mark_started."""
+
+    def test_resolved_reports_it_as_an_unusable_data_root(self):
+        from msbot.update import cleanup as C
+        for winerror in (1231, 59, 64):
+            with self.subTest(winerror=winerror), unreachable(self.data, winerror):
+                with self.assertRaisesRegex(ApplyError, "cannot be resolved"):
+                    C.resolved(self.data)
+
+    def test_a_settled_install_starts_its_current_version(self):
+        self.state("1.0.1", "1.0.0")
+        with unreachable(self.data), self.assertLogs("msbot.update", "WARNING"):
+            d = self.choose()
+        self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, None))
+        self.assertIn("cannot be resolved", d.reason)
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+        self.assertFalse((self.data / S.RECORDS_DIR).exists())
+
+    def test_a_pending_launch_is_not_counted_and_nothing_is_rolled_back(self):
+        self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": N, "first": 999.0})
+        with unreachable(self.data), self.assertLogs("msbot.update", "WARNING"):
+            for now in (1000.0, 1000.0 + S.START_DEADLINE_S + 5):
+                d = self.choose(now=now)
+                self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, None))
+                self.assertIn("not counted", d.reason)
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(self.record()["attempts"], N)
+        self.assertEqual(S.failed_versions(self.data), frozenset())
+        with self.assertLogs("msbot.update", "ERROR"):                    # resolvable again: the next launch decides
+            self.assertTrue(self.choose().rolled_back)
+
+    def test_without_records_still_refuses_a_broken_install(self):
+        self.state("1.0.1", "1.0.0")
+        (self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE).unlink()
+        with self.assertRaises(L.LayoutError):
+            S.without_records(self.root, "no data folder")
+        self.state("1.0.1", "1.0.0", "1.0.1")                              # pending: the previous version starts
+        with self.assertLogs("msbot.update", "WARNING"):
+            d = S.without_records(self.root, "no data folder")
+        self.assertEqual((d.version, d.rolled_back), ("1.0.0", False))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+
+    def test_mark_started_logs_and_returns_false(self):
+        with unreachable(self.data), self.assertLogs("msbot.update", "WARNING"):
+            self.assertFalse(S.mark_started(self.root, self.data, "1.0.1"))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(self.versions(), ["1.0.0", "1.0.1"])
+
+
+class TestReviewM3(Base):
+    def test_a_settled_but_incomplete_current_version_starts_nothing(self):
+        """Review m3 is the USER'S policy decision (open): a settled current version whose EXE is missing, with a
+        complete previous version, starts nothing (LayoutError: the launcher says reinstall). Pinned until decided."""
+        self.state("1.0.1", "1.0.0")
+        (self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE).unlink()
+        with self.assertRaises(L.LayoutError):
+            self.choose()
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+
+
+class TestApplicationStart(Base):
+    """The application's start hook: running_install -> mark_started -> Updater(withheld=...).sweep_stale()."""
+
+    def staging(self):
+        parent = self.t / "staging"
+        stale = parent / (U.STAGING_PREFIX + "crashed")
+        stale.mkdir(parents=True)
+        (stale / U.MARKER).write_bytes(b"x")
+        (stale / "MSFarmBot-1.0.2.zip.part").write_bytes(b"partial")
+        unmarked = parent / (U.STAGING_PREFIX + "unmarked")
+        unmarked.mkdir()
+        (unmarked / "keep.txt").write_text("keep")
+        return parent
+
+    def test_a_development_checkout_does_nothing(self):
+        """Review M-6a: the hook swallows every Exception (also an AssertionError raised by a mock), so the checks are
+        made AFTER it: no call, and no error logged (without the `if not found` guard, unpacking None is logged)."""
+        self.assertIsNone(L.running_install())
+        with mock.patch.object(S, "mark_started") as mark, mock.patch.object(S, "Updater") as updater, \
+                mock.patch.object(S.release, "data_root", return_value=self.data) as data_root, \
+                self.assertNoLogs("msbot.update", "WARNING"):
+            self.assertIsNone(S.on_application_start())
+        mark.assert_not_called()
+        updater.assert_not_called()
+        data_root.assert_not_called()
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertFalse((self.data / S.RECORDS_DIR).exists())
+
+    def test_a_data_root_that_cannot_be_determined_is_logged_not_raised(self):
+        """Review M-3: release.data_root() raises RuntimeError without LOCALAPPDATA and a profile folder."""
+        with mock.patch.object(S.release, "data_root", side_effect=RuntimeError("Could not determine home directory.")), \
+                self.assertLogs("msbot.update", "ERROR"):
+            self.assertIsNone(S.on_application_start(found=(self.root, "1.0.1"), staging_parent=self.t))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+
+    def test_the_running_install_records_its_start_and_sweeps_stale_staging(self):
+        """The production defaults on a simulated frozen build: its own EXE path and the per-user data root."""
+        parent = self.staging()
+        exe = self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE
+        self.assertEqual(self.choose().attempt, 1)
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", str(exe)), \
+                mock.patch.object(S.release, "data_root", return_value=self.data), \
+                mock.patch.object(U.Updater, "check", side_effect=AssertionError("no update check at start-up")):
+            started = S.on_application_start(staging_parent=parent)
+        self.assertEqual(started, S.AppStart(self.root, "1.0.1", True, 1))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+        self.assertIsNone(self.record())
+        self.assertEqual(sorted(p.name for p in parent.iterdir()), [U.STAGING_PREFIX + "unmarked"])
+
+    def test_after_a_rollback_the_failed_version_is_withheld_and_removed(self):
+        self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": N, "first": 999.0})
+        with self.assertLogs("msbot.update", "ERROR"):
+            self.assertTrue(self.choose().rolled_back)
+        from msbot.update import source as SRC
+        with mock.patch.object(S, "Updater", wraps=U.Updater) as made:
+            started = S.on_application_start(found=(self.root, "1.0.0"), data=self.data, staging_parent=self.staging())
+        self.assertEqual((started.version, started.started), ("1.0.0", True))
+        args, kw = made.call_args
+        self.assertEqual(args[0], "1.0.0")
+        self.assertIsInstance(args[1], SRC.NoUpdateSource)
+        self.assertEqual(kw["withheld"], {"1.0.1"})
+        self.assertNotIn("verifiers", kw)
+        self.assertEqual(self.versions(), ["1.0.0"])
+
+    def test_it_never_raises_into_the_application(self):
+        from msbot.update.errors import SignatureError
+        for target, error in (("mark_started", RuntimeError("boom")), ("Updater", SignatureError("bad key"))):
+            with self.subTest(target=target), mock.patch.object(S, target, side_effect=error), \
+                    self.assertLogs("msbot.update", "ERROR"):
+                self.assertIsNone(S.on_application_start(found=(self.root, "1.0.1"), data=self.data,
+                                                         staging_parent=self.t))
+
+    def test_its_source_fetches_nothing(self):
+        from msbot.update import source as SRC
+        from msbot.update.errors import ManifestError
+        with self.assertRaises(ManifestError):
+            SRC.NoUpdateSource().read_manifest(1024)
+        with self.assertRaises(PackageError):
+            SRC.NoUpdateSource().open_package("MSFarmBot-1.0.2.zip")
+
+
 class TestEndToEnd(ApplyCase):
     """apply -> the launcher's decision -> mark_started, and apply -> failed starts -> rollback -> withheld."""
+
+    def setUp(self):
+        not_running(self)
+        super().setUp()
+
+    def test_apply_flips_the_pointer_only_under_the_state_lock(self):
+        """Review M2: apply's pointer flip is a compare-and-swap under the same lock; a lock that stays busy refuses
+        the apply and removes the new version folder."""
+        staged = self.stage()
+        with mock.patch.object(S, "LOCK_WAIT_S", 0.1), S.state_lock(self.data):
+            with self.assertRaisesRegex(ApplyError, "locked"):
+                self.apply(staged)
+        self.assertEqual(self.versions(), ["1.0.0"])
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.0"))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_a_data_root_that_resolves_into_the_install_root_is_refused_by_apply_as_by_the_launcher(self):
+        """Review M-4: the data root is a junction into the install folder (here a junction-like resolver; no junction
+        is made). The launcher refuses every start of such an install, so apply must refuse too, before anything is
+        extracted or the pointer is flipped (it checked the unresolved path before)."""
+        staged = self.stage()
+        inside = self.root / "user data"
+        with resolving_into(self.data, inside):
+            with self.assertRaises(L.LayoutError):
+                S.choose_version(self.root, self.data, now=1.0)
+            with self.assertRaisesRegex(ApplyError, "overlap"):
+                self.apply(staged)
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.0"))
+        self.assertEqual(self.versions(), ["1.0.0"])
+        self.assertEqual(self.staging_left(), [])
+        self.assertFalse(inside.exists())                                  # no record or lock made through it
 
     def test_a_good_update_is_kept(self):
         self.apply(self.stage())

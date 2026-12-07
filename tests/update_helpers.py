@@ -4,12 +4,16 @@ CngTestSigner makes an EPHEMERAL ECDSA P-256 key pair with Windows CNG for one t
 inside this process (it is never exported or written to disk). It is NOT a release key and is never built into the
 application: tests.test_update_manifest pins msbot.update.keys.TRUSTED_PUBLIC_KEYS.
 
-make_junction / make_symlink create links inside a test's temporary folder (skipping where the system forbids it)."""
+make_junction / make_symlink create links inside a test's temporary folder (skipping where the system forbids it).
+resolving_into / unreachable change only how os.path.realpath resolves one path (a junction-like resolver, M9
+review M-3 / M-4): no link or junction is made."""
 import ctypes
 import hashlib
 import os
 import struct
 import unittest
+from contextlib import contextmanager
+from unittest import mock
 
 _SYSTEM32 = 0x00000800
 _MAGIC_PUBLIC_P256 = 0x31534345
@@ -30,6 +34,47 @@ def make_symlink(target, link, directory):
         os.symlink(target, link, target_is_directory=directory)
     except (OSError, NotImplementedError) as e:
         raise unittest.SkipTest(f"no symbolic link here: {e}")
+
+
+def _below(path, base):
+    """The part of `path` below `base` ('' for `base` itself), or None when `path` is not `base` or below it."""
+    a = os.path.abspath(os.fspath(path))
+    b = os.path.normcase(os.path.abspath(os.fspath(base))).rstrip(r"\/")
+    na = os.path.normcase(a)
+    if na == b or na.startswith(b + os.sep):
+        return a[len(b):].lstrip(r"\/")
+    return None
+
+
+@contextmanager
+def resolving_into(link, target):
+    """os.path.realpath resolves `link` and every path below it into `target`, as a directory junction link -> target
+    would. No junction is made; every other path resolves as usual."""
+    real = os.path.realpath
+
+    def realpath(path, *args, **kwargs):
+        rest = _below(path, link)
+        if rest is None:
+            return real(path, *args, **kwargs)
+        return real(os.path.join(os.fspath(target), rest) if rest else os.fspath(target), *args, **kwargs)
+
+    with mock.patch.object(os.path, "realpath", realpath):
+        yield
+
+
+@contextmanager
+def unreachable(link, winerror=1231):
+    """os.path.realpath raises OSError for `link` and every path below it, as for a junction whose target cannot be
+    reached (Windows error 1231: the network location cannot be reached; 59 / 64 alike). Nothing is made."""
+    real = os.path.realpath
+
+    def realpath(path, *args, **kwargs):
+        if _below(path, link) is None:
+            return real(path, *args, **kwargs)
+        raise OSError(0, "The network location cannot be reached", os.fspath(path), winerror)
+
+    with mock.patch.object(os.path, "realpath", realpath):
+        yield
 
 
 class CngTestSigner:

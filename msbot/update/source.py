@@ -48,3 +48,14 @@ class LocalFileSource(UpdateSource):
             return open(path, "rb")
         except OSError as e:
             raise PackageError(f"the package could not be opened ({e.strerror or e})") from e
+
+
+class NoUpdateSource(UpdateSource):
+    """A source that refuses every fetch. The application's start hook (startup.on_application_start) builds its
+    Updater with it: at start-up only the sweep of stale staging folders runs, and nothing can be read or downloaded."""
+
+    def read_manifest(self, limit):
+        raise ManifestError("no update source at start-up: nothing is fetched")
+
+    def open_package(self, name):
+        raise PackageError("no update source at start-up: nothing is fetched")
