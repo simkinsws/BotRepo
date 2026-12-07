@@ -712,7 +712,11 @@ class FarmPanel(QGroupBox):
         self.labels["State"].setStyleSheet(f"font-weight: bold; color: {STATE_COL.get(s.state, '#555')};")
         self.labels["Reason / pause"].setText(s.reason)
         self.labels["Target"].setText(s.target)
-        self.labels["Attempted input"].setText(s.attempted)
+        att = s.attempted                                   # F3: in front again, keys held until the map check (m4)
+        if (pin is not None and s.running and self._refocus is not None and "not in front" in att
+                and pin[0].api.is_foreground(pin[1])):
+            att = "nothing sent: waiting for the map check after a focus pause"
+        self.labels["Attempted input"].setText(att)
         self.labels["Attacks"].setText(f"bursts sent {s.attacks} | on current target {s.target_bursts} | turn taps "
                                        f"{s.turns}" if s.mode == "attack" else "- (attacks only in Gate C mode)")
         self.labels["Pulses"].setText(f"walks started {s.pulses} | movement confirmed {s.confirmed} | "

@@ -317,6 +317,8 @@ class TestForegroundSafety(_Base):
         self.assertTrue(pump(lambda: (w.farm._map_frame_t or 0) > p, 5))        # frame taken after the pause
         self.assertIsNotNone(w.farm._map_unseen_since)                           # not confirmed: no key yet
         self.no_key(eng); pump(lambda: False, 0.3); self.no_key(eng)
+        att = w.farm.labels["Attempted input"]                                   # shown as such, not 'not in front'
+        self.assertTrue(pump(lambda: "waiting for the map check after a focus pause" in att.text(), 3), att.text())
         self.assertTrue(w.farm.loop.snapshot().running)
         status[0] = "ok"; t[0] += w.farm.MAP_CHECK_S + 0.5                      # the next check confirms
         self.assertTrue(pump(lambda: w.farm._refocus is None, 5))
