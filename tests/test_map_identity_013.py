@@ -727,6 +727,31 @@ class TestFinding6ClassicSettingAfterAStartupIdentity(_Panel):
         self.nothing_built()                                                           # no guard, keyboard or run
         self.assertEqual(self.downs(), [])
 
+    def test_classic_chosen_while_the_start_confirmation_is_open(self):
+        """Re-check finding: the Start confirmation is a question that stays open; the client setting can change
+        meanwhile (titles_on() then turns False and the map guard would only read 'off'). After the answer Smart
+        Patrol's map is checked again: Settings > Game client = Classic -> refused with SP_CLASSIC before the lab
+        verification begins, the guard disarmed, nothing built, no key-down."""
+        self.assertTrue(release.is_release()); self.assertFalse(maplib.lab_mode())
+        w = self.make(mid=HHG2, lab=InjectedLab(self.calls, **good()), size=COSMIC); f = w.farm
+        verified = w.live_map                                                          # the fixture: HHG2 VERIFIED
+        w.live_map = lambda: verified() if w.titles_on() else None                     # as MainWindow.live_map
+        self.assertEqual(game_client.client(), game_client.COSMIC)
+        self.assertEqual(f.smart_patrol_map(), (HHG2, None))
+
+        def confirm(title, text):                                                      # Classic chosen meanwhile
+            self.calls.append("confirm"); w.settings_model.set(game_client.KEY, game_client.CLASSIC)
+            return True
+        f.confirm = confirm
+        self.calls.clear(); self.warned.reset_mock()
+        f.start_farm()
+        self.assertEqual(game_client.client(), game_client.CLASSIC)
+        self.assertEqual(self.warned.call_args[0][0], f.SP_CLASSIC)
+        self.assertEqual(self.calls[:3], ["lab.verify", "guard.start", "confirm"])
+        self.assertNotIn("lab.begin", self.calls)
+        self.nothing_built(guard=True)                                                 # the guard armed, then sent away
+        self.assertEqual(self.downs(), [])
+
 
 class TestFinding6ClassicIdentifiedBySize(_Panel):
     """Finding 6, the size half of the rule: Automatic, the game window 1366x768, so msbot.client identifies Classic by

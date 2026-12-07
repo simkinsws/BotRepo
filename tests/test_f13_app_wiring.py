@@ -303,9 +303,11 @@ class TestStartChain(_Panel):
         with mock.patch.object(AC, "resolve", lambda *a, **k: (self.calls.append("resolve"), resolve0(*a, **k))[1]), \
                 mock.patch.object(AR, "evidence_room", lambda root: (self.calls.append("evidence_room"), room0(root))[1]):
             run = self.started()
-        want = ["lab.verify", "S1", "map", "resolve", "resolve", "evidence_room", "guard.start", "confirm", "lab.begin",
-                "S1", "keyboard", "F12.start", "rb8 native=True", "rb8.load", f"rb8.map_profile {FSOE}", "run.new",
-                "run.start", "down right"]                          # development: the early S1 stays, S1 again after begin
+        # development: the early S1 stays, S1 again after begin; the map is checked again after the confirmation
+        # (0.1.3 finding 6 re-check: the client setting can change while the question is open)
+        want = ["lab.verify", "S1", "map", "resolve", "resolve", "evidence_room", "guard.start", "confirm", "map",
+                "lab.begin", "S1", "keyboard", "F12.start", "rb8 native=True", "rb8.load", f"rb8.map_profile {FSOE}",
+                "run.new", "run.start", "down right"]
         self.assertEqual(self.calls, want)
         self.assertIs(self.search_at_start, False)                     # the engine's own search is off for the run
         f = w.farm

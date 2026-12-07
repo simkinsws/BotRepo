@@ -1028,6 +1028,10 @@ class FarmPanel(QGroupBox):
             if w.source is not src or src.hwnd != hwnd_gate:          # another window while the question was open
                 log.warning("START FARM refused: the game window changed during the confirmation")
                 raise _NotStarted("The game window changed - no keys are sent. Press Start again.")
+            now_mid, now_why = self.smart_patrol_map()  # finding 6: the map / client again (e.g. Settings > Game
+            if now_mid != mid:                          # client = Classic while the question was open)
+                log.warning("START FARM refused: Smart Patrol's map changed during the confirmation")
+                raise _NotStarted(now_why or "Smart Patrol's map changed - no keys are sent. Press Start again.")
             step = "the lab verification"
             self._sp = sp
             why = self.lab.begin(hwnd_gate, on_lost=on_lost)        # the ONLY opener of the release S1 gate
