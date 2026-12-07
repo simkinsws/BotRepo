@@ -117,10 +117,15 @@ def _connection(obs, connected, now, client):
                  f"{w}x{h} picture, {lab}{front}", None)
 
 
-def _map(map_id, geometry, status, label, shown, picture):
+def _map(map_id, geometry, status, label, shown, picture, error=None):
     """picture: (usable, why not) of the latest picture (_picture). The title's 'wrong' / 'unseen' refuse only on a
-    current, usable picture; a minimized window, an empty frame or no picture is not_verified (the module rule)."""
+    current, usable picture; a minimized window, an empty frame or no picture is not_verified (the module rule).
+    error: the map identity could not be read (its exception) - shown, not_verified (the start chain's own map check
+    refuses on it before readiness)."""
     name = label or map_id
+    if error:
+        return _item("map", "Map", MANDATORY, NOT_VERIFIED, "The map could not be checked (error)",
+                     f"map identity failed: {error}", "map")
     if not map_id or not geometry:
         what = f"map {name}" if map_id else "the map (none chosen or recognised)"
         return _item("map", "Map", MANDATORY, ACTION, "Smart Patrol has no map data for this map",
@@ -409,7 +414,7 @@ def _caps(request, resolved, items, native_fault):
 
 def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
              map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
-             native_fault=None, monster_catalog=None):
+             native_fault=None, monster_catalog=None, map_error=None):
     """The readiness report (module docstring). Read-only; every argument comes from an existing source:
       profile       the profile the engine recognises with (MainWindow.profile: character, HP / MP, minimap);
       obs           the latest Observation the application already has (VisionWorker.latest().obs), or None;
@@ -419,6 +424,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
       map_id, map_geometry, map_status, map_label, shown_label
                     FarmPanel.sp_identity / smart_patrol_map: the map, whether Smart Patrol has its data, the identity
                     ('ok' | 'wrong' | 'unseen' | 'off' | 'none'), its label and the other map's label when 'wrong';
+      map_error     the map identity raised (its text): the map item shows it as not_verified;
       request       app_config.RunRequest (the Farming page's switches; default: resolved.request or the defaults);
       resolved      app_config.resolve() for this map, or None;
       rb8           an R-B8 Diagnostics whose catalog is ALREADY loaded (its .cat), or None (never loaded here);
@@ -442,7 +448,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
         except Exception as e:                          # the catalog itself cannot be read
             index = ("unreadable", f"R-B8 catalog {monster_catalog[0]}: {type(e).__name__}: {e}")
     items = [_connection(obs, connected, now, client),
-             _map(map_id, map_geometry, map_status, map_label, shown_label, picture),
+             _map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
              _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"), _keys(resolved),
              _monster_data(map_id if map_geometry else None, combat, rb8, index)]

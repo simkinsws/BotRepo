@@ -497,6 +497,17 @@ class TestStartGate(_Panel):
         self.assertEqual(rep["blocking"], ["character_feet"])
         self.assertEqual(item(rep, "cap_combat")["reason"], "On - NOT READY: Character feet not calibrated")
 
+    def test_a_map_identity_error_is_shown_not_hidden(self):
+        """Review minor 4: an exception reading the map identity is the map item's error, not a silent 'no map'."""
+        w = self.make(); f = w.farm
+        with mock.patch.object(FarmPanel, "sp_identity", side_effect=RuntimeError("title check broke")):
+            rep = f.sp_readiness()
+        m = item(rep, "map")
+        self.assertEqual((m["status"], m["fix"]), (RD.NOT_VERIFIED, "map"))
+        self.assertEqual(m["reason"], "The map could not be checked (error)")
+        self.assertEqual(m["evidence"], "map identity failed: RuntimeError: title check broke")
+        self.assertTrue(rep["start_ok"])                                  # the chain's own map checks own the Start
+
     def test_legacy_farm_loop_modes_are_unchanged(self):
         w = self.make(); f = w.farm
         self.shaped(w, feet_offset=0, name_dy=66)                         # not ready for Smart Patrol
