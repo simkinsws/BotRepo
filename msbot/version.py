@@ -4,4 +4,4 @@ MAJOR.MINOR.PATCH in the update manifest's grammar (msbot.update.manifest.parse_
 (msbot.install_layout.version_dir) and a signed update name versions alike. PROVISIONAL pre-release number: the user
 sets the release number (V1 = 1.0.0) at M9."""
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
