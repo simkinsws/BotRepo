@@ -1,0 +1,18 @@
+DRAFT - NOT FOR DISTRIBUTION
+
+MS Farm Bot - SOURCE CODE OF THE LGPL PARTS: PLACEHOLDER
+
+This text is a placeholder. How the source code of the LGPL parts is delivered is the user's decision
+(release_build/decisions.py, LGPL_SOURCE_DECISION). A distributable installer is refused while this file still
+contains the line "DRAFT - NOT FOR DISTRIBUTION" (release_build/licenses.py).
+
+The options (V1_LICENSING_STATUS.md, section 3; not legal advice):
+- a copy of the source next to the installer download (recommended by the analysis);
+- a written offer, valid for at least three years, naming who answers requests;
+- a Qt commercial licence (Qt's LGPL duties then fall away; Chromium's notices are still needed).
+
+The final text must name the exact source of what ships, and where and for how long it is available:
+- Qt 6.12.0 (the modules the program ships);
+- Qt WebEngine for Qt 6.12.0 (PySide6-WebEngine 6.12.0.140, Chromium 140.0.7339.225), which contains Chromium and
+  FFmpeg;
+- Qt for Python (pyside-setup) 6.12.0: PySide6 and shiboken6.

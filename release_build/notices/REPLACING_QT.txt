@@ -1,0 +1,41 @@
+MS Farm Bot - HOW TO REPLACE THE QT LIBRARIES
+
+MS Farm Bot uses Qt 6, Qt for Python (PySide6 and shiboken6) and Qt WebEngine under the GNU Lesser General Public
+License version 3 (LGPL-3.0; the texts are in LGPL-3.0.txt and GPL-3.0.txt in this folder). They are shared
+libraries: separate files beside the program, never built into its EXE. You may replace them with your own modified
+or rebuilt versions.
+
+WHERE THEY ARE
+  MS Farm Bot is installed for your Windows user only, in
+      %LOCALAPPDATA%\Programs\MS Farm Bot\
+  Each installed version has its own folder:
+      %LOCALAPPDATA%\Programs\MS Farm Bot\versions\<version>\
+  (current.json in the install folder names the version that starts.) In that version folder:
+      _internal\PySide6\Qt6*.dll                    the Qt libraries
+      _internal\PySide6\plugins\                    Qt's plugins
+      _internal\PySide6\QtWebEngineProcess.exe      Qt WebEngine's helper process, with its data files
+                                                    (resources\, translations\ and *.dat / *.bin files, where present)
+      _internal\PySide6\*.pyd, pyside6.abi3.dll     the Qt for Python bindings
+      _internal\PySide6\*.py, _internal\shiboken6\  the Python parts of PySide6 and shiboken6, as plain files
+      _internal\shiboken6\shiboken6.abi3.dll, Shiboken.pyd
+
+WHAT A REPLACEMENT NEEDS
+  - 64-bit Windows (x64) files built with Microsoft Visual C++ 2022, like the shipped ones.
+  - Binary compatibility with what ships: build from Qt 6.12.0 (or your modification of it) and keep the file names.
+    PySide6 and shiboken6 6.12.0 are built for that Qt; if you change the Qt version, rebuild them from the matching
+    Qt for Python source (pyside-setup) as well.
+  - Qt6WebEngineCore.dll, QtWebEngineProcess.exe and Qt WebEngine's data files must come from the same build.
+
+HOW
+  1. Close MS Farm Bot.
+  2. Keep a copy of the original files, then copy your files over them in the version folder above.
+  3. Start MS Farm Bot as usual. The program does not check the Qt files' hashes or signatures, and the install folder
+     belongs to your Windows user, so no administrator rights are needed.
+
+UPDATES AND UNINSTALL
+  An update installs a new version folder (versions\<new version>\) with its own copy of the Qt files: repeat the
+  replacement there. Uninstalling removes the install folder, including replaced files. Your settings and data are
+  kept elsewhere (%LOCALAPPDATA%\MS Farm Bot) and are not affected.
+
+SOURCE CODE
+  How to obtain the source code of these libraries: SOURCE_OFFER.txt in this folder.

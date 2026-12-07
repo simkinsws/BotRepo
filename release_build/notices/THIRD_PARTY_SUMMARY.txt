@@ -1,0 +1,19 @@
+MS Farm Bot contains third-party software. The main parts and their licences:
+
+- Qt 6, Qt for Python (PySide6, shiboken6) and Qt WebEngine, which contains Chromium: GNU Lesser General Public
+  License version 3 (LGPL-3.0). Parts of Chromium use other open-source licences, among them the LGPL-2.1.
+  Qt is Copyright (C) The Qt Company Ltd. and other contributors.
+  The Qt libraries are separate files that you may replace (see REPLACING_QT.txt). How to obtain their source code:
+  see SOURCE_OFFER.txt.
+- Python and the libraries it includes (OpenSSL, libffi, expat, zlib, bzip2, xz, zstd and others): the Python
+  Software Foundation License and the licences of those libraries. The program includes Microsoft Visual C++ runtime
+  files (Microsoft Distributable Code).
+- OpenCV, NumPy and Pillow, with the libraries they include: Apache-2.0, BSD and similar permissive licences.
+- PyInstaller (the program's start-up code): GPL-2.0-or-later with the bootloader exception; its run-time hooks
+  Apache-2.0.
+- The user interface: React and other open-source JavaScript packages (MIT, ISC, Apache-2.0 and similar), and the
+  Lucide icons (ISC; the icons derived from Feather: MIT).
+
+After installation, the full notices and licence texts are in the program's version folder:
+    %LOCALAPPDATA%\Programs\MS Farm Bot\versions\<version>\THIRD_PARTY_NOTICES.txt
+    %LOCALAPPDATA%\Programs\MS Farm Bot\versions\<version>\licenses\

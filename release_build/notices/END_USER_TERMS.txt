@@ -1,0 +1,15 @@
+DRAFT - NOT FOR DISTRIBUTION
+
+MS Farm Bot - END-USER TERMS: PLACEHOLDER
+
+This text is a placeholder. The end-user terms are the user's decision (release_build/decisions.py,
+END_USER_TERMS_DECISION) and are not written yet. A distributable installer is refused while this file still
+contains the line "DRAFT - NOT FOR DISTRIBUTION" (release_build/licenses.py and installer.iss).
+
+What the final terms must carry (V1_LICENSING_STATUS.md, sections 0 and 3; not legal advice):
+- Terms that protect the Microsoft Distributable Code inside the program (the Visual C++ runtime in every .exe, .dll
+  and .pyd) at least as much as Microsoft's own terms. The Python Windows build's LICENSE.txt requires this of
+  whoever redistributes it.
+- No restriction on modifying the parts of the program that are under the GNU LGPL (Qt, Qt for Python, Qt WebEngine)
+  or on reverse engineering for debugging such modifications (LGPL-3.0, section 4).
+- A pointer to the third-party notices (THIRD_PARTY_NOTICES.txt and the "licenses" folder beside the program).
