@@ -1,0 +1,157 @@
+"""AppFacade: the Dashboard's NON-VISUAL logic, once, for every interface (V1 React UI, 2026-12-07).
+
+Plain Python, no widgets. It reads and calls the classic controller (msbot.ui.main_window.MainWindow) exactly as the
+Dashboard did:
+- view(): status_view.build(...) from the controller's state, with the 2 s map-check cache;
+- start(): connect to the game if needed (the controller's start), then the farm start (FarmPanel.start_farm - every
+  gate and its confirmation unchanged) once the first picture is there (at most 5 s);
+- stop(): the farm stop (keys released) and, when this session opened the capture, the capture stop;
+- session_tick(): when the farm loop stopped BY ITSELF (HP guard, emergency stop, map guard, Lie Detector ...), the
+  capture this session opened stops too (overlay hidden, diagnostic recording ended); the stop reason stays visible;
+- toggle_connection(): Connect / Disconnect (watch only), never while farming;
+- the map text and the Change map callback.
+The developer window's DashboardPage (msbot/ui/modern/dashboard.py) and the React shell both use it; the StatusService,
+PageData and CommandBridge read it. No gameplay decision and no safety check is made here."""
+import logging
+
+from . import status_view as S
+
+log = logging.getLogger("msbot.ui")
+
+
+def _qt_later(ms, fn):
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(ms, fn)
+
+
+class AppFacade:
+    def __init__(self, classic, later=_qt_later):
+        """classic: the controller (MainWindow). later(ms, fn): run fn after ms on the UI thread (tests: inject)."""
+        self.c, self.later = classic, later
+        self.owns_capture = False               # the capture was opened by this session (Start): Stop closes it
+        self._session_farmed = False            # the farm loop has run in this session
+        self._waiting_start = 0                 # ticks of 100 ms left to wait for the first picture
+        self._map_state, self._map_t = None, -1e9
+        self._map_text, self._on_change_map = None, None
+        self.on_change = None                   # callback after a deferred farm start (the Dashboard refreshes)
+
+    # ---------------------------------------------------------------- actions
+    def start(self):
+        """Connect (the controller's start) if not connected yet, then the farm start - same checks and questions."""
+        c = self.c
+        if c.worker is None or not c.worker.running:
+            c.start()
+            if c.worker is None or not c.worker.running:
+                return False
+            self.owns_capture = True
+            self._session_farmed = False
+            self._waiting_start = 50                               # up to 5 s for the first picture
+            self.later(100, self._start_farm_when_ready)
+            return True
+        c.farm.start_farm()
+        return True
+
+    def stop(self):
+        """End the session: the farm stop (keys released) and, if this session opened the capture, the capture stop -
+        which hides the detection overlay and ends diagnostic recording. A capture started explicitly elsewhere
+        (Connect, diagnostics) keeps running."""
+        c = self.c
+        c.farm.stop_farm("stopped by user (STOP FARM)")
+        if self.owns_capture and c.worker is not None and c.worker.running:
+            c.stop()
+        self.owns_capture = False; self._waiting_start = 0; self._session_farmed = False
+
+    def session_tick(self):
+        """Every UI tick: the session ends with an automatic farm stop (see the module text)."""
+        c = self.c
+        capturing = c.worker is not None and c.worker.running
+        farming = c.farm.loop is not None and c.farm.loop.snapshot().running
+        if farming:
+            self._session_farmed = True
+        elif self._session_farmed and self.owns_capture and capturing and not self._waiting_start:
+            snap = c.farm.loop.snapshot() if c.farm.loop is not None else None
+            log.info("session ended after an automatic stop (%s): stopping the capture this session opened",
+                     snap.stopped_reason if snap is not None else "?")
+            c.stop()
+            self.owns_capture = False; self._session_farmed = False
+        elif not capturing:
+            self.owns_capture = self.owns_capture and self._waiting_start > 0
+
+    def _start_farm_when_ready(self):
+        c = self.c
+        if c.worker is not None and c.worker.running and c.worker.latest() is not None:
+            self._waiting_start = 0; c.farm.start_farm()
+            if self.on_change is not None:
+                self.on_change()
+            return
+        self._waiting_start -= 1
+        if self._waiting_start > 0:
+            self.later(100, self._start_farm_when_ready)
+
+    def toggle_connection(self):
+        """Connect / Disconnect = the controller's start / stop of the capture; never while farming."""
+        c = self.c
+        if self.farming():
+            return False
+        if self.capturing():
+            c.stop(); self.owns_capture = False
+        else:
+            c.start()
+        return True
+
+    # ---------------------------------------------------------------- state
+    def capturing(self):
+        w = self.c.worker
+        return w is not None and w.running
+
+    def farming(self):
+        f = self.c.farm
+        return f.loop is not None and f.loop.snapshot().running
+
+    def _map(self, image):
+        f = self.c.farm
+        exp = f.expected_map()
+        if image is None:
+            return ("off", exp.name if exp else None, None)
+        if f.clock() - self._map_t >= 2.0 or self._map_state is None:
+            st, shown = f.map_status(image)
+            self._map_state = (st, exp.name if exp else None, shown.name if shown else None)
+            self._map_t = f.clock()
+        return self._map_state
+
+    def view(self):
+        """The status model (status_view.View) of what the bot does now."""
+        c = self.c; f = c.farm
+        w = c.worker; r = w.latest() if w is not None else None
+        capturing = w is not None and w.running
+        snap = f.loop.snapshot() if f.loop is not None else None
+        table = []
+        t = c.table
+        for i in range(t.rowCount()):
+            cells = [t.item(i, j).text() if t.item(i, j) else "" for j in range(3)]
+            if any(cells):
+                table.append((t.verticalHeaderItem(i).text(), *cells))
+        labels = {k: v.text() for k, v in f.labels.items()}
+        return S.build(capturing, r.obs if r is not None else None, snap, f.cfg,
+                       self._map(r.image if capturing and r is not None else None),
+                       f.estop.reason if f.estop.latched else "", labels, table)
+
+    # ---------------------------------------------------------------- the map
+    def set_map(self, text, on_change=None):
+        """The header text ("Map: ...") and the Change map flow (None: not offered)."""
+        self._map_text = text
+        if on_change is not None:
+            self._on_change_map = on_change
+
+    def map_text(self):
+        return self._map_text or f"Setup: {self.c.profile.name}"
+
+    @property
+    def can_change_map(self):
+        return self._on_change_map is not None
+
+    def change_map(self):
+        """The launcher's Change map flow (it stops the bot and offers to save first). False when not offered."""
+        if self._on_change_map is None:
+            return False
+        return self._on_change_map()

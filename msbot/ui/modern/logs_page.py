@@ -2,26 +2,19 @@
 'follow newest' and copy. Reads the SAME lines the classic Log tab shows (its appendPlainText is mirrored);
 logging itself is unchanged."""
 import html
-import re
 
 from PySide6.QtGui import QFont, QGuiApplication, QTextCursor
 from PySide6.QtWidgets import QHBoxLayout, QTextEdit
 
+from ..log_parse import LINE, parse  # noqa: F401  (one rule for every interface: msbot/ui/log_parse.py)
 from . import theme as T
 from .components import Card, FlowButtons, button, label, q
 from .pages import Page
 
-LINE = re.compile(r"^(\d\d:\d\d:\d\d)\s+(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+([\w.]+):\s?(.*)$")
 LEVEL_COL = {"DEBUG": T.TEXT_FAINT, "INFO": T.ACCENT, "WARNING": T.WARNING, "ERROR": T.DANGER, "CRITICAL": T.DANGER}
 RANK = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 3}
 FILTERS = (("All levels", 0), ("Info and above", 1), ("Warnings and errors", 2), ("Errors only", 3))
 MAX_LINES = 2000
-
-
-def parse(line):
-    """(time, level, source, message) - unknown formats keep the whole text as the message."""
-    m = LINE.match(line.rstrip())
-    return m.groups() if m else ("", "INFO", "", line.rstrip())
 
 
 class LogsPage(Page):

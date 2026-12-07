@@ -1,7 +1,11 @@
 """Modern main window (prototype): slim sidebar + task pages. The classic MainWindow is the controller - it runs
 hidden (capture, recognition, farming, markers on the game, alerts, map guard...) and stays reachable as fallback.
 
-Redesigned: Dashboard, Monsters, Diagnostics. Farming and Alerts open the classic window until they are migrated."""
+Redesigned: Dashboard, Monsters, Diagnostics. Farming and Alerts open the classic window until they are migrated.
+
+V1 React UI (2026-12-07): this window is the LEGACY developer interface, behind msbot.modern_app's developer switch and
+never in a release build. The Dashboard's non-visual logic is msbot.ui.shell.facade.AppFacade (self.app), which the
+StatusService, PageData and the React shell read too."""
 import ctypes
 import logging
 
@@ -9,6 +13,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QWidget
 
 from ..main_window import MainWindow
+from ..shell.facade import AppFacade
 from . import theme as T
 from .components import Sidebar
 from .dashboard import DashboardPage
@@ -44,7 +49,8 @@ class ModernWindow(QWidget):
         self.lay = lay
         lay.addWidget(self.sidebar); lay.addWidget(self.rail); lay.addWidget(self.stack, 1)
         self.sidebar.expandedChanged.connect(lambda _: self._place_sidebar())
-        self.dashboard = DashboardPage(c)
+        self.app = AppFacade(c)                          # the Dashboard's non-visual logic (shared)
+        self.dashboard = DashboardPage(c, app=self.app)
         self.pages = {
             "dashboard": self.dashboard,
             "farming": FarmingPage(c),

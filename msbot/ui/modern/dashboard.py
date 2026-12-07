@@ -2,13 +2,15 @@
 
 All actions go to the classic MainWindow (the controller) - the same methods with the same safety checks:
 Start = connect to the game if needed (classic START), then START FARM in the chosen mode; Stop = STOP FARM.
-Technical details live in the collapsed 'Advanced diagnostics' card."""
+Technical details live in the collapsed 'Advanced diagnostics' card.
+The non-visual logic (status view, Start / Stop, the session, the map text) is msbot.ui.shell.facade.AppFacade, shared
+with the React shell (V1 React UI, 2026-12-07); this page only shows it."""
 import logging
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QBoxLayout, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
-from . import status as S
+from ..shell.facade import AppFacade
 from .icons import icon
 from . import theme as T
 from .components import (TONE, ActionButton, AreaBar, Card, Collapsible, CompactTile, Dot, KeyValue, Notice, StatChip,
@@ -30,9 +32,10 @@ CONN_TIP = "Watch the game without farming - no keys are pressed. Needed for the
 
 
 class DashboardPage(q.ScrollArea):
-    def __init__(self, classic, parent=None):
+    def __init__(self, classic, parent=None, app=None):
         super().__init__(parent)
         self.c = classic
+        self.app = app or AppFacade(classic)                          # the non-visual Dashboard logic (one place)
         self.setWidgetResizable(True); self.enableTransparentBackground()
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         root = QWidget(); root.setObjectName("modernPage"); self.setWidget(root)
@@ -152,76 +155,29 @@ class DashboardPage(q.ScrollArea):
         self.watching.stateChanged.connect(lambda _: classic.farm.watching.setChecked(self.watching.isChecked()))
         self.markers.setChecked(classic.overlay_chk.isChecked())
         self.markers.checkedChanged.connect(self._markers_changed)
-        self._map_state, self._map_t = None, -1e9
-        self._waiting_start = 0
-        self._owns_capture = False                                 # capture opened by this Dashboard session
-        self._session_farmed = False                               # the farm loop has run in this session
+        self.app.on_change = self.refresh                          # a deferred farm start shows at once
         self.refresh()
 
     # ---------------------------------------------------------------- actions
     def start(self):
-        """Classic START (capture) if not connected yet, then classic START FARM - same checks and dialogs."""
+        """This page's mode / watching choice, then AppFacade.start (connect if needed, then START FARM)."""
         c = self.c
         c.farm.mode.setCurrentIndex(self.mode.currentIndex()); c.farm.watching.setChecked(self.watching.isChecked())
-        if c.worker is None or not c.worker.running:
-            c.start()
-            if c.worker is None or not c.worker.running:
-                return False
-            self._owns_capture = True                              # this session opened the capture: Stop closes it
-            self._session_farmed = False
-            self._waiting_start = 50                               # up to 5 s for the first picture
-            QTimer.singleShot(100, self._start_farm_when_ready)
-            return True
-        c.farm.start_farm()
-        return True
+        return self.app.start()
 
     def stop(self):
-        """End the session: STOP FARM (keys released) and, if this Dashboard session opened the capture, stop it too -
-        which hides the detection overlay and ends diagnostic recording. A capture started explicitly elsewhere (classic
-        START, diagnostics) keeps running."""
-        c = self.c
-        c.farm.stop_farm("stopped by user (STOP FARM)")
-        if self._owns_capture and c.worker is not None and c.worker.running:
-            c.stop()
-        self._owns_capture = False; self._waiting_start = 0; self._session_farmed = False
+        """AppFacade.stop: STOP FARM (keys released) and the capture this session opened."""
+        self.app.stop()
         self.refresh()
 
     def session_tick(self):
-        """Every UI tick (any page): when the farm loop of this session stopped BY ITSELF (HP guard, emergency stop,
-        map guard, Lie Detector ...), the session ends too - the capture this Dashboard opened stops, which hides the
-        overlay and ends diagnostic recording. The stop reason stays visible. A capture started elsewhere keeps running."""
-        c = self.c
-        capturing = c.worker is not None and c.worker.running
-        farming = c.farm.loop is not None and c.farm.loop.snapshot().running
-        if farming:
-            self._session_farmed = True
-        elif self._session_farmed and self._owns_capture and capturing and not self._waiting_start:
-            snap = c.farm.loop.snapshot() if c.farm.loop is not None else None
-            log.info("session ended after an automatic stop (%s): stopping the capture this session opened",
-                     snap.stopped_reason if snap is not None else "?")
-            c.stop()
-            self._owns_capture = False; self._session_farmed = False
-        elif not capturing:
-            self._owns_capture = self._owns_capture and self._waiting_start > 0
-
-    def _start_farm_when_ready(self):
-        c = self.c
-        if c.worker is not None and c.worker.running and c.worker.latest() is not None:
-            self._waiting_start = 0; c.farm.start_farm(); self.refresh(); return
-        self._waiting_start -= 1
-        if self._waiting_start > 0:
-            QTimer.singleShot(100, self._start_farm_when_ready)
+        """Every UI tick (any page): AppFacade.session_tick (an automatic farm stop ends the session)."""
+        self.app.session_tick()
 
     def _toggle_connection(self):
         """Connect / Disconnect = classic START / STOP of the capture (as on Diagnostics); never while farming."""
-        c = self.c
-        if c.farm.loop is not None and c.farm.loop.snapshot().running:
-            return
-        if c.worker is not None and c.worker.running:
-            c.stop(); self._owns_capture = False
-        else:
-            c.start()
-        self.refresh()
+        if self.app.toggle_connection():
+            self.refresh()
 
     def _markers_changed(self, on):
         self.c.overlay_chk.setChecked(on)
@@ -229,37 +185,14 @@ class DashboardPage(q.ScrollArea):
             self.markers.setChecked(self.c.overlay_chk.isChecked())
 
     def set_map(self, text, on_change=None):
+        self.app.set_map(text, on_change)
         self.map_label.setText(text)
         if on_change is not None:
             self.change_map_btn.show(); self.change_map_btn.clicked.connect(on_change)
 
     # ---------------------------------------------------------------- refresh (UI thread)
-    def _map(self, image):
-        f = self.c.farm
-        exp = f.expected_map()
-        if image is None:
-            return ("off", exp.name if exp else None, None)
-        if f.clock() - self._map_t >= 2.0 or self._map_state is None:
-            st, shown = f.map_status(image)
-            self._map_state = (st, exp.name if exp else None, shown.name if shown else None)
-            self._map_t = f.clock()
-        return self._map_state
-
     def view(self):
-        c = self.c; f = c.farm
-        w = c.worker; r = w.latest() if w is not None else None
-        capturing = w is not None and w.running
-        snap = f.loop.snapshot() if f.loop is not None else None
-        table = []
-        t = c.table
-        for i in range(t.rowCount()):
-            cells = [t.item(i, j).text() if t.item(i, j) else "" for j in range(3)]
-            if any(cells):
-                table.append((t.verticalHeaderItem(i).text(), *cells))
-        labels = {k: v.text() for k, v in f.labels.items()}
-        return S.build(capturing, r.obs if r is not None else None, snap, f.cfg,
-                       self._map(r.image if capturing and r is not None else None),
-                       f.estop.reason if f.estop.latched else "", labels, table)
+        return self.app.view()
 
     def refresh(self):
         v = self.view()
@@ -272,7 +205,7 @@ class DashboardPage(q.ScrollArea):
             self.detail.setText(v.detail)
         self.start_btn.setEnabled(not v.farming and not v.estop)
         capturing = self.c.worker is not None and self.c.worker.running
-        self.stop_btn.setEnabled(v.farming or (self._owns_capture and capturing))   # the session can always be ended
+        self.stop_btn.setEnabled(v.farming or (self.app.owns_capture and capturing))   # the session can always be ended
         self.mode.setEnabled(not v.farming)
         txt = "  Disconnect" if capturing else "  Connect"
         if self.conn_btn.text().strip() != txt.strip():
@@ -301,8 +234,8 @@ class DashboardPage(q.ScrollArea):
                     row = self.adv_rows[name] = KeyValue(name); self.advanced.body.addWidget(row)
                 if row.value.text() != text:
                     row.value.setText(text)
-        if not self.map_label.text():
-            self.map_label.setText(f"Setup: {self.c.profile.name}")
+        if self.map_label.text() != self.app.map_text():
+            self.map_label.setText(self.app.map_text())
         return v
 
     # ---------------------------------------------------------------- responsive

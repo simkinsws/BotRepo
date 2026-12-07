@@ -132,7 +132,7 @@ class PageData:
         return {"profile": p.name, "list": self._mon, "hunted": sum(1 for m in p.monsters if m.enabled)}
 
     def logs(self):
-        from .modern.logs_page import parse
+        from .log_parse import parse
         out, b = [], self.w.classic.log_view.document().lastBlock()
         while b.isValid() and len(out) < LOG_LINES:
             if b.text().strip():

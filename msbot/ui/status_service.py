@@ -6,7 +6,9 @@ Scope (user-approved 2026-11-27):
   computed that the bot does not already compute.
 - It runs on the Qt main thread, exactly where the Dashboard already reads this status. No map check, safety
   check or engine work moves between threads.
-- It is started only while it has subscribers (opt-in consumers such as the read-only React preview). Without
+- for_window(window) reads window.app (msbot.ui.shell.facade.AppFacade: the Dashboard's non-visual logic) and
+  window.classic (the controller). The window is the React shell's per-map context or the developer ModernWindow.
+- It is started only while it has subscribers (the React shell). Without
   subscribers it does nothing, so the Qt application is unchanged.
 - It is read-only. It only reads; consumers receive immutable snapshots (JSON text) and get no reference to the
   bot.
@@ -65,6 +67,9 @@ def parse_log(line):
     """'18:38:27 WARNING msbot.farm: text' -> ['18:38:27', 'WARNING', 'text']."""
     m = _LINE.match(line)
     return [m.group(1), m.group(2), m.group(3)] if m else ["", "INFO", line]
+
+
+from .log_parse import parse as parse_line  # noqa: E402,F401  (time, level, source, message): msbot/ui/log_parse.py
 
 
 def log_tail(log_view, n=LOG_LINES):
@@ -261,12 +266,12 @@ def _setup(pack):
 
 def for_window(window):
     """The window's StatusService (created on first use; one per window; stopped when the window closes).
-    Sources are the window's existing objects, read only: DashboardPage.view() (status.build), the header map
-    text, the mode / watching / overlay / geometry widgets' values, the log view and the worker's latest result."""
+    Sources are the window's existing objects, read only: AppFacade.view() (status_view.build), the map text, the
+    mode / watching / overlay / geometry values, the log view and the worker's latest result."""
     svc = getattr(window, "_status_service", None)
     if svc is not None and not svc.closed:
         return svc
-    d, c = window.dashboard, window.classic
+    a, c = window.app, window.classic
     f = c.farm
     from .map_preview import MapPreview
     preview = MapPreview(lambda: getattr(getattr(c, "geometry", None), "catalog", None))   # the CURRENT lab catalog
@@ -281,9 +286,9 @@ def for_window(window):
         r = c.worker.latest() if c.worker is not None and c.worker.running else None
         mk = r.obs.marker if r is not None else None
         cfg = f.cfg                                     # the same values the Dashboard's area bar shows
-        return {"map": d.map_label.text(), "mode": sv["mode"], "watching": sv["watching"],
+        return {"map": a.map_text(), "mode": sv["mode"], "watching": sv["watching"],
                 "overlay": sv["overlay"], "geometry": bool(geo is not None and sv["geometry"]),
-                "lab": geo is not None, "change_map": not d.change_map_btn.isHidden(),
+                "lab": geo is not None, "change_map": a.can_change_map,
                 "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
                 "map_observed": observed,
                 "map_identity": identity,
@@ -295,7 +300,7 @@ def for_window(window):
     def result():
         w = c.worker
         return (w is not None and w.running), (w.latest() if w is not None else None)
-    svc = StatusService(d.view, extra, result)
+    svc = StatusService(a.view, extra, result)
     svc.map_preview = preview                           # consumers fetch the (static) picture once per map
     from .page_data import PageData
     svc.pages_fn = PageData(window, preview).build       # the other screens' data (pages channel)
