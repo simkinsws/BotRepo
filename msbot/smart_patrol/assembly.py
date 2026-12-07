@@ -27,11 +27,16 @@ class RecordingKeyboard:
         self.events.append(("up", key, time.monotonic()))
 
 
+class NoGeometry(LookupError):
+    """The catalog has no valid geometry for the map (and ONLY that: an error while reading a listed map's files is
+    not this - it propagates as before)."""
+
+
 def registration(catalog, map_id):
-    """(catalog entry, RegistrationOffset) of catalog map `map_id`; LookupError if the catalog has no valid geometry."""
+    """(catalog entry, RegistrationOffset) of catalog map `map_id`; NoGeometry if the catalog has no valid geometry."""
     from .localize import RegistrationOffset
     if not catalog.has(map_id):
-        raise LookupError(f"map {map_id} has no catalog geometry")
+        raise NoGeometry(f"map {map_id} has no catalog geometry")
     e = catalog.maps[map_id]
     return e, RegistrationOffset(catalog.root / e["json"], catalog.root / e["png"])
 

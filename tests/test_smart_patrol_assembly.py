@@ -1,5 +1,6 @@
 """F-13 slice 1 (2026-12-07): the ONE Smart Patrol session assembly (msbot/smart_patrol/assembly.py), shared by the lab
 session tool and the application's no-key run. Offline: no game, no input; the recording keyboard only records."""
+import os
 import shutil
 import tempfile
 import unittest
@@ -44,9 +45,26 @@ class TestRegistration(unittest.TestCase):
         cat = GC.Catalog(GC.ROOT)
         e, reg = assembly.registration(cat, MAP)
         self.assertEqual(e, cat.maps[MAP]); self.assertIsInstance(reg, RegistrationOffset)
-        with self.assertRaises(LookupError) as cm:
+        with self.assertRaises(assembly.NoGeometry) as cm:
             assembly.registration(cat, "999999999")
+        self.assertIsInstance(cm.exception, LookupError)
         self.assertEqual(str(cm.exception), "map 999999999 has no catalog geometry")   # the tool's message, unchanged
+
+    def test_the_tool_answers_only_missing_geometry_with_its_one_line(self):
+        """Review minor 4: exactly as before the move - a map without geometry prints one line and exits 2; an error
+        while reading a listed map's files (a KeyError / IndexError of a malformed file) is NOT caught."""
+        import io
+        from contextlib import redirect_stdout
+        import tools.smart_patrol_session as T
+        with mock.patch.dict(os.environ):                       # the tool sets its lab defaults: restored after
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(T.main(["--map", "999999999"]), 2)
+            self.assertEqual(out.getvalue().strip(), "map 999999999 has no catalog geometry")
+            for err in (KeyError("floors"), IndexError("list index out of range")):
+                with mock.patch("msbot.smart_patrol.localize.RegistrationOffset", side_effect=err), \
+                     self.assertRaises(type(err)):
+                    T.main(["--map", MAP])
 
     def test_one_frame_without_a_minimap_is_unchanged(self):
         obs = SimpleNamespace(minimap=None)

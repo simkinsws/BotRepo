@@ -380,7 +380,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     cat = GC.Catalog(GC.ROOT)
     try:
         _, reg = assembly.registration(cat, args.map)     # the map's RegistrationOffset (the shared assembly)
-    except LookupError as err:
+    except assembly.NoGeometry as err:                  # only "no catalog geometry" (as before); other errors raise
         print(err); return 2
     enable_dpi_awareness()
     store = ConfigStore(ROOT / "data_lab"); app = store.load_app(); prof, _ = store.load_profile(app["active_profile"])
