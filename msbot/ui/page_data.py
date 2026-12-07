@@ -209,13 +209,19 @@ class PageData:
         potion = None
         if mid:
             from .. import map_settings as MS
-            fp = MS.folder(c.store, mid) / "farm.json"
-            key = (mid, fp.stat().st_mtime_ns if fp.is_file() else None)
-            if getattr(self, "_sp_key", None) != key:              # read once per map / per save
-                cfg, src = MS.load(c.store, mid)
-                self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
-                                                   "attack_key": cfg.key_attack, "source": src}
-            potion = dict(self._sp_pot, map=mid, label=f._map_label(mid) if hasattr(f, "_map_label") else mid)
+            try:                                                   # review minor 6: an unreadable map setting shows a
+                fp = MS.folder(c.store, mid) / "farm.json"         # fallback state, never an error in the page
+                key = (mid, fp.stat().st_mtime_ns if fp.is_file() else None)
+                if getattr(self, "_sp_key", None) != key:          # read once per map / per save
+                    cfg, src = MS.load(c.store, mid)
+                    self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
+                                                       "attack_key": cfg.key_attack, "source": src}
+                potion = dict(self._sp_pot, map=mid, label=f._map_label(mid) if hasattr(f, "_map_label") else mid)
+            except Exception as e:
+                log.warning("Smart Patrol map settings of %s unreadable: %s", mid, e)
+                self._sp_key = None; potion = None
+                why = (f"The saved settings of this map could not be read ({type(e).__name__}); the HP potion setting is "
+                       f"not shown. Smart Patrol refuses to start until they can be read.")
         loop = f.loop
         return {"minutes": v.get("sp_minutes"), "capabilities": caps, "potion": potion, "potion_keys": list(POTION_KEY_NAMES),
                 "map_refusal": why, "mp_potions": "not authorized (outstanding V1 requirement)",

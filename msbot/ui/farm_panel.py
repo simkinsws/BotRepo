@@ -80,6 +80,13 @@ def native_fault():
         return _native_fault
 
 
+class _NotStarted(Exception):
+    """A refusal inside the Smart Patrol start after the guard was armed; why = the text shown (None: nothing)."""
+
+    def __init__(self, why):
+        super().__init__(why); self.why = why
+
+
 def native_fault_refusal(reason):
     return (f"An unrecoverable fault happened inside the native recognition code ({reason}). Game input and R-B8 "
             f"monster recognition stay off: restart the application. No input is sent.")
@@ -915,27 +922,48 @@ class FarmPanel(QGroupBox):
     def _sp_refuse(self, why):
         log.warning("START FARM refused (Smart Patrol): %s", str(why).replace(chr(10), " ")); self.warn(why)
 
-    def _sp_abort(self, why):
-        """A refusal after the guard: everything built so far goes, in the stop order (stop_farm), then the reason."""
-        self.stop_farm(f"not started: {why}")
+    def _sp_abort(self, why, run=None):
+        """A refusal or failure after the guard was armed (review minor 6): everything built so far goes through the
+        ONE stop path, stop_farm (the run if one was built, keys released, the guard disarmed, the verification ended,
+        F12 stopped, R-B8 stopped, the monster search restored), then the reason is shown (None: the operator's No,
+        nothing to show). Start is possible again."""
+        reason = f"not started: {why}" if why else "not started"
+        if run is not None and self.loop is not run:    # built (maybe started), not yet the panel's loop: its own stop
+            try:                                        # first (keys released), as the stop path does with its loop
+                run.stop(reason)
+            except Exception:
+                log.exception("Smart Patrol run stop failed")
+        self.stop_farm(reason)
         self._pin = None
-        self._sp_refuse(why)
+        if why:
+            self._sp_refuse(why)
 
-    def _sp_not_opened(self, why):
-        """A refusal at lab_verification.begin or at the S1 check right after it, with nothing built after the guard:
-        the verification ended (idempotent: nothing stays active), the guard disarmed, the reason shown."""
-        try:
-            self.lab.end()
-        except Exception:
-            log.exception("lab verification end failed")
-        self._disarm_guard()
-        self._sp_refuse(why)
+    def _sp_failure(self, step, e):
+        """The text shown for an exception at `step` of the Smart Patrol start (fail closed)."""
+        from ..perception.native_match import NativeFault
+        if isinstance(e, NativeFault):                  # M-1: never continue after a fault inside native code
+            latch_native_fault(e)
+            return native_fault_refusal(e)
+        if step == "R-B8":
+            return f"R-B8 monster recognition could not be loaded ({type(e).__name__}: {e}). No input is sent."
+        if step == "the run":
+            return f"Smart Patrol could not start: {e}"
+        if step == "the keyboard" and isinstance(e, RuntimeError):
+            return str(e)                               # the Walk path's own text
+        if step == "the lab verification":
+            return f"Smart Patrol cannot send game input here: the lab verification failed ({type(e).__name__}). No " \
+                   f"input is sent."
+        if step == "the input check":
+            return f"the input check failed ({type(e).__name__}). No input is sent."
+        return f"Smart Patrol could not start ({step}: {type(e).__name__}: {e}). No input is sent."
 
     def _start_smart_patrol(self, w, src, hwnd_gate):
         """F-13 completion: the start chain of the Smart Patrol run WITH GAME INPUT after the window source, the lab
         verification pre-check, S1 (development), watching and the E-stop latch (module docstring). Each refusal is
-        shown and builds nothing after it; one after the guard leaves the guard disarmed, the verification ended, F12
-        stopped, no run and no key sent. No keyboard exists before begin succeeded AND S1 passed after it."""
+        shown and builds nothing after it. After the guard is armed, every refusal and every exception goes through ONE
+        handler and the one stop path (_sp_abort -> stop_farm): no run, no key, the guard disarmed, the verification
+        ended, F12 stopped, R-B8 stopped, the monster search restored. No keyboard exists before begin succeeded AND S1
+        passed after it."""
         from ..smart_patrol import app_config as AC
         from ..smart_patrol import app_run as AR
         mid, why = self.smart_patrol_map()                              # map identity (generic)
@@ -963,15 +991,6 @@ class FarmPanel(QGroupBox):
                                    "separate process that releases the keys if this program stops unexpectedly.) Try "
                                    "Start again; if it keeps failing, restart the program.")
         self.guard = guard
-        if not self.confirm("Smart Patrol", self.sp_confirm_text(mid, res)):
-            self._disarm_guard(); return
-        if self.guard is not guard or not guard.alive():            # lost (or replaced) while the question was open
-            self._disarm_guard(); self.warn("The key-release guard stopped. No keys are sent. Press Start again.")
-            return
-        if w.source is not src or src.hwnd != hwnd_gate:              # another window while the question was open
-            log.warning("START FARM refused: the game window changed during the confirmation")
-            self._disarm_guard(); self.warn("The game window changed - no keys are sent. Press Start again.")
-            return
         sp = {"run": None, "rb8": None, "search": None, "lost": None}
 
         def on_lost(reason):                            # the verifier thread, once: the run stops AT ONCE (any thread);
@@ -983,27 +1002,36 @@ class FarmPanel(QGroupBox):
                     run.stop(msg)
                 except Exception:
                     log.exception("Smart Patrol stop after the lost lab verification failed")
+
+        def latest():
+            w2 = self.main.worker
+            return w2.latest() if w2 is not None else None
+        # Review minor 6: from the armed guard on, ONE handler. Every refusal (_NotStarted) and every exception at any
+        # step goes through _sp_abort, i.e. the one stop path (stop_farm); nothing stays active or armed.
+        run, step = None, "the confirmation"
         try:
+            if not self.confirm("Smart Patrol", self.sp_confirm_text(mid, res)):
+                raise _NotStarted(None)                 # the operator's No: nothing to show
+            if self.guard is not guard or not guard.alive():        # lost (or replaced) while the question was open
+                raise _NotStarted("The key-release guard stopped. No keys are sent. Press Start again.")
+            if w.source is not src or src.hwnd != hwnd_gate:          # another window while the question was open
+                log.warning("START FARM refused: the game window changed during the confirmation")
+                raise _NotStarted("The game window changed - no keys are sent. Press Start again.")
+            step = "the lab verification"
+            self._sp = sp
             why = self.lab.begin(hwnd_gate, on_lost=on_lost)        # the ONLY opener of the release S1 gate
-        except Exception as e:                          # fail closed
-            why = f"the lab verification failed ({type(e).__name__})"
-        if why is not None:
-            return self._sp_not_opened(f"Smart Patrol cannot send game input here: {why}. No input is sent.")
-        try:                                            # S1, unchanged, in EVERY configuration: after begin (release: S1
-            blocked = self.input_blocked(hwnd_gate)     # opens only while the verification is active), before any
-        except Exception as e:                          # keyboard, engine, F12, R-B8 or run. Fail closed.
-            log.exception("input check failed")
-            blocked = f"the input check failed ({type(e).__name__}). No input is sent."
-        if blocked:
-            return self._sp_not_opened(blocked)
-        self._sp = sp
-        try:
+            if why is not None:
+                raise _NotStarted(f"Smart Patrol cannot send game input here: {why}. No input is sent.")
+            step = "the input check"                    # S1, unchanged, in EVERY configuration: after begin (release:
+            blocked = self.input_blocked(hwnd_gate)     # S1 opens only while the verification is active), before any
+            if blocked:                                 # keyboard, engine, F12, R-B8 or run
+                raise _NotStarted(blocked)
+            step = "the keyboard"
             engine = self._input_engine(src, hwnd_gate)             # exactly the Walk path's
-        except RuntimeError as e:
-            return self._sp_abort(str(e))
-        self._pin = (src, hwnd_gate)
-        self.estop.start_hotkey(self.cfg.estop_vk)
-        try:                                            # R-B8 for the run, loaded before Start completes (no keys yet)
+            self._pin = (src, hwnd_gate)
+            step = "the emergency stop key"
+            self.estop.start_hotkey(self.cfg.estop_vk)
+            step = "R-B8"                               # R-B8 for the run, loaded before Start completes (no keys yet)
             shown = getattr(self.main, "rb8", None)
             if shown is not None and getattr(shown, "running", False):
                 shown.stop()                            # the display-only R-B8 pauses: the run owns one (rb8_active)
@@ -1012,38 +1040,24 @@ class FarmPanel(QGroupBox):
             fatal = getattr(rb8, "fatal", None)
             if fatal:                                   # M-1: a native fault while loading (the self-test)
                 latch_native_fault(fatal)
-                return self._sp_abort(native_fault_refusal(fatal))
+                raise _NotStarted(native_fault_refusal(fatal))
             if loaded is None:
                 raise RuntimeError(getattr(rb8, "error", None) or "R-B8 catalog unavailable")
             rb8.map_profile(mid)
-        except Exception as e:
-            log.exception("Smart Patrol R-B8 not loaded")
-            from ..perception.native_match import NativeFault
-            if isinstance(e, NativeFault):              # M-1: never continue after a fault inside native code
-                latch_native_fault(e)
-                return self._sp_abort(native_fault_refusal(e))
-            return self._sp_abort(f"R-B8 monster recognition could not be loaded ({type(e).__name__}: {e}). No input "
-                                  f"is sent.")
-        eng = getattr(self.main, "engine", None)
-        if eng is not None:                             # the engine's own monster search: off during the run (CPU)
-            sp["search"] = (eng, eng.monster_search); eng.monster_search = False
-
-        def latest():
-            w2 = self.main.worker
-            return w2.latest() if w2 is not None else None
-        run = (self.sp_run_factory or AR.SmartPatrolRun)(
-            latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
-            notify=self._sp_notify, log_root=root, rb8_interval_s=self.main.profile.monster_interval_s,
-            safety_age=self._safety_age)
-        try:
+            eng = getattr(self.main, "engine", None)
+            if eng is not None:                         # the engine's own monster search: off during the run (CPU)
+                sp["search"] = (eng, eng.monster_search); eng.monster_search = False
+            step = "the run"
+            run = (self.sp_run_factory or AR.SmartPatrolRun)(
+                latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
+                notify=self._sp_notify, log_root=root, rb8_interval_s=self.main.profile.monster_interval_s,
+                safety_age=self._safety_age)
             run.start(AR.INPUT_MODE, engine=engine, resolved=res, rb8=rb8)
-        except Exception as e:
-            log.exception("Smart Patrol run not started")
-            try:
-                run.stop(f"not started: {e}")
-            except Exception:
-                log.exception("Smart Patrol run stop failed")
-            return self._sp_abort(f"Smart Patrol could not start: {e}")
+        except _NotStarted as e:
+            return self._sp_abort(e.why, run)
+        except Exception as e:                          # fail closed
+            log.exception("Smart Patrol not started (%s)", step)
+            return self._sp_abort(self._sp_failure(step, e), run)
         sp["run"] = run
         self.loop = run
         if sp["lost"]:                                  # lost before the run existed: it ends at once

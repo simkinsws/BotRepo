@@ -378,7 +378,7 @@ class TestStartChain(_Panel):
         self.calls.clear(); f.start_farm()
         self.refused("Smart Patrol cannot send game input here: the account is not allowed as an administrator. No "
                      "input is sent.", guard=True, begun=True)
-        self.assertEqual(self.calls[-3:], ["lab.begin", "lab.end", "guard.disarm"])   # begin refused: ended, disarmed
+        self.assertEqual(self.calls[-3:], ["lab.begin", "guard.disarm", "lab.end"])   # begin refused: the stop path
         f.lab.begin_why = None                                          # S1 refusing right AFTER begin (development)
         n_s1 = [0]
 
@@ -388,7 +388,7 @@ class TestStartChain(_Panel):
         f.input_blocked = s1
         self.calls.clear(); f.start_farm()
         self.refused("S1 says no after begin", guard=True, begun=True)
-        self.assertEqual(self.calls[-4:], ["lab.begin", "S1", "lab.end", "guard.disarm"])
+        self.assertEqual(self.calls[-4:], ["lab.begin", "S1", "guard.disarm", "lab.end"])
         self.assertFalse(f.lab.is_active)
         f.input_blocked = lambda hwnd: None
         self.calls.clear()
@@ -418,6 +418,63 @@ class TestStartChain(_Panel):
         self.kb.side_effect = lambda **kw: (self.calls.append("keyboard"), self.kbm)[1]
         self.calls.clear()
         self.restart()
+
+    def test_minor6_an_exception_at_each_step_after_the_guard_runs_the_full_stop_path(self):
+        """Review minor 6: an exception at any step after the guard is armed (the confirmation, begin, the S1 after it,
+        the keyboard, F12, the R-B8 build / load / map profile, the run constructor, run.start) goes through the one
+        stop path: no run, no key, guard disarmed, verification ended, F12 stopped, R-B8 stopped, monster search
+        restored, the reason shown; Start is possible again."""
+        w = self.make(); f = w.farm; es = f.estop
+        saved = dict(confirm=f.confirm, begin=f.lab.begin, s1=f.input_blocked, hotkey=es.start_hotkey,
+                     rb8=f.rb8_factory, run=f.sp_run_factory, engine=f._input_engine)
+
+        def boom(*a, **k):
+            raise RuntimeError("injected")
+
+        def begin(hwnd, on_lost=None):
+            self.calls.append("lab.begin"); boom()
+        n_s1 = [0]
+
+        def s1(hwnd):                                   # the early S1 passes, the S1 after begin raises
+            n_s1[0] += 1; self.calls.append("S1")
+            return boom() if n_s1[0] % 2 == 0 else None
+
+        class LoadRaises(Rb8):
+            def load(self):
+                self.calls.append("rb8.load"); boom()
+
+        class ProfileRaises(Rb8):
+            def map_profile(self, mid):
+                boom()
+
+        def rb8_of(cls):
+            return lambda native: (self.rb8s.append(cls(self.calls, native)), self.rb8s[-1])[1]
+        cases = (("the confirmation", False, False, lambda: setattr(f, "confirm", boom)),
+                 ("begin", True, False, lambda: setattr(f.lab, "begin", begin)),
+                 ("the S1 after begin", True, False, lambda: setattr(f, "input_blocked", s1)),
+                 ("the keyboard", True, False, lambda: setattr(f, "_input_engine", boom)),
+                 ("F12", True, True, lambda: setattr(es, "start_hotkey", boom)),
+                 ("the R-B8 build", True, True, lambda: setattr(f, "rb8_factory", boom)),
+                 ("the R-B8 load", True, True, lambda: setattr(f, "rb8_factory", rb8_of(LoadRaises))),
+                 ("the R-B8 map profile", True, True, lambda: setattr(f, "rb8_factory", rb8_of(ProfileRaises))),
+                 ("the run constructor", True, True, lambda: setattr(f, "sp_run_factory", boom)),
+                 ("run.start", True, True, lambda: setattr(self, "run_start_error", RuntimeError("injected"))))
+        for name, begun, keyboard, inject in cases:
+            with self.subTest(name):
+                self.calls.clear(); self.warned.reset_mock(); n_s1[0] = 0
+                inject()
+                f.start_farm()
+                text = self.warned.call_args[0][0]
+                self.assertTrue("injected" in text or "RuntimeError" in text, text)       # the reason is shown
+                self.nothing_built(guard=True, begun=begun, keyboard=keyboard)
+                self.assertFalse(f.lab.is_active)
+                self.assertEqual(self.calls.count("F12.start"), self.calls.count("F12.stop"))
+                self.assertEqual(self.calls.count("rb8.stop"), int("rb8.load" in self.calls), self.calls)   # built:
+                f.confirm, f.lab.begin, f.input_blocked = saved["confirm"], saved["begin"], saved["s1"]  # stopped
+                es.start_hotkey, f.rb8_factory, f.sp_run_factory = saved["hotkey"], saved["rb8"], saved["run"]
+                f._input_engine = saved["engine"]; self.run_start_error = None
+        self.calls.clear()
+        self.restart()                                                  # Start possible again
 
     def test_b3_unknown_pack_and_restart_do_not_bypass_anything(self):
         """HHG II has no map pack (the Unknown pack + main.map_id): Smart Patrol uses its own identity, never the
@@ -841,8 +898,8 @@ class TestReleaseStart(_Panel):
         f.start_farm()
         text = self.warned.call_args[0][0]
         self.assertTrue(text.startswith("the target process notepad.exe is not the authorized Cosmic lab client"), text)
-        self.assertEqual(self.calls, ["lab.verify", "guard.start", "confirm", "lab.begin", "S1", "lab.end",
-                                      "guard.disarm"])
+        self.assertEqual(self.calls, ["lab.verify", "guard.start", "confirm", "lab.begin", "S1", "guard.disarm",
+                                      "lab.end"])                     # the one stop path's order (review minor 6)
         self.nothing_built(guard=True, begun=True); self.assertFalse(LV.active())
         self.kb.assert_not_called()
         f.input_blocked = self.s1(inp.LAB_GAME_EXE)                   # Start possible again
@@ -1061,6 +1118,16 @@ class TestPageAndBridge(_Panel):
             b.farm_potion({"key": "delete", "pct": 50})
         self.assertFalse(w.farm.save_sp_potion("delete", 50))
         w.farm.stop_farm(); self.assertFalse(run.snapshot().running)
+
+    def test_minor6_unreadable_map_settings_show_a_fallback_state(self):
+        from msbot.ui.page_data import PageData
+        w = self.make()
+        pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        with mock.patch.object(MS, "load", side_effect=ValueError("broken farm.json")):
+            sp = pd.smart_patrol()                                      # no exception: a fallback state
+        self.assertIsNone(sp["potion"]); self.assertIn("could not be read (ValueError)", sp["map_refusal"])
+        self.assertEqual(sp["minutes"], 5); self.assertFalse(sp["running"])
+        self.assertEqual(pd.smart_patrol()["potion"]["key"], "delete")  # readable again: shown (nothing stale)
 
     def test_the_status_chips(self):
         from msbot.farm.loop import FarmStatus
