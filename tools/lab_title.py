@@ -62,12 +62,12 @@ if __name__ == "__main__":
         frames = [f.image]
     else:
         frames = [cv2.imread(p) for p in sys.argv[2:]]
-    title = cut_title(frames[0], pack.title)
+    title = cut_title(frames[0], pack.titles["classic"])   # the Classic title is the size reference (a new pack has no Cosmic one)
     scores = [round(score(f, title), 3) for f in frames]
     if min(scores) < maplib.TITLE_MIN:
         raise SystemExit(f"title not reliable on all frames: {scores} - nothing saved")
     LAB_TITLES.mkdir(exist_ok=True)
     cv2.imwrite(str(LAB_TITLES / f"{pid}.png"), title)
-    others = {p.id: round(score(frames[0], p.title), 2) for p in maplib.load_packs() if p.id != pid}
+    others = {p.id: round(score(frames[0], p.titles["classic"]), 2) for p in maplib.load_packs() if p.id != pid}
     print(f"saved lab_titles/{pid}.png {title.shape[1]}x{title.shape[0]}; own frames {scores}; "
           f"Classic titles on this frame (must stay < {maplib.TITLE_MIN}): max {max(others.values())}")
