@@ -84,6 +84,72 @@ class TestHostHelpers(unittest.TestCase):
                 ctx.push(bad, {})
         self.assertEqual(len(sent), 1)
 
+    def test_the_extension_list(self):
+        self.assertEqual(H.EXTENSIONS, (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
+                                        ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False)))
+
+    def test_later_in_both_forms_and_a_failing_call_is_contained(self):
+        calls, ran = [], []
+        ctx = H.ExtensionContext(SimpleNamespace(map=None, later=lambda ms, fn: calls.append((ms, fn))))
+        ctx.later(lambda: ran.append("a")); ctx.later(50, lambda: ran.append("b")); ctx.later(0, lambda: 1 / 0)
+        self.assertEqual([ms for ms, _ in calls], [0, 50, 0])
+        with self.assertLogs("msbot.ui.shell", "ERROR"):
+            for _, fn in calls:
+                fn()                                                           # the 1/0 is logged, not raised
+        self.assertEqual(ran, ["a", "b"])
+        for bad in ((None,), (-1, lambda: 0), (True, lambda: 0), ("5", lambda: 0), (5, None)):
+            with self.assertRaises(ValueError):
+                ctx.later(*bad)
+        self.assertEqual(len(calls), 3)
+
+    def test_the_farm_start_block(self):
+        c, old = object(), object()
+        screens = SimpleNamespace(calib=None, wizard=None)                     # as calibration_commands.Screens
+        self.assertIsNone(H.farm_block_reason([], c))
+        self.assertIsNone(H.farm_block_reason([screens], c))
+        screens.calib = SimpleNamespace(controller=old)                        # left over from another map
+        self.assertIsNone(H.farm_block_reason([screens], c))
+        screens.calib = SimpleNamespace(controller=c)
+        self.assertEqual(H.farm_block_reason([screens], c), "close calibration first")
+        screens.calib, screens.wizard = None, SimpleNamespace(controller=c)
+        self.assertEqual(H.farm_block_reason([screens], c), "close the Monster Wizard first")
+        own = SimpleNamespace(farm_start_blocked=lambda: None, calib=SimpleNamespace(controller=c))
+        self.assertIsNone(H.farm_block_reason([own], c))                       # its own check decides
+        own.farm_start_blocked = lambda: "sign in first"
+        self.assertEqual(H.farm_block_reason([own, screens], c), "sign in first")
+
+        def boom():
+            raise RuntimeError("x")
+        with self.assertLogs("msbot.ui.shell", "ERROR"):
+            self.assertEqual(H.farm_block_reason([SimpleNamespace(farm_start_blocked=boom)], c),
+                             "the start check failed")
+
+    def test_the_facade_start_is_refused_while_blocked(self):
+        from msbot.ui.shell.facade import AppFacade
+        started, deferred = [], []
+        worker = SimpleNamespace(running=False, latest=lambda: "frame")
+        c = SimpleNamespace(worker=worker, farm=SimpleNamespace(start_farm=lambda: started.append(1)),
+                            start=lambda: setattr(worker, "running", True))
+        a = AppFacade(c, later=lambda ms, fn: deferred.append(fn))
+        a.start_blocked = lambda: "close calibration first"
+        with self.assertLogs("msbot.ui", "WARNING"):
+            self.assertFalse(a.start())
+        self.assertFalse(worker.running); self.assertEqual((started, deferred), ([], []))   # nothing happened
+        a.start_blocked = lambda: None
+        self.assertTrue(a.start()); self.assertTrue(worker.running); self.assertEqual(len(deferred), 1)
+        a.start_blocked = lambda: "close the Monster Wizard first"                  # opened while it waited
+        with self.assertLogs("msbot.ui", "WARNING"):
+            deferred.pop()()
+        self.assertEqual(started, [])
+        a.start_blocked = None
+        self.assertTrue(a.start()); self.assertEqual(started, [1])                  # connected: the farm start
+
+        def boom():
+            raise RuntimeError("x")
+        a.start_blocked = boom                                                      # fails closed
+        with self.assertLogs("msbot.ui", "ERROR"):
+            self.assertEqual(a.blocked(), "the start check failed")
+
     def test_web_engine_only_on_first_use_and_the_page_heap_cap(self):
         env = {k: v for k, v in os.environ.items() if k not in (H.ENV, "QTWEBENGINE_CHROMIUM_FLAGS")}
         code = ("import sys, os; import msbot.modern_app, msbot.ui.shell.host as h, msbot.ui.react_preview; "
@@ -356,10 +422,26 @@ class TestShellWindow(unittest.TestCase):
 
     def test_extensions_are_registered_when_the_module_exists(self):
         import importlib.util
-        if importlib.util.find_spec("msbot.ui.calibration_commands") is None:
-            self.assertEqual(self.p["extensions"], [])
-        else:
-            self.assertTrue(self.p["extensions"]); self.assertTrue(all("." in n for n in self.p["extensions"]))
+        p = self.p
+        self.assertEqual(p["real_extensions"], [m for m, _ in H.EXTENSIONS])
+        self.assertEqual(sorted(n for n in p["extensions"] if n.startswith("fixt.")), ["fixt.block", "fixt.later",
+                                                                                        "fixt.ping"])
+        self.assertTrue(all("." in n for n in p["extensions"]))                # the missing module is skipped
+        has_calib = importlib.util.find_spec("msbot.ui.calibration_commands") is not None
+        self.assertEqual(any(n.startswith("calib.") for n in p["extensions"]), has_calib)
+        ch = p["ext_chooser"]
+        self.assertEqual(ch["ping"], [[True], ["pong"]])                       # ANY_PHASE: no map needed
+        self.assertEqual(ch["calib"], [False])                                 # a map extension: open a map first
+        self.assertEqual(ch["later"], [True])
+        self.assertEqual(p["ext_later_pushes"], ["now", "later"])              # ctx.later(fn), ctx.later(50, fn)
+        self.assertEqual(p["ext_main_ping"], ["pong (map open)"])
+
+    def test_the_farm_start_is_refused_while_an_extension_screen_is_open(self):
+        b = self.p["farm_blocked"]
+        why = "close the fixture screen first"
+        self.assertEqual(b["reply"], [[False], [why]])
+        self.assertEqual((b["shell"], b["facade"], b["facade_start"]), (why, why, False))
+        self.assertIsNone(self.p["farm_unblocked"])
 
 
 if __name__ == "__main__":

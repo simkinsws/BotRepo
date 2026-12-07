@@ -34,11 +34,28 @@ class AppFacade:
         self._map_state, self._map_t = None, -1e9
         self._map_text, self._on_change_map = None, None
         self.on_change = None                   # callback after a deferred farm start (the Dashboard refreshes)
+        self.start_blocked = None               # () -> reason or None: the React shell refuses a farm start while a
+                                                # calibration / Monster Wizard screen is open (None: no extra check)
 
     # ---------------------------------------------------------------- actions
+    def blocked(self):
+        """Why a farm start is refused before the farm's own gates (start_blocked), or None. Fails closed."""
+        if self.start_blocked is None:
+            return None
+        try:
+            return self.start_blocked()
+        except Exception:
+            log.exception("start check failed - farm start refused")
+            return "the start check failed"
+
     def start(self):
-        """Connect (the controller's start) if not connected yet, then the farm start - same checks and questions."""
+        """Connect (the controller's start) if not connected yet, then the farm start - same checks and questions.
+        Nothing happens (False) while blocked()."""
         c = self.c
+        why = self.blocked()
+        if why:
+            log.warning("farm start refused: %s", why)
+            return False
         if c.worker is None or not c.worker.running:
             c.start()
             if c.worker is None or not c.worker.running:
@@ -80,7 +97,12 @@ class AppFacade:
     def _start_farm_when_ready(self):
         c = self.c
         if c.worker is not None and c.worker.running and c.worker.latest() is not None:
-            self._waiting_start = 0; c.farm.start_farm()
+            self._waiting_start = 0
+            why = self.blocked()                                   # e.g. a calibration screen opened meanwhile
+            if why:
+                log.warning("farm start refused: %s", why)
+                return
+            c.farm.start_farm()
             if self.on_change is not None:
                 self.on_change()
             return

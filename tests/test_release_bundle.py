@@ -421,6 +421,14 @@ class TestStagedBundle(_Bundle):
         self.assertEqual(BM.check_modules(bad), [f"module must not be bundled: {n}" for n in sorted(bad)])
         self.assertEqual(BM.check_modules(["msbot.ui.modernity", "msbot.ui.shell.host", "msbot.ui.web_x"]), [])
 
+    def test_the_classic_only_launchers_and_dialogs_are_never_bundled(self):
+        self.assertEqual(BM.CLASSIC_ONLY_MODULES, ("msbot.app", "msbot.__main__", "msbot.ui.monster_wizard"))
+        bad = ["msbot.app", "msbot.__main__", "msbot.ui.monster_wizard"]
+        self.assertEqual(BM.check_modules(bad), [f"module must not be bundled: {n}" for n in sorted(bad)])
+        # what the hidden classic controller of the React shell imports stays
+        self.assertEqual(BM.check_modules(["msbot.maps_app", "msbot.ui.main_window", "msbot.ui.farm_panel",
+                                           "msbot.ui.calibration", "msbot.monster_flow", "msbot.ui.map_chooser"]), [])
+
 
 # ------------------------------------------------------------------------------------------ licensing bans (files)
 # The Qt WebEngine runtime as PyInstaller lays it out (bundle-relative), with Python's own OpenSSL.

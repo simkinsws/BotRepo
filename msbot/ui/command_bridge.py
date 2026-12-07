@@ -19,7 +19,10 @@ emergency-stop latch engine-side).
   - `app.quit`;
   - `ui.open_dialog`: the start-up checks (an "info" prompt). Development only, never in a release build (no native
     dialog on the customer path): the screenshot file (an OS file dialog) and the lab's map title wizard (Qt);
-  - extension commands registered with extend() (calibration / monster wizard: msbot.ui.calibration_commands).
+  - extension commands registered with extend() (msbot/ui/shell/host.py EXTENSIONS: calibration / Monster Wizard,
+    account, update, dashboard); an extension registered with any_phase=True also works while no map is open.
+- The farm start (`farm.start`) is refused while the shell reports a calibration or Monster Wizard screen open
+  (shell.farm_blocked(); AppFacade.start_blocked checks it again when the deferred start runs).
 - Not reachable: anything without a handler (rejected).
 
 The only path from the page to Python:
@@ -97,6 +100,7 @@ class CommandBridge:
         self._times = deque()
         self.audit = deque(maxlen=200)               # (cmd, ok, detail) - also in the log
         self.extensions = {}                         # prefix -> command names (extend)
+        self.phaseless = set(PHASELESS)              # + extension commands registered with any_phase=True
         self.HANDLERS = {"logs.copy": self.logs_copy, "logs.export": self.logs_export, "map.preview": self.map_preview,
                          "diag.copy": self.diag_copy, "alerts.copy_channel": self.alerts_copy_channel,
                          "logs.history": self.logs_history,
@@ -128,11 +132,11 @@ class CommandBridge:
         """The map was closed (Change map): no command reaches a controller until the next attach."""
         self.w = self.svc = None
 
-    def extend(self, prefix, handlers):
-        """Register extension commands (msbot.ui.calibration_commands). Every name must start with prefix + "."; the
-        prefix is not a core one and not taken; each handler is handler(args: dict) -> detail str and raises Rejected
-        for bad input. They pass the same checks in the same order (a map must be open; not while a prompt is open)
-        and the same audit; an unexpected exception is contained and reported as failed."""
+    def extend(self, prefix, handlers, any_phase=False):
+        """Register extension commands (msbot/ui/shell/host.py EXTENSIONS). Every name must start with prefix + ".";
+        the prefix is not a core one and not taken; each handler is handler(args: dict) -> detail str and raises
+        Rejected for bad input. They pass the same checks in the same order (a map must be open unless any_phase; not
+        while a prompt is open) and the same audit; an unexpected exception is contained and reported as failed."""
         if not isinstance(prefix, str) or not _PREFIX.match(prefix) or prefix in self.CORE_PREFIXES \
                 or prefix in self.extensions:
             raise ValueError(f"extension prefix not allowed: {prefix!r}")
@@ -145,6 +149,8 @@ class CommandBridge:
                 raise ValueError(f"extension handler is not callable: {name!r}")
         self.HANDLERS.update(names)
         self.extensions[prefix] = tuple(sorted(names))
+        if any_phase:
+            self.phaseless |= set(names)
         log.info("UI commands: %d extension command(s) registered for %r", len(names), prefix)
         return tuple(sorted(names))
 
@@ -191,7 +197,7 @@ class CommandBridge:
             self._done(rid, cmd, False, f"failed: {type(e).__name__}")
 
     def _phase(self, cmd):
-        if cmd not in PHASELESS and self.w is None:
+        if cmd not in self.phaseless and self.w is None:
             raise Rejected("open a map first")
         p = self.prompts
         if p is not None and getattr(p, "pending", None) is not None and cmd not in MODAL_OK:
@@ -447,6 +453,9 @@ class CommandBridge:
             raise Rejected("emergency stop is latched - reset it first")
         if c.farm.loop is not None and c.farm.loop.snapshot().running:
             raise Rejected("already running")
+        why = self.shell.farm_blocked() if self.shell is not None and hasattr(self.shell, "farm_blocked") else None
+        if why:                                                # a calibration / Monster Wizard screen is open
+            raise Rejected(why)
         self._later(self.w.app.start)                         # = the Dashboard's Start (connect if needed, start_farm)
         return f"start requested ({mode})"
 

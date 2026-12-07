@@ -10,7 +10,9 @@
 #    the build tooling are refused (check_modules).
 #    The interface is the React shell (msbot.ui.shell.host, V1 React UI 2026-12-07): Qt WebEngine ships (its Python
 #    bindings are imported lazily, so they are named as hidden imports). QFluentWidgets and msbot.ui.modern (the
-#    developer interface) never ship: excluded here and refused by check_modules (BM.BANNED_MODULES).
+#    developer interface) never ship: excluded here and refused by check_modules (BM.BANNED_MODULES); nor do the
+#    classic-only launchers and the classic Monster Wizard dialog (BM.CLASSIC_ONLY_MODULES; React is the only
+#    customer interface, the hidden classic controller stays as its backend).
 #    Licensing (V1_LICENSING_STATUS.md): the Qt bindings the application never imports are excluded (BM.QT_EXCLUDED_MODULES,
 #    so their hooks do not collect the QML tree); the collected binaries and data are then filtered (BM.keep:
 #    GPL-only Qt modules, the QML tree, Qt Multimedia, Qt PDF, Qt's OpenSSL TLS backend, OpenCV's FFmpeg, debug
@@ -42,15 +44,20 @@ external = {release.RB8_CATALOG: inputs["rb8_catalog"], release.WEB_UI: inputs["
 
 APP_NAME = L.APP_EXE[:-len(".exe")]
 LAUNCHER_NAME = "MSFarmBot-launcher"
-NOT_SHIPPED = BM.BANNED_MODULES + BM.QT_EXCLUDED_MODULES + BM.UNUSED_MODULES + ("tkinter",)
+NOT_SHIPPED = BM.BANNED_MODULES + BM.QT_EXCLUDED_MODULES + BM.UNUSED_MODULES + BM.CLASSIC_ONLY_MODULES + ("tkinter",)
 HEAVY = ("PySide6", "shiboken6", "cv2", "numpy", "PIL", "qfluentwidgets", "qframelesswindow")
 WEB_ENGINE = ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets")    # imported lazily by msbot.ui.shell.host
+# the React shell's extension modules (msbot.ui.shell.host.EXTENSIONS), loaded by name at start: listed here so the
+# analysis sees them (their own imports follow statically); a module that is not in the tree is only a build warning
+EXTENSION_MODULES = ("msbot.ui.calibration_commands", "msbot.account.commands", "msbot.ui.update_commands",
+                     "msbot.ui.dashboard_commands")
 
 a = Analysis(                                              # noqa: F821
     [str(REPO / "release_build" / "msbot_entry.py")],
     pathex=[str(REPO)],
     datas=BM.pyinstaller_datas(external=external),
-    hiddenimports=["msbot.farm.release_guard", "msbot.farm.input", *WEB_ENGINE],   # the guard's key-up primitive
+    hiddenimports=["msbot.farm.release_guard", "msbot.farm.input", *WEB_ENGINE,    # the guard's key-up primitive
+                   *EXTENSION_MODULES],
     excludes=list(BM.EXCLUDED_MODULES + NOT_SHIPPED),
     module_collection_mode={"PySide6": "py", "shiboken6": "py"},        # LGPL: plain files, not inside the PYZ
     noarchive=False,

@@ -82,7 +82,8 @@ class TestSpec(_Tmp):
         self.assertEqual(sorted(app_a.kw["datas"]), sorted(BM.pyinstaller_datas(
             external={release.RB8_CATALOG: self.rb8, release.WEB_UI: self.web})))       # the React build ships
         self.assertTrue(set(BM.EXCLUDED_MODULES) <= set(app_a.kw["excludes"]))
-        for group in (BM.BANNED_MODULES, BM.QT_EXCLUDED_MODULES, BM.UNUSED_MODULES):    # licensing (V1 React UI)
+        for group in (BM.BANNED_MODULES, BM.QT_EXCLUDED_MODULES, BM.UNUSED_MODULES,    # licensing (V1 React UI)
+                      BM.CLASSIC_ONLY_MODULES):                                      # React is the only customer UI
             self.assertTrue(set(group) <= set(app_a.kw["excludes"]), group)
         self.assertIn("msbot.ui.modern", app_a.kw["excludes"]); self.assertIn("qfluentwidgets", app_a.kw["excludes"])
         for qt in ("PySide6.QtMultimedia", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtPdf"):
@@ -90,6 +91,9 @@ class TestSpec(_Tmp):
         for qt in ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebChannel"):
             self.assertNotIn(qt, app_a.kw["excludes"])                  # the React shell's Qt WebEngine ships
         self.assertIn("msbot.farm.release_guard", app_a.kw["hiddenimports"])
+        from msbot.ui.shell import host                                  # the shell loads its extensions by name
+        for mod, _ in host.EXTENSIONS:
+            self.assertIn(mod, app_a.kw["hiddenimports"])
         for qt in ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"):          # imported lazily by the shell
             self.assertIn(qt, app_a.kw["hiddenimports"])
         self.assertEqual(app_a.kw["module_collection_mode"], {"PySide6": "py", "shiboken6": "py"})   # LGPL: plain files
@@ -375,6 +379,26 @@ class TestBuildScript(_Tmp):
         rc, text, run = self.build([], f08="decided, 2026-12-10, ref", maps="decided, 2026-12-10, ref",
                                    notices_ok=True, licensing=None)          # an internal build is still made
         self.assertEqual(rc, 0, text); self.assertNotIn("/DDistributable=1", run.calls[-1][0])
+
+    def test_with_the_decisions_as_recorded_only_a_distributable_build_is_refused(self):
+        """User, 2026-12-07: F-08 and the LGPL route recorded, the end-user terms open, game images and map data
+        owner-managed (not verified) with their gates closed. Only --distributable checks the gates: an internal build
+        is made, a distributable one is refused before anything runs and names the owner-managed gates."""
+        recorded = dict(f08=decisions.F08_UI_LIBRARY_DECISION, maps=decisions.MAP_DATA_DISTRIBUTION_DECISION,
+                        licensing={n: getattr(decisions, n) for n in LICENSING_GATES})
+        self.assertTrue(decisions.f08_recorded()); self.assertFalse(decisions.map_data_recorded())
+        rc, text, run = self.build([], **recorded)
+        self.assertEqual(rc, 0, text); self.assertNotIn("/DDistributable=1", iscc_calls(run)[-1][0])
+        self.assertNotIn(B.NOT_FOR_DISTRIBUTION, text); self.assertIn(B.MAP_DATA_NOT_FOR_DISTRIBUTION, text)
+        rc, text, run = self.build(["--distributable"], **recorded)
+        self.assertEqual(rc, 3); self.assertIn(B.MAP_DATA_REFUSAL, text); self.assertEqual(run.calls, [])
+        self.assertEqual(text.count(decisions.OWNER_MANAGED_LABEL), 2)      # map data, game images
+        rc, text, run = self.build(["--distributable"], notices_ok=True,
+                                   **{**recorded, "maps": "rights established, 2026-12-20, ref"})
+        self.assertEqual(rc, 5); self.assertEqual(pyinstaller_calls(run), [])
+        for name in ("END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"):
+            self.assertIn(f"release_build/decisions.py {name} is None", text)
+        self.assertNotIn("F08_UI_LIBRARY_DECISION is None", text); self.assertNotIn("LGPL_SOURCE_DECISION is None", text)
 
     def test_a_bundle_that_fails_verification_makes_no_installer(self):
         for extra in ({"tests/test_x.py": b"x"}, {"data_lab/config.json": b"{}"}, {"poc_out/v.mp4": b"x"},

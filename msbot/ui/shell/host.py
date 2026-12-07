@@ -15,16 +15,24 @@ A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the R
 - closing the shell closes the app as the Qt window did: the open prompt ends "closed", then classic.close() (capture
   and farming stopped, keys released, settings saved).
 
-Extension commands (calibration, Monster Wizard): when msbot.ui.calibration_commands exists, its handlers(ctx) is called
-once at start; it returns {"<prefix>.<name>": handler(args) -> detail str} and the names are registered with
-CommandBridge.extend (grouped by prefix). ctx is an ExtensionContext:
-- ctx.controller: the classic MainWindow of the open map, or None while the chooser shows (extension commands are only
-  called while a map is open; the controller changes on Change map, so read it on every call);
+Extension commands: every module of EXTENSIONS that exists gets handlers(ctx) called ONCE at start (calibration and
+Monster Wizard, account, update, dashboard); it returns {"<prefix>.<name>": handler(args) -> detail str} and the names
+are registered with CommandBridge.extend (grouped by prefix). A module that fails is logged and left out; the others
+still load. Its commands need an open map unless the module runs in any phase (EXTENSIONS' flag, or the module's own
+ANY_PHASE). ctx is an ExtensionContext:
+- ctx.controller: the classic MainWindow of the open map, or None while the chooser shows (the controller changes on
+  Change map, so read it on every call);
 - ctx.push(channel, payload): one message to the page (window.__msbotPush(channel, payload)); payload JSON-safe; the
   bridge's own channels (app, prompt, prompt_closed) are refused;
+- ctx.later(fn) / ctx.later(ms, fn): fn on the UI thread after ms (default 0: after the command's reply); an exception
+  in fn is logged, never raised into Qt. Extensions may also run their own QTimer on the UI thread (periodic pushes);
 - ctx.prompts: the msbot.ui.prompts module (info / warning / error / confirm / choice / text_input / notify), answered
-  by the page; a question blocks in a nested event loop until it is answered (prefer asking outside a handler, e.g.
-  after a QTimer.singleShot(0, ...)).
+  by the page; a question blocks in a nested event loop until it is answered (ask from ctx.later, not in a handler).
+The farm start is refused while an extension's screen is open (farm_blocked(): the calibration / Monster Wizard
+screens of msbot.ui.calibration_commands, or any handler object with a farm_start_blocked() method).
+
+Release (customer) configuration: the classic controller is created hidden AND marked never to show on screen
+(ShellSession); its developer dialogs refuse to open (MainWindow._developer_only).
 Qt WebEngine is imported on first use only."""
 import json
 import logging
@@ -43,6 +51,10 @@ JS_HEAP_MB = 128                     # V8 old-space cap (measured 2026-11-27: ~1
 TITLE = "MS Farm Bot"
 TICK_MS = 250                        # the session tick (AppFacade.session_tick), as the Qt window's timer
 RESERVED = ("app", "prompt", "prompt_closed")      # the bridge's own channels: not for extensions
+# (module, any phase): the extension modules, loaded when present. any phase: its commands also work while the chooser
+# shows (no map; ctx.controller None) - a module's own ANY_PHASE (bool) overrides it.
+EXTENSIONS = (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
+              ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False))
 
 
 def build_dir(env=None):
@@ -117,6 +129,42 @@ class ExtensionContext:
         if not isinstance(channel, str) or not channel or channel in RESERVED:
             raise ValueError(f"channel not allowed: {channel!r}")
         self._shell.push(channel, payload)
+
+    def later(self, a, b=None):
+        """later(fn) or later(ms, fn): fn on the UI thread after ms milliseconds (default 0)."""
+        ms, fn = (0, a) if b is None else (a, b)
+        if not callable(fn) or not isinstance(ms, (int, float)) or isinstance(ms, bool) or ms < 0:
+            raise ValueError("later(fn) or later(ms, fn)")
+
+        def run():
+            try:
+                fn()
+            except Exception:
+                log.exception("React shell: an extension's deferred call failed")
+        self._shell.later(int(ms), run)
+
+
+def farm_block_reason(objects, controller):
+    """Why a farm start is refused (an extension's screen is open for this controller), or None. Each extension
+    object counts by its own farm_start_blocked() if it has one, else by a calibration / Monster Wizard session
+    (attributes calib / wizard, as msbot.ui.calibration_commands.Screens) that belongs to the controller. Fails
+    closed: a check that raises refuses."""
+    for obj in objects:
+        try:
+            check = getattr(obj, "farm_start_blocked", None)
+            if callable(check):
+                why = check()
+                if why:
+                    return str(why)
+                continue
+            for attr, what in (("calib", "calibration"), ("wizard", "the Monster Wizard")):
+                s = getattr(obj, attr, None)
+                if s is not None and getattr(s, "controller", None) is controller:
+                    return f"close {what} first"
+        except Exception:
+            log.exception("React shell: farm start check failed")
+            return "the start check failed"
+    return None
 
 
 def _qt():
@@ -209,24 +257,41 @@ def _classes():
             self.resize(1280, 800)
 
         # ------------------------------------------------------------ extensions
-        def _register_extensions(self):
+        def _register_extensions(self, modules=None):
+            """handlers(ctx) of every EXTENSIONS module that exists, once. -> the registered command names."""
+            import importlib
             import importlib.util
-            try:
-                present = importlib.util.find_spec("msbot.ui.calibration_commands") is not None
-            except (ImportError, ValueError):
-                present = False
-            if not present:
-                log.info("React shell: no calibration commands module")
-                return ()
-            try:
-                from .. import calibration_commands as CC
-                groups = {}
-                for name, fn in dict(CC.handlers(self.ctx)).items():
-                    groups.setdefault(str(name).split(".", 1)[0], {})[name] = fn
-                return tuple(n for prefix, g in sorted(groups.items()) for n in self.bridge.extend(prefix, g))
-            except Exception:
-                log.exception("React shell: the calibration commands could not be registered")
-                return ()
+            names, self.extension_objects = [], []
+            for mod_name, any_phase in (EXTENSIONS if modules is None else modules):
+                try:
+                    present = importlib.util.find_spec(mod_name) is not None
+                except (ImportError, ValueError):
+                    present = False
+                if not present:
+                    log.info("React shell: no extension module %s", mod_name)
+                    continue
+                try:
+                    mod = importlib.import_module(mod_name)
+                    phase = getattr(mod, "ANY_PHASE", any_phase) is True
+                    groups = {}
+                    for name, fn in dict(mod.handlers(self.ctx)).items():
+                        groups.setdefault(str(name).split(".", 1)[0], {})[name] = fn
+                    for prefix, g in sorted(groups.items()):
+                        names += self.bridge.extend(prefix, g, any_phase=phase)
+                        for fn in g.values():
+                            obj = getattr(fn, "__self__", None)
+                            if obj is not None and all(o is not obj for o in self.extension_objects):
+                                self.extension_objects.append(obj)
+                except Exception:
+                    log.exception("React shell: the extension %s could not be registered", mod_name)
+            return tuple(names)
+
+        def farm_blocked(self):
+            """Why a farm start is refused now (an extension's screen is open), or None. Fails closed."""
+            return farm_block_reason(self.extension_objects, self.map.classic if self.map is not None else None)
+
+        def later(self, ms, fn):
+            q["QTimer"].singleShot(int(ms), fn)
 
         # ------------------------------------------------------------ to the page
         def _js(self, fn, obj):
@@ -318,6 +383,7 @@ def _classes():
             from .facade import AppFacade
             app = AppFacade(classic)
             app.set_map(map_text, self.session.change_map if self.session is not None else None)
+            app.start_blocked = self.farm_blocked             # no farm start while a calibration screen is open
             self.map = MapContext(classic, app, self)
             self.service = status_service.for_window(self.map)
             self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")

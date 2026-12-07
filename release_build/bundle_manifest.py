@@ -111,6 +111,11 @@ QT_EXCLUDED_MODULES = ("PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidge
 # frameless window used it; msbot / rb8 call the Windows API through ctypes).
 UNUSED_MODULES = ("PIL.ImageFont", "PIL._imagingft", "win32api", "win32con", "win32gui", "win32com", "win32ui",
                   "pythoncom", "pywintypes", "pythonwin")
+# React is the only customer interface (user, 2026-12-07): the classic-only launchers (msbot.app = Classic,
+# `python -m msbot`) and the classic Monster Wizard dialog (opened only by the hidden controller's own button; refused
+# in a release build by MainWindow._developer_only) never ship. The hidden classic controller (msbot.ui.main_window
+# and what it imports at module level) stays: it is the React shell's backend.
+CLASSIC_ONLY_MODULES = ("msbot.app", "msbot.__main__", "msbot.ui.monster_wizard")
 # File bans: (pattern, reason). Matched, lower case, against the bundle-relative path (with "/") when the pattern has a
 # "/", else against every component of it (a file or folder name). fnmatch syntax.
 BANNED_FILES = (
@@ -319,8 +324,10 @@ def verify_bundle(bundle_root, src_root=None, external=None):
 
 def check_modules(names):
     """Problems of the Python modules a build would contain (the Analysis' pure modules): tests, lab tools, the build
-    tooling and the licence-banned modules (BANNED_MODULES) never go into a customer build."""
-    bad = sorted({n for n in names for x in EXCLUDED_MODULES + BANNED_MODULES if n == x or n.startswith(x + ".")})
+    tooling, the licence-banned modules (BANNED_MODULES) and the classic-only ones (CLASSIC_ONLY_MODULES) never go
+    into a customer build."""
+    bad = sorted({n for n in names for x in EXCLUDED_MODULES + BANNED_MODULES + CLASSIC_ONLY_MODULES
+                  if n == x or n.startswith(x + ".")})
     return [f"module must not be bundled: {n}" for n in bad]
 
 

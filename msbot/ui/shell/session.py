@@ -7,7 +7,9 @@ bot, Change map) with the shell as its only window.
 - open_choice(id): what the chooser's "Open the bot" did - at least one monster ticked, the "the game shows another
   map" question, the profile (maplib.build_profile with the ticked monsters), the active profile saved, the bot opened,
   the "character not set up" notice; questions are prompts (answered in the page), plain text (no HTML);
-- open_window(pack): the classic controller (MainWindow) is created HIDDEN and attached to the shell (phase "main");
+- open_window(pack): the classic controller (MainWindow) is created HIDDEN, marked never to show on screen
+  (WA_DontShowOnScreen) and attached to the shell (phase "main"); in a release build its developer dialogs refuse to
+  open (MainWindow._developer_only);
 - Change map: MapSession.change_map unchanged (stop, the save question, close) - the shell detaches from the
   controller before it closes (_closing), then the chooser shows again."""
 import logging
@@ -134,6 +136,9 @@ class ShellSession(MapSession):
     def open_window(self, pack):
         self.pack = pack
         w = self.window_factory(self.store)          # the controller: never shown
+        if hasattr(w, "setAttribute"):               # ... and never on screen, even if something called show()
+            from PySide6.QtCore import Qt
+            w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         title = ("[COSMIC LAB] " if maplib.lab_mode() else "") + f"MS Farm Bot - {pack.shown_name}"
         w.setWindowTitle(title)
         self.window = w

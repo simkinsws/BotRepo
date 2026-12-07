@@ -227,7 +227,19 @@ class MainWindow(QMainWindow):
                     active_profile=self.profile.name)
 
     # ------------------------------------------------------------------ run control
+    def _developer_only(self, title):
+        """Release (customer) build: this controller runs hidden behind the React shell, whose screens replace its
+        dialogs - so the calibration, Monster Wizard, map title wizard and screenshot file dialogs never open there.
+        True = refused (logged, and a message says why). Development / lab from source: False, unchanged."""
+        if not release.is_release():
+            return False
+        log.warning("%s: a developer dialog - refused in the release build", title)
+        P.info(title, "This window belongs to the developer interface. Use the screens of MS Farm Bot instead.", self)
+        return True
+
     def choose_file(self):
+        if self._developer_only("Screenshot"):
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Screenshot", "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
         if path:
             self.file_path = path; self.source_box.setCurrentIndex(1)
@@ -398,7 +410,7 @@ class MainWindow(QMainWindow):
 
     def calibrate_map_title(self):
         """Lab only, display only: the self-service map-title calibration dialog (msbot.map_titles)."""
-        if self.geometry is None:
+        if self.geometry is None or self._developer_only("Calibrate map title"):
             return None
         try:                                     # the Map Calibration wizard (modern look): developer interface only
             from .modern.map_title_wizard import MapTitleWizard
@@ -524,6 +536,8 @@ class MainWindow(QMainWindow):
         return None if r is None or r.image is None else r.image.copy()
 
     def calibrate(self):
+        if self._developer_only("Calibration"):
+            return None
         frame = self._current_frame()
         if frame is None and self.file_path:
             frame = FileSource(self.file_path, scale_to_game=self.scale_chk.isChecked()).grab().image
@@ -544,6 +558,8 @@ class MainWindow(QMainWindow):
 
     def monster_wizard(self):
         """Semi-automatic monster calibration (box, fight 45 s, confirm). Needs the live capture; never sends input."""
+        if self._developer_only("Monster Wizard"):
+            return None
         if self.worker is None or not self.worker.running:
             P.info("Monster Wizard", "Connect to the game first (Connect on the Dashboard) so the wizard can see the game.", self); return None
         if getattr(self, "farm", None) is not None:

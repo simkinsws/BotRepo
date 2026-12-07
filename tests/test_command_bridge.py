@@ -373,6 +373,29 @@ class Contract(unittest.TestCase):
                                                             ("calib.bad", False), ("calib.boom", False),
                                                             ("calib.open", False)])
 
+    def test_an_any_phase_extension_works_without_a_map_and_keeps_the_prompt_rule(self):
+        seen = []
+        self.b.extend("account", {"account.state": lambda a: (seen.append(a), "state")[1]}, any_phase=True)
+        self.b.extend("dash", {"dash.state": lambda a: "dash"})
+        self.assertEqual(self.cmd("account.state", {})["detail"], "state")             # the chooser shows: allowed
+        self.assertIn("open a map first", self.cmd("dash.state", {})["detail"])         # a map extension: refused
+        self.prompts.pending = 2
+        self.assertIn("answer it first", self.cmd("account.state", {})["detail"])     # the open-prompt rule stays
+        self.prompts.pending = None
+        self.b.attach(self.win, None)
+        self.assertTrue(self.cmd("account.state", {})["ok"]); self.assertTrue(self.cmd("dash.state", {})["ok"])
+        self.assertEqual(len(seen), 2)
+        self.assertNotIn("account.state", CB.PHASELESS)                                # per bridge, not global
+
+    def test_the_farm_start_is_refused_while_a_calibration_screen_is_open(self):
+        self.b.attach(self.win, None)
+        self.shell.farm_blocked = lambda: "close calibration first"
+        r = self.cmd("farm.start"); self.assertFalse(r["ok"]); self.assertEqual(r["detail"], "close calibration first")
+        self.run_later(); self.app.start.assert_not_called()
+        self.assertTrue(self.cmd("farm.stop")["ok"])                                    # stopping is never blocked
+        self.shell.farm_blocked = lambda: None
+        self.assertTrue(self.cmd("farm.start")["ok"]); self.run_later(); self.app.start.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -113,6 +113,11 @@ def _watchdog():                                       # a prompt nobody answers
 
 import threading  # noqa: E402
 _dog = threading.Timer(150.0, _watchdog); _dog.daemon = True; _dog.start()
+out["real_extensions"] = [m for m, _ in host.EXTENSIONS]
+# the calibration commands, a fixture extension (any phase) and a module that does not exist; the account / update /
+# dashboard modules are not loaded here (no network, no timers of other developers' modules in this probe)
+host.EXTENSIONS = (("msbot.ui.calibration_commands", False), ("tests.shell_ext_fixture", False),
+                   ("msbot.no_such_extension", False))
 shell = host.ReactShell(WEB, lab=False, version="9.9.9")
 for _ in range(80):
     if shell.loaded:
@@ -134,6 +139,14 @@ wait(500)
 out["url_unchanged"] = page.url().toString() == before
 out["refused"] = list(page.refused)
 out["loaded_after_refused_navigation"] = shell.loaded
+
+# ---------------------------------------------------------------- extensions in phase "choose_map"
+send(shell, "fixt.ping", {}, 40)                                  # ANY_PHASE module: works without a map
+send(shell, "calib.state", {}, 41)                                # a map extension: refused without a map
+send(shell, "fixt.later", {}, 42)
+wait(400)
+out["ext_chooser"] = {"ping": reply(shell, 40), "calib": reply(shell, 41)[0], "later": reply(shell, 42)[0]}
+out["ext_later_pushes"] = [x["what"] for x in pushes(shell, "fixt")]
 
 # ---------------------------------------------------------------- phase "choose_map"
 fake = FakeSession(shell); shell.session = fake
@@ -185,6 +198,16 @@ st = ConfigStore(d); st.save_profile(S.profile())
 classic = MainWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left"))))
 shell.attach(classic, "Map: Map Two (R)", "m2", "MS Farm Bot - Map Two")
 wait(300)
+# the farm start is refused while an extension's screen is open (the fixture's generic check; no farm ever starts
+# here: an accepted farm.start would reach the real start gates and the key-release guard)
+send(shell, "fixt.block", {"on": True}, 50)
+send(shell, "farm.start", {}, 51)
+out["farm_blocked"] = {"reply": reply(shell, 51), "shell": shell.farm_blocked(),
+                       "facade": shell.map.app.blocked(), "facade_start": shell.map.app.start()}
+send(shell, "fixt.block", {"on": False}, 52)
+out["farm_unblocked"] = shell.farm_blocked()
+send(shell, "fixt.ping", {}, 53)
+out["ext_main_ping"] = reply(shell, 53)[1]
 out["main_app"] = pushes(shell, "app")[-1]
 out["classic_hidden"] = not classic.isVisible()
 js(page, "window.__answer = function (p) { return {id: p.id, key: p.buttons[0].key}; }; 1")   # OK on messages
