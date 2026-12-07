@@ -534,6 +534,11 @@ V1 resource and privacy requirements (user, 2026-12-02; simplified by the user's
   - The installer must be a frozen build, so it gets the release configuration by construction.
 - This rule never touches safety mechanisms, gates, authorization or the lab tools' evidence.
 - Distribution concerns, documented and not acted on: the modern UI uses PySide6-Fluent-Widgets (GPLv3 for non-commercial use, commercial licence sold by its author); developer-specific paths. Both are listed in the safety and privacy report.
+- **Final V1 licensing decisions (user, 2026-12-07):**
+  - React is the ONLY customer-facing UI. The Classic Qt interface and QFluentWidgets are removed from the customer distribution.
+  - No paid commercial library licences. Qt stays under the LGPL, with our own source closed: licence notices, the availability of the corresponding library source and draft end-user terms are prepared (`release_build/decisions.py`, `release_build/notices/`).
+  - Game images and map data are OWNER-MANAGED release decisions. Never claim the rights are verified, and do no research into them. Their gates refuse only a distributable build, never internal builds or tests.
+  - Every external distribution gate stays until rights and licensing are resolved.
 - Reports: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/APP_RESOURCE_LIFECYCLE_REVIEW.md`, `APP_SAFETY_PRIVACY_REPORT.md`.
 
 Native pre-pass component (branch `rb8-native-normalisation`; docs `msbot/native/README.md`):
