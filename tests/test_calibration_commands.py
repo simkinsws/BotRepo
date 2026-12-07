@@ -271,6 +271,19 @@ class TestCalibrationValidation(unittest.TestCase):
         h["calib.state"]({})
         self.assertEqual(ctx.pushes[-1], ("calib", {"open": False}))
 
+    def test_a_refused_head_box_reaches_the_page_with_its_count(self):
+        """0.1.3 W2a: the head check's refusal: its text and its numbers in the message, nothing asked or changed."""
+        from tests.test_calibration_checks import tiled
+        frame = tiled(S.sprite(7, 15, 15), 12)
+        h, sc, c, ctx, log = make(Profile(name="fresh"), frames=[frame])
+        h["calib.open"]({})
+        h["calib.target"]({"key": "char_left"}); h["calib.rect"]({"x1": 100, "y1": 100, "x2": 115, "y2": 115})
+        h["calib.apply"]({})
+        m = ctx.state("calib")["message"]
+        self.assertTrue(m["error"]); self.assertIn("looks like 11 other place(s)", m["text"])
+        self.assertEqual(m["check"], {"kind": "head_alike", "places": 12, "max_places": 8})
+        self.assertEqual(log, []); self.assertEqual(sc.calib.flow.profile.templates, {})
+
 
 # ------------------------------------------------------------------------------------------ Monster Wizard
 def wizard_setup(answers=(), profile=None):

@@ -124,9 +124,12 @@ class _Session:
         self.n = 0
         self.sent = {}                                      # part -> identity of what the page has
 
-    def say(self, text, error=False):
+    def say(self, text, error=False, extra=None):
+        """The result box's message; extra (a refusal's "check", Test's "result") is added to it for the page."""
         self.n += 1
         self.message = {"id": self.n, "text": text, "error": bool(error)}
+        for k, v in (extra or {}).items():
+            self.message.setdefault(k, v)
 
 
 # ---------------------------------------------------------------------------------------------- the screens
@@ -255,7 +258,7 @@ class Screens:
     @staticmethod
     def _calib_said(s, said):
         if said is not None:
-            s.say(said.text, said.error)
+            s.say(said.text, said.error, said.extra)
 
     # ------------------------------------------------------------------ calibration: commands
     def calib_open(self, a):

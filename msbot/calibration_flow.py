@@ -14,7 +14,15 @@ Questions to the user go through three replaceable callbacks:
 - ask_name(default) -> str, or None when cancelled;
 - live_frames() -> newer frames (default: up to 10 from grab_frame, 0.15 s apart; [] without a capture).
 Every question is asked BEFORE anything changes. A view that cannot answer at once raises Question from the callback
-(nothing has changed), asks the user, and runs the same action again with the answer (the React screen does)."""
+(nothing has changed), asks the user, and runs the same action again with the answer (the React screen does).
+
+Selection checks of release 0.1.3 (W2 part 2a; no recognition-engine change, no run-time cost):
+- a head box (char_left / char_right) must pass the EXISTING background-like patch check of the monster quick setup
+  (auto_template: almost one flat colour, or more than MAX_HITS places at its THRESHOLD on this frame), in
+  head-specific words; one template match per selection (head_problem);
+- the name tag's text must lie inside the engine's OWN name search window under the recognised head (name_window:
+  engine.NAME_WIN_*, built as engine._name_step builds it), else the engine could never find it there.
+A refusal carries its numbers in Say.extra["check"] (the page can show them)."""
 import time
 from collections import namedtuple
 from dataclasses import replace
@@ -23,7 +31,8 @@ import cv2
 import numpy as np
 
 from .config import NAME_RE, MonsterConfig, character_key, crop, monster_key, validate
-from .perception.auto_template import FEET_RANGE
+from .engine import NAME_WIN_DOWN, NAME_WIN_UP, NAME_WIN_X
+from .perception.auto_template import FEET_RANGE, MAX_HITS, hits
 from .perception.character import detect_character
 from .perception.matching import split_mask
 from .perception.monsters import detect_monsters
@@ -76,8 +85,24 @@ SPINS = {"char_threshold": (0.5, 1.0, 0.005, 4), "monster_threshold": (0.5, 1.0,
 NAME_PROMPT = "Name of this monster type (letters, digits, space, - or _):"
 ADD_PROMPT = "Monster name (letters, digits, space, - or _):"
 TIP = "The frame is frozen. To capture the other facing, turn your character in game, then grab a new frame."
+# auto_template.check_patch's flat-colour limit (grey standard deviation), the same value: check_patch keeps it as a
+# literal and its 4-40 px size range and monster words do not fit a head, so the head check cannot call it
+# (tests/test_calibration_checks.py pins that both refuse and accept the same patches)
+FLAT_STD = 12
+HEAD_WHERE = ("Put the box on the top of the hair, centred between the hair's edges (about 15x15 is recommended), "
+              "see the example.")
+HEAD_FLAT = "This box is almost one flat colour, so the bot cannot tell it apart from other places. " + HEAD_WHERE
+HEAD_ALIKE = ("This box looks like {others} other place(s) in the picture, so the bot would confuse it. "
+              + HEAD_WHERE)
+NAME_WHERE = ("The bot would never find this name tag: the name tag is the dark label with your name UNDER your "
+              "character's feet. The text cut from your box is {where}; the bot looks for the name only up to "
+              f"{NAME_WIN_X} px to either side of the head and from {NAME_WIN_UP} px above to {NAME_WIN_DOWN} px "
+              "below the feet. Drag a box around your name only.")
+NAME_FEET_FIRST = ("Set the feet point first: the bot looks for the name tag relative to the feet, and with the feet "
+                   "not set it would never find this one ({where}).")
 
-Say = namedtuple("Say", "text error")                    # one message for the result box (error: also a warning)
+Say = namedtuple("Say", "text error extra", defaults=(None,))   # one message for the result box (error: also a
+#                                                                 warning); extra: data for the page, or None
 
 
 class Question(Exception):
@@ -86,6 +111,32 @@ class Question(Exception):
     def __init__(self, kind, title, text, default=None):
         super().__init__(text)
         self.kind, self.title, self.text, self.default = kind, title, text, default
+
+
+class Refused(ValueError):
+    """A selection check's refusal: the text for the user, and its numbers for the page (Say.extra["check"])."""
+
+    def __init__(self, text, **check):
+        super().__init__(text)
+        self.check = check
+
+
+def head_problem(frame, t):
+    """The monster quick setup's background-like patch check (auto_template), applied to a head box: a Refused when
+    the box is almost one flat colour or matches more than MAX_HITS places on the frame (its own place included, as
+    check_patch counts), else None. One template match on the frame."""
+    std = float(cv2.cvtColor(np.ascontiguousarray(t[..., :3]), cv2.COLOR_BGR2GRAY).std())
+    if std < FLAT_STD:
+        return Refused(HEAD_FLAT, kind="head_flat", std=round(std, 1))
+    n = len(hits(frame, t))
+    if n > MAX_HITS:
+        return Refused(HEAD_ALIKE.format(others=n - 1), kind="head_alike", places=n, max_places=MAX_HITS)
+    return None
+
+
+def name_window(player):
+    """The engine's name search window under a directly matched head, exactly as engine._name_step builds it."""
+    return (player.x - NAME_WIN_X, player.feet_y - NAME_WIN_UP, player.x + NAME_WIN_X, player.feet_y + NAME_WIN_DOWN)
 
 
 def _unanswered_confirm(title, text):
@@ -181,8 +232,8 @@ class CalibrationFlow:
     def _replace_monster(self, m):
         self.profile = replace(self.profile, monsters=tuple(m if x.name == m.name else x for x in self.profile.monsters))
 
-    def _say(self, text, error=False):
-        self.message = Say(text, error)
+    def _say(self, text, error=False, extra=None):
+        self.message = Say(text, error, extra)
         return self.message
 
     def _begin(self):
@@ -253,7 +304,7 @@ class CalibrationFlow:
         try:
             msg = self._apply(key)
         except ValueError as e:
-            return self._say(str(e), True)
+            return self._say(str(e), True, {"check": dict(e.check)} if isinstance(e, Refused) else None)
         if msg is None:                                   # cancelled by the user in a confirmation
             return self._say("Cancelled - nothing changed.")
         if self.profile is not before:
@@ -374,6 +425,9 @@ class CalibrationFlow:
                 raise ValueError("Template must be between 4x4 and 80x80 px (recommended: 15x15 head, 10x10 monster).")
             facing = key.split("_")[1]
             if key.startswith("char"):
+                bad_head = head_problem(f, t)              # 0.1.3 W2a: refuse a background-like head box
+                if bad_head is not None:
+                    raise bad_head
                 tk, label = character_key(facing), f"CHARACTER {facing}"
                 bad = self._wrong_object("character", self.sel, t)
             else:
@@ -411,6 +465,15 @@ class CalibrationFlow:
                 raise ValueError(f"The character must be recognised on this frame first ({st.value}: {det}).")
             x1, y1 = self.sel[0] + dx1, self.sel[1] + dy1
             ncx, ncy = x1 + t.shape[1] / 2, y1 + t.shape[0] / 2
+            win = name_window(pl)                           # 0.1.3 W2a: where the engine looks for it
+            if not (win[0] <= ncx <= win[2] and win[1] <= ncy <= win[3]):
+                dx, dy = float(ncx - pl.x), float(ncy - pl.feet_y)
+                where = (f"{abs(dy):.0f} px {'above' if dy < 0 else 'below'} the feet and {abs(dx):.0f} px to the "
+                         f"{'left' if dx < 0 else 'right'} of the head")
+                feet_set = FEET_RANGE[0] <= p.character.feet_offset <= FEET_RANGE[1]
+                raise Refused((NAME_WHERE if feet_set else NAME_FEET_FIRST).format(where=where),
+                              kind="name_window", name_dx=round(dx, 1), name_dy=round(dy, 1),
+                              window=[round(float(v), 1) for v in win], feet_set=feet_set)
             self.profile = replace(p.with_template(character_key("name"), t), character=replace(
                 p.character, name_dx=int(round(ncx - pl.x)), name_dy=int(round(ncy - pl.feet_y))))
             return (f"Name tag set ({t.shape[1]}x{t.shape[0]} px, text only); it is used only when the head is not "
