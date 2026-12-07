@@ -11,7 +11,8 @@ The copy goes to <data>\\update-backup\\<from>-<to>\\<the file's path below the 
 (startup.choose_version) restores every copy over the changed file; startup.mark_started discards the backup once the
 version has proven that it starts (after that no automatic rollback exists, so the copy has no use).
 
-Rules: only regular files below the data root, never through a link or junction (any part of either path). An existing
+Rules: only regular files below the data root, never through a link or junction (any part of either path below the
+data root; the data root itself is resolved once, cleanup.resolved, review m4). An existing
 backup copy is never replaced: it holds the content from before the update, also after a crashed first start that had
 already changed the file. A file that did not exist is not backed up, and a rollback does not remove it (additive: the
 older version ignores it). Every write is atomic (a temporary file in the same folder, then os.replace). Nothing here
@@ -23,7 +24,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from .cleanup import is_link, remove_confined
+from .cleanup import is_link, remove_confined, resolved
 from .errors import ApplyError
 from .manifest import parse_version
 
@@ -98,7 +99,7 @@ def _copy_atomic(src, dst):
 def backup_before_change(data, from_version, to_version, rel):
     """Copy <data>\\<rel> into the backup of <from>-<to> before the caller changes it. Returns the backup copy's path,
     or None when the data file does not exist (nothing to keep). An existing copy is kept as it is."""
-    data, parts = Path(data), _parts(rel)
+    data, parts = resolved(data), _parts(rel)
     pair = pair_name(from_version, to_version)
     _no_links(data, parts)
     src = Path(data, *parts)
@@ -139,7 +140,7 @@ def _backup_files(top):
 def restore_backup(data, from_version, to_version):
     """Copy every backup copy of <from>-<to> back over its data file (rollback). Returns the number restored (0 when
     there is no backup). Restores what it can, then raises ApplyError if any file was refused or failed."""
-    data = Path(data)
+    data = resolved(data)
     pair = pair_name(from_version, to_version)
     _no_links(data, (BACKUP_DIR, pair))
     top = Path(data, BACKUP_DIR, pair)
@@ -167,7 +168,7 @@ def restore_backup(data, from_version, to_version):
 
 def discard_backup(data, from_version, to_version):
     """Remove the backup folder of <from>-<to> (cleanup.remove_confined's rules). True when it is gone."""
-    data = Path(data)
+    data = resolved(data)
     parent = data / BACKUP_DIR
     if not os.path.lexists(parent):
         return True

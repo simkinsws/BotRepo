@@ -28,7 +28,8 @@ unchanged:
      checked for links. A leftover partial folder and an unreferenced leftover <new> folder are removed first
      (cleanup.remove_version_folder's rules).
   5. os.rename(<new>.partial, <new>), then current.json is replaced atomically (install_layout.write_state):
-     current = new, previous = the old current, pending = new. If that write fails the new folder is removed.
+     current = new, previous = the old current, pending = new; under the state lock (startup.state_lock), only if
+     current.json still holds the state read in step 2. If that write fails or is refused the new folder is removed.
   6. Success or failure after step 1 and the StagedPackage type check, the staging folder is removed (a staged
      package is used once).
 
@@ -52,7 +53,7 @@ from .. import install_layout as L
 from .cleanup import is_link, remove_version_folder
 from .errors import ApplyError, PackageError
 from .manifest import _DEVICES, MAX_PACKAGE_BYTES, is_verified, parse_version
-from .startup import failed_versions
+from .startup import failed_versions, state_lock
 from .updater import FREE_MARGIN_BYTES, StagedPackage, _free_bytes, _hash_stream
 
 log = logging.getLogger("msbot.update")
@@ -352,9 +353,10 @@ def apply_update(staged, root, data, *, quiesced):
             raise
         new = L.InstallState(manifest.version, state.current, manifest.version)
         try:
-            if L.read_state(root) != state:
-                raise ApplyError("apply refused: current.json changed while the update was extracted")
-            L.write_state(root, new)
+            with state_lock(data):                             # compare-and-swap with the launcher (review M2)
+                if L.read_state(root) != state:
+                    raise ApplyError("apply refused: current.json changed while the update was extracted")
+                L.write_state(root, new)
         except BaseException:
             _discard(root, final.name, data)
             raise

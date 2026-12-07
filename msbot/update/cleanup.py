@@ -45,6 +45,14 @@ def is_link(path):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE)
 
 
+def resolved(data):
+    """The user's data root in ONE resolved form, used by the update records and the migration backup (review m4). A
+    data root that is itself a junction or link (the user moved the folder and left a link) is followed once, as every
+    other use of the data folder follows it, so it works like any other data root. Links BELOW it stay refused by each
+    caller; a path that cannot be resolved stays as it is (and its callers refuse it if it is a link)."""
+    return Path(os.path.realpath(data))
+
+
 def _norm(path):
     """One comparable form of a path: resolved, case-folded, and without the Windows extended-length prefix
     (realpath keeps a \\\\?\\ prefix when the input had one, so two forms of one folder would not compare equal)."""
