@@ -60,6 +60,37 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
   `webui/tests/keyboard-mapping*`, `webui/keyboard-mapping-preview.html`, `webui/vite.keyboard-mapping.config.ts` and
   `docs/keyboard-mapping/`. Working tree clean.
 
+## Polish pass (7457e16, 819e519, 6783d49; screenshots from 6783d49)
+- One visual pass after the user approved the eight screenshots in principle. No layout redesign, no new function.
+  - Ambient light: purple 0.20 -> 0.27 (bottom left) and 0.12 -> 0.17 (top), wider (34-35 % -> 40 %), plus a soft
+    0.10 light at the bottom right (`--ambient-bg`).
+  - Card depth: a layered surface with a faint purple light at the top left (`--card-bg`), an inner top highlight
+    0.045 -> 0.07, an inner bottom shade and a two-step drop shadow (`--card-shadow`); tiles and stats get
+    `--tile-shadow`.
+  - Keycaps: a static upper-surface sheen (`--key-sheen`); assigned keys tint 0.20 -> 0.26 and glow 8px 0.20 ->
+    11px 0.34, plus a soft inner category light.
+  - Text: secondary #B5B9D0 -> #C2C6DB, muted #9096B2 -> #9EA4BF.
+  - Conflict: keys, rows, pills, slots, banners, stat tiles and review rows are brighter, with a left bar or ring
+    and a glow (`--conflict*`); the key warning badge is 13 -> 15px.
+- Sizes: every label back to its spec 4.7 size (key legends, sub-legends, category pills, compact inspector pills
+  and table labels 10 / 10.5 / 9px -> 11px). 10px remains only where 11px would be cut off (measured needs at 11px
+  against a 1-unit key's room of (board - 24) / 22 - 8 px, or board / 15 - 4 px on a mini board):
+  - Home: full board < 834px (needs 28.6px);
+  - SysRq (PrtSc sub-legend): full board < 803px (27.2px);
+  - Pause: full board < 797px (26.9px);
+  - F10: mini board < 294px (15.3px), i.e. the 320px Bindings side column (viewports 1100 and wider).
+  - At the screenshot sizes: 1440 has none; 1000 has Home and SysRq; the 03 mini board has F10.
+- The navigation cluster and keypad move below a full board narrower than 780px (was 700px): at 701-771px Home is
+  cut off even at 10px, and below 728px a key falls under the spec's 28px minimum. No screenshot size changes.
+- 1100-1279: the action name column keeps 124px (was 110px), so "Show / Hide Overlay" (121px) is no longer cut off.
+- Sticky footer at maximum scroll, 1920x1080 down to 760x600: the bar never covers a card (0 overlaps). Bindings:
+  the last card ends 32px above the bar on desktop; in compact the bar belongs to the binding list's column and
+  scrolls away with it before the summary cards, which stay reachable. Profiles and Import: the last card ends 12-16px
+  above the bar. No horizontal overflow; every section reachable.
+- Measured with a temporary in-page diagnostic in the preview entry (never committed, removed before the commits).
+- Checks: `npm run typecheck` passes; module tests 29 / 29 pass. No build: nothing in the pass reaches it.
+- All eight screenshots recaptured (the shared tokens change every view), same commands, sizes and URLs.
+
 ## Next
 - Delivered for review. Deferred: see the decisions below and the final report.
 
@@ -71,6 +102,8 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
   updated / Created by / Linked route" box are omitted; "Apply to Current Session" is disabled. Import: OCR, cooldown
   detection, numeric-key preference and the confidence slider are omitted; one "Automatic recognition" row is shown
   disabled with its reason.
+- Polish pass (directed): secondary and muted text are one step brighter than spec 4.1 (#C2C6DB, #9EA4BF), and 10px
+  legends remain only at the four measured places listed in the polish section.
 - Profiles library filters are All / Editable / System (the references' Favorites / Recent have no data behind them).
 - Version History is a labelled fixture ("Fixture" badge, "Fixture entry 1-3", no dates or revision numbers).
 - Import: no recognition engine. Loading an image shows the demonstration items with "Demo result — manual review
