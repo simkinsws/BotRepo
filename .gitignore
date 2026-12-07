@@ -16,3 +16,13 @@ release_build/out/
 webui/node_modules/
 webui/*.tsbuildinfo
 msbot/ui/web/
+
+# Account and free trial (V1): the emulator tooling under firebase/ (npm ci there), the Firebase emulators' logs, and
+# the development login (data_root() is the checkout in development; DPAPI-encrypted refresh token only)
+firebase/node_modules/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+/account/
+/account-emulator/

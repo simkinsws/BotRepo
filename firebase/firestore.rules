@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// MS Farm Bot account and free trial (V1, 2026-12-07). Tested against the Firebase Emulator Suite
+// (tests/test_account_emulator.py). Publish only with the user's approval (firebase/README.md).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default: deny everything. No collection is publicly readable or writable.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // The one-time free trial: created ONCE by its own signed-in user with a verified email, with exactly one
+    // field, startedAt, equal to the server's request time. Never updated, never deleted. Only its own user may
+    // read it (single-document reads; listing the collection is denied).
+    match /trials/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.auth.token.email_verified == true
+                    && request.resource.data.keys().hasOnly(['startedAt'])
+                    && request.resource.data.startedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // The role ({role: "admin"}): written only in the Firebase Console, which bypasses these rules.
+    // Only its own user may read it; no client may write it.
+    match /roles/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "msbot-firebase",
+  "private": true,
+  "description": "Firestore rules and the local Firebase Emulator Suite for the account tests (demo- project, no login).",
+  "scripts": {
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-msbot"
+  },
+  "devDependencies": {
+    "firebase-tools": "15.38.1"
+  }
+}
