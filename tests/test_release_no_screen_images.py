@@ -172,10 +172,10 @@ class TestStartupSnapshot(_Tmp):
             root = self.root(kind)
             fake = mock.Mock(); fake.worker.latest.return_value = SimpleNamespace(image=IMG, obs=OBS)
             fake.store.root = root; fake.settings_model.diagnostic_recording = True        # a forged "on"
-            with configuration(kind), image_spy() as calls, mock.patch("msbot.ui.main_window.QMessageBox") as box:
+            with configuration(kind), image_spy() as calls, mock.patch("msbot.ui.main_window.P") as prompts:
                 checks = MainWindow.diagnostics(fake)
             self.assertTrue(checks)                                                        # the checks still run
-            self.assertIn("No snapshot was saved", box.information.call_args[0][2])
+            self.assertIn("No snapshot was saved", prompts.info.call_args[0][1])          # P.info(title, text, parent)
             self.assertNothingWritten(root, calls, kind)
 
     def test_development_saves_the_snapshot_as_before(self):
