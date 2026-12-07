@@ -185,7 +185,9 @@ class FarmPanel(QGroupBox):
             self.push(t, "MapleStory: Lie Detector!", "Lie Detector on screen - bot stopped. Pass it by hand now.")
         else:
             log.warning("no phone alert channel set - only the PC alarm sounded")
-        if self.recording_consent() and self.recording_room():       # a screenshot goes to disk only with consent
+        # The screenshot is evidence only, never in the release configuration (msbot.release); development / lab: while
+        # diagnostic recording is on, as before. The stop, the alarm and the push above happen in every configuration.
+        if self.recording_consent() and release.may_write_screen_images():
             try:
                 import cv2
                 d = self.main.store.root / "alerts"; d.mkdir(parents=True, exist_ok=True)
