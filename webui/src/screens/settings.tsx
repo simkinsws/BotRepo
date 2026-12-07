@@ -1,0 +1,86 @@
+/* Settings: an overview of what the bot is set to, the character profile and the lab-only R-B8 diagnostics switch. */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import type { ReactNode } from "react";
+import { Plug, Save, ScanSearch, ScrollText, Settings, UserRound } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { KV, Section, human, num, yes } from "@/components/common";
+import { ActionButton } from "@/components/controls";
+
+const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack" };
+
+/* The character profile - ONE per data folder, independent of maps; restored at every start. Calibration uses the
+   existing native dialog; saving it updates the profile (previous version backed up). */
+function CharacterCard({ ch }: { ch: any }) {
+  const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : "-");
+  return (
+    <Section title="Character" icon={UserRound} right={<Badge tone={ch?.calibrated ? (ch.in_use ? "ok" : "warn") : "info"}>
+      {!ch ? "Not available" : !ch.calibrated ? "Not calibrated" : ch.in_use ? "In use" : "Not saved yet"}</Badge>}>
+      {!ch ? <div className="text-[13px] text-muted">The character profile is set up by the map launcher.</div> : <>
+        {ch.calibrated ? <>
+          <div className="mb-2 flex flex-wrap gap-3">{(["left", "right", "name"] as const).map((k) => (
+            <div key={k} className="flex flex-col items-center gap-1 text-[11.5px] text-muted">
+              <div className="grid h-14 min-w-14 place-items-center rounded-md border border-border bg-card-2 px-1">
+                {ch.refs[k] ? <img src={ch.refs[k]} alt={k} className={k === "name" ? "max-h-12 max-w-28" : "size-12"} style={{ imageRendering: "pixelated", objectFit: "contain" }} />
+                  : <span className="text-faint">none</span>}</div>{k === "name" ? "Name tag" : `Head ${k}`}</div>))}</div>
+          <KV rows={[["Calibrated", when(ch.calibrated_at)], ["Feet offset", `${ch.feet_offset} px`],
+            ["Method", `${ch.method} · threshold ${ch.threshold}`], ["HP / MP bars", `${yes(ch.hp_bar, "HP set", "HP not set")} · ${yes(ch.mp_bar, "MP set", "MP not set")}`],
+            ["Used for", "every map (independent of the map setup)"], ["Backups", String(ch.backups)]]} />
+        </> : <div className="mb-2 text-[13px] text-muted">No character calibrated yet - connect to the game and calibrate.</div>}
+        {!!ch.conflicts?.length && <div className="mt-2 text-[12.5px] text-warning">Other character calibrations were found in: {ch.conflicts.join(", ")} - kept there, not used. Recalibrate if the wrong one was chosen.</div>}
+        {ch.calibrated && !ch.in_use && <div className="mt-2 text-[12.5px] text-warning">The open set-up has a different character than the saved profile - Save setup to keep it, or reopen the map to use the saved one.</div>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <ActionButton label="Calibrate character..." icon={UserRound} cmd="ui.open_dialog" args={{ name: "calibration" }} />
+          <ActionButton label="Save setup" icon={Save} cmd="setup.save" /></div>
+        <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration window (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
+      </>}
+    </Section>
+  );
+}
+
+/* R-B8 diagnostics (lab): the overlay's monster boxes come from R-B8 instead of the engine - display only */
+function Rb8Row({ on, r }: { on: boolean; r: any }) {
+  const state = !on ? "Off - overlay shows the engine's monster recognition"
+    : r.error ? `On - ${r.error}`
+    : !r.running ? "On - starts after Connect (paused while a Walk mode runs)"
+    : r.map ? `On - map ${r.map} · ${r.status} · ${r.refs} references · ${r.boxes} boxes · ${r.ms} ms`
+    : "On - waiting for the map identity (minimap title)";
+  return (
+    <div className="mt-3 border-t border-border pt-3">
+      <div className="mb-1 flex items-center justify-between gap-2 text-[13px]">
+        <span className="font-medium">R-B8 diagnostics (overlay, lab)</span>
+        <ActionButton label={on ? "Turn off" : "Turn on"} icon={ScanSearch} cmd="settings.set" args={{ name: "rb8_diagnostics", value: !on }} />
+      </div>
+      <div className="text-[12.5px] text-muted">{state}</div>
+      <div className="mt-1 text-[12px] text-faint">Display only: boxes from the original monster sprites; the engine's monster search is off meanwhile.
+        Never used for farming. New maps: calibrate their title on Maps & Calibration.</div>
+    </div>
+  );
+}
+
+export function SettingsScreen({ d }: { d: any }) {
+  const b = d.bot;
+  return (
+    <div className="grid gap-3 min-[1000px]:grid-cols-2">
+      <CharacterCard ch={d.character} />
+      <Section title="Bot settings" icon={Settings}>
+        <KV rows={[["Mode", MODE[b.mode] ?? b.mode], ["I'm watching the game", yes(b.watching)], ["Detection overlay", yes(b.overlay, "On", "Off")],
+          ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack key", b.attack_key], ["Attack range", `${b.attack_range_px} px`],
+          ["Platform tolerance", `${b.platform_tol_px} px`], ["Phone alerts", b.alert_channel === "set" ? "Channel set (name hidden)" : "Not set"]]} />
+        {d.rb8 && <Rb8Row on={!!b.rb8_diagnostics} r={d.rb8} />}
+      </Section>
+      <Section title="Capture and setup" icon={Plug}>
+        <KV rows={[["Source", d.capture.source], ["Window title", d.capture.window_title || "-"], ["Screenshot file", yes(d.capture.file, "Chosen", "None")],
+          ["Setup (profile)", d.profile]]} />
+      </Section>
+      <Section title="Farming settings (saved with the setup)" icon={ScrollText}>
+        <KV rows={Object.entries(d.farm).map(([k, v]) => [human(k), num(v)] as [string, ReactNode])} />
+        <div className="mt-2 text-[12px] text-faint">Attack range, tolerance and edges are changed on Farming. The other values are developer
+          settings (the farm configuration file) - not changed in the app.</div>
+      </Section>
+      <Card className="flex items-start gap-2 border-primary/35 bg-primary/5 p-4 text-[13px] text-muted">
+        <Settings className="mt-0.5 size-4 shrink-0 text-primary" />Overview. Change Mode, I'm watching and the overlay on the Dashboard, attack values and edges on Farming, phone alerts on Alerts, capture on Diagnostics. Values come from the bot's settings model and saved farm settings.
+      </Card>
+    </div>
+  );
+}
