@@ -336,7 +336,14 @@ class Updates:
             loop = f.loop
             stopped = loop is None or loop.snapshot().running is False
             engine = getattr(loop, "engine", None) if loop is not None else None
-            released = engine is None or not engine.held()
+            if engine is None:
+                released = True
+            else:
+                held = engine.held  # InputEngine.held is a property: the keys held now
+                if not isinstance(held, (set, frozenset)):
+                    log.warning("update: the held keys could not be read (%s)", type(held).__name__)
+                    return None
+                released = not held
             guard = f.guard
             ended = guard is None or guard.alive() is False
         except Exception as e:

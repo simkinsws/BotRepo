@@ -5,6 +5,7 @@ keys (tests.update_helpers; never written to disk). No network, no Qt (the timer
 by hand), no game, no input, no process started (the launcher's spawn is injected and only recorded). The real
 %LOCALAPPDATA% and the real install are never used."""
 import hashlib
+import inspect
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from msbot import install_layout as L
+from msbot.farm.input import EmergencyStop, InputEngine
 from msbot.ui import update_commands as UC
 from msbot.ui.command_bridge import Rejected
 from msbot.update import keys as update_keys
@@ -68,11 +70,25 @@ class Ticker:
 
 
 class Engine:
+    """InputEngine's shape: `held` is a PROPERTY returning the set of keys held now (msbot.farm.input)."""
     def __init__(self, held=()):
         self.keys = set(held)
 
+    @property
     def held(self):
         return set(self.keys)
+
+
+class Recorder:
+    """A keyboard that only records (never a real key)."""
+    def __init__(self):
+        self.events = []
+
+    def down(self, key):
+        self.events.append(("down", key))
+
+    def up(self, key):
+        self.events.append(("up", key))
 
 
 class Loop:
@@ -376,6 +392,43 @@ class TestInstall(UpdateCase):
         with self.assertRaisesRegex(Rejected, "cannot be read"):
             h["update.install"]({"version": "1.0.1"})
         self.assertEqual(self.last()["state"], "available")
+        self.assertEqual(self.state(), ("1.0.0", None, None))
+        self.assertEqual(self.staging_left(), [])
+
+    def test_a_stopped_walk_only_loop_with_no_key_held_installs(self):
+        """M-1: a stopped Walk-only / Walk + attack loop keeps its REAL InputEngine (FarmPanel.loop), whose `held` is a
+        property returning a set. No key held: the install goes through; a key held: refused."""
+        self.assertIsInstance(inspect.getattr_static(InputEngine, "held"), property)
+        engine = InputEngine(Recorder(), lambda: True, EmergencyStop())
+        self.addCleanup(engine.release_all)
+        loop = Loop(running=False)
+        loop.engine = engine
+        h, _ = self.offered()
+        self.controller.farm = Farm(loop, Guard(False))
+        engine.hold("left", 30.0)
+        self.assertEqual(engine.held, {"left"})
+        with self.assertRaisesRegex(Rejected, "stop farming first"):
+            h["update.install"]({"version": "1.0.1"})
+        self.assertEqual(self.last()["state"], "available")
+        engine.release_all()
+        self.assertEqual(engine.held, set())
+        self.assertEqual(h["update.install"]({"version": "1.0.1"}), "installing 1.0.1")
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]), ("ready", None))
+        self.assertEqual(self.state(), ("1.0.1", "1.0.0", "1.0.1"))
+
+    def test_held_keys_that_are_not_a_set_fail_closed(self):
+        """Anything but a set of held keys (here a method, the old wrong shape) cannot prove the keys released."""
+        class Odd:
+            def held(self):
+                return set()
+        h, _ = self.offered()
+        loop = Loop(running=False)
+        loop.engine = Odd()
+        self.controller.farm = Farm(loop, Guard(False))
+        with self.assertRaisesRegex(Rejected, "cannot be read"):
+            h["update.install"]({"version": "1.0.1"})
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(self.staging_left(), [])
 
