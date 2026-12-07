@@ -206,13 +206,41 @@ class TestInstallerScript(unittest.TestCase):
     def test_per_user_without_administrator_rights_at_the_contract_path(self):
         self.assertEqual(self.setup["PrivilegesRequired"], "lowest")
         self.assertEqual(self.expand(self.setup["DefaultDirName"]), r"{userpf}\%s" % release.APP_DIR_NAME)
-        self.assertEqual(self.setup["DisableDirPage"], "yes")
+        self.assertEqual(self.setup["DisableDirPage"], "auto")     # a first install may choose (protected, below)
         self.assertEqual(L.install_root({"LOCALAPPDATA": r"C:\U\L"}), Path(r"C:\U\L") / L.PROGRAMS / release.APP_DIR_NAME)
         self.assertEqual(self.setup["ArchitecturesInstallIn64BitMode"], "x64compatible")
         self.assertNotIn("PrivilegesRequiredOverridesAllowed", self.setup)
         for admin in ("{pf}", "{commonpf}", "{autopf}", "{commonappdata}", "{localappdata}", "{userappdata}",
                       "{sys}", "{win}", "HKLM", "SignTool"):
             self.assertNotIn(admin, self.text, admin)        # nothing outside {app}, no machine-wide write, no signing
+
+    def test_a_chosen_folder_is_protected(self):
+        """User, 2026-12-07: the folder page with protection. The script's Pascal code cannot run here, so this pins
+        its parts; the compile check and the review cover the rest."""
+        code = self.text.split("[Code]", 1)[1]
+        # checked on the folder page AND right before installing (silent installs, /DIR, a previous installation)
+        self.assertRegex(code, r"if CurPageID = wpSelectDir then\s+begin\s+Problem := DirProblem\(WizardDirValue\);")
+        self.assertIn("Result := False;", code.split("function NextButtonClick", 1)[1])
+        self.assertRegex(code, r"function PrepareToInstall\(var NeedsRestart: Boolean\): String;\s+begin\s+"
+                               r"Result := DirProblem\(ExpandConstant\('\{app\}'\)\);")
+        # the per-user data folder by the app's own rule (release.user_folder: LOCALAPPDATA + APP_DIR_NAME)
+        self.assertIn("DataDirName = '%s';" % release.APP_DIR_NAME, code)
+        self.assertIn("GetEnv('LOCALAPPDATA')", code)
+        # an existing installation = the launcher and the versions folder of the layout contract
+        self.assertIn("'{#AppExe}') and DirExists(AddBackslash(Dir) + '{#VersionsDir}')", code)
+        # a source checkout = a folder holding the marker file, which this checkout has
+        marker = re.search(r"CheckoutMarker = '([^']+)';", code).group(1)
+        self.assertTrue((release.SOURCE_ROOT / marker.replace("\\", "/")).is_file(), marker)
+        # the three refusals, in this order: overlap with the data folder, a checkout, a foreign non-empty folder
+        body = code.split("function DirProblem", 1)[1]
+        order = [body.index(s) for s in ("(Pos(B, A) = 1) or (Pos(A, B) = 1)", "InCheckout(Dir)",
+                                         "(not DirIsEmpty(Dir)) and (not IsInstallation(Dir))")]
+        self.assertEqual(order, sorted(order))
+        # read-only: the folder checks write, move or delete nothing
+        checks = code.split("(* The folder page", 1)[1]
+        for w in ("DeleteFile", "DelTree", "RemoveDir", "RenameFile", "MoveFileExW(", "SaveStringToFile", "CreateDir",
+                  "ForceDirectories", "FileCopy", "Exec("):
+            self.assertNotIn(w, checks, w)
 
     def test_the_application_cannot_be_running_while_setup_changes_it(self):
         self.assertEqual(self.setup["AppMutex"], single_instance.NAME)

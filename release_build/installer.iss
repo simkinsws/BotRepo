@@ -4,7 +4,11 @@
 ; distribution label (F-08). No code signing here: final build only (M9).
 ;
 ; Layout (msbot/install_layout.py, the contract R4's apply / rollback builds on):
-;   {app} = {userpf}\MS Farm Bot = %LOCALAPPDATA%\Programs\MS Farm Bot   per-user, no administrator rights
+;   {app} = {userpf}\MS Farm Bot = %LOCALAPPDATA%\Programs\MS Farm Bot   per-user, no administrator rights (default)
+;           or a folder the user chooses on the folder page of a FIRST install (user, 2026-12-07), protected in [Code]:
+;           new or empty, or an existing MS Farm Bot installation; never overlapping the user-data folder; never inside
+;           a source checkout. A reinstall or update keeps the folder of the installation it finds (DisableDirPage=auto).
+;           The launcher and the updater work from the launcher's own folder (release_build/launcher.py).
 ;   {app}\MSFarmBot.exe                     the launcher (the shortcut's target)
 ;   {app}\current.json                      the active version record (format msbot-install/1)
 ;   {app}\versions\<AppVersion>\            the one-folder build: MSFarmBot.exe + _internal\
@@ -67,7 +71,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}{#Label}
 DefaultDirName={userpf}\{#AppName}
-DisableDirPage=yes
+DisableDirPage=auto
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -146,4 +150,115 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
     WriteState();
+end;
+
+(* The folder page (user, 2026-12-07): the default stays {userpf}\MS Farm Bot, and a first install may choose another
+  folder. [InstallDelete] / [UninstallDelete] remove {app}\versions and {app}\current.json, so a chosen folder must be
+  new or empty, or an existing MS Farm Bot installation; it may never overlap the per-user data folder or sit inside a
+  source checkout of this project. Checked when Next is pressed on the folder page and again right before installing
+  (PrepareToInstall: also silent installs, /DIR and a folder taken from an earlier installation). Read-only checks:
+  nothing here writes, moves or deletes. *)
+const
+  DataDirName = 'MS Farm Bot';         { msbot.release.APP_DIR_NAME: the per-user data folder %LOCALAPPDATA%\<this> }
+  CheckoutMarker = 'msbot\release.py';  { a folder holding this file is a source checkout of this project }
+
+function NormDir(Dir: String): String;
+begin
+  Result := AddBackslash(Lowercase(ExpandFileName(Trim(Dir))));
+end;
+
+{ The same rule as msbot.release.user_folder: %LOCALAPPDATA%, else <home>\AppData\Local. Only compared, never used. }
+function DataDir(): String;
+var
+  Base: String;
+begin
+  Base := GetEnv('LOCALAPPDATA');
+  if Base = '' then
+    Base := AddBackslash(GetEnv('USERPROFILE')) + 'AppData\Local';
+  Result := AddBackslash(Base) + DataDirName;
+end;
+
+function DirIsEmpty(Dir: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := True;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then
+      begin
+        Result := False;
+        Break;
+      end;
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+function IsInstallation(Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + '{#AppExe}') and DirExists(AddBackslash(Dir) + '{#VersionsDir}');
+end;
+
+{ The folder itself or any folder above it holds the checkout marker. }
+function InCheckout(Dir: String): Boolean;
+var
+  D, Up: String;
+  I: Integer;
+begin
+  Result := False;
+  D := RemoveBackslashUnlessRoot(ExpandFileName(Trim(Dir)));
+  for I := 1 to 64 do
+  begin
+    if FileExists(AddBackslash(D) + CheckoutMarker) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Up := ExtractFileDir(D);
+    if (Up = '') or (Up = D) then
+      Exit;
+    D := Up;
+  end;
+end;
+
+{ '' when the folder may receive the installation, else why not (shown to the user). }
+function DirProblem(Dir: String): String;
+var
+  A, B: String;
+begin
+  Result := '';
+  A := NormDir(Dir);
+  B := NormDir(DataDir());
+  if (Pos(B, A) = 1) or (Pos(A, B) = 1) then
+    Result := 'This folder overlaps the folder that keeps your settings and calibration (' + DataDir() +
+              '). Choose another folder.'
+  else if InCheckout(Dir) then
+    Result := 'This folder is inside a source code folder of MS Farm Bot. Choose another folder.'
+  else if DirExists(Dir) and (not DirIsEmpty(Dir)) and (not IsInstallation(Dir)) then
+    Result := 'This folder already contains other files. Choose a new or empty folder, or the folder of an ' +
+              'existing MS Farm Bot installation.';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Problem: String;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    Problem := DirProblem(WizardDirValue);
+    if Problem <> '' then
+    begin
+      SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+      Result := False;
+    end;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := DirProblem(ExpandConstant('{app}'));
 end;
