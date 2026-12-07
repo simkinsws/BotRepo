@@ -21,7 +21,7 @@ from .calibration import CalibrationDialog
 from .farm_panel import FarmPanel
 from .. import release
 from . import prompts as P
-from ..settings_model import SettingsModel
+from ..settings_model import NO_KEY_MODES, SettingsModel
 from .settings_binding import bind
 from .game_overlay import GameOverlay, heights_for
 from .widgets import ImageView
@@ -328,7 +328,7 @@ class MainWindow(QMainWindow):
         if self.worker is None or not self.worker.running:
             return False
         loop = self.farm.loop
-        walking = loop is not None and loop.snapshot().running and self.settings_model.mode != "dry_run"
+        walking = loop is not None and loop.snapshot().running and self.settings_model.mode not in NO_KEY_MODES
         return not walking
 
     def _sync_rb8(self):

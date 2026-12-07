@@ -32,6 +32,7 @@ class AppFacade:
         self._session_farmed = False            # the farm loop has run in this session
         self._waiting_start = 0                 # ticks of 100 ms left to wait for the first picture
         self._map_state, self._map_t = None, -1e9
+        self._patrol_cache = None               # (time, FarmPanel.smart_patrol_map()) - the Smart Patrol tile, 2 s
         self._map_text, self._on_change_map = None, None
         self.on_change = None                   # callback after a deferred farm start (the Dashboard refreshes)
         self.start_blocked = None               # () -> reason or None: the React shell refuses a farm start while a
@@ -159,7 +160,22 @@ class AppFacade:
         return S.build(capturing, r.obs if r is not None else None, snap, f.cfg,
                        self._map(r.image if capturing and r is not None else None),
                        f.estop.reason if f.estop.latched else "", labels, table, client=game_client.describe(),
-                       refocus=refocus)
+                       refocus=refocus, patrol=self._patrol(snap))
+
+    def _patrol(self, snap):
+        """F-13: the Smart Patrol map check (FarmPanel.smart_patrol_map, cached 2 s) while a Smart Patrol mode is
+        chosen or running; None for the FarmLoop modes (the farming-edges tile as before)."""
+        from ...settings_model import SMART_PATROL_MODES
+        f = self.c.farm
+        sm = getattr(self.c, "settings_model", None)
+        mode = snap.mode if snap is not None and snap.running else getattr(sm, "mode", None)
+        if mode not in SMART_PATROL_MODES or not hasattr(f, "smart_patrol_map"):
+            return None
+        now = f.clock()
+        cached = getattr(self, "_patrol_cache", None)
+        if cached is None or now - cached[0] >= 2.0:
+            cached = self._patrol_cache = (now, f.smart_patrol_map())
+        return cached[1]
 
     # ---------------------------------------------------------------- the map
     def set_map(self, text, on_change=None):

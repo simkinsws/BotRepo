@@ -352,7 +352,9 @@ class Catalog:
 def pack_links(root=ROOT):
     """{pack id: {client: map id}} - the reviewed links of the legacy map packs to their client-scoped identity
     (pack_links.json, tools/link_packs.py). Only linked clients appear; {} if the file is missing or unreadable.
-    A link says nothing about geometry, configuration or operational support."""
+    A link says nothing about geometry, configuration or operational support. F-13 (D2): the application's Smart
+    Patrol reads the Cosmic link of the open pack as its map identity when the window was not opened for a catalog
+    map (FarmPanel.smart_patrol_map); the catalog's own has() still decides whether there is geometry."""
     try:
         d = json.loads((Path(root) / "pack_links.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):

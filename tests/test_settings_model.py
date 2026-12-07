@@ -32,7 +32,8 @@ class Model(unittest.TestCase):
                 m.set(name, bad)
         with self.assertRaises(KeyError):
             m.set("speed", 1)
-        self.assertEqual(m.mode, "attack"); self.assertEqual(sorted(MODES), sorted(("dry_run", "movement_only", "attack")))
+        self.assertEqual(m.mode, "attack"); self.assertEqual(sorted(MODES), sorted(("dry_run", "movement_only", "attack",
+                                                                                  "smart_patrol", "smart_patrol_dry")))
 
     def test_threads_and_failing_subscriber(self):
         m = SettingsModel(); err, ok = [], []

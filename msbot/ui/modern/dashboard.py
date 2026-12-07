@@ -18,7 +18,10 @@ from .components import (TONE, ActionButton, AreaBar, Card, Collapsible, Compact
 
 MODES = (("Practice", "Practice (dry run): the bot shows what it WOULD do. No keys are pressed."),
          ("Walk only", "Walks between your farming edges towards monsters. No attacks."),
-         ("Walk + attack", "Full farming: walks and attacks with your attack key."))
+         ("Walk + attack", "Full farming: walks and attacks with your attack key."),
+         # F-13 (developer window only; mirrors the farm panel's development combo by index)
+         ("Smart Patrol", "Smart Patrol across the map's platforms. Game input from the app is not available yet."),
+         ("Smart Patrol - no keys", "Internal: Smart Patrol decides on the live picture. No keys are pressed."))
 TILES = (("game", "monitor", "Game", "Is the MapleStory window found and in front?"),
          ("character", "user-round", "Character", "Is your character recognised on screen?"),
          ("monsters", "crosshair", "Monsters", "Monsters recognised around your character right now"),

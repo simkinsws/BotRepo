@@ -1,7 +1,8 @@
 """UI-independent SETTINGS MODEL (UI architecture phase 3, user-approved 2026-11-27).
 
 The session settings the user chooses in a UI, held once, without Qt:
-- mode (Practice / Walk only / Walk + attack);
+- mode (Smart Patrol, the customer mode; development / lab also Practice / Walk only / Walk + attack and the no-key
+  Smart Patrol run);
 - "I'm watching the game";
 - detection overlay and map geometry display;
 - attack key, attack range, platform tolerance;
@@ -27,7 +28,28 @@ import threading
 
 log = logging.getLogger("msbot.settings")
 
-MODES = ("dry_run", "movement_only", "attack")
+MODES = ("dry_run", "movement_only", "attack", "smart_patrol", "smart_patrol_dry")
+# F-13 slice 1 (2026-12-07, user): Smart Patrol is the SINGLE customer mode. Practice, Walk, Walk + attack and the
+# no-key Smart Patrol run are internal development / lab tools: the release configuration accepts only CUSTOMER_MODES.
+CUSTOMER_MODES = ("smart_patrol",)
+SMART_PATROL_MODES = ("smart_patrol", "smart_patrol_dry")
+NO_KEY_MODES = ("dry_run", "smart_patrol_dry")        # never send a key (no input gate, no guard, no keyboard)
+INPUT_MODES = ("movement_only", "attack", "smart_patrol")   # go through every existing input gate
+
+
+def mode_allowed(v):
+    """A known mode that this configuration offers: release (msbot.release.is_release) -> CUSTOMER_MODES only;
+    development / lab -> every mode."""
+    if v not in MODES:
+        return False
+    from . import release
+    return v in CUSTOMER_MODES or not release.is_release()
+
+
+def start_mode():
+    """The mode a new session starts in: Smart Patrol in the release configuration, Practice in development."""
+    from . import release
+    return CUSTOMER_MODES[0] if release.is_release() else "dry_run"
 
 
 def _is_bool(v):
@@ -40,7 +62,7 @@ def _int_in(lo, hi):
 
 # name -> (validator, default). Ranges are the existing widget ranges (FarmPanel spin boxes).
 SPEC = {
-    "mode": (lambda v: v in MODES, "dry_run"),
+    "mode": (mode_allowed, "dry_run"),      # the start value is start_mode() (release: "smart_patrol")
     "watching": (_is_bool, False),
     "overlay": (_is_bool, True),
     "geometry": (_is_bool, False),
@@ -66,6 +88,7 @@ class SettingsModel:
         self._owner = threading.get_ident()
         self._lock = threading.Lock()
         self._v = {k: d for k, (_, d) in SPEC.items()}
+        self._v["mode"] = start_mode()
         self._subs = {}
         self._next = 0
         for k, v in initial.items():

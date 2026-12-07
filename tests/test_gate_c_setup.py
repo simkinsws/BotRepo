@@ -65,5 +65,5 @@ class TestAttackModeInUi(unittest.TestCase):
         store.save_app({"window_title": "MapleStory", "active_profile": "test"})
         w = MainWindow(store); self.addCleanup(w.close)
         modes = [w.farm.mode.itemData(i) for i in range(w.farm.mode.count())]
-        self.assertEqual(modes, ["dry_run", "movement_only", "attack"])
+        self.assertEqual(modes, ["dry_run", "movement_only", "attack", "smart_patrol", "smart_patrol_dry"])   # F-13 (dev)
         self.assertEqual(w.farm.mode.currentData(), "dry_run")

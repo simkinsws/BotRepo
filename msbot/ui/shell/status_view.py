@@ -98,12 +98,15 @@ FOCUS_PAUSED = "Paused — MapleStory is not in focus"                      # V1
 FOCUS_CHECK = "Paused — checking MapleStory before resuming"
 
 
-def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False):
+def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False,
+          patrol=None):
     """capturing: capture thread running; obs: latest Observation or None; snap: FarmLoop snapshot or None;
     cfg: FarmConfig; map_state: (status, expected_name, shown_name) from the map guard; labels: classic farm labels
     {name: text}; table: [(row, value, status, detail)] of the classic recognition table; client: the game client
     (msbot.client.describe()) for the Game tile, or None; refocus: the input mode still withholds keys after a focus
-    pause until the game is checked (FarmPanel.focus_check_pending)."""
+    pause until the game is checked (FarmPanel.focus_check_pending); patrol: a Smart Patrol mode is chosen - the
+    FarmPanel.smart_patrol_map() result (map id, refusal or None), shown in the "area" tile instead of the farming
+    edges (F-13); None: a FarmLoop mode (the edges tile as before)."""
     farming = bool(snap is not None and snap.running)
     away = getattr(obs, "foreground", None) is False
     # ---------------- headline
@@ -132,10 +135,13 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
             det = f"{t[0].capitalize()} {abs(t[1])} px to the {'right' if t[1] > 0 else 'left'}"
         if snap.mode == "dry_run":
             det += "  (Practice - no keys are pressed)"
+        elif snap.mode == "smart_patrol_dry":
+            det += "  (no-key run - no keys are pressed)"
     elif snap is not None and snap.stopped_reason and snap.stopped_reason != "stopped by user (STOP FARM)":
         msg = snap.stopped_reason
         bad = any(k in msg for k in ("LIE DETECTOR", "WRONG MAP", "MAP NOT CONFIRMED", "HP", "fell", "dropped",
-                                     "character not seen", "latched"))
+                                     "character not seen", "latched",
+                                     "character lost", "map not confirmed", "capture stalled"))   # (Smart Patrol's)
         head, tone, det = "Stopped", BAD if bad else WARN, simple(msg)
     elif capturing and obs is None:
         head, tone, det = "Connecting", INFO, "Looking for the game window..."
@@ -196,7 +202,11 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     else:
         tiles.append(Tile("map", "Map check", "Not checked", IDLE,
                           "Classic profile" if not exp else f"{setup} - not connected"))
-    if cfg is None or cfg.left_bound is None or cfg.right_bound is None:
+    if patrol is not None:                    # F-13: Smart Patrol has no farming edges - the map's geometry instead
+        mid, why = patrol
+        tiles.append(Tile("area", "Smart Patrol", "Map geometry: ready", OK, f"Map {mid}") if mid else
+                     Tile("area", "Smart Patrol", "No map geometry", BAD, "Smart Patrol cannot run here"))
+    elif cfg is None or cfg.left_bound is None or cfg.right_bound is None:
         tiles.append(Tile("area", "Farming area", "Edges not set", WARN, "Set LEFT and RIGHT on the Farming page"))
     elif not live or obs.marker is None:
         tiles.append(Tile("area", "Farming area", "Edges set", IDLE, f"Minimap x {cfg.left_bound:.0f}-{cfg.right_bound:.0f}"))

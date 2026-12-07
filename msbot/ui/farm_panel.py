@@ -1,7 +1,11 @@
 """Phase 2 farming panel (Gate A/B): dry run and movement-only. Attacks are not available in this build.
 
 Movement-only needs an explicit user action every time: capture running on the real game window, the "I am watching"
-box ticked, and a confirmation dialog. F12 (global) or the button latches the emergency stop."""
+box ticked, and a confirmation dialog. F12 (global) or the button latches the emergency stop.
+
+F-13 slice 1 (2026-12-07): Smart Patrol is the ONE customer mode (settings_model.CUSTOMER_MODES). "smart_patrol" goes
+through every input gate above and is then refused before anything is built (input from the app is slice 2);
+"smart_patrol_dry" (development / lab) runs msbot.smart_patrol.app_run.SmartPatrolRun, which sends no key."""
 import logging
 import statistics
 import threading
@@ -38,7 +42,7 @@ def guard_keys(cfg):
 
 from ..confirmations import RequestBroker
 from .. import release
-from ..settings_model import SettingsModel
+from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allowed
 from . import prompts as P
 from .settings_binding import bind
 
@@ -69,9 +73,15 @@ class FarmPanel(QGroupBox):
         self._ro_note = None                # the read-only Practice note shown in this session (once, MINOR 2)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
-        self.mode = QComboBox(); self.mode.addItem("Practice (no keys are pressed)", "dry_run")
-        self.mode.addItem("Walk only (no attacks)", "movement_only")
-        self.mode.addItem("Walk + attack", "attack")    # approved by the user 2026-11-22; never default
+        self.mode = QComboBox()
+        if release.is_release():                        # F-13: Smart Patrol is the ONE customer mode (user 2026-12-07)
+            self.mode.addItem("Smart Patrol", "smart_patrol")
+        else:                                           # development / lab: the internal tools as before, + Smart Patrol
+            self.mode.addItem("Practice (no keys are pressed)", "dry_run")
+            self.mode.addItem("Walk only (no attacks)", "movement_only")
+            self.mode.addItem("Walk + attack", "attack")    # approved by the user 2026-11-22; never default
+            self.mode.addItem("Smart Patrol", "smart_patrol")
+            self.mode.addItem("Smart Patrol - no keys (internal)", "smart_patrol_dry")
         g.addWidget(QLabel("Mode:"), 0, 0); g.addWidget(self.mode, 0, 1)
         self.watching = QCheckBox("I'm watching the game (F12 = emergency stop)"); g.addWidget(self.watching, 1, 0, 1, 2)
         row = QHBoxLayout()
@@ -124,7 +134,7 @@ class FarmPanel(QGroupBox):
         g.setRowStretch(18, 1)                 # keep the status rows compact at the top
         # phase 3: the controller reads these settings from the UI-independent model; the widgets stay the editors
         self.settings_model = getattr(main, "settings_model", None) or SettingsModel(
-            diagnostic_recording=release.recording_default())
+            diagnostic_recording=release.recording_default())        # (mode: settings_model.start_mode())
         for name, w, kind in (("mode", self.mode, "combo_data"), ("watching", self.watching, "check"),
                               ("attack_key", self.attack_key, "combo_data"), ("attack_range_px", self.range, "spin"),
                               ("platform_tol_px", self.tol, "spin"), ("alert_topic", self.alert_topic, "text")):
@@ -312,7 +322,7 @@ class FarmPanel(QGroupBox):
             return None
         self._map_frame_t = r.obs.t
         from .. import maplib
-        if maplib.is_unknown(self.expected_map()) and self.loop.snapshot().mode != "dry_run":
+        if maplib.is_unknown(self.expected_map()) and self.loop.snapshot().mode not in NO_KEY_MODES:
             self.stop_farm(self.UNKNOWN_NOTE); self._note = self.UNKNOWN_NOTE      # defensive: never input here
             return "wrong"
         st, shown = self.map_status(r.image)
@@ -403,6 +413,7 @@ class FarmPanel(QGroupBox):
 
     UNKNOWN_NOTE = ("Unknown map: Practice only. The bot shows what it would do but sends no input. Movement and "
                     "attacks need a known map (use Change map).")
+    UNKNOWN_RELEASE_NOTE = "Unknown map: the bot needs a known map (use Change map). No input is sent."
 
     LAB_NOTE = ("LAB: map not confirmed (no Cosmic title for this map) - Practice only, no keys are pressed. "
                 "Movement and attacks need a confirmed map.")
@@ -420,13 +431,14 @@ class FarmPanel(QGroupBox):
     def _lab_read_only(self):
         """Cosmic lab launcher or an identified Cosmic client (msbot.client; its title-less packs read 'unseen', see
         map_status), Dry run selected: an unconfirmed map only warns (read-only diagnostics). Every other case keeps
-        the normal guard: Movement / attacks are refused or stopped exactly as before."""
+        the normal guard: Movement / attacks are refused or stopped exactly as before. The internal no-key Smart Patrol
+        run (settings_model.NO_KEY_MODES) sends no key either: read-only like Practice."""
         from .. import maplib
         if not (maplib.lab_mode() or game_client.is_cosmic()):
             return False
         if self.loop is not None and self.loop.snapshot().running:   # the RUNNING loop's mode, not the combo box
-            return self.loop.snapshot().mode == "dry_run"
-        return self.settings_model.mode == "dry_run"
+            return self.loop.snapshot().mode in NO_KEY_MODES
+        return self.settings_model.mode in NO_KEY_MODES
 
     # ---- helpers
     def _profile_dir(self):
@@ -515,6 +527,9 @@ class FarmPanel(QGroupBox):
             self.loop = None
         self._disarm_guard()                             # the previous loop has released its keys
         mode = self.settings_model.mode
+        if not mode_allowed(mode):                       # F-13: release offers Smart Patrol only (fail closed)
+            log.warning("START FARM refused: mode %r is not available in this configuration", mode)
+            self.warn("This mode is not available in this version."); return
         w = self.main.worker
         if w is None or not w.running:
             self.warn("Press START (capture) first."); return
@@ -523,8 +538,9 @@ class FarmPanel(QGroupBox):
         except ValueError as e:
             self.warn(str(e)); return
         from .. import maplib
-        if maplib.is_unknown(self.expected_map()) and mode != "dry_run":
-            self.warn(self.UNKNOWN_NOTE); return         # Phase 3: unknown maps are Practice only, no input
+        if maplib.is_unknown(self.expected_map()) and mode not in NO_KEY_MODES:
+            # Phase 3: unknown maps are Practice only, no input (release: no Practice to offer, D6)
+            self.warn(self.UNKNOWN_RELEASE_NOTE if release.is_release() else self.UNKNOWN_NOTE); return
         self._ro_note = None                             # a new session: its read-only note is shown once
         wrong = self.start_check_map()                 # map-library profiles: the game must show this map
         if wrong:
@@ -534,7 +550,7 @@ class FarmPanel(QGroupBox):
         if getattr(self.main, "engine", None) is not None:
             self.main.engine.fallback_enabled = mode == "dry_run"   # D46 lab fallback: read-only Practice only
         engine = None
-        if mode in ("movement_only", "attack"):
+        if mode in INPUT_MODES:
             if not isinstance(w.source, WindowSource):
                 self.warn("Movement only / attacks need the live game window as the source (not a screenshot)."); return
             src, hwnd_gate = w.source, w.source.hwnd          # the window this gate checks (F1: pinned below)
@@ -545,6 +561,12 @@ class FarmPanel(QGroupBox):
                 self.warn("Tick 'I am watching the game' first."); return
             if self.estop.latched:
                 self.warn(f"Emergency stop is latched ({self.estop.reason}). Reset it first."); return
+            if mode == "smart_patrol":
+                # F-13 slice 1: every gate above passed, and still NOTHING is built - no guard, keyboard, F12 poller or
+                # loop. Smart Patrol with game input from the app is slice 2 (D5).
+                _, why = self.smart_patrol_map()
+                log.warning("START FARM refused (Smart Patrol): %s", why or self.SP_INPUT_LATER)
+                self.warn(why or self.SP_INPUT_LATER); return
             # No guard, no input: armed here, before the confirmation, so that everything after the user's Yes is
             # exactly as before (the confirmation dialog keeps the UI-side safety checks running; arming takes ~0.2 s).
             guard = self.release_guard(guard_keys(self.cfg), self._guard_log())
@@ -590,6 +612,11 @@ class FarmPanel(QGroupBox):
                 self._disarm_guard(); self.warn(str(e)); return
             self._pin = (src, hwnd0)
             self.estop.start_hotkey(self.cfg.estop_vk)
+        if mode == "smart_patrol_dry":                   # F-13: the internal no-key Smart Patrol run (never a FarmLoop)
+            self.loop = self._smart_patrol_run()
+            if self.loop is not None:
+                self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
+            return
         hb = lambda: None if getattr(self, "_safety_hb", None) is None else self.clock() - self._safety_hb   # noqa: E731
         self.loop = FarmLoop(self._obs if engine is None else self._loop_obs, self.cfg, engine=engine, estop=self.estop,
                              notify=self._notify, safety_age=hb)
@@ -600,6 +627,60 @@ class FarmPanel(QGroupBox):
             except OSError as e:
                 log.warning("farm recorder not started: %s", e)
         self.main.profile_box.setEnabled(False); self.main.calib_btn.setEnabled(False)
+
+    # ---- Smart Patrol (F-13 slice 1; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md)
+    SP_NO_MAP = "Smart Patrol has no map data for this map yet. No input is sent."
+    SP_INPUT_LATER = "Smart Patrol with game input from the app is not available yet. No keys are sent."
+
+    def _sp_catalog(self):
+        """The geometry catalog Smart Patrol reads: the window's own (lab), else one opened once here."""
+        cat = getattr(getattr(self.main, "geometry", None), "catalog", None)
+        if cat is None:
+            cat = getattr(self, "_sp_cat", None)
+            if cat is None:
+                from .. import geometry_catalog as GC
+                cat = self._sp_cat = GC.Catalog(GC.ROOT)
+        return cat
+
+    def smart_patrol_map(self):
+        """(catalog map id, None) when Smart Patrol has geometry for the open map, else (None, SP_NO_MAP) (D1: refused,
+        never a silent FarmLoop fallback). The map (D2): the catalog id this window was opened for (main.map_id), else
+        the reviewed pack link (geometry_catalog/pack_links.json) of the open map-library pack for the Cosmic client
+        (lab launcher or an identified Cosmic client; Classic has no links, D8). Read-only; any error -> refused."""
+        try:
+            mid = getattr(self.main, "map_id", None)
+            if not mid:
+                from .. import maplib
+                pack = self.expected_map()
+                if pack is not None and not maplib.is_unknown(pack) and (maplib.lab_mode() or game_client.is_cosmic()):
+                    from .. import geometry_catalog as GC
+                    mid = GC.pack_links(GC.ROOT).get(pack.id, {}).get("cosmic")
+            if mid and self._sp_catalog().has(mid):
+                return str(mid), None
+        except Exception:
+            log.exception("Smart Patrol map check failed - refused")
+        return None, self.SP_NO_MAP
+
+    def _smart_patrol_run(self):
+        """The internal no-key run (msbot.smart_patrol.app_run), started; None when refused (the reason was shown)."""
+        mid, why = self.smart_patrol_map()
+        if why:
+            log.warning("START FARM refused (Smart Patrol): %s", why); self.warn(why); return None
+        from ..smart_patrol.app_run import SmartPatrolRun
+
+        def latest():
+            w = self.main.worker
+            return w.latest() if w is not None else None
+        logs = self.main.store.root / "smart_patrol_runs" if self.recording_consent() else None
+        run = SmartPatrolRun(latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
+                             notify=self._notify, log_root=logs)
+        try:
+            run.start("smart_patrol_dry")
+        except Exception as e:                           # nothing runs: the run ends, the reason is shown
+            log.exception("Smart Patrol run not started")
+            run.stop(f"not started: {e}")
+            self.warn(f"Smart Patrol could not start: {e}"); return None
+        return run
 
     def stop_farm(self, reason="stopped by user"):
         if self.loop is not None:

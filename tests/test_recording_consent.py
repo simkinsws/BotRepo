@@ -99,7 +99,8 @@ class TestWindowConfiguration(_Base):
 
 
 class TestWalkRun(_Base):
-    """A Walk run with a mocked keyboard (no key is ever sent)."""
+    """A Walk run with a mocked keyboard (no key is ever sent) in development / lab; in release, the customer Start
+    (Smart Patrol, the only mode there; F-13 D9), which the existing input gate refuses."""
 
     def walk(self, **env):
         c = configuration(**env); c.start(); self.addCleanup(c.stop)        # the configuration of the WHOLE run
@@ -109,6 +110,21 @@ class TestWalkRun(_Base):
         p = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); p.start(); self.addCleanup(p.stop)
         w.farm.start_farm()
         self.assertTrue(w.farm.loop.snapshot().running)
+        return w
+
+    def release_start(self, **env):
+        """F-13 (D9): the release configuration's Start is Smart Patrol, its only mode. It goes through the REAL input
+        gate (the base class stubs it), which refuses it in this build: nothing is built - no loop, guard or keyboard."""
+        from msbot.farm.input import input_blocked_reason
+        c = configuration(**env); c.start(); self.addCleanup(c.stop)        # the configuration of the WHOLE run
+        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+        w.farm.input_blocked = input_blocked_reason
+        w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
+        self.assertEqual(w.farm.mode.currentData(), "smart_patrol"); w.farm.watching.setChecked(True)
+        p = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); kb = p.start(); self.addCleanup(p.stop)
+        w.farm.start_farm()
+        self.assertIn("not available in this build", self.warned.call_args[0][0])
+        self.assertIsNone(w.farm.loop); self.assertEqual(self.guards, []); kb.assert_not_called()
         return w
 
     def frames(self):
@@ -122,9 +138,9 @@ class TestWalkRun(_Base):
         w.stop()
 
     def test_release_writes_nothing(self):
-        w = self.walk(**{R: "1"})
-        pump(lambda: False, 1.5)                                            # the run goes on; the UI keeps polling
-        self.assertTrue(w.farm.loop.snapshot().running); self.assertFalse(w.farm.recorder.active)
+        w = self.release_start(**{R: "1"})                                  # F-13 (D9): the release Start, refused
+        pump(lambda: False, 1.5)                                            # the capture goes on; the UI keeps polling
+        self.assertIsNone(w.farm.loop); self.assertFalse(w.farm.recorder.active)
         w.stop()
         for folder in ("farm_runs", "alerts", "diagnostics", "rb8_sessions"):
             self.assertFalse((self.d / folder).exists(), folder)            # no folder, no trace, no frame
@@ -144,7 +160,7 @@ class TestWalkRun(_Base):
         """Every recording variable at once, in the release configuration -> nothing on disk."""
         from msbot.ui.main_window import MainWindow
         diag = self.d / "diag_by_variable"
-        w = self.walk(**{R: "1", **every_recording_variable(diag)})
+        w = self.release_start(**{R: "1", **every_recording_variable(diag)})   # F-13 (D9): the release Start
         self.assertFalse(w.settings_model.diagnostic_recording); self.assertFalse(w.farm.recorder.active)
         self.assertIsNone(w.worker._diag)                                   # the every-frame recorder did not start
         MainWindow._sync_smart_patrol_dry(w); self.assertIsNone(w.sp_dry)   # the decision log did not start
@@ -152,7 +168,7 @@ class TestWalkRun(_Base):
             self.assertIsNotNone(w.diagnostics())                           # the start-up checks run; no snapshot
         w.farm.alarm = mock.Mock(); w.farm.push = mock.Mock()
         w.farm.on_lie_detector(w.worker.latest().image, 0.99, (10, 10))     # the stop and the alarm; no screenshot
-        w.farm.alarm.assert_called_once(); self.assertFalse(w.farm.loop.snapshot().running)
+        w.farm.alarm.assert_called_once(); self.assertIsNone(w.farm.loop)  # nothing ran (refused at Start)
         pump(lambda: False, 0.5)
         w.stop()
         self.assertFalse(diag.exists())
