@@ -66,6 +66,7 @@ class FarmPanel(QGroupBox):
         # the last focus pause still waiting for a fresh map confirmation (F3; time.monotonic, any thread)
         self._pin = None; self._refocus = None; self._map_frame_t = None; self._focus_lock = threading.Lock()
         self._refocus_first = None          # (pause, id of the first frame seen stamped after it): never confirms (m2)
+        self._ro_note = None                # the read-only Practice note shown in this session (once, MINOR 2)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox(); self.mode.addItem("Practice (no keys are pressed)", "dry_run")
@@ -318,7 +319,7 @@ class FarmPanel(QGroupBox):
         if st == "wrong":
             self.on_wrong_map(r.image, shown)
         elif st == "unseen" and self._lab_read_only():
-            self._note = self.LAB_NOTE                    # lab / Cosmic Dry run: warn only, no input is ever sent
+            self._read_only_note()                        # lab / Cosmic Dry run: warn only, no input is ever sent
         elif st == "unseen":
             since = getattr(self, "_map_unseen_since", None)
             if since is None:
@@ -388,8 +389,7 @@ class FarmPanel(QGroupBox):
             return (f"The game shows {shown.name}, but this bot is set up for {exp.name}.\n\nUse Change map and choose "
                     f"{shown.name}, or go to {exp.name} in the game first.")
         if st == "unseen" and self._lab_read_only():
-            log.warning("map guard (Cosmic lab): %s", self.LAB_NOTE)
-            self._note = self.LAB_NOTE
+            self._read_only_note()
             return None
         if st == "unseen":
             return (f"The bot cannot confirm the map: the minimap title of {exp.name} is not visible.\n\nOpen the "
@@ -401,6 +401,16 @@ class FarmPanel(QGroupBox):
 
     LAB_NOTE = ("LAB: map not confirmed (no Cosmic title for this map) - Practice only, no keys are pressed. "
                 "Movement and attacks need a confirmed map.")
+    COSMIC_NOTE = "Map not confirmed for this map - Practice only, no keys are pressed."
+
+    def _read_only_note(self):
+        """Practice on an unconfirmed map: the lab's text in the lab, the customer text otherwise (an identified Cosmic
+        client). Shown - beep and log - ONCE per session, or again only when the text changes (review MINOR 2: the
+        2 s map check set it every time)."""
+        from .. import maplib
+        note = self.LAB_NOTE if maplib.lab_mode() else self.COSMIC_NOTE
+        if note != self._ro_note:
+            self._ro_note = self._note = note
 
     def _lab_read_only(self):
         """Cosmic lab launcher or an identified Cosmic client (msbot.client; its title-less packs read 'unseen', see
@@ -510,6 +520,7 @@ class FarmPanel(QGroupBox):
         from .. import maplib
         if maplib.is_unknown(self.expected_map()) and mode != "dry_run":
             self.warn(self.UNKNOWN_NOTE); return         # Phase 3: unknown maps are Practice only, no input
+        self._ro_note = None                             # a new session: its read-only note is shown once
         wrong = self.start_check_map()                 # map-library profiles: the game must show this map
         if wrong:
             log.warning("START FARM refused (map guard): %s", wrong.replace("\n", " ")); self.warn(wrong); return

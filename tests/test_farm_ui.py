@@ -389,7 +389,8 @@ class TestCosmicPackWithoutTitle(unittest.TestCase):
 class TestCosmicPracticeWithoutTitle(_Base):
     """Review M2 (2026-12-07): outside the lab, an identified Cosmic client with a title-less pack ('unseen') gets the
     lab's read-only rule: Practice warns and starts (and keeps running past the 6 s unseen stop); Movement / attacks
-    are still refused at the start."""
+    are still refused at the start. Review MINOR 2: the customer note has no "LAB" (the lab keeps its text), and it
+    is shown - beep and log - once per session, not on every 2 s map check."""
 
     def setUp(self):
         super().setUp()
@@ -410,18 +411,32 @@ class TestCosmicPracticeWithoutTitle(_Base):
         return w
 
     def test_practice_warns_and_starts(self):
+        from msbot.ui import farm_panel as FP
         w = self.panel(0)
-        with mock.patch("msbot.ui.farm_panel.Win32Keyboard") as kb:
+        with mock.patch("msbot.ui.farm_panel.Win32Keyboard") as kb, mock.patch.object(FP.QApplication, "beep") as beep:
             w.farm.start_farm()
             kb.assert_not_called()
-        self.warned.assert_not_called()                                           # not refused
-        self.assertEqual(w.farm._note, w.farm.LAB_NOTE)                           # the warning
-        self.assertTrue(w.farm.loop.snapshot().running); self.assertIsNone(w.farm.loop.engine)
-        t = [w.farm.clock()]; w.farm.clock = lambda: t[0]
-        for _ in range(4):                                                        # 10 s > MAP_UNSEEN_STOP_S
-            t[0] += 2.5; self.assertEqual(w.farm.check_map(), "unseen")
-        self.assertTrue(w.farm.loop.snapshot().running)
-        w.farm.alarm.assert_not_called(); w.farm.push.assert_not_called()
+            self.warned.assert_not_called()                                       # not refused
+            self.assertEqual(w.farm._note, w.farm.COSMIC_NOTE)                    # the warning, customer text
+            self.assertNotIn("LAB", w.farm.COSMIC_NOTE)
+            self.assertTrue(w.farm.loop.snapshot().running); self.assertIsNone(w.farm.loop.engine)
+            w.farm.refresh()
+            self.assertEqual(w.farm.labels["Stopped"].text(), w.farm.COSMIC_NOTE); self.assertEqual(beep.call_count, 1)
+            t = [w.farm.clock()]; w.farm.clock = lambda: t[0]
+            for _ in range(4):                                                    # 10 s > MAP_UNSEEN_STOP_S
+                t[0] += 2.5; self.assertEqual(w.farm.check_map(), "unseen"); w.farm.refresh()
+            self.assertEqual(beep.call_count, 1)                                  # once per session, not every 2 s
+            self.assertTrue(w.farm.loop.snapshot().running)
+            w.farm.alarm.assert_not_called(); w.farm.push.assert_not_called()
+            w.farm.stop_farm(); w.farm.clock = FP.time.monotonic
+            w.farm.start_farm(); self.assertEqual(w.farm._note, w.farm.COSMIC_NOTE)    # a new session: once again
+
+    def test_the_lab_keeps_its_note(self):
+        with mock.patch("msbot.release.lab_mode", return_value=True):
+            w = self.panel(0)
+            with mock.patch("msbot.ui.farm_panel.Win32Keyboard"):
+                w.farm.start_farm()
+            self.assertEqual(w.farm._note, w.farm.LAB_NOTE); self.assertTrue(w.farm.loop.snapshot().running)
 
     def test_an_input_mode_is_still_refused(self):
         w = self.panel(1)
