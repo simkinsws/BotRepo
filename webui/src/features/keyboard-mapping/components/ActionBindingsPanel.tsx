@@ -4,7 +4,7 @@
 import { memo, useState } from "react";
 import { ChevronUp, Eraser, Gamepad2, Lock, Pencil } from "lucide-react";
 import type { KeyboardBindingDraft, KeyboardCategory } from "../keyboardMapping.types";
-import { ACTIONS, CATEGORIES, CATEGORY_BY_ID } from "../state/actionCatalog";
+import { ACTIONS, ACTION_BY_ID, CATEGORIES, CATEGORY_BY_ID } from "../state/actionCatalog";
 import { KEY_BY_ID, RESERVED_KEYS } from "../state/keyboardLayout";
 import { useKM } from "../state/keyboardMappingStore";
 import { byCategory } from "../state/keyboardMappingSelectors";
@@ -17,11 +17,15 @@ const Row = memo(function Row({ b, conflict, selected, edit, onSelect, onEdit }:
   b: KeyboardBindingDraft; conflict: boolean; selected: boolean; edit: boolean; onSelect: (id: string) => void; onEdit: (id: string) => void;
 }) {
   const full = conflict ? `${b.label}: conflict on ${b.displayKey}` : b.label;
+  const short = ACTION_BY_ID.get(b.actionId)?.short;
   return (
     <li className="km-row" data-cat={b.category} data-selected={selected || undefined} data-conflict={conflict || undefined}
       onClick={() => onSelect(b.actionId)}>
       <span className="km-row__icon"><ActionIcon iconId={b.iconId} /></span>
-      <span className="km-row__name" {...tip(full)}>{b.label}</span>
+      {/* the name is the row's focusable control: it selects the action (the selected-key panel then offers Edit / Clear) */}
+      <button type="button" className="km-row__name" aria-pressed={selected} aria-label={`${full}, key ${b.displayKey ?? "unassigned"}`} {...tip(full)}>
+        {short ? <><span className="km-long">{b.label}</span><span className="km-short">{short}</span></> : b.label}
+      </button>
       <KeyPill text={b.displayKey} cat={b.category} conflict={conflict} />
       {edit && (
         <button type="button" className="km-row__edit" aria-label={`Edit ${b.label}`} {...tip(`Change the key for ${b.label}`)}
@@ -110,7 +114,7 @@ export function ActionBindingsPanel() {
               <button type="button" className="km-cat__head" aria-expanded={open}
                 onClick={() => setClosed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })}>
                 <Icon aria-hidden="true" />
-                <span>{c.title} ({assigned})</span>
+                <span className="km-cat__title"><span className="km-long">{c.title}</span><span className="km-short">{c.legend}</span> ({assigned})</span>
                 <ChevronUp className="km-cat__chev" aria-hidden="true" />
               </button>
               {open && (

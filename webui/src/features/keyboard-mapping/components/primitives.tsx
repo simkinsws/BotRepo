@@ -43,11 +43,12 @@ export function Card({ className, children, as: As = "section", ...rest }:
   return <As className={cx("km-card", className)} {...rest}>{children}</As>;
 }
 
-export function CardHead({ icon: Icon, title, desc, actions, iconColor, id, titleExtra }: {
+export function CardHead({ icon: Icon, title, desc, actions, iconColor, id, titleExtra, className }: {
   icon?: LucideIcon; title: ReactNode; desc?: ReactNode; actions?: ReactNode; iconColor?: string; id?: string; titleExtra?: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="km-card-head">
+    <div className={cx("km-card-head", className)}>
       {Icon && <Icon className="km-card-head__icon" aria-hidden="true" style={iconColor ? { color: iconColor } : undefined} />}
       <div className="km-card-head__text">
         <h2 className="km-card-title" id={id}>{title}{titleExtra}</h2>

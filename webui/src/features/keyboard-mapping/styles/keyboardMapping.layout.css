@@ -70,6 +70,12 @@
 .km-toolbar__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; }
 
 .km-insp__cats { display: flex; flex-direction: column; gap: 8px; }
+/* a short form of a long name, used where the inspector becomes five narrow columns */
+.km-short { display: none; }
+.km-cat__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.km-row__name { display: block; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left;
+  cursor: pointer; border-radius: 4px; }
+button.km-row__name:focus-visible { outline: 2px solid #C084FC; outline-offset: 2px; }
 .km-insp__selected { margin-bottom: 12px; }
 .km-insp__selected-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .km-insp__selected-key { min-width: 46px; height: 34px; font-size: 13px; }
@@ -97,6 +103,8 @@
 .km-import-card__text { flex: 1 1 260px; min-width: 0; }
 .km-import-card__text h3 { margin: 0; font-size: var(--fs-card-title); font-weight: 600; }
 .km-import-card__text p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+.km-import-card__buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.km-area-board { padding: 14px 12px 12px; }
 
 /* ------------------------------------------------------------------------------------------------ Tab 2: Actions & Bindings (8.1) */
 .km-ab-grid {

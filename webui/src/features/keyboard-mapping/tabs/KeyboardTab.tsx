@@ -1,7 +1,7 @@
 /* Tab 1, Keyboard (spec 7; references 01 and 02). DOM order follows the compact flow (toolbar, keyboard, inspector,
    hotbar, import); the desktop grid places the inspector in the right column. */
 import { useCallback } from "react";
-import { FlaskConical, ImageUp, Info, Upload } from "lucide-react";
+import { FlaskConical, ImageUp, Info, ScanLine, Upload } from "lucide-react";
 import { ActionBindingsPanel } from "../components/ActionBindingsPanel";
 import { HotbarPreview } from "../components/HotbarPreview";
 import { KeyboardBoard } from "../components/KeyboardBoard";
@@ -27,8 +27,8 @@ export function KeyboardTab() {
       <ActionBindingsPanel />
       <Card className="km-area-hotbar km-hotbar-card" aria-labelledby="km-hotbar-title">
         <CardHead icon={FlaskConical} id="km-hotbar-title" title="Hotbar Preview" iconColor="var(--text-secondary)"
-          actions={<span className="km-small">What the draft assigns to keys 1–0.</span>} />
-        <HotbarPreview bindings={d.draft.bindings} />
+          className="km-hotbar-card__head" actions={<span className="km-small">What the draft assigns to keys 1–0.</span>} />
+        <HotbarPreview bindings={d.draft.bindings} size="wide" />
         <div className="km-hotbar-help">
           <div className="km-hotbar-help__title"><Info aria-hidden="true" />Hotbar Tip</div>
           Each slot shows the action bound to its key. The in-game hotbar position never proves which key a slot uses.
@@ -41,7 +41,11 @@ export function KeyboardTab() {
           <h3 id="km-import-title">Import Keyboard Screenshot</h3>
           <p>Review bindings from a locally selected image.</p>
         </div>
-        <Btn variant="primary" icon={Upload} size="lg" onClick={() => ui.goTab("import", { pickFile: true })}>Import Screenshot</Btn>
+        <div className="km-import-card__buttons">
+          <Btn variant="primary" icon={Upload} size="lg" onClick={() => ui.goTab("import", { pickFile: true })}>Import Screenshot</Btn>
+          <Btn size="lg" icon={ScanLine} tipText="Opens Import / Scan with the labelled demonstration items. No recognition runs in this prototype."
+            onClick={() => { if (!state.detected.length) dispatch({ type: "detected/load" }); ui.goTab("import"); }}>Review Demo Items</Btn>
+        </div>
       </Card>
     </div>
   );

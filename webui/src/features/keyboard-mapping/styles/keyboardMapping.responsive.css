@@ -35,8 +35,22 @@
   }
   .km-toolbar { padding: 8px 12px; min-height: 50px; }
   .km-toolbar__select { width: 240px; }
-  .km-insp__cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 8px; }
+  /* the five categories in one row of compact cards (reference 02); a row's name selects it, and the selected-key
+     panel above the cards offers Edit / Clear, so the per-row pencil is not needed here */
+  .km-insp__cats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: start; }
+  .km-insp .km-long { display: none; }
+  .km-insp .km-short { display: inline; }
+  .km-insp__cats .km-row__edit { display: none; }
+  .km-insp .km-cat__head { min-height: 30px; padding: 0 8px; gap: 6px; font-size: 13px; }
+  .km-insp .km-cat__head > svg:first-child { width: 16px; height: 16px; }
+  .km-insp .km-cat__chev { width: 14px; height: 14px; }
+  .km-insp .km-cat__list { padding: 2px 4px 4px; }
+  .km-insp .km-row { gap: 6px; padding: 0 3px; font-size: 12px; }
+  .km-insp .km-row__icon { width: 14px; height: 14px; }
+  .km-insp .km-row .km-pill { min-width: 34px; height: 21px; padding: 0 5px; font-size: 10.5px; }
+  .km-key__icon { width: 17px; height: 17px; }
   .km-slot { --slot: 46px; }
+  .km-hotbar--wide .km-slot__box { max-width: 48px; }
 
   .km-ab-grid { grid-template-columns: minmax(0, 1fr); }
   .km-ab-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
@@ -96,6 +110,7 @@
   .km-tab svg { display: none; }
   .km-toolbar__select { width: 100%; }
   .km-toolbar__actions { margin-left: 0; }
+  .km-insp__cats { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
   .km-ab-side { grid-template-columns: minmax(0, 1fr); }
   .km-plib__list { grid-template-columns: minmax(0, 1fr); }
   .km-pdetails__form { grid-template-columns: minmax(0, 1fr); }

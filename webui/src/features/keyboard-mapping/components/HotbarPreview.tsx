@@ -9,11 +9,13 @@ import { ActionIcon } from "./icons";
 import { cx, tip } from "./primitives";
 
 export const HotbarPreview = memo(function HotbarPreview({ bindings, size = "md", changed, label = "Hotbar preview" }: {
-  bindings: readonly KeyboardBindingDraft[]; size?: "md" | "fit"; changed?: ReadonlySet<string>; label?: string;
+  /** "wide": one row of ten slots sharing the card width (the Keyboard tab); "fit": the same in a narrow side panel */
+  bindings: readonly KeyboardBindingDraft[]; size?: "md" | "fit" | "wide"; changed?: ReadonlySet<string>; label?: string;
 }) {
   const slots = hotbarSlots(bindings);
   return (
-    <ol className={cx("km-hotbar", size === "fit" && "km-hotbar--fit")} aria-label={label} style={{ listStyle: "none", margin: 0, padding: 0 }}>
+    <ol className={cx("km-hotbar", size !== "md" && "km-hotbar--fit", size === "wide" && "km-hotbar--wide")} aria-label={label}
+      style={{ listStyle: "none", margin: 0, padding: 0 }}>
       {slots.map((s) => {
         const b = s.bindings[0];
         const text = s.conflict ? `Key ${s.label}: conflict — ${s.bindings.map((x) => x.label).join(" and ")}`

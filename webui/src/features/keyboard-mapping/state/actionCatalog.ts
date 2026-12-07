@@ -31,8 +31,8 @@ export const ACTIONS: readonly ActionDef[] = [
   a("move.right", "movement", "Move Right", "arrow-right", "Walk to the right."),
   a("move.jump", "movement", "Jump", "jump", "Jump in place or while walking."),
   a("combat.attack", "combat", "Attack / Main Skill", "sword", "Primary attack or skill.", { short: "Attack / Main" }),
-  a("combat.secondary", "combat", "Secondary Skill", "swords", "Secondary attack or skill."),
-  a("combat.loot", "combat", "Pick Up Loot", "hand", "Pick up items from the ground."),
+  a("combat.secondary", "combat", "Secondary Skill", "swords", "Secondary attack or skill.", { short: "Secondary" }),
+  a("combat.loot", "combat", "Pick Up Loot", "hand", "Pick up items from the ground.", { short: "Loot" }),
   a("potion.hp", "potions", "HP Potion", "potion-red", "Restore HP."),
   a("potion.mp", "potions", "MP Potion", "potion-blue", "Restore MP."),
   a("potion.buff", "potions", "Buff Potion", "potion-gold", "A temporary buff."),
@@ -41,10 +41,10 @@ export const ACTIONS: readonly ActionDef[] = [
   a("skill.2", "skills", "Skill Slot 2", "skill-flame", "Assignable skill slot."),
   a("skill.3", "skills", "Skill Slot 3", "skill-swirl", "Assignable skill slot."),
   a("skill.4", "skills", "Skill Slot 4", "skill-ice", "Assignable skill slot."),
-  a("app.startStop", "app-control", "Start / Stop Bot", "play", "Start or stop the bot (prototype label only)."),
-  a("app.pause", "app-control", "Pause / Resume", "pause", "Pause or resume (prototype label only)."),
-  a("app.settings", "app-control", "Open Settings", "settings", "Open the settings page (prototype label only)."),
-  a("app.overlay", "app-control", "Show / Hide Overlay", "monitor", "Toggle the overlay (prototype label only)."),
+  a("app.startStop", "app-control", "Start / Stop Bot", "play", "Start or stop the bot (prototype label only).", { short: "Start / Stop" }),
+  a("app.pause", "app-control", "Pause / Resume", "pause", "Pause or resume (prototype label only).", { short: "Pause" }),
+  a("app.settings", "app-control", "Open Settings", "settings", "Open the settings page (prototype label only).", { short: "Settings" }),
+  a("app.overlay", "app-control", "Show / Hide Overlay", "monitor", "Toggle the overlay (prototype label only).", { short: "Overlay" }),
 ];
 
 export const ACTION_BY_ID: ReadonlyMap<string, ActionDef> = new Map(ACTIONS.map((x) => [x.id, x]));

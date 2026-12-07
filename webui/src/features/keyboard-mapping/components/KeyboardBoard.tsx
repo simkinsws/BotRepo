@@ -33,7 +33,9 @@ const KeyboardKey = memo(function KeyboardKey({ k, visual, conflict, iconId, tip
       {conflict && <span className="km-key__warn" aria-hidden="true"><TriangleAlert /></span>}
     </>
   );
+  // a legend longer than about three characters per key unit gets the small label size, so it is never cut off
   const common = { className: "km-key", "data-cat": visual, "data-assigned": assigned ? "true" : undefined,
+    "data-small": k.label.length > Math.floor(k.w * 3.5) ? "true" : undefined,
     "data-selected": selected ? "true" : undefined, "data-conflict": conflict ? "true" : undefined };
   if (!interactive) {
     return <div className="km-key-wrap" style={style}><span {...common} {...tip(tipText)} role="img" aria-label={tipText}>{content}</span></div>;
