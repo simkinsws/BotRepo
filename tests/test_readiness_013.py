@@ -88,6 +88,31 @@ def item(rep, iid):
     return next(i for i in rep["items"] if i["id"] == iid)
 
 
+NO_DATA = ("Smart Patrol cannot start: No monster data for this map: combat cannot work here - switch Combat off or "
+           "choose another map. No input is sent.")
+# monster id -> (maps, {frame: usable}); default: FSOE ok, HHG1 partial, HHG2 no usable reference
+CATALOG = {"100": ([FSOE, HHG1], {"a": True, "b": False}), "200": ([HHG1], {"a": False}), "300": ([HHG2], {"a": False})}
+
+
+def make_catalog(root, spec=CATALOG, built=True):
+    """A synthetic R-B8 catalog folder (<monster id>/meta.json + RGBA sprites: opaque = a usable reference, fully
+    transparent = none) and, when built, its cache written by the REAL rb8.catalog.Catalog.load. (src, cache)."""
+    import cv2
+    import numpy as np
+    from rb8 import catalog as RC
+    src, cache = Path(root) / "catalog", Path(root) / "cache"
+    for mid, (maps, frames) in spec.items():
+        d = src / mid; d.mkdir(parents=True)
+        (d / "meta.json").write_text(json.dumps({"name": f"monster {mid}", "frames": list(frames), "maps": maps}),
+                                     encoding="utf-8")
+        for fr, usable in frames.items():
+            a = np.zeros((24, 24, 4), np.uint8); a[..., :3] = (40, 120, 200); a[..., 3] = 255 if usable else 0
+            cv2.imwrite(str(d / f"{fr}.png"), a)
+    if built:
+        RC.Catalog(src, cache).load()
+    return src, cache
+
+
 class TestContract(_Store):
     def test_shape_ids_levels_and_json(self):
         rep = self.report(development())
@@ -306,6 +331,86 @@ class TestCapabilities(_Store):
         self.assertIn("HP potion 'delete' below 50 %", k["evidence"])
         self.assertEqual(item(self.report(development(), resolved=None), "keys")["status"], RD.NOT_VERIFIED)
 
+    def test_f12_in_the_session_keys_is_refused(self):
+        """Review minor 5: F12 is the emergency stop; a configuration that would press it blocks the Start."""
+        res = self.resolved(combat=False)
+        for k in ("f12", "F12"):
+            with self.subTest(k=k):
+                rep = self.report(development(), resolved=replace(res, session_keys=tuple(res.session_keys) + (k,)))
+                keys = item(rep, "keys")
+                self.assertEqual((keys["status"], keys["fix"]), (RD.ACTION, "keys"))
+                self.assertEqual(keys["reason"], "F12 is reserved for the emergency stop")
+                self.assertEqual(rep["blocking"], ["keys"])
+                self.assertEqual(RD.refusal(rep), ("Smart Patrol cannot start: F12 is reserved for the emergency stop "
+                                                   "- open Setup > Keys. No input is sent.", "keys"))
+
+
+class TestMonsterCatalog(_Store):
+    """Review M-1: monster data read-only from the R-B8 catalog's map index and cache (readiness.catalog_status)."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.root, True)
+
+    def test_the_status_matches_the_real_catalog(self):
+        from rb8 import catalog as RC
+        src, cache = make_catalog(self.root)
+        cat = RC.Catalog(src, cache).load()
+        for m, want in ((FSOE, "ok"), (HHG1, "partial"), (HHG2, "no_usable_references"), ("103000000", "unknown_map"),
+                        ("abc", "invalid_map_id")):
+            with self.subTest(m=m):
+                got, ev = RD.catalog_status(src, cache, m)
+                self.assertEqual((got, cat.references_for_map(m)[0]), (want, want))
+                self.assertTrue(ev)
+
+    def test_without_a_current_cache_a_listed_map_is_not_verified_and_nothing_is_written(self):
+        src, cache = make_catalog(self.root, built=False)
+        self.assertEqual(RD.catalog_status(src, cache, FSOE)[0], "listed")
+        self.assertEqual(RD.catalog_status(src, cache, "103000000")[0], "unknown_map")   # the index alone suffices
+        self.assertFalse(cache.exists())                                  # read-only: no cache was built
+        before = sorted((p.relative_to(src).as_posix(), p.stat().st_mtime_ns) for p in src.rglob("*"))
+        from rb8 import catalog as RC
+        RC.Catalog(src, cache).load()
+        self.assertEqual(RD.catalog_status(src, cache, FSOE)[0], "ok")
+        png = src / "100" / "a.png"; st = png.stat()
+        os.utime(png, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))   # the catalog changed since the cache
+        self.assertEqual(RD.catalog_status(src, cache, FSOE)[0], "listed")
+        self.assertEqual(RD.catalog_status(src, cache, HHG2)[0], "no_usable_references")   # its files are unchanged
+        self.assertEqual(len(before), len(list(src.rglob("*"))))
+        with self.assertRaises(OSError):                                  # the catalog itself cannot be read
+            RD.catalog_status(self.root / "missing", cache, FSOE)
+
+    def test_readiness_and_the_combat_row(self):
+        dirs = make_catalog(self.root)
+        p = development()
+        rep = self.report(p, monster_catalog=dirs)                        # FSOE: references
+        md, c = item(rep, "monster_data"), item(rep, "cap_combat")
+        self.assertEqual((md["status"], md["level"]), (RD.READY, RD.MANDATORY))
+        self.assertIn("1 of 1 monster(s) listing map 100040000 have usable references", md["evidence"])
+        self.assertEqual((c["status"], c["effective"]), (RD.READY, True)); self.assertTrue(rep["start_ok"])
+        rep = self.report(p, monster_catalog=dirs, map_id=HHG1, resolved=self.resolved(mid=HHG1))   # partial
+        self.assertEqual(item(rep, "monster_data")["status"], RD.READY)
+        for m in (HHG2, "103000000"):                                     # no usable reference / not in the catalog
+            with self.subTest(m=m):
+                rep = self.report(p, monster_catalog=dirs, map_id=m, resolved=self.resolved(mid=m))
+                self.assertEqual((item(rep, "monster_data")["status"], rep["blocking"]), (RD.ACTION, ["monster_data"]))
+                self.assertEqual(RD.refusal(rep), (NO_DATA, None))
+                self.assertEqual(item(rep, "cap_combat")["status"], RD.ACTION)
+                rep = self.report(p, monster_catalog=dirs, map_id=m, resolved=self.resolved(mid=m, combat=False))
+                self.assertEqual((item(rep, "monster_data")["status"], item(rep, "monster_data")["level"],
+                                  rep["start_ok"]), (RD.UNAVAILABLE, RD.OPTIONAL, True))
+        bare = make_catalog(self.root / "bare", built=False)              # never loaded on this computer
+        rep = self.report(p, monster_catalog=bare)
+        self.assertEqual((item(rep, "monster_data")["status"], rep["start_ok"]), (RD.NOT_VERIFIED, True))
+        self.assertEqual(item(rep, "cap_combat")["status"], RD.NOT_VERIFIED)
+        rep = self.report(p, monster_catalog=(self.root / "missing", self.root / "c"))   # unreadable catalog
+        md = item(rep, "monster_data")
+        self.assertEqual((md["status"], md["reason"], rep["start_ok"]),
+                         (RD.NOT_VERIFIED, "The monster catalog could not be read", True))
+        loaded = SimpleNamespace(cat=SimpleNamespace(references_for_map=lambda mid: ("unknown_map", [])), error=None)
+        rep = self.report(p, monster_catalog=dirs, rb8=loaded)            # a loaded catalog answers first
+        self.assertEqual(rep["blocking"], ["monster_data"])
+
 
 class TestFeetNameDependency(unittest.TestCase):
     """The name offset is stored relative to the feet; when the feet change, the name keeps its place under the head."""
@@ -506,8 +611,16 @@ class TestStartGate(_Panel):
                                                       "input is sent.")
         self.nothing_built()
 
+    def catalog(self, f, **kw):
+        """The panel's R-B8 folders -> a synthetic catalog (the real one is the lab's or the bundled copy)."""
+        root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, root, True)
+        dirs = make_catalog(root, **kw)
+        f._rb8_dirs = lambda: dirs
+        return dirs
+
     def test_the_panel_report_for_the_wizard(self):
         w = self.make(); f = w.farm
+        self.catalog(f, built=False)                                      # never loaded: references not checked
         rep = f.sp_readiness()                                            # no argument: everything found here
         json.loads(json.dumps(rep))
         self.assertTrue(rep["start_ok"], rep["blocking"])
@@ -515,10 +628,25 @@ class TestStartGate(_Panel):
         self.assertEqual(item(rep, "hp_bar")["status"], RD.READY)        # read on the capture's latest picture
         self.assertEqual(item(rep, "keys")["status"], RD.READY)
         self.assertEqual(item(rep, "monster_data")["status"], RD.NOT_VERIFIED)   # nothing loaded for readiness
+        self.catalog(f)                                                   # a cache from an earlier load
+        self.assertEqual(item(f.sp_readiness(), "monster_data")["status"], RD.READY)
         self.shaped(w, feet_offset=0, name_dy=66)
         rep = f.sp_readiness()
         self.assertEqual(rep["blocking"], ["character_feet"])
         self.assertEqual(item(rep, "cap_combat")["reason"], "On - NOT READY: Character feet not calibrated")
+
+    def test_combat_on_a_map_without_monster_references_is_refused(self):
+        """Review M-1 (a): the customer configuration has no loaded R-B8; the catalog's index decides at Start."""
+        w = self.make(); f = w.farm
+        src, cache = self.catalog(f, spec={"300": ([HHG2], {"a": True})})   # FSOE is in no monster's map list
+        self.calls.clear()
+        f.start_farm()
+        self.assertEqual(self.warned.call_args[0][0], NO_DATA)
+        self.nothing_built()
+        self.assertFalse(any(c.startswith("rb8") for c in self.calls), self.calls)   # nothing loaded for it
+        self.catalog(f)                                                   # FSOE has references: Start goes on
+        run = self.started()
+        self.assertEqual(run.map_id, FSOE); f.stop_farm()
 
     def test_a_map_identity_error_is_shown_not_hidden(self):
         """Review minor 4: an exception reading the map identity is the map item's error, not a silent 'no map'."""
