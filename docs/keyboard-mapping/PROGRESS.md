@@ -4,15 +4,32 @@ Branch `ui/keyboard-mapping-redesign` (base 09a87dd; spec and references at 6b0c
 separate from the active 0.1.1 milestone. New files only; nothing in the production build imports the module.
 
 ## Done
-- Read the spec, the eight references and the existing webui.
+- Pure logic: 104-key layout, action catalog, fixtures, validation, selectors, image checks, reducer (3030e70).
+- Tokens, primitives, scoped CSS, page, tabs, preview shell, preview Vite config and HTML entry (3030e70).
+- Tab 1 Keyboard (3030e70); tab 2 Actions & Bindings (736b285); tab 3 Profiles and the profile dialogs (ed2267f);
+  tab 4 Import / Scan and the Edit Item dialog (2393619); fixture tests (83096f2).
+- Node tests: 29 / 29 pass (`node --test tests/keyboard-mapping-*.test.ts`). `npm run typecheck` passes.
+
+## Waiting
+- Rendering: `f13c_logs/REGRESSION_STATUS.txt` read RUNNING at every check so far, so no server was started and no
+  screenshot was taken (resource rule). The early Keyboard checkpoint (01 / 02) is captured as soon as it reads IDLE.
 
 ## Next
-1. Pure logic (layout, catalog, fixtures, validation, selectors, image checks, reducer) and node tests.
-2. Tokens, primitives and CSS.
-3. Page, tabs, preview shell, preview Vite config and HTML entry.
-4. The four tabs.
-5. Screenshots, comparison against the references, fixes.
+1. Keyboard checkpoint screenshots 01 / 02, comparison, commit.
+2. Screenshots 03-08, comparison against the references, fixes.
+3. Responsive matrix (scratch folder, not committed).
+4. `npm test` and `npm run build` once; confirm only new paths changed.
 
 ## Decisions and deviations (kept up to date)
 - Heading and tabs span the full content width on every tab (spec 7.1: the Action Bindings panel aligns with the top of
   the keyboard content). Several references put the right column beside the heading; the spec wins.
+- Reference controls without a real function are omitted or disabled with "Not available in this prototype":
+  Profiles: Client Type, Map Category, Auto backup, Safe mode, Use overlay, Archive, Quick Compare and the "Last
+  updated / Created by / Linked route" box are omitted; "Apply to Current Session" is disabled. Import: OCR, cooldown
+  detection, numeric-key preference and the confidence slider are omitted; one "Automatic recognition" row is shown
+  disabled with its reason.
+- Profiles library filters are All / Editable / System (the references' Favorites / Recent have no data behind them).
+- Version History is a labelled fixture ("Fixture" badge, "Fixture entry 1-3", no dates or revision numbers).
+- Import: no recognition engine. Loading an image shows the demonstration items with "Demo result — manual review
+  required."; the demonstration image is an original HTML illustration labelled "Demonstration image — not a
+  screenshot". No confidence percentages anywhere.
