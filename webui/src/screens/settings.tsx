@@ -30,9 +30,9 @@ function CharacterCard({ ch }: { ch: any }) {
         {!!ch.conflicts?.length && <div className="mt-2 text-[12.5px] text-warning">Other character calibrations were found in: {ch.conflicts.join(", ")} - kept there, not used. Recalibrate if the wrong one was chosen.</div>}
         {ch.calibrated && !ch.in_use && <div className="mt-2 text-[12.5px] text-warning">The open set-up has a different character than the saved profile - Save setup to keep it, or reopen the map to use the saved one.</div>}
         <div className="mt-3 flex flex-wrap gap-2">
-          <ActionButton label="Calibrate character..." icon={UserRound} cmd="ui.open_dialog" args={{ name: "calibration" }} />
+          <ActionButton label="Calibrate character..." icon={UserRound} cmd="calib.open" />
           <ActionButton label="Save setup" icon={Save} cmd="setup.save" /></div>
-        <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration window (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
+        <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration screen (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
       </>}
     </Section>
   );

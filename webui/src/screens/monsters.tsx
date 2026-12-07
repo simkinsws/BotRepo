@@ -1,4 +1,5 @@
-/* Monsters: the monsters this setup hunts. The Monster Wizard and calibration open their own windows for now. */
+/* Monsters: the monsters this setup hunts. The Monster Wizard and calibration open as full-window screens of this page
+   (monster.open / calib.open, screens/calibration). */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Save, ScanSearch, Wand2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -10,12 +11,12 @@ export function MonstersScreen({ d, nearby }: { d: any; nearby: string | null })
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <ActionButton label="Open Monster Wizard" icon={Wand2} cmd="ui.open_dialog" args={{ name: "monster_wizard" }} />
-        <ActionButton label="Open calibration" icon={ScanSearch} cmd="ui.open_dialog" args={{ name: "calibration" }} />
+        <ActionButton label="Open Monster Wizard" icon={Wand2} cmd="monster.open" />
+        <ActionButton label="Open calibration" icon={ScanSearch} cmd="calib.open" />
         <ActionButton label="Save setup" icon={Save} cmd="setup.save" />
         <span className="ml-auto text-[13px] text-muted">{d.list.length} configured · {d.hunted} hunted{nearby ? ` · now: ${nearby}` : ""}</span>
       </div>
-      <div className="text-[12px] text-faint">The Wizard and calibration open in their own windows and need a picture of the game (Connect first). To change or remove a monster, use Open calibration.</div>
+      <div className="text-[12px] text-faint">The Wizard and calibration need a picture of the game (Connect first). To change or remove a monster, use Open calibration.</div>
       {d.list.length === 0 ? <Missing what="No monsters configured for this setup" /> :
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(190px,1fr))]">{d.list.map((m: any) => (
           <Card key={m.name} className="p-3">
