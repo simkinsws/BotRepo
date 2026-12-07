@@ -5,7 +5,8 @@ The session settings the user chooses in a UI, held once, without Qt:
 - "I'm watching the game";
 - detection overlay and map geometry display;
 - attack key, attack range, platform tolerance;
-- phone alert channel.
+- phone alert channel;
+- the game client (Automatic / Cosmic / Classic; saved by msbot.client).
 
 The controller (FarmPanel / MainWindow) reads these values from here. The existing Qt widgets are BOUND to the
 model (msbot/ui/settings_binding.py) and remain the only writers: a widget change updates the model synchronously,
@@ -48,6 +49,10 @@ SPEC = {
     "attack_range_px": (_int_in(5, 600), 120),
     "platform_tol_px": (_int_in(0, 100), 12),
     "alert_topic": (lambda v: isinstance(v, str), ""),
+    # Which game client: "auto" (by the game window's size: 800x600 Cosmic, 1366x768 Classic) or the user's manual
+    # choice. The rule, its persistence (config.json) and the binding are msbot.client (CHOICES, bind); this entry only
+    # holds the value for the pages. It decides how the game looks, never whether input is allowed.
+    "game_client": (lambda v: v in ("auto", "cosmic", "classic"), "auto"),
     # May this session write diagnostic recordings to disk (screenshots, frame crops, session measurements)?
     # Never saved to a file. Its start value comes from msbot.release.recording_default(): True in the development /
     # lab configuration (recordings as before). In the customer / release configuration it is False and nothing can

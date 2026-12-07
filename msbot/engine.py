@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 import statistics
 from collections import deque
 
+from . import client as game_client
 from .observation import CaptureStatus, MinimapObs, MonsterObs, Observation, PlayerObs, Status
 from .perception.character import TRACK_R, detect_character
 from .perception.minimap import MinimapLock, find_marker
@@ -413,7 +414,7 @@ class PerceptionEngine:
             mm = MinimapObs(rect, source, age)
         lm = self._last_marker
         near = lm[0] if lm is not None and now - lm[1] <= MARKER_HINT_S else None
-        style = "cosmic" if os.environ.get("MSBOT_LAB") == "1" else "classic"   # Cosmic marker looks different
+        style = game_client.variant()                    # "cosmic" | "classic": the Cosmic marker looks different
         pos, st, det = find_marker(img, mm.rect, cfg, near, style)
         if pos is not None:
             self._last_marker = (pos, now)

@@ -22,7 +22,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import library, release
+from . import client as game_client, library, release
 from .config import (UNKNOWN_MAP_ID, PROJECT_DIR, CharacterConfig, ConfigStore, MinimapConfig, MonsterConfig, Profile, VitalsConfig,
                      _build, monster_key)
 
@@ -61,12 +61,21 @@ class MapPack:
     monsters: tuple = ()                                   # tuple[MonsterConfig]
     farm: dict = field(default_factory=dict, compare=False, hash=False)
     templates: dict = field(default_factory=dict, compare=False, hash=False)
-    title: object = field(default=None, compare=False, hash=False)
+    titles: dict = field(default_factory=dict, compare=False, hash=False)  # client ("cosmic" / "classic") -> title
+    title_client: str = field(default=None, compare=False, hash=False)    # set: this client's title only (lab launcher)
     preview: object = field(default=None, compare=False, hash=False)
     photos: dict = field(default_factory=dict, compare=False, hash=False)     # monster name -> photo for the list
     status: str = "tested"                                 # "draft" = built from recordings, not tested in the game
     minimap_roi: tuple = None                              # (x1, y1, x2, y2): where this map's minimap window is, so
                                                            # scenery near it is never taken for the minimap (optional)
+
+    @property
+    def title(self):
+        """The minimap title of the game client the bot is looking at (msbot.client.variant(), read now: a window
+        identified after the packs were loaded still gets its own titles): Cosmic = lab_titles/<id>.png, Classic =
+        the pack's title.png; None = none for that client. A pack loaded by the lab launcher keeps the Cosmic title
+        (title_client): the launcher's forcing holds for the whole process."""
+        return self.titles.get(self.title_client or game_client.variant())
 
     @property
     def label(self):
@@ -123,10 +132,11 @@ def load_pack(d, lib=None):
         roi = tuple(int(v) for v in roi)
     if status not in ("draft", "tested"):
         raise ValueError(f"map {d.name}: status must be 'draft' or 'tested', not {status!r}")
-    title = _img(LAB_TITLES / f"{d.name}.png") if lab_mode() else _img(d / "title.png")
+    titles = {game_client.COSMIC: _img(LAB_TITLES / f"{d.name}.png"), game_client.CLASSIC: _img(d / "title.png")}
     return MapPack(id=d.name, name=j["name"], region=j.get("region", ""), version=int(j.get("version", 1)),
                    notes=j.get("notes", ""), monsters=mons, farm=farm, templates=tpl,
-                   title=title, preview=_img(d / "preview.png"),
+                   titles=titles, title_client=game_client.COSMIC if game_client.lab_forced() else None,
+                   preview=_img(d / "preview.png"),
                    photos={m.name: im for m in mons
                            if (im := _img(d / "photos" / f"{m.name}.png")) is not None or
                            (im := lib_photos.get(m.name)) is not None},

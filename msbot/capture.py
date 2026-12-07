@@ -1,7 +1,7 @@
 """Capture of the MapleStory client area (Windows) or of screenshot files. Read-only: no input is ever sent.
 
-Every grab returns a Frame with a CaptureStatus. Only status OK frames (1366x768, not minimized, not blank) are
-passed to perception; anything else is shown in the UI with the reason and perception is SKIPPED."""
+Every grab returns a Frame with a CaptureStatus. Only status OK frames (1366x768 or 800x600, not minimized, not
+blank) are passed to perception; anything else is shown in the UI with the reason and perception is SKIPPED."""
 import ctypes
 import itertools
 import logging
@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import client as game_client
 from .config import GAME_H, GAME_W, game_sizes
 from .observation import CaptureStatus
 
@@ -220,11 +221,14 @@ class WindowSource:
         return f"window '{self.title}'" + (f" (0x{self.hwnd:X})" if self.hwnd else "")
 
     def grab(self):
+        """One frame of the client area. The measured client size also identifies the game client (msbot.client):
+        no window = unknown; a minimized window keeps the last measurement (the same window is still there)."""
         api = self.api
         if self.hwnd is None or not api.exists(self.hwnd):
             found = api.find(self.title)
             if not found:
                 self.hwnd = None
+                game_client.observe(None)
                 return _frame(None, CaptureStatus.WINDOW_NOT_FOUND, f"no visible window with '{self.title}' in its title",
                               source=self.description)
             self.hwnd = self._choose(found)
@@ -233,7 +237,9 @@ class WindowSource:
         rect = api.client_rect(self.hwnd)
         fg = api.is_foreground(self.hwnd)
         if rect is None or rect[2] <= 1 or rect[3] <= 1:
+            game_client.observe(None)
             return _frame(None, CaptureStatus.CAPTURE_FAILED, f"client area unavailable ({rect})", fg, self.description)
+        game_client.observe(rect[2:])
         left, top, w, h = rect
         try:
             img = api.grab((left, top, left + w, top + h))

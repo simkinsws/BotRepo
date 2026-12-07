@@ -1,13 +1,50 @@
-/* Settings: an overview of what the bot is set to, the character profile and the lab-only R-B8 diagnostics switch. */
+/* Settings: an overview of what the bot is set to, the game client, the character profile and the lab-only R-B8
+   diagnostics switch. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { Plug, Save, ScanSearch, ScrollText, Settings, UserRound } from "lucide-react";
+import { MonitorCog, Plug, Save, ScanSearch, ScrollText, Settings, UserRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { KV, Section, human, num, yes } from "@/components/common";
-import { ActionButton } from "@/components/controls";
+import { ActionButton, useCtl } from "@/components/controls";
+import { act } from "@/bridge/client";
+import { Choice } from "@/screens/calibration/shared";
 
 const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack" };
+
+/* Game client: the app identifies it by the game window's size (msbot.client); the choice here overrides that.
+   It changes how the game is read (minimap marker, map titles) - never whether keys may be pressed. */
+const CLIENT_CHOICES: [string, string][] = [["auto", "Automatic (by window size)"], ["cosmic", "Cosmic (800x600)"], ["classic", "Classic (1366x768)"]];
+const CLIENT_NAME: Record<string, string> = { cosmic: "Cosmic", classic: "Classic" };
+const CLIENT_SOURCE: Record<string, string> = { automatic: "Automatic", manual: "Manual", lab: "Lab launcher" };
+
+function identified(c: any): string {
+  if (!c) return "Shown after the app reports it";
+  if (!c.client) return c.size ? `Not identified - window ${c.size[0]}x${c.size[1]} (Classic rules until identified)`
+    : "Not identified yet - connect to the game (Classic rules until then)";
+  const how = CLIENT_SOURCE[c.source] ?? c.source;
+  return `${CLIENT_NAME[c.client] ?? c.client} · ${how}${c.source === "automatic" && c.size ? ` (window ${c.size[0]}x${c.size[1]})` : ""}`;
+}
+
+function GameClientCard({ choice, c }: { choice: string | undefined; c: any }) {
+  const ctl = useCtl();
+  const lab = c?.source === "lab";
+  return (
+    <Section title="Game client" icon={MonitorCog} right={c?.client ? <Badge tone="ok">{CLIENT_NAME[c.client] ?? c.client}</Badge> : <Badge tone="info">Automatic</Badge>}>
+      <KV rows={[["Identified", identified(c)]]} />
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="font-medium">Game client</span>
+        <Choice label="Game client" value={choice ?? null} options={CLIENT_CHOICES} className="w-60"
+          disabled={choice === undefined || lab || !!ctl?.farming}
+          onChange={(v) => void act("Game client", "settings.set", { name: "game_client", value: v })} />
+      </div>
+      <div className="mt-1.5 text-[12px] text-faint">
+        {lab ? "The lab launcher always reads the game as Cosmic." : ctl?.farming ? "Stop farming to change it."
+          : "Automatic reads the game window's size: 800x600 = Cosmic, 1366x768 = Classic. Choose one only if it is identified wrongly. It never changes whether keys may be pressed."}
+      </div>
+    </Section>
+  );
+}
 
 /* The character profile - ONE per data folder, independent of maps; restored at every start. Calibration uses the
    existing native dialog; saving it updates the profile (previous version backed up). */
@@ -69,6 +106,7 @@ export function SettingsScreen({ d }: { d: any }) {
           ["Platform tolerance", `${b.platform_tol_px} px`], ["Phone alerts", b.alert_channel === "set" ? "Channel set (name hidden)" : "Not set"]]} />
         {d.rb8 && <Rb8Row on={!!b.rb8_diagnostics} r={d.rb8} />}
       </Section>
+      <GameClientCard choice={b.game_client} c={d.client} />
       <Section title="Capture and setup" icon={Plug}>
         <KV rows={[["Source", d.capture.source], ["Window title", d.capture.window_title || "-"], ["Screenshot file", yes(d.capture.file, "Chosen", "None")],
           ["Setup (profile)", d.profile]]} />
@@ -79,7 +117,7 @@ export function SettingsScreen({ d }: { d: any }) {
           settings (the farm configuration file) - not changed in the app.</div>
       </Section>
       <Card className="flex items-start gap-2 border-primary/35 bg-primary/5 p-4 text-[13px] text-muted">
-        <Settings className="mt-0.5 size-4 shrink-0 text-primary" />Overview. Change Mode, I'm watching and the overlay on the Dashboard, attack values and edges on Farming, phone alerts on Alerts, capture on Diagnostics. Values come from the bot's settings model and saved farm settings.
+        <Settings className="mt-0.5 size-4 shrink-0 text-primary" />Overview. Change Mode, I'm watching and the overlay on the Dashboard, attack values and edges on Farming, phone alerts on Alerts, capture on Diagnostics, the game client here. Values come from the bot's settings model and saved farm settings.
       </Card>
     </div>
   );

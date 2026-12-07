@@ -27,16 +27,15 @@ log = logging.getLogger("msbot.config")
 # in a frozen build (msbot.release.resource_root). The user's writable data is NOT here: see data_dir().
 PROJECT_DIR = release.resource_root()
 GAME_W, GAME_H = 1366, 768
-TEST_SIZE = (800, 600)          # test-only window size, accepted only with MSBOT_TEST_800X600=1 (run_test_800.cmd)
+CLASSIC_SIZE = (GAME_W, GAME_H)   # MapleStory Classic's window (client area)
+COSMIC_SIZE = (800, 600)          # the Cosmic client's window (client area)
 
 
 def game_sizes():
-    """Client-area sizes the bot accepts. Normally only 1366x768; the test launcher adds 800x600 for a local test
-    client (same pixel size of sprites - a smaller window only shows less of the map)."""
-    sizes = [(GAME_W, GAME_H)]
-    if os.environ.get("MSBOT_TEST_800X600") == "1":
-        sizes.append(TEST_SIZE)
-    return sizes
+    """Client-area sizes the bot accepts, in every configuration: 1366x768 (Classic) and 800x600 (Cosmic). Which
+    client a window is follows from its size (msbot.client). Sprites have the same pixel size in both: the smaller
+    window only shows less of the map. (Before 2026-12-07 800x600 needed a test switch of run_test_800.cmd.)"""
+    return [CLASSIC_SIZE, COSMIC_SIZE]
 NAME_RE = re.compile(r"^[A-Za-z0-9_\- ]{1,40}$")
 UNKNOWN_MAP_ID = "unknown_map"   # Phase 3: the profile of a map without a pack (whole library, Practice only)
 
@@ -208,6 +207,9 @@ def validate(p):
 
 
 # ------------------------------------------------------------------ store
+OWN_APP_KEYS = ("game_client",)    # app settings with their own writer (msbot.client.save -> set_app_value)
+
+
 class ConfigStore:
     def __init__(self, root=None):
         self.root = Path(root) if root else data_dir()
@@ -227,7 +229,27 @@ class ConfigStore:
             return default
 
     def save_app(self, settings):
-        _atomic_write(self.root / "config.json", json.dumps(settings, indent=2))
+        """Write the app settings. Keys in OWN_APP_KEYS keep the file's value: they are written only by set_app_value,
+        so a copy of the settings loaded earlier (the controller keeps one for its whole life) never undoes them."""
+        cur = self._app_file()
+        out = {k: v for k, v in settings.items() if k not in OWN_APP_KEYS}
+        out.update({k: cur[k] for k in OWN_APP_KEYS if k in cur})
+        _atomic_write(self.root / "config.json", json.dumps(out, indent=2))
+
+    def set_app_value(self, key, value):
+        """Write ONE app setting with its own writer (OWN_APP_KEYS), keeping every other value in config.json."""
+        if key not in OWN_APP_KEYS:
+            raise KeyError(f"{key!r} is saved with the other app settings (save_app)")
+        s = self.load_app(); s[key] = value
+        _atomic_write(self.root / "config.json", json.dumps(s, indent=2))
+
+    def _app_file(self):
+        """config.json as saved ({} when missing or unreadable; load_app reports a broken file)."""
+        try:
+            d = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return d if isinstance(d, dict) else {}
 
     # profiles
     def list_profiles(self):
