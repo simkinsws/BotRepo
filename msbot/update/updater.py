@@ -155,7 +155,8 @@ class StagedPackage:
 class Updater:
     def __init__(self, current_version, source, verifiers=None, staging_parent=None, *, withheld=()):
         """`current_version`: the installed version (MAJOR.MINOR.PATCH). `verifiers`: None = the keys built into the
-        application (keys.py; none before M9, so every manifest is refused); otherwise Verifier instances only.
+        application (keys.py: the owner's key from 0.1.2; with none, every manifest is refused); otherwise Verifier
+        instances only.
         `staging_parent`: where staging folders are made (default: the user's temporary folder), resolved once here.
         `withheld`: versions never offered or staged (A5: msbot.update.startup.failed_versions(data), the versions a
         rollback recorded); a newer version is offered as usual.

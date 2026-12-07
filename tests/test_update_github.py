@@ -1,8 +1,8 @@
 """The installed build's update source, GitHub Releases (msbot/update/github.py; V1 Auto Update, F-14 / M9) - OFFLINE.
 
 NOTHING IS FETCHED: urllib's real opener machinery (redirects, error processing) runs with a fake HTTPS handler that
-serves canned answers, or the source gets a fake opener. The keys are ephemeral CNG test keys (tests.update_helpers);
-the built-in key list stays empty. No network, no game, no input."""
+serves canned answers, or the source gets a fake opener. The keys are ephemeral CNG test keys (tests.update_helpers),
+passed explicitly; the built-in list (the owner's public key only) is not used here. No network, no game, no input."""
 import email.message
 import hashlib
 import io

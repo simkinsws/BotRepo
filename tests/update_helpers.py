@@ -2,7 +2,10 @@
 
 CngTestSigner makes an EPHEMERAL ECDSA P-256 key pair with Windows CNG for one test run. The private key exists only
 inside this process (it is never exported or written to disk). It is NOT a release key and is never built into the
-application: tests.test_update_manifest pins msbot.update.keys.TRUSTED_PUBLIC_KEYS.
+application: tests.test_update_manifest pins msbot.update.keys.TRUSTED_PUBLIC_KEYS to RELEASE_PUBLIC_KEY.
+
+RELEASE_PUBLIC_KEY is the owner's update-signing PUBLIC key, built in since 0.1.2. It is repeated here on purpose: a
+change of the built-in key list fails the tests until this pin is changed in the same reviewed commit.
 
 make_junction / make_symlink create links inside a test's temporary folder (skipping where the system forbids it).
 resolving_into / unreachable change only how os.path.realpath resolves one path (a junction-like resolver, M9
@@ -17,6 +20,9 @@ from unittest import mock
 
 _SYSTEM32 = 0x00000800
 _MAGIC_PUBLIC_P256 = 0x31534345
+
+RELEASE_PUBLIC_KEY = ("040632a7c5ba6895971c670d44b4b9d210e5668d80a3bb06c52a45aacc11938dbed463791eece4f908e5f19856716e8446c96e49"
+                      "b75f30d2b3c7256c034319e3c2")
 
 
 def make_junction(target, link):

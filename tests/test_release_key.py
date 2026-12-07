@@ -1,7 +1,8 @@
 """The owner's key tool (release_build/release_key.py; V1 Auto Update, F-14 / M9) - OFFLINE, Windows CNG.
 
 Every key here is a THROWAWAY TEST KEY in a temporary folder outside the checkout, removed after the test; it is never
-the production key and never built in (msbot.update.keys.TRUSTED_PUBLIC_KEYS stays empty). No network, no game."""
+the production key and never built in (msbot.update.keys.TRUSTED_PUBLIC_KEYS holds only the owner's public key, pinned
+as tests.update_helpers.RELEASE_PUBLIC_KEY). No network, no game."""
 import io
 import os
 import struct
@@ -112,10 +113,12 @@ class TestReleaseKey(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("could not be read", text)
 
-    def test_two_keys_differ_and_nothing_is_built_in(self):
+    def test_two_keys_differ_and_neither_is_built_in(self):
+        from tests.update_helpers import RELEASE_PUBLIC_KEY
         a, b = R.generate(self.t / "a.key"), R.generate(self.t / "b.key")
         self.assertNotEqual(a, b)
-        self.assertEqual(K.TRUSTED_PUBLIC_KEYS, ())
+        self.assertEqual(K.TRUSTED_PUBLIC_KEYS, (RELEASE_PUBLIC_KEY,))      # the owner's public key only
+        self.assertFalse(R.built_in(a) or R.built_in(b))
 
 
 if __name__ == "__main__":

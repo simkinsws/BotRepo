@@ -255,13 +255,16 @@ class Signed(unittest.TestCase):
         with self.assertRaises(SignatureError):
             parse_manifest(self.good(), ())
 
-    def test_built_in_keys_are_empty_before_m9_and_never_a_test_key(self):
-        self.assertEqual(keys.TRUSTED_PUBLIC_KEYS, ())
-        self.assertEqual(keys.trusted_verifiers(), ())
+    def test_built_in_key_is_the_owners_and_never_a_test_key(self):
+        from tests.update_helpers import RELEASE_PUBLIC_KEY
+        self.assertEqual(keys.TRUSTED_PUBLIC_KEYS, (RELEASE_PUBLIC_KEY,))   # exactly the owner's public key (0.1.2)
+        built_in = keys.trusted_verifiers()
+        self.assertEqual(len(built_in), 1)                                   # a usable P-256 key (CNG imports it)
+        self.assertIsInstance(built_in[0], CngEcdsaP256Verifier)
         for k in keys.TRUSTED_PUBLIC_KEYS:
             self.assertNotIn(bytes.fromhex(k), (self.signer.public_key, self.other.public_key))
-        with self.assertRaises(SignatureError):
-            parse_manifest(self.good(), keys.trusted_verifiers())
+        with self.assertRaises(SignatureError):                              # a test key's manifest is refused
+            parse_manifest(self.good(), built_in)
 
     def test_signer_returning_a_bad_length_is_refused(self):
         with self.assertRaises(SignatureError):

@@ -38,7 +38,7 @@ GitHub's hosts only; trust is the core's signature check, never the host). A run
 
 Not available (state "idle", error code "unavailable"; check and install refused): a run from source (no installed
 build: install_layout.running_install() is None), no update-signing key built in (keys.TRUSTED_PUBLIC_KEYS empty: the
-core would refuse every manifest; true until the owner's public key is added by a reviewed commit), no update source,
+core would refuse every manifest; true for 0.1.0 and 0.1.1, the owner's public key is built in from 0.1.2), no update source,
 or no user data folder. Nothing is faked; no key is defined here.
 
 Channel "update" (a full payload on every change, and on update.state):

@@ -1,7 +1,8 @@
 """The update package builder (release_build/package_update.py; M9, F-14) - OFFLINE, end to end in temporary folders:
 a fake one-folder build -> package + signed manifest -> verify -> stage -> apply -> the launcher's choice -> the
 application's start hook. Signed with an EPHEMERAL CNG test key (tests.update_helpers; the command line's tests use a
-throwaway key file in the temporary folder); the built-in key list stays empty. The licence texts come from a test
+throwaway key file in the temporary folder); the built-in key list holds only the owner's public key (pinned as
+tests.update_helpers.RELEASE_PUBLIC_KEY), which no test key matches. The licence texts come from a test
 notices folder. Nothing is started, nothing is downloaded, the real %LOCALAPPDATA% is never used."""
 import hashlib
 import json
@@ -131,7 +132,9 @@ class TestPackageContract(PackageCase):
 
 class TestEndToEnd(PackageCase):
     def test_build_verify_stage_apply_start(self):
-        self.assertEqual(K.TRUSTED_PUBLIC_KEYS, ())                        # no build accepts a package signed today
+        from tests.update_helpers import RELEASE_PUBLIC_KEY                 # built in: the owner's key, not this test's
+        self.assertEqual(K.TRUSTED_PUBLIC_KEYS, (RELEASE_PUBLIC_KEY,))
+        self.assertNotIn(self.signer.public_key, [bytes.fromhex(k) for k in K.TRUSTED_PUBLIC_KEYS])
         files = self.package()
         result = self.updater().run(lambda manifest: manifest.version == "1.0.1")
         self.assertEqual(result.status, U.STAGED)
@@ -375,7 +378,9 @@ class TestNoKeyMaterial(unittest.TestCase):
         self.assertFalse(mods & {"msbot.update.keys", "msbot.update.signature", "ctypes"}, mods)
         for word in ("TRUSTED_PUBLIC_KEYS =", "BCrypt"):
             self.assertNotIn(word, text)
-        self.assertEqual(K.TRUSTED_PUBLIC_KEYS, ())
+        from tests.update_helpers import RELEASE_PUBLIC_KEY
+        self.assertEqual(K.TRUSTED_PUBLIC_KEYS, (RELEASE_PUBLIC_KEY,))      # only the owner's public key is built in
+        self.assertNotIn(RELEASE_PUBLIC_KEY, text)                           # and the builder never names it
 
 
 if __name__ == "__main__":
