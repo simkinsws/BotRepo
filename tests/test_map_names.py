@@ -9,6 +9,7 @@ from pathlib import Path
 
 from msbot import geometry_catalog as GC
 from msbot import map_names as MN
+from msbot.map_import import IMPORT_DIR
 
 REPO = GC.ROOT
 SRC = REPO / "names_source"
@@ -81,7 +82,8 @@ class TestRealSource(unittest.TestCase):
 class TestJoin(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.root, True)
-        shutil.copytree(REPO / "source", self.root / "source"); shutil.copy(REPO / "map_names.json", self.root)
+        shutil.copytree(REPO / "source", self.root / "source", ignore=shutil.ignore_patterns(IMPORT_DIR))
+        shutil.copy(REPO / "map_names.json", self.root)
 
     def add_map(self, stem, like="104030001"):
         src = next((self.root / "source").rglob(f"{like}.json")); d = self.root / "source" / "new"; d.mkdir(exist_ok=True)

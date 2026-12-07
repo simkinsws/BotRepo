@@ -114,6 +114,8 @@ class TestDrySession(unittest.TestCase):
         d, = runs.glob("session_*")
         s = json.loads((d / "summary.json").read_text())
         self.assertFalse(s["live"]); self.assertIn("dry run", s["gate"])
+        m = s["map_data"]                                               # the map's WZ semantics (map coverage)
+        self.assertEqual((m["scale"], m["scale_source"], m["ladders"], m["no_fall_down"]), (16.0, "wz", 3, 0))
         g = s["gate_check"]                                             # the start gate's own frames are in the log
         self.assertEqual(g["ok"], g["lock_frame"] is not None and g["confirmed"] >= g["need"])
         self.assertEqual((g["need"], g["of"], g["floor_ok"]), (5, 6, 0.8))

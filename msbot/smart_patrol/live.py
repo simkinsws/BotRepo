@@ -77,8 +77,9 @@ class DryRun:
         if mid is None or not self.catalog.has(mid):
             return False
         e = self.catalog.maps[mid]; root = Path(self.catalog.root)
-        from . import geograph as GG
-        self.ctl = Controller(GG.load(root / e["json"]), self.farm_cfg, SmartPatrolConfig(enabled=True))
+        from . import map_data                    # the map's WZ semantics (scale, ladder / foothold flags) when known
+        geo, farm_cfg, _ = map_data.load(self.catalog, mid, self.farm_cfg)
+        self.ctl = Controller(geo, farm_cfg, SmartPatrolConfig(enabled=True))
         self.reg = RegistrationOffset(root / e["json"], root / e["png"]); self.stats["maps"].add(mid)
         return True
 

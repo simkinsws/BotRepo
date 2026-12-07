@@ -36,6 +36,9 @@ class World:
         self.bounds = (min([0.0] + xs), min([0.0] + ys), max([self.w] + xs), max([self.h] + ys))
         self.geometry_outside_wh = bool(xs) and (min(xs) < 0 or min(ys) < 0 or max(xs) > self.w or max(ys) > self.h)
         self.segs = {}; self.walls = {}
+        # map coverage (2026-12-06): floors whose WZ foothold forbids a down-jump (smart_patrol.map_data); without the
+        # key (no WZ semantics) nothing is forbidden, as before
+        nf = frozenset(j.get("no_fall_down") or ()); self.no_fall = {}
         for i, (x1, y1, x2, y2) in enumerate(j["floors"]):
             p = self.g["platform_of"][i]
             if x1 == x2:
@@ -43,6 +46,8 @@ class World:
                     self.walls.setdefault(p, []).append((x1, min(y1, y2), max(y1, y2)))
             else:
                 self.segs.setdefault(p, []).append((x1, y1, x2, y2) if x1 < x2 else (x2, y2, x1, y1))
+                if i in nf:
+                    self.no_fall.setdefault(p, []).append((min(x1, x2), max(x1, x2)))
         for p in self.segs:
             self.segs[p].sort()
         self.spans = {p: self._spans(s) for p, s in self.segs.items()}
@@ -66,6 +71,11 @@ class World:
         return [tuple(s) for s in out]
 
     # ------------------------------------------------------------------ geometry queries
+    def no_fall_at(self, p, x):
+        """True if a floor of platform p under x forbids a down-jump (WZ forbidFallDown). Conservative: any flagged
+        segment touching x counts."""
+        return any(a - 1e-9 <= x <= b + 1e-9 for a, b in self.no_fall.get(p, ()))
+
     def span_at(self, p, x):
         """the walkable interval of platform p containing x, or None."""
         for a, b in self.spans.get(p, ()):

@@ -193,12 +193,13 @@ class FakeRun:
 
 
 class TestBuildScript(_Tmp):
-    def build(self, argv, tools=True, f08=None, run=None, notices_ok=None):
+    def build(self, argv, tools=True, f08=None, run=None, notices_ok=None, maps=None):
         lines = []
         run = run or FakeRun({release.RB8_CATALOG: self.rb8})
         patches = [mock.patch.object(B, "find_iscc", return_value=Path(r"C:\Inno\ISCC.exe") if tools else None),
                    mock.patch.object(B, "pyinstaller_version", return_value=(6, 11) if tools else None),
-                   mock.patch.object(decisions, "F08_UI_LIBRARY_DECISION", f08)]
+                   mock.patch.object(decisions, "F08_UI_LIBRARY_DECISION", f08),
+                   mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", maps)]
         if notices_ok is not None:
             rep = {"packages": [], "missing_texts": [], "build_tools_missing": [] if notices_ok else ["pyinstaller"],
                    "gpl_ui_library": True, "python_licence": True}
@@ -234,6 +235,24 @@ class TestBuildScript(_Tmp):
             self.assertIn("F08_UI_LIBRARY_DECISION is None", text)
             self.assertEqual(run.calls, [])
 
+    def test_a_distributable_build_is_refused_while_the_map_data_decision_is_open(self):
+        """map coverage: the geometry catalog ships third-party map files and WZ-derived sidecars (rights UNKNOWN)."""
+        for tools in (False, True):
+            rc, text, run = self.build(["--distributable"], tools=tools, f08="decided, 2026-12-10, ref", maps=None,
+                                       notices_ok=True)
+            self.assertEqual(rc, 3); self.assertIn(B.MAP_DATA_REFUSAL, text)
+            self.assertIn("MAP_DATA_DISTRIBUTION_DECISION is None", text); self.assertNotIn(B.F08_REFUSAL, text)
+            self.assertEqual(run.calls, [])
+        for v in (None, "", "  ", 0, True):
+            self.assertFalse(decisions.map_data_recorded(v), v)
+        self.assertTrue(decisions.map_data_recorded("rights established, 2026-12-10, ref"))
+        self.assertFalse(decisions.map_data_recorded())                 # unrecorded: the default on this branch
+
+    def test_an_internal_build_is_still_made_while_the_map_data_decision_is_open(self):
+        rc, text, run = self.build([], f08="decided, 2026-12-10, ref", maps=None)
+        self.assertEqual(rc, 0, text); self.assertIn(B.MAP_DATA_NOT_FOR_DISTRIBUTION, text)
+        self.assertNotIn("/DDistributable=1", run.calls[1][0])
+
     def test_an_internal_build_is_labelled_not_for_distribution(self):
         rc, text, run = self.build([])
         self.assertEqual(rc, 0, text)
@@ -248,9 +267,11 @@ class TestBuildScript(_Tmp):
         self.assertIn("NOT FOR DISTRIBUTION", (self.t / "out" / "dist" / B.APP_FOLDER / B.NOTICES).read_text("utf-8"))
 
     def test_a_distributable_build_needs_the_decision_and_complete_notices(self):
-        rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=False)
+        rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=False,
+                                   maps="decided, 2026-12-10, ref")
         self.assertEqual(rc, 5); self.assertEqual(run.calls, [])
-        rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=True)
+        rc, text, run = self.build(["--distributable"], f08="decided, 2026-12-10, ref", notices_ok=True,
+                                   maps="decided, 2026-12-10, ref")
         self.assertEqual(rc, 0, text)
         self.assertIn("/DDistributable=1", run.calls[1][0]); self.assertNotIn("NOT FOR DISTRIBUTION", text)
 

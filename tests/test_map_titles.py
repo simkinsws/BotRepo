@@ -11,6 +11,7 @@ import cv2
 
 from msbot import geometry_catalog as GC
 from msbot import title_check as TC
+from msbot.map_import import IMPORT_DIR
 from msbot.map_titles import MapTitleStore
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "map_titles"
@@ -45,7 +46,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
         root = self.d / "catalog"
-        shutil.copytree(REPO / "source", root / "source"); shutil.copy(REPO / "map_names.json", root)
+        shutil.copytree(REPO / "source", root / "source", ignore=shutil.ignore_patterns(IMPORT_DIR))   # development maps
+        shutil.copy(REPO / "map_names.json", root)
         for m in self.builtin:
             for sub in ("titles", "title_bands"):
                 (root / sub / "cosmic").mkdir(parents=True, exist_ok=True)

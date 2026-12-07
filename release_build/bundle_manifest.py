@@ -46,8 +46,10 @@ ENTRIES = (
           why="global monster library: msbot.library.LIBRARY_DIR / load_library (hash-checked against manifest.json)"),
     Entry("lab_titles", ("*.png",), why="Cosmic lab minimap titles: msbot.maplib.LAB_TITLES (read with MSBOT_LAB=1)"),
     Entry("geometry_catalog", ("catalog.json", "map_names.json", "pack_links.json", "source/*/*.json",
-                               "source/*/*.png", "titles/*/*.png", "title_bands/*/*.png"),
-          why="map geometry, names and titles: msbot.geometry_catalog.ROOT, msbot.map_names.ROOT"),
+                               "source/*/*.png", "source/*/*/*.json", "source/*/*/*.png", "enrichment/*.json",
+                               "titles/*/*.png", "title_bands/*/*.png"),
+          why="map geometry (incl. msbot.map_import's source/imported/<id>/), its WZ enrichment, names and titles: "
+              "msbot.geometry_catalog.ROOT, msbot.map_names.ROOT"),
     Entry("msbot/assets", ("lie_detector_header.png", "icons/lucide/*.svg", "icons/lucide/LICENSE"),
           why="Lie Detector template (perception.verification.TEMPLATE), Lucide icons (ui.modern.icons.DIR)"),
     Entry(NATIVE_DLL, why="native R-B8 pre-pass (perception.native_match.DLL), SHA-256 pinned", pinned_sha256=True),

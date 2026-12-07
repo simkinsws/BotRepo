@@ -36,6 +36,14 @@ def provider(mid):
     return RegistrationOffset(GC.ROOT / e["json"], GC.ROOT / e["png"])
 
 
+def development_maps():
+    """the catalog maps placed by hand for development (not bulk-imported by msbot.map_import, 2026-12-06): the
+    wrong-map evidence below was established on them; the imported maps' wrong-map rejection is not measured here (a
+    full search per map and frame: hours over the whole catalog)."""
+    from msbot.map_import import IMPORT_DIR
+    return [m for m, e in GC.Catalog(GC.ROOT).maps.items() if not e["json"].startswith(f"source/{IMPORT_DIR}/")]
+
+
 @unittest.skipUnless(STILLS.exists(), "recorded registration stills not available")
 class TestRecordedRegistration(unittest.TestCase):
     def test_x_is_within_one_and_a_half_px_of_the_climb_anchor(self):
@@ -74,11 +82,11 @@ class TestRecordedRegistration(unittest.TestCase):
         self.assertLessEqual(reg.registrations, 2)                                 # was a full search per scroll step
 
     def test_wrong_maps_are_never_confirmed(self):
-        """every other catalog map (2026-12-04: all of them, since a failed full search now also checks the other
-        coarse regions - REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md)."""
+        """every other development catalog map (2026-12-04: all of them, since a failed full search now also checks the
+        other coarse regions - REGISTRATION_SPAWN_TIE_DIAGNOSTIC.md; 2026-12-06: the bulk-imported maps excluded)."""
         for key, (run, mid, _) in RUNS.items():
             sample = [c for _, c in crops(run, 40)][5::12]
-            for other in GC.Catalog(GC.ROOT).maps:
+            for other in development_maps():
                 if other == mid:
                     continue
                 for c in sample:

@@ -50,12 +50,17 @@ def layer(clock=None):
 
 
 class TestData(unittest.TestCase):
-    def test_all_eight_samples_load_with_platforms_and_ropes(self):
-        self.assertEqual(CAT.valid(), sorted(ALL8))
-        for gid in ALL8:
+    def test_every_catalog_map_loads_and_the_eight_samples_have_platforms_and_ropes(self):
+        """generic (map coverage, 2026-12-06): every catalog map is VALID and loads; the eight original samples keep
+        their stricter content checks (the catalog no longer equals them: 9 development maps + the bulk import)."""
+        self.assertEqual(CAT.index["summary"]["invalid"], 0)
+        self.assertTrue(set(ALL8) <= set(CAT.valid()))
+        for gid in CAT.valid():
             geo = CAT.geometry(gid)
-            self.assertGreater(len(geo["floors"]), 10, gid); self.assertGreater(len(geo["ropes"]), 0, gid)
-            self.assertGreater(len(geo["platforms"]), 1, gid); self.assertGreater(len(geo["points"]), 50, gid)
+            self.assertGreater(len(geo["floors"]), 0, gid)
+            if gid in ALL8:
+                self.assertGreater(len(geo["floors"]), 10, gid); self.assertGreater(len(geo["ropes"]), 0, gid)
+                self.assertGreater(len(geo["platforms"]), 1, gid); self.assertGreater(len(geo["points"]), 50, gid)
 
     def test_the_catalog_stores_no_offsets_and_no_pack_association(self):
         raw = (CAT.root / "catalog.json").read_text(encoding="utf-8")

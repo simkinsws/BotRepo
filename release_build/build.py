@@ -3,11 +3,13 @@ Developer tool, run from the checkout with the build environment's Python:
 
     .venv-ui\\Scripts\\python.exe -m release_build.build --check           report only: tools, F-08, manifest, sizes
     .venv-ui\\Scripts\\python.exe -m release_build.build                   an internal NOT-FOR-DISTRIBUTION installer
-    .venv-ui\\Scripts\\python.exe -m release_build.build --distributable   only once the user recorded F-08
+    .venv-ui\\Scripts\\python.exe -m release_build.build --distributable   only once the user recorded F-08 and
+                                                                         the map data decision
 
 It never downloads or installs anything. It stops with a clear message, and builds nothing, when:
   - PyInstaller (6.10 or later, in this Python) or Inno Setup 6 (ISCC.exe) is missing                  exit 2
   - --distributable while F-08 (release_build/decisions.py F08_UI_LIBRARY_DECISION) is unrecorded      exit 3
+  - --distributable while the map data decision (decisions.py MAP_DATA_DISTRIBUTION_DECISION) is open  exit 3
   - the bundle manifest cannot be resolved (for example the R-B8 catalog folder is missing)           exit 4
   - --distributable and the licence notices are incomplete                                           exit 5
   - PyInstaller fails                                                                               exit 6
@@ -42,6 +44,11 @@ F08_REFUSAL = ("REFUSED: a DISTRIBUTABLE installer needs the user's F-08 decisio
                "release_build/decisions.py F08_UI_LIBRARY_DECISION is None. Nothing was built.")
 NOT_FOR_DISTRIBUTION = ("NOT FOR DISTRIBUTION: F-08 (the UI library licence) is unrecorded, so this build is an "
                         "internal test build and its installer is named ...-NOT-FOR-DISTRIBUTION.")
+MAP_DATA_REFUSAL = ("REFUSED: a DISTRIBUTABLE installer needs the user's map data distribution decision (the geometry "
+                    "catalog's third-party map files and their WZ-derived enrichment: rights UNKNOWN). It is "
+                    "unrecorded: release_build/decisions.py MAP_DATA_DISTRIBUTION_DECISION is None. Nothing was built.")
+MAP_DATA_NOT_FOR_DISTRIBUTION = ("NOT FOR DISTRIBUTION: the map data distribution decision is unrecorded, so this "
+                                 "build is an internal test build.")
 
 
 def default_rb8_catalog():
@@ -99,7 +106,8 @@ def report_sizes(sizes, out=print):
 def main(argv=None, out=print, run=subprocess.run):
     ap = argparse.ArgumentParser(prog="release_build.build", description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true", help="report only; build nothing")
-    ap.add_argument("--distributable", action="store_true", help="refused while F-08 is unrecorded")
+    ap.add_argument("--distributable", action="store_true",
+                    help="refused while F-08 or the map data decision is unrecorded")
     ap.add_argument("--rb8-catalog", default=None, help="the R-B8 catalog folder (default: the development folder)")
     ap.add_argument("--out", default=str(HERE / "out"), help="work and output folder")
     a = ap.parse_args(argv)
@@ -107,10 +115,16 @@ def main(argv=None, out=print, run=subprocess.run):
     out(f"MS Farm Bot {VERSION}: release build ({'check only' if a.check else 'build'})")
     f08 = decisions.f08_recorded()
     out(f"F-08 UI library licence decision: {'recorded' if f08 else 'UNRECORDED'}")
+    maps = decisions.map_data_recorded()
+    out(f"Map data distribution decision: {'recorded' if maps else 'UNRECORDED'}")
     if a.distributable and not f08:
         out(F08_REFUSAL); return 3
+    if a.distributable and not maps:
+        out(MAP_DATA_REFUSAL); return 3
     if not f08:
         out(NOT_FOR_DISTRIBUTION)
+    if not maps:
+        out(MAP_DATA_NOT_FOR_DISTRIBUTION)
 
     iscc = find_iscc()
     missing = tool_problems(iscc)
@@ -171,7 +185,9 @@ def main(argv=None, out=print, run=subprocess.run):
     out(f"installer: {work / 'installer' / f'MSFarmBot-Setup-{VERSION}{label}.exe'} (UNSIGNED: code signing is M9)")
     if not f08:
         out(NOT_FOR_DISTRIBUTION)
-    elif not a.distributable:
+    if not maps:
+        out(MAP_DATA_NOT_FOR_DISTRIBUTION)
+    if f08 and maps and not a.distributable:
         out("NOT FOR DISTRIBUTION: an internal build (--distributable was not given).")
     return 0
 

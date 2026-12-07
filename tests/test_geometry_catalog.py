@@ -17,11 +17,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from msbot import geometry as G  # noqa: E402
 from msbot import geometry_catalog as GC  # noqa: E402
+from msbot.map_import import IMPORT_DIR  # noqa: E402
 
 REPO = GC.ROOT
 ALL8 = ["100040000", "101010102", "101040001", "104030001", "104040000", "104040001", "105050000", "105050300",
         "107000401"]                                 # + Monkey Swamp I (user-approved 2026-12-03; name kept)
 HHG1, HHG2, MG = "104040000", "104040001", "104030001"
+DEV_ONLY = shutil.ignore_patterns(IMPORT_DIR)       # temp catalogs: without the bulk-imported maps (map coverage)
 
 
 def tree():
@@ -32,7 +34,8 @@ def tree():
 class TempCatalog(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.root, True)
-        shutil.copytree(REPO / "source", self.root / "source"); shutil.copytree(REPO / "titles", self.root / "titles")
+        shutil.copytree(REPO / "source", self.root / "source", ignore=DEV_ONLY)   # the hand-placed development maps
+        shutil.copytree(REPO / "titles", self.root / "titles")
 
     def src(self, mid):
         return next((self.root / "source").rglob(f"{mid}.json"))

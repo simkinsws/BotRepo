@@ -69,7 +69,8 @@ class TestWizard(Base):
 
     def test_filters_default_to_maps_with_geometry(self):
         w = self.wizard("hhg1_a")
-        self.assertEqual(w.filter, "geometry"); self.assertEqual(len(self.ids(w)), 8)     # not 4,416 names
+        self.assertEqual(w.filter, "geometry")
+        self.assertEqual(sorted(self.ids(w)), self.cat.valid())                    # every map with geometry, not 4,416 names
         w.search.setText("henesys hunting"); self.assertEqual(self.ids(w), [HHG1, HHG2])
         w.set_filter("all"); self.assertEqual(self.ids(w), [HHG1, HHG2, HHG3])
         w.select_map(HHG3); self.assertTrue(w.next1.isEnabled())                          # R-B8: title-only calibration
