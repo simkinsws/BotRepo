@@ -26,6 +26,8 @@
   .km-btn { min-height: 34px; padding: 0 14px; }
   .km-btn--primary { padding: 0 16px; }
   .km-btn--icon { width: 34px; height: 34px; min-height: 34px; padding: 0; }
+  .km-btn--sm { min-height: 28px; padding: 0 10px; }
+  .km-btn--icon.km-btn--sm { width: 28px; height: 28px; min-height: 28px; padding: 0; }
   .km-tab svg { width: 18px; height: 18px; }
 
   .km-kb-grid {
@@ -61,9 +63,7 @@
   .km-ab-cat__title > svg { width: 22px; height: 22px; margin: 0; }
   .km-ab-cat__desc { flex: 1 1 200px; }
   .km-ab-cat__foot { margin: 0 0 0 auto; padding: 0; }
-  .km-ab-row { grid-template-columns: 18px minmax(0, 1fr) 58px auto; min-height: 34px; }
-  .km-ab-row__desc { display: none; }
-  .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
+  .km-ab-row { grid-template-columns: 18px minmax(110px, 1fr) minmax(0, 1fr) 58px auto; min-height: 34px; gap: 8px; }
 
   .km-profiles-grid { grid-template-columns: minmax(0, 1fr); }
   .km-plib__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
@@ -112,6 +112,10 @@
   .km-toolbar__actions { margin-left: 0; }
   .km-insp__cats { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
   .km-ab-side { grid-template-columns: minmax(0, 1fr); }
+  /* the secondary description gives way first (8.3); a conflict text moves under the row instead */
+  .km-ab-row { grid-template-columns: 18px minmax(0, 1fr) 58px auto; }
+  .km-ab-row__desc { display: none; }
+  .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
   .km-plib__list { grid-template-columns: minmax(0, 1fr); }
   .km-pdetails__form { grid-template-columns: minmax(0, 1fr); }
   .km-pdetails__cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

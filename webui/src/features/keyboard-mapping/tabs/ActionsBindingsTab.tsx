@@ -89,7 +89,7 @@ export function ActionsBindingsTab() {
               {CATEGORIES.map((c) => chip(cat === c.id, c.title, () => setCat(c.id), CATEGORY_ICON[c.id], c.id))}
             </div>
           </div>
-          <div className="km-ab-filters" style={{ marginTop: 10 }}>
+          <div className="km-ab-filters" style={{ marginTop: 8 }}>
             <span className="km-small" style={{ marginRight: 4 }}>Status</span>
             <div className="km-ab-filters__group" role="group" aria-label="Status filter">
               {chip(status === "all", "All", () => setStatus("all"))}
@@ -99,7 +99,7 @@ export function ActionsBindingsTab() {
             </div>
           </div>
           {conflicts.length > 0 && (
-            <div className="km-banner" role="alert" style={{ marginTop: 12 }}>
+            <div className="km-banner" role="alert" style={{ marginTop: 10 }}>
               <TriangleAlert aria-hidden="true" />
               <span><strong>{conflicts.length} binding conflict{conflicts.length > 1 ? "s" : ""} detected.</strong>{" "}
                 {conflicts.map((c) => `${displayKey(c.keyCode)}: ${c.actionIds.map((id) => d.draft.bindings.find((b) => b.actionId === id)?.label).join(" and ")}`).join("; ")}.

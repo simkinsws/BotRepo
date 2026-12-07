@@ -114,7 +114,8 @@ button.km-row__name:focus-visible { outline: 2px solid #C084FC; outline-offset: 
   align-items: start;
 }
 .km-ab-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.km-ab-filters .km-search { flex: 1 1 240px; max-width: 320px; }
+/* the search and the category chips share one row while they fit (reference 03); they wrap on narrower widths */
+.km-ab-filters .km-search { flex: 1 1 200px; max-width: 300px; }
 .km-ab-filters__group { display: flex; flex-wrap: wrap; gap: 6px; }
 .km-ab-filters__sep { width: 1px; height: 24px; background: var(--border-default); margin: 0 2px; }
 
@@ -214,7 +215,9 @@ button.km-row__name:focus-visible { outline: 2px solid #C084FC; outline-offset: 
   background: linear-gradient(160deg, rgba(126, 46, 214, 0.32), rgba(40, 18, 72, 0.6) 55%, rgba(16, 14, 34, 0.9));
   box-shadow: 0 0 14px rgba(168, 85, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
-.km-pcard__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* name first at its natural width; a state badge that does not fit beside it wraps under it instead of truncating
+   the name (the 250px library of 9.1); the menu button keeps the top-right corner */
+.km-pcard__top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; padding-right: 30px; }
 .km-pcard__icon { width: 18px; height: 18px; flex: none; color: var(--accent-purple-light); }
 .km-pcard__icon--default { color: var(--accent-gold); }
 .km-pcard__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
@@ -224,10 +227,10 @@ button.km-row__name:focus-visible { outline: 2px solid #C084FC; outline-offset: 
 .km-pcard__meta span { display: inline-flex; align-items: center; gap: 4px; }
 .km-pcard__meta svg { width: 12px; height: 12px; }
 .km-pcard__unsaved { color: #FCD877; }
-.km-pcard__menu { flex: none; position: relative; z-index: 1; }
+.km-pcard__menu { position: absolute; top: 8px; right: 8px; z-index: 1; }
 .km-pcard .km-badge { position: relative; z-index: 1; flex: none; height: 20px; padding: 0 6px; font-size: 11px; }
 /* the card's own select button covers the whole card (one focusable control; the menu button stays above it) */
-.km-pcard__select { flex: 1 1 auto; min-width: 0; display: flex; padding: 0; border: 0; background: transparent; color: inherit; font: inherit;
+.km-pcard__select { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 24px); display: flex; padding: 0; border: 0; background: transparent; color: inherit; font: inherit;
   text-align: left; cursor: pointer; }
 .km-pcard__select::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .km-pcard__select:focus-visible { outline: none; }
@@ -286,9 +289,9 @@ button.km-catcard:focus-visible { outline: 2px solid var(--cat); outline-offset:
 .km-catcard__keys { display: flex; flex-wrap: wrap; gap: 4px; }
 .km-catcard__keys .km-pill { min-width: 26px; height: 21px; padding: 0 5px; font-size: 10px; }
 
-.km-pactions { display: flex; flex-direction: column; gap: 8px; }
+.km-pactions { display: flex; flex-direction: column; gap: 6px; }
 .km-pactions .km-btn, .km-pactions .km-tip-wrap { width: 100%; }
-.km-pactions .km-btn { justify-content: center; }
+.km-pactions .km-btn { justify-content: center; min-height: 34px; }
 .km-validation { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .km-validation li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .km-validation li svg { width: 18px; height: 18px; flex: none; }
@@ -296,7 +299,7 @@ button.km-catcard:focus-visible { outline: 2px solid var(--cat); outline-offset:
 .km-warn { color: var(--warning); }
 .km-err { color: var(--danger); }
 .km-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.km-history li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: 8px;
+.km-history li { display: flex; align-items: flex-start; gap: 10px; padding: 6px 10px; border: 1px solid var(--border-subtle); border-radius: 8px;
   background: rgba(12, 14, 30, 0.5); font-size: 12px; }
 .km-history li:first-child { border-color: rgba(192, 132, 252, 0.5); background: rgba(168, 85, 247, 0.08); }
 .km-history__dot { width: 10px; height: 10px; margin-top: 3px; border-radius: 50%; border: 2px solid #C084FC; flex: none; }
