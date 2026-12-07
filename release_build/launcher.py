@@ -1,16 +1,22 @@
 """The stable launcher, <install root>\\MSFarmBot.exe (msbot.install_layout.LAUNCHER_EXE): the Start-menu shortcut's
-target. It reads current.json, starts the current version's application EXE with the same arguments, and exits.
+target. It asks the update core which version to start, starts that version's application EXE with the same
+arguments, and exits.
 
-Nothing else: no rollback and no 'started' record (R4 / M9), no state of its own, no window, never an input host (the
-key-release guard is the application EXE itself, so the launcher refuses the guard's flag). A missing or invalid
-record, or a current version that is not complete, starts nothing and tells the user to reinstall: their data lives in
-the per-user data folder and is kept."""
+Which version: msbot.update.startup.choose_version(install root, msbot.release.data_root()) - the current version of
+current.json; while an applied update is pending (not yet proven to start) it also counts the launch and rolls back to
+the previous version when the new one failed to start (R4 design A5; the records live in the user's data folder). It
+starts nothing else: no state of its own, no window, never an input host (the key-release guard is the application EXE
+itself, so the launcher refuses the guard's flag). A missing or invalid record, or no complete version to start
+(LayoutError), starts nothing and tells the user to reinstall: their data lives in the per-user data folder and is
+kept."""
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 from msbot import install_layout as L
+from msbot import release
+from msbot.update.startup import choose_version
 
 GUARD_FLAG = "--msbot-release-guard"         # msbot.farm.release_guard.FROZEN_FLAG (not imported: keeps this EXE small)
 TITLE = "MS Farm Bot"
@@ -24,21 +30,25 @@ def _message(text):
         print(text, file=sys.stderr)
 
 
-def target(root):
-    """The application EXE the launcher starts: the current version's, if that version folder is complete."""
-    state = L.read_state(root)
-    if not L.startable(root, state.current):
-        raise L.LayoutError(f"version {state.current} is not installed completely")
-    return L.app_exe(root, state.current)
+def target(root, data):
+    """(the application EXE the launcher starts, the StartDecision): the version choose_version decides (it may count
+    a pending version's launch or roll back), then that version's APP_EXE. LayoutError when nothing can be started
+    safely."""
+    decision = choose_version(root, data)
+    return L.app_exe(root, decision.version), decision
 
 
-def main(argv=None, root=None, popen=subprocess.Popen):
+def main(argv=None, root=None, popen=subprocess.Popen, data=None):
+    """`root`: the install root (default: the folder of this EXE); `data`: the user's data root (default:
+    msbot.release.data_root(), the per-user folder in a frozen build); `popen`: the process starter (tests inject
+    one: nothing is started)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == [GUARD_FLAG]:
         _message("The launcher is never a key-release guard."); return 2
     root = Path(sys.executable).resolve().parent if root is None else Path(root)
+    data = release.data_root() if data is None else data
     try:
-        exe = target(root)
+        exe, _decision = target(root, data)
     except L.LayoutError as e:
         _message(f"MS Farm Bot cannot start: {e}.\n\nPlease reinstall MS Farm Bot. Your settings and data are kept.")
         return 2
