@@ -132,6 +132,7 @@ class FarmPanel(QGroupBox):
         self.rb8_factory = self._new_rb8
         self.sp_run_factory = None
         self._sp = None
+        self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox()
@@ -1082,8 +1083,30 @@ class FarmPanel(QGroupBox):
         if text.startswith(NATIVE_FAULT_STOP):          # M-1: latched the moment the run reports it
             sp = self._sp
             latch_native_fault((getattr(sp.get("rb8"), "fatal", None) if sp else None) or text)
+        self._sp_push(text)
+
+    def _panel_stop(self, msg):
+        """A stop the panel itself decides (refresh: guard lost, window closed, native fault, lab verification lost):
+        the stop path, the notice, and for a Smart Patrol input run its ONE phone push (review minor 4)."""
+        sp = self._sp
+        self.stop_farm(msg); self._note = msg
+        if sp is not None:
+            self._sp_push(msg, sp)
+
+    def _sp_push(self, text, sp=None):
+        """The ONE phone push of an abnormal Smart Patrol stop: the run's own (_sp_notify) or the panel's (review
+        minor 4: lab verification lost, guard lost, window closed, the native-fault latch; the map guard and the Lie
+        Detector push through their own alerts). Never the user's Stop, the time limit, the Lie Detector here or the
+        emergency stop. At most once per run (sp: that run's resources), short text, no path."""
+        text = str(text or "")
         if text.startswith(self.PUSH_NOT):
             return
+        sp = self._sp if sp is None else sp
+        if sp is not None:
+            with self._push_lock:                       # the run thread and the UI thread: one push per run
+                if sp.get("pushed"):
+                    return
+                sp["pushed"] = True
         t = self.settings_model.alert_topic.strip()
         if not t:
             return
@@ -1269,23 +1292,22 @@ class FarmPanel(QGroupBox):
             return
         s = self.loop.snapshot()
         if self.guard is not None and s.running and not self.guard.alive():     # no guard, no input
-            msg = "KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue."
-            self.stop_farm(msg); self._note = msg
+            self._panel_stop("KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue.")
             s = self.loop.snapshot()
         pin = self._pin                                     # F2: the input mode's game window was closed (or replaced)
         if pin is not None and s.running and (pin[0].hwnd != pin[1] or not pin[0].api.exists(pin[1])):
-            msg = "game window closed - bot STOPPED, all keys released. Open the game, then press Start to continue."
-            self.stop_farm(msg); self._note = msg
+            self._panel_stop("game window closed - bot STOPPED, all keys released. Open the game, then press Start to "
+                             "continue.")
             s = self.loop.snapshot()
         fault = native_fault()                              # M-1: never input after a native fault (any input mode)
         if fault is not None and s.running and s.mode in INPUT_MODES:
             from ..smart_patrol.app_run import NATIVE_FAULT_STOP
-            msg = f"{NATIVE_FAULT_STOP} ({fault}) - bot STOPPED, all keys released. Restart the application."
-            self.stop_farm(msg); self._note = msg
+            self._panel_stop(f"{NATIVE_FAULT_STOP} ({fault}) - bot STOPPED, all keys released. Restart the "
+                             f"application.")
             s = self.loop.snapshot()
         sp = self._sp                                       # F-13 completion: the Smart Patrol input run
         if sp is not None and sp.get("lost"):               # the lab verification was lost (its thread stopped the run)
-            self.stop_farm(sp["lost"]); self._note = sp["lost"]
+            self._panel_stop(sp["lost"])
             s = self.loop.snapshot()
         elif sp is not None and not s.running:              # the run ended by itself: the rest of the stop order
             self.stop_farm(s.stopped_reason or "stopped")

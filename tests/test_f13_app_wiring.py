@@ -713,6 +713,67 @@ class TestNotifications(_Panel):
         self.assertTrue(pump(lambda: f._sp is None, 3)); f.push.assert_not_called()
         self.assertFalse(run.snapshot().running)
 
+    def test_minor4_the_panels_own_abnormal_stops_push_once(self):
+        """Review minor 4: the panel's own abnormal stops of a Smart Patrol input run push ONCE, like the run's own:
+        lab verification lost, guard lost, window closed, the native-fault latch (the Smart Patrol push), the map guard
+        and the Lie Detector (their own, unchanged alerts). Not the user's Stop or the time limit. The Smart Patrol push
+        is short, with no path."""
+        w = self.make(); f = w.farm
+        f.settings_model.set("alert_topic", "chan")
+        live0 = w.live_map
+
+        def pushes(run, first, title):
+            self.assert_stopped(run, first, guard_lost=first.startswith("KEY-RELEASE GUARD LOST"))
+            pump(lambda: False, 0.3)                                   # more refreshes: still one push
+            self.assertEqual(f.push.call_count, 1, f.push.call_args_list)
+            _, got_title, text = f.push.call_args[0]
+            self.assertEqual(got_title, title)
+            if title == sp_title:                                      # the map guard / Lie Detector keep their alerts
+                self.assertLessEqual(len(text), 140); self.assertNotIn("\\", text)
+
+        def guard_lost():
+            self.guards[-1].running = False
+
+        def window_closed():
+            self.api.alive, self.api.windows = set(), []
+
+        def lab_lost():
+            f.lab.on_lost("the game client is connected to a server that is not the private lab server on this PC")
+
+        def map_guard():
+            w.live_map = lambda: ("VERIFIED", HHG1, frozenset({FSOE, HHG1, HHG2})); f._map_checked = -1e9
+        sp_title = "MapleStory: Smart Patrol stopped"
+        for name, trigger, first, title in (
+                ("guard lost", guard_lost, "KEY-RELEASE GUARD LOST", sp_title),
+                ("window closed", window_closed, "game window closed", sp_title),
+                ("lab verification lost", lab_lost, "LAB VERIFICATION LOST", sp_title),
+                ("map guard", map_guard, "WRONG MAP", "MapleStory: wrong map")):
+            with self.subTest(name):
+                run = self.started(); f.push.reset_mock()
+                try:
+                    trigger(); pushes(run, first, title)
+                finally:
+                    self.api.alive, self.api.windows = {HWND}, [(HWND, "MapleStory")]; w.live_map = live0
+                    self.assertTrue(pump(lambda: w.worker.source.hwnd == HWND, 5))
+        with self.subTest("Lie Detector"):
+            run = self.started(); f.push.reset_mock()
+            with mock.patch("msbot.ui.farm_panel.find_lie_detector", return_value=(0.99, (1, 2))):
+                f._ld_checked = -1e9
+                pushes(run, "LIE DETECTOR", "MapleStory: Lie Detector!")
+        with self.subTest("the run's own abnormal stop and its refresh"):
+            run = self.started(); f.push.reset_mock()
+            run.own_stop("character lost (no character for 3.0 s) - stopped")
+            pushes(run, "character lost", sp_title)
+        with self.subTest("the time limit"):
+            run = self.started(); f.push.reset_mock()
+            run.own_stop("session time limit 300 s")
+            self.assert_stopped(run, "session time limit"); pump(lambda: False, 0.3)
+            f.push.assert_not_called()
+        with self.subTest("the native-fault latch"):                   # last: no input Start after it
+            run = self.started(); f.push.reset_mock()
+            FP.latch_native_fault("NativeFault: from the R-B8 thread")
+            pushes(run, AR.NATIVE_FAULT_STOP, sp_title)
+
 
 class TestIdentity(_Panel):
     """B12: the generic map identity (sp_identity / smart_patrol_map / start_check_map)."""
