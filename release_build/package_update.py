@@ -31,9 +31,9 @@ create in the same call.
 
 THE KEY: build_update's `sign` is the caller's; build_update reads, stores and generates no key. The command line is
 such a caller: it opens the owner's key file with release_build.release_key.Signer and refuses a key that is not
-built into the application (release_key.built_in; no installed build would accept the package). That list stays EMPTY
-until the owner's public key is added by a reviewed commit, so no installed build accepts a package signed today; the
-tests sign with ephemeral CNG test keys. NOT here: Authenticode, manifest freshness (expires / sequence), uploading."""
+built into the application (release_key.built_in; no installed build would accept the package). Since 0.1.2 the list
+holds the owner's public key; builds made before it (0.1.0, 0.1.1) list none and accept no package. The tests sign
+with ephemeral CNG test keys. NOT here: Authenticode, manifest freshness (expires / sequence), uploading."""
 import argparse
 import hashlib
 import os

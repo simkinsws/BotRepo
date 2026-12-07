@@ -223,13 +223,26 @@ class Flow(unittest.TestCase):
             self.updater().run(confirm)
         self.assertEqual((calls, self.staging_left()), ([], []))
 
-    def test_built_in_keys_refuse_every_update_before_m9(self):
+    def test_built_in_key_refuses_a_test_signed_update(self):
+        """The default verifiers are the built-in key (the owner's, since 0.1.2); a test key's manifest is refused."""
+        from tests.update_helpers import RELEASE_PUBLIC_KEY
         self.publish()
         u = U.Updater("1.0.0", LocalFileSource(self.src), staging_parent=self.parent)
-        self.assertEqual(u.verifiers, ())
+        self.assertEqual([v.public_key for v in u.verifiers], [bytes.fromhex(RELEASE_PUBLIC_KEY)])
         with self.assertRaises(SignatureError):
             u.run(lambda m: True)
         self.assertEqual(self.staging_left(), [])
+
+    def test_no_built_in_key_refuses_every_update(self):
+        """A build without a key (0.1.0, 0.1.1) refuses every manifest, end to end through Updater.run."""
+        self.publish()
+        with mock.patch.object(update_pkg.keys, "TRUSTED_PUBLIC_KEYS", ()):
+            u = U.Updater("1.0.0", LocalFileSource(self.src), staging_parent=self.parent)
+        self.assertEqual(u.verifiers, ())
+        confirm, calls = self.asker(True)
+        with self.assertRaises(SignatureError):
+            u.run(confirm)
+        self.assertEqual((calls, self.staging_left()), ([], []))
 
     def test_missing_or_oversized_manifest_refused(self):
         with self.assertRaises(ManifestError):
@@ -509,14 +522,16 @@ class ProductionVerifiers(unittest.TestCase):
                     self.assertNotIn(None, [k.arg for k in node.keywords], f"{where} uses **kwargs")
 
     def test_verifiers_are_read_only(self):
+        from tests.update_helpers import RELEASE_PUBLIC_KEY
+        owner = [bytes.fromhex(RELEASE_PUBLIC_KEY)]                    # the built-in key only (0.1.2)
         u = U.Updater("1.0.0", LocalFileSource("."), staging_parent=tempfile.gettempdir())
-        self.assertEqual(u.verifiers, ())
+        self.assertEqual([v.public_key for v in u.verifiers], owner)
         self.assertIsInstance(u.verifiers, tuple)
         with self.assertRaises(AttributeError):
             u.verifiers = (object(),)
         with self.assertRaises(AttributeError):
             del u.verifiers
-        self.assertEqual(u.verifiers, ())
+        self.assertEqual([v.public_key for v in u.verifiers], owner)
 
 
 class NoNetworkCode(unittest.TestCase):

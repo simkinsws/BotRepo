@@ -235,21 +235,26 @@ class TestNotAvailable(UpdateCase):
         self.assertEqual(b.unavailable(), "this is not an installed build")
         self.assertIs(b.updater, UC.production_updater)
         self.assertIs(b.spawn, UC.spawn_detached)
+        from tests.update_helpers import RELEASE_PUBLIC_KEY
         u = UC.production_updater("1.0.0", LocalFileSource(self.src), ())
-        self.assertEqual(u.verifiers, ())                    # the built-in keys: none, so every manifest is refused
+        self.assertEqual([v.public_key for v in u.verifiers],          # the built-in key only: the owner's (0.1.2)
+                         [bytes.fromhex(RELEASE_PUBLIC_KEY)])
 
     def test_an_installed_build_reads_github_releases_and_needs_the_built_in_key(self):
         """Build.current() of an installed build (running_install and the data root patched; nothing is fetched):
-        the GitHub Releases source. Without a built-in key (today) updates stay not available."""
+        the GitHub Releases source. With the built-in key (0.1.2) updates are available; with the key list empty
+        (0.1.0, 0.1.1) they stay not available."""
         with mock.patch.object(L, "running_install", return_value=(self.root, "1.0.0")), \
                 mock.patch.object(UC.release, "data_root", return_value=self.data):
             b = UC.Build.current()
             self.assertIsInstance(b.source, GitHubReleasesSource)
             self.assertEqual((b.found, b.data, b.version), ((self.root, "1.0.0"), self.data, "1.0.0"))
-            self.assertEqual(b.unavailable(), None if update_keys.TRUSTED_PUBLIC_KEYS else
-                             "no update signing key is built in")
-            with mock.patch.object(update_keys, "TRUSTED_PUBLIC_KEYS", ("04" + "11" * 64,)):
-                self.assertIsNone(UC.Build.current().unavailable())   # only the key list decides; no fetch here
+            self.assertTrue(b.trusted)
+            self.assertIsNone(b.unavailable())                           # only the key list decides; no fetch here
+            with mock.patch.object(update_keys, "TRUSTED_PUBLIC_KEYS", ()):
+                empty = UC.Build.current()
+                self.assertFalse(empty.trusted)
+                self.assertEqual(empty.unavailable(), "no update signing key is built in")
         with mock.patch.object(L, "running_install", return_value=(self.root, "1.0.0")), \
                 mock.patch.object(UC.release, "data_root", side_effect=RuntimeError("no profile")), \
                 self.assertLogs("msbot.ui.update_commands", "WARNING"):
