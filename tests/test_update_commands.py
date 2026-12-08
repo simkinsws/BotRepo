@@ -369,13 +369,17 @@ class TestCheck(UpdateCase):
         h = self.updates()
         h["update.check"]({}); self.pump()
         offer = self.u._offer
-        self.assertEqual(UC._offer_size(offer, "1.0.1"), len(data))
-        self.assertIsNone(UC._offer_size(offer, "1.0.2"))           # not the version the page shows
-        self.assertIsNone(UC._offer_size(offer, None))
-        self.assertIsNone(UC._offer_size(None, "1.0.1"))
+        for state in UC.SIZE_STATES:
+            self.assertEqual(UC._offer_size(offer, "1.0.1", state), len(data))
+        self.assertEqual(UC.SIZE_STATES, ("available", "downloading", "verifying", "installing"))
+        for state in ("idle", "checking", "up_to_date", "ready", "failed"):    # never with these, offer or not
+            self.assertIsNone(UC._offer_size(offer, "1.0.1", state), state)
+        self.assertIsNone(UC._offer_size(offer, "1.0.2", "available"))  # not the version the page shows
+        self.assertIsNone(UC._offer_size(offer, None, "available"))
+        self.assertIsNone(UC._offer_size(None, "1.0.1", "available"))
         plain = Manifest(version="1.0.1", min_version="1.0.0", package=NAME, size=len(data),
                          sha256=hashlib.sha256(data).hexdigest(), notes="")
-        self.assertIsNone(UC._offer_size(plain, "1.0.1"))           # a hand-built (unverified) manifest: no size
+        self.assertIsNone(UC._offer_size(plain, "1.0.1", "available"))  # a hand-built (unverified) manifest: no size
 
     def test_busy_states_refuse_a_second_check_and_dismiss(self):
         self.publish()
@@ -491,6 +495,7 @@ class TestInstall(UpdateCase):
         self.pump()
         p = self.last()
         self.assertEqual((p["state"], p["error"]["code"]), ("failed", "farming"))
+        self.assertIsNone(p["size"])                              # a failure after the confirmed install: no size
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(sorted(x.name for x in (self.root / L.VERSIONS_DIR).iterdir()), ["1.0.0"])
         self.assertEqual(self.staging_left(), [])
@@ -502,6 +507,9 @@ class TestInstall(UpdateCase):
         self.ctx.controller = None                                # the map closed meanwhile: facts unknown
         self.pump()
         self.assertEqual((self.last()["state"], self.last()["error"]["code"]), ("failed", "farming"))
+        # the message does not claim that farming started: the state could not be read (fail closed)
+        self.assertIn("could not be read", self.last()["error"]["message"])
+        self.assertIsNone(self.last()["size"])
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(self.staging_left(), [])
 
@@ -512,6 +520,7 @@ class TestInstall(UpdateCase):
         self.pump()
         p = self.last()
         self.assertEqual((p["state"], p["error"]["code"]), ("failed", "changed"))
+        self.assertEqual((p["available_version"], p["size"]), ("1.0.1", None))   # the version stays; no size
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(self.staging_left(), [])
 
@@ -523,6 +532,8 @@ class TestInstall(UpdateCase):
         self.pump()
         p = self.last()
         self.assertEqual((p["state"], p["error"]["code"]), ("failed", "package"))
+        self.assertIsNone(p["size"])                             # failed after the download: no size
+        self.assertIn(len(data), {q["size"] for c, q in self.ctx.pushed if q["state"] == "downloading"})
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(self.staging_left(), [])
 

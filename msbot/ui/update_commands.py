@@ -30,8 +30,9 @@ Farming: update.install is REFUSED while the farm loop runs, its keys are held o
 farming first"). This module never stops the bot itself: refusing leaves every stop decision with the user and the
 farm panel's own stop, and nothing here acts on the bot. From the confirmed download until the application closes
 (downloading, verifying, installing, ready) a NEW farm start is refused (farm_start_blocked, read by the shell's
-farm_block_reason). If farming still runs at the apply step, the staged package is removed and the page says so
-(state "failed", code "farming"); the installed version is unchanged.
+farm_block_reason). If farming still runs at the apply step, or the farm state cannot be read then (no map open, an
+error: fail closed), the staged package is removed and the page says so (state "failed", code "farming"); the
+installed version is unchanged.
 
 Source: an installed build reads the publisher's GitHub Releases (msbot.update.github.GitHubReleasesSource: https,
 GitHub's hosts only; trust is the core's signature check, never the host). A run from source has NoUpdateSource.
@@ -48,8 +49,9 @@ Channel "update" (a full payload on every change, and on update.state):
    available_version: the offered version, or null,
    notes:             the offer's release notes (plain text, signed with the manifest), or null,
    size:              the offer's exact package size in bytes, read from the VERIFIED manifest (the signed "size"),
-                      while that offer exists and is the available_version shown; else null (no offer: idle, a check,
-                      up to date, manual_required, after a dismiss, after the install),
+                      while that offer is the available_version shown and the state is available, downloading,
+                      verifying or installing; else null (idle, checking, up_to_date, ready, failed with any code -
+                      also a failure after a confirmed install - and after a dismiss),
    progress:          0..1 while downloading, else null,
    error:             null or {code, message}; codes: unavailable, farming, signature, manifest, package, apply,
                       manual_required, changed, rolled_back, error; and, with state "ready", relaunch (installed, but
@@ -205,11 +207,15 @@ def _core_error(e):
     return _err(code, f"{text} ({e}).")
 
 
-def _offer_size(offer, shown):
+SIZE_STATES = ("available", "downloading", "verifying", "installing")   # the offer is shown or being installed
+
+
+def _offer_size(offer, shown, state):
     """The page's "size": the signed package size of the VERIFIED offer (the manifest's own "size" field, which the core
-    checked and checks again against the download), only while that offer is the version the page shows; else None.
-    Nothing is measured or estimated here."""
-    if offer is None or not is_verified(offer) or shown != offer.version:
+    checked and checks again against the download), only while that offer is the version the page shows AND the state
+    is one of SIZE_STATES; else None (a failure, also after a confirmed install, never carries a size). Nothing is
+    measured or estimated here."""
+    if state not in SIZE_STATES or offer is None or not is_verified(offer) or shown != offer.version:
         return None
     return offer.size
 
@@ -269,7 +275,7 @@ class Updates:
             offer = self._offer
         return {"state": s["state"], "current_version": self.build.version,
                 "available_version": s["available_version"], "notes": s["notes"],
-                "size": _offer_size(offer, s["available_version"]), "progress": s["progress"],
+                "size": _offer_size(offer, s["available_version"], s["state"]), "progress": s["progress"],
                 "error": dict(s["error"]) if s["error"] else None}
 
     def _set(self, **kw):
@@ -496,7 +502,8 @@ class Updates:
             if facts is None or not all(facts):
                 staged.cleanup()
                 self._end(state="failed", error=_err(
-                    "farming", "The update was not installed: farming started. Stop farming, then install again."))
+                    "farming", "The update was not installed: farming was running, or the bot's state could not be "
+                    "read, at the install step. Make sure farming is stopped and a map is open, then install again."))
                 return
             if not staged.verify():
                 staged.cleanup()
