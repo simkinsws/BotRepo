@@ -435,7 +435,9 @@ class MainWindow(QMainWindow):
                 ov.hide()
             return
         rect = src.api.client_rect(hwnd)
-        if rect is None or rect[2] <= 1:
+        if rect is None or rect[2] <= 1:              # no usable client area: hidden, as when minimized (no stale HUD)
+            if ov.isVisible():
+                ov.hide()
             return
         ov.follow(hwnd, tuple(rect))
         loop = self.farm.loop
