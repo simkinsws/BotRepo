@@ -19,7 +19,8 @@ Snapshot JSON:
      "view": asdict(status.View), ...extra (map, mode, watching, overlay, geometry, lab, change_map,
      area {left, right, x}, map_observed {client, id, label, status, reason, geometry} | null (lab),
      map_identity {.., basis live|startup|null, live} | null (the displayed map, A1),
-     setup {id, name, unknown} | null (the selected legacy setup), map_preview {id, label, basis, reason}, log)}
+     setup {id, name, unknown} | null (the selected legacy setup; in a Smart Patrol mode the map whose settings the
+     window holds, 0.1.3), map_preview {id, label, basis, reason}, log)}
 
 Freshness states:
 - "not_connected": the capture is not running.
@@ -264,6 +265,17 @@ def _setup(pack):
     return {"id": pack.id, "name": pack.name, "unknown": maplib.is_unknown(pack)}
 
 
+def _setup_for(c, mode, pack):
+    """The snapshot's "setup". 0.1.3: in a Smart Patrol mode the legacy setup is not the user's map status (no "No
+    farming setup ... Practice only" for a Smart Patrol map): the map whose settings the window holds (main.map_id) as
+    {id, name, unknown False}, or None (no setup line). Other modes: the selected legacy setup, unchanged."""
+    from ..settings_model import SMART_PATROL_MODES
+    if mode not in SMART_PATROL_MODES:
+        return _setup(pack)
+    sm = c.settings_map() if callable(getattr(c, "settings_map", None)) else None
+    return {"id": sm["id"], "name": sm["label"], "unknown": False} if sm else None
+
+
 def for_window(window):
     """The window's StatusService (created on first use; one per window; stopped when the window closes).
     Sources are the window's existing objects, read only: AppFacade.view() (status_view.build), the map text, the
@@ -292,7 +304,7 @@ def for_window(window):
                 "area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": mk[0] if mk else None},
                 "map_observed": observed,
                 "map_identity": identity,
-                "setup": _setup(f.expected_map()),
+                "setup": _setup_for(c, sv["mode"], f.expected_map()),
                 "settings_map": c.settings_map() if callable(getattr(c, "settings_map", None)) else None,
                 "map_preview": preview.resolve_map(identity, f.expected_map()),
                 "log": log_tail(c.log_view)}

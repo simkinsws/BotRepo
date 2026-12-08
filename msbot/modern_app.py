@@ -66,17 +66,36 @@ def _prepare_session(store):
         f = src.grab()
         return f.image if f.ok else None
 
-    catalog = None
-    if maplib.lab_mode():                         # Cosmic lab: start-up identity = client-scoped catalog map id
-        try:
-            from . import geometry_catalog as GC
-            from .map_titles import MapTitleStore
-            catalog = GC.Catalog(GC.ROOT, user_titles=MapTitleStore())
-        except Exception as e:                    # a broken catalog never blocks the start: pack titles as before
-            logging.getLogger("msbot.ui").warning("map catalog unavailable at start-up (%s) - pack titles used", e)
+    catalog = startup_catalog()
     from . import character_profile as CP          # step 4: one character profile, independent of maps
     CP.migrate(store, old)
     return grab, old, catalog
+
+
+def startup_catalog():
+    """The geometry catalog of the start-up map identity, or None (a broken catalog never blocks the start: the pack
+    titles as before).
+    - Cosmic lab launcher: with the lab's own title calibrations (MapTitleStore), unchanged.
+    - Every other build (release 0.1.3: installed included): READ-ONLY - the generated index as shipped, no index
+      refresh, no user title source (as FarmPanel._sp_catalog opens it). It is used only when the first game picture
+      identifies a Cosmic client (MapSession.cosmic_catalog); Classic keeps the pack titles."""
+    from . import maplib
+    try:
+        from . import geometry_catalog as GC
+        if maplib.lab_mode():                     # Cosmic lab: start-up identity = client-scoped catalog map id
+            from .map_titles import MapTitleStore
+            return GC.Catalog(GC.ROOT, user_titles=MapTitleStore())
+        return GC.Catalog(GC.ROOT)
+    except Exception as e:
+        logging.getLogger("msbot.ui").warning("map catalog unavailable at start-up (%s) - pack titles used", e)
+        return None
+
+
+def startup_client(catalog):
+    """The client the start-up check is given: Cosmic for the lab launcher (as before); None elsewhere - the first game
+    picture decides (msbot.client), so Classic keeps the pack path."""
+    from . import maplib
+    return "cosmic" if catalog is not None and maplib.lab_mode() else None
 
 
 def missing_build_text(folder, release_build):
@@ -109,7 +128,7 @@ def main(argv=None):
     from .ui.shell.session import ShellSession
     shell = host.ReactShell(folder, lab=maplib.lab_mode())
     session = ShellSession(shell, store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
-                           catalog=catalog, client="cosmic" if catalog is not None else None)
+                           catalog=catalog, client=startup_client(catalog))
     shell.when_entitled(session.start)            # after the account screens: the start-up map check, then the bot or
                                                   # the chooser (in the shell)
     shell.show()
@@ -151,6 +170,8 @@ def _run_legacy(argv=None):
             self.window = w
             w.show()
 
+    if not maplib.lab_mode():
+        catalog = None                            # the former developer window: the catalog only in the lab, as before
     session = ModernSession(store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
                             catalog=catalog, client="cosmic" if catalog is not None else None)
     if not session.start():

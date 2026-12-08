@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 
 OK, INFO, WARN, BAD, IDLE = "ok", "info", "warn", "bad", "idle"     # semantic tones -> theme colours
 
+# 0.1.3 finding 6: Smart Patrol's refusal for a client identified as Classic (FarmPanel.SP_CLASSIC is this text). It is
+# defined here, in the pure status model, so the Smart Patrol tile can tell it from the other refusals without Qt.
+SP_CLASSIC = ("Smart Patrol runs only on the Cosmic client. The game client is set to or identified as Classic "
+              "(Settings > Game client). No input is sent.")
+
 
 @dataclass
 class Tile:
@@ -106,7 +111,8 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     (msbot.client.describe()) for the Game tile, or None; refocus: the input mode still withholds keys after a focus
     pause until the game is checked (FarmPanel.focus_check_pending); patrol: a Smart Patrol mode is chosen - the
     FarmPanel.smart_patrol_map() result (map id, refusal or None), shown in the "area" tile instead of the farming
-    edges (F-13); None: a FarmLoop mode (the edges tile as before)."""
+    edges (F-13), optionally with a third item, the tile's line (0.1.3: the map and how it is known); None: a FarmLoop
+    mode (the edges tile as before)."""
     farming = bool(snap is not None and snap.running)
     away = getattr(obs, "foreground", None) is False
     # ---------------- headline
@@ -204,9 +210,14 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         tiles.append(Tile("map", "Map check", "Not checked", IDLE,
                           "Classic profile" if not exp else f"{setup} - not connected"))
     if patrol is not None:                    # F-13: Smart Patrol has no farming edges - the map's geometry instead
-        mid, why = patrol
-        tiles.append(Tile("area", "Smart Patrol", "Map geometry: ready", OK, f"Map {mid}") if mid else
-                     Tile("area", "Smart Patrol", "No map geometry", BAD, "Smart Patrol cannot run here"))
+        mid, why = patrol[:2]
+        note = patrol[2] if len(patrol) > 2 else None        # 0.1.3: the map and how it is known (map_facts.sp_status)
+        if mid:
+            tiles.append(Tile("area", "Smart Patrol", "Map geometry: ready", OK, note or f"Map {mid}"))
+        elif why == SP_CLASSIC:                # finding 6: the client, not the map, is the reason - say so
+            tiles.append(Tile("area", "Smart Patrol", "Cosmic client only", BAD, why))
+        else:
+            tiles.append(Tile("area", "Smart Patrol", "No map geometry", BAD, "Smart Patrol cannot run here"))
     elif cfg is None or cfg.left_bound is None or cfg.right_bound is None:
         tiles.append(Tile("area", "Farming area", "Edges not set", WARN, "Set LEFT and RIGHT on the Farming page"))
     elif not live or obs.marker is None:

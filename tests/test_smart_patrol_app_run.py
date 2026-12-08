@@ -257,6 +257,13 @@ class TestAppPath(_Base):
         for cls, name in ((INP.EmergencyStop, "start_hotkey"), (INP.InputOwner, "acquire")):
             p = mock.patch.object(cls, name, side_effect=boom); p.start(); self.addCleanup(p.stop)
         p = mock.patch("msbot.smart_patrol.assembly.register", _register_confirmed); p.start(); self.addCleanup(p.stop)
+        # The picture source never measures a game window, so the process-wide client (msbot.client) would be whatever
+        # an earlier test left (a 1366x768 window = Classic, which has no Smart Patrol map): not identified here,
+        # restored after the test (as tests/test_customer_mode.not_identified).
+        from msbot import client as game_client
+        manual, size = game_client.manual(), game_client.measured()
+        self.addCleanup(game_client.observe, size); self.addCleanup(game_client.set_manual, manual)
+        game_client.set_manual(game_client.AUTO); game_client.observe(None)
 
     def started(self):
         w = self.window(lambda: Loop(SY.scene(char=(640, 400, "left"))))

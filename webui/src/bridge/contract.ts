@@ -1,6 +1,6 @@
 /* Checks of the payloads Python pushes on the v1 channels (pure; unit-tested). A payload that cannot be understood is
    dropped (null), never guessed into something the user could act on. */
-import type { AppInfo, AppMap, AppPhase, ButtonRole, Notify, NotifyLevel, Prompt, PromptButton, PromptClosed, PromptId, PromptKind } from "./types";
+import type { AppInfo, AppMap, AppMapKind, AppPhase, ButtonRole, MapFact, Notify, NotifyLevel, Prompt, PromptButton, PromptClosed, PromptId, PromptKind } from "./types";
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -48,8 +48,23 @@ export function normalizeNotify(raw: unknown): Notify | null {
   return n.title || n.text ? n : null;
 }
 
+const KINDS_MAP: AppMapKind[] = ["pack", "catalog", "unknown"];
+const optStr = (x: unknown) => (typeof x === "string" && x ? x : null);
+
+/** 0.1.3: a catalog map's facts, each in words. A fact without a key or text is dropped; ok only when explicitly true
+    (never shown as available by a guess). */
+function normalizeFacts(raw: unknown): MapFact[] {
+  const out: MapFact[] = [];
+  for (const f of Array.isArray(raw) ? raw : []) {
+    if (!isObj(f) || typeof f.key !== "string" || !f.key || typeof f.text !== "string" || !f.text) continue;
+    if (out.some((x) => x.key === f.key)) continue;
+    out.push({ key: f.key, ok: f.ok === true, text: f.text });
+  }
+  return out;
+}
+
 /** channel "app". phase: "account" | "choose_map" | "main" (anything else: dropped). current_map: a map id; an object
-    with an id is reduced to that id. */
+    with an id is reduced to that id. A map's kind defaults to "pack" (the setups' chooser). */
 export function normalizeApp(raw: unknown): AppInfo | null {
   if (!isObj(raw) || !PHASES.includes(raw.phase as AppPhase)) return null;
   const maps: AppMap[] = [];
@@ -57,11 +72,14 @@ export function normalizeApp(raw: unknown): AppInfo | null {
     if (!isObj(m) || typeof m.id !== "string" || !m.id || maps.some((x) => x.id === m.id)) continue;
     maps.push({ id: m.id, name: str(m.name, m.id), region: str(m.region), draft: m.draft === true,
                 picture: typeof m.picture === "string" && m.picture.startsWith("data:image/") ? m.picture : null,
-                detected: m.detected === true });
+                detected: m.detected === true,
+                kind: KINDS_MAP.includes(m.kind as AppMapKind) ? (m.kind as AppMapKind) : "pack",
+                facts: normalizeFacts(m.facts), note: optStr(m.note) });
   }
   const cm = raw.current_map;
   const current = typeof cm === "string" && cm ? cm : isObj(cm) && typeof cm.id === "string" && cm.id ? cm.id : null;
   // release fails closed (F-13 review minor 2): only an explicit false (development / lab) is not the customer build
   return { phase: raw.phase as AppPhase, title: str(raw.title), version: str(raw.version), lab: raw.lab === true,
-           release: raw.release !== false, maps, current_map: current };
+           release: raw.release !== false, maps, current_map: current, note: optStr(raw.note),
+           summary: optStr(raw.summary) };
 }

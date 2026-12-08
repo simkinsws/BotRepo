@@ -99,6 +99,7 @@ from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allo
 SP_INPUT = "smart_patrol"                       # the Smart Patrol run WITH game input (app_run.INPUT_MODE)
 from . import prompts as P
 from .settings_binding import bind
+from .shell.status_view import SP_CLASSIC as SP_CLASSIC_TEXT     # pure module (no widgets): one copy of the text
 
 class FarmPanel(QGroupBox):
     def __init__(self, main):
@@ -757,6 +758,7 @@ class FarmPanel(QGroupBox):
 
     # ---- Smart Patrol (F-13 slice 1 + completion; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/F13_SMART_PATROL_START_PLAN.md)
     SP_NO_MAP = "Smart Patrol has no map data for this map yet. No input is sent."
+    SP_CLASSIC = SP_CLASSIC_TEXT                       # a client identified as Classic (status_view: its own tile)
 
     def _sp_catalog(self):
         """The geometry catalog Smart Patrol reads: the window's own (lab), else one opened once here."""
@@ -810,8 +812,16 @@ class FarmPanel(QGroupBox):
         """(catalog map id, None) when Smart Patrol has geometry for the identified map (sp_identity: the verified live
         title, else main.map_id, else the pack link), else (None, SP_NO_MAP) (D1: refused, never a silent FarmLoop
         fallback). Any catalog map WITH geometry is accepted: the registration start gate confirms it before any key.
-        Read-only; any error -> refused."""
+        0.1.3 review round 2, finding 6: a client IDENTIFIED as Classic (msbot.client: the user's Settings choice, or
+        measured by the window size) has no Smart Patrol map outside the lab: (None, SP_CLASSIC), whatever map the
+        window was opened for (Classic stays offline / read-only). A client not identified yet keeps its map (the later
+        gates decide). The rule is here, not in sp_identity / _sp_chosen: this is the one answer Start, the no-key run,
+        the potion setting, the Farming page and the status tile read, and sp_identity (the running run's map guard)
+        stays unchanged. Read-only; any error -> refused."""
         try:
+            from .. import maplib
+            if game_client.client() == game_client.CLASSIC and not maplib.lab_mode():
+                return None, self.SP_CLASSIC
             _, mid, _ = self.sp_identity()
             if mid and self._sp_catalog().has(mid):
                 return str(mid), None
@@ -1078,6 +1088,10 @@ class FarmPanel(QGroupBox):
             if w.source is not src or src.hwnd != hwnd_gate:          # another window while the question was open
                 log.warning("START FARM refused: the game window changed during the confirmation")
                 raise _NotStarted("The game window changed - no keys are sent. Press Start again.")
+            now_mid, now_why = self.smart_patrol_map()  # finding 6: the map / client again (e.g. Settings > Game
+            if now_mid != mid:                          # client = Classic while the question was open)
+                log.warning("START FARM refused: Smart Patrol's map changed during the confirmation")
+                raise _NotStarted(now_why or "Smart Patrol's map changed - no keys are sent. Press Start again.")
             step = "the lab verification"
             self._sp = sp
             why = self.lab.begin(hwnd_gate, on_lost=on_lost)        # the ONLY opener of the release S1 gate

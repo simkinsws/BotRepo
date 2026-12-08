@@ -17,6 +17,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from msbot import client as game_client  # noqa: E402
 from msbot import release  # noqa: E402
 from msbot.capture import WindowSource  # noqa: E402
 from msbot.farm import lab_verification as LV  # noqa: E402
@@ -79,9 +80,19 @@ class TestModeRules(unittest.TestCase):
                 self.assertEqual(got, ok, env)
 
 
+def not_identified(test):
+    """The game client not identified (Automatic, no window measured) for this test, restored after it. msbot.client is
+    process-wide and only a capture of a game window sets it, so a test whose window does not capture one says which
+    client it means (0.1.3 finding 6: a client identified as Classic has no Smart Patrol map)."""
+    manual, size = game_client.manual(), game_client.measured()
+    test.addCleanup(game_client.observe, size); test.addCleanup(game_client.set_manual, manual)
+    game_client.set_manual(game_client.AUTO); game_client.observe(None)
+
+
 class TestCustomerStart(_Base):
     def window_on_game(self):
-        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+        """A started window on an 800x600 fake game window: an identified Cosmic client, Smart Patrol's client."""
+        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi(size=(800, 600))))
         w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
         p = mock.patch("msbot.ui.farm_panel.Win32Keyboard"); self.kb = p.start(); self.addCleanup(p.stop)
         return w
@@ -150,6 +161,7 @@ class TestCustomerStart(_Base):
             w.stop()
 
     def test_the_map_identity(self):
+        not_identified(self)                                                         # not connected: not identified
         with configuration():
             w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
             f = w.farm
@@ -183,6 +195,19 @@ class TestStatusTile(unittest.TestCase):
         t = self.area(None)                                                          # FarmLoop modes: as before
         self.assertEqual((t.title, t.value), ("Farming area", "Edges not set"))
 
+    def test_a_client_identified_as_classic_has_its_own_true_line(self):
+        """0.1.3 finding 6: refused because the client is Classic, not because the map has no geometry - the tile says
+        so, with the refusal as its sub-line. Every other refusal keeps the F-13 line."""
+        self.assertEqual(FarmPanel.SP_CLASSIC, SV.SP_CLASSIC)                       # one copy of the text
+        t = self.area((None, FarmPanel.SP_CLASSIC))
+        self.assertEqual((t.title, t.value, t.tone, t.sub), ("Smart Patrol", "Cosmic client only", SV.BAD,
+                                                              FarmPanel.SP_CLASSIC))
+        for why in (FarmPanel.SP_NO_MAP, "The saved settings of this map could not be read", None):
+            t = self.area((None, why))
+            self.assertEqual((t.value, t.sub), ("No map geometry", "Smart Patrol cannot run here"), why)
+        t = self.area(("104040001", None, "a note"))                                 # a map: unchanged
+        self.assertEqual((t.value, t.sub), ("Map geometry: ready", "a note"))
+
     def test_the_no_key_suffix_and_the_stop_tones(self):
         from msbot.farm.loop import FarmStatus
         snap = FarmStatus(running=True, mode="smart_patrol_dry", reason="patrolling", state="FARM")
@@ -202,6 +227,7 @@ class TestFacadeTile(_Base):
         from msbot.ui.shell.facade import AppFacade
         from tests import synthetic as SY
         from tests.test_ui import Loop
+        not_identified(self)                                    # a picture source, no game window: not identified
         with configuration():
             w = self.window(lambda: Loop(SY.scene()))
             a = AppFacade(w, later=lambda ms, fn: None)

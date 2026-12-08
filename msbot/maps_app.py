@@ -56,7 +56,9 @@ class MapSession:
     def __init__(self, store, packs, grab=None, old_store=None, window_factory=None, ask_save=None, catalog=None,
                  client=None):
         """catalog + client (Cosmic lab): the start-up map check identifies the client-scoped CATALOG map id (catalog
-        titles + calibrations; no map pack needed). Without them (Classic): the pack titles, unchanged."""
+        titles + calibrations; no map pack needed). catalog without client (release 0.1.3, every build outside the
+        lab): the same catalog check once the first game picture identifies a Cosmic client (msbot.client); Classic
+        or a client not identified: the pack titles. Without a catalog: the pack titles, unchanged."""
         from .ui.main_window import MainWindow
         self.store, self.packs, self.grab, self.old_store = store, packs, grab, old_store
         self.catalog, self.client = catalog, client
@@ -66,6 +68,8 @@ class MapSession:
         self.window = None; self.pack = None
 
     start_note = None
+    identity_chosen = False      # 0.1.3: the identity was CHOSEN BY HAND (never verified), not recognised from a title
+    catalog_flow = False         # 0.1.3: this session identified a Cosmic client outside the lab (the catalog path)
 
     @staticmethod
     def _show_note(ch, note):
@@ -98,10 +102,22 @@ class MapSession:
         self.open_window(pack)
         return True
 
+    def cosmic_catalog(self):
+        """Release 0.1.3: True when this session uses the geometry catalog for a Cosmic client outside the lab launcher
+        - a catalog is open and msbot.client identifies Cosmic (the game window's 800x600 picture, or the user's
+        Settings choice). The lab launcher keeps its own path (client given at start, its pack chooser); Classic and a
+        client not identified yet keep the pack path."""
+        from . import client as game_client
+        from . import maplib
+        return (self.catalog is not None and not maplib.lab_mode()
+                and game_client.client() == game_client.COSMIC)
+
     def auto_pack(self):
         """The pack to open, or None with self.start_note set (-> the chooser). Bounded retries; pictures only.
-        Catalog path (self.catalog): see _catalog_pack. Pack path (Classic): the pack whose title scores
-        >= maplib.TITLE_MIN on one picture - unchanged."""
+        Catalog path (self.catalog + self.client, the lab): see _catalog_pack. Release 0.1.3, every build outside the
+        lab: once a picture identifies a Cosmic client (cosmic_catalog), the same catalog path from that picture on.
+        Pack path (Classic, or a client not identified): the pack whose title scores >= maplib.TITLE_MIN on one
+        picture - unchanged."""
         import time
         from . import maplib
         if self.catalog is not None and self.client:
@@ -113,6 +129,11 @@ class MapSession:
             frame = self.grab() if self.grab else None
             if frame is None:
                 log.info("startup map check %d/%d: no game picture", i + 1, self.START_TRIES)
+            elif self.cosmic_catalog():                   # the picture identified a Cosmic client: the catalog check
+                from . import client as game_client
+                self.client, self.catalog_flow = game_client.COSMIC, True
+                log.info("startup map check: Cosmic client identified - the geometry catalog's titles are checked")
+                return self._catalog_pack(first=frame)
             else:
                 pictures += 1
                 sc = maplib.identify(frame, known)
@@ -136,35 +157,56 @@ class MapSession:
         from . import geometry_catalog as GC
         return GC.recognition_titles(self.catalog, self.client)
 
-    def _catalog_pack(self):
+    def _catalog_pack(self, first=None):
         """Step 2 (map architecture): identity = (client, catalog map id). Each picture: title_check observe/decide
         (TITLE_MIN, full brightness, all letters, no continuation, unique); the same id on CONFIRMATIONS consecutive
         pictures = recognised. Recognised + linked pack -> that pack (as before); recognised without a pack -> the
-        Unknown map setup (Practice only, unchanged rules) with the identity recorded - never a guessed pack."""
+        Unknown map setup (Practice only, unchanged rules) with the identity recorded - never a guessed pack.
+        first: the picture that identified the client (auto_pack, 0.1.3) - the first of the START_TRIES pictures."""
+        mid, pictures, last = self._title_run(self.recognition_titles(), self.START_TRIES, first=first)
+        return self._pack_for(mid) if mid is not None else self._not_recognised(pictures, last)
+
+    def _title_run(self, titles, tries, first=None, early=False, what="startup map check"):
+        """The start-up title rule over up to `tries` pictures (the one place maps_app uses title_check): observe/decide
+        on each picture (TITLE_MIN, full brightness, all letters, no continuation, unique); the same id on CONFIRMATIONS
+        consecutive pictures = recognised. A missing picture resets the run; no picture at all ends it. early: stop as
+        soon as the rule can no longer be met (the chooser's checks, 0.1.3). -> (map id or None, pictures, last reason)."""
         import time
         from . import title_check as TC
-        titles = self.recognition_titles()
         sleep = getattr(self, "sleep", time.sleep)
         cand, n, pictures, last = None, 0, 0, "no picture"
-        for i in range(self.START_TRIES):
-            frame = self.grab() if self.grab else None
+        for i in range(tries):
+            frame = first if (i == 0 and first is not None) else (self.grab() if self.grab else None)
             if frame is None:
-                log.info("startup map check %d/%d: no game picture", i + 1, self.START_TRIES)
+                log.info("%s %d/%d: no game picture", what, i + 1, tries)
                 cand, n = None, 0
             else:
                 pictures += 1
                 status, mid, last = TC.decide(TC.observe(frame, titles))
                 n = n + 1 if (status == "MATCH" and mid == cand) else (1 if status == "MATCH" else 0)
                 cand = mid if status == "MATCH" else None
-                log.info("startup map check %d/%d (%s catalog, %d titles): %s %s - %s", i + 1, self.START_TRIES,
-                         self.client, len(titles), status, mid or "-", last)
+                log.info("%s %d/%d (%s catalog, %d titles): %s %s - %s", what, i + 1, tries, self.client, len(titles),
+                         status, mid or "-", last)
                 if n >= TC.CONFIRMATIONS:
-                    return self._pack_for(cand)
+                    return cand, pictures, last
             if self.grab is None or (frame is None and pictures == 0):
                 break
-            if i < self.START_TRIES - 1:
+            if early and tries - i - 1 < TC.CONFIRMATIONS - n:
+                break
+            if i < tries - 1:
                 sleep(self.START_GAP_S)
-        return self._not_recognised(pictures, last)
+        return None, pictures, last
+
+    def catalog_seen(self, tries):
+        """0.1.3 (the catalog chooser's detection, "Find my map" and its "the game shows another map" question):
+        (the catalog map id the game shows, pictures taken). The start-up rule, unchanged (_title_run), over at most
+        `tries` pictures, stopping as soon as it can no longer be met. (None, 0): no game picture. Pictures only; no
+        side effects (no identity is recorded)."""
+        from . import client as game_client
+        from . import geometry_catalog as GC
+        titles = GC.recognition_titles(self.catalog, self.client or game_client.COSMIC)
+        mid, pictures, _ = self._title_run(titles, tries, early=True, what="map title check")
+        return mid, pictures
 
     def _pack_for(self, mid):
         from . import geometry_catalog as GC
@@ -174,6 +216,7 @@ class MapSession:
         pack = next((p for p in self.packs if p.id == rev.get(mid)), None)
         label = self.catalog.label(mid) if mid in self.catalog.maps else MN.label(mid)
         self.identity = (self.client, mid, label, pack.id if pack is not None else None)
+        self.identity_chosen = False                 # recognised from its minimap title
         if pack is not None:
             log.info("startup map check: recognised %s %s %s -> linked setup '%s'", self.client, mid, label, pack.id)
             return pack
@@ -182,16 +225,30 @@ class MapSession:
         return next((p for p in self.packs if maplib.is_unknown(p)), None)
 
     def apply_identity(self, classic_window):
-        """Step 5: a recognised catalog identity -> that map's optional settings (lab); otherwise nothing changes."""
+        """Step 5: a catalog identity (recognised at start-up, or - 0.1.3 - a catalog map chosen by hand) -> that map's
+        own settings (msbot.map_settings: the one place for its farm values, which Smart Patrol reads too); otherwise
+        nothing changes. The start-up record says how it is known: a hand choice is recorded as CHOSEN (never as
+        recognised or verified)."""
         if self.identity is not None and hasattr(classic_window, "use_map_settings"):
             classic_window.use_map_settings(self.identity[1], linked=self.identity[3] is not None)
         if self.identity is not None and hasattr(classic_window, "set_startup_map"):   # A1: shown before Connect
             client, mid, label, pack = self.identity
-            classic_window.set_startup_map(client, mid, label, pack is not None)
+            if self.identity_chosen:
+                classic_window.set_startup_map(client, mid, label, pack is not None, chosen=True)
+            else:
+                classic_window.set_startup_map(client, mid, label, pack is not None)
 
     def _not_recognised(self, pictures, detail):
         if pictures == 0:
             self.start_note = None                   # no game picture: the chooser as before
+        elif self.catalog_flow:                      # 0.1.3: a Cosmic client outside the lab - the catalog chooser
+            n = len(self.recognition_titles())
+            self.start_note = ("The map was not recognised automatically (%s). Automatic recognition needs the "
+                               "minimap open with its title visible (not covered by another window, no loading "
+                               "screen), and it works only on the %d maps with a known minimap title. Choose your map "
+                               "below - search by name, street or map id. A map you choose by hand is not "
+                               "verified: Smart Patrol checks it in the game at Start, before it presses any key."
+                               % (detail, n))
         else:
             self.start_note = ("The map was not recognised automatically (%s). The minimap title may be hidden or "
                                "unreadable - for example the minimap is closed or minimised, another window covers the "

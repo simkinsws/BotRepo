@@ -564,24 +564,27 @@ class MainWindow(QMainWindow):
                 "label": cat.label(mid) if mid in cat.maps else MN.label(mid),
                 "geometry": "VALID" if cat.has(mid) else "none"}
 
-    startup_map = None                               # A1: the map recognised when the bot started (lab), or None
+    startup_map = None                               # A1: the map recognised when the bot started, or None
 
-    def set_startup_map(self, client, map_id, label, linked):
-        """A1: record the start-up identity (MapSession). Display only - it is never a live observation."""
+    def set_startup_map(self, client, map_id, label, linked, chosen=False):
+        """A1: record the start-up identity (MapSession). Display only - it is never a live observation.
+        chosen=True (0.1.3): the user CHOSE the map by hand in the catalog chooser - recorded as "chosen by hand, not
+        verified" and never shown as recognised (map_identity); Smart Patrol's own start checks decide."""
         import time
         self.startup_map = {"client": client, "id": map_id, "label": label, "linked": bool(linked),
-                            "at": time.time()}
+                            "chosen": bool(chosen), "at": time.time()}
 
     def map_identity(self):
         """A1/A2: the ONE map identity every screen displays (lab), or None (Classic: no catalog identity).
         Connected (or a live observation exists): the live title check - an id only when VERIFIED, never a stale
         map. Not connected: the identity recognised at start-up (basis 'startup'), clearly not live.
-        basis: 'live' | 'startup' | None. Display only - not the map guard, not the farm values."""
+        basis: 'live' | 'startup' | None. Display only - not the map guard, not the farm values.
+        A map chosen by hand (startup_map "chosen") is never a recognised identity: only the live title check."""
         obs = self.map_observed()
         if obs is None:
             return None
         live = self.worker is not None and self.worker.running
-        if obs["id"] or live or not self.startup_map:
+        if obs["id"] or live or not self.startup_map or self.startup_map.get("chosen"):
             return dict(obs, basis="live" if obs["id"] else None, live=live)
         s = self.startup_map; cat = self.geometry.catalog
         return {"client": s["client"], "id": s["id"], "label": s["label"], "status": "STARTUP",

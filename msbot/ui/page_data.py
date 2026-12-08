@@ -44,6 +44,26 @@ def _identity(c):
     return fn() if callable(fn) else None
 
 
+def _sp_status(c):
+    """0.1.3: Smart Patrol's map and how it is known (map_facts.sp_status: recognised / chosen by hand, not verified /
+    wrong / no map data, with the map's four facts) while a Smart Patrol mode is chosen or running AND the window shows
+    the catalog identity (map_facts.cosmic_view: the lab or an identified Cosmic client); None otherwise - a FarmLoop
+    mode, Classic or a client not identified keep the legacy setup lines (a release build is always in a Smart Patrol
+    mode). Display only; never raises."""
+    from ..settings_model import SMART_PATROL_MODES
+    try:
+        f = c.farm; loop = getattr(f, "loop", None)
+        snap = loop.snapshot() if loop is not None else None
+        mode = snap.mode if snap is not None and snap.running else getattr(getattr(c, "settings_model", None), "mode", None)
+        if mode not in SMART_PATROL_MODES:
+            return None
+        from .. import map_facts as MF
+        return MF.sp_status(c)
+    except Exception:
+        log.exception("Smart Patrol map status unreadable (display only)")
+        return None
+
+
 class PageData:
     def __init__(self, window, map_preview):
         self.w, self.mp = window, map_preview
@@ -80,7 +100,8 @@ class PageData:
                           for p in packs],
                 "geometry": None if geo is None else {"enabled": geo.enabled, "status": geo.status, "reason": geo.reason},
                 "title_check": None if gt is None else {"status": gt.state.status, "map_id": gt.state.map_id},
-                "lab": geo is not None}
+                "lab": geo is not None,
+                "smart_patrol": _sp_status(c)}
 
     def settings(self):
         c = self.w.classic; f = c.farm

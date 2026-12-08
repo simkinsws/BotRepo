@@ -121,6 +121,25 @@ test("contract: app payload", () => {
     assert.equal(normalizeApp({ phase: "main", maps: [], release: r })!.release, true, String(r));
 });
 
+test("contract: 0.1.3 catalog chooser rows keep their facts, note and summary", () => {
+  const a = normalizeApp({ phase: "choose_map", note: "The map was not recognised automatically (x).", summary: "299 maps ...",
+    maps: [{ id: "104040001", name: "Henesys Hunting Ground II", region: "Victoria Road", kind: "catalog",
+             facts: [{ key: "geometry", ok: true, text: "Map geometry: yes" },
+                     { key: "validated", ok: "yes", text: "Not validated in the lab" },     // ok only when explicitly true
+                     { key: "geometry", ok: true, text: "dup" }, { key: "x" }, { text: "no key" }] },
+           { id: "unknown_map", name: "My map is not listed", kind: "unknown", note: "Smart Patrol runs only ..." },
+           { id: "p", name: "pack", kind: "bogus" }] })!;
+  assert.deepEqual(a.maps.map((m) => m.kind), ["catalog", "unknown", "pack"]);   // an unknown kind: a setup card
+  assert.deepEqual(a.maps[0].facts, [{ key: "geometry", ok: true, text: "Map geometry: yes" },
+                                     { key: "validated", ok: false, text: "Not validated in the lab" }]);
+  assert.equal(a.maps[1].note, "Smart Patrol runs only ...");
+  assert.equal(a.maps[2].note, null); assert.deepEqual(a.maps[2].facts, []);
+  assert.equal(a.note, "The map was not recognised automatically (x).");
+  assert.equal(a.summary, "299 maps ...");
+  const b = normalizeApp({ phase: "main", maps: [], note: 5, summary: "" })!;
+  assert.equal(b.note, null); assert.equal(b.summary, null);
+});
+
 test("contract and toasts: notify", () => {
   assert.deepEqual(normalizeNotify({ level: "bogus", title: "T", text: "x" }), { level: "info", title: "T", text: "x" });
   assert.equal(normalizeNotify({ level: "info" }), null);

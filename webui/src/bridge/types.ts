@@ -38,12 +38,22 @@ export type Pages = Record<string, any>;
 export interface Reply { id: number | null; cmd: string | null; ok: boolean; detail: string }
 
 /* ---------------------------------------------------------------- generic channels (window.__msbotPush) */
-export interface AppMap { id: string; name: string; region: string; draft: boolean; picture: string | null; detected: boolean }
+/* 0.1.3: one fact of a catalog map, in words (msbot/map_facts.py: geometry, recognition, monsters, validated) */
+export interface MapFact { key: string; ok: boolean; text: string }
+/* kind: "pack" (a map-library setup: Classic, the lab), "catalog" (a geometry catalog map, Cosmic) or "unknown"
+   ("My map is not listed" in the catalog chooser) */
+export type AppMapKind = "pack" | "catalog" | "unknown";
+export interface AppMap {
+  id: string; name: string; region: string; draft: boolean; picture: string | null; detected: boolean;
+  kind: AppMapKind; facts: MapFact[]; note: string | null;
+}
 /* channel "app". phase "account": the account screens (sign in, trial) before the map chooser. */
 export type AppPhase = "account" | "choose_map" | "main";
 export interface AppInfo {
   phase: AppPhase; title: string; version: string; lab: boolean; release: boolean; maps: AppMap[];
   current_map: string | null;                       // a map id (an object with an id is accepted too, see appCurrentMap)
+  note: string | null;                              // why the chooser opened (the start-up check), or null
+  summary: string | null;                           // 0.1.3: the catalog chooser's summary line, or null
 }
 
 export type PromptKind = "info" | "warning" | "error" | "confirm" | "choice" | "text";
