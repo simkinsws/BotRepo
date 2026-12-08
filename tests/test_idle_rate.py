@@ -161,6 +161,7 @@ class TestWhatKeepsTheFullRate(unittest.TestCase):
         w = mock.Mock(running=True)
         s = stub(worker=w)
         s._sync_rate = lambda: MainWindow._sync_rate(s); s._frames_busy = lambda: MainWindow._frames_busy(s)
+        s._paced_run = lambda: MainWindow._paced_run(s)               # C1: the run rate (tests.test_run_pacing)
         MainWindow.frames_wanted(s, "monster wizard", True); w.set_idle.assert_called_with(False)
         MainWindow.frames_wanted(s, "monster wizard", False); w.set_idle.assert_called_with(True)
 

@@ -106,7 +106,8 @@ class PerceptionEngine:
         self._mon_runs = 0
         self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
         self.scale_learning = True             # D1 review m5: False while the worker runs at IDLE_FPS (the meter's
-                                               # frame-to-frame method is validated at the full rate only)
+                                               # frame-to-frame method is validated at the full rate and, C1, at the
+                                               # 10 fps run rate: both learn)
         self.bar_learner = BarHeightLearner()
         self.scheduler = LookScheduler()       # unknown map only: active looks + K rotating looks per search
         self.mon_stats = _new_mon_stats()      # diagnostics only (take_monster_stats); never used for decisions
@@ -462,6 +463,7 @@ class WorkerResult:
     annotated: object        # frame with overlay (None if capture failed)
     fps: float
     capture_ms: float = None # time the frame grab took (measurement only)
+    grab_t: float = None     # C1: time.monotonic() when this frame's grab began (the worker paces grab starts)
 
 
 class VisionWorker:
@@ -476,6 +478,7 @@ class VisionWorker:
         self._lock = threading.Lock(); self._stop = threading.Event(); self._latest = None
         self._published = threading.Condition(self._lock)       # D1: notified with every new result (wait_newer)
         self._fps = max_fps; self._wake = threading.Event()     # D1: the rate in force; a rate change wakes the wait
+        self._mode = "full"                                     # "full" | "idle" (D1) | "paced" (C1)
         self._thread = None; self.error = None; self._prev = {}
         self._stats_t, self._stats_frames = None, 0     # MONSTER_STATS diagnostics (logged every STATS_EVERY_S)
         self._vs = self._new_vision_window(); self._vstats = None   # VISION_STATS: this window's samples, the last one
@@ -509,23 +512,39 @@ class VisionWorker:
 
     def set_idle(self, idle):
         """D1 (user-approved 2026-12-08): idle=True caps the worker at IDLE_FPS while nothing but displays and the
-        status use its frames; idle=False restores max_fps, the full rate. Restoring wakes the worker AT ONCE (it never
-        sleeps out the rest of an idle period), so the next frame is grabbed immediately. The work per frame is
-        unchanged. Idempotent; True when the rate changed."""
-        fps = IDLE_FPS if idle and (not self.max_fps or self.max_fps > IDLE_FPS) else self.max_fps
+        status use its frames; idle=False restores max_fps, the full rate (also from the run rate, set_paced).
+        Restoring wakes the worker AT ONCE (it never sleeps out the rest of an idle period), so the next frame is
+        grabbed immediately. The work per frame is unchanged. Idempotent; True when the rate changed."""
+        if idle:
+            return self._set_rate("idle", IDLE_FPS if not self.max_fps or self.max_fps > IDLE_FPS else self.max_fps)
+        return self._set_rate("full", self.max_fps)
+
+    def set_paced(self, fps):
+        """C1 (decision D-2, 0.1.3-perf1): the run rate - the worker grabs at most `fps` frames per second (the
+        decision loop's rate) while a Smart Patrol input run is the only user of its frames. Never above the full rate.
+        Unlike idle, the map-scale meter keeps learning (validated at this rate: tests/test_run_pacing.py). The work
+        per frame is unchanged. Idempotent; True when the rate changed."""
+        return self._set_rate("paced", fps if not self.max_fps or self.max_fps > fps else self.max_fps)
+
+    def _set_rate(self, mode, fps):
         if fps == self._fps:
             return False
-        self._fps = fps
-        try:                                                # review m5: the map scale learns at the full rate only
-            self.engine.scale_learning = fps == self.max_fps    # (an idle frame breaks its walk segment)
-        except AttributeError:
+        self._fps, self._mode = fps, mode
+        try:                                                # review m5: no map-scale learning at the IDLE rate (an
+            self.engine.scale_learning = mode != "idle"     # idle frame breaks its walk segment); full and run rate:
+        except AttributeError:                              # learning (C1: not the idle path)
             pass
         self._wake.set()
-        log.info("vision worker: %s (%s fps max)", "IDLE rate" if idle else "FULL rate", fps or "no")
+        log.info("vision worker: %s (%s fps max)", {"idle": "IDLE rate", "paced": "RUN rate (paced)"}.get(
+            mode, "FULL rate"), fps or "no")
         return True
 
     def idle(self):
-        return self._fps != self.max_fps
+        return self._mode == "idle"
+
+    def rate_mode(self):
+        """"full", "idle" (D1) or "paced" (C1): the rate in force."""
+        return self._mode
 
     def wait_newer(self, frame_id, timeout):
         """D1: wait at most `timeout` s for a result newer than frame_id (None: any result). -> that result, or None
@@ -580,7 +599,7 @@ class VisionWorker:
             times = [t for t in times if t0 - t < 2.0] + [t0]
             fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
             with self._published:                           # = self._lock
-                self._latest = WorkerResult(obs, frame.image, ann, fps, capture_ms)
+                self._latest = WorkerResult(obs, frame.image, ann, fps, capture_ms, t0)
                 self._published.notify_all()
             self._log_changes(obs)
             if self._diag is not None:

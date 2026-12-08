@@ -551,11 +551,37 @@ class MainWindow(QMainWindow):
         return bool(self._frames_wanted)
 
     def _sync_rate(self):
-        """D1: the worker at engine.IDLE_FPS while only displays use its frames, else its full rate. Every poll,
+        """D1: the worker at engine.IDLE_FPS while only displays use its frames; C1: at the decision loop's rate while a
+        paced Smart Patrol input run is the only user of its frames (_paced_run); else its full rate. Every poll,
         idempotent (a change is logged once)."""
         w = self.worker
-        if w is not None and w.running:
-            w.set_idle(not self._frames_busy())
+        if w is None or not w.running:
+            return
+        if not self._frames_busy():
+            w.set_idle(True)
+        elif self._paced_run():
+            from ..smart_patrol.app_run import TICK_S
+            w.set_paced(1.0 / TICK_S)
+        else:
+            w.set_idle(False)
+
+    def _paced_run(self):
+        """C1 (decision D-2, 0.1.3-perf1): True only while a Smart Patrol INPUT run is running after its start chain
+        completed (no Start in progress, its registration start gate passed), it asked for pacing when it started (its
+        switch MSBOT_RUN_PACED, SmartPatrolRun.paced) and nothing else uses every frame: no calibration or Monster Wizard
+        (frames_wanted), no lab R-B8 display, no dry run. The start checks keep the full rate (full_rate_now, starting);
+        the FarmLoop modes, the no-key run and every other consumer keep it as before."""
+        farm = getattr(self, "farm", None)
+        if farm is None or getattr(farm, "starting", False) or getattr(farm, "_sp", None) is None or self._frames_wanted:
+            return False
+        if getattr(self.rb8, "running", False) is True or getattr(self.sp_dry, "running", False) is True:
+            return False
+        from ..smart_patrol.app_run import INPUT_MODE, SmartPatrolRun
+        loop = getattr(farm, "loop", None)
+        if not isinstance(loop, SmartPatrolRun) or getattr(loop, "paced", False) is not True:
+            return False
+        snap = loop.snapshot()
+        return bool(snap.running and snap.mode == INPUT_MODE and (snap.gate or {}).get("ok") is True)
 
     def full_rate_now(self, wait_s=FRESH_WAIT_S):
         """D1, FarmPanel.start_farm's first step: the full rate at once and, if the worker was idle, a wait of at most

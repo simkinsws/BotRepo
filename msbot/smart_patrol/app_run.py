@@ -46,11 +46,14 @@ INPUT_MODE "smart_patrol" (F-13 completion, package A3): the VALIDATED lab confi
 
 Thread: one daemon thread ticks the session at most every TICK_S on NEW frames; a repeated frame is ticked again only
 once it is older than the session's stale_s, so the stale-observation pause and the capture-stall stop still work.
+C1 (decision D-2, 0.1.3-perf1; switch PACED_ENV): an input run asks the host to grab at the decision rate once its start
+gate passed (MainWindow._paced_run), and each such paced frame is decided as soon as it is seen (_paced_frame).
 SmartPatrolSession is not thread-safe (R10): decide() and stop() are serialised by one lock, and the thread is joined
 outside it. snapshot() reads a copy under its own lock (any thread); the status's dict / tuple fields are replaced,
 never changed in place, so a snapshot may share them."""
 import json
 import logging
+import os
 import shutil
 import threading
 import time
@@ -66,6 +69,8 @@ log = logging.getLogger("msbot.smart_patrol")
 NO_KEY_MODE = "smart_patrol_dry"
 INPUT_MODE = "smart_patrol"
 TICK_S = 0.1                    # at most 10 decisions per second
+PACED_ENV = "MSBOT_RUN_PACED"   # C1 switch, read when a run starts: "0" = the capture's full rate during runs (as before)
+PACE_TOL_S = 0.01               # C1: a frame whose grab began >= TICK_S - this after the last decided one's is paced
 EVENTS_MAX = 2000               # recorded (never sent) key events kept: bounded memory
 LD_REASON = "LIE DETECTOR"      # the session's own Lie Detector stop reason starts with it (status_view reads it too)
 NATIVE_FAULT_STOP = "R-B8 native fault: session stopped"   # the lab session tool's text
@@ -258,6 +263,7 @@ class SmartPatrolRun:
         self.engine = self.session = self.ctl = self.map_info = self._reg = None
         self.mode = None; self.resolved = self.rb8 = None
         self._ld_image = None           # the frame on which the session's OWN Lie Detector check stopped the run
+        self.paced = False              # C1: an input run asked for the run rate (PACED_ENV, read by start())
         self.status = SmartPatrolStatus(map_id=self.map_id)
         self._tick_lock = threading.Lock(); self._status_lock = threading.Lock()
         self._stop_ev = threading.Event(); self._thread = None; self._ended = False
@@ -372,6 +378,9 @@ class SmartPatrolRun:
         """Build the session and start the decision thread (input mode: and R-B8 on the run's frames). Arguments as
         prepare()."""
         self.prepare(mode, engine, resolved, rb8)
+        # C1 (decision D-2): an input run asks the host for the run rate (MainWindow._paced_run) and ticks every paced
+        # frame; the switch is read once, here. "0": the capture's full rate during the run, exactly as before.
+        self.paced = self.mode == INPUT_MODE and os.environ.get(PACED_ENV, "1").strip() != "0"
         self.engine.start_watchdog()                    # releases held keys when their lease runs out
         if self.mode == INPUT_MODE and self.rb8 is not None:
             try:                                        # as the lab tool: the map's profile, then the thread
@@ -733,8 +742,18 @@ class SmartPatrolRun:
                   f"- no key sent", own=True)
         return False
 
+    def _paced_frame(self, obs, last_id, grab, last_grab):
+        """C1: a NEW frame whose grab began at least TICK_S (less PACE_TOL_S) after the grab of the last decided frame
+        is decided at once. With the capture paced at the decision rate, waiting for TICK_S since the last DECISION
+        could only delay that frame, or skip it when the next one arrived meanwhile. A frame grabbed sooner (the full
+        rate, e.g. a calibration opened during the run), a repeated stale frame, a result without grab_t and the switch
+        off keep the TICK_S rule. So every decision is TICK_S after the previous one or on a frame grabbed at least
+        TICK_S - PACE_TOL_S after the previous decided frame: still about 1 / TICK_S decisions per second at most."""
+        return (self.paced and obs.frame_id != last_id and grab is not None and last_grab is not None
+                and grab - last_grab >= TICK_S - PACE_TOL_S)
+
     def _run(self):
-        last_id, last_t, prev_s = None, None, None
+        last_id, last_t, prev_s, last_grab = None, None, None, None
         stale_s = self.session.lim.stale_s
         inp = self.mode == INPUT_MODE
         ram = None
@@ -760,9 +779,10 @@ class SmartPatrolRun:
                 now = self.clock()
                 if obs is None or (obs.frame_id == last_id and now - obs.t <= stale_s):
                     self._stop_ev.wait(0.02); continue
-                if last_t is not None and now - last_t < TICK_S:
+                grab = getattr(r, "grab_t", None)
+                if last_t is not None and now - last_t < TICK_S and not self._paced_frame(obs, last_id, grab, last_grab):
                     self._stop_ev.wait(TICK_S - (now - last_t)); continue
-                last_id, last_t = obs.frame_id, now
+                last_id, last_t, last_grab = obs.frame_id, now, grab
                 s = time.perf_counter()
                 if inp and prev_s is not None and self.profiler is not None:
                     self.profiler.value("loop: tick period ms", (s - prev_s) * 1000)
