@@ -1119,7 +1119,7 @@ class TestOverlay(_Panel):
 
     def overlay(self, run, r):
         snap = run.snapshot()
-        return self.w._patrol_overlay(r, run, snap), self.w._overlay_monsters(r, run, snap)
+        return self.w._patrol_overlay(r, run, snap), self.w._overlay_picture(r, run, snap)
 
     def test_b13_patrol_layer_only_at_a_confirmed_registration_and_the_runs_monsters(self):
         from msbot.observation import MonsterObs
@@ -1138,10 +1138,10 @@ class TestOverlay(_Panel):
             run.status.reg_score = CARRY_MIN_FE - 0.01
             run.status.monsters = dict(map=FSOE, frame=r.obs.frame_id, frame_t=time.monotonic(), status="ok",
                                        boxes=(box,), heights={"Stump": 30})
-        patrol, (obs, heights) = self.overlay(run, r)
+        patrol, pic = self.overlay(run, r)
         self.assertIsNone(patrol["draw"]); self.assertIn("alignment not confirmed", patrol["text"])
-        self.assertEqual(obs.monsters, (box,)); self.assertEqual(heights["Stump"], 30)   # the RUN's R-B8 boxes
-        self.assertIsNot(obs, r.obs); self.assertTrue(obs.monsters_fresh)
+        self.assertEqual(pic.monsters, (box,)); self.assertEqual(pic.source, "rb8")   # the RUN's R-B8 picture
+        self.assertTrue(pic.ok); self.assertEqual(pic.frame_id, r.obs.frame_id)
         with run._status_lock:
             run.status.reg_score = CARRY_MIN_FE
         patrol, _ = self.overlay(run, r)
@@ -1158,7 +1158,7 @@ class TestOverlay(_Panel):
         w.farm.mode.setCurrentIndex(w.farm.mode.findData("movement_only"))
         self.assertIsNone(w._patrol_overlay(r, None, None))             # a FarmLoop mode: the edges, as before
 
-    def test_b13_no_farming_edges_with_a_patrol_layer_the_attack_range_stays(self):
+    def test_b13_no_farming_edges_with_a_patrol_layer_edges_only_in_the_diagnostic_view(self):
         from msbot.ui.game_overlay import GameOverlay
         from tests.test_game_overlay import FakeU32, obs
         ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare(); ov.resize(1366, 768)
@@ -1170,11 +1170,14 @@ class TestOverlay(_Panel):
                              stopped_reason="")
         draw = dict(floors=[(10, 80, 60, 80)], ropes=[(30, 80, 30, 120)], here=[(10, 80, 60, 80)], goal=[],
                     rope=[], clip=(5, 70, 160, 185))
-        ov.set_data(obs(), farm, st, {}, patrol={"draw": draw, "text": "Smart Patrol: FARM on platform 0"})
+        ov.diagnostic = True                                            # the lab's diagnostic view draws edges
+        ov.set_data(obs(), farm, st, patrol={"draw": draw, "text": "Smart Patrol: FARM on platform 0"})
         self.assertFalse(ov.grab().toImage().isNull()); self.assertEqual(edges, [])
-        ov.set_data(obs(), farm, st, {}, patrol={"draw": None, "text": "Smart Patrol: map alignment not confirmed"})
+        ov.set_data(obs(), farm, st, patrol={"draw": None, "text": "Smart Patrol: map alignment not confirmed"})
         ov.grab(); self.assertEqual(edges, [])
-        ov.set_data(obs(), farm, SimpleNamespace(**{**st.__dict__, "mode": "movement_only"}), {})   # FarmLoop
+        ov.set_data(obs(), farm, SimpleNamespace(**{**st.__dict__, "mode": "movement_only"}))   # FarmLoop
+        ov.grab(); self.assertEqual(edges, [1])
+        ov.diagnostic = False                                           # the normal view: the HUD only, no edges
         ov.grab(); self.assertEqual(edges, [1])
 
 

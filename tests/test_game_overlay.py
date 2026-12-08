@@ -1,6 +1,7 @@
-"""Markers on the game window: switched off when Windows cannot hide them from the bot's capture, follows the game's
-client area, draws without errors, finds the farm target. The real capture exclusion is measured on the desktop
-(README); here the Windows calls are faked (offscreen tests)."""
+"""The overlay on the game window: switched off when Windows cannot hide it from the bot's capture, follows the game's
+client area, draws without errors; the normal view is the HUD only (Overlay V2), the diagnostic view is lab only. The
+real capture exclusion is measured on the desktop (README); here the Windows calls are faked (offscreen tests). The
+HUD itself: tests/test_overlay_hud.py."""
 import os
 import shutil
 import tempfile
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import QApplication                                  # no
 
 from msbot.config import ConfigStore, MonsterConfig, Profile               # noqa: E402
 from msbot.observation import MonsterObs, PlayerObs                       # noqa: E402
-from msbot.ui.game_overlay import GameOverlay, heights_for                 # noqa: E402
+from msbot.ui.game_overlay import GameOverlay                              # noqa: E402
 from tests import synthetic as S                                            # noqa: E402
 
 app = QApplication.instance() or QApplication([])
@@ -101,69 +102,71 @@ class TestOverlay(unittest.TestCase):
         ov.follow(0x1234, (40, 71, 800, 600))
         self.assertIn(("z", -2), ov.win32.calls)                                 # HWND_NOTOPMOST
 
-    def test_draws_and_marks_the_target(self):
+    def test_draws_without_errors_in_both_views(self):
         ov = self.overlay(); ov.prepare(); ov.resize(1366, 768)
-        st = SimpleNamespace(mode="dry_run", running=True, state="ATTACK", reason="slime in range",
+        st = SimpleNamespace(mode="dry_run", running=True, state="ATTACK", reason="slime in range (60 <= 70 px)",
                              target="slime dx -80 px (left)", stopped_reason="")
         farm = SimpleNamespace(attack_range_px=70, left_bound=20.0, right_bound=90.0, left_bound_y=50.0,
                                right_bound_y=50.0, screen_px_per_minimap_px=15.5)
-        ov.set_data(obs(), farm, st, {"slime": 60})
-        self.assertEqual(ov.target_x(), 560.0)
-        img = ov.grab().toImage()                                                  # paints everything without errors
-        self.assertFalse(img.isNull())
-        ov.set_data(obs(), farm, SimpleNamespace(**{**st.__dict__, "target": "HP bar dx +60 px (right)"}))
-        self.assertEqual(ov.target_x(), 700.0); ov.grab()                         # target = an HP bar
-        ov.set_data(obs(fresh=False, age=0.9), None, None); ov.grab()              # old scan, no farm: still fine
-
-    def test_heights_from_learned_bars(self):
-        prof = Profile(monsters=(MonsterConfig("slime", bar_offset=72, group="slime"), MonsterConfig("stump")))
-        self.assertEqual(heights_for(prof), {"slime": 64, "stump": 50})
+        from msbot.smart_patrol.monster_source import from_engine
+        from msbot.ui.overlay_hud import hud_data
+        o = obs()
+        o.t, o.monsters_status, o.monsters_frame_id = __import__("time").monotonic(), SimpleNamespace(value="OK"), 1
+        ov.set_data(o, farm, st, hud=hud_data(st, o), picture=from_engine(o))
+        self.assertFalse(ov.grab().toImage().isNull())                           # normal view: the HUD
+        ov.diagnostic = True                                                     # (set_diagnostic is lab only)
+        self.assertFalse(ov.grab().toImage().isNull())                           # diagnostic view: + the markers
+        ov.set_data(obs(fresh=False, age=0.9), None, None); ov.grab()              # no run, no picture: still fine
 
 
-class TestStatusLineKeyRelease(unittest.TestCase):
-    """0.1.3-perf1 safety re-check M-1: the overlay's status line never says the keys were released while a key's
-    release may not have reached the game; it names the key first, never cut. Nothing pending: the line as before."""
+class TestSafetyText(unittest.TestCase):
+    """0.1.3-perf1 safety re-check M-1 (the stuck-key MAJOR-1 class), now in the HUD's strip: the overlay never says the
+    keys were released while a key's release may not have reached the game; it names the key first and is never cut.
+    Nothing pending: the stop / pause reason in full (the old status line cut it at 70 characters)."""
     RIGHT = ("The release of Right may not have reached the game because another window was in front.", "Right")
     AWAY = "game window not in front: paused, keys released"
     CLOSED = ("game window closed - bot STOPPED, all keys released. Open the game, then press Start to continue. "
               "More words so the reason is longer than seventy characters.")
 
-    def st(self, running, reason="", stopped=""):
-        return SimpleNamespace(mode="smart_patrol", running=running, state="PAUSED", reason=reason,
+    def st(self, running, reason="", stopped="", state="PAUSED"):
+        return SimpleNamespace(mode="smart_patrol", running=running, state=state, reason=reason,
                                stopped_reason=stopped, target="")
 
-    def before(self, s):                                                     # the line as drawn before the fix
-        return (f"{s.state}  {s.reason[:70]}" if s.running else f"STOPPED  {(s.stopped_reason or '')[:70]}") + \
-            "   (F12 = stop)"
-
-    def test_nothing_pending_is_the_line_as_before(self):
-        from msbot.ui.game_overlay import status_line
-        for s in (self.st(True, self.AWAY), self.st(True, "x" * 90), self.st(False, stopped=self.CLOSED),
-                  self.st(False, stopped=None)):
-            self.assertEqual(status_line(s, None), self.before(s))
+    def test_nothing_pending_is_the_reason_in_full(self):
+        from msbot.ui.overlay_hud import safety_text
+        self.assertEqual(safety_text(self.st(True, self.AWAY), None), ("pause", self.AWAY))
+        self.assertEqual(safety_text(self.st(False, stopped=self.CLOSED), None), ("stop", self.CLOSED))   # not cut
+        self.assertEqual(safety_text(self.st(True, "x" * 90), None), ("pause", "x" * 90))
+        self.assertEqual(safety_text(self.st(True, "patrol", state="TRAVEL"), None), (None, None))
+        self.assertEqual(safety_text(self.st(False, stopped=None), None)[0], "stop")
+        self.assertEqual(safety_text(None, self.RIGHT), (None, None))                 # no run: no HUD (as before)
+        self.assertEqual(safety_text(SimpleNamespace(mode="off"), self.RIGHT), (None, None))
 
     def test_a_pending_key_is_named_and_nothing_claims_a_release(self):
-        from msbot.ui.game_overlay import status_line
-        run = status_line(self.st(True, self.AWAY), self.RIGHT)
-        self.assertEqual(run, "PAUSED  KEY MAY STILL BE DOWN: Right   (F12 = stop)")
-        stop = status_line(self.st(False, stopped=self.CLOSED), self.RIGHT)
-        self.assertEqual(stop, "STOPPED  KEY MAY STILL BE DOWN: Right. Click the game, then press and release Right "
-                               "once.   (F12 = stop)")
-        for t in (run, stop):
+        from msbot.ui.overlay_hud import safety_text
+        run = safety_text(self.st(True, self.AWAY), self.RIGHT)
+        self.assertEqual(run, ("stop", "KEY MAY STILL BE DOWN: Right"))
+        stop = safety_text(self.st(False, stopped=self.CLOSED), self.RIGHT)
+        self.assertEqual(stop, ("stop", "KEY MAY STILL BE DOWN: Right. Click the game, then press and release Right "
+                                        "once."))
+        for _, t in (run, stop):
             self.assertNotIn("released", t.lower().replace("press and release", ""))
+        run2 = safety_text(self.st(True, "patrol", state="TRAVEL"), self.RIGHT)          # also while running normally
+        self.assertEqual(run2, ("stop", "KEY MAY STILL BE DOWN: Right"))
 
     def test_the_paint_reads_the_registry(self):
+        from msbot.ui.overlay_hud import Hud, hud_data
         ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare(); ov.resize(1366, 768)
         s = self.st(True, self.AWAY)
-        ov.set_data(obs(), None, s)
-        for live, want in ((None, self.before(s)), (self.RIGHT, "PAUSED  KEY MAY STILL BE DOWN: Right   (F12 = stop)")):
+        ov.set_data(obs(), None, s, hud=hud_data(s, obs()))
+        for live, want in ((None, self.AWAY), (self.RIGHT, "KEY MAY STILL BE DOWN: Right")):
             drawn = []
-            orig = ov._label
-            with mock.patch.object(ov, "_label", side_effect=lambda p, text, *a, **k: (drawn.append(text),
-                                                                                       orig(p, text, *a, **k))[1]), \
-                    mock.patch("msbot.ui.game_overlay.live_texts", return_value=live):
+            orig = Hud.strip
+            with mock.patch.object(Hud, "strip", autospec=True,
+                                   side_effect=lambda hud, p, L, text, kind, *a: (drawn.append(text),
+                                                                                  orig(hud, p, L, text, kind, *a))[1]),                     mock.patch("msbot.ui.game_overlay.live_texts", return_value=live):
                 ov.grab()
-            self.assertIn(want, drawn)
+            self.assertEqual(drawn, [want])
 
 
 class TestMainWindowToggle(unittest.TestCase):
@@ -192,6 +195,21 @@ class TestMainWindowToggle(unittest.TestCase):
             box.information.assert_called_once()
         self.assertIsNone(w.game_overlay); self.assertFalse(w.overlay_chk.isChecked())
         self.assertFalse(w.view.isHidden()); self.assertFalse(w.settings["overlay"])
+
+    def test_the_diagnostic_view_is_a_lab_only_toggle_off_at_start(self):
+        w = self.window()                                                        # not the lab: no toggle at all
+        self.assertIsNone(w.overlay_diag_chk)
+        w.overlay_factory = lambda: GameOverlay(win32=FakeU32(True)); w.set_overlay(True)
+        self.assertFalse(w.set_overlay_diagnostic(True)); self.assertFalse(w.game_overlay.diagnostic)
+        with mock.patch.dict(os.environ, {"MSBOT_LAB": "1"}):
+            lab = self.window()
+            self.assertIsNotNone(lab.overlay_diag_chk); self.assertFalse(lab.overlay_diag_chk.isChecked())
+            lab.overlay_factory = lambda: GameOverlay(win32=FakeU32(True)); lab.set_overlay(True)
+            self.assertFalse(lab.game_overlay.diagnostic)                        # off by default
+            lab.overlay_diag_chk.setChecked(True); self.assertTrue(lab.game_overlay.diagnostic)
+            lab.set_overlay(False); lab.set_overlay(True)                         # a new overlay keeps the choice
+            self.assertTrue(lab.game_overlay.diagnostic)
+            lab.overlay_diag_chk.setChecked(False); self.assertFalse(lab.game_overlay.diagnostic)
 
 
 if __name__ == "__main__":

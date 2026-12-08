@@ -16,7 +16,7 @@ with the existing "Calibrate map title..." wizard (title only).
 | `rb8/catalog.py` | frozen catalog / references / cache (do not edit) |
 | `rb8/diagnostics.py` | adapter: per-map profile + feet / centre offsets for drawing, display names + heights, background thread on the worker's latest frame |
 | `msbot/engine.py` | `PerceptionEngine.monster_search` (default True) |
-| `msbot/ui/main_window.py` | setting `rb8_diagnostics`, `_sync_rb8` (exclusive source), `_overlay_monsters` (overlay gets a copy) |
+| `msbot/ui/main_window.py` | setting `rb8_diagnostics`, `_sync_rb8` (exclusive source), `_overlay_picture` (one picture for the HUD age and the lab-only diagnostic rings) |
 | `msbot/ui/command_bridge.py`, `page_data.py` | `settings.set rb8_diagnostics`; `settings.rb8` state |
 
 Catalog location: env `RB8_CATALOG` (default `C:\GIT\MAPLE_BOT_CONTEXT\MONSTER_INDEX_TEST\Monster_test`, outside Git);

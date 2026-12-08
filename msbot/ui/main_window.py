@@ -5,7 +5,6 @@ import logging
 import queue
 import statistics
 import time
-from dataclasses import replace
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
@@ -25,7 +24,8 @@ from .. import release
 from . import prompts as P
 from ..settings_model import NO_KEY_MODES, SMART_PATROL_MODES, SettingsModel
 from .settings_binding import bind
-from .game_overlay import GameOverlay, heights_for
+from .game_overlay import GameOverlay
+from . import overlay_hud
 from .widgets import ImageView
 
 log = logging.getLogger("msbot.ui")
@@ -144,6 +144,7 @@ class MainWindow(QMainWindow):
         bind(self.settings_model, "overlay", self.overlay_chk, "check")      # before set_overlay: the model is current
         self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
         self.game_overlay = None; self.overlay_factory = GameOverlay     # tests inject a fake
+        self.overlay_diag_chk = None            # Overlay V2 D4: the diagnostic view, authorized lab only (below)
         # D49/D50: passive static map geometry on the debug overlay - display only, OFF by default.
         # Geometry from the generic catalog (geometry_catalog/), identity from the catalog titles (title_check, F1/F2);
         # no map pack involved. F-13 completion (2026-12-07): the geometry layer and the live title identity exist in
@@ -178,6 +179,12 @@ class MainWindow(QMainWindow):
                                     "Paused automatically while a Walk mode runs. Never used for farming decisions.")
             self.rb8_chk.setChecked(False)
             bind(self.settings_model, "rb8_diagnostics", self.rb8_chk, "check"); r1.addWidget(self.rb8_chk)
+            self.overlay_diag_chk = QCheckBox("Overlay diagnostics")
+            self.overlay_diag_chk.setToolTip("Lab, display only: the overlay also draws rings where the monsters WERE in "
+                                             "the recorded picture (captioned with its age), the character box and the "
+                                             "farm edges. Off at every start.")
+            self.overlay_diag_chk.setChecked(False)               # never saved: off at every start (Overlay V2 D4)
+            self.overlay_diag_chk.toggled.connect(self.set_overlay_diagnostic); r1.addWidget(self.overlay_diag_chk)
             self.map_title_btn = QPushButton("Calibrate map title..."); self.map_title_btn.clicked.connect(self.calibrate_map_title)
             self.map_title_btn.setToolTip("Lab, display only: teach the app a map's minimap title so its geometry can be shown")
             r1.addWidget(self.map_title_btn)
@@ -396,12 +403,19 @@ class MainWindow(QMainWindow):
                 self.view.setVisible(True)
                 return False
             self.game_overlay = ov
+            self.set_overlay_diagnostic(self.overlay_diag_chk is not None and self.overlay_diag_chk.isChecked())
             log.info("markers on the game window: on (hidden from the bot's capture)")
         elif not on and self.game_overlay is not None:
             self.game_overlay.close(); self.game_overlay.deleteLater(); self.game_overlay = None
             log.info("markers on the game window: off")
         self.view.setVisible(self.game_overlay is None)           # compact window when the markers are on the game
         return self.game_overlay is not None
+
+    def set_overlay_diagnostic(self, on):
+        """Overlay V2 D4: the overlay's diagnostic view. Only in the authorized lab (GameOverlay.set_diagnostic refuses
+        it elsewhere, a release build included); the normal view is the HUD only. Returns the state in effect."""
+        ov = self.game_overlay
+        return ov.set_diagnostic(on) if ov is not None else False
 
     def _update_overlay(self, r):
         ov = self.game_overlay
@@ -419,11 +433,12 @@ class MainWindow(QMainWindow):
             return
         ov.follow(hwnd, tuple(rect))
         loop = self.farm.loop
-        snap = loop.snapshot() if loop is not None else None
-        obs, heights = self._overlay_monsters(r, loop, snap)
+        snap = loop.snapshot() if loop is not None else None    # ONE snapshot: the HUD, its picture, the patrol layer
         res = getattr(loop, "resolved", None)                  # a Smart Patrol input run: ITS attack range
-        ov.set_data(obs, getattr(res, "farm_cfg", None) or self.farm.cfg, snap, heights,
-                    geometry=self._geometry_for(r), patrol=self._patrol_overlay(r, loop, snap))
+        ov.set_data(r.obs, getattr(res, "farm_cfg", None) or self.farm.cfg, snap,
+                    geometry=self._geometry_for(r), patrol=self._patrol_overlay(r, loop, snap),
+                    hud=overlay_hud.hud_data(snap, r.obs),
+                    picture=self._overlay_picture(r, loop, snap, present=ov.diagnostic))
 
     def _patrol_overlay(self, r, loop, snap):
         """F-13 completion: the Smart Patrol overlay layer, or None when no Smart Patrol mode is in use (the FarmLoop
@@ -602,34 +617,29 @@ class MainWindow(QMainWindow):
             log.warning("capture: no frame at full rate within %.2f s - the start checks use the newest frame", wait_s)
         return r2 or w.latest()
 
-    def _overlay_monsters(self, r, loop=None, snap=None):
-        """(observation, heights) for the OVERLAY only. In R-B8 mode a copy of the observation carries the R-B8 boxes;
-        r.obs itself (what the farm loop and the guards use) is never changed. F-13 completion: while a Smart Patrol
-        input run runs, the boxes are the RUN's latest R-B8 result from its snapshot (the overlay never calls
-        presented(): that measure belongs to the run's own log row)."""
-        heights = heights_for(self.profile)
+    def _overlay_picture(self, r, loop=None, snap=None, present=False):
+        """The ONE monster picture the overlay describes (its count and age in the HUD; the diagnostic view's rings),
+        as a monster_source.MonsterView, or None (no picture yet). Display only: r.obs and the run are never changed.
+        - A Smart Patrol input run: the RUN's latest R-B8 result from its snapshot - what its decisions use (F-13
+          completion; the overlay never calls presented(): that measure belongs to the run's own log row).
+        - Else the lab's R-B8 diagnostics result for this map (display only; while a Walk mode runs it is paused).
+          present=True (the diagnostic view draws it) records its presentation age, as before.
+        - Else the engine's list on this frame (what the farm loop decides on)."""
+        from ..smart_patrol import monster_source as MS
         from ..smart_patrol.app_run import INPUT_MODE, SmartPatrolRun
         if isinstance(loop, SmartPatrolRun) and snap is not None and snap.running and snap.mode == INPUT_MODE:
             m = snap.monsters
             if not m:
-                return replace(r.obs, monsters=(), monsters_status=Status.OK,
-                               monsters_detail="Smart Patrol run: no R-B8 picture yet"), heights
-            age = time.monotonic() - m["frame_t"] if m.get("frame_t") is not None else 0.0
-            obs = replace(r.obs, monsters=tuple(m.get("boxes") or ()), monsters_status=Status.OK,
-                          monsters_detail=f"R-B8 (Smart Patrol run, {m.get('status')})",
-                          monsters_fresh=m.get("frame") == r.obs.frame_id, monsters_frame_id=m.get("frame"),
-                          monsters_age_s=round(max(0.0, age), 3))
-            return obs, dict(heights, **(m.get("heights") or {}))
+                return None
+            t = m.get("frame_t")
+            return MS.MonsterView("rb8", m.get("status") in ("ok", "partial"), tuple(m.get("boxes") or ()),
+                                  t if t is not None else MS.NO_PICTURE_T, m.get("frame", -1))
         res = self.rb8.latest() if self.rb8 is not None and self.rb8.running else None
         if res is None or res.map_id != self._rb8_map:
-            return r.obs, heights
-        now = time.monotonic(); age = now - res.t
-        self.rb8.presented(res, now)
-        obs = replace(r.obs, monsters=res.monsters, monsters_status=Status.OK,
-                      monsters_detail=f"R-B8 diagnostics ({res.status}, {res.refs} references)",
-                      monsters_fresh=res.frame_id == r.obs.frame_id, monsters_frame_id=res.frame_id,
-                      monsters_age_s=round(age, 3))
-        return obs, dict(heights, **res.heights)
+            return MS.from_engine(r.obs)
+        if present:
+            self.rb8.presented(res, time.monotonic())
+        return MS.from_rb8(res)
 
     GEO_CLIENT = "cosmic"                                # the client of the title identity and the geometry layer
 
@@ -892,6 +902,8 @@ class MainWindow(QMainWindow):
             self.state_label.setText(f"Capture stopped{': ' + w.error if w.error else '.'}")
         r = w.latest()
         if r is None or r.obs.frame_id == self._shown_id:
+            if self.game_overlay is not None:
+                self.game_overlay.tick()            # frames stall: the HUD's picture age keeps counting (Overlay V2)
             ps.end(); return
         self._shown_id = r.obs.frame_id; self._last = r
         headless = self._headless()                 # A4: a never-shown controller draws no preview

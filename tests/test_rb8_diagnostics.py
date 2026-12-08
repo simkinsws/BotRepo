@@ -118,11 +118,10 @@ class TestWindow(_Dyn):
                 break
             time.sleep(0.05)
         res = c.rb8.latest(); self.assertIsNotNone(res); self.assertEqual(res.map_id, MG)
-        obs, heights = c._overlay_monsters(r)
-        self.assertIsNot(obs, r.obs)                                # overlay gets a COPY ...
-        self.assertEqual(r.obs.monsters, ()); self.assertEqual(obs.monsters, res.monsters)   # ... r.obs unchanged
-        self.assertEqual(obs.monsters_status, Status.OK)
-        self.assertTrue(set(res.heights) <= set(heights))
+        pic = c._overlay_picture(r, present=True)                  # the diagnostic view draws it
+        self.assertEqual(pic.source, "rb8"); self.assertEqual(pic.monsters, res.monsters)
+        self.assertEqual(r.obs.monsters, ())                        # r.obs unchanged
+        self.assertEqual(pic.ok, res.status in ("ok", "partial"))
         self.assertEqual(pd.settings()["rb8"]["map"], MG)
         c.settings_model.set("rb8_diagnostics", False)
         c._sync_rb8()
@@ -135,7 +134,7 @@ class TestWindow(_Dyn):
                   "cpu_cores", "ram_mb", "maps"):
             self.assertIn(k, summ)
         self.assertGreaterEqual(summ["picture_age_at_presentation_ms"]["n"], 1)
-        self.assertIs(c._overlay_monsters(r)[0], r.obs)
+        self.assertEqual(c._overlay_picture(r).source, "engine")
 
     def test_without_recording_consent_nothing_is_written(self):
         """As a release build without the user's consent: R-B8 works in RAM. No session folder, no measurements, no
