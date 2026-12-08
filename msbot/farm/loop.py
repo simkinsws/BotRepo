@@ -24,6 +24,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .ground import GroundTracker
+from .input import stop_accepting, stop_text
 from .planner import Decision, Planner, State
 
 log = logging.getLogger("msbot.farm")
@@ -111,12 +112,17 @@ class FarmLoop:
                  c.left_bound, c.left_bound_y, c.right_bound, c.right_bound_y, c.edge_lookahead_px)
 
     def stop(self, reason="stopped by user"):
+        """Stuck-key Part A: the first step is the engine's `accepting` flag (no pending key-up is re-sent from here
+        on, also not while the thread is joined); the stop reason names a key whose release may not have reached the
+        game (input.stop_text) instead of claiming every key was released."""
+        stop_accepting(self.engine)
         self._stop.set()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(2.0)
         self._thread = None
         if self.engine is not None:
             self.engine.stop_watchdog()                          # also releases every held key
+        reason = stop_text(reason, self.engine)
         with self._lock:
             if self.status.running:
                 self.status.running = False; self.status.stopped_reason = reason
@@ -131,9 +137,13 @@ class FarmLoop:
 
     # ---- loop (farm thread)
     def _latch(self, why):
+        """Latched stop. Stuck-key Part A: the engine's `accepting` flag first (the latch does not stop the watchdog,
+        as before: it keeps releasing held keys but never re-sends); the reason names any pending key (stop_text)."""
+        stop_accepting(self.engine)
         log.warning("farm loop latched stop: %s", why)
         if self.engine is not None:
             self.engine.release_all()
+        why = stop_text(why, self.engine)
         with self._lock:
             self.status.running = False; self.status.stopped_reason = why
         self._stop.set()

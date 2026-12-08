@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from ..farm.input import stop_accepting
 from .occlusion import OcclusionManager
 from .policy import LOCATED, MISSING, asked, filtered, snapshot
 from .rope_screen import entry_hit
@@ -203,6 +204,22 @@ class SmartPatrolSession:
         self.log = open(Path(log_dir) / "session.jsonl", "w", encoding="utf-8") if log_dir else None
         self.counts = {}
         self.profiler = None          # lab sessions: a msbot.stage_profile.StageProfiler (measurement only)
+
+    @property
+    def stopped(self):
+        return self._stopped
+
+    @stopped.setter
+    def stopped(self, why):
+        """The ONE place where `stopped` becomes non-None (stuck-key Part A, check F1: _stop, the LATCHED intent and the
+        exception handler all assign it here). Its first step clears the engine's `accepting` flag, so no pending
+        key-up is re-sent once the stop has begun. Never raises: the release that follows is never skipped."""
+        if why:
+            try:
+                stop_accepting(self.engine)
+            except Exception:                                    # pragma: no cover - a flag write under a lock
+                pass
+        self._stopped = why
 
     def _stop(self, why, component=None):
         """latched stop, every key released. component: the REQUIRED perception component that failed (C1) - recorded
@@ -390,8 +407,8 @@ class SmartPatrolSession:
                 self._leg = it.leg
                 if self.lim.max_climb_attempts is not None and self.attempts > self.lim.max_climb_attempts:
                     return self._w(now, it, self._stop(f"climb attempt limit {self.lim.max_climb_attempts}"))
-            if it.state == "LATCHED":
-                self.engine.release_all(); self.stopped = self.stopped or it.reason
+            if it.state == "LATCHED":                   # the stop's first step: the setter (no re-send), then release
+                self.stopped = self.stopped or it.reason; self.engine.release_all()
                 return self._w(now, it, "latched: keys released")
             if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
                 ok = asked(snap, "potion", act, self.refused)   # the policy's potion row (P-12 approach; never LOCATED)
@@ -437,7 +454,10 @@ class SmartPatrolSession:
                 return self._w(now, it, self._stop(self.engine.owner_refused))
             return self._w(now, it, sent)
         except Exception as e:                                    # fail closed
-            self.engine.release_all(); self.stopped = self.stopped or f"error: {type(e).__name__}: {e}"
+            try:                                                  # the setter first (no re-send), then the release -
+                self.stopped = self.stopped or f"error: {type(e).__name__}: {e}"
+            finally:                                              # which runs even if the text itself raises
+                self.engine.release_all()
             return self._w(now, None, "error: keys released")
 
     def _w(self, now, it, sent):

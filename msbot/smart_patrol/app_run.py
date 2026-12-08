@@ -416,10 +416,16 @@ class SmartPatrolRun:
         else:
             log.info("smart patrol run started (no keys are sent): map %s", self.map_id)
 
+    _unconfirmed = None     # stuck-key Part A: the registry's pending keys at the stop (summary unconfirmed_at_stop)
+
     def stop(self, reason="stopped by user"):
         """End the run (idempotent; any thread): the thread is told to end and joined OUTSIDE the decision lock, then
         the session stops (it keeps its first stop reason) and every key is released; then R-B8 stops and the evidence
-        is written (input mode). Waits for a teardown the run thread is doing (at most TEARDOWN_WAIT_S)."""
+        is written (input mode). Waits for a teardown the run thread is doing (at most TEARDOWN_WAIT_S). Stuck-key
+        Part A: the first step clears the engine's `accepting` flag (no pending key-up is re-sent once the stop has
+        begun, also not while the thread is joined)."""
+        from ..farm.input import stop_accepting
+        stop_accepting(self.engine)
         self._stop_ev.set()
         th = self._thread
         if th is not None and th is not threading.current_thread():
@@ -621,6 +627,12 @@ class SmartPatrolRun:
         return f"DEGRADED: {st.get('state')}: {st.get('reason')}"
 
     def _end(self, why, own=False):
+        """Stuck-key Part A: the FIRST step (before waiting for a decision in progress) clears the engine's `accepting`
+        flag; after every key is released the stop reason names any key whose release may not have reached the game,
+        with the remedy, instead of "all keys released" (input.stop_text: unchanged when nothing is pending), and the
+        pending keys are kept for the summary (unconfirmed_at_stop)."""
+        from ..farm.input import pending_report, stop_accepting, stop_text
+        stop_accepting(self.engine)
         with self._tick_lock:
             if self._ended:
                 return
@@ -633,6 +645,8 @@ class SmartPatrolRun:
                 why = self.session.stopped or why
             if self.engine is not None:
                 self.engine.stop_watchdog()             # also releases every held key
+            why = stop_text(why, self.engine)           # Level 0: the release claim only with nothing pending
+            self._unconfirmed = pending_report(self.engine)
             with self._status_lock:
                 if self.status.running:
                     self.status.running = False; self.status.stopped_reason = why
@@ -686,6 +700,7 @@ class SmartPatrolRun:
                    located_walk=res.located_walk, seconds=round(self.clock() - ses.t0, 1), end=why,
                    counts=ses.counts, events=ses.events,
                    cpu_cores=round((time.process_time() - self._cpu0) / wall, 2),
+                   unconfirmed_at_stop=self._unconfirmed,   # Part A: [{key, reason, pending_s}]; None = not tracked
                    ram_mb=None if self._ram is None else [round(self._ram, 1)], estop_release_ms=None, keys_down=None,
                    release_guard=None, native_fault=self._native_fault, native_state=self._native_text(),
                    features=res.as_features(), blocker=ses.blocker,
