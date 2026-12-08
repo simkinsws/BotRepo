@@ -185,6 +185,7 @@ RB8_PREPARING = "Preparing recognition ..."
 RB8_NOT_STARTED = "Smart Patrol was not started"  # + why: the Start's wait ended without a start (Stop, F12, ...)
 RB8_POLL_MS = 100                               # the Start's wait for the preparation polls on the UI thread
 RB8_CLOSE_WAIT_S = 2.0                          # L-1: the window's close waits at most this long for a running one
+PUSH_CLOSE_WAIT_S = 5.0                         # the close waits at most this long for the stop's phone push in flight
 _rb8_prep, _rb8_prep_lock = None, threading.Lock()
 
 
@@ -246,6 +247,7 @@ class FarmPanel(QGroupBox):
         self._rb8_wait = None                           # S1: the Start's wait for the preparation (a QTimer)
         self._closing = False                           # S1 L-1: the window is closing (shutdown): nothing prepared
         self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
+        self._stop_push = None                          # the last stop push's thread (wait_push at the window's close)
         self._note_pushed = None                        # stuck-key review MINOR-3: the loop whose pending-key note
         #                                                 was pushed (once per stop; under _push_lock)
 
@@ -1062,7 +1064,7 @@ class FarmPanel(QGroupBox):
             lines.append(f"{label[0].upper() + label[1:]}: {text}.")
         lines.append("MP potions: off (not authorized - outstanding V1 requirement).")
         lines.append(f"It stops by itself after {res.seconds / 60:g} minutes. F12 or the red button stops it at once and "
-                     f"releases every key.")
+                     f"sends a release for every held key.")
         return nl.join(lines) + nl + nl + "Start?"
 
     def _lab_precheck(self, hwnd):
@@ -1465,9 +1467,25 @@ class FarmPanel(QGroupBox):
         if first is None and len(short) > 140:
             short = short[:137] + "..."
         try:
-            self.push(t, title or self.SP_TITLE, short if first is None else first)
+            th = self.push(t, title or self.SP_TITLE, short if first is None else first)
+            if isinstance(th, threading.Thread):        # the window's close waits for it (wait_push, bounded)
+                self._stop_push = th
         except Exception:
             log.exception("Smart Patrol stop push failed")
+
+    def wait_push(self, timeout=None):
+        """At the window's close, AFTER its stop: wait at most PUSH_CLOSE_WAIT_S for the stop's phone push still being
+        sent (notify.push sends on a daemon thread, which ends with the process - a stop note naming a key that may
+        still be down would be lost exactly when the app closes). Nothing in flight: returns at once. Never sends."""
+        th = getattr(self, "_stop_push", None)
+        if th is None or not th.is_alive():
+            return True
+        th.join(PUSH_CLOSE_WAIT_S if timeout is None else timeout)
+        if th.is_alive():
+            log.warning("the stop's phone push was still being sent after %.1f s at close: not waited for longer",
+                        PUSH_CLOSE_WAIT_S if timeout is None else timeout)
+            return False
+        return True
 
     def _claim_note_locked(self):
         """(_push_lock held) True once per loop: the caller's push carries that stop's pending-key note."""

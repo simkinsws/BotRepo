@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -345,8 +346,10 @@ class TestReactStatus(Base):
                 for v in (view(snap, reg), json_view(snap, reg)):
                     get = (lambda k, v=v: v[k]) if isinstance(v, dict) else (lambda k, v=v: getattr(v, k))
                     self.assertEqual((get("headline"), get("tone")), ("Stopped", SV.BAD))
-                    self.assertTrue(get("detail").endswith(f"Stopped. {RIGHT[0]} {REMEDY}"), get("detail"))
+                    self.assertTrue(get("detail").endswith(f"Stopped. {RIGHT[0]} {REMEDY} {SV.STILL_MOVES}"),
+                                    get("detail"))                  # the procedure's step 3 after steps 1 and 2
                     no_claim(self, json.dumps(v if isinstance(v, dict) else v.__dict__, default=str))
+                self.assertNotIn(SV.STILL_MOVES, was.detail)                # nothing pending: no recovery text
 
     def test_the_emergency_stop(self):
         os_, clock, estop, reg, eng = away_release("A")
@@ -354,7 +357,7 @@ class TestReactStatus(Base):
                        stopped_reason=stop_text("emergency stop: hotkey (vk 0x7B) pressed", eng))
         j = json_view(snap, reg, estop="hotkey (vk 0x7B) pressed")
         self.assertEqual((j["headline"], j["tone"]), ("Emergency stop", SV.BAD))
-        self.assertTrue(j["detail"].endswith(f"Stopped. {RIGHT[0]} {REMEDY}")); no_claim(self, j)
+        self.assertTrue(j["detail"].endswith(f"Stopped. {RIGHT[0]} {REMEDY} {SV.STILL_MOVES}")); no_claim(self, j)
         plain = farming(mode="smart_patrol", running=False, stopped_reason="emergency stop: hotkey (vk 0x7B) pressed")
         self.assertEqual(json_view(plain, KeyRegistry(), estop="hotkey (vk 0x7B) pressed")["detail"],
                          "hotkey (vk 0x7B) pressed - reset it on the Farming page to continue")
@@ -498,6 +501,29 @@ class TestPanelPushes(_Panel):
                 if pushed:
                     self.assertEqual(f.push.call_args[0][1:], ("MapleStory: Smart Patrol stopped", "character lost"))
                 f.estop.reset()
+
+    def test_the_close_waits_for_the_stop_push_in_flight(self):
+        """notify.push sends on a daemon thread that ends with the process: at the window's close the stop's push (here
+        a pending-key note) is waited for, bounded; with nothing in flight the close does not wait."""
+        import threading
+        w, f = self.panel(True)
+        self.assertTrue(f.wait_push(0.01))                                  # nothing pushed yet: returns at once
+        gate = threading.Event(); self.addCleanup(gate.set)
+        th = threading.Thread(target=gate.wait, args=(5,), daemon=True)
+        f.push = mock.Mock(side_effect=lambda *a, **k: (th.start(), th)[1])
+        self.started()
+        f.stop_farm("stopped by user (STOP FARM)")
+        self.assertEqual(f.push.call_count, 1)
+        self.assertTrue(f.push.call_args[0][2].startswith(HEAD))           # the note's push is the one waited for
+        t0 = time.monotonic()
+        self.assertFalse(f.wait_push(0.2))                                  # still sending: bounded, then logged
+        self.assertGreaterEqual(time.monotonic() - t0, 0.15)
+        gate.set()
+        self.assertTrue(f.wait_push(2.0)); self.assertFalse(th.is_alive())
+        waited = mock.Mock(wraps=f.wait_push)
+        f.wait_push = waited
+        w.close()                                                           # MainWindow.closeEvent: after its stop
+        waited.assert_called_once_with()
 
     def test_a_farm_loops_own_stop(self):
         """Walk only / Walk + attack (FarmLoop): its own latched stop pushes nothing today; with a pending key it pushes

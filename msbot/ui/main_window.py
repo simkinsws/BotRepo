@@ -801,6 +801,7 @@ class MainWindow(QMainWindow):
             pass
         if farm is not None:
             farm.wait_rb8_preparation()  # S1 L-1: bounded (about 2 s), after the stop released every key
+            farm.wait_push()             # the stop's phone push (a pending-key note) is not lost with the process
         super().closeEvent(e)
 
     # ------------------------------------------------------------------ calibration / diagnostics

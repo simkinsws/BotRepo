@@ -48,7 +48,7 @@ export function StartStop({ big, small }: { big?: boolean; small?: boolean }) {
     <Button variant="success" size={size} disabled={!c || c.latched || c.farming} onClick={c?.start}
       title={c?.mode === "practice" ? "Start (Practice: no keys are pressed)" : "Start farming in the selected mode"}><Play className="fill-current" />Start</Button>
     <Button size={size} disabled={!c || !(c.farming || c.connected)} onClick={c?.stop}
-      title="Stop farming and release all keys"><Square />Stop</Button>
+      title="Stop farming and send a release for every held key. If the game may have missed one, the status names the key to press."><Square />Stop</Button>
   </>;
 }
 
@@ -56,7 +56,7 @@ export function StartStop({ big, small }: { big?: boolean; small?: boolean }) {
 export function EstopButton({ big, small, label = "Emergency stop", className }: { big?: boolean; small?: boolean; label?: string; className?: string }) {
   return <Button variant="danger" size={big ? "lg" : small ? "sm" : undefined} className={cn("min-w-0", small && "h-9", className)}
     onClick={() => void act("Emergency stop", "estop.trigger")}
-    title="Stops everything at once and releases every key. F12 does the same at any time."><AlertTriangle /><span className="truncate">{label}</span></Button>;
+    title="Stops everything at once and sends a release for every held key. F12 does the same at any time."><AlertTriangle /><span className="truncate">{label}</span></Button>;
 }
 
 export function ResetEstopButton({ big, small, label = "Reset emergency stop", className }: { big?: boolean; small?: boolean; label?: string; className?: string }) {

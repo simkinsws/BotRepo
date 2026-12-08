@@ -536,8 +536,8 @@ class TestConfirmation(_Panel):
                      "Standing jump-grab (J2): ON (approved for the lab).",
                      "Located walk (occlusion recovery): ON (approved for the lab).",
                      "MP potions: off (not authorized - outstanding V1 requirement).",
-                     "It stops by itself after 5 minutes. F12 or the red button stops it at once and releases every "
-                     "key.", "Start?"):
+                     "It stops by itself after 5 minutes. F12 or the red button stops it at once and sends a release "
+                     "for every held key.", "Start?"):
             self.assertIn(part, text)
         move = text.split("Movement keys: ", 1)[1].split(".", 1)[0].split(", ")
         self.assertTrue({"left", "right", "up", "down"} <= set(move), move)

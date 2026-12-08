@@ -126,7 +126,7 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
       </Section>
       <Section title="Emergency stop" icon={OctagonX}>
         <div className={cn("mb-1 text-[15px] font-semibold", d.estop.latched ? "text-danger" : "")}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>
-        <div className="mb-3 text-[12.5px] text-muted">Stops farming and releases every key at once. The F12 key does the same while Walk only / Walk + attack runs.</div>
+        <div className="mb-3 text-[12.5px] text-muted">Stops farming and sends a release for every held key at once. If the game may have missed one, the status names the key to press. The F12 key does the same while Walk only / Walk + attack runs.</div>
         <div className="flex gap-2"><div className="flex-1">{d.estop.latched ? <ResetEstopButton small /> : <EstopButton />}</div></div>
       </Section>
     </div>

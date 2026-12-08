@@ -10,7 +10,7 @@ import { confirmLocal, send } from "@/bridge/client";
 import { cn } from "@/lib/utils";
 
 const TRIGGERS: [Icon, string, string][] = [
-  [ShieldAlert, "Lie Detector on screen", "The bot stops at once and releases every key. Pass it by hand."],
+  [ShieldAlert, "Lie Detector on screen", "The bot stops at once and sends a release for every held key. Pass it by hand."],
   [MapPin, "Wrong map or map not confirmed", "You left the map this setup belongs to (portal, town), or the minimap is closed. The bot stops."],
 ];
 const STEPS = ["Install the free ntfy app on your phone (Android or iPhone).",

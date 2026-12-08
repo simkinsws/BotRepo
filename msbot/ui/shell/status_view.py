@@ -104,6 +104,10 @@ def client_text(client):
 NOT_IN_FRONT = ("game window is not in front", "game window not in front")   # farm loop / Smart Patrol pause reasons
 FOCUS_PAUSED = "Paused — MapleStory is not in focus"                      # V1 foreground safety (user, 2026-12-07)
 FOCUS_CHECK = "Paused — checking MapleStory before resuming"
+# The manual recovery procedure's step 3 (stuck_key_20261208/RESIDUAL_RISK_AFTER_PART_A.md section 3), shown after a
+# stop whose note names a key that may still be down - the React detail only (the stop note and the phone push carry
+# steps 1 and 2: input.remedy).
+STILL_MOVES = "If the character still moves, press and release each movement key and the jump key once."
 
 
 def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False,
@@ -134,10 +138,10 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     if estop_reason:
         head, tone, det = "Emergency stop", BAD, f"{estop_reason} - reset it on the Farming page to continue"
         if pending:
-            det += ". " + pending
+            det += ". " + pending + " " + STILL_MOVES
     elif pending:
         first = "" if not base or base == "stopped by user (STOP FARM)" else simple(base).rstrip(".")
-        head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending)
+        head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending) + " " + STILL_MOVES
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
         head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
                                                "front again." if stuck is None else
