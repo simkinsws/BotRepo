@@ -118,6 +118,24 @@ class TestRb8Source(unittest.TestCase):
                 self.assertIs(run._rb8_source(), run._rb8_frame)
 
 
+    def test_never_a_step_back_in_time(self):
+        """Review m1: the newest capture 12 was handed; then the capture is refused (focus lost) while the run's own frame
+        is still 10: withheld (None, R-B8 analyses nothing), never 10. Once the run's frame passes 12: handed again."""
+        state = {"c": capture(12)}
+        run = self.run_with(source=lambda: state["c"])
+        self.assertEqual(run._rb8_source()[1], 12)
+        state["c"] = capture(13, fg=False)                              # focus lost: the fallback is the own frame 10
+        self.assertIsNone(run._rb8_source())
+        self.assertIsNone(run._rb8_source())
+        run._rb8_frame = ("own", 12, 99.2, None)                        # the same id: allowed (R-B8 skips a repeat)
+        self.assertIs(run._rb8_source(), run._rb8_frame)
+        run._rb8_frame = ("own", 14, 99.3, None)
+        self.assertIs(run._rb8_source(), run._rb8_frame)
+        off = self.run_with(newest=False, source=lambda: capture(12))   # the switch off: exactly today's tuple
+        off._rb8_handed = 20
+        self.assertIs(off._rb8_source(), off._rb8_frame)
+
+
 class TestOnTheThreadedRun(unittest.TestCase):
     """The real input run (lock-step Lab of tests.test_smart_patrol_app_run_input): R-B8's get_frame is _rb8_source;
     during the start gate it gives the gate's own frame (no decision tick yet), from the first tick the newest raw

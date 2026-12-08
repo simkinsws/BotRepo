@@ -279,6 +279,7 @@ class SmartPatrolRun:
         self.log_dir = self.profiler = self.gate_check = None
         self._slog = self._rlog = None; self._rb8_rows = None; self._rb8_frame = None
         self._rb8_tick_ok = False       # C2: the latest decision tick handed its frame to R-B8 (decide)
+        self._rb8_handed = None         # C2 (review m1): the frame id last handed to R-B8 (_rb8_source)
         self._rb8_started = False; self._rb8_err = None; self._rb8_alive = None; self._rb8_rec = None
         self._native_fault = None; self._native_t = None; self._ticks = 0
         self._wall0 = time.monotonic(); self._cpu0 = time.process_time(); self._ram = None
@@ -766,7 +767,22 @@ class SmartPatrolRun:
         return False
 
     def _rb8_source(self):
-        """C2 (decision D-2, 0.1.3-perf1): R-B8's get_frame (its own thread). The capture's NEWEST raw frame (the host's
+        """C2: R-B8's get_frame (its own thread): _rb8_pick's tuple, but never a step back in time (review m1). When the
+        newest capture is refused (e.g. the game lost the foreground), the fallback - the run's own decided frame - can be
+        OLDER than the capture R-B8 analysed last; R-B8 would then analyse it (its loop only checks a changed id) and its
+        frame ids would stop being monotonic. Such a tuple is withheld (None: R-B8 reads that as no new frame) until
+        the run's frames pass the last id handed out. The switch off (MSBOT_RB8_NEWEST=0): exactly today's tuple."""
+        got = self._rb8_pick()
+        if not self._rb8_newest or got is None:
+            return got
+        last, fid = self._rb8_handed, got[1]
+        if last is not None and fid is not None and fid < last:
+            return None
+        self._rb8_handed = fid
+        return got
+
+    def _rb8_pick(self):
+        """C2 (decision D-2, 0.1.3-perf1): the frame for R-B8. The capture's NEWEST raw frame (the host's
         VisionWorker.latest_capture: grabbed, possibly not processed yet) - (image, frame id, its TRUE capture time,
         None), the same ids and times as the run's own frames - ONLY while all of these hold: the switch is on, a
         source is attached, the run's latest decision tick passed today's hand-off (decide(): no input stop and an
