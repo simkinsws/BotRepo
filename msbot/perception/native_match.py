@@ -58,6 +58,19 @@ ACTIVE, UNAVAILABLE, DISABLED, FAULT = "active", "unavailable", "disabled", "fau
 MAX_SIDE = 32768
 EXACT_SUM = 1 << 24                       # a float holds every integer below this exactly (window sums of 8-bit pixels)
 DBL_EPS = sys.float_info.epsilon
+_reused_lock = threading.Lock()
+_reused_warned = False                    # perf1 review m4: "frame reused" is logged once per process, then only counted
+
+
+def _warn_frame_reused():
+    """The first declined stale Frame of this process is logged (a warning); later ones are only counted."""
+    global _reused_warned
+    with _reused_lock:
+        if _reused_warned:
+            return
+        _reused_warned = True
+    log.warning("native pre-pass: a Frame whose buffers were reused since was declined - the original OpenCV match ran "
+                "for it (not a fault). Counted as 'frame reused'; this warning is shown once per process")
 STATUS = {1: "null pointer", 2: "bad dimensions", 3: "buffer too small", 4: "bad scalar", 5: "template too large"}
 _V, _LL, _I, _D = ctypes.c_void_p, ctypes.c_longlong, ctypes.c_int, ctypes.c_double
 
@@ -224,7 +237,7 @@ class NativeNorm:
         if self.state != ACTIVE or fr is None:
             return None
         if not fr.valid:                                                # its buffers hold a later picture (L8)
-            self._count("declined:frame reused"); return None
+            self._count("declined:frame reused"); _warn_frame_reused(); return None
         if not (isinstance(template, np.ndarray) and template.dtype == np.uint8 and template.ndim == 2 and template.size > 0):
             self._count("declined:template not 2-D uint8"); return None
         th, tw = template.shape

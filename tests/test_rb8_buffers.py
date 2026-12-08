@@ -144,6 +144,18 @@ class TestFrameBuffers(unittest.TestCase):
         self.assertTrue(want)                                                # the template's own spot is found
         self.assertEqual(MAT.find(bgr, tbgr, cv2.TM_CCOEFF_NORMED, 0.85, gray=self.a, native=NN, prepared=fa), want)
 
+    def test_the_first_stale_frame_is_logged_once_per_process(self):
+        with mock.patch.object(NM, "_reused_warned", False):              # (as in a fresh process)
+            fa = NN.frame(self.a); NN.frame(self.b)
+            with self.assertLogs("msbot.native", "WARNING") as logs:
+                self.assertIsNone(NN.score_map(fa, self.tpl))
+            self.assertEqual(len(logs.output), 1); self.assertIn("frame reused", logs.output[0])
+            before = NN.status()["declined"]["frame reused"]
+            with self.assertNoLogs("msbot.native", "WARNING"):
+                self.assertIsNone(NN.score_map(fa, self.tpl))             # later ones: counted only
+            self.assertEqual(NN.status()["declined"]["frame reused"], before + 1)
+        self.assertEqual(NN.state, NM.ACTIVE)
+
     def test_a_new_size_does_not_touch_an_older_frame(self):
         fa = NN.frame(self.a); keep = fa.S.copy()
         NN.frame(self.a[:50, :70].copy())                                    # another size: new buffers
