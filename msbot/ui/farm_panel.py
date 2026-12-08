@@ -248,6 +248,7 @@ class FarmPanel(QGroupBox):
         self._closing = False                           # S1 L-1: the window is closing (shutdown): nothing prepared
         self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
         self._stop_pushes = []                          # phone pushes still being sent (wait_push at the window's close)
+        self._pushes_lock = threading.Lock()            # guards _stop_pushes only (UI, run and loop threads add to it)
         self._note_pushed = None                        # stuck-key review MINOR-3: the loop whose pending-key note
         #                                                 was pushed (once per stop; under _push_lock)
 
@@ -1474,20 +1475,28 @@ class FarmPanel(QGroupBox):
 
     def _track_push(self, th):
         """A stop's or an alert's phone push thread (notify.push), kept for wait_push at the window's close; the ones
-        already sent are dropped. Anything else (a test's mock, None) is ignored."""
+        already sent are dropped. Anything else (a test's mock, None) is ignored. Called from the UI, run and loop
+        threads: one small lock (re-check R-4; never held while anything else runs)."""
         if isinstance(th, threading.Thread):
-            self._stop_pushes = [x for x in self._stop_pushes if x.is_alive()] + [th]
+            with self._pushes_lock:
+                self._stop_pushes = [x for x in self._stop_pushes if x.is_alive()] + [th]
+
+    def _live_pushes(self):
+        with self._pushes_lock:
+            return [th for th in self._stop_pushes if th.is_alive()]
 
     def wait_push(self, timeout=None):
         """At the window's close, AFTER its stop: wait at most PUSH_CLOSE_WAIT_S in all for the phone pushes still
         being sent - the stops' (_sp_push) and the Lie Detector / map guard alerts' (safety re-check m-3). notify.push
         sends on a daemon thread, which ends with the process: a note naming a key that may still be down would be lost
-        exactly when the app closes. Nothing in flight: returns at once. Never sends."""
+        exactly when the app closes. The list is read again after every short join, so a push started during the wait
+        is waited for too (re-check R-4). Nothing in flight: returns at once. Never sends."""
         limit = PUSH_CLOSE_WAIT_S if timeout is None else timeout
         end = time.monotonic() + limit
-        for th in list(self._stop_pushes):
-            th.join(max(0.0, end - time.monotonic()))
-        left = [th for th in self._stop_pushes if th.is_alive()]
+        left = self._live_pushes()
+        while left and time.monotonic() < end:
+            left[0].join(max(0.0, min(0.05, end - time.monotonic())))
+            left = self._live_pushes()
         if left:
             log.warning("%d phone push(es) still being sent after %.1f s at close: not waited for longer",
                         len(left), limit)

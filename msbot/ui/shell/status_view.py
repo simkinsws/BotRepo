@@ -108,11 +108,6 @@ FOCUS_CHECK = "Paused — checking MapleStory before resuming"
 # stop whose note names a key that may still be down - the React detail only (the stop note and the phone push carry
 # steps 1 and 2: input.remedy).
 STILL_MOVES = "If the character still moves, press and release each movement key and the jump key once."
-# During a run's focus pause (safety re-check N-3): the run itself sends the pending key's release again as soon as the
-# game is in front, before any key-down (input.InputEngine.reconfirm) - no manual step is asked for mid-run (a manual
-# press would overlap the re-send: residual risk R1). After the stop, the stop note asks for the manual remedy.
-RESENDS = ("The bot sends that release again as soon as MapleStory is in front, before it presses any key, then "
-           "resumes by itself.")
 
 
 def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False,
@@ -133,6 +128,8 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     # Review MAJOR-1 / the audit: while the registry still has such a key, no text below says the keys are released -
     # during a run (a focus pause included) the detail names the key and the remedy instead, and when no run is active
     # the note stays even after a later no-key run (its snapshot carries no note: it never touches the registry).
+    # The focus-pause details name the manual remedy, not the run's own re-send (0.1.3-perf1 safety re-check R-5): the
+    # re-send reaches only this run's game process, and a pending key of another game process is never re-sent.
     stuck = live_texts(_inp.REGISTRY if registry is None else registry)
     stopped = "" if snap is None or snap.running else (getattr(snap, "stopped_reason", "") or "")
     pending = release_note(stopped)
@@ -149,11 +146,13 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending) + " " + STILL_MOVES
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
         head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
-                                               "front again." if stuck is None else f"{stuck[0]} {RESENDS}")
+                                               "front again." if stuck is None else
+                                               f"{stuck[0]} {remedy(stuck[1])} The bot resumes by itself when "
+                                               f"MapleStory is in front again.")
     elif farming and refocus:
         head, tone, det = FOCUS_CHECK, WARN, "No key is sent until the game is checked."
         if stuck is not None:
-            det += f" {stuck[0]} {RESENDS}"
+            det += f" {stuck[0]} {remedy(stuck[1])}"
     elif farming:
         t = target_name(snap.target)
         st = snap.state

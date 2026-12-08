@@ -13,7 +13,6 @@ import logging
 import os
 import sys
 import time
-import types
 import unittest
 from unittest import mock
 
@@ -312,16 +311,15 @@ class TestReactStatus(Base):
                     v = view(snap, KeyRegistry(), ob)
                     self.assertEqual((v.headline, v.tone, v.detail), (SV.FOCUS_PAUSED, SV.WARN, AWAY_DET))
                     v = view(snap, pending_registry(), ob)
-                    self.assertEqual((v.headline, v.tone, v.detail),   # N-3: mid-run the bot re-sends, no manual step
-                                     (SV.FOCUS_PAUSED, SV.WARN, f"{RIGHT[0]} {SV.RESENDS}"))
-                    self.assertNotIn(REMEDY, v.detail)
+                    self.assertEqual((v.headline, v.tone, v.detail),   # re-check R-5: the manual remedy, always true
+                                     (SV.FOCUS_PAUSED, SV.WARN, f"{RIGHT[0]} {REMEDY} {RESUMES}"))
                     j = json_view(snap, pending_registry(), ob)
                     self.assertEqual((j["headline"], j["detail"]), (SV.FOCUS_PAUSED, v.detail)); no_claim(self, j)
                     self.assertEqual(json_view(snap, KeyRegistry(), ob)["detail"], AWAY_DET)
 
     def test_focus_check_and_running(self):
         v = view(farming(mode="smart_patrol"), pending_registry(), refocus=True)
-        self.assertEqual(v.detail, f"No key is sent until the game is checked. {RIGHT[0]} {SV.RESENDS}")
+        self.assertEqual(v.detail, f"No key is sent until the game is checked. {RIGHT[0]} {REMEDY}")
         self.assertEqual(view(farming(mode="smart_patrol"), KeyRegistry(), refocus=True).detail,
                          "No key is sent until the game is checked.")
         for mode, suffix in (("smart_patrol", ""), ("smart_patrol_dry", "  (no-key run - no keys are pressed)"),
@@ -394,68 +392,26 @@ class TestReactStatus(Base):
             no_claim(self, v); self.assertTrue(v.endswith(f"{RIGHT[0]} {REMEDY}"), (k, v))
 
 
-# ------------------------------------------------------------------------- safety re-check m-2: an exited game
+# ------------------------------------------------------- safety re-check m-2 / R-2: an exited game's entries stay
 class TestRecheckExitedGame(Base):
-    """Entries of a game process that has EXITED are no longer pending (its view of the keyboard ended with it); a
-    process that runs, cannot be told, or errs keeps its entries. Read-only: no key is sent."""
+    """Whether a stuck key ends with its game process is NOT established (if Windows dropped the key-up, the system's
+    own key state may still be down), so an entry of a game process that has exited stays pending: the stop text never
+    regains a release claim for it, and the run summary still lists it. Read-only; no key is sent."""
 
-    def registry(self, gone):
-        reg = KeyRegistry(Clock(), gone=gone)
-        with reg.lock:
-            reg.pending[("right", G)] = INP._Pending(0.0, AWAY)
-            reg.pending[("left", OTHER)] = INP._Pending(0.0, AWAY)
-        return reg
-
-    def test_only_an_exited_games_entries_are_dropped(self):
-        asked = []
-        reg = self.registry(lambda pid: (asked.append(pid), pid == OTHER)[1])
-        with self.assertLogs("msbot.input", "INFO") as cm:
-            live = reg.texts()
-        self.assertEqual(live, RIGHT)
-        self.assertEqual(set(reg.pending), {("right", G)})
-        self.assertTrue(any(f"({OTHER}) has exited" in r for r in cm.output), cm.output)
-        self.assertEqual(sorted(set(asked)), sorted({G, OTHER}))
-        self.assertEqual([(r["key"], r["pid"]) for r in reg.report(G)], [("right", G)])
-
-    def test_running_unknown_or_failing_checks_keep_every_entry(self):
-        for name, gone in (("running", lambda pid: False), ("cannot be told", lambda pid: None),
-                           ("raises", mock.Mock(side_effect=OSError("denied"))), ("no check (tests)", None)):
-            with self.subTest(name):
-                reg = self.registry(gone)
-                self.assertEqual(reg.texts()[1], "Left and Right")
-                self.assertEqual(len(reg.report(G)), 2)
-                self.assertEqual(set(reg.pending), {("right", G), ("left", OTHER)})
-
-    def test_the_process_wide_registry_checks_exits(self):
-        self.assertIsNotNone(INP.REGISTRY.gone)
-
-    @unittest.skipUnless(sys.platform == "win32", "Windows process query")
-    def test_process_gone_reads_windows(self):
+    @unittest.skipUnless(sys.platform == "win32", "a real exited process id")
+    def test_an_exited_games_entry_stays_pending_and_reported(self):
         import subprocess
-        self.assertFalse(INP._process_gone(0))
-        self.assertFalse(INP._process_gone(os.getpid()))                  # this process runs
-        live = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(30)"])
-        self.addCleanup(lambda: (live.kill(), live.wait()))
-        self.assertFalse(INP._process_gone(live.pid))                     # runs: kept
         done = subprocess.Popen([sys.executable, "-I", "-c", "pass"]); done.wait()
-        self.assertTrue(INP._process_gone(done.pid))                      # exited (its handle still held): dropped
+        reg = pending_registry(("right", done.pid, RAISED), ("left", G, AWAY))
+        self.assertEqual(reg.texts()[1], "Left and Right")
+        self.assertEqual(sorted((r["key"], r["pid"], r["this_game"]) for r in reg.report(G)),
+                         [("left", G, True), ("right", done.pid, False)])
+        self.assertEqual(reg.keys(G), {"left"})                         # rule 4 / rule 8 count only this game
+        self.assertEqual(set(reg.pending), {("right", done.pid), ("left", G)})
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows process query")
-    def test_process_gone_only_on_a_certain_exit(self):
-        def K(h, code=259, ok=1):                                         # kernel32 functions (restype settable)
-            def get(_h, ref):
-                ref._obj.value = code
-                return ok
-            return types.SimpleNamespace(OpenProcess=lambda *a: h, GetExitCodeProcess=get, CloseHandle=lambda _h: 1)
-        for name, k, err, want in (("no such process", K(0), 87, True), ("access denied", K(0), 5, False),
-                                   ("still active", K(7, 259), 0, False), ("exited", K(7, 0), 0, True),
-                                   ("exit code unreadable", K(7, 0, ok=0), 0, False)):
-            with self.subTest(name):
-                with mock.patch.object(INP.ctypes, "WinDLL", return_value=k), \
-                        mock.patch.object(INP.ctypes, "get_last_error", return_value=err):
-                    self.assertIs(INP._process_gone(1234), want)
-        with mock.patch.object(INP.ctypes, "WinDLL", side_effect=OSError("no kernel32")):
-            self.assertFalse(INP._process_gone(1234))
+    def test_the_registry_never_drops_an_entry_on_its_own(self):
+        self.assertFalse(hasattr(INP.REGISTRY, "gone"))
+        self.assertFalse(hasattr(INP, "_process_gone"))
 
 
 # ------------------------------------------------------------------------------------------- the panel's pushes
@@ -627,6 +583,20 @@ class TestPanelPushes(_Panel):
         later = threading.Thread(target=lambda: None, daemon=True); later.start(); later.join()
         f._track_push(later); f._track_push(None); f._track_push(mock.Mock())
         self.assertEqual(f._stop_pushes, [later])                           # sent ones dropped; non-threads ignored
+
+    def test_a_push_started_during_the_close_wait_is_waited_for(self):
+        """Re-check R-4: a run or loop thread can push while the close is waiting; the wait reads the list again."""
+        import threading
+        w, f = self.panel(False)
+        first = threading.Thread(target=time.sleep, args=(0.15,), daemon=True)
+        second = threading.Thread(target=time.sleep, args=(0.5,), daemon=True)
+        first.start(); f._track_push(first)
+        adder = threading.Timer(0.1, lambda: (second.start(), f._track_push(second))); adder.start()
+        self.addCleanup(adder.cancel)
+        t0 = time.monotonic()
+        self.assertTrue(f.wait_push(3.0))
+        self.assertGreaterEqual(time.monotonic() - t0, 0.45)                # it waited for the second push as well
+        self.assertFalse(second.is_alive())
 
     def test_a_failing_shutdown_never_skips_the_close_stop(self):
         """Safety re-check N-1: the window's close stops (every key released) even if the R-B8 shutdown raises."""
