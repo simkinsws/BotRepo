@@ -182,23 +182,27 @@ def stall_watch_stop():
     _stall["armed"] = -1e9
 
 
-CV_THREADS_MAX = 4      # OpenCV's own worker pool: at most this many threads (default: one per logical processor)
+CV_THREADS_MAX = 4      # at or below this many threads in OpenCV's own default pool, the default is kept as it is
+CV_THREADS_ABOVE = 1    # above it, OpenCV's own pool gets this many threads (0.1.3-perf1 A1, user decision D-7 (a))
 
 
 def limit_opencv_threads(n_default=None):
-    """CPU efficiency (0.1.3 P0, measured offline 2026-12-08 on the lab desktop, 12 logical processors): OpenCV's
-    default pool spreads single calls (a full-frame template match, the perception steps) over every logical processor,
-    which costs more CPU in total (the Lie Detector match: 56 ms CPU over 12 threads vs 40 ms on one) and competes with
-    the R-B8 search threads. When OpenCV's own default (n_default; it respects the process affinity) is above
-    CV_THREADS_MAX it is set to CV_THREADS_MAX: the lab desktop 12 -> 4 (perception during a run -16 % CPU per frame,
-    idle with the monster search -32 %; R-B8, the Lie Detector and run-path perception results identical). At or below
-    CV_THREADS_MAX nothing is called at all: OpenCV's default stays exactly as it is (the low-spec target; unmeasured).
-    Results, references, thresholds and freshness rules are not touched. Returns the thread count in force, or None
-    (fail-soft)."""
+    """CPU efficiency (0.1.3 P0; 0.1.3-perf1 A1, user decision D-7 option (a), 2026-12-08). OpenCV's default pool
+    spreads single calls (a full-frame template match, the perception steps) over every logical processor, which costs
+    more CPU in total and competes with the R-B8 search threads. When OpenCV's own default (n_default; it respects the
+    process affinity) is above CV_THREADS_MAX, OpenCV's own pool is set to CV_THREADS_ABOVE (1) thread: the lab desktop
+    12 -> 1 (before perf1: 12 -> 4). Measured OFFLINE on the lab desktop only (IMAGE_PROCESSING_ARCHITECTURE_ASSESSMENT
+    B4): the colour TM_CCOEFF_NORMED maps are bit-identical at 1 / 2 / 4 / 12 threads, and R-B8 detections,
+    detect_character and the Lie Detector match give identical results; the cost moves to the calling thread (the
+    Lie Detector wall +3 to +7 ms, the character step +1.8 ms per frame) for less CPU in total (OpenCV's fan-out:
+    +36-38 % CPU on these calls). At or below CV_THREADS_MAX nothing is called at all: OpenCV's default stays exactly
+    as it is (the approved rule until the low-spec measurement D4; the low-spec effect is UNMEASURED). Results,
+    references, thresholds and freshness rules are not touched. Logged; returns the thread count in force, or None
+    (fail-soft: a failure never blocks the start)."""
     try:
         n = int(n_default if n_default is not None else cv2.getNumThreads())
         if n > CV_THREADS_MAX:
-            cv2.setNumThreads(CV_THREADS_MAX)
+            cv2.setNumThreads(CV_THREADS_ABOVE)
         logging.getLogger("msbot.diag").info("OpenCV threads: %d (default %d)", cv2.getNumThreads(), n)
         return cv2.getNumThreads()
     except Exception as e:

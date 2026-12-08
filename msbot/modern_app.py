@@ -49,7 +49,7 @@ def _process_diagnostics(store):
     OpenCV's own pool capped (msbot.diagnostics). Fail-soft: neither ever blocks the start."""
     from .diagnostics import enable_crash_log, limit_opencv_threads
     enable_crash_log(store.root / "logs")         # a fatal native error writes every thread's Python stack
-    limit_opencv_threads()                        # OpenCV's own pool: at most 4 threads (CPU; results unchanged)
+    limit_opencv_threads()                        # OpenCV's own pool: 1 thread above 4 (D-7 (a); CPU; results unchanged)
 
 
 def _prepare_session(store):

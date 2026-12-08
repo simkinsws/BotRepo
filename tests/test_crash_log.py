@@ -248,10 +248,11 @@ class TestOpenCvThreads(unittest.TestCase):
     def tearDown(self):
         self.cv2.setNumThreads(self._was)
 
-    def test_capped_at_four_above_four(self):
+    def test_one_thread_above_four(self):
+        """0.1.3-perf1 A1 (user decision D-7 (a)): above 4, OpenCV's own pool gets ONE thread."""
         for default in (12, 8, 5):
-            self.assertEqual(DG.limit_opencv_threads(default), 4)
-            self.assertEqual(self.cv2.getNumThreads(), 4)
+            self.assertEqual(DG.limit_opencv_threads(default), 1)
+            self.assertEqual(self.cv2.getNumThreads(), 1)
 
     def test_never_called_at_or_below_four(self):
         """Review m8: the low-spec target keeps OpenCV's own pool exactly as it is."""
@@ -264,7 +265,7 @@ class TestOpenCvThreads(unittest.TestCase):
         with mock.patch.object(self.cv2, "getNumThreads", return_value=12), \
                 mock.patch.object(self.cv2, "setNumThreads") as set_n:
             DG.limit_opencv_threads()
-        set_n.assert_called_once_with(4)
+        set_n.assert_called_once_with(1)
 
     def test_a_failure_never_blocks_the_start(self):
         with mock.patch.object(self.cv2, "setNumThreads", side_effect=RuntimeError("no")):
