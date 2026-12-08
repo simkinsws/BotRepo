@@ -39,8 +39,8 @@ from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detect
 from ..capture import WindowSource
 from ..farm import lab_verification
 from ..farm.config import KEY_NAMES, load_farm, save_farm
-from ..farm.input import (SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground,
-                          input_blocked_reason)
+from ..farm.input import (SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground, claim_free,
+                          input_blocked_reason, live_texts, push_text, release_note)
 from ..farm.loop import FarmLoop
 from ..farm.recorder import FarmRecorder
 from ..farm.release_guard import ReleaseGuard
@@ -246,6 +246,8 @@ class FarmPanel(QGroupBox):
         self._rb8_wait = None                           # S1: the Start's wait for the preparation (a QTimer)
         self._closing = False                           # S1 L-1: the window is closing (shutdown): nothing prepared
         self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
+        self._note_pushed = None                        # stuck-key review MINOR-3: the loop whose pending-key note
+        #                                                 was pushed (once per stop; under _push_lock)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
         self.mode = QComboBox()
@@ -399,6 +401,7 @@ class FarmPanel(QGroupBox):
     def on_lie_detector(self, image, score, loc):
         """score / loc: the panel's own detection; None when a Smart Patrol run's own check stopped it first."""
         msg = LD_MSG
+        mine = self._claim_note()                                  # this alert carries the stop's pending-key note
         self.stop_farm(msg)                                        # releases every key at once
         self._run_lie_detector()                                   # the run may ALSO have stopped for it: one alert
         self._note = msg
@@ -407,7 +410,8 @@ class FarmPanel(QGroupBox):
         self.alarm()
         t = self.settings_model.alert_topic.strip()
         if t:
-            self.push(t, "MapleStory: Lie Detector!", "Lie Detector on screen - bot stopped. Pass it by hand now.")
+            self.push(t, "MapleStory: Lie Detector!",
+                      self._with_note("Lie Detector on screen - bot stopped. Pass it by hand now.", mine))
         else:
             log.warning("no phone alert channel set - only the PC alarm sounded")
         # The screenshot is evidence only, never in the release configuration (msbot.release); development / lab: while
@@ -606,13 +610,14 @@ class FarmPanel(QGroupBox):
             msg = (f"MAP NOT CONFIRMED - the minimap title of {exp.name} is not visible (minimap closed or covered, "
                    f"or another map). Bot STOPPED. Open the minimap (M) / check the map, then start again.")
             push = f"Map not confirmed ({exp.name}) - bot stopped."
+        mine = self._claim_note()                         # this alert carries the stop's pending-key note
         self.stop_farm(msg)
         self._note = msg; self._map_unseen_since = None
         log.warning("map guard: %s", msg)
         self.alarm()
         t = self.settings_model.alert_topic.strip()
         if t:
-            self.push(t, "MapleStory: wrong map", push)
+            self.push(t, "MapleStory: wrong map", self._with_note(push, mine))
 
     def start_check_map(self):
         """Before START FARM: None = OK (or no guard), else the reason to refuse."""
@@ -1401,12 +1406,16 @@ class FarmPanel(QGroupBox):
         return sp is not None and sp.get("search") is not None
 
     PUSH_NOT = ("session time limit", "LIE DETECTOR", "emergency stop")   # the time limit, the Lie Detector (its own
-    #                                                                       push) and the user's F12 are not pushed
+    #                                                                       push) and the user's F12 are not pushed -
+    #                                                 unless the stop names a key that may still be down (MINOR-3)
+    PUSH_OWN = ("LIE DETECTOR",)                      # its own alert (on_lie_detector) carries that note itself
+    SP_TITLE, BOT_TITLE = "MapleStory: Smart Patrol stopped", "MapleStory: bot stopped"
 
     def _sp_notify(self, why):
         """The Smart Patrol input run stopped BY ITSELF (the run thread): the panel's notice and ONE phone push for an
         abnormal stop - not the user's Stop (never own), the time limit, the Lie Detector (on_lie_detector pushes) or
-        the emergency stop. Short text, no path."""
+        the emergency stop, unless the stop names a key that may still be down (stuck-key MINOR-3: _sp_push). Short
+        text, no path."""
         self._note = why
         text = str(why or "")
         from ..smart_patrol.app_run import NATIVE_FAULT_STOP
@@ -1427,31 +1436,77 @@ class FarmPanel(QGroupBox):
         if sp is not None:
             self._sp_push(msg, sp)
 
-    def _sp_push(self, text, sp=None):
+    def _sp_push(self, text, sp=None, title=None):
         """The ONE phone push of an abnormal Smart Patrol stop: the run's own (_sp_notify) or the panel's (review
         minor 4: lab verification lost, guard lost, window closed, the native-fault latch; the map guard and the Lie
         Detector push through their own alerts). Never the user's Stop, the time limit, the Lie Detector here or the
-        emergency stop. At most once per run (sp: that run's resources), short text, no path."""
+        emergency stop. At most once per run (sp: that run's resources), short text, no path.
+        Stuck-key review MINOR-3 / the audit: a stop text that names a key whose release may not have reached the game
+        is pushed WHATEVER the stop (the time limit and the emergency stop included; the Lie Detector's own alert
+        carries it instead) with the key and the remedy FIRST, never cut (input.push_text) - once per stop (the loop:
+        _note_pushed) and still at most once per run. title: default SP_TITLE (a farm-loop stop: BOT_TITLE)."""
         text = str(text or "")
-        if text.startswith(self.PUSH_NOT):
+        import re
+        short = re.sub(r"[A-Za-z]:[\\/]\S*|\\\\\S*|(?<!\w)/[^\s/]+/\S*", "<path>", text)
+        first = push_text(short)                        # None: nothing pending was named - exactly as before
+        if (text.startswith(self.PUSH_NOT) if first is None else text.startswith(self.PUSH_OWN)):
             return
         sp = self._sp if sp is None else sp
-        if sp is not None:
-            with self._push_lock:                       # the run thread and the UI thread: one push per run
-                if sp.get("pushed"):
-                    return
+        with self._push_lock:                           # the run thread and the UI thread: one push per run
+            if sp is not None and sp.get("pushed"):
+                return
+            if first is not None and not self._claim_note_locked():
+                return                                  # this stop's note was pushed already (one push per stop)
+            if sp is not None:
                 sp["pushed"] = True
         t = self.settings_model.alert_topic.strip()
         if not t:
             return
-        import re
-        short = re.sub(r"[A-Za-z]:[\\/]\S*|\\\\\S*|(?<!\w)/[^\s/]+/\S*", "<path>", text)
-        if len(short) > 140:
+        if first is None and len(short) > 140:
             short = short[:137] + "..."
         try:
-            self.push(t, "MapleStory: Smart Patrol stopped", short)
+            self.push(t, title or self.SP_TITLE, short if first is None else first)
         except Exception:
             log.exception("Smart Patrol stop push failed")
+
+    def _claim_note_locked(self):
+        """(_push_lock held) True once per loop: the caller's push carries that stop's pending-key note."""
+        loop = self.loop
+        if loop is None or getattr(self, "_note_pushed", None) is loop:
+            return False
+        self._note_pushed = loop
+        return True
+
+    def _claim_note(self):
+        """An alert that pushes by itself (Lie Detector, map guard), BEFORE its stop: True when its push carries the
+        stop's pending-key note (no other push of this stop did)."""
+        with self._push_lock:
+            return self._claim_note_locked()
+
+    def _with_note(self, body, mine):
+        """An own alert's push text: the stopped loop's pending-key note FIRST, never cut, then `body` - only when this
+        alert claimed the note (mine) and the stop reason names a pending key; else `body` unchanged."""
+        try:
+            s = self.loop.snapshot() if mine and self.loop is not None else None
+            first = None if s is None or s.running else push_text(f"{body} {release_note(s.stopped_reason) or ''}",
+                                                                  limit=None)
+            return body if first is None else first
+        except Exception:                               # an alert's push is never lost to the note
+            log.exception("pending-key note not added to the alert")
+            return body
+
+    def _push_stop_note(self):
+        """Stuck-key review MINOR-3 / the audit: after a stop, a stop reason that names a key that may still be down is
+        pushed - once per stop, the note first - also for the stops that push nothing otherwise (the user's Stop and
+        the panel's other stops, a farm-loop stop). Every stop path reaches it (stop_farm); never raises."""
+        try:
+            loop = self.loop
+            s = loop.snapshot() if loop is not None else None
+            if s is None or s.running or release_note(s.stopped_reason) is None:
+                return
+            self._sp_push(s.stopped_reason, self._sp, None if s.mode == SP_INPUT else self.BOT_TITLE)
+        except Exception:
+            log.exception("stop push failed")
 
     def save_sp_potion(self, key, pct):
         """F-13 completion: the HP potion key and level of the map Smart Patrol would run on, saved in THAT map's
@@ -1504,9 +1559,12 @@ class FarmPanel(QGroupBox):
     def stop_farm(self, reason="stopped by user"):
         """Every stop path ends here. Order: the loop / run stops (every key released; a Smart Patrol run also stops
         its R-B8 and writes its evidence) -> the key-release guard is disarmed -> the lab verification ends (Smart
-        Patrol input) -> F12 stops -> the run's R-B8 is stopped -> the engine's monster search is restored."""
+        Patrol input) -> F12 stops -> the run's R-B8 is stopped -> the engine's monster search is restored. Stuck-key
+        MINOR-3: right after the loop's stop, a stop reason that names a key that may still be down is pushed (once per
+        stop, the note first; _push_stop_note)."""
         if self.loop is not None:
             self.loop.stop(reason)
+            self._push_stop_note()                       # stuck-key MINOR-3: a pending key is pushed, once per stop
         if self._ld_watch is not None:                   # D2: its thread ends; a detection it made is still taken
             self._ld_watch.stop()                        # by the next check_lie_detector (alerted once)
         self._disarm_guard()                             # after the loop released its keys: the guard sends nothing
@@ -1543,6 +1601,8 @@ class FarmPanel(QGroupBox):
 
     def _notify(self, msg):                    # farm thread: no Qt calls here
         self._note = msg
+        if release_note(msg) is not None:      # stuck-key MINOR-3: a farm loop's own stop naming a pending key: pushed
+            self._sp_push(msg, None, self.BOT_TITLE)        # (no-key runs never name one)
 
     # ---- UI refresh (main thread, called from MainWindow.poll)
     def learn_map_values(self):
@@ -1669,13 +1729,14 @@ class FarmPanel(QGroupBox):
             self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
         self.labels["State"].setText(f"{s.state}  ({s.mode}, {'running' if s.running else 'stopped'})")
         self.labels["State"].setStyleSheet(f"font-weight: bold; color: {STATE_COL.get(s.state, '#555')};")
-        self.labels["Reason / pause"].setText(s.reason)
+        live = live_texts()                                 # stuck-key audit: no "keys released" with a key pending
+        self.labels["Reason / pause"].setText(claim_free(s.reason, live))
         self.labels["Target"].setText(s.target)
         att = s.attempted                                   # F3: in front again, keys held until the map check (m4)
         if (pin is not None and s.running and self._refocus is not None and "not in front" in att
                 and pin[0].api.is_foreground(pin[1])):
             att = "nothing sent: waiting for the map check after a focus pause"
-        self.labels["Attempted input"].setText(att)
+        self.labels["Attempted input"].setText(claim_free(att, live))
         self.labels["Attacks"].setText(f"bursts sent {s.attacks} | on current target {s.target_bursts} | turn taps "
                                        f"{s.turns}" if s.mode in ("attack", SP_INPUT) else
                                        "- (attacks only in Gate C mode)")
