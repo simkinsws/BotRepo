@@ -8,6 +8,8 @@ guard) and turns it into: one headline with a semantic tone, six simple tiles, a
 collapsible Advanced diagnostics section. Nothing is computed that the bot does not already compute."""
 from dataclasses import dataclass, field
 
+from ...farm.input import release_note           # stuck-key Part A: the pending-key note inside a stop reason (pure)
+
 OK, INFO, WARN, BAD, IDLE = "ok", "info", "warn", "bad", "idle"     # semantic tones -> theme colours
 
 # 0.1.3 finding 6: Smart Patrol's refusal for a client identified as Classic (FarmPanel.SP_CLASSIC is this text). It is
@@ -115,9 +117,19 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     mode (the edges tile as before)."""
     farming = bool(snap is not None and snap.running)
     away = getattr(obs, "foreground", None) is False
+    # stuck-key Part A (Level 0): a stopped run whose stop reason names a key whose release may not have reached the
+    # game - the note (which key, why, what to press) is shown in full, never cut or hidden, also after the user's Stop
+    stopped = "" if snap is None or snap.running else (getattr(snap, "stopped_reason", "") or "")
+    pending = release_note(stopped)
     # ---------------- headline
     if estop_reason:
         head, tone, det = "Emergency stop", BAD, f"{estop_reason} - reset it on the Farming page to continue"
+        if pending:
+            det += ". " + pending
+    elif pending:
+        base = stopped[:len(stopped) - len(pending)].rstrip(" -")
+        first = "" if not base or base == "stopped by user (STOP FARM)" else simple(base).rstrip(".")
+        head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending)
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
         head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
                                                "front again.")

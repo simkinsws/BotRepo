@@ -897,7 +897,8 @@ class FarmPanel(QGroupBox):
                 self._focus_pause(time.monotonic()); return False
             return self.input_authorized(hwnd0) and self._refocus is None
         pinned = lambda: hwnd0 is not None and authorized_foreground(hwnd0)     # noqa: E731 (F1, every key-down)
-        return InputEngine(Win32Keyboard(authorize=pinned), fg, self.estop)
+        from ..farm.input import PinnedGame      # stuck-key Part A: the pinned window + the game's PID, recorded now
+        return InputEngine(Win32Keyboard(authorize=pinned), fg, self.estop, game=PinnedGame(hwnd0))
 
     def _safety_age(self):
         """Seconds since refresh() last ran the Lie Detector and map checks, or None (the input loop's heartbeat)."""
@@ -1392,9 +1393,13 @@ class FarmPanel(QGroupBox):
 
     def _panel_stop(self, msg):
         """A stop the panel itself decides (refresh: guard lost, window closed, native fault, lab verification lost):
-        the stop path, the notice, and for a Smart Patrol input run its ONE phone push (review minor 4)."""
+        the stop path, the notice, and for a Smart Patrol input run its ONE phone push (review minor 4). Stuck-key
+        Part A: the messages' "all keys released" holds only with nothing pending - after the stop released the keys,
+        the notice and the push name a key whose release may not have reached the game instead (input.stop_text; the
+        run's own stop reason is made conditional the same way by its stop path)."""
+        from ..farm.input import stop_text
         sp = self._sp
-        self.stop_farm(msg); self._note = msg
+        self.stop_farm(msg); msg = stop_text(msg, getattr(self.loop, "engine", None)); self._note = msg
         if sp is not None:
             self._sp_push(msg, sp)
 
