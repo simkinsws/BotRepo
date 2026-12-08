@@ -19,8 +19,11 @@ body { background: var(--ds-bg-app); }
   flex-direction: column;
   width: 204px;
   padding: 0 10px 12px;
+  position: relative;
+  z-index: var(--ds-z-raised);
   border-right: 1px solid var(--ds-border-subtle);
   background: var(--ds-sidebar-bg);
+  box-shadow: var(--ds-sidebar-edge);
   overflow: hidden;
 }
 .kmp-logo { display: flex; align-items: center; gap: 10px; height: 64px; min-width: 0; }
@@ -48,7 +51,7 @@ body { background: var(--ds-bg-app); }
   gap: 12px;
   height: 56px;
   padding: 0 16px;
-  background: var(--ds-bg-header);
+  background: var(--ds-header-bg);
   border-bottom: 1px solid var(--ds-border-default);
   min-width: 0;
 }

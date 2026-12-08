@@ -56,7 +56,7 @@
   .km-insp .km-row { gap: 6px; padding: 0 3px; font-size: var(--ds-fs-sm); }
   .km-insp .km-row__icon { width: 14px; height: 14px; }
   .km-insp .km-row .km-pill { min-width: 34px; height: 21px; padding: 0 5px; font-size: var(--ds-fs-xs); }
-  .km-key__icon { width: 17px; height: 17px; }
+  .km-key__icon, .km-key[data-assigned="true"] .km-key__icon { width: 18px; height: 18px; }
   .km-slot { --slot: 46px; }
   .km-hotbar--wide .km-slot__box { max-width: 48px; }
 

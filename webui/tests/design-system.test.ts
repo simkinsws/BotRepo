@@ -108,7 +108,7 @@ const LEGACY_REASON = "legacy (non-DS) markup of a production component: unchang
 interface Allow { file: string; kind: string; text?: string; reason: string }
 const ALLOW: Allow[] = [
   { file: `${MODULE}/components/icons.tsx`, kind: "hex",
-    reason: "original illustration art (SVG gradient stops and fills of the potion, star, flame, shield and skill pictograms): drawing colours of a picture, not UI tokens; unchanged from base" },
+    reason: "original illustration art (SVG gradient stops and fills of the potion, star, flame, shield and skill pictograms): drawing colours of a picture, not UI tokens; original art (the flask was redrawn larger in the 2026-12-09 visual polish)" },
   { file: "src/components/ui/*", kind: "tailwind",
     reason: `${LEGACY_REASON}. Accepted only for a class that the legacy golden markup itself contains` },
   { file: "src/components/ui/button.tsx", kind: "rgb", text: "rgba(255,255,255,0.15)", reason: `${LEGACY_REASON} (inside the arbitrary shadow class of the legacy success variant)` },

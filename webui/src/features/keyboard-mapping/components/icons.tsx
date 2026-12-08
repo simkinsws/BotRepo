@@ -58,15 +58,18 @@ export function IconDefs() {
   );
 }
 
+/* a round glass flask that fills most of its box: cork, neck, the liquid ball, a glass sheen and two highlights */
 function Potion({ fill }: { fill: string }) {
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true">
-      <rect x="12.6" y="2.6" width="6.8" height="3.4" rx="1.1" fill="#B98552" stroke="#5A3A1E" strokeWidth="0.6" />
-      <path d="M13.4 5.8h5.2v5.1a9.2 9.2 0 1 1-5.2 0z" fill="#1A1F38" stroke="#DCE3FF" strokeOpacity="0.65" strokeWidth="0.9" />
-      <circle cx="16" cy="19.6" r="7.6" fill={`url(#${fill})`} />
-      <path d="M13.4 5.8h5.2v5.1a9.2 9.2 0 1 1-5.2 0z" fill="url(#km-glass)" />
-      <ellipse cx="12.6" cy="17.6" rx="1.5" ry="3" fill="#FFFFFF" opacity="0.6" />
-      <circle cx="19.4" cy="22.4" r="1.1" fill="#FFFFFF" opacity="0.35" />
+      <rect x="12.2" y="1.2" width="7.6" height="3.8" rx="1.3" fill="#B98552" stroke="#5A3A1E" strokeWidth="0.6" />
+      <rect x="12.9" y="1.7" width="6.2" height="1.1" rx="0.5" fill="#E2B985" opacity="0.8" />
+      <path d="M12.9 4.8h6.2v4.5a11 11 0 1 1-6.2 0z" fill="#1A1F38" stroke="#DCE3FF" strokeOpacity="0.7" strokeWidth="0.9" />
+      <circle cx="16" cy="19.9" r="9.5" fill={`url(#${fill})`} />
+      <path d="M12.9 4.8h6.2v4.5a11 11 0 1 1-6.2 0z" fill="url(#km-glass)" />
+      <ellipse cx="11.6" cy="17" rx="2" ry="4" fill="#FFFFFF" opacity="0.62" transform="rotate(18 11.6 17)" />
+      <circle cx="20.8" cy="24.2" r="1.5" fill="#FFFFFF" opacity="0.36" />
+      <path d="M9.5 26.5a9.4 9.4 0 0 0 13 0" fill="none" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="0.9" strokeLinecap="round" />
     </svg>
   );
 }
