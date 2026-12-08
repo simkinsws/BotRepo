@@ -175,25 +175,69 @@ def _gdi():
     return _GDI
 
 
+_gdi_cleanup_failed = 0        # A3: GDI cleanup calls that reported failure (a leak would otherwise be silent)
+
+
+def gdi_cleanup_failures():
+    """A3: how many GDI cleanup calls (restoring the old bitmap, DeleteObject, DeleteDC, ReleaseDC) failed in this
+    process. Measurement only."""
+    return _gdi_cleanup_failed
+
+
 def _gdi_grab(x1, y1, x2, y2):
+    """A3 (0.1.3-perf1; review B2): every creation result is checked; the bitmap is deselected (the old one restored)
+    BEFORE GetDIBits, as its documentation requires; every handle is released on every path, the bitmap only once it
+    is no longer selected; a failed cleanup call is counted (gdi_cleanup_failures) and logged once. The pixels returned
+    are unchanged."""
     u, g = _gdi()
     w, h = x2 - x1, y2 - y1
     sdc = u.GetDC(None)
     if not sdc:
         raise OSError("GetDC failed")
-    mdc = g.CreateCompatibleDC(sdc); bmp = g.CreateCompatibleBitmap(sdc, w, h)
+    mdc = bmp = old = None
     try:
+        mdc = g.CreateCompatibleDC(sdc)
+        if not mdc:
+            raise OSError("CreateCompatibleDC failed")
+        bmp = g.CreateCompatibleBitmap(sdc, w, h)
+        if not bmp:
+            raise OSError("CreateCompatibleBitmap failed")
         old = g.SelectObject(mdc, bmp)
+        if not old:
+            old = None
+            raise OSError("SelectObject failed")
         if not g.BitBlt(mdc, 0, 0, w, h, sdc, x1, y1, 0x00CC0020):          # SRCCOPY
             raise OSError("BitBlt failed")
+        if not g.SelectObject(mdc, old):                                     # deselect BEFORE GetDIBits
+            raise OSError("SelectObject (restore) failed")                   # (old kept: the cleanup tries again)
+        old = None
         bi = _BIH(); bi.biSize = ctypes.sizeof(_BIH); bi.biWidth = w; bi.biHeight = -h; bi.biPlanes = 1; bi.biBitCount = 32
         buf = np.empty((h, w, 4), np.uint8)
         if g.GetDIBits(mdc, bmp, 0, h, buf.ctypes.data, ctypes.byref(bi), 0) != h:
             raise OSError("GetDIBits failed")
-        g.SelectObject(mdc, old)
         return np.ascontiguousarray(buf[:, :, :3])
     finally:
-        g.DeleteObject(bmp); g.DeleteDC(mdc); u.ReleaseDC(None, sdc)
+        _gdi_release(u, g, sdc, mdc, bmp, old)
+
+
+def _gdi_release(u, g, sdc, mdc, bmp, old):
+    """Release what _gdi_grab created, in order: the old bitmap back into the memory DC (only if it is still out), the
+    bitmap, the memory DC, the screen DC. Never raises; each failed call is counted."""
+    global _gdi_cleanup_failed
+    failed = []
+    if old is not None and mdc and not g.SelectObject(mdc, old):
+        failed.append("SelectObject (restore)")
+    if bmp and not g.DeleteObject(bmp):
+        failed.append("DeleteObject")
+    if mdc and not g.DeleteDC(mdc):
+        failed.append("DeleteDC")
+    if not u.ReleaseDC(None, sdc):
+        failed.append("ReleaseDC")
+    if failed:
+        first = _gdi_cleanup_failed == 0
+        _gdi_cleanup_failed += len(failed)
+        if first:
+            log.warning("GDI cleanup failed (%s); later failures are only counted", ", ".join(failed))
 
 
 def enable_dpi_awareness():
