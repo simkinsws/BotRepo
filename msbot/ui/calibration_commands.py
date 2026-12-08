@@ -214,7 +214,8 @@ def live_check_line(profile_name, counts, learned):
             f"name_dx_asymmetry_l_minus_r={asym}")
 
 
-REASON = {"calib": "calibration", "monster": "monster wizard"}   # D1: the capture's full rate while open
+REASON = {"calib": "React calibration", "monster": "React monster wizard"}   # D1: the capture's full rate while open
+                                                        # (own names: the Qt dialogs use theirs, review m6)
 
 
 def _want(controller, kind, on):

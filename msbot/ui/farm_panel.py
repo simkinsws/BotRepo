@@ -48,6 +48,8 @@ GUARD_LOG_MAX = 256_000         # bytes of the key-release guard's own log befor
 LD_WATCH_S = 0.45               # D2: the panel's Lie Detector check, one attempt per this period (it was 0.5 s on the UI
                                 # thread, plus up to one poll; the run still acts on a hit within the same deadline)
 LD_MSG = "LIE DETECTOR on screen - bot STOPPED. Pass it yourself in the game, then start again."
+LD_JOIN_S = 0.2                 # D2 review m2: where the panel lets go of a watch, it waits at most this long for an
+                                # attempt in flight (one match takes ~30-60 ms), so a detection it makes is not lost
 
 
 class LieDetectorWatch:
@@ -58,9 +60,11 @@ class LieDetectorWatch:
     - One attempt every LD_WATCH_S (no frame counts as an attempt, as before). An exception is NOT an attempt.
     - A hit is stored for the UI first (take(): the alarm, push and stop order, once), then stop_now(LD_MSG) stops the
       run AT ONCE from this thread when the run allows it (a Smart Patrol run: any thread, as the lab verifier does).
+    - One detection per watch (review m1): the watch ends at its first hit, so one Lie Detector gets one alarm.
     - beat(): the last finished attempt (or the start) + LD_WATCH_S. FarmPanel.refresh caps the loop's safety
       heartbeat with it, so a stuck or dead watch stops the run through the UNCHANGED SAFETY_STALE_S rule.
-    - stop(): never blocks (an event); the thread ends after its current attempt."""
+    - stop(wait_s): an event; with wait_s, it also waits (bounded) for an attempt in flight, so its hit can be taken
+      (review m2). The thread ends after its current attempt."""
 
     def __init__(self, owner, frame, clock, stop_now=None, period=LD_WATCH_S):
         self.owner, self.frame, self.clock, self.stop_now, self.period = owner, frame, clock, stop_now, period
@@ -74,8 +78,11 @@ class LieDetectorWatch:
         self._thread.start()
         return self
 
-    def stop(self):
+    def stop(self, wait_s=0.0):
         self._ev.set()
+        th = self._thread
+        if wait_s > 0 and th is not None and th is not threading.current_thread():
+            th.join(wait_s)
 
     @property
     def alive(self):
@@ -115,9 +122,10 @@ class LieDetectorWatch:
             self.attempts += 1; self._done = self.clock()
             if hit is not None and self._hit is None:
                 self._hit = hit
-        if hit is not None and self.stop_now is not None and not self._ev.is_set():
-            self._ev.set()                              # one stop, then this watch ends
-            self.stop_now(LD_MSG)
+        if hit is not None and not self._ev.is_set():
+            self._ev.set()                              # one detection, then this watch ends (review m1)
+            if self.stop_now is not None:
+                self.stop_now(LD_MSG)                   # one stop, at once
 
 
 def guard_keys(cfg):
@@ -180,7 +188,7 @@ class FarmPanel(QGroupBox):
         self.main = main
         self.estop = EmergencyStop(); self.estop.on_trigger(self._on_estop)
         self.loop = None; self._note = None
-        self.starting = False                           # D1: True while start_farm runs (the capture keeps its full rate)
+        self.starting = 0                               # D1: > 0 while start_farm runs (the capture keeps its full rate)
         self.guard = None                               # key-release guard of an input mode (a separate process)
         self.release_guard = lambda keys, log_file: ReleaseGuard(keys, log=log_file)     # replaceable in tests
         self.cfg = load_farm(self._profile_dir())
@@ -193,7 +201,7 @@ class FarmPanel(QGroupBox):
         self.input_authorized = authorized_foreground               # S1 per-check gate; replaceable in tests
         self.recorder = FarmRecorder(self.main.store.root / "farm_runs")   # evidence for live tests
         self.clock = time.monotonic                                  # replaceable in tests
-        self._ld_checked = 0.0; self._ld_alerted = None
+        self._ld_alerted = None
         self._ld_watch = None                           # D2: the panel's Lie Detector check of the running loop
         self.alarm, self.push = notify.alarm, notify.push            # replaceable in tests
         # V1 foreground safety (2026-12-07): the input mode's pinned (source, window handle) (F1 / F2), and the time of
@@ -321,7 +329,7 @@ class FarmPanel(QGroupBox):
         running = loop is not None and loop.snapshot().running
         watch = self._ld_watch
         if watch is not None and (not running or watch.owner is not loop):
-            self._ld_watch = None; watch.stop()
+            self._ld_watch = None; watch.stop(LD_JOIN_S)    # an attempt in flight finishes first (review m2)
         hit = watch.take() if watch is not None else None   # after `running`: a hit stored before the watch's own
         if hit is not None:                                  # stop of the run is seen here
             self.on_lie_detector(*hit)
@@ -720,20 +728,21 @@ class FarmPanel(QGroupBox):
     def start_farm(self):
         """D1 (user-approved 2026-12-08): the capture's existing full rate is restored BEFORE the first check (and one
         frame grabbed at that rate is awaited, bounded), and kept while the start runs; afterwards the running loop keeps
-        it (MainWindow._frames_busy). Every gate below is unchanged (_start_farm)."""
-        self.starting = True
+        it (MainWindow._frames_busy). Every gate below is unchanged (_start_farm). `starting` counts, so a start run
+        inside another start's confirmation never ends the outer one's full rate (review m4)."""
+        self.starting += 1
         try:
             full = getattr(self.main, "full_rate_now", None)
             if callable(full):
                 full()
             return self._start_farm()
         finally:
-            self.starting = False
+            self.starting -= 1
 
     def _start_farm(self):
         watch, self._ld_watch = self._ld_watch, None     # D2: the panel's check of the previous loop ends here; a
         if watch is not None:                            # detection it made and the UI has not acted on yet: alert,
-            watch.stop()                                 # no start (as the synchronous check never let one through)
+            watch.stop(LD_JOIN_S)                        # no start (as the synchronous check never let one through)
             hit = watch.take()
             if hit is not None:
                 self.on_lie_detector(*hit); return
@@ -1477,6 +1486,9 @@ class FarmPanel(QGroupBox):
         if self.loop is None:
             return
         s = self.loop.snapshot()
+        if not s.running and self.check_lie_detector():     # D2 review M1: the watch (or the run's own check) stopped the
+            s = self.loop.snapshot()                         # run during this refresh: its alarm and push come WITH the
+                                                             # stop order, before "the run ended by itself" below
         if self.guard is not None and s.running and not self.guard.alive():     # no guard, no input
             self._panel_stop("KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue.")
             s = self.loop.snapshot()

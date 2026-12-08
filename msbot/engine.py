@@ -105,6 +105,8 @@ class PerceptionEngine:
         self.coarse_ok = True           # fast monster search allowed until a check shows it missed something
         self._mon_runs = 0
         self.scale_meter = MapScaleMeter()     # per-map values learned while running (read by the UI)
+        self.scale_learning = True             # D1 review m5: False while the worker runs at IDLE_FPS (the meter's
+                                               # frame-to-frame method is validated at the full rate only)
         self.bar_learner = BarHeightLearner()
         self.scheduler = LookScheduler()       # unknown map only: active looks + K rotating looks per search
         self.mon_stats = _new_mon_stats()      # diagnostics only (take_monster_stats); never used for decisions
@@ -274,7 +276,7 @@ class PerceptionEngine:
             out.update(r)
         mk = out.get("marker")
         run("map_scale", lambda: self.scale_meter.feed(
-            frame.t, img if pl is not None and mk is not None else None,
+            frame.t, img if self.scale_learning and pl is not None and mk is not None else None,
             pl.x if pl is not None else None, pl.feet_y if pl is not None else None, mk[0] if mk is not None else None))
         for kind, rect in (("hp", p.vitals.hp_rect), ("mp", p.vitals.mp_rect)):
             r = run(kind, lambda: bar_percent(img, rect, kind, p.vitals.min_column_fraction))
@@ -514,6 +516,10 @@ class VisionWorker:
         if fps == self._fps:
             return False
         self._fps = fps
+        try:                                                # review m5: the map scale learns at the full rate only
+            self.engine.scale_learning = fps == self.max_fps    # (an idle frame breaks its walk segment)
+        except AttributeError:
+            pass
         self._wake.set()
         log.info("vision worker: %s (%s fps max)", "IDLE rate" if idle else "FULL rate", fps or "no")
         return True

@@ -5,8 +5,11 @@ while only displays use its frames, and the EXISTING full rate is restored BEFOR
 - MainWindow: what keeps the full rate (_frames_busy), full_rate_now (the full rate plus one frame grabbed at it).
 - FarmPanel.start_farm: the full rate before the first check, kept while the start runs (the real window and start
   chain of tests.test_f13_app_wiring); a refused start falls back to idle afterwards.
-- The React calibration and Monster Wizard keep the full rate while open.
-No game window, no input; fake sources only."""
+- The React calibration and Monster Wizard keep the full rate while open, under their own names (review m6).
+- Review m4: a start inside another start's confirmation keeps the full rate until the outer start returns.
+- Review m5: the map-scale meter learns at the full rate only (its frame-to-frame method is validated there).
+No game window, no input; fake sources only. Timing margins are wide (an idle period is made 1 s where it matters), so
+the tests hold under load."""
 import os
 import threading
 import time
@@ -38,24 +41,25 @@ class TestWorkerRate(unittest.TestCase):
 
     def test_idle_caps_the_rate_and_full_restores_it(self):
         w = self.worker()
-        self.assertGreaterEqual(frames_in(w, 0.5), 9)                  # 30 fps max: ~15 frames
+        full = frames_in(w, 1.0)                                       # 30 fps max: ~30 frames
+        self.assertGreaterEqual(full, 2 * (E.IDLE_FPS + 1))
         self.assertTrue(w.set_idle(True)); self.assertTrue(w.idle())
         threading.Event().wait(0.25)                                   # the current wait ends
         self.assertLessEqual(frames_in(w, 1.0), E.IDLE_FPS + 1)
         self.assertTrue(w.set_idle(False)); self.assertFalse(w.idle())
-        self.assertGreaterEqual(frames_in(w, 0.5), 9)
+        self.assertGreaterEqual(frames_in(w, 1.0), 2 * (E.IDLE_FPS + 1))
 
     def test_restoring_wakes_the_worker_at_once(self):
-        """It never sleeps out the rest of an idle period (0.2 s at 5 fps)."""
-        w = self.worker()
-        w.set_idle(True)
-        r = w.wait_newer(w.latest().obs.frame_id, 1.0)                 # a frame just published: ~0.2 s wait ahead
-        self.assertIsNotNone(r)
-        threading.Event().wait(0.02)
-        t0 = time.perf_counter()
-        w.set_idle(False)
-        self.assertIsNotNone(w.wait_newer(r.obs.frame_id, 1.0))
-        self.assertLess(time.perf_counter() - t0, 0.1)
+        """It never sleeps out the rest of an idle period (made 1 s here)."""
+        with mock.patch.object(E, "IDLE_FPS", 1.0):
+            w = self.worker()
+            w.set_idle(True)
+            r = w.wait_newer(w.latest().obs.frame_id, 2.0)             # a frame just published: ~1 s wait ahead
+            self.assertIsNotNone(r)
+            t0 = time.perf_counter()
+            w.set_idle(False)
+            self.assertIsNotNone(w.wait_newer(r.obs.frame_id, 2.0))
+            self.assertLess(time.perf_counter() - t0, 0.5)
 
     def test_idempotent_and_never_above_the_full_rate(self):
         w = E.VisionWorker(FakeSource(0), FakeEngine(), max_fps=30.0)
@@ -68,16 +72,41 @@ class TestWorkerRate(unittest.TestCase):
         self.assertTrue(free.set_idle(True)); self.assertEqual(free._fps, E.IDLE_FPS)
 
     def test_stop_during_an_idle_wait_is_prompt(self):
-        w = self.worker()
-        w.set_idle(True); w.wait_newer(w.latest().obs.frame_id, 1.0)
+        with mock.patch.object(E, "IDLE_FPS", 1.0):                     # an idle period of 1 s
+            w = self.worker()
+            w.set_idle(True); w.wait_newer(w.latest().obs.frame_id, 2.0)
         waiter = {}
 
         def wait():
             waiter["r"] = w.wait_newer(10 ** 9, 5.0)                  # never newer: only stop ends it
         th = threading.Thread(target=wait); th.start()
         t0 = time.perf_counter(); w.stop(); th.join(2.0)
-        self.assertLess(time.perf_counter() - t0, 0.15)
+        self.assertLess(time.perf_counter() - t0, 0.5)
         self.assertFalse(th.is_alive())
+
+    def test_the_map_scale_learns_at_the_full_rate_only(self):
+        """Review m5: idle frames (5 fps) never feed the map-scale meter; the full rate does, as before D1."""
+        eng = FakeEngine()
+        w = E.VisionWorker(FakeSource(0), eng, max_fps=30.0)
+        self.assertTrue(w.set_idle(True)); self.assertFalse(eng.scale_learning)
+        self.assertTrue(w.set_idle(False)); self.assertTrue(eng.scale_learning)
+        slow_eng = FakeEngine()
+        slow = E.VisionWorker(FakeSource(0), slow_eng, max_fps=E.IDLE_FPS / 2)
+        self.assertFalse(slow.set_idle(True)); self.assertFalse(hasattr(slow_eng, "scale_learning"))   # rate unchanged
+
+    def test_the_engine_feeds_the_meter_no_image_while_not_learning(self):
+        from msbot.capture import CaptureStatus
+        from tests import synthetic as S
+        from tests.test_calibration_checks import _frame
+        eng = E.PerceptionEngine(S.profile())
+        self.assertTrue(eng.scale_learning)                            # the default: every other caller unchanged
+        eng._minimap = lambda img, now: {"marker": (10.0, 10.0)}       # a marker, so only the switch decides
+        fed = []
+        eng.scale_meter.feed = lambda *a: fed.append(a[1] is not None)
+        eng.process(_frame(S.scene(), CaptureStatus.OK, "t"))
+        eng.scale_learning = False
+        eng.process(_frame(S.scene(), CaptureStatus.OK, "t"))
+        self.assertEqual(fed, [True, False])                           # None breaks the meter's walk segment
 
     def test_wait_newer_times_out_without_a_frame(self):
         w = E.VisionWorker(FakeSource(0), FakeEngine(), max_fps=30.0)  # never started
@@ -179,6 +208,23 @@ class TestStartFarmOrder(unittest.TestCase):
             FarmPanel.start_farm(f)
         self.assertFalse(f.starting)
 
+    def test_a_start_inside_a_start_keeps_the_full_rate(self):
+        """Review m4: e.g. a queued React start run inside the first start's confirmation event loop."""
+        from msbot.ui.farm_panel import FarmPanel
+        seen = []
+        f = SimpleNamespace(starting=0, main=SimpleNamespace(full_rate_now=lambda: None))
+
+        def outer():
+            f._start_farm = lambda: seen.append(("inner", f.starting))
+            FarmPanel.start_farm(f)                                    # the inner start returns first
+            seen.append(("outer after inner", f.starting))
+        f._start_farm = outer
+        FarmPanel.start_farm(f)
+        self.assertEqual(seen, [("inner", 2), ("outer after inner", 1)])
+        self.assertEqual(f.starting, 0)
+        self.assertFalse(MainWindow._frames_busy(stub(farm=SimpleNamespace(starting=0, _sp=None, loop=None))))
+        self.assertTrue(MainWindow._frames_busy(stub(farm=SimpleNamespace(starting=1, _sp=None, loop=None))))
+
 
 from tests.test_f13_app_wiring import _Panel  # noqa: E402
 from tests.test_ui import pump  # noqa: E402
@@ -225,9 +271,15 @@ class TestReactCalibrationKeepsTheFullRate(unittest.TestCase):
         from tests.test_calibration_commands import FakeController, make
         h, sc, c, ctx, log = make(S.profile(), frames=[S.scene()])
         c.frames_wanted = mock.Mock()
-        h["calib.open"]({}); c.frames_wanted.assert_called_with("calibration", True)
-        h["calib.close"]({}); c.frames_wanted.assert_called_with("calibration", False)
+        h["calib.open"]({}); c.frames_wanted.assert_called_with("React calibration", True)
+        h["calib.close"]({}); c.frames_wanted.assert_called_with("React calibration", False)
         self.assertIsInstance(c, FakeController)
+
+    def test_own_names_never_clear_a_qt_dialogs_reason(self):
+        """Review m6: the developer-only Qt dialogs use "calibration" / "monster wizard"; closing a React screen must not
+        clear theirs (the worker would go idle while a dialog is still open)."""
+        from msbot.ui.calibration_commands import REASON
+        self.assertTrue(set(REASON.values()).isdisjoint({"calibration", "monster wizard"}))
 
 
 if __name__ == "__main__":

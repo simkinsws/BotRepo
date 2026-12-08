@@ -610,9 +610,8 @@ class TestStopPaths(_Panel):
     def test_b6_lie_detector(self):
         w = self.make(); run = self.started()
         with mock.patch("msbot.ui.farm_panel.find_lie_detector", return_value=(0.99, (1, 2))):
-            w.farm._ld_checked = -1e9
             self.assert_stopped(run, "LIE DETECTOR")
-        w.farm.alarm.assert_called()
+        w.farm.alarm.assert_called()                    # D2 review M1: in the same refresh as the stop order
 
     def test_b6_emergency_stop_and_f12(self):
         self.make()
@@ -792,7 +791,6 @@ class TestNotifications(_Panel):
         with self.subTest("Lie Detector"):
             run = self.started(); f.push.reset_mock()
             with mock.patch("msbot.ui.farm_panel.find_lie_detector", return_value=(0.99, (1, 2))):
-                f._ld_checked = -1e9
                 pushes(run, "LIE DETECTOR", "MapleStory: Lie Detector!")
         with self.subTest("the run's own abnormal stop and its refresh"):
             run = self.started(); f.push.reset_mock()

@@ -5,7 +5,9 @@ What must hold, and is tested here:
 - the same check (the capture's newest frame, find_lie_detector, LD_THRESHOLD), at least as often (LD_WATCH_S 0.45 s
   <= the former 0.5 s), never on the UI thread;
 - a detection: stored first, then a Smart Patrol run stopped AT ONCE from the watch's thread; the alarm, push and stop
-  order exactly once on the UI thread; a Start before the UI acted is refused with the alert;
+  order exactly once on the UI thread, in the same refresh as the stop order (review M1: tests.test_f13_app_wiring
+  TestStopPaths.test_b6_lie_detector); one detection per watch (review m1); a Start before the UI acted is refused with
+  the alert, including a detection still in flight (review m2);
 - fail-closed: a stuck, failing or dead check ages the safety heartbeat, so the UNCHANGED SAFETY_STALE_S rule stops an
   input run (real window, real farm-loop thread, fake keyboard);
 - the run's own check is untouched (tests.test_smart_patrol_app_run covers both checks together).
@@ -49,9 +51,10 @@ class TestWatch(unittest.TestCase):
 
     def test_attempts_at_its_period_on_its_own_thread(self):
         threads = []
+        t0 = time.monotonic()
         w = self.watch(lambda img: (threads.append(threading.current_thread().name), (0.1, (0, 0)))[1])
-        threading.Event().wait(1.0)
-        self.assertIn(w.attempts, (2, 3, 4))                           # at 0, 0.45, 0.9 s
+        self.assertTrue(wait_until(lambda: w.attempts >= 3, 5.0))      # at 0, 0.45, 0.9 s (load only delays them)
+        self.assertGreaterEqual(time.monotonic() - t0, 2 * LD_WATCH_S - 0.02)   # never faster than its period
         self.assertEqual(set(threads), {"lie-detector-watch"})
         self.assertIsNone(w.take())
 
@@ -73,11 +76,13 @@ class TestWatch(unittest.TestCase):
         self.assertTrue(wait_until(lambda: not w.alive))               # one stop, then the watch ends
         threading.Event().wait(0.6); self.assertEqual(len(order), 1)
 
-    def test_without_an_any_thread_stop_it_keeps_checking(self):
-        """A FarmLoop (Walk modes): the UI acts on the stored hit at its next refresh."""
+    def test_without_an_any_thread_stop_one_detection_ends_the_watch(self):
+        """A FarmLoop (Walk modes): the UI acts on the stored hit at its next refresh. Review m1: the watch ends at its
+        first hit, so a second attempt can never store a second alarm for the same Lie Detector."""
         w = self.watch(lambda img: (0.99, (3, 4)))
-        self.assertTrue(wait_until(lambda: w.attempts >= 2, 2.0))
-        self.assertTrue(w.alive)
+        self.assertTrue(wait_until(lambda: not w.alive, 2.0))
+        self.assertEqual(w.attempts, 1)
+        threading.Event().wait(LD_WATCH_S + 0.1); self.assertEqual(w.attempts, 1)
         self.assertEqual(w.take()[1], 0.99); self.assertIsNone(w.take())
 
     def test_an_exception_is_not_an_attempt(self):
@@ -102,20 +107,41 @@ class TestWatch(unittest.TestCase):
         gate = threading.Event()
         w = self.watch(lambda img: (gate.wait(5), (0.1, (0, 0)))[1])
         t0 = time.perf_counter(); w.stop()
-        self.assertLess(time.perf_counter() - t0, 0.01)
+        self.assertLess(time.perf_counter() - t0, 0.1)                 # the attempt waits up to 5 s
         gate.set(); self.assertTrue(wait_until(lambda: not w.alive))
+
+    def test_stop_with_a_wait_keeps_a_detection_in_flight(self):
+        """Review m2: where the panel lets go of a watch it waits (bounded) for the attempt in flight, so a Lie Detector
+        that attempt finds is still taken, and no run is stopped from a watch that was told to stop."""
+        entered, gate, stops = threading.Event(), threading.Event(), []
+        w = self.watch(lambda img: (entered.set(), gate.wait(5), (0.99, (5, 6)))[2], stop_now=stops.append)
+        self.assertTrue(entered.wait(2.0))
+        threading.Timer(0.05, gate.set).start()
+        w.stop(1.0)
+        self.assertFalse(w.alive)
+        self.assertEqual(w.take(), (IMG, 0.99, (5, 6)))
+        self.assertEqual(stops, [])
+
+    def test_the_wait_is_bounded(self):
+        entered, gate = threading.Event(), threading.Event()
+        self.addCleanup(gate.set)
+        w = self.watch(lambda img: (entered.set(), gate.wait(5), (0.1, (0, 0)))[2])
+        self.assertTrue(entered.wait(2.0))
+        t0 = time.perf_counter(); w.stop(FP.LD_JOIN_S)
+        self.assertLess(time.perf_counter() - t0, FP.LD_JOIN_S + 0.3)
+        self.assertLess(FP.LD_JOIN_S, LD_WATCH_S)
 
 
 class FakeWatch:
     def __init__(self, hit=None, beat=0.0):
-        self.hit, self._beat, self.stopped, self.owner = hit, beat, False, None
+        self.hit, self._beat, self.stopped, self.owner, self.waited = hit, beat, False, None, None
 
     def take(self):
         h, self.hit = self.hit, None
         return h
 
-    def stop(self):
-        self.stopped = True
+    def stop(self, wait_s=0.0):
+        self.stopped = True; self.waited = wait_s
 
     def beat(self):
         return self._beat
@@ -154,6 +180,7 @@ class TestPanelCheck(unittest.TestCase):
         self.assertTrue(FarmPanel.check_lie_detector(f))
         f.on_lie_detector.assert_called_once_with(IMG, 0.99, (1, 2))
         self.assertTrue(watch.stopped); self.assertIsNone(f._ld_watch)
+        self.assertEqual(watch.waited, FP.LD_JOIN_S)                            # an attempt in flight first (m2)
         self.assertFalse(FarmPanel.check_lie_detector(f))                       # nothing twice
         f.on_lie_detector.assert_called_once()
 
@@ -170,6 +197,7 @@ class TestPanelCheck(unittest.TestCase):
         FarmPanel._start_farm(f)                                               # returns before every other step
         f.on_lie_detector.assert_called_once_with(IMG, 0.99, (1, 2))
         self.assertTrue(watch.stopped); self.assertIsNone(f._ld_watch)
+        self.assertEqual(watch.waited, FP.LD_JOIN_S)
         f.loop.stop.assert_not_called()
 
     def test_the_heartbeat_is_capped_by_the_check(self):
