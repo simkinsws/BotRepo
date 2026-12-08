@@ -1,5 +1,6 @@
-/* Design system DS1 guards (src/design-system, src/components/ui, the Keyboard Mapping module, and the onboarding wizard
-   src/screens/onboarding: the first production screen built on DS1, release 0.1.3 W2, K-9). Run: npm test.
+/* Design system DS1 guards (src/design-system, src/components/ui, the Keyboard Mapping module, the onboarding wizard
+   src/screens/onboarding: the first production screen built on DS1, release 0.1.3 W2, K-9; and the update card
+   src/screens/update, 0.1.4 update page). Run: npm test.
    (a) literal guard: no colour, gradient, shadow, radius, font-size, duration or z-index literal outside tokens.css,
        apart from the short allowlist below (a reason per entry; an unused entry fails);
    (b) scoping: tokens.css declares only --ds-*, every --ds-* in use is declared, the rules are scoped to .ds-* / .sc-*
@@ -29,9 +30,11 @@ const MODULE_CSS = walk(`${MODULE}/styles`).filter((f) => f.endsWith(".css"));
 const PREVIEW_CSS = [`${MODULE}/preview/preview.css`];       // the preview page's own shell (dev only)
 const ONBOARDING = "src/screens/onboarding";                  // the setup wizard (0.1.3 W2): DS1 only, mounted in production
 const ONBOARDING_CSS = walk(ONBOARDING).filter((f) => f.endsWith(".css"));
-const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS];
+const UPDATE = "src/screens/update";                          // the update card (0.1.4 update page): DS1 only, mounted in production
+const UPDATE_CSS = walk(UPDATE).filter((f) => f.endsWith(".css"));
+const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS];
 const SCRIPT = /\.tsx?$/;
-const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING)].filter((f) => SCRIPT.test(f));
+const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE)].filter((f) => SCRIPT.test(f));
 
 // ------------------------------------------------------------------------------------------------ a small CSS reader
 interface Decl { prop: string; value: string; line: number }
@@ -248,7 +251,7 @@ test("(b) every --ds-* in use is declared; outside tokens.css a --ds-* property 
   assert.deepEqual(missing, []);
 });
 
-test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcase), a .km-* class (module), an .ob-* class (onboarding)", () => {
+test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcase), a .km-* class (module), an .ob-* class (onboarding), an .up-* class (update card)", () => {
   const bad: string[] = [];
   const check = (files: string[], ok: (s: string) => boolean) => {
     for (const f of files) for (const b of parseCss(f)) if (isRule(b)) for (const s of selectors(b.prelude)) if (!ok(s)) bad.push(`${f}:${b.line} ${s}`);
@@ -258,6 +261,8 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   check(MODULE_CSS, (s) => /\.km-/.test(s));
   check(ONBOARDING_CSS, (s) => /\.ob-/.test(s));
   assert.ok(ONBOARDING_CSS.length > 0, "the onboarding stylesheet is checked");
+  check(UPDATE_CSS, (s) => /\.up-/.test(s));
+  assert.ok(UPDATE_CSS.length > 0, "the update card's stylesheet is checked");
   assert.deepEqual(bad, []);
 });
 
@@ -283,18 +288,21 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.deepEqual(who(/showcase\.css$/), ["src/design-system/showcase/Showcase.tsx"]);
   assert.deepEqual(who(/keyboardMapping\.[a-z]+\.css$/), [`${MODULE}/KeyboardMappingPage.tsx`]);
   assert.deepEqual(who(/onboarding\.css$/), [`${ONBOARDING}/index.tsx`]);
+  assert.deepEqual(who(/\/update\.css$/), [`${UPDATE}/view.tsx`]);
   // DsScope (the only path to the stylesheets) is used by the module, the showcase and the onboarding wizard only; no
   // other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
-  for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`), `${f} imports ds-scope`);
+  for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
+    || f.startsWith(`${UPDATE}/`), `${f} imports ds-scope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
+  assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
 });
 
 test("(b) production files do not reference the design system (incremental adoption, U1)", () => {
   // the onboarding wizard is a design-system screen itself (guarded above like the module); App.tsx mounts it by name
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
-      && !f.startsWith(`${ONBOARDING}/`)),
+      && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`)),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/App.tsx") && production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));

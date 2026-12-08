@@ -1,15 +1,18 @@
-/* The update notice: payload checks, what each state shows, the confirmation text, when the page asks and checks,
-   the close countdown. Run: npm test. */
+/* The update notice: payload checks (the signed size included), what each state shows (the install steps, the
+   failure texts), the confirmation text, when the page asks and checks, the close countdown. Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, UPDATE_STATES, closeIn,
-  closing, confirmDialog, normalizeUpdate, notice, percent, restarts, shouldAutoCheck, unavailable, wantsState,
-  type UpdateInfo } from "../src/screens/update/model.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, FAILURES,
+  MAX_PACKAGE_BYTES, STAGES, UPDATE_STATES, closeIn, closing, confirmDialog, formatSize, normalizeUpdate, notice, percent,
+  restarts, shouldAutoCheck, stageOf, stepState, unavailable, wantsState, type UpdateInfo } from "../src/screens/update/model.ts";
 
-const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, progress: null,
-                           error: null };
+const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, size: null,
+                           progress: null, error: null };
 const at = (o: Partial<UpdateInfo>): UpdateInfo => ({ ...base, ...o });
-const offer = at({ state: "available", available_version: "1.0.1", notes: "What's new:\n- faster" });
+const offer = at({ state: "available", available_version: "1.0.1", notes: "What's new:\n- faster", size: 231412345 });
 
 test("normalizeUpdate: every state of the contract, exactly the fields Python sends", () => {
   for (const state of UPDATE_STATES) assert.equal(normalizeUpdate({ ...base, state })?.state, state);
@@ -18,6 +21,27 @@ test("normalizeUpdate: every state of the contract, exactly the fields Python se
   assert.deepEqual(e?.error, { code: "signature", message: "refused" });
   assert.equal(normalizeUpdate({ ...base, state: "downloading", progress: 1.7 })?.progress, 1);   // clamped
   assert.equal(normalizeUpdate({ ...base, state: "downloading", progress: -1 })?.progress, 0);
+  for (const size of [1, 231412345, MAX_PACKAGE_BYTES]) assert.equal(normalizeUpdate({ ...offer, size })?.size, size);
+  assert.equal(MAX_PACKAGE_BYTES, 2 * 1024 ** 3);                       // msbot.update.manifest.MAX_PACKAGE_BYTES
+});
+
+test("normalizeUpdate: U-1 an invalid size refuses the whole payload; a size needs an offered version", () => {
+  const bad: unknown[] = [0, -1, 1.5, "231412345", NaN, Infinity, MAX_PACKAGE_BYTES + 1, true, {}];
+  for (const size of bad) assert.equal(normalizeUpdate({ ...offer, size }), null, String(size));
+  assert.equal(normalizeUpdate({ ...base, size: 10 }), null);           // a size without an offered version
+  const { size: _omit, ...noKey } = offer;
+  assert.equal(normalizeUpdate(noKey), null);                           // the key is part of the contract
+  assert.equal(normalizeUpdate({ ...offer, size: null })?.size, null);
+});
+
+test("formatSize: MB = 1,000,000 bytes, one decimal, plus the exact signed byte count", () => {
+  assert.equal(formatSize(231412345), "231.4 MB (231,412,345 bytes)");
+  assert.equal(formatSize(160416948), "160.4 MB (160,416,948 bytes)");
+  assert.equal(formatSize(1000000), "1.0 MB (1,000,000 bytes)");
+  assert.equal(formatSize(MAX_PACKAGE_BYTES), "2147.5 MB (2,147,483,648 bytes)");
+  assert.equal(formatSize(1), "less than 0.1 MB (1 byte)");
+  assert.equal(formatSize(49999), "less than 0.1 MB (49,999 bytes)");
+  assert.equal(formatSize(50000), "0.1 MB (50,000 bytes)");
 });
 
 test("normalizeUpdate: anything else is not a payload (the page ignores it)", () => {
@@ -43,12 +67,29 @@ test("notice: available offers Install... and Later; the steps are busy without 
   const n = notice(offer)!;
   assert.match(n.title, /1\.0\.1/); assert.match(n.text, /1\.0\.0/);
   assert.deepEqual(n.actions, ["install", "later"]);
-  const d = notice(at({ state: "downloading", available_version: "1.0.1", progress: 0.42 }))!;
-  assert.equal(d.busy, true); assert.equal(d.progress, 0.42); assert.deepEqual(d.actions, []); assert.match(d.text, /42 %/);
+  assert.equal(n.size, "231.4 MB (231,412,345 bytes)"); assert.equal(n.stage, null);
+  assert.equal(notice({ ...offer, size: null })!.size, "not reported");
+  const d = notice(at({ state: "downloading", available_version: "1.0.1", size: 231412345, progress: 0.42 }))!;
+  assert.equal(d.busy, true); assert.equal(d.progress, 0.42); assert.deepEqual(d.actions, []);
+  assert.equal(d.text, "Downloaded 42 % of 231.4 MB."); assert.equal(d.stage, "download");
   for (const state of ["verifying", "installing"] as const) {
-    const s = notice(at({ state, available_version: "1.0.1" }))!;
-    assert.equal(s.busy, true); assert.deepEqual(s.actions, []); assert.equal(s.progress, null);
+    const s = notice(at({ state, available_version: "1.0.1", size: 231412345 }))!;
+    assert.equal(s.busy, true); assert.deepEqual(s.actions, []); assert.equal(s.progress, null);       // no invented %
+    assert.doesNotMatch(s.text, /%/);
   }
+});
+
+test("the install steps: only the ones the updater reports, in order; installed only at ready", () => {
+  assert.deepEqual([...STAGES], ["download", "verify", "install", "restart"]);
+  const of = (state: UpdateInfo["state"]) => stageOf(at({ state, available_version: "1.0.1" }));
+  assert.deepEqual(["downloading", "verifying", "installing", "ready"].map((s) => of(s as UpdateInfo["state"])),
+                   ["download", "verify", "install", "restart"]);
+  for (const s of ["idle", "checking", "available", "failed", "up_to_date"] as const) assert.equal(of(s), null);
+  assert.equal(stageOf(null), null);
+  assert.deepEqual(STAGES.map((s) => stepState(s, "install")), ["done", "done", "current", "todo"]);
+  assert.deepEqual(STAGES.map((s) => stepState(s, "download")), ["current", "todo", "todo", "todo"]);
+  assert.match(notice(at({ state: "installing", available_version: "1.0.1" }))!.title, /^Installing/);
+  assert.match(notice(at({ state: "ready", available_version: "1.0.1" }))!.title, /installed$/);
 });
 
 test("notice: the outcome - installed and closing, failed (retry), rolled back and manual (dismiss only)", () => {
@@ -63,24 +104,32 @@ test("notice: the outcome - installed and closing, failed (retry), rolled back a
   assert.doesNotMatch(nr.text, /restarts now/); assert.equal(restarts(noRestart), false);
   assert.equal(restarts(offer), false); assert.equal(restarts(null), false);
   const f = notice(at({ state: "failed", error: { code: "package", message: "The update package was refused." } }))!;
-  assert.equal(f.tone, "bad"); assert.equal(f.text, "The update package was refused."); assert.deepEqual(f.actions, ["retry", "dismiss"]);
+  assert.equal(f.tone, "bad"); assert.equal(f.text, FAILURES.package.text); assert.deepEqual(f.actions, ["retry", "dismiss"]);
+  assert.equal(f.details, "The update package was refused."); assert.equal(f.next, FAILURES.package.next);
   const rb = notice(at({ state: "failed", error: { code: "rolled_back", message: "Version 1.0.1 could not start." } }))!;
   assert.equal(rb.title, "Update undone"); assert.equal(rb.tone, "warn"); assert.deepEqual(rb.actions, ["dismiss"]);
+  assert.equal(rb.text, "Version 1.0.1 could not start."); assert.equal(rb.details, null);         // the app's own text
   const m = notice(at({ state: "failed", available_version: "2.0.0", error: { code: "manual_required", message: "m" } }))!;
   assert.deepEqual(m.actions, ["dismiss"]);
   const fa = notice(at({ state: "failed", error: { code: "farming", message: "Stop farming." } }))!;
   assert.equal(fa.title, "Update not installed"); assert.deepEqual(fa.actions, ["retry", "dismiss"]);
   const unknown = notice(at({ state: "failed", error: { code: "something_new", message: "shown as sent" } }))!;
   assert.equal(unknown.title, "Update failed"); assert.equal(unknown.text, "shown as sent");
+  assert.equal(unknown.next, null); assert.deepEqual(unknown.actions, ["retry", "dismiss"]);
+  for (const code of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {       // never an inherited property
+    const x = notice(at({ state: "failed", error: { code, message: "m" } }))!;
+    assert.equal(x.title, "Update failed", code); assert.equal(x.text, "m", code);
+  }
   assert.equal(closing(at({ state: "ready" })), true); assert.equal(closing(at({ state: "installing" })), true);
   assert.equal(closing(offer), false); assert.equal(closing(null), false);
 });
 
-test("confirmDialog: only for an offer; the version and the notes as plain text", () => {
+test("confirmDialog: only for an offer; the version, the signed size and the notes as plain text", () => {
   const d = confirmDialog(offer)!;
   assert.equal(d.title, "Install version 1.0.1?");
   assert.equal(d.confirm, "Install 1.0.1");
-  assert.match(d.text, /You have version 1\.0\.0\./);
+  assert.match(d.text, /You have version 1\.0\.0\.\nDownload size: 231\.4 MB \(231,412,345 bytes\)\n/);
+  assert.match(confirmDialog({ ...offer, size: null })!.text, /Download size: not reported/);
   assert.match(d.text, /What's new in 1\.0\.1:\nWhat's new:\n- faster/);
   assert.match(d.text, /signature/); assert.match(d.text, /settings, profiles and calibration are kept/);
   assert.match(d.text, /restarts by itself/);
@@ -124,4 +173,27 @@ test("closeIn and percent", () => {
   assert.equal(closeIn(1000, 0), CLOSE_AFTER_S);                                     // a clock set back: never early
   assert.equal(percent(null), ""); assert.equal(percent(0), "0 %"); assert.equal(percent(0.426), "43 %");
   assert.equal(percent(1), "100 %"); assert.equal(percent(2), "100 %");
+});
+
+test("UP-4: every failure code Python sends has a plain message and a next step", () => {
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
+  const codes = new Set([...py.matchAll(/_err\(\s*"([a-z_]+)"/g), ...py.matchAll(/code, text = "([a-z_]+)"/g)].map((m) => m[1]));
+  for (const c of ["unavailable", "farming", "signature", "manifest", "package", "apply", "manual_required", "changed",
+    "rolled_back", "error", "relaunch"]) assert.ok(codes.has(c), `Python sends ${c}`);
+  // "unavailable" stays quiet (not an update failure: a build without updates); "relaunch" comes with "ready"
+  for (const c of [...codes].filter((x) => x !== "unavailable" && x !== "relaunch")) {
+    const f = FAILURES[c];
+    assert.ok(f, `a text for ${c}`);
+    assert.ok(f.title && f.next.length > 10, c);
+    const n = notice(at({ state: "failed", available_version: "1.0.1", error: { code: c, message: `the app's message for ${c}` } }))!;
+    assert.equal(n.title, f.title); assert.equal(n.next, f.next);
+    assert.ok(n.text.length > 10);
+    // the app's own message is always shown: as the text, or under Details
+    assert.ok(n.text.includes(`message for ${c}`) || n.details === `the app's message for ${c}`, c);
+    // what it means for the installed version is said, except where the app's text says it (rollback, manual)
+    if (!f.own) assert.match(n.text, /installed version is unchanged/, c);
+  }
+  assert.equal(notice(at({ error: { code: "unavailable", message: "m" } })), null);
+  const r = notice(at({ state: "ready", available_version: "1.0.1", error: { code: "relaunch", message: "Start it again." } }))!;
+  assert.deepEqual(r.actions, ["close_now"]); assert.match(r.text, /Start it again\./);
 });

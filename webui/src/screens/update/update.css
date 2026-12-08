@@ -1,0 +1,158 @@
+/* The update card (0.1.4 update page). DS1: every visual value is a design-system token; every rule is scoped to an
+   .up-* class (tests/design-system.test.ts). Sizes and gaps are this card's own layout measurements. */
+
+/* ------------------------------------------------------------------------------------------------ the card's place */
+/* Bottom right, above the page and the setup wizard (the page-menu layer, as before). While the app closes (installing,
+   ready) it uses the dialog layer: above toasts; the application's prompts are mounted after it in the document, so
+   they stay above it (DS gap: no notice layer between toast and dialog; the legacy card used 45). */
+.up-root {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: var(--ds-z-menu);
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100% - 24px));
+  max-height: calc(100vh - 24px);
+}
+.up-root[data-closing="true"] { z-index: var(--ds-z-dialog); }
+.up-root[data-wide="true"] { width: min(440px, calc(100% - 24px)); }
+
+.up-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 16px;
+  background: var(--ds-popover-bg);
+  box-shadow: var(--ds-toast-shadow);
+  border-color: rgba(var(--ds-accent-light-rgb), 0.45);
+  animation: ds-rise var(--ds-dur-slow) var(--ds-ease);
+}
+.up-card[data-tone="ok"] { border-color: rgba(var(--ds-success-rgb), 0.5); }
+.up-card[data-tone="warn"] { border-color: rgba(var(--ds-warning-rgb), 0.55); }
+.up-card[data-tone="bad"] { border-color: rgba(var(--ds-danger-rgb), 0.6); }
+.up-card .up-card__header { align-items: flex-start; margin-bottom: 0; }
+.up-card .up-card__header .ds-card-title { font-size: var(--ds-fs-section); overflow-wrap: anywhere; }
+.up-card .up-card__header .ds-card-desc { font-size: var(--ds-fs-md); overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------------------------------------ the size */
+.up-size {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-input);
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-primary);
+}
+.up-size > svg { flex: none; width: var(--ds-icon-md); height: var(--ds-icon-md); color: var(--ds-accent-light); }
+.up-size__label { font-weight: var(--ds-fw-semibold); color: var(--ds-text-secondary); }
+.up-size__value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------------------------------------ the steps */
+.up-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.up-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-input);
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-muted);
+}
+.up-step__icon { flex: none; width: var(--ds-icon-sm); height: var(--ds-icon-sm); }
+.up-step__label { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.up-step[data-state="done"] { color: var(--ds-text-secondary); }
+.up-step[data-state="done"] .up-step__icon { color: var(--ds-success); }
+.up-step[data-state="current"] {
+  border-color: var(--ds-accent-light);
+  background: rgba(var(--ds-accent-rgb), 0.14);
+  font-weight: var(--ds-fw-semibold);
+  color: var(--ds-text-primary);
+}
+.up-step[data-state="current"] .up-step__icon { color: var(--ds-accent-light); }
+.up-spin { animation: up-spin calc(var(--ds-dur-slow) * 6) linear infinite; }
+@keyframes up-spin { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------------------------------------------ download progress */
+.up-progress {
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-input);
+}
+.up-progress__fill { height: 100%; background: var(--ds-accent-fill); transition: width var(--ds-dur-base) var(--ds-ease); }
+
+.up-countdown { margin: 0; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+
+/* ------------------------------------------------------------------------------------------------ what's new */
+.up-notes { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1 1 auto; }
+.up-notes__title { margin: 0; font-size: var(--ds-fs-md); font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); }
+.up-notes__body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 72px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-input);
+  font-size: var(--ds-fs-md);
+  line-height: var(--ds-lh-text);
+  color: var(--ds-text-secondary);
+}
+.up-notes__none { margin: 0; color: var(--ds-text-muted); }
+.up-notes__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.up-notes__list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; list-style: disc outside; }
+.up-notes__item { overflow-wrap: anywhere; }
+.up-notes__item::marker { color: var(--ds-text-muted); }
+.up-notes__section { display: flex; flex-direction: column; gap: 4px; }
+.up-notes__heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-bold);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--up-section, var(--ds-text-primary));
+}
+.up-notes__heading > svg { flex: none; width: var(--ds-icon-sm); height: var(--ds-icon-sm); }
+.up-notes__section[data-section="features"] { --up-section: var(--ds-accent-text); }
+.up-notes__section[data-section="improvements"] { --up-section: var(--ds-info-text); }
+.up-notes__section[data-section="fixes"] { --up-section: var(--ds-success-text); }
+
+/* ------------------------------------------------------------------------------------------------ failures */
+.up-next {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-input);
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-primary);
+}
+.up-next > svg { flex: none; width: var(--ds-icon-md); height: var(--ds-icon-md); margin-top: 1px; color: var(--ds-accent-light); }
+.up-next__label { font-weight: var(--ds-fw-semibold); }
+.up-details { margin: 0; font-size: var(--ds-fs-sm); color: var(--ds-text-muted); overflow-wrap: anywhere; }
+.up-details__label { font-weight: var(--ds-fw-semibold); }
+
+/* ------------------------------------------------------------------------------------------------ actions */
+.up-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

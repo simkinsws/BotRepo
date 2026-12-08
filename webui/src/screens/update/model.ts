@@ -19,24 +19,30 @@ export interface UpdateInfo {
   current_version: string;              // the running version
   available_version: string | null;     // the offered version
   notes: string | null;                 // the offer's release notes, plain text
+  size: number | null;                  // the offer's exact package size in bytes (the VERIFIED manifest's signed size)
   progress: number | null;              // 0..1 while downloading
   error: UpdateError | null;
 }
 
 const VERSION = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
 const TEXT_MAX = 20000;                  // the manifest's notes limit (msbot.update.manifest.MAX_NOTES_CHARS)
+/** the manifest's package limit (msbot.update.manifest.MAX_PACKAGE_BYTES): a signed size is 1 .. this */
+export const MAX_PACKAGE_BYTES = 2 * 1024 ** 3;
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const shortText = (x: unknown, max: number): x is string => typeof x === "string" && x.length <= max;
+const validSize = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 1 && x <= MAX_PACKAGE_BYTES;
 
-/** The payload as the page uses it, or null when it is not one (the page then ignores it). */
+/** The payload as the page uses it, or null when it is not one (the page then ignores it). A size comes only with an
+    offered version (Python sends it only then); an invalid one refuses the whole payload. */
 export function normalizeUpdate(raw: unknown): UpdateInfo | null {
   if (!isObj(raw)) return null;
-  const { state, current_version: cur, available_version: av, notes, progress: p, error: e } = raw;
+  const { state, current_version: cur, available_version: av, notes, size, progress: p, error: e } = raw;
   if (!(UPDATE_STATES as readonly unknown[]).includes(state)) return null;
   if (!shortText(cur, 32) || !cur) return null;
   if (av !== null && !(typeof av === "string" && VERSION.test(av))) return null;
   if (notes !== null && !shortText(notes, TEXT_MAX)) return null;
+  if (size !== null && !(validSize(size) && av !== null)) return null;
   if (p !== null && !(typeof p === "number" && Number.isFinite(p))) return null;
   let error: UpdateError | null = null;
   if (e !== null) {
@@ -44,8 +50,22 @@ export function normalizeUpdate(raw: unknown): UpdateInfo | null {
     error = { code: e.code, message: e.message };
   }
   return { state: state as UpdateStateName, current_version: cur, available_version: av as string | null,
-           notes: notes as string | null, progress: p === null ? null : Math.min(1, Math.max(0, p as number)), error };
+           notes: notes as string | null, size: size as number | null,
+           progress: p === null ? null : Math.min(1, Math.max(0, p as number)), error };
 }
+
+/* ------------------------------------------------------------------ the download size (UP-1 / U-1) */
+const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/** MB = 1,000,000 bytes, one decimal ("231.4 MB"); below 0.1 MB "less than 0.1 MB". */
+export const megabytes = (bytes: number) => (bytes < 50_000 ? "less than 0.1 MB" : `${(bytes / 1e6).toFixed(1)} MB`);
+
+/** "231.4 MB (231,412,345 bytes)": the rounded size and the exact signed byte count. */
+export const formatSize = (bytes: number) => `${megabytes(bytes)} (${grouped(bytes)} ${bytes === 1 ? "byte" : "bytes"})`;
+
+/** The size as the card shows it and the confirmation's line. */
+export const sizeText = (u: UpdateInfo) => (u.size == null ? "not reported" : formatSize(u.size));
+export const sizeLine = (u: UpdateInfo) => `Download size: ${sizeText(u)}`;
 
 /** Python says updates cannot work in this build (a run from source, no signing key, no update source). */
 export const unavailable = (u: UpdateInfo | null) => !!u && u.error?.code === "unavailable";
@@ -62,58 +82,116 @@ export interface Notice {
   tone: "info" | "ok" | "warn" | "bad";
   title: string;
   text: string;
-  progress: number | null;               // a bar (0..1) while downloading
+  progress: number | null;               // a bar (0..1) while downloading: the only measured progress there is
   busy: boolean;                         // a step is running: a spinner, no action
   actions: NoticeAction[];
+  stage: StageId | null;                 // the step under way (download .. restart); null outside the install steps
+  size: string | null;                   // an offer: its download size ("231.4 MB (231,412,345 bytes)" or "not reported")
+  next: string | null;                   // a failure: what the user can do next
+  details: string | null;                // a failure: the app's own message, when the page's plain text replaces it
 }
 
 export const percent = (p: number | null) => (p == null ? "" : `${Math.round(Math.min(1, Math.max(0, p)) * 100)} %`);
 
-const FAILED_TITLE: Record<string, string> = {
-  farming: "Update not installed", manual_required: "Update needs the installer", rolled_back: "Update undone",
+/* ------------------------------------------------------------------ the install steps (UP-3, as reported) */
+/** The steps the updater really reports, in order: "downloading" (with its measured share of the signed size),
+    "verifying" (the downloaded package checked again against the signed size and SHA-256), "installing" (one call of
+    the update core on the UI thread: unpack, then switch to the new version; no progress is reported inside it) and
+    "ready" (installed, the restart pending). Only the download has a percentage; nothing is estimated. */
+export const STAGES = ["download", "verify", "install", "restart"] as const;
+export type StageId = (typeof STAGES)[number];
+export const STAGE_LABEL: Record<StageId, string> = { download: "Download", verify: "Check", install: "Install", restart: "Restart" };
+const STAGE_OF: Partial<Record<UpdateStateName, StageId>> = {
+  downloading: "download", verifying: "verify", installing: "install", ready: "restart",
+};
+export const stageOf = (u: UpdateInfo | null): StageId | null => (u ? STAGE_OF[u.state] ?? null : null);
+/** "done", "current" or "todo" for a step, given the step under way. */
+export const stepState = (step: StageId, current: StageId) => {
+  const a = STAGES.indexOf(step), b = STAGES.indexOf(current);
+  return a < b ? "done" : a === b ? "current" : "todo";
+};
+
+/* ------------------------------------------------------------------ failures (UP-4: as the user sees them) */
+/** The page's plain text for each failure code Python sends (msbot/ui/update_commands.py): a title, what happened,
+    what it means for the installed version and the next step. Text only: every decision (refusal, rollback, what is
+    offered again) stays in Python and the update core. `own`: the app's message is itself the plain text (it carries
+    the versions), so it is shown as the text rather than under Details. */
+export interface FailureCopy { title: string; text: string; next: string; tone: "warn" | "bad"; final: boolean; own?: boolean }
+export const FAILURES: Record<string, FailureCopy> = {
+  farming: { title: "Update not installed", tone: "warn", final: false,
+    text: "Farming started before the update could be installed, so nothing was installed. Your installed version is unchanged.",
+    next: "Stop farming, then choose Try again and install the update." },
+  signature: { title: "Update refused", tone: "bad", final: false,
+    text: "The update is not signed with the MS Farm Bot update key, so it was refused. Nothing was installed and your installed version is unchanged.",
+    next: "Wait a while, then choose Try again. If it is refused again, keep using your current version." },
+  manifest: { title: "Update information unreadable", tone: "bad", final: false,
+    text: "The update information could not be downloaded or read. Nothing was installed and your installed version is unchanged.",
+    next: "Check your internet connection, then choose Try again." },
+  package: { title: "Update package refused", tone: "bad", final: false,
+    text: "The update package could not be downloaded, or it failed a check, so it was removed. Nothing was installed and your installed version is unchanged.",
+    next: "Check your internet connection and free disk space, then choose Try again." },
+  apply: { title: "Update not installed", tone: "bad", final: false,
+    text: "The update could not be installed. Your installed version is unchanged.",
+    next: "Choose Try again. If it fails again, install the new version with the full installer." },
+  changed: { title: "Update offer changed", tone: "warn", final: false,
+    text: "The update offer changed after you confirmed it, so nothing was installed. Your installed version is unchanged.",
+    next: "Choose Try again to see the current offer before installing." },
+  error: { title: "Update failed", tone: "bad", final: false,
+    text: "Something went wrong during the update. Nothing was installed and your installed version is unchanged.",
+    next: "Wait a while, then choose Try again." },
+  manual_required: { title: "Update needs the installer", tone: "warn", final: true, own: true, text: "",
+    next: "Install the new version with the full installer." },
+  rolled_back: { title: "Update undone", tone: "warn", final: true, own: true, text: "",
+    next: "Nothing to do: keep using this version. The version that could not start is not offered again." },
 };
 
 /** What the notice shows; null = nothing (idle, a quiet check, up to date, or not available in this build). */
 export function notice(u: UpdateInfo | null): Notice | null {
   if (!u) return null;
   const v = u.available_version ?? "?";
-  const n = (tone: Notice["tone"], title: string, text: string, actions: NoticeAction[] = [], busy = false,
-             progress: number | null = null): Notice => ({ tone, title, text, progress, busy, actions });
+  const n = (tone: Notice["tone"], title: string, text: string, o: Partial<Notice> = {}): Notice =>
+    ({ tone, title, text, progress: null, busy: false, actions: [], stage: stageOf(u), size: null, next: null, details: null, ...o });
   switch (u.state) {
     case "available":
-      return n("info", `Update available: version ${v}`, `You have version ${u.current_version}.`, ["install", "later"]);
-    case "downloading":
-      return n("info", `Downloading version ${v}`, `Downloading the update... ${percent(u.progress ?? 0)}`, [], true,
-               u.progress ?? 0);
+      return n("info", `Update available: version ${v}`, `You have version ${u.current_version}.`,
+               { actions: ["install", "later"], size: sizeText(u) });
+    case "downloading": {
+      const of = u.size == null ? "" : ` of ${megabytes(u.size)}`;
+      return n("info", `Downloading version ${v}`, `Downloaded ${percent(u.progress ?? 0)}${of}.`,
+               { busy: true, progress: u.progress ?? 0 });
+    }
     case "verifying":
-      return n("info", `Checking version ${v}`, "Checking the update's signature and contents.", [], true);
+      return n("info", `Checking version ${v}`, "Checking that the download matches the signed update.", { busy: true });
     case "installing":
-      return n("info", `Installing version ${v}`, "MS Farm Bot closes when the update is installed.", [], true);
+      return n("info", `Installing version ${v}`, "MS Farm Bot closes when the update is installed.", { busy: true });
     case "ready":
       return n("ok", `Version ${v} installed`,
                (restarts(u) ? "MS Farm Bot restarts now to finish the update."
                             : u.error?.message ?? "MS Farm Bot closes now. Start it again from the Start menu.") +
-               " If the new version cannot start, the previous version comes back by itself.", ["close_now"]);
+               " If the new version cannot start, the previous version comes back by itself.",
+               { actions: ["close_now"] });
     case "failed": {
       const code = u.error?.code ?? "error";
-      const final = code === "manual_required" || code === "rolled_back";
-      return n(code === "rolled_back" || code === "farming" || code === "manual_required" ? "warn" : "bad",
-               FAILED_TITLE[code] ?? "Update failed", u.error?.message ?? "The update failed.",
-               final ? ["dismiss"] : ["retry", "dismiss"]);
+      const message = u.error?.message ?? "The update failed.";
+      const f = Object.prototype.hasOwnProperty.call(FAILURES, code) ? FAILURES[code] : undefined;   // own codes only
+      if (!f) return n("bad", "Update failed", message, { actions: ["retry", "dismiss"] });     // a code this page does not know: as sent
+      return n(f.tone, f.title, f.own ? message : f.text, {
+        actions: f.final ? ["dismiss"] : ["retry", "dismiss"], next: f.next, details: f.own ? null : message,
+      });
     }
     default:
       return null;                         // idle, checking (quiet), up_to_date
   }
 }
 
-/** The confirmation before anything is downloaded or installed: the version and the release notes, as plain text.
-    null unless an update is offered. */
+/** The confirmation before anything is downloaded or installed: the version, the download size and the release notes,
+    as plain text. null unless an update is offered. */
 export function confirmDialog(u: UpdateInfo | null): { title: string; text: string; confirm: string } | null {
   if (!u || u.state !== "available" || !u.available_version) return null;
   const notes = u.notes?.trim() ? `What's new in ${u.available_version}:\n${u.notes.trim()}` : "No release notes.";
   return {
     title: `Install version ${u.available_version}?`,
-    text: [`You have version ${u.current_version}.`, notes,
+    text: [`You have version ${u.current_version}.\n${sizeLine(u)}`, notes,
            "The update is downloaded and its signature and contents are checked before anything is installed. " +
            "Farming must be stopped. MS Farm Bot then restarts by itself. Your settings, profiles and calibration " +
            "are kept."].join("\n\n"),
