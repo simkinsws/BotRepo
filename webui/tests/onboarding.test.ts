@@ -115,14 +115,30 @@ test("navigation: Fix this opens the item's step; closing remembers that the use
 });
 
 // ------------------------------------------------------------------------------------------------ finish
-test("Finish: only when Python says every mandatory item is ready; otherwise the items still open are named", () => {
+test("Finish: start_ok AND head, feet, HP bar, MP bar ready; otherwise the items still open are named", () => {
+  const set = (id: string, status: string) => ready().map((i) => (i.id === id ? { ...i, status } : i));
   assert.equal(finishBlocked(S({ items: ready() })), null);
   assert.equal(finishBlocked(S()), "Not ready yet: Character head, Character feet.");
   assert.match(finishBlocked(S({ phase: "pre_main", items: ready() })) ?? "", /open your map first/i);
   // the recommended name tag never blocks
   assert.equal(finishBlocked(S({ items: report({ character_head: { status: "ready" }, character_feet: { status: "ready" } }) })), null);
-  // a mandatory item that is not verified yet still blocks completion (strict)
-  assert.match(finishBlocked(S({ items: ready().map((i) => (i.id === "map" ? { ...i, status: "not_verified" } : i)) })) ?? "", /Map/);
+  // (a) an item that needs action and blocks Start (start_ok false) blocks Finish, calibration ready or not
+  assert.equal(finishBlocked(S({ items: set("keys", "action_required") })), "Not ready yet: Keys.");
+  assert.equal(finishBlocked(S({ items: set("connection", "action_required") })), "Not ready yet: Game connection.");
+  // (b) each calibration item must be ready: needing action or not verified both block
+  for (const [id, label] of [["character_head", "Character head"], ["character_feet", "Character feet"], ["hp_bar", "HP bar"], ["mp_bar", "MP bar"]] as const) {
+    assert.equal(finishBlocked(S({ items: set(id, "action_required") })), `Not ready yet: ${label}.`, `${id} needs action`);
+    assert.equal(finishBlocked(S({ items: set(id, "not_verified") })), `Not ready yet: ${label}.`, `${id} not verified`);
+  }
+  // any other item not verified never blocks (readiness's own rule): Finish is open
+  for (const id of ["connection", "map", "minimap", "keys"]) assert.equal(finishBlocked(S({ items: set(id, "not_verified") })), null, id);
+  // fails closed: a calibration item missing from the report, start_ok not true, or Python disagreeing
+  assert.equal(finishBlocked(S({ items: ready().filter((i) => i.id !== "mp_bar") })), "Not ready yet: mp_bar.");
+  const raw = state({ items: ready() }) as { report: Record<string, unknown> };
+  assert.equal(finishBlocked(normalize({ ...raw, report: { ...raw.report, start_ok: false } })), "Smart Patrol cannot start yet.");
+  assert.equal(finishBlocked(normalize({ ...raw, report: { ...raw.report, start_ok: "true" } })), "Smart Patrol cannot start yet.");
+  assert.ok(finishBlocked(normalize({ ...raw, can_finish: false })));
+  assert.match(finishBlocked(S({ items: ready(), scope: "error", error: "the readiness check failed (ZeroDivisionError)" })) ?? "", /final check needs/);
   assert.match(finishBlocked(null) ?? "", /not available/);
 });
 
@@ -145,7 +161,7 @@ test("head box: starts 15 x 15 (recommended), stays inside the picture, 4..80 px
 const buttons = (h: string) => h.split("<button").slice(1).map((b) => `<button${b.slice(0, b.indexOf("</button>"))}`);
 const button = (h: string, text: string) => buttons(h).find((b) => b.replace(/<[^>]+>/g, "").includes(text));
 
-test("render: Finish is disabled (with the reason) until every mandatory item is ready; completed shows Close", async () => {
+test("render: Finish is disabled (with the reason) until the Finish rule holds; completed shows Close", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
   const notReady = button(c["final, not ready"], "Finish");
@@ -154,6 +170,12 @@ test("render: Finish is disabled (with the reason) until every mandatory item is
   assert.match(notReady!, /data-ds-tip="Not ready yet: Character head, Character feet\."/);
   const ok = button(c["final, ready"], "Finish");
   assert.ok(ok && !/aria-disabled|disabled=""/.test(ok), "enabled when ready");
+  const nv = button(c["final, map not verified"], "Finish");
+  assert.ok(nv && !/aria-disabled|disabled=""/.test(nv), "a not-verified item other than a calibration item never blocks");
+  const bar = button(c["final, HP bar not read"], "Finish");
+  assert.match(bar ?? "", /aria-disabled="true"/);
+  assert.match(bar!, /data-ds-tip="Not ready yet: HP bar\."/);
+  assert.match(c["final, HP bar not read"], /no required part needs action and your character head, feet, HP bar and MP bar are ready/);
   assert.equal(button(c["final, completed"], "Finish"), undefined);
   assert.ok(button(c["final, completed"], "Close"));
   assert.match(c["final, completed"], /Setup complete/);

@@ -210,7 +210,7 @@ export function FinalStep({ s, go }: StepProps) {
       {groups.map(([title, pick]) => {
         const items = s.items.filter((i) => pick(i.level));
         return items.length ? (
-          <Section key={title} title={title} description={title === "Required" ? "Finish is possible when every required part is ready." : undefined}>
+          <Section key={title} title={title} description={title === "Required" ? "Finish is possible when no required part needs action and your character head, feet, HP bar and MP bar are ready. Other parts not checked yet do not block Finish; Smart Patrol checks them again at Start." : undefined}>
             <ItemList items={items} onFix={go} fixLabel={fixLabel} />
           </Section>
         ) : null;

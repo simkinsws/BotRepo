@@ -19,6 +19,8 @@ export function cases(): Record<string, string> {
     "final, not ready": wizard(state(), "final"),
     "final, ready": wizard(state({ items: ready() }), "final"),
     "final, completed": wizard(state({ items: ready(), completed: true }), "final"),
+    "final, map not verified": wizard(state({ items: ready().map((i) => (i.id === "map" ? { ...i, status: "not_verified" } : i)) }), "final"),
+    "final, HP bar not read": wizard(state({ items: ready().map((i) => (i.id === "hp_bar" ? { ...i, status: "not_verified" } : i)) }), "final"),
     "welcome, desktop": wizard(state(), "welcome"),
     "welcome, compact": wizard(state(), "welcome", true),
     "welcome, map chooser": wizard(state({ phase: "pre_main" }), "welcome"),

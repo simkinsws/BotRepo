@@ -49,13 +49,17 @@ export function state(o: {
   });
   const phase = o.phase ?? "main";
   const scope = o.scope ?? (phase === "main" ? "full" : "profile");
-  const still = items.filter((i) => i.level === "mandatory" && i.status !== "ready");
-  const canFinish = scope === "full" && !o.error && still.length === 0;
+  // readiness.evaluate's verdict (full report only), then the Finish rule (onboarding_commands.finish_open / finish_ok)
+  const blocking = items.filter((i) => i.level === "mandatory" && i.status === "action_required").map((i) => i.id);
+  const startOk = scope === "full" ? blocking.length === 0 : null;
+  const calib = ["character_head", "character_feet", "hp_bar", "mp_bar"];
+  const still = items.filter((i) => blocking.includes(i.id) || (calib.includes(i.id) && i.status !== "ready"));
+  const canFinish = scope === "full" && !o.error && startOk === true && still.length === 0;
   return {
     phase, steps, done, completed: !!o.completed, redo: [], start: o.start ?? "appearance", start_note: o.startNote ?? null,
     auto_open: o.autoOpen ?? true, can_finish: canFinish, finish_blocking: scope === "full" ? still.map((i) => i.id) : [],
     finish_note: scope === "full" ? null : "The final check needs your map open and the game connected.",
-    report: { items, start_ok: null, blocking: [], scope }, seq: 7,
+    report: { items, start_ok: startOk, blocking, scope }, seq: 7,
     client: { client: "cosmic", source: "automatic", choice: "auto", size: [800, 600], variant: "cosmic", label: "Cosmic" },
     error: o.error ?? null, request: o.request ?? null,
   };

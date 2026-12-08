@@ -4,8 +4,9 @@
    results the character steps show. Pure (no React, no bridge): unit-tested in webui/tests/onboarding.test.ts.
 
    Every decision stays in Python: readiness (msbot/readiness.py) says what is ready, the calibration flow checks every
-   selection, onboarding.complete records completion only when every mandatory item is ready. The page only shows the
-   state, moves between steps and sends the existing commands. */
+   selection, onboarding.complete records completion only under the Finish rule (readiness's start_ok and the head, feet,
+   HP and MP bar items ready). The page only shows the state, moves between steps and sends the existing commands; its
+   Finish button follows the same rule from the same report (finishOpen). */
 
 export type StepId = "welcome" | "connection" | "map" | "appearance" | "feet" | "name" | "bars" | "keys" | "final";
 /** readiness.STEPS, in wizard order */
@@ -38,6 +39,8 @@ export interface ObState {
   seq: number; phase: Phase; steps: Step[]; done: StepId[]; completed: boolean; redo: StepId[]; start: StepId;
   startNote: string | null; autoOpen: boolean; canFinish: boolean; finishBlocking: string[]; finishNote: string | null;
   items: Item[]; reportScope: string | null; client: ClientInfo | null; error: string | null; request: OpenRequest | null;
+  /** the readiness report's own verdict (evaluate's start_ok, true only when explicit) and its Start blockers */
+  startOk: boolean; blocking: string[];
 }
 
 type Obj = Record<string, unknown>;
@@ -91,6 +94,8 @@ export function normalize(raw: unknown): ObState | null {
     finishBlocking: Array.isArray(raw.finish_blocking) ? raw.finish_blocking.filter((i): i is string => typeof i === "string") : [],
     finishNote: strOrNull(raw.finish_note), items, reportScope: strOrNull(report.scope), client,
     error: strOrNull(raw.error), request,
+    startOk: report.start_ok === true,
+    blocking: Array.isArray(report.blocking) ? report.blocking.filter((i): i is string => typeof i === "string") : [],
   };
 }
 
@@ -183,14 +188,29 @@ export const itemsOf = (s: ObState | null, id: StepId): Item[] => {
   return st && s ? s.items.filter((i) => st.items.includes(i.id)) : [];
 };
 
-/** Finish: possible only when Python says every mandatory item is ready (can_finish); else the reason. */
+/** the calibration items Finish needs ready (onboarding_commands.FINISH_ITEMS) */
+export const FINISH_ITEMS = ["character_head", "character_feet", "hp_bar", "mp_bar"];
+
+/** The Finish rule (onboarding_commands.finish_open), read from the readiness report the page already has: the items
+    that keep Finish closed, in report order - the report's own Start blockers ("blocking": a mandatory item that needs
+    action) and the calibration items FINISH_ITEMS that are not ready. Any other not-verified item never blocks. A
+    calibration item missing from the report counts as not ready. finishBlocked adds start_ok itself. */
+export function finishOpen(s: ObState): { id: string; label: string }[] {
+  const open = s.items.filter((i) => s.blocking.includes(i.id) || (FINISH_ITEMS.includes(i.id) && i.status !== "ready"));
+  const missing = FINISH_ITEMS.filter((id) => !s.items.some((i) => i.id === id));
+  return [...open.map((i) => ({ id: i.id, label: i.label })), ...missing.map((id) => ({ id, label: id }))];
+}
+
+/** Finish: possible only on the full report (the open map), when start_ok holds and nothing is open (finishOpen), and
+    Python agrees (can_finish); else the reason. */
 export function finishBlocked(s: ObState | null): string | null {
   if (!s) return "The setup state is not available yet.";
   if (s.phase !== "main") return "Open your map first: the final check needs the open map and the game.";
-  if (s.canFinish) return null;
-  if (s.finishNote) return s.finishNote;
-  const labels = s.finishBlocking.map((id) => s.items.find((i) => i.id === id)?.label ?? id);
-  return labels.length ? `Not ready yet: ${labels.join(", ")}.` : "Not every required part is ready yet.";
+  if (s.reportScope !== "full") return s.finishNote ?? "The final check needs your map open and the game connected.";
+  const open = finishOpen(s);
+  if (open.length) return `Not ready yet: ${open.map((i) => i.label).join(", ")}.`;
+  if (!s.startOk) return "Smart Patrol cannot start yet.";
+  return s.canFinish ? null : s.finishNote ?? "Not every required part is ready yet.";
 }
 
 /** What the user can do about an item: open the step that fixes it, or nothing the setup can change. */
