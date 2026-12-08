@@ -134,6 +134,8 @@ def main(argv=None):
     host.prepare()                               # Qt WebEngine before the QApplication; the page's heap cap
     from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv if argv is None else argv)
+    from .ui import farm_panel
+    farm_panel.PREPARE_RB8 = True                 # 0.1.3-perf1 S1: the Smart Patrol run's R-B8 prepared off the UI thread
     from .ui.shell.session import ShellSession
     shell = host.ReactShell(folder, lab=maplib.lab_mode())
     session = ShellSession(shell, store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,

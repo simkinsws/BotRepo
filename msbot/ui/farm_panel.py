@@ -18,14 +18,17 @@ confirmation naming every capability -> guard alive / window unchanged -> lab_ve
 unchanged, in EVERY configuration (a refusal at begin or here: verification ended, guard disarmed, nothing else built)
 -> InputEngine (exactly the Walk path's: _input_engine) -> pin -> F12 -> R-B8 built and loaded for the run -> engine
 monster search off -> SmartPatrolRun.start. Stop order (stop_farm, every stop path): run (keys released) -> guard
-disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster search restored."""
+disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster search restored.
+0.1.3-perf1 S1 (user decision D-4; on in the React application only, PREPARE_RB8): the run's R-B8 is prepared off the UI
+thread (msbot.ui.rb8_prepare) and handed to the R-B8 step when it matches; a Start while it is still being prepared
+waits BEFORE every gate above (no UI block; Stop / F12 end the wait), then runs the whole chain, unchanged."""
 import logging
 import statistics
 import threading
 import time
 from dataclasses import replace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox)
 
@@ -174,6 +177,25 @@ def native_fault_refusal(reason):
             f"monster recognition stay off: restart the application. No input is sent.")
 
 
+# 0.1.3-perf1 S1 (user decision D-4, 2026-12-08): the next Smart Patrol input run's R-B8 Diagnostics is prepared OFF the
+# UI thread (msbot.ui.rb8_prepare), once per process; the production React application (msbot.modern_app.main) turns
+# it on. Off (tests, every other host): the start chain loads R-B8 inline on the UI thread, exactly as before.
+PREPARE_RB8 = False
+RB8_PREPARING = "Preparing recognition ..."
+RB8_POLL_MS = 100                               # the Start's wait for the preparation polls on the UI thread
+_rb8_prep, _rb8_prep_lock = None, threading.Lock()
+
+
+def rb8_preparation():
+    """The process-wide R-B8 preparation (one prepared instance for every window of this process)."""
+    global _rb8_prep
+    from .rb8_prepare import Preparation
+    with _rb8_prep_lock:
+        if _rb8_prep is None:
+            _rb8_prep = Preparation(on_fault=latch_native_fault)
+        return _rb8_prep
+
+
 from ..confirmations import RequestBroker
 from .. import release
 from ..settings_model import INPUT_MODES, NO_KEY_MODES, SettingsModel, mode_allowed
@@ -217,6 +239,8 @@ class FarmPanel(QGroupBox):
         self.rb8_factory = self._new_rb8
         self.sp_run_factory = None
         self._sp = None
+        self.rb8_prep = rb8_preparation() if PREPARE_RB8 else None    # S1; None: the inline load, as before
+        self._rb8_wait = None                           # S1: the Start's wait for the preparation (a QTimer)
         self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
@@ -287,6 +311,8 @@ class FarmPanel(QGroupBox):
                               ("platform_tol_px", self.tol, "spin"), ("alert_topic", self.alert_topic, "text")):
             bind(self.settings_model, name, w, kind)
         self._show_bounds()
+        if self.rb8_prep is not None:                   # S1: after the window's own set-up, never during it
+            QTimer.singleShot(0, self, self.prepare_rb8)
 
     # ---- Lie Detector: stop, alarm, phone push (the bot never touches the window - you pass it by hand)
     def save_topic(self):
@@ -756,6 +782,8 @@ class FarmPanel(QGroupBox):
         if self._sp is not None:                         # a previous Smart Patrol input run: the rest of its stop order
             self.stop_farm("restarted")
         mode = self.settings_model.mode
+        if self._rb8_waiting(mode):                      # S1: the run's R-B8 is still being prepared: nothing checked
+            return                                       # or built yet; start_farm runs again, from the top, when ready
         if not mode_allowed(mode):                       # F-13: release offers Smart Patrol only (fail closed)
             log.warning("START FARM refused: mode %r is not available in this configuration", mode)
             self.warn("This mode is not available in this version."); return
@@ -1055,6 +1083,88 @@ class FarmPanel(QGroupBox):
         from rb8.diagnostics import DEFAULT_CATALOG
         return Path(os.environ.get("RB8_CATALOG", DEFAULT_CATALOG)), self.main.store.root / "rb8_cache"
 
+    # ---- 0.1.3-perf1 S1 (user decision D-4): the run's R-B8 prepared off the UI thread (msbot.ui.rb8_prepare)
+    def _sp_native(self):
+        """The native setting a Smart Patrol run resolves now (app_config.resolve's rule: the choice AND its approval)."""
+        from ..smart_patrol import app_config as AC
+        return bool(self.settings_model.sp_native) and AC.approved("APP_NATIVE_APPROVED")
+
+    def prepare_rb8(self):
+        """S1: prepare the next run's R-B8 in the background - rb8_factory(native) + its load(), the run's folders and
+        native setting - unless one is prepared or being prepared for them. Never blocks, never after a native fault.
+        No capture, no key."""
+        prep = self.rb8_prep
+        if prep is None or native_fault() is not None:
+            return
+        try:
+            dirs, native = self._rb8_dirs(), self._sp_native()
+        except Exception:                               # the Start then loads inline, as before
+            log.exception("R-B8 preparation: the run's settings could not be read")
+            return
+        prep.ensure(self.rb8_factory, dirs, native)
+
+    def _run_rb8(self, native):
+        """The run's R-B8: the prepared instance when it was prepared for exactly these folders and this native
+        setting (no load on the UI thread), else rb8_factory(native), built here as before. The start chain's checks
+        after it are unchanged."""
+        d = self.rb8_prep.take(self._rb8_dirs(), native) if self.rb8_prep is not None else None
+        if d is None:
+            return self.rb8_factory(native)
+        fault = native_fault()
+        if fault is not None:                           # as _new_rb8: never an R-B8 after a native fault (M-1)
+            raise RuntimeError(native_fault_refusal(fault))
+        return d
+
+    def _rb8_waiting(self, mode):
+        """S1: True while a Smart Patrol Start waits for the R-B8 preparation (the wait starts here). The UI thread is
+        not blocked: a timer polls it (RB8_POLL_MS); F12 is watched and, with the red button, latches the emergency stop
+        and ends the wait; Stop (stop_farm) ends it. When the preparation ends (done or failed), start_farm runs again
+        from the top: every gate unchanged and in the same order. Another mode's Start ends the wait. A latched
+        emergency stop is not waited for: the chain refuses it with its own text."""
+        if mode != SP_INPUT:
+            self._end_rb8_wait("another mode was started")
+            return False
+        if self._rb8_wait is not None:                  # one wait: a second Start while waiting starts nothing else
+            return True
+        prep = self.rb8_prep
+        if prep is None or not prep.busy() or self.estop.latched:
+            return False
+        t = self._rb8_wait = QTimer(self)
+        t.setInterval(RB8_POLL_MS); t.timeout.connect(self._rb8_poll); t.start()
+        self.estop.start_hotkey(self.cfg.estop_vk)     # F12 during the wait: the emergency stop, latched as always
+        log.info("START FARM: waiting for the R-B8 preparation (nothing checked or built yet)")
+        P.notify("info", "Smart Patrol", RB8_PREPARING)
+        return True
+
+    def _rb8_poll(self):
+        if self._rb8_wait is None:
+            return
+        if self.estop.latched:                          # F12 or the red button: no start (its note is shown)
+            self._end_rb8_wait(f"emergency stop: {self.estop.reason}")
+            return
+        if self.rb8_prep is not None and self.rb8_prep.busy():
+            return
+        self._end_rb8_wait()
+        if self.settings_model.mode != SP_INPUT:
+            log.warning("START FARM: not continued - the mode changed while recognition was prepared")
+            P.notify("warning", "Smart Patrol", "Not started: the mode changed while recognition was prepared.")
+            return
+        self.start_farm()                               # the chain from the top, unchanged
+
+    def _end_rb8_wait(self, why=None):
+        """End the Start's wait (no start); its F12 watch ends with it. True when a wait was running."""
+        t, self._rb8_wait = self._rb8_wait, None
+        if t is None:
+            return False
+        t.stop(); t.deleteLater()
+        self.estop.stop_hotkey()
+        poller = getattr(self.estop, "_poller", None)
+        if poller is not None and poller is not threading.current_thread():
+            poller.join(0.2)                            # it ends within one poll period; the chain may start its own
+        if why:
+            log.info("START FARM: the wait for the R-B8 preparation ended (%s)", why)
+        return True
+
     def _sp_resolve(self, mid):
         """(guard keys, app_config.Resolved) of the Farming page's Smart Patrol choices on map `mid`. The guard releases
         every key this configuration can press: its session keys + the farm keys. Raises on unreadable settings."""
@@ -1092,6 +1202,8 @@ class FarmPanel(QGroupBox):
             except Exception:                           # the keys item stays not verified
                 log.exception("Smart Patrol readiness: the map's settings could not be read")
         rb8 = (self._sp or {}).get("rb8") or getattr(self.main, "rb8", None)
+        if getattr(rb8, "cat", None) is None and self.rb8_prep is not None:     # S1: the prepared catalog (read only)
+            rb8 = self.rb8_prep.ready(self._rb8_dirs(), self._sp_native()) or rb8
         return RD.evaluate(self.main.profile, obs=r.obs if r is not None else None, connected=running,
                            client=game_client.describe(), map_id=mid, map_geometry=geometry, map_status=st,
                            map_label=self._map_label(mid) if mid else None,
@@ -1229,8 +1341,8 @@ class FarmPanel(QGroupBox):
             shown = getattr(self.main, "rb8", None)
             if shown is not None and getattr(shown, "running", False):
                 shown.stop()                            # the display-only R-B8 pauses: the run owns one (rb8_active)
-            rb8 = sp["rb8"] = self.rb8_factory(res.native)
-            loaded = rb8.load()
+            rb8 = sp["rb8"] = self._run_rb8(res.native)    # S1: the prepared one when it matches, else built here
+            loaded = rb8.load()                         # (prepared: already loaded - the same checks below)
             fatal = getattr(rb8, "fatal", None)
             if fatal:                                   # M-1: a native fault while loading (the self-test)
                 latch_native_fault(fatal)
@@ -1391,6 +1503,8 @@ class FarmPanel(QGroupBox):
                 eng, was = sp["search"]
                 eng.monster_search = was
         self.main.profile_box.setEnabled(True); self.main.calib_btn.setEnabled(True)
+        self._end_rb8_wait(reason)                       # S1: a Start waiting for the preparation: not started
+        self.prepare_rb8()                               # S1: the next run's R-B8, in the background (idempotent)
 
     def reset_estop(self):
         self.estop.reset()
