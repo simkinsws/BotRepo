@@ -29,6 +29,7 @@ from msbot.farm.input import (AWAY, CHANGED, RAISED, REGISTRY, EmergencyStop, In
 GAME, BOT, ELEVATED, NORMAL, NONE = "game", "this app", "admin window (elevated)", "another window", None
 WINDOWS = {GAME: (100, 10, False), BOT: (200, os.getpid(), False), ELEVATED: (300, 30, True), NORMAL: (400, 40, False)}
 PIDS = {h: pid for h, pid, _ in WINDOWS.values()}
+G = WINDOWS[GAME][1]                       # the game window's process id (review MINOR-4: entries are bound to it)
 ELEVATION = {pid: e for _, pid, e in WINDOWS.values()}
 MODELS = ("A", "A0", "B", "C")
 
@@ -175,21 +176,21 @@ class TestTheRule(Base):
         for window, want in ((ELEVATED, AWAY), (BOT, AWAY), (NORMAL, AWAY), (NONE, AWAY)):
             with self.subTest(window=window):
                 os_, clock, estop, reg, eng = away_release("B", window=window)
-                self.assertEqual(reg.pending["right"].reason, want); self.assertEqual(eng.held, set())
+                self.assertEqual(reg.pending[("right", G)].reason, want); self.assertEqual(eng.held, set())
         os_, clock, estop, reg, eng = away_release("A0")
-        self.assertEqual(reg.pending["right"].reason, RAISED)
+        self.assertEqual(reg.pending[("right", G)].reason, RAISED)
         os_, clock, estop, reg, eng = rig()
         eng.hold("right", 0.4)
         os_.fg_script = [GAME, ELEVATED]                 # time of check: in front before the send, not after
         eng.release_all()
-        self.assertEqual(reg.pending["right"].reason, CHANGED)
+        self.assertEqual(reg.pending[("right", G)].reason, CHANGED)
 
     def test_the_same_window_handle_in_another_process_is_not_the_game(self):
         os_, clock, estop, reg, eng = rig()
         eng.hold("right", 0.4)
         with mock.patch.dict(PIDS, {WINDOWS[GAME][0]: 999}):        # the handle reused by another process
             eng.release_all()
-        self.assertEqual(reg.pending["right"].reason, AWAY)
+        self.assertEqual(reg.pending[("right", G)].reason, AWAY)
 
     def test_a_raising_in_front_check_still_sends_the_key_up_and_records_it(self):
         """Rule 12 / check F3."""
@@ -198,7 +199,7 @@ class TestTheRule(Base):
         eng.game._fg = mock.Mock(side_effect=RuntimeError("boom"))
         n = len(os_.events); eng.release_all()
         self.assertEqual(ups(os_, n), ["right"]); self.assertNotIn("right", os_.down)
-        self.assertEqual(eng.held, set()); self.assertEqual(reg.pending["right"].reason, AWAY)
+        self.assertEqual(eng.held, set()); self.assertEqual(reg.pending[("right", G)].reason, AWAY)
         self.assertEqual(reg.holders, {})
 
     def test_the_evidence_is_a_category_only(self):
@@ -266,7 +267,7 @@ class TestHarnessModels(Base):
                     eng.release_all(); eng.check_leases()
                 estop.trigger("hotkey (vk 0x7B) pressed"); eng.release_all(); eng.release_all()
                 self.assertEqual(os_.events[stop_n:], [], "Part A sent something after the run's stop")
-                self.assertEqual(reg.pending.keys(), {"right"})              # still reported, never cleared silently
+                self.assertEqual(reg.keys(), {"right"})              # still reported, never cleared silently
                 # Part A does NOT resolve the incident class: under A / A0 / C the key stays down in the game's view.
                 self.assertEqual(sorted(os_.down), [] if model == "B" else ["right"])
 
@@ -287,7 +288,7 @@ class TestHarnessModels(Base):
                 if model == "A0":
                     with self.assertRaises(OSError):                        # escapes pulse() as today: the run stops
                         eng.pulse("alt", 0.08)
-                    self.assertEqual(reg.pending["alt"].reason, RAISED)      # recorded BEFORE it propagated
+                    self.assertEqual(reg.pending[("alt", G)].reason, RAISED)      # recorded BEFORE it propagated
                     self.assertEqual((eng._pulsing, eng._lease), (set(), {}))   # rule 9: cleaned
                     self.run_end(eng)
                     os_.fg = GAME; n = len(os_.events); eng.check_leases()
@@ -296,7 +297,7 @@ class TestHarnessModels(Base):
                     self.assertEqual(os_.down, {"alt"})
                     continue
                 self.assertTrue(eng.pulse("alt", 0.08).sent)
-                self.assertEqual(reg.pending["alt"].reason, AWAY)
+                self.assertEqual(reg.pending[("alt", G)].reason, AWAY)
                 os_.fg = GAME; n = len(os_.events); eng.check_leases()      # back during the run: cleared
                 self.assertEqual(ups(os_, n), ["alt"]); self.assertEqual(reg.pending, {}); self.assertEqual(os_.down,
                                                                                                          set())
@@ -315,7 +316,7 @@ class TestLevel1Rules(Base):
         eng.kb.down = mock.Mock(side_effect=InputRefused("S1 refused"))
         eng.stop_accepting()                                                # no re-send: only the refusal matters
         self.assertFalse(eng.hold("right", 0.4).sent)
-        self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(reg.keys(), {"right"})
 
     def test_rule2_a_re_send_never_cancels_a_hold_of_any_engine(self):
         os_, clock, estop, reg, old = away_release("C", key="up")
@@ -324,12 +325,12 @@ class TestLevel1Rules(Base):
                           registry=reg)
         new.accept()
         with reg.lock:                                                      # a stale entry next to a live hold
-            reg.pending["right"] = INP._Pending(0.0, AWAY)
+            reg.pending[("right", G)] = INP._Pending(0.0, AWAY)
         n = len(os_.events)
         new.hold("right", 0.4)                                              # re-sends "up" (rule 3), then presses
         self.assertEqual([e[:2] for e in os_.events[n:]], [("up", "up"), ("down", "right")])   # "right": rule 1
         with reg.lock:
-            reg.pending["right"] = INP._Pending(0.0, AWAY)                  # (as if left by an old engine)
+            reg.pending[("right", G)] = INP._Pending(0.0, AWAY)                  # (as if left by an old engine)
         n = len(os_.events)
         old.accept(); old.reconfirm(); new.check_leases()                   # neither re-sends a key held anywhere
         self.assertEqual(os_.events[n:], [])
@@ -349,7 +350,7 @@ class TestLevel1Rules(Base):
         os_.fg = GAME
         eng.hold("up", 0.4)                                                 # clears "right" ... make it pending again
         with reg.lock:
-            reg.pending["right"] = INP._Pending(0.0, RAISED)
+            reg.pending[("right", G)] = INP._Pending(0.0, RAISED)
         eng.kb.up = mock.Mock(side_effect=OSError("SendInput failed"))     # the re-send raises: still pending
         n = len(os_.events)
         r = eng.hold_set({"left", "up"}, 0.4)
@@ -357,7 +358,7 @@ class TestLevel1Rules(Base):
         self.assertEqual(downs(os_, n), []); self.assertEqual(eng.held, set())   # everything released, none pressed
         r = eng.pulse("left", 0.05)
         self.assertFalse(r.sent); self.assertEqual(downs(os_, n), [])
-        self.assertEqual(reg.pending.keys(), {"right", "up"})              # (the up release raised too)
+        self.assertEqual(reg.keys(), {"right", "up"})              # (the up release raised too)
         self.assertIsNone(pending_conflict({"right"}, {"right"}))           # the same key is never a conflict
         self.assertIsNone(pending_conflict({"up"}, {"right"}))
 
@@ -380,7 +381,7 @@ class TestLevel1Rules(Base):
         os_.fg = GAME; n = len(os_.events)
         eng.release_all(); estop.trigger("F12"); eng.release_all()          # E-stop callback / F12 / atexit
         self.assertEqual(os_.events[n:], [])
-        self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(reg.keys(), {"right"})
         self.assertFalse(eng.reconfirm())                                   # refused while the E-stop is latched
 
     def test_rule6_program_exit_is_a_stop(self):
@@ -389,11 +390,11 @@ class TestLevel1Rules(Base):
         os_, clock, estop, reg, eng = away_release("C")
         os_.fg = GAME; eng.hold("up", 0.4)                                  # (its rule-3 re-send clears "right")
         with reg.lock:
-            reg.pending["right"] = INP._Pending(0.0, AWAY)                  # pending again, the game in front
+            reg.pending[("right", G)] = INP._Pending(0.0, AWAY)                  # pending again, the game in front
         n = len(os_.events); eng._at_exit()
         self.assertEqual([e[:2] for e in os_.events[n:]], [("up", "up")]); self.assertFalse(eng.accepting)
         n = len(os_.events); eng.check_leases(); eng.reconfirm()
-        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.keys(), {"right"})
 
     def test_rule7_an_empty_registry_makes_no_win32_call_and_an_away_pass_logs_nothing(self):
         os_, clock, estop, reg, eng = rig("C"); eng.accept()
@@ -412,7 +413,7 @@ class TestLevel1Rules(Base):
         calls = []
         os_ = FakeOS("C"); reg = KeyRegistry(Clock())
         with reg.lock:
-            reg.pending["right"] = INP._Pending(0.0, AWAY)
+            reg.pending[("right", G)] = INP._Pending(0.0, AWAY)
         owner = Owner(True, calls)
         _, clock, estop, reg, eng = rig("C", owner=owner, reg=reg, os_=os_); eng.accept()
         r = eng.hold("left", 0.4)
@@ -421,17 +422,17 @@ class TestLevel1Rules(Base):
         self.assertEqual(calls[0], "acquire")
         os_ = FakeOS("C"); reg = KeyRegistry(Clock())
         with reg.lock:
-            reg.pending["right"] = INP._Pending(0.0, AWAY)
+            reg.pending[("right", G)] = INP._Pending(0.0, AWAY)
         _, clock, estop, reg, eng = rig("C", owner=Owner(False), reg=reg, os_=os_); eng.accept()
         self.assertFalse(eng.hold("up", 0.4).sent)
-        self.assertEqual(os_.events, []); self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(os_.events, []); self.assertEqual(reg.keys(), {"right"})
 
     def test_rule9_a_raising_pulse_key_up_is_pending_and_cleaned(self):
         os_, clock, estop, reg, eng = rig("B"); eng.accept()
         eng.kb.up = mock.Mock(side_effect=OSError("SendInput failed"))
         with self.assertRaises(OSError):
             eng.pulse("alt", 0.05)
-        self.assertEqual(reg.pending["alt"].reason, RAISED)
+        self.assertEqual(reg.pending[("alt", G)].reason, RAISED)
         self.assertEqual((eng.held, eng._pulsing, eng._lease), (set(), set(), {}))
 
     def test_reconfirm_never_presses_and_never_releases_a_key_it_did_not_press(self):
@@ -462,7 +463,7 @@ class TestNoReSendAfterTheStopBegan(Base):
         n = len(os_.events)
         for _ in range(5):
             eng.check_leases(); eng.reconfirm()
-        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.keys(), {"right"})
         self.assertFalse(eng.accepting)
 
     def test_stop_watchdog_and_the_estop_callback(self):
@@ -483,7 +484,7 @@ class TestNoReSendAfterTheStopBegan(Base):
             return ok
         eng.game.authorized = authorized
         n = len(os_.events); eng.check_leases()
-        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.keys(), {"right"})
 
     def test_farm_loop_latch_and_stop(self):
         from msbot.farm.config import FarmConfig
@@ -510,7 +511,7 @@ class TestNoReSendAfterTheStopBegan(Base):
         loop._latch("x")
         clock.t += 5; n = len(os_.events); eng.check_leases()              # its watchdog still runs (as today)
         self.assertEqual(ups(os_, n), [])                                   # (latch already released "up")
-        self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(reg.keys(), {"right"})
 
 
 class TestExecutorStopPaths(Base):
@@ -540,7 +541,7 @@ class TestExecutorStopPaths(Base):
     def check(self, os_, reg, eng):
         self.assertFalse(eng.accepting)
         n = len(os_.events); eng.check_leases(); eng.reconfirm()
-        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.pending.keys(), {"right"})
+        self.assertEqual(os_.events[n:], []); self.assertEqual(reg.keys(), {"right"})
 
     def test_stop(self):
         g, ses, os_, reg, eng = self.session()
@@ -667,8 +668,8 @@ class TestMessages(Base):
     def test_the_note_is_worded_by_the_reason(self):
         reg = KeyRegistry(Clock())
         with reg.lock:
-            reg.pending.update(right=INP._Pending(0.0, AWAY), alt=INP._Pending(0.0, RAISED),
-                               pagedown=INP._Pending(0.0, CHANGED))
+            reg.pending.update({("right", G): INP._Pending(0.0, AWAY), ("alt", G): INP._Pending(0.0, RAISED),
+                                ("pagedown", G): INP._Pending(0.0, CHANGED)})
         self.assertEqual(reg.note(), "Stopped. The release of Page Down and Right may not have reached the game because "
                                      "another window was in front. Windows refused the release of Alt. Click the game, "
                                      "then press and release Page Down, Right and Alt once.")

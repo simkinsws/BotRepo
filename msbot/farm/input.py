@@ -30,9 +30,13 @@ Safety properties (all unit-tested with a fake keyboard):
       released" (stop_text), the run summary lists them, and each such key-up is logged with the CATEGORY of the
       window in front only (never a process name or title). Never "confirmed": nothing proves the game acted on it.
     - Level 1: during an authorized run ONLY (the engine's `accepting` flag, set by start_watchdog, cleared FIRST by
-      every stop), with the game in front, reconfirm() sends one more key-UP per pending key - from the watchdog and
-      from hold_set / pulse just before a key-down; never a key-down, never for a held key, never from release_all,
-      the E-stop, F12 or atexit (they are unchanged apart from the registry bookkeeping).
+      every stop), with the game in front, reconfirm() sends one more key-UP per pending key of the run's game window
+      - from the watchdog and from hold_set / pulse just before a key-down; never a key-down, never for a held key,
+      never from release_all, the E-stop, F12 or atexit (they are unchanged apart from the registry bookkeeping);
+      bounded to RESEND_CAP re-sends per key per game-in-front episode, with rate-limited evidence (review MINOR-2).
+    - Review fixes (2026-12-08): pending entries are bound to the game window's process id (MINOR-4); the evidence
+      tells an unreadable token apart from an elevated one (MINOR-1); every user-facing release claim is worded from
+      the registry (stop_text, KeyRegistry.texts / note, push_text; MAJOR-1, MINOR-3).
     - Only an engine on the REAL Win32Keyboard with an injected PinnedGame touches the registry; the no-key run, fake
       keyboards and every other engine behave exactly as before. The release guard (release_guard.py) is unchanged."""
 import atexit
@@ -297,7 +301,8 @@ def conflicting(keys):
 
 def pending_conflict(keys, pending):
     """Level 1 rule 4: the first pair (a requested key, ANOTHER key still pending) that conflicts, else None. A pending
-    key that is itself requested is not a conflict (rule 1: its key-down supersedes the entry)."""
+    key that is itself requested is not a conflict (rule 1: its key-down supersedes the entry). `pending`: key names -
+    the engine passes only its own game's (review MINOR-4: KeyRegistry.keys(pid))."""
     return next((c for c in CONFLICTS for k in keys for p in pending if p != k and c == frozenset((k, p))), None)
 
 
@@ -306,6 +311,14 @@ AWAY, CHANGED, RAISED = "away", "foreground changed during the send", "raised"  
 NOTE_MARKS = ("Stopped. The release of ", "Stopped. Windows refused the release of ")   # every pending note starts so
 _CLAIM = re.compile(r",?\s*all keys released", re.IGNORECASE)
 _KEY_TEXT = {"pageup": "Page Up", "pagedown": "Page Down"}
+_REMEDY = re.compile(r"press and release (.+?) once\.")
+# the addendum audit: any wording that says keys were released ("keys released", "all keys released", "(keys
+# released)", "every key released", "key released", "keys are released") - display texts only (claim_free)
+_ANY_CLAIM = re.compile(r"\s*\((?:all |every )?keys? (?:are |were )?released\)"
+                        r"|(?:,|\s+-)?\s*(?:all |every )?keys? (?:are |were )?released", re.IGNORECASE)
+RESEND_CAP = 3            # review MINOR-2: re-sends per key per game-in-front episode (key-ups only)
+RESEND_LOG_S = 5.0        # review MINOR-2: at most one re-send evidence line per key per this many seconds
+UNREADABLE = "other ELEVATED or token not readable"   # review MINOR-1: OpenProcessToken failed (not proven elevated)
 
 
 class PinnedGame:
@@ -342,7 +355,7 @@ class PinnedGame:
             foreground = foreground or fg_default
             window_pid = window_pid or pid_default
         self._fg, self._pid_of, self._authorized = foreground, window_pid, authorized
-        self._elevated = elevated or _elevated_pid
+        self._elevated = elevated or _token_state        # the evidence only (the S1 / UIPI gate keeps _elevated_pid)
         try:
             self.pid = int(self._pid_of(self.hwnd) or 0) if self.hwnd else 0
         except Exception:
@@ -377,8 +390,10 @@ class PinnedGame:
             return False
 
     def category(self, fg):
-        """'game' / 'this app' / 'other normal' / 'other ELEVATED' / 'unknown' for the window `fg`. A failed inspection
-        (including _elevated_pid returning None or raising) is 'unknown', never 'elevated'."""
+        """'game' / 'this app' / 'other normal' / 'other ELEVATED' / UNREADABLE / 'unknown' for the window `fg`. A token
+        that reads elevated is 'other ELEVATED'; a process whose token cannot be opened is UNREADABLE (review MINOR-1:
+        kept apart - _elevated_pid's decision for the gate still counts it as elevated); any other failed inspection
+        (None or an exception) is 'unknown'."""
         try:
             if not fg:
                 return "unknown"
@@ -390,7 +405,11 @@ class PinnedGame:
             if pid == os.getpid():
                 return "this app"
             e = self._elevated(pid)
-            return "other ELEVATED" if e is True else "other normal" if e is False else "unknown"
+            if e is True or e == "elevated":
+                return "other ELEVATED"
+            if e == "unreadable":
+                return UNREADABLE
+            return "other normal" if e is False or e == "normal" else "unknown"
         except Exception:
             return "unknown"
 
@@ -414,7 +433,8 @@ class KeyRegistry:
     """Level 0 item 1 (review M2): ONE process-wide record (REGISTRY) of
       - PENDING keys: a key whose key-up may not have reached the game, with when it became pending and why (AWAY:
         the pinned window was not in front before the send; CHANGED: it was not in front any more after it; RAISED:
-        the send raised);
+        the send raised), bound to the game window's process id (review MINOR-4: an entry is cleared only by a key-up
+        or key-down sent for THAT process; entries of another game window stay and are reported);
       - the keys each live engine holds (Level 1 rule 2: a re-send never cancels a hold).
     It survives the engine that made an entry (a later run in this app session sees it) and lives in memory only (lost
     when the program exits). `lock` is the process-wide KEY-EVENT lock: an engine takes it INSIDE its own _lock around
@@ -425,21 +445,21 @@ class KeyRegistry:
     def __init__(self, clock=time.monotonic):
         self.lock = threading.Lock()
         self.clock = clock
-        self.pending = {}            # key -> _Pending (the empty check is one unlocked read: rule 7)
+        self.pending = {}            # (key, game pid) -> _Pending (the empty check is one unlocked read: rule 7)
         self.holders = {}            # key -> {engine token}
 
     # -- called by an engine with BOTH its _lock and self.lock held; never raise
-    def _pressed(self, key, token):
-        """rule 1: a successful key-down supersedes a pending entry; the key is now held."""
+    def _pressed(self, key, token, pid):
+        """rule 1: a successful key-down in game process `pid` supersedes that process's entry; the key is now held."""
         try:
-            self.pending.pop(key, None)
+            self.pending.pop((key, pid), None)
             self.holders.setdefault(key, set()).add(token)
         except Exception:                                        # pragma: no cover - bookkeeping never raises
             pass
 
-    def _released(self, key, token, reason):
-        """the key left `token`'s held set; reason None = a key-up sent with the game in front (no longer pending),
-        else it is (still) PENDING (keeping when it first became pending)."""
+    def _released(self, key, token, reason, pid):
+        """the key left `token`'s held set; reason None = a key-up sent with game process `pid` in front (that entry is
+        no longer pending), else (key, pid) is (still) PENDING (keeping when it first became pending)."""
         try:
             h = self.holders.get(key)
             if h is not None:
@@ -447,10 +467,10 @@ class KeyRegistry:
                 if not h:
                     del self.holders[key]
             if reason is None:
-                self.pending.pop(key, None)
+                self.pending.pop((key, pid), None)
             else:
-                old = self.pending.get(key)
-                self.pending[key] = _Pending(old.since if old is not None else self.clock(), reason)
+                old = self.pending.get((key, pid))
+                self.pending[(key, pid)] = _Pending(old.since if old is not None else self.clock(), reason)
         except Exception:                                        # pragma: no cover - bookkeeping never raises
             pass
 
@@ -458,32 +478,84 @@ class KeyRegistry:
         return bool(self.holders.get(key))
 
     # -- readers (any thread, never with an engine's _lock held)
-    def report(self):
-        """[{key, reason, pending_s}] sorted by key: what is pending now (the run summary's unconfirmed_at_stop)."""
+    def keys(self, pid=None):
+        """the pending key names (of game process `pid` only, if given)."""
+        return {k for k, p in list(self.pending) if pid is None or p == pid}
+
+    def report(self, pid=None):
+        """[{key, reason, pending_s, pid, this_game}] sorted by key: what is pending now (the run summary's
+        unconfirmed_at_stop). this_game: the entry belongs to game process `pid` (review MINOR-4: the others are listed
+        too)."""
         with self.lock:
             items = sorted(self.pending.items())
         now = self.clock()
-        return [dict(key=k, reason=p.reason, pending_s=round(max(0.0, now - p.since), 3)) for k, p in items]
+        return [dict(key=k, reason=p.reason, pending_s=round(max(0.0, now - p.since), 3), pid=g, this_game=g == pid)
+                for (k, g), p in items]
 
-    def note(self):
-        """The user's message for the pending keys, worded by the reason (proposal Level 0 item 2); None if none."""
+    def texts(self):
+        """(reasons, keys) for the pending keys - the two pieces every pending-key message is worded from (the stop
+        note; the React status during a focus pause or a later run) - or None. reasons: why each key's release may not
+        have reached the game; keys: the key names for the remedy."""
         with self.lock:
             items = sorted(self.pending.items())
         if not items:
             return None
-        away = [k for k, p in items if p.reason != RAISED]
-        raised = [k for k, p in items if p.reason == RAISED]
+        raised_all = {}
+        for (k, _), p in items:                                   # a key named once, also with two game windows
+            raised_all[k] = raised_all.get(k, True) and p.reason == RAISED
+        away = [k for k, r in raised_all.items() if not r]
+        raised = [k for k, r in raised_all.items() if r]
         parts = []
         if away:
             parts.append(f"The release of {_and(away)} may not have reached the game because another window was in "
                          f"front.")
         if raised:
             parts.append(f"Windows refused the release of {_and(raised)}.")
-        parts.append(f"Click the game, then press and release {_and(away + raised)} once.")
-        return "Stopped. " + " ".join(parts)
+        return " ".join(parts), _and(away + raised)
+
+    def note(self):
+        """The user's message for the pending keys, worded by the reason (proposal Level 0 item 2); None if none."""
+        return note_text(self.texts())
 
 
 REGISTRY = KeyRegistry()                                         # the ONE process-wide registry (Level 0 item 1)
+
+
+def remedy(keys):
+    """THE manual recovery sentence of every pending-key text (the stop note, the React status, the phone push) - the
+    procedure's steps 1 and 2 (stuck_key_20261208/RESIDUAL_RISK_AFTER_PART_A.md section 3)."""
+    return f"Click the game, then press and release {keys} once."
+
+
+def note_text(live):
+    """The stop note for KeyRegistry.texts() output `live` ((reasons, keys) or None)."""
+    return None if live is None else f"Stopped. {live[0]} {remedy(live[1])}"
+
+
+def live_texts(reg=None):
+    """KeyRegistry.texts() of `reg` (default: the process-wide REGISTRY, read at call time) - (reasons, keys) of the
+    keys that may still be down in the game, or None. One unlocked read when nothing is pending. Never raises (it runs
+    in UI refreshes)."""
+    try:
+        reg = REGISTRY if reg is None else reg
+        return reg.texts() if reg.pending else None
+    except Exception:                                            # pragma: no cover - a status text never costs a tick
+        return None
+
+
+def claim_free(text, live):
+    """Addendum audit (MAJOR-1 class): a DISPLAY text that says keys were released (a per-tick status such as 'game
+    window not in front: paused, keys released'), made conditional on the registry: unchanged (byte for byte) when
+    `live` is None (nothing pending) or the text claims nothing; otherwise the claim is removed and the pending keys,
+    why, and the remedy are named. The texts themselves (session log, farm status) are unchanged (review MINOR-5)."""
+    if live is None:
+        return text
+    t = str(text or "")
+    if not _ANY_CLAIM.search(t):
+        return text
+    base = _ANY_CLAIM.sub("", t).strip().rstrip(":,;- ").strip()
+    tail = f"{live[0]} {remedy(live[1])}"
+    return f"{base} - {tail}" if base else tail
 
 
 def release_note(text):
@@ -497,6 +569,26 @@ def _strip_note(text):
     t = str(text or "")
     note = release_note(t)
     return t if note is None else t[:len(t) - len(note)].rstrip(" -")
+
+
+def push_text(text, limit=140):
+    """Review MINOR-3: the phone push of a stop text that carries a pending-key note - the key name(s) and the remedy
+    FIRST and never cut, then the stop reason in the room `limit` leaves (cut with '...'; limit None: never cut);
+    None without a note."""
+    m = _REMEDY.search(release_note(text) or "")
+    if m is None:
+        return None
+    keys = m.group(1)
+    head = f"KEY MAY STILL BE DOWN: {keys}. {remedy(keys)}"
+    rest = _CLAIM.sub("", _strip_note(text)).strip()
+    if not rest:
+        return head
+    if limit is None:
+        return f"{head} - {rest}"
+    room = limit - len(head) - 3
+    if room >= 12:
+        head += " - " + (rest if len(rest) <= room else rest[:room - 3] + "...")
+    return head
 
 
 def _registry_of(engine):
@@ -536,10 +628,11 @@ def stop_accepting(engine):
 
 
 def pending_report(engine):
-    """the run summary's unconfirmed_at_stop: the registry's report, or None when `engine` does not take part."""
+    """the run summary's unconfirmed_at_stop: the registry's report (every game window's entries, this_game marking
+    the engine's own), or None when `engine` does not take part."""
     try:
         reg = _registry_of(engine)
-        return None if reg is None else reg.report()
+        return None if reg is None else reg.report(engine._gpid())
     except Exception:                                            # pragma: no cover
         return None
 
@@ -559,6 +652,7 @@ class InputEngine:
         self.owner = owner
         self.owner_refused = None                                # reason, once a key-down was refused for ownership
         self.game, self._accepting, self._token = game, False, object()
+        self._episode, self._resent, self._resend_log = False, {}, {}   # review MINOR-2 (reconfirm), under _lock
         self.registry = None
         if game is not None and (registry is not None or type(keyboard) is Win32Keyboard):   # (never a TypeError,
             #                                                                    also with Win32Keyboard patched in tests)
@@ -596,6 +690,13 @@ class InputEngine:
         finally:
             self.release_all()
 
+    def _gpid(self):
+        """the pinned game window's recorded process id (review MINOR-4: every registry entry is bound to it)."""
+        try:
+            return int(getattr(self.game, "pid", 0) or 0)
+        except Exception:
+            return 0
+
     def _front(self):
         """(foreground window, the pinned game window is in front). Never raises (rule 12: an error counts as away)."""
         try:
@@ -604,19 +705,31 @@ class InputEngine:
         except Exception:
             return 0, False
 
-    def _evidence(self, key, reason, fg0, fg1, err, resend=False):
+    def _evidence(self, key, reason, fg0, fg1, err, resend=False, suppressed=0):
         """Level 0 item 4: one log line per key-up that does not meet the rule - the CATEGORY of the window in front
-        before and after the send (never a process name or title) and SendInput's result. Outside every lock; never
-        raises."""
+        before and after the send (never a process name or title) and SendInput's result. Re-sends are rate-limited by
+        the caller (review MINOR-2); `suppressed` re-send lines since the last one are counted here. Outside every
+        lock; never raises."""
         try:
             cat = getattr(self.game, "category", None)
             c0, c1 = (cat(fg0), cat(fg1)) if callable(cat) else ("unknown", "unknown")
             sent = "SendInput returned 1" if err is None else f"the send raised {type(err).__name__}"
+            more = f" ({suppressed} earlier re-send(s) of this key not logged.)" if suppressed else ""
             log.warning("key-up of %s %s, %s: window in front before the send: %s, after: %s; %s. The key is PENDING: "
-                        "reported at the stop, re-sent only during this run with the game in front.", key,
-                        "re-sent" if resend else "sent", reason, c0, c1, sent)
+                        "reported at the stop, re-sent only during this run with the game in front.%s", key,
+                        "re-sent" if resend else "sent", reason, c0, c1, sent, more)
         except Exception:                                        # pragma: no cover - evidence never costs a release
             pass
+
+    def _resend_line(self, key, now):
+        """Review MINOR-2 (caller holds _lock): (log this re-send's evidence line?, lines suppressed since the last
+        one) - at most one line per key per RESEND_LOG_S."""
+        last, n = self._resend_log.get(key, (None, 0))
+        if last is None or now - last >= RESEND_LOG_S:
+            self._resend_log[key] = (now, 0)
+            return True, n
+        self._resend_log[key] = (last, n + 1)
+        return False, 0
 
     def _own(self):
         """Level 1 rule 8 (check F2): a re-send acquires input ownership itself, exactly as a key-down would (the extra
@@ -630,37 +743,53 @@ class InputEngine:
             return False
 
     def reconfirm(self, skip=()):
-        """Level 1: one more key-UP for each PENDING key, ONLY while this engine is accepting (its run has started and
-        no stop has begun), the E-stop is not latched, its input is authorized (PinnedGame.authorized: the run's
+        """Level 1: one more key-UP for each PENDING key of THIS game window (review MINOR-4: entries of another game
+        process are never re-sent or cleared here), ONLY while this engine is accepting (its run has started and no stop
+        has begun), the E-stop is not latched, its input is authorized (PinnedGame.authorized: the run's
         authorized_foreground check + the recorded PID) and the pinned game window is in front immediately before the
         send. Never a key-down, never for a key held by any engine (rule 2) or in `skip` (rule 3: a key the caller is
         about to press), never for a key this program did not press. Callers (rule 6): check_leases, and hold_set /
-        pulse just before a key-down - never release_all, the E-stop, F12 or atexit; never with _lock held. Returns the
-        keys whose key-up was sent with the game in front (no longer pending)."""
+        pulse just before a key-down - never release_all, the E-stop, F12 or atexit; never with _lock held.
+        BOUNDED (review MINOR-2): at most RESEND_CAP re-sends per key per game-in-front episode (an episode ends when a
+        pass finds the game not authorized / not in front, or a key-up finds it away; a key-down of the key restarts
+        its count), and at most one evidence line per key per RESEND_LOG_S (the
+        others are counted). A key over the cap stays PENDING and reported. Returns the keys whose key-up was sent with
+        the game in front (no longer pending)."""
         reg = self.registry
         if reg is None or not reg.pending:                       # rule 7: one attribute read; no Win32 call, no log
             return []
         if not self._accepting or self.estop.latched:
             return []
-        try:
-            if not self.game.authorized():                       # outside the locks: it looks up the process
-                return []
-        except Exception:
+        pid = self._gpid()
+        if not any(g == pid for _, g in list(reg.pending)):      # only another game window's entries: nothing to do
             return []
-        done, events = [], []
+        try:
+            ok = bool(self.game.authorized())                    # outside the locks: it looks up the process
+        except Exception:
+            ok = False
+        if not ok:
+            with self._lock:
+                self._episode = False                            # the game is away: the next return opens an episode
+            return []
+        done, events, capped = [], [], []
         with self._lock:
             with reg.lock:
                 if not self._accepting or self.estop.latched:   # B1: checked again under both locks
                     return []
-                keys = [k for k in sorted(reg.pending)
-                        if k not in skip and k not in self._held and not reg._held_anywhere(k)]
+                if not self._episode:
+                    self._episode, self._resent = True, {}
+                keys = [k for k, g in sorted(reg.pending)
+                        if g == pid and k not in skip and k not in self._held and not reg._held_anywhere(k)
+                        and self._resent.get(k, 0) < RESEND_CAP]
                 if not keys or not self._own():
                     return []
                 for k in keys:
                     fg0, before = self._front()
                     if not before:                               # never a key-up while the game is not in front
+                        self._episode = False
                         break
-                    since = reg.pending[k].since
+                    self._resent[k] = self._resent.get(k, 0) + 1
+                    since = reg.pending[(k, pid)].since
                     err = None
                     try:
                         self.kb.up(k)
@@ -668,15 +797,24 @@ class InputEngine:
                         err = e
                     fg1, after = self._front()
                     reason = RAISED if err is not None else CHANGED if not after else None
-                    reg._released(k, self._token, reason)
-                    events.append((k, reason, fg0, fg1, err, since))
+                    reg._released(k, self._token, reason, pid)
+                    if reason == CHANGED:
+                        self._episode = False                    # the game left the front during the send
+                    line, more = (True, 0) if reason is None else self._resend_line(k, reg.clock())
+                    events.append((k, reason, fg0, fg1, err, since, line, more))
+                    if reason is not None and self._resent[k] >= RESEND_CAP:
+                        capped.append(k)
         now = reg.clock()
-        for k, reason, fg0, fg1, err, since in events:          # outside both locks
+        for k, reason, fg0, fg1, err, since, line, more in events:   # outside both locks
             if reason is None:
                 done.append(k)
                 log.info("key-up of %s re-sent with the game in front (it was pending %.1f s)", k, now - since)
-            else:
-                self._evidence(k, reason, fg0, fg1, err, resend=True)
+            elif line:
+                self._evidence(k, reason, fg0, fg1, err, resend=True, suppressed=more)
+        for k in capped:
+            log.warning("key-up of %s re-sent %d times while the game was in front without being accepted: no more "
+                        "re-sends until the game has left the front and returned. The key stays PENDING (reported at "
+                        "the stop).", k, RESEND_CAP)
         return done
 
     def _key_down(self, key):
@@ -727,13 +865,14 @@ class InputEngine:
                 reg = self.registry
                 with reg.lock if reg is not None else nullcontext():   # the key-event lock (order: _lock, registry)
                     if reg is not None:
-                        pend = pending_conflict((key,), reg.pending)  # rule 4: fails closed, nothing pressed
+                        pend = pending_conflict((key,), reg.keys(self._gpid()))   # rule 4: fails closed
                     if pend is None:
                         self._lease[key] = self.clock() + seconds + 0.05     # the lease watchdog leaves the pulse alone
                         self._pulsing.add(key)
                         self._key_down(key); self._held.add(key); pressed = True
                         if reg is not None:
-                            reg._pressed(key, self._token)               # rule 1: the key-down supersedes
+                            reg._pressed(key, self._token, self._gpid())   # rule 1: the key-down supersedes
+                            self._resent.pop(key, None)
             if pend is not None:
                 self.release_all()
                 return PulseResult(False, f"{key!r} conflicts with {sorted(pend - {key})[0]!r}, whose key-up may not have "
@@ -793,14 +932,15 @@ class InputEngine:
             reg = self.registry
             with reg.lock if reg is not None else nullcontext():     # the key-event lock (order: _lock, registry)
                 if reg is not None:
-                    pend = pending_conflict(keys, reg.pending)      # rule 4: fails closed, nothing pressed
+                    pend = pending_conflict(keys, reg.keys(self._gpid()))   # rule 4: fails closed
                 if pend is None:
                     for k in sorted(keys):
                         if k not in self._held:
                             try:
                                 self._key_down(k); self._held.add(k); new.append(k)
                                 if reg is not None:
-                                    reg._pressed(k, self._token)    # rule 1: the key-down supersedes
+                                    reg._pressed(k, self._token, self._gpid())   # rule 1: the key-down supersedes
+                                    self._resent.pop(k, None)
                             except InputRefused as e:            # S1 gate / input owner: nothing pressed
                                 refused = e; break
                     if refused is None:
@@ -883,7 +1023,9 @@ class InputEngine:
                     self._held.discard(key)
                 fg1, after = self._front()
                 reason = RAISED if err is not None else AWAY if not before else CHANGED if not after else None
-                reg._released(key, self._token, reason)
+                reg._released(key, self._token, reason, self._gpid())
+                if reason in (AWAY, CHANGED):
+                    self._episode = False                        # the game left the front (MINOR-2: a new episode)
                 if reason is not None:
                     ev = (key, reason, fg0, fg1, err)
         if ev is not None:
@@ -911,9 +1053,11 @@ class InputEngine:
 _ENGINE = InputEngine                                            # the stop-path helpers' class (bound once)
 
 
-def _elevated_pid(pid):
-    """True / False, or None if it cannot be determined. An elevated process can't be inspected from a normal one,
-    which is reported as True (that is exactly the case where input would be blocked)."""
+def _token_state(pid):
+    """'elevated' / 'normal' (the token's TokenElevation), 'unreadable' (OpenProcessToken failed - typically an
+    elevated process seen from a normal one, but not proven), or None (the process cannot be opened or the token not
+    read). The one Win32 inspection behind _elevated_pid (the gate) and PinnedGame.category (the evidence; review
+    MINOR-1)."""
     k, a = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
     k.OpenProcess.restype = wintypes.HANDLE
     h = k.OpenProcess(0x1000, False, pid)                       # PROCESS_QUERY_LIMITED_INFORMATION
@@ -922,14 +1066,26 @@ def _elevated_pid(pid):
     try:
         tok = wintypes.HANDLE()
         if not a.OpenProcessToken(h, 0x0008, ctypes.byref(tok)):
-            return True
-        val, n = wintypes.DWORD(), wintypes.DWORD()
-        if not a.GetTokenInformation(tok, 20, ctypes.byref(val), 4, ctypes.byref(n)):   # TokenElevation
-            return None
-        k.CloseHandle(tok)
-        return bool(val.value)
+            return "unreadable"
+        try:
+            val, n = wintypes.DWORD(), wintypes.DWORD()
+            if not a.GetTokenInformation(tok, 20, ctypes.byref(val), 4, ctypes.byref(n)):   # TokenElevation
+                return None
+            return "elevated" if val.value else "normal"
+        finally:
+            k.CloseHandle(tok)
     finally:
         k.CloseHandle(h)
+
+
+_GATE_DECISION = {"elevated": True, "normal": False, "unreadable": True}
+
+
+def _elevated_pid(pid):
+    """True / False, or None if it cannot be determined. An elevated process can't be inspected from a normal one,
+    which is reported as True (that is exactly the case where input would be blocked). The decision is unchanged by
+    review MINOR-1 (only the evidence category tells 'unreadable' apart)."""
+    return _GATE_DECISION.get(_token_state(pid))
 
 
 def input_blocked_reason(hwnd, process_name=None):
