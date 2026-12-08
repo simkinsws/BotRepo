@@ -62,11 +62,13 @@
   --ds-accent-fill: linear-gradient(180deg, #A334F0 0%, #7925D0 48%, #4B168E 100%);
   --ds-accent-fill-inner: inset 0 1px 1px rgba(255, 255, 255, 0.35), inset 0 -2px 5px rgba(33, 4, 69, 0.45);
   --ds-accent-fill-inner-hover: inset 0 1px 1px rgba(255, 255, 255, 0.42);
-  --ds-accent-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.02));
-  --ds-glow-accent: 0 0 12px rgba(168, 85, 247, 0.24);
-  --ds-glow-accent-hover: 0 0 16px rgba(168, 85, 247, 0.38);
-  --ds-glow-accent-tab: 0 0 14px rgba(168, 85, 247, 0.32);
-  --ds-glow-accent-nav: 0 0 9px rgba(168, 85, 247, 0.22);
+  --ds-accent-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06) 70%, rgba(255, 255, 255, 0.02));
+  --ds-glow-accent: 0 0 14px rgba(168, 85, 247, 0.34), 0 0 2px rgba(216, 180, 254, 0.35);
+  --ds-glow-accent-hover: 0 0 18px rgba(168, 85, 247, 0.48), 0 0 2px rgba(216, 180, 254, 0.45);
+  --ds-glow-accent-tab: 0 0 16px rgba(168, 85, 247, 0.42), 0 0 2px rgba(216, 180, 254, 0.4);
+  --ds-glow-accent-nav: 0 0 14px rgba(168, 85, 247, 0.36), 0 0 2px rgba(216, 180, 254, 0.35);
+  /* a soft light in the icon's own colour (card header icons); decoration only, never the carrier of meaning */
+  --ds-icon-glow: drop-shadow(0 0 6px color-mix(in srgb, currentColor 55%, transparent));
   --ds-glow-accent-soft: 0 0 10px rgba(168, 85, 247, 0.22);
   --ds-glow-accent-card: 0 0 14px rgba(168, 85, 247, 0.28);
   --ds-hover-brightness: 1.1;
@@ -130,40 +132,59 @@
   --ds-press-shift: translateY(1px);
 
   /* ---------------------------------------------------------------------------------------------- surfaces and depth */
-  /* the host shell's ambient light */
+  /* the host shell's ambient light: a deep navy base lit in purple from the lower left, the bottom edge and the
+     upper right (reference screenshots), static */
   --ds-ambient-bg:
-    radial-gradient(ellipse at 0% 95%, rgba(109, 40, 217, 0.27), transparent 40%),
-    radial-gradient(ellipse at 78% 0%, rgba(88, 28, 135, 0.17), transparent 40%),
-    radial-gradient(ellipse at 100% 100%, rgba(76, 29, 149, 0.1), transparent 45%),
-    #080A17;
-  --ds-sidebar-bg: linear-gradient(180deg, rgba(16, 17, 34, 0.94), rgba(16, 17, 34, 0.74));
-  /* depth level 1, card: a layered surface with an inner highlight and a soft drop shadow */
+    radial-gradient(55% 60% at 0% 100%, rgba(124, 45, 230, 0.36), transparent 70%),
+    radial-gradient(48% 34% at 52% 108%, rgba(109, 40, 217, 0.22), transparent 72%),
+    radial-gradient(42% 42% at 88% -6%, rgba(98, 34, 160, 0.24), transparent 72%),
+    radial-gradient(36% 40% at 104% 96%, rgba(76, 29, 149, 0.16), transparent 72%),
+    #060818;
+  /* the navigation rail: dark at the top, a purple glow rising from the bottom */
+  --ds-sidebar-bg:
+    radial-gradient(170% 46% at 26% 80%, rgba(118, 24, 232, 0.74), transparent 74%),
+    radial-gradient(130% 26% at 0% 102%, rgba(84, 30, 170, 0.55), transparent 76%),
+    linear-gradient(180deg, rgba(12, 13, 30, 0.97) 0%, rgba(14, 13, 35, 0.95) 48%, rgba(22, 12, 54, 0.93) 100%);
+  --ds-sidebar-edge: inset -1px 0 0 rgba(150, 120, 255, 0.1), 6px 0 24px rgba(2, 3, 12, 0.35);
+  --ds-header-bg: linear-gradient(180deg, rgba(10, 11, 26, 0.86), rgba(8, 9, 22, 0.72));
+  /* depth level 1, card: a dark layered surface, lit violet along its top edge (border + inner line), with an inner
+     bottom shade, a dark outer outline and a soft drop shadow */
+  --ds-card-border: #2C2F55;
+  --ds-card-border-top: #464A7E;
   --ds-card-bg:
-    radial-gradient(130% 90% at 0% 0%, rgba(124, 58, 237, 0.07), transparent 52%),
-    linear-gradient(155deg, rgba(30, 33, 60, 0.96) 0%, rgba(17, 20, 39, 0.98) 50%, rgba(12, 15, 30, 0.98) 100%);
+    radial-gradient(120% 85% at 0% 0%, rgba(124, 58, 237, 0.1), transparent 55%),
+    radial-gradient(90% 60% at 100% 0%, rgba(67, 56, 202, 0.05), transparent 60%),
+    linear-gradient(180deg, rgba(23, 22, 58, 0.95) 0%, rgba(16, 17, 45, 0.96) 42%, rgba(13, 15, 40, 0.97) 100%);
   --ds-card-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    inset 0 -14px 24px -20px rgba(0, 0, 0, 0.5),
-    0 1px 1px rgba(0, 0, 0, 0.35),
-    0 8px 22px rgba(0, 0, 0, 0.3);
+    inset 0 1px 0 rgba(176, 168, 255, 0.13),
+    inset 0 -18px 30px -24px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(3, 4, 14, 0.7),
+    0 2px 2px rgba(0, 0, 0, 0.3),
+    0 12px 28px rgba(0, 0, 0, 0.38);
   /* depth level 2, inset / tile: one surface for inset panels, statistic tiles and selectable cards */
-  --ds-inset-bg: linear-gradient(160deg, rgba(30, 33, 58, 0.9), rgba(15, 18, 35, 0.9));
-  --ds-inset-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.24);
-  --ds-well-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --ds-inset-bg: linear-gradient(180deg, rgba(30, 32, 62, 0.92) 0%, rgba(18, 20, 42, 0.94) 55%, rgba(13, 15, 33, 0.95) 100%);
+  --ds-inset-shadow: inset 0 1px 0 rgba(176, 168, 255, 0.11), inset 0 -8px 14px -10px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(3, 4, 14, 0.5),
+    0 3px 8px rgba(0, 0, 0, 0.3);
+  --ds-well-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 -1px 0 rgba(176, 168, 255, 0.05);
   /* depth level 3, popover: menus, dialogs, toasts and tooltips */
-  --ds-popover-bg: linear-gradient(160deg, #22263F, #14172B);
-  --ds-popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-  --ds-toast-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --ds-popover-bg: linear-gradient(180deg, #24284A, #15182E);
+  --ds-popover-shadow: inset 0 1px 0 rgba(176, 168, 255, 0.12), 0 12px 32px rgba(0, 0, 0, 0.55);
+  --ds-toast-shadow: inset 0 1px 0 rgba(176, 168, 255, 0.12), 0 10px 28px rgba(0, 0, 0, 0.5);
   --ds-tooltip-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  --ds-dialog-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 18px rgba(168, 85, 247, 0.12);
+  --ds-dialog-shadow: inset 0 1px 0 rgba(176, 168, 255, 0.14), 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 22px rgba(168, 85, 247, 0.16);
   --ds-backdrop: rgba(3, 5, 14, 0.76);
-  --ds-sticky-bg: linear-gradient(180deg, rgba(22, 25, 46, 0.97), rgba(13, 15, 31, 0.98));
-  --ds-sticky-shadow: 0 -8px 20px rgba(4, 5, 14, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ds-sticky-bg:
+    radial-gradient(60% 140% at 50% 120%, rgba(124, 58, 237, 0.12), transparent 70%),
+    linear-gradient(180deg, rgba(22, 23, 50, 0.97), rgba(11, 12, 30, 0.98));
+  --ds-sticky-shadow: 0 -8px 20px rgba(4, 5, 14, 0.55), 0 0 0 1px rgba(3, 4, 14, 0.6), inset 0 1px 0 rgba(176, 168, 255, 0.12);
 
   /* ---------------------------------------------------------------------------------------------- controls */
-  --ds-btn-secondary-bg: linear-gradient(180deg, #22263E, #14172B);
-  --ds-btn-secondary-bg-hover: linear-gradient(180deg, #2E3350, #1D2138);
-  --ds-btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 5px rgba(0, 0, 0, 0.18);
+  --ds-btn-secondary-bg: linear-gradient(180deg, #262A48 0%, #1A1D37 52%, #12142B 100%);
+  --ds-btn-secondary-bg-hover: linear-gradient(180deg, #313659 0%, #222644 52%, #181B35 100%);
+  --ds-btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 -2px 4px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(3, 4, 14, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+  /* the glossy reflection on the upper half of every filled button (the accent fill has its own, --ds-accent-sheen) */
+  --ds-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015));
   --ds-btn-danger-bg: linear-gradient(180deg, #4A1726, #2A0D18);
   --ds-btn-danger-bg-hover: linear-gradient(180deg, #5C1C2F, #33101D);
   --ds-btn-danger-fg: #FFD5DC;
@@ -180,9 +201,9 @@
   --ds-btn-warning-bg-hover: linear-gradient(180deg, #574213, #31250A);
   --ds-btn-warning-fg: #FFF1C7;
   --ds-btn-warning-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 10px rgba(251, 191, 36, 0.14);
-  --ds-tab-bg: linear-gradient(180deg, #1A1D33, #111426);
-  --ds-tab-bg-hover: linear-gradient(180deg, #22263E, #161A2E);
-  --ds-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --ds-tab-bg: linear-gradient(180deg, #1C1F3B 0%, #13152E 55%, #0F1126 100%);
+  --ds-tab-bg-hover: linear-gradient(180deg, #252946 0%, #1A1D38 55%, #14172E 100%);
+  --ds-tab-shadow: inset 0 1px 0 rgba(176, 168, 255, 0.1), inset 0 -2px 4px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(3, 4, 14, 0.5);
   --ds-switch-track: #1A1D31;
   --ds-switch-on-bg: linear-gradient(180deg, #A334F0, #6D28D9);
   --ds-switch-on-shadow: 0 0 10px rgba(168, 85, 247, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
@@ -237,9 +258,12 @@
   --ds-fs-card-title: 17px;
   --ds-fs-section: 15px;
   --ds-fs-text: 14px;
-  --ds-fs-button: 13px;
+  --ds-fs-tab: 15px;
+  --ds-fs-button: 14px;
   --ds-fs-desc: 12px;
-  --ds-fs-key: 12px;
+  /* keycap legends: a word ("Esc", "Shift") and a single character ("W", "7", "↑"), drawn as on a real keycap */
+  --ds-fs-key: 14px;
+  --ds-fs-key-glyph: 17px;
   --ds-fs-meta: 11px;
   --ds-fs-stat: 24px;
   /* the fixed scale; 11px is the minimum. --ds-fs-tiny (10px) is allowed only at the four documented keyboard places
@@ -293,16 +317,23 @@
   --ds-z-dialog-popover: 60;
 
   /* ---------------------------------------------------------------------------------------------- feature: keyboard mapping */
-  /* keycaps (spec 7.4): light from above, tinted in the category colour when assigned */
+  /* keycaps (spec 7.4): a sculpted cap lit from above (a bright rim at the top, a darker skirt at the bottom, a glossy
+     upper face, a drop shadow below); tinted and lit in the category colour when assigned (--ds-cat-rim, --ds-cat-key-*) */
   --ds-km-key-h: 38px;
-  --ds-km-key-border: #484D69;
-  --ds-km-key-bg: linear-gradient(180deg, #2A2E48 0%, #1B1E34 54%, #111426 100%);
-  --ds-km-key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -2px 0 rgba(0, 0, 0, 0.3), 0 2px 3px rgba(0, 0, 0, 0.45);
-  --ds-km-key-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.015));
-  --ds-km-key-sheen-radius: calc(var(--ds-radius-key) - 1px) calc(var(--ds-radius-key) - 1px) 3px 3px;
-  --ds-km-key-tint: 0.26;
-  --ds-km-key-glow: 0.34;
-  --ds-km-key-label-assigned: rgba(244, 245, 252, 0.94);
+  --ds-km-key-border: #444873;
+  --ds-km-key-border-top: #61668F;
+  --ds-km-key-border-bottom: #2E3052;
+  --ds-km-key-bg: linear-gradient(180deg, #2E3052 0%, #23253F 34%, #181A32 70%, #101125 100%);
+  --ds-km-key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -3px 0 rgba(4, 5, 16, 0.55), inset 0 -4px 6px -2px rgba(0, 0, 0, 0.35),
+    0 2px 0 rgba(2, 3, 10, 0.85), 0 3px 6px rgba(0, 0, 0, 0.5);
+  --ds-km-key-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 55%, rgba(255, 255, 255, 0.01) 100%);
+  --ds-km-key-sheen-radius: calc(var(--ds-radius-key) - 1px) calc(var(--ds-radius-key) - 1px) 40% 40% / calc(var(--ds-radius-key) - 1px) calc(var(--ds-radius-key) - 1px) 6px 6px;
+  --ds-km-key-hover-border: #8A8FBC;
+  --ds-km-key-legend: #E9EBF8;
+  --ds-km-key-legend-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+  --ds-km-key-tint: 0.24;
+  --ds-km-key-glow: 0.56;
+  --ds-km-key-label-assigned: rgba(244, 245, 252, 0.96);
   --ds-km-key-reserved-border: #3E425B;
   --ds-km-key-reserved-bg: linear-gradient(180deg, #1D2033, #14172A);
   --ds-km-key-reserved-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -312,15 +343,19 @@
   --ds-km-warn-bg: #2A0D18;
   --ds-km-warn-shadow: 0 0 0 1.5px #14060C, 0 0 6px rgba(251, 82, 108, 0.6);
   --ds-km-mini-radius: 4px;
-  --ds-km-pill-bg: #20243A;
-  --ds-km-pill-border: #626887;
-  --ds-km-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --ds-km-pill-conflict-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 8px rgba(251, 82, 108, 0.45);
-  --ds-km-chip-bg: linear-gradient(180deg, #1C1F36, #13162A);
-  --ds-km-chip-on-bg: linear-gradient(180deg, rgba(168, 85, 247, 0.32), rgba(109, 40, 217, 0.2));
-  --ds-km-chip-on-shadow: 0 0 10px rgba(168, 85, 247, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --ds-km-slot-bg: linear-gradient(180deg, #23273F, #121528);
-  --ds-km-slot-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.4);
+  /* a key pill is a small keycap: glossy face, bright rim, dark skirt */
+  --ds-km-pill-bg: linear-gradient(180deg, #2B2E4E 0%, #1D2039 55%, #15172D 100%);
+  --ds-km-pill-border: #676C96;
+  --ds-km-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), inset 0 -2px 0 rgba(4, 5, 16, 0.45), 0 1px 2px rgba(0, 0, 0, 0.5);
+  --ds-km-pill-conflict-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 -2px 0 rgba(40, 6, 16, 0.45), 0 0 9px rgba(251, 82, 108, 0.5);
+  --ds-km-chip-bg: linear-gradient(180deg, #1F2240 0%, #15182F 60%, #111329 100%);
+  --ds-km-chip-shadow: inset 0 1px 0 rgba(176, 168, 255, 0.1), 0 0 0 1px rgba(3, 4, 14, 0.45);
+  --ds-km-chip-on-bg: linear-gradient(180deg, rgba(168, 85, 247, 0.4), rgba(109, 40, 217, 0.24));
+  --ds-km-chip-on-shadow: 0 0 12px rgba(168, 85, 247, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --ds-km-slot-bg: linear-gradient(180deg, #292C4C 0%, #1A1C36 55%, #111329 100%);
+  --ds-km-slot-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -3px 0 rgba(4, 5, 16, 0.45), 0 0 0 1px rgba(3, 4, 14, 0.55),
+    0 3px 6px rgba(0, 0, 0, 0.45);
+  --ds-km-slot-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02));
   --ds-km-slot-plus: #5D6280;
   --ds-km-slot-conflict-shadow: inset 0 0 0 1px rgba(251, 82, 108, 0.55), 0 0 12px rgba(251, 82, 108, 0.5);
   --ds-km-item-success-glow: 0 0 10px rgba(45, 230, 160, 0.25);
@@ -329,8 +364,8 @@
   --ds-km-abrow-selected-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.4);
   --ds-km-abrow-conflict-bg: linear-gradient(90deg, rgba(251, 82, 108, 0.18), rgba(251, 82, 108, 0.08));
   --ds-km-abrow-conflict-shadow: inset 3px 0 0 #FB526C, inset 0 0 0 1px rgba(251, 82, 108, 0.9);
-  --ds-km-heading-icon-bg: linear-gradient(160deg, rgba(34, 211, 238, 0.14), rgba(34, 211, 238, 0.03));
-  --ds-km-heading-icon-shadow: 0 0 12px rgba(34, 211, 238, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ds-km-heading-icon-bg: linear-gradient(180deg, rgba(34, 211, 238, 0.2), rgba(14, 40, 70, 0.5) 60%, rgba(8, 14, 34, 0.9));
+  --ds-km-heading-icon-shadow: 0 0 16px rgba(34, 211, 238, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 10px rgba(34, 211, 238, 0.14);
   --ds-km-pcard-current-bg: linear-gradient(160deg, rgba(126, 46, 214, 0.32), rgba(40, 18, 72, 0.6) 55%, rgba(16, 14, 34, 0.9));
   --ds-km-pcard-current-shadow: 0 0 14px rgba(168, 85, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --ds-km-star-glow: drop-shadow(0 0 6px rgba(251, 191, 36, 0.45));
@@ -373,8 +408,10 @@
     --ds-fs-card-title: 16px;
     --ds-fs-section: 14px;
     --ds-fs-text: 13px;
+    --ds-fs-tab: 13px;
     --ds-fs-button: 12px;
-    --ds-fs-key: 11px;
+    --ds-fs-key: 13px;
+    --ds-fs-key-glyph: 15px;
     --ds-fs-stat: 20px;
     --ds-control-sm: 28px;
     --ds-control-md: 34px;
@@ -405,16 +442,27 @@
 .ds-root .km-swatch--conflict { --ds-cat: var(--ds-conflict); --ds-cat-rgb: var(--ds-conflict-rgb); }
 .ds-root [data-cat],
 .ds-root .km-swatch--conflict {
-  --ds-cat-key-bg: linear-gradient(180deg, rgba(var(--ds-cat-rgb), var(--ds-km-key-tint)), rgba(var(--ds-cat-rgb), 0.08) 60%, rgba(12, 16, 32, 0.9));
-  --ds-cat-key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 10px rgba(var(--ds-cat-rgb), 0.16), inset 0 -2px 0 rgba(0, 0, 0, 0.3),
-    0 0 11px rgba(var(--ds-cat-rgb), var(--ds-km-key-glow));
-  --ds-cat-band: linear-gradient(90deg, rgba(var(--ds-cat-rgb), 0.12), rgba(var(--ds-cat-rgb), 0.015));
-  --ds-cat-icon-glow: drop-shadow(0 0 8px rgba(var(--ds-cat-rgb), 0.5));
-  --ds-cat-swatch-glow: 0 0 6px rgba(var(--ds-cat-rgb), 0.25);
-  --ds-cat-slot-bg: radial-gradient(circle at 50% 35%, rgba(var(--ds-cat-rgb), 0.22), rgba(13, 16, 33, 0.95) 70%);
-  --ds-cat-slot-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 8px rgba(var(--ds-cat-rgb), 0.2);
-  --ds-cat-item-bg: radial-gradient(circle at 50% 35%, rgba(var(--ds-cat-rgb), 0.2), rgba(13, 16, 33, 0.95) 70%);
-  --ds-cat-card-bg: linear-gradient(160deg, rgba(var(--ds-cat-rgb), 0.16), rgba(12, 15, 30, 0.92) 70%);
-  --ds-cat-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 10px rgba(var(--ds-cat-rgb), 0.12);
-  --ds-cat-card-hover: 0 0 14px rgba(var(--ds-cat-rgb), 0.25);
+  /* the rim of a lit cap: the category colour mixed toward white */
+  --ds-cat-rim: color-mix(in srgb, var(--ds-cat) 86%, #FFFFFF);
+  --ds-cat-key-bg:
+    linear-gradient(180deg, rgba(var(--ds-cat-rgb), var(--ds-km-key-tint)) 0%, rgba(var(--ds-cat-rgb), 0.07) 50%, rgba(var(--ds-cat-rgb), 0.16) 100%),
+    linear-gradient(180deg, #171A36 0%, #0C0E22 100%);
+  --ds-cat-key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 10px rgba(var(--ds-cat-rgb), 0.5), inset 0 -3px 0 rgba(0, 0, 0, 0.32),
+    0 0 0 1px rgba(var(--ds-cat-rgb), 0.24), 0 0 14px rgba(var(--ds-cat-rgb), var(--ds-km-key-glow)), 0 2px 0 rgba(2, 3, 10, 0.8);
+  --ds-cat-band: linear-gradient(90deg, rgba(var(--ds-cat-rgb), 0.18), rgba(var(--ds-cat-rgb), 0.06) 45%, rgba(var(--ds-cat-rgb), 0.01));
+  --ds-cat-icon-glow: drop-shadow(0 0 6px rgba(var(--ds-cat-rgb), 0.6));
+  --ds-cat-swatch-glow: 0 0 7px rgba(var(--ds-cat-rgb), 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --ds-cat-slot-bg:
+    radial-gradient(circle at 50% 38%, rgba(var(--ds-cat-rgb), 0.3), transparent 72%),
+    linear-gradient(180deg, #1D2040 0%, #0F1128 100%);
+  --ds-cat-slot-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 10px rgba(var(--ds-cat-rgb), 0.24), inset 0 -3px 0 rgba(0, 0, 0, 0.3),
+    0 0 0 1px rgba(3, 4, 14, 0.55), 0 0 12px rgba(var(--ds-cat-rgb), 0.32);
+  --ds-cat-item-bg:
+    radial-gradient(circle at 50% 38%, rgba(var(--ds-cat-rgb), 0.26), transparent 72%),
+    linear-gradient(180deg, #1D2040 0%, #0F1128 100%);
+  --ds-cat-card-bg: linear-gradient(160deg, rgba(var(--ds-cat-rgb), 0.2), rgba(var(--ds-cat-rgb), 0.05) 45%, rgba(12, 14, 30, 0.94) 75%);
+  --ds-cat-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(3, 4, 14, 0.5), 0 0 12px rgba(var(--ds-cat-rgb), 0.16);
+  --ds-cat-card-hover: 0 0 16px rgba(var(--ds-cat-rgb), 0.32);
+  /* a category box (inspector group, bindings category): its edge and header band in the category colour */
+  --ds-cat-box-shadow: inset 0 1px 0 rgba(var(--ds-cat-rgb), 0.22), 0 0 0 1px rgba(3, 4, 14, 0.45), 0 0 10px rgba(var(--ds-cat-rgb), 0.08);
 }

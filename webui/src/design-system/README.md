@@ -46,18 +46,21 @@ never reach it.
 | Accent | `--ds-accent*`, `--ds-accent-fill`, `--ds-glow-accent-*` | ONE accent fill: the primary button, the active tab and the active navigation item |
 | Semantic | `--ds-info*`, `--ds-blue*`, `--ds-success*`, `--ds-warning*`, `--ds-danger*`, `--ds-conflict*`, `--ds-error-text` | red is reserved for conflicts, errors, danger and emergency (U4) |
 | Stale (U3) | `--ds-stale`, `--ds-stale-rgb` | neutral grey (7.4 : 1), always with the word "Stale" and / or a clock icon |
-| Categories | `--ds-cat-movement / combat / potions / skills / app / unassigned / reserved` (+ `-rgb`) | Combat is coral `#FF7F50` (U4), never the danger red; `[data-cat]` sets `--ds-cat` / `--ds-cat-rgb` |
+| Categories | `--ds-cat-movement / combat / potions / skills / app / unassigned / reserved` (+ `-rgb`) | Combat is coral `#FF7F50` (U4), never the danger red; `[data-cat]` sets `--ds-cat` / `--ds-cat-rgb` and the derived `--ds-cat-rim` (the lit rim of an assigned keycap, `color-mix()`) and `--ds-cat-*` surfaces |
 | Disabled | `--ds-disabled-bg / border / fg` | one neutral set, no opacity; label 5.3 : 1 |
 | Focus | `--ds-focus-ring`, `--ds-focus-offset` | 2px `#C084FC`, offset 2px; 6.9 : 1 on a card |
-| Surfaces | `--ds-card-*`, `--ds-inset-*`, `--ds-popover-*`, `--ds-well-shadow`, `--ds-sticky-*`, `--ds-backdrop`, `--ds-*-shadow` | three depths: card, inset, popover |
+| Surfaces | `--ds-card-*`, `--ds-inset-*`, `--ds-popover-*`, `--ds-well-shadow`, `--ds-sticky-*`, `--ds-backdrop`, `--ds-*-shadow` | three depths: card, inset, popover; a card has a lighter top edge (`--ds-card-border-top`) |
+| Shell | `--ds-ambient-bg`, `--ds-sidebar-bg`, `--ds-sidebar-edge`, `--ds-header-bg` | the ambient purple light behind the cards; the header lets it through |
 | Controls | `--ds-btn-*`, `--ds-tab-*`, `--ds-switch-*`, `--ds-check-*`, `--ds-tooltip-bg`, `--ds-scroll-*` | |
 | Sizes | `--ds-control-sm / md / lg` (30 / 38 / 42; compact 28 / 34 / 34), `--ds-btn-pad-*`, `--ds-tab-h`, `--ds-nav-h` | one height per size |
 | Radii | `--ds-radius-xs … 2xl`, `-pill`, `-round`, `-key`, `-tag`, `-control-sm` | |
-| Type | `--ds-font-family`, `--ds-font-mono`, `--ds-fw-*`, `--ds-lh-*`, roles `--ds-fs-page-title / card-title / section / text / button / desc / key / meta / stat`, scale `--ds-fs-xs … display` | 11px minimum; `--ds-fs-tiny` (10px) only at the four places below |
-| Icons, spacing | `--ds-icon-xs … 2xl`, `--ds-icon-stroke`, `--ds-space-1 … 8`, `--ds-gap`, `--ds-card-pad` | |
+| Type | `--ds-font-family`, `--ds-font-mono`, `--ds-fw-*`, `--ds-lh-*`, roles `--ds-fs-page-title / card-title / section / text / tab / button / desc / key / key-glyph / meta / stat`, scale `--ds-fs-xs … display` | 11px minimum; `--ds-fs-tiny` (10px) only at the four places below |
+| Icons, spacing | `--ds-icon-xs … 2xl`, `--ds-icon-stroke`, `--ds-icon-glow`, `--ds-space-1 … 8`, `--ds-gap`, `--ds-card-pad` | `--ds-icon-glow`: a card header icon's soft light in its own colour (`color-mix()`, decoration only) |
 | Motion | `--ds-dur-fast / base / slow`, `--ds-ease`, `--ds-dur-none` | reduced motion uses `--ds-dur-none` |
 | Layers | `--ds-z-*` | see the layer scale |
 | Feature | `--ds-km-*` | Keyboard Mapping only (keycaps, pills, chips, slots, stat tiles, capture, demo art) |
+
+Two derived tokens (`--ds-cat-rim`, `--ds-icon-glow`) use CSS `color-mix()`, which needs Chromium 111 or later (Qt WebEngine 6.6 or later).
 
 ## Components
 
