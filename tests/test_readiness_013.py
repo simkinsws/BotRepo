@@ -430,32 +430,38 @@ class TestFeetNameDependency(unittest.TestCase):
     def name_y(self, p, head_top):
         return head_top + p.character.feet_offset + p.character.name_dy  # the name centre on the screen
 
-    def test_name_first_with_feet_zero_then_feet(self):
+    def test_feet_then_name_then_feet_again(self):
+        """Feet first: with the feet still 0 the name check (0.1.3 W2a) refuses the name tag ('Set the feet point
+        first', tests/test_calibration_checks). Then the name; a later feet change moves name_dy by the same amount, so
+        the name keeps its place under the head (E3)."""
         frame = name_scene(self.CHAR)
         p0 = replace(S.profile(), character=replace(S.profile().character, feet_offset=0))
         fl = self.flow(p0, frame)
-        fl.target = "char_name"; fl.select_rect(*self.name_rect())
-        self.assertFalse(fl.apply().error)
         head_top = 400 + S.HEAD[1]
+        first_feet = 30                                                   # in FEET_RANGE, but 32 px above the feet
+        fl.target = "char_feet"; fl.select_point(self.feet_point()[0], head_top + first_feet)
+        self.assertFalse(fl.apply().error)
+        fl.target = "char_name"; fl.select_rect(*self.name_rect())
+        say = fl.apply()
+        self.assertFalse(say.error, say.text)
         first = fl.profile.character
-        self.assertEqual(first.feet_offset, 0)
-        self.assertGreater(first.name_dy, S.CHAR_FEET)                    # measured against feet 0 (0.1.2: 66)
+        self.assertEqual(first.feet_offset, first_feet)
         y0, dx0 = self.name_y(fl.profile, head_top), first.name_dx
         fl.target = "char_feet"; fl.select_point(*self.feet_point())
         say = fl.apply()
-        self.assertFalse(say.error)
+        self.assertFalse(say.error, say.text)
         c = fl.profile.character
         self.assertEqual(c.feet_offset, S.CHAR_FEET)
-        self.assertEqual(c.name_dy, first.name_dy - S.CHAR_FEET)          # moved by the same 62 px
+        self.assertEqual(c.name_dy, first.name_dy - (S.CHAR_FEET - first_feet))   # moved by the same 32 px
         self.assertEqual(self.name_y(fl.profile, head_top), y0)           # the same screen position
         self.assertEqual(c.name_dx, dx0)
         self.assertIn("name tag keeps its place", say.text)
         fl.undo()                                                         # Undo restores both together
-        self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (0, first.name_dy))
-        # the same result in the other order (feet first, then the name)
+        self.assertEqual((fl.profile.character.feet_offset, fl.profile.character.name_dy), (first_feet, first.name_dy))
+        # the same result as the feet set right at once, then the name
         fl2 = self.flow(p0, frame)
-        fl2.target = "char_feet"; fl2.select_point(*self.feet_point()); fl2.apply()
-        fl2.target = "char_name"; fl2.select_rect(*self.name_rect()); fl2.apply()
+        fl2.target = "char_feet"; fl2.select_point(*self.feet_point()); self.assertFalse(fl2.apply().error)
+        fl2.target = "char_name"; fl2.select_rect(*self.name_rect()); self.assertFalse(fl2.apply().error)
         self.assertEqual((fl2.profile.character.feet_offset, fl2.profile.character.name_dy), (c.feet_offset, c.name_dy))
 
     def test_installed_shape_66_then_feet_60(self):

@@ -160,6 +160,10 @@ class TestCalibrationGolden(unittest.TestCase):
         self.assertEqual(st["selection"], [1, 2, 30, 9])
         h["calib.test"]({})
         self.assertFalse(ctx.pushes[-1][1]["frame"]["raw"])                 # the Test drawing (display only)
+        m = ctx.pushes[-1][1]["message"]                                    # 0.1.3 W2a: its text, and its data
+        self.assertTrue(m["text"].startswith("Capture: OK")); self.assertFalse(m["error"])
+        self.assertEqual(set(m["result"]), {"status", "player", "name", "hp", "mp", "frame_size"})
+        self.assertEqual(m["result"]["player"]["facing"], "left")
 
     def test_frame_wider_than_the_limit_is_scaled_for_the_page(self):
         uri, scale = CC.png_uri(np.zeros((10, 4000, 3), np.uint8), CC.MAX_FRAME_W)
@@ -270,6 +274,252 @@ class TestCalibrationValidation(unittest.TestCase):
         self.assertIsNone(sc.calib); self.assertEqual(c.saved, [])
         h["calib.state"]({})
         self.assertEqual(ctx.pushes[-1], ("calib", {"open": False}))
+
+    def test_a_refused_head_box_reaches_the_page_with_its_count(self):
+        """0.1.3 W2a: the head check's refusal: its text and its numbers in the message, nothing asked or changed."""
+        from tests.test_calibration_checks import tiled
+        frame = tiled(S.sprite(7, 15, 15), 12)
+        h, sc, c, ctx, log = make(Profile(name="fresh"), frames=[frame])
+        h["calib.open"]({})
+        h["calib.target"]({"key": "char_left"}); h["calib.rect"]({"x1": 100, "y1": 100, "x2": 115, "y2": 115})
+        h["calib.apply"]({})
+        m = ctx.state("calib")["message"]
+        self.assertTrue(m["error"]); self.assertIn("looks like 11 other place(s)", m["text"])
+        self.assertEqual(m["check"], {"kind": "head_alike", "places": 12, "max_places": 8})
+        self.assertEqual(log, []); self.assertEqual(sc.calib.flow.profile.templates, {})
+
+
+# ------------------------------------------------------------------------------------------ live check (0.1.3 W2a)
+class LiveWorker:
+    """The VisionWorker's surface calib.live reads (running, latest(), engine), on a REAL PerceptionEngine."""
+
+    def __init__(self, engine):
+        self.engine, self.running, self.result = engine, True, None
+
+    def latest(self):
+        return self.result
+
+    def feed(self, img):
+        from msbot.capture import _frame
+        from msbot.observation import CaptureStatus
+        o = self.engine.process(_frame(img, CaptureStatus.OK, "test"))
+        self.result = SimpleNamespace(obs=o, image=img, annotated=None, fps=0.0)
+        return o
+
+
+LIVE_PAYLOAD = {"connected", "frame_id", "age_ms", "status", "player", "name", "name_dx_learned",
+                "templates_current", "check"}
+
+
+def live_setup():
+    """A connected controller whose engine IS the worker's engine (as MainWindow.start wires them)."""
+    from msbot.config import character_key
+    from msbot.engine import PerceptionEngine
+    from tests.test_name_tag import name_template
+    prof = S.profile().with_template(character_key("name"), name_template())
+    eng = PerceptionEngine(prof)
+    w = LiveWorker(eng)
+    h, sc, c, ctx, log = make(prof, worker=w)
+    c.engine = eng
+    return h, sc, c, ctx, w
+
+
+def live_scene(facing):
+    from tests.test_name_tag import scene as name_scene
+    return name_scene((640, 400, facing))
+
+
+class TestLiveCheck(unittest.TestCase):
+    def test_refused_when_not_connected_and_nothing_sent(self):
+        class Broken:                                                         # its state cannot even be read
+            @property
+            def running(self):
+                raise RuntimeError("gone")
+        h, sc, c, ctx, _ = make(S.profile())                                   # no worker
+        for worker in (None, SimpleNamespace(running=False, latest=lambda: None), Broken()):
+            c.worker = worker
+            with self.subTest(worker=worker), self.assertRaises(Rejected) as r:
+                h["calib.live"]({})
+            self.assertIn("Connect to the game first", str(r.exception))
+        with self.assertRaises(Rejected):
+            h["calib.live_done"]({})
+        self.assertEqual(ctx.pushes, [])
+        ctx.controller = None                                                 # no map open
+        with self.assertRaises(Rejected):
+            h["calib.live"]({})
+
+    def test_bad_arguments_are_refused(self):
+        h, sc, c, ctx, w = live_setup()
+        for a in ({"x": 1}, {"reset": "yes"}, {"reset": 1}):
+            with self.subTest(a=a), self.assertRaises(Rejected):
+                h["calib.live"](a)
+        with self.assertRaises(Rejected):
+            h["calib.live_done"]({"summary": "text"})                        # the page sends no text to the log
+        self.assertEqual(ctx.pushes, [])
+
+    def test_payload_counts_per_facing_and_learned_offsets(self):
+        h, sc, c, ctx, w = live_setup()
+        h["calib.live"]({})                                                   # connected, nothing computed yet
+        p = ctx.pushes[-1]
+        self.assertEqual((p[0], set(p[1])), ("calib_live", LIVE_PAYLOAD))
+        self.assertIsNone(p[1]["player"]); self.assertIsNone(p[1]["frame_id"])
+        for facing in ("left",) * 4 + ("right",) * 3:
+            w.feed(live_scene(facing))
+            h["calib.live"]({})
+            h["calib.live"]({})                                               # the same frame twice: counted once
+        out = ctx.pushes[-1][1]
+        self.assertEqual(set(out), LIVE_PAYLOAD)
+        self.assertTrue(out["connected"]); self.assertTrue(out["templates_current"])
+        self.assertEqual(out["status"], "OK")
+        self.assertEqual(set(out["player"]), {"facing", "x", "top", "feet_y", "confidence", "status"})
+        self.assertEqual(out["player"]["facing"], "right")
+        self.assertEqual(set(out["name"]), {"x", "y", "dx"})
+        self.assertGreaterEqual(out["age_ms"], 0)
+        # the first frame seen with these templates is not counted (it may come from before a hand-over)
+        self.assertEqual(out["check"], {"frames": 6, "found_left": 3, "found_right": 3, "other": 0, "ambiguous": 0,
+                                        "name_left": 3, "name_right": 3})
+        self.assertEqual(out["name_dx_learned"], {"left": 0.5, "right": -0.5, "n_left": 4, "n_right": 3})
+        h["calib.live"]({"reset": True})                                      # begin again
+        self.assertEqual(ctx.pushes[-1][1]["check"]["frames"], 0)
+
+    def test_learned_offsets_need_the_engines_three_values(self):
+        h, sc, c, ctx, w = live_setup()
+        for facing in ("left", "left", "right"):
+            w.feed(live_scene(facing))
+        h["calib.live"]({})
+        self.assertEqual(ctx.pushes[-1][1]["name_dx_learned"], {"left": None, "right": None, "n_left": 2,
+                                                                "n_right": 1})
+
+    def test_done_writes_one_text_line(self):
+        h, sc, c, ctx, w = live_setup()
+        for facing in ("left",) * 4 + ("right",) * 3:
+            w.feed(live_scene(facing)); h["calib.live"]({})
+        with self.assertLogs("msbot.ui.calibration_commands", "INFO") as cm:
+            self.assertEqual(h["calib.live_done"]({}), "live check recorded in the log")
+        self.assertEqual(len(cm.records), 1)
+        line = cm.records[0].getMessage()
+        self.assertEqual(line, "CALIBRATION_LIVE_CHECK profile='test' frames=6 head_found_left=3 head_found_right=3 "
+                               "other=0 ambiguous=0 name_found_left=3 name_found_right=3 name_dx_left=+0.5 (n=4) "
+                               "name_dx_right=-0.5 (n=3) name_dx_asymmetry_l_minus_r=1.0")
+        self.assertEqual(ctx.pushes[-1][0], "calib_live"); self.assertTrue(ctx.pushes[-1][1]["recorded"])
+        with self.assertRaises(Rejected):
+            h["calib.live_done"]({})                                          # recorded once; the counts began again
+
+    def test_never_raises_on_odd_engine_state(self):
+        h, sc, c, ctx, w = live_setup()
+        w.feed(live_scene("left"))
+        odd = [SimpleNamespace(running=True, engine=None, latest=lambda: 1 / 0),
+               SimpleNamespace(running=True, engine=SimpleNamespace(), latest=lambda: object()),
+               SimpleNamespace(running=True, engine=SimpleNamespace(_name_dx={"left": ["x"], "right": None},
+                                                                    profile=None, _pending=None),
+                               latest=lambda: w.result)]
+        for worker in odd:
+            c.worker = worker
+            with self.subTest(worker=worker):
+                self.assertEqual(h["calib.live"]({}), "live result sent")
+                out = ctx.pushes[-1][1]
+                self.assertEqual(set(out), LIVE_PAYLOAD)
+                self.assertFalse(out["templates_current"])
+                self.assertEqual(out["check"]["frames"], 0)
+
+    def test_save_hands_the_new_templates_to_the_running_engine(self):
+        """calib.save -> the controller's profile and engine.set_profile on the engine the worker runs: the next frame
+        is processed with the saved templates. Frames from before the hand-over are never counted."""
+        h, sc, c, ctx, w = live_setup()
+        w.feed(live_scene("left")); h["calib.live"]({}); w.feed(live_scene("left")); h["calib.live"]({})
+        self.assertEqual(ctx.pushes[-1][1]["check"]["frames"], 1)
+        c.frames = [live_scene("left")]
+        h["calib.open"]({})
+        hx, hy = 640 + S.HEAD[0], 400 + S.HEAD[1]
+        h["calib.target"]({"key": "char_left"}); h["calib.rect"]({"x1": hx + 1, "y1": hy + 1, "x2": hx + 16,
+                                                                    "y2": hy + 16})
+        h["calib.apply"]({}); h["calib.save"]({})
+        saved = c.saved[0]
+        self.assertIs(c.engine, w.engine)
+        self.assertIs(w.engine._pending, saved)                               # handed over at the next frame
+        h["calib.live"]({})
+        out = ctx.pushes[-1][1]
+        self.assertFalse(out["templates_current"]); self.assertEqual(out["check"]["frames"], 0)   # a new check
+        w.feed(live_scene("left"))
+        self.assertIs(w.engine.profile, saved)
+        h["calib.live"]({})
+        out = ctx.pushes[-1][1]
+        self.assertTrue(out["templates_current"]); self.assertEqual(out["check"]["frames"], 0)
+        self.assertEqual(out["name_dx_learned"]["n_left"], 1)                 # learned again from the new head
+        w.feed(live_scene("left")); h["calib.live"]({})
+        self.assertEqual(ctx.pushes[-1][1]["check"], {"frames": 1, "found_left": 1, "found_right": 0, "other": 0,
+                                                      "ambiguous": 0, "name_left": 1, "name_right": 0})
+
+    def test_handlers_registered(self):
+        h, *_ = make(S.profile())
+        self.assertIn("calib.live", h); self.assertIn("calib.live_done", h)
+
+
+class TestLiveCheckOnTheRealWindow(unittest.TestCase):
+    """The save path on the REAL MainWindow (offscreen Qt, a looping synthetic source, its own VisionWorker thread;
+    no game, no input): after calib.save the running worker's engine works with the saved templates."""
+
+    def test_after_save_the_running_worker_uses_the_saved_templates(self):
+        import shutil
+        import tempfile
+        import time
+        from pathlib import Path
+        from PySide6.QtWidgets import QApplication
+        from msbot.config import ConfigStore, character_key
+        from msbot.ui.main_window import MainWindow
+        from tests.test_foundation import Src
+        from tests.test_name_tag import name_template
+
+        class Loop(Src):                                                      # the same frame, again and again
+            def __init__(self, image):
+                super().__init__([]); self.image = image
+
+            def grab(self):
+                self.images = [self.image]
+                return super().grab()
+        app = QApplication.instance() or QApplication([])
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        store = ConfigStore(d)
+        store.save_profile(S.profile().with_template(character_key("name"), name_template()))
+        store.save_app({"window_title": "MapleStory", "active_profile": "test"})
+        w = MainWindow(store, source_factory=lambda: Loop(live_scene("left")))
+
+        def close():
+            w.stop(); w.close(); w.deleteLater(); app.processEvents()
+        self.addCleanup(close)
+
+        def pump(cond, timeout=10):
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                app.processEvents(); time.sleep(0.01)
+                if cond():
+                    return True
+            return False
+        w.start()
+        self.assertTrue(pump(lambda: w.worker.latest() is not None))
+        self.assertIs(w.worker.engine, w.engine)                              # MainWindow.start: one engine
+        log = []
+        ctx = Ctx(w, FakePrompts(log))
+        h = CC.handlers(ctx, later=lambda fn: fn(), ticker=FakeTicker)
+        h["calib.open"]({})
+        hx, hy = 640 + S.HEAD[0], 400 + S.HEAD[1]
+        h["calib.target"]({"key": "char_left"})
+        h["calib.rect"]({"x1": hx + 1, "y1": hy + 1, "x2": hx + 16, "y2": hy + 16})
+        h["calib.apply"]({}); h["calib.save"]({})
+        self.assertEqual(ctx.state("calib").get("saved"), True, ctx.pushes[-1])
+        new = w.profile.template(character_key("left"))
+        self.assertEqual(new.shape, (15, 15, 3))
+
+        def live():
+            h["calib.live"]({})
+            return ctx.pushes[-1][1]
+        self.assertTrue(pump(lambda: live()["check"]["frames"] >= 3))
+        out = live()
+        self.assertTrue(out["templates_current"])
+        self.assertIs(w.worker.engine.profile.template(character_key("left")), new)   # the saved template runs
+        self.assertGreaterEqual(out["check"]["found_left"], 3)
+        self.assertEqual(out["player"]["facing"], "left")
+        self.assertTrue((store.load_profile("test")[0].template(character_key("left")) == new).all())   # and saved
 
 
 # ------------------------------------------------------------------------------------------ Monster Wizard

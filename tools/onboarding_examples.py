@@ -45,6 +45,7 @@ from msbot.config import CharacterConfig, MinimapConfig, Profile, character_key 
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.observation import Status  # noqa: E402
 from msbot.perception.auto_template import FEET_RANGE  # noqa: E402
+from msbot.perception.character import detect_character  # noqa: E402
 from msbot.perception.minimap import find_marker, find_minimap_rect  # noqa: E402
 from msbot.perception.name_tag import tight_to_text  # noqa: E402
 from msbot.perception.vitals import bar_percent  # noqa: E402
@@ -128,7 +129,7 @@ EXAMPLES = (
     Example("feet_bad_below", "feet", "char_feet", False, "left", CHAR_L, CHAR_SCALE, "feet_too_low", point=(504, 466)),
     # step "name": a box around the name tag only (the text is cut out automatically)
     Example("name_ok", "name", "char_name", True, "left", CHAR_L, CHAR_SCALE, "name_ok", rect=NAME),
-    Example("name_bad_whole_character", "name", "char_name", False, "left", CHAR_L, CHAR_SCALE, "name_wrong_text",
+    Example("name_bad_whole_character", "name", "char_name", False, "left", CHAR_L, CHAR_SCALE, "flow_refused",
             rect=(480, 336, 532, 426)),
     Example("name_bad_below_tag", "name", "char_name", False, "left", CHAR_L, CHAR_SCALE, "flow_refused",
             rect=(486, 425, 528, 440)),
@@ -149,7 +150,7 @@ EXAMPLES = (
             point=(60, 120)),
 )
 CHECKS = ("title_ok", "head_ok", "head_blink", "head_facing", "flow_refused", "feet_ok", "feet_at_head", "feet_too_low",
-          "name_ok", "name_wrong_text", "bar_ok", "bar_refused", "minimap_ok", "minimap_no_marker", "marker_ok")
+          "name_ok", "bar_ok", "bar_refused", "minimap_ok", "minimap_no_marker", "marker_ok")
 
 
 def example(eid):
@@ -253,20 +254,22 @@ def verify(ex, frames):
     if c.startswith("feet"):
         fl = _flow(f, head_profile(frames))
         said = _apply(fl, ex)
+        if c == "feet_at_head":          # refused by the flow's feet range (0.1.3 C1), with the character recognised
+            pl = detect_character(f, fl.profile)[0]
+            off = None if pl is None else int(ex.point[1] - pl.box[1])     # as the flow: click y - head box top
+            return (bool(said.error) and off is not None and off < FEET_RANGE[0],
+                    f"refused by the flow, offset {off} px < FEET_RANGE {FEET_RANGE}: feet at the head (E1): {said.text}")
         if said.error:
             return False, f"the flow refused it: {said.text}"
         off = fl.profile.character.feet_offset
         if c == "feet_ok":
             return FEET_RANGE[0] <= off <= FEET_RANGE[1], f"feet offset {off} px (FEET_RANGE {FEET_RANGE})"
-        if c == "feet_at_head":
-            return off < FEET_RANGE[0], (f"accepted by the flow, offset {off} px < FEET_RANGE {FEET_RANGE}: feet at the "
-                                         f"head (E1)")
         good = feet_profile(frames).character.feet_offset          # feet_too_low: against the correct click
         tol = FarmConfig().platform_tol_px
         return (FEET_RANGE[0] <= off <= FEET_RANGE[1] and abs(off - good) > tol,
                 f"accepted (inside FEET_RANGE {FEET_RANGE}), but offset {off} px is {off - good} px below the feet "
                 f"(platform tolerance {tol} px)")
-    if c.startswith("name"):
+    if c == "name_ok":
         fl = _flow(f, feet_profile(frames))
         said = _apply(fl, ex)
         if said.error:
@@ -274,10 +277,7 @@ def verify(ex, frames):
         t = fl.profile.template(character_key("name"))
         cut = tight_to_text(f[ex.rect[1]:ex.rect[3], ex.rect[0]:ex.rect[2]])[1]
         dy = fl.profile.character.name_dy
-        if c == "name_ok":
-            return dy > 0, f"cut to {t.shape[1]}x{t.shape[0]} px at {cut} of the drag; name centre {dy} px below the feet"
-        return dy < 0, (f"accepted, but cut to {t.shape[1]}x{t.shape[0]} px {-dy} px ABOVE the feet: not the name "
-                        f"tag under the character")
+        return dy > 0, f"cut to {t.shape[1]}x{t.shape[0]} px at {cut} of the drag; name centre {dy} px below the feet"
     if c.startswith("bar"):
         obs, st, det = bar_percent(f, ex.rect, ex.target)
         if c == "bar_ok":
