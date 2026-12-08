@@ -567,9 +567,10 @@ class TestStartGate(_Panel):
         f.watching.setChecked(True); f.estop.trigger("test"); f.start_farm()
         self.assertIn("Emergency stop is latched", self.warned.call_args[0][0])
         f.estop.reset()
-        w.live_map = lambda: ("VERIFIED", HHG1, frozenset({FSOE, HHG1, HHG2}))   # the map guard (start_check_map)
+        verified = w.live_map                       # the fixture's verified title (0.1.3 finding 6: an 800x600 Cosmic
+        w.live_map = lambda: ("VERIFIED", HHG1, frozenset({FSOE, HHG1, HHG2}))   # window) / the map guard
         f.start_farm(); self.assertIn("The game shows Henesys Hunting Ground I", self.warned.call_args[0][0])
-        del w.live_map
+        w.live_map = verified                       # not `del`: the real title check would refuse the synthetic scene
         w.map_id = "999999999"; f.start_farm()
         self.assertEqual(self.warned.call_args[0][0], FarmPanel.SP_NO_MAP)
         w.map_id = FSOE
