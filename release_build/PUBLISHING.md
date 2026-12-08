@@ -39,7 +39,8 @@ uploads, publishes, tags or pushes anything.
    - Never reuse a version number, not even for a fixed rebuild.
 2. Build: `.venv-ui\Scripts\python.exe -m release_build.build` (`--distributable` for a customer release). This also
    copies `THIRD_PARTY_NOTICES.txt` and the `licenses\` folder into `release_build\out\dist\MSFarmBot-app`.
-3. Write the release notes as plain text in a UTF-8 file. Customers see them before they confirm.
+3. Write the release notes as plain text in a UTF-8 file, following "Release notes" below (at most 20,000 characters).
+   Customers see them on the update card and in the confirmation before anything is downloaded.
 4. Package and sign:
 
    `.venv-ui\Scripts\python.exe -m release_build.package_update --app-dir release_build\out\dist\MSFarmBot-app --out <new folder> --key E:\keys\msfarmbot-update.key --min-version <oldest version that may update directly> --notes-file notes.txt`
@@ -63,9 +64,49 @@ uploads, publishes, tags or pushes anything.
 7. Never edit or replace the assets of a published release; publish a new version instead. A changed package no
    longer matches its signed manifest, and installed copies refuse it.
 
+## Release notes
+
+The notes are signed with the manifest as plain text. From the version with the formatted update card (0.1.4 update
+page) the card shows them in sections; the confirmation keeps them as plain text. Only these rules are interpreted:
+
+- A line that is exactly `New Features`, `Improvements` or `Bug Fixes` starts a section. Any case; an optional `:` at
+  the end. The sections are shown in the order you write them, each with its heading and an icon.
+- A line that starts with `- `, `* ` or `• ` is a list item. A following line that starts with a space or a tab
+  continues the same item.
+- A blank line separates paragraphs. Every other line is shown exactly as written.
+- Text before the first heading is an introduction.
+- Without any of the three headings, the notes are shown as one plain block, as in earlier versions.
+
+Nothing else is interpreted: no HTML, no Markdown (`**bold**`, `## heading`, `[text](address)` stay as typed), no
+links. An address is shown as text and the app never opens it. Every character is shown as text, so a `<` or a tag
+appears exactly as typed.
+
+Example `notes.txt`:
+
+```text
+This release brings the new Dashboard.
+
+New Features
+- Full and Mini Dashboard with live HP, MP and EXP.
+- Session statistics: EXP per hour and levels gained,
+  counted from the game's own status bar.
+
+Improvements
+- Faster start-up on older computers.
+
+Bug Fixes
+- The overlay no longer flickers when the window moves.
+```
+
+The card also shows the download size, taken from the signed manifest (the package's exact byte count), for example
+"231.4 MB (231,412,345 bytes)" (1 MB = 1,000,000 bytes).
+
 ## What customers get
 
-- An installed copy checks once per session and shows a small notice: "Update available".
+- An installed copy checks once per session and shows a small notice: "Update available", with both versions, the
+  download size and the release notes.
+- During the update the notice shows the steps the updater reports: the download (with its percentage), the check,
+  the install and the restart.
 - Nothing is downloaded until the user confirms.
 - Install is refused while farming. After the install the app restarts by itself.
 - If the new version fails to start, the launcher returns to the previous version and does not offer that update again.
