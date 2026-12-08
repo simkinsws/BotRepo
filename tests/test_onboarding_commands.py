@@ -24,6 +24,7 @@ from msbot import readiness as RD  # noqa: E402
 from msbot.config import ConfigStore, character_key  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.farm.input import SCAN  # noqa: E402
+from msbot.observation import Status  # noqa: E402
 from msbot.smart_patrol import app_config as AC  # noqa: E402
 from msbot.ui import onboarding_commands as OB  # noqa: E402
 from msbot.ui.command_bridge import Rejected  # noqa: E402
@@ -246,20 +247,84 @@ class TestComplete(_Base):
             self.cmd("complete")
         self.assertIsNone(self.saved())
 
+    def refused(self, first):
+        """complete is refused naming `first` (an item label) first; nothing is recorded; Finish is shown closed."""
+        with self.assertRaises(Rejected) as e:
+            self.cmd("complete")
+        self.assertTrue(str(e.exception).startswith(f"setup not complete - {first}: "), str(e.exception))
+        self.assertIsNone(self.saved())
+        s = self.pushes[-1][1]
+        self.assertFalse(s["completed"]); self.assertFalse(s["can_finish"])
+        return str(e.exception), s
+
     def test_refused_while_a_mandatory_item_is_not_ready(self):
         self.open_map(installed())
-        with self.assertRaises(Rejected) as e:
-            self.cmd("complete")
-        self.assertIn("Character feet", str(e.exception))
-        self.assertIsNone(self.saved())
-        self.assertFalse(self.pushes[-1][1]["completed"])
+        why, s = self.refused("Character feet")
+        self.assertEqual(s["finish_blocking"], ["character_feet"])
+        self.assertNotIn("more item", why)
 
-    def test_not_verified_is_not_ready(self):
-        self.open_map(development(), obs=None, connected=True)            # capture running, no picture yet
-        with self.assertRaises(Rejected) as e:
-            self.cmd("complete")
-        self.assertIn("Game connection", str(e.exception))
-        self.assertIsNone(self.saved())
+    def test_refused_with_an_action_required_item(self):
+        """(a): a mandatory item action_required (here the connection) means start_ok is False: refused, even though
+        every calibration item is ready."""
+        self.open_map(development(), connected=False)
+        rep = self.ctx.controller.farm.sp_readiness()
+        self.assertFalse(rep["start_ok"]); self.assertEqual(rep["blocking"], ["connection"])
+        self.assertTrue(all(i["status"] == RD.READY for i in rep["items"] if i["id"] in OB.FINISH_ITEMS))
+        _, s = self.refused("Game connection")
+        self.assertEqual(s["finish_blocking"], ["connection"])
+
+    def test_refused_with_a_calibration_item_not_ready(self):
+        """(b): head, feet, HP bar and MP bar must each be READY; action_required or not_verified both refuse."""
+        p = development()
+        no_right = replace(p, templates={k: v for k, v in p.templates.items() if k != character_key("right")})
+        cases = [("character_head", "Character head (left and right)", no_right, {}),
+                 ("character_feet", "Character feet", installed(), {}),
+                 ("hp_bar", "HP bar", replace(p, vitals=replace(p.vitals, hp_rect=None)), {}),
+                 ("mp_bar", "MP bar", replace(p, vitals=replace(p.vitals, mp_rect=None)), {}),
+                 ("hp_bar", "HP bar", p, {"obs": obs(hp=None, hp_status=Status.NOT_FOUND)}),
+                 ("mp_bar", "MP bar", p, {"obs": obs(mp=None, mp_status=Status.EMPTY_OR_MISALIGNED)})]
+        for iid, label, profile, kw in cases:
+            with self.subTest(iid, **{k: "set" for k in kw}):
+                self.open_map(profile, **kw)
+                st = next(i for i in self.ctx.controller.farm.sp_readiness()["items"] if i["id"] == iid)["status"]
+                self.assertNotEqual(st, RD.READY)
+                _, s = self.refused(label)
+                self.assertEqual(s["finish_blocking"][0], iid)
+
+    def test_a_bar_not_read_yet_blocks_but_not_verified_elsewhere_does_not(self):
+        """Capture running, no picture yet: start_ok holds (nothing action_required); the connection and minimap are
+        not_verified (never blocking), the HP and MP bars are not READY, so (b) refuses, naming the HP bar first."""
+        self.open_map(development(), obs=None, connected=True)
+        rep = self.ctx.controller.farm.sp_readiness()
+        self.assertTrue(rep["start_ok"])
+        self.assertEqual(next(i for i in rep["items"] if i["id"] == "connection")["status"], RD.NOT_VERIFIED)
+        why, s = self.refused("HP bar")
+        self.assertEqual(s["finish_blocking"], ["hp_bar", "mp_bar"])
+        self.assertIn("(1 more item to fix)", why)
+        self.assertNotIn("Game connection", why)
+
+    def test_accepted_with_a_not_verified_item_and_everything_else_ready(self):
+        """A mandatory item not_verified (the map confirmed only at Start) never blocks: start_ok and the calibration
+        items ready, so Finish is open and completion is recorded."""
+        self.open_map(development(), map_status="off")
+        rep = self.ctx.controller.farm.sp_readiness()
+        self.assertEqual(next(i for i in rep["items"] if i["id"] == "map")["status"], RD.NOT_VERIFIED)
+        self.assertTrue(rep["start_ok"])
+        s = self.state()
+        self.assertTrue(s["can_finish"], s["finish_blocking"]); self.assertEqual(s["finish_blocking"], [])
+        self.assertEqual(self.cmd("complete"), "setup complete")
+        self.assertTrue(self.saved()["completed"])
+
+    def test_the_rule_on_a_report(self):
+        """finish_open / finish_ok on a report alone: start_ok False never finishes, a missing calibration item counts as
+        not ready."""
+        rep = self.report(development())
+        self.assertTrue(OB.finish_ok(rep)); self.assertIsNone(OB.finish_refusal(rep))
+        self.assertFalse(OB.finish_ok(dict(rep, start_ok=False)))
+        self.assertEqual(OB.finish_refusal(dict(rep, start_ok=False)), "setup not complete - Smart Patrol cannot start yet")
+        self.assertFalse(OB.finish_ok(dict(rep, start_ok=None)))
+        short = dict(rep, items=[i for i in rep["items"] if i["id"] != "mp_bar"])
+        self.assertEqual([i["id"] for i in OB.finish_open(short)], ["mp_bar"]); self.assertFalse(OB.finish_ok(short))
 
     def test_recorded_when_every_mandatory_item_is_ready(self):
         self.open_map(development())

@@ -24,8 +24,9 @@ Commands:
 - onboarding.open {step?}: asks the page to open the wizard at `step` (default: the start step). This is the "Fix
   this" entry (readiness item "fix") and Settings' "Open setup". A step that needs the open map, asked while the chooser
   shows, opens at the first step this phase allows, with the reason (note).
-- onboarding.complete {}: records completion only when EVERY mandatory readiness item is ready on the current sources;
-  otherwise it is refused and the reply names the items still open.
+- onboarding.complete {}: records completion only under the Finish rule (finish_open) on the current sources: readiness
+  says Start is possible (evaluate's start_ok) AND the calibration items (FINISH_ITEMS) are ready. Otherwise it is
+  refused and the reply names the first item still open.
 
 First-run rule (state "auto_open"; the page applies it once the account allows a session): a mandatory SETUP item
 (AUTO_ITEMS) is action_required, or completion is not recorded for a profile that is not valid. The connection and the
@@ -59,6 +60,8 @@ STEP_ITEMS = {"welcome": (), "connection": ("connection",), "map": ("map", "mini
 PROFILE_ITEMS = ("minimap", "character_head", "character_feet", "character_name", "hp_bar", "mp_bar")
 # mandatory SETUP items whose action_required opens the wizard by itself (first-run rule)
 AUTO_ITEMS = ("minimap", "character_head", "character_feet", "hp_bar", "mp_bar", "keys")
+# the calibration items Finish needs READY (the Finish rule, finish_open): head (left and right), feet, HP and MP bars
+FINISH_ITEMS = ("character_head", "character_feet", "hp_bar", "mp_bar")
 REQUEST_S = 10.0                           # an onboarding.open request is shown with the state for this long
 
 
@@ -161,9 +164,34 @@ def steps_of(report, done):
     return out
 
 
-def mandatory_open(report):
-    """The mandatory items that are not READY (the Finish rule)."""
-    return [i for i in report.get("items", []) if i["level"] == RD.MANDATORY and i["status"] != RD.READY]
+def finish_open(report):
+    """The Finish rule: the items that keep Finish (and the completion record) closed, in report (wizard) order. Finish
+    needs BOTH (a) readiness says Start is possible - evaluate's start_ok, whose "blocking" items (a mandatory item
+    action_required) are named here - and (b) every calibration item of FINISH_ITEMS is READY. Any other not_verified
+    item never blocks (readiness's own rule). A FINISH_ITEMS item the report lacks counts as not ready. finish_ok adds
+    start_ok itself."""
+    items = report.get("items", [])
+    blocking = set(report.get("blocking") or ())
+    out = [i for i in items if i["id"] in blocking or (i["id"] in FINISH_ITEMS and i["status"] != RD.READY)]
+    seen = {i["id"] for i in items}
+    return out + [{"id": k, "label": k, "reason": "not checked"} for k in FINISH_ITEMS if k not in seen]
+
+
+def finish_ok(report):
+    """Finish is possible and completion may be recorded: start_ok is True and nothing is open (finish_open)."""
+    return report.get("start_ok") is True and not finish_open(report)
+
+
+def finish_refusal(report):
+    """The short reason Finish is refused, naming the first item still open; None when finish_ok."""
+    if finish_ok(report):
+        return None
+    still = finish_open(report)
+    if not still:
+        return "setup not complete - Smart Patrol cannot start yet"
+    more = len(still) - 1
+    return (f"setup not complete - {still[0]['label']}: {still[0]['reason']}"
+            + (f" ({more} more item{'s' if more > 1 else ''} to fix)" if more else ""))
 
 
 def start_of(steps, phase):
@@ -195,8 +223,8 @@ def build_state(report, rec, phase, head=None):
     profile_valid = not any(i["id"] in PROFILE_ITEMS and i["level"] == RD.MANDATORY and i["status"] == RD.ACTION
                             for i in items)
     full = report.get("scope") == "full" and not report.get("error")
-    still = mandatory_open(report) if full else []
-    can_finish = full and not still
+    still = finish_open(report) if full else []
+    can_finish = full and finish_ok(report)
     steps[-1]["state"] = ("failing" if any(s["state"] == "failing" for s in steps[:-1])
                           else "done" if eff["completed"] and can_finish else "todo")
     return {"phase": phase, "steps": steps, "done": eff["done"], "completed": eff["completed"], "redo": eff["redo"],
@@ -344,11 +372,10 @@ class Onboarding:
         if err:
             self._push()
             raise Rejected(f"setup not completed: {err}")
-        still = mandatory_open(rep)
-        if still:
+        why = finish_refusal(rep)
+        if why:
             self._push()
-            raise Rejected("setup not complete - not ready yet: "
-                           + "; ".join(f"{i['label']}: {i['reason']}" for i in still))
+            raise Rejected(why)
 
         def change(rec):
             rec["done"] = [s for s in RD.STEPS if s in rec["done"] or s == "final"]
