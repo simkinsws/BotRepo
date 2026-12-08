@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 from ..capture import FileSource, WindowSource
 from ..config import NAME_RE, ConfigStore, Profile, copy_base_profile
 from ..diagnostics import STALL_DUMP_S, STALL_FROM_S, STALL_LOG, save_snapshot, stall_watch, startup_checks, ui_queue
-from ..engine import PerceptionEngine, VisionWorker
+from ..engine import PerceptionEngine, VisionWorker, p95_rank
 from ..observation import CaptureStatus, Status
 from ..overlay import draw_observation
 from .calibration import CalibrationDialog
@@ -34,6 +34,7 @@ GOOD, BAD, NEUTRAL = QColor(205, 240, 205), QColor(250, 215, 205), QColor(235, 2
 POLL_STATS_S = 5.0          # POLL_STATS log line period (0.1.3 D-P0, measurement only)
 POLL_STATS_MAX = 1024       # samples kept per part and window (the timer: ~30 polls/s x 5 s = 150): bounded RAM
 STALL_LOG_S = STALL_FROM_S  # a poll gap above this is logged as UI_STALL: from it a stack dump may exist (heartbeat 0.75 s)
+FRESH_WAIT_S = 0.3          # D1: Start waits at most this long for one frame grabbed at full rate (a frame: ~40-90 ms)
 
 
 class PollStats:
@@ -93,7 +94,7 @@ class PollStats:
         q = {}
         for k, v in parts.items():
             v = sorted(v)
-            q[k] = dict(n=len(v), median=round(statistics.median(v), 3), p95=round(v[int(0.95 * (len(v) - 1))], 3))
+            q[k] = dict(n=len(v), median=round(statistics.median(v), 3), p95=round(v[p95_rank(len(v))], 3))
         busy = sum(parts.get("total", ())) / 1000.0
         s = dict(seconds=round(seconds, 2), polls=polls, polls_per_s=round(polls / seconds, 2), frames=frames,
                  frames_per_s=round(frames / seconds, 2), busy_share=round(busy / seconds, 4), parts=q)
@@ -156,6 +157,7 @@ class MainWindow(QMainWindow):
         self.geometry_chk = None; self.rb8_chk = None; self.rb8 = None
         self._rb8_map = None
         self.sp_dry = None                      # Smart Patrol stage 1 dry run (MSBOT_SMART_PATROL_DRY=1; logs only)
+        self._frames_wanted = set()             # D1: open calibration / Monster Wizard (frames_wanted)
         self._titles_lab = maplib.lab_mode()    # the lab part of titles_on, decided ONCE here (as before F-13 completion)
         if self._titles_lab:
             from ..map_titles import MapTitleStore
@@ -516,6 +518,49 @@ class MainWindow(QMainWindow):
         elif not on and self.sp_dry is not None and self.sp_dry.running:
             self.sp_dry.stop()
 
+    # ---------------------------------------------------------------- D1: the capture rate (user-approved 2026-12-08)
+    def frames_wanted(self, reason, on):
+        """A consumer other than a run that uses every frame (an open calibration, the Monster Wizard): the full rate
+        while any reason is set. Applied at once."""
+        (self._frames_wanted.add if on else self._frames_wanted.discard)(reason)
+        self._sync_rate()
+
+    def _frames_busy(self):
+        """True while anything but a display uses the worker's frames: a Start in progress, a farm loop or Smart Patrol
+        run (until its stop order is finished), the lab's R-B8 display or dry run, a calibration or the Monster Wizard."""
+        farm = getattr(self, "farm", None)
+        if farm is not None:
+            if getattr(farm, "starting", False) or getattr(farm, "_sp", None) is not None:
+                return True
+            loop = getattr(farm, "loop", None)
+            if loop is not None and loop.snapshot().running:
+                return True
+        if getattr(self.rb8, "running", False) is True or getattr(self.sp_dry, "running", False) is True:
+            return True
+        return bool(self._frames_wanted)
+
+    def _sync_rate(self):
+        """D1: the worker at engine.IDLE_FPS while only displays use its frames, else its full rate. Every poll,
+        idempotent (a change is logged once)."""
+        w = self.worker
+        if w is not None and w.running:
+            w.set_idle(not self._frames_busy())
+
+    def full_rate_now(self, wait_s=FRESH_WAIT_S):
+        """D1, FarmPanel.start_farm's first step: the full rate at once and, if the worker was idle, a wait of at most
+        wait_s for one frame grabbed at that rate, so every start check and the run's first decision see frames as
+        fresh as before D1. -> the newest result, or None."""
+        w = self.worker
+        if w is None or not w.running:
+            return None
+        r = w.latest()
+        if not w.set_idle(False):
+            return r
+        r2 = w.wait_newer(r.obs.frame_id if r is not None else None, wait_s)
+        if r2 is None:
+            log.warning("capture: no frame at full rate within %.2f s - the start checks use the newest frame", wait_s)
+        return r2 or w.latest()
+
     def _overlay_monsters(self, r, loop=None, snap=None):
         """(observation, heights) for the OVERLAY only. In R-B8 mode a copy of the observation carries the R-B8 boxes;
         r.obs itself (what the farm loop and the guards use) is never changed. F-13 completion: while a Smart Patrol
@@ -728,7 +773,12 @@ class MainWindow(QMainWindow):
                    "calibrate on.", self)
             return
         dlg = self.calibration_factory(self.profile, frame, grab_frame=self._current_frame, parent=self)
-        if dlg.exec():
+        self.frames_wanted("calibration", True)                     # D1: the capture's full rate while it is open
+        try:
+            ok = dlg.exec()
+        finally:
+            self.frames_wanted("calibration", False)
+        if ok:
             try:
                 self.profile = dlg.result_profile()
             except ValueError as e:
@@ -748,7 +798,12 @@ class MainWindow(QMainWindow):
             self.farm.stop_farm("Monster Wizard opened")          # the user fights by hand: the bot must be idle
         from .monster_wizard import MonsterWizard
         dlg = (self.wizard_factory or MonsterWizard)(self.profile, self.worker.latest, parent=self)
-        if dlg.exec() and dlg.result_profile is not None:
+        self.frames_wanted("monster wizard", True)                  # D1: the capture's full rate while it is open
+        try:
+            ok = dlg.exec()
+        finally:
+            self.frames_wanted("monster wizard", False)
+        if ok and dlg.result_profile is not None:
             self.profile = dlg.result_profile
             if self.engine:
                 self.engine.set_profile(self.profile)
@@ -778,6 +833,7 @@ class MainWindow(QMainWindow):
         ps.begin()
         self._drain_log(); ps.lap("drain_log")
         self.farm.refresh(); ps.lap("farm.refresh")
+        self._sync_rate(); ps.lap("sync_rate")
         w = self.worker
         if w is None:
             ps.end(); return

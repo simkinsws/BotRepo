@@ -40,6 +40,7 @@ NAME_WIN_X, NAME_WIN_UP, NAME_WIN_DOWN = 120, 30, 60   # name search window unde
 NAME_AGREE_PX = 40           # name-derived and tracked head positions further apart than this: trust the name
 STATS_EVERY_S = 5.0            # MONSTER_STATS / VISION_STATS diagnostic log line period (vision worker)
 VISION_STATS_MAX = 1024        # VISION_STATS: per-frame samples kept per window (30 fps x 5 s = 150): bounded RAM
+IDLE_FPS = 5.0                 # D1 (user, 2026-12-08): the worker's rate while only displays use its frames
 COARSE_CHECK_EVERY = 10        # the fast monster search is compared with the full search on run 0, 10, 20, ...
 
 
@@ -68,7 +69,13 @@ def _ms_q(v):
     if not v:
         return None
     v = sorted(v)
-    return dict(median=round(statistics.median(v), 2), p95=round(v[int(0.95 * (len(v) - 1))], 2), max=round(v[-1], 2))
+    return dict(median=round(statistics.median(v), 2), p95=round(v[p95_rank(len(v))], 2), max=round(v[-1], 2))
+
+
+def p95_rank(n):
+    """The index of the p95 sample in n sorted samples (n >= 1): int(0.95 (n - 1)), except n = 2, where that formula
+    gives the SMALLER sample (below the median); there it is the larger one. Every other n is unchanged."""
+    return 1 if n == 2 else int(0.95 * (n - 1))
 
 
 def format_vision_stats(s):
@@ -465,6 +472,8 @@ class VisionWorker:
         self.source, self.engine, self.max_fps, self.retry_s = source, engine, max_fps, retry_s
         self.draw, self.on_status_change = draw, on_status_change
         self._lock = threading.Lock(); self._stop = threading.Event(); self._latest = None
+        self._published = threading.Condition(self._lock)       # D1: notified with every new result (wait_newer)
+        self._fps = max_fps; self._wake = threading.Event()     # D1: the rate in force; a rate change wakes the wait
         self._thread = None; self.error = None; self._prev = {}
         self._stats_t, self._stats_frames = None, 0     # MONSTER_STATS diagnostics (logged every STATS_EVERY_S)
         self._vs = self._new_vision_window(); self._vstats = None   # VISION_STATS: this window's samples, the last one
@@ -496,13 +505,42 @@ class VisionWorker:
     def running(self):
         return self._thread is not None and self._thread.is_alive()
 
+    def set_idle(self, idle):
+        """D1 (user-approved 2026-12-08): idle=True caps the worker at IDLE_FPS while nothing but displays and the
+        status use its frames; idle=False restores max_fps, the full rate. Restoring wakes the worker AT ONCE (it never
+        sleeps out the rest of an idle period), so the next frame is grabbed immediately. The work per frame is
+        unchanged. Idempotent; True when the rate changed."""
+        fps = IDLE_FPS if idle and (not self.max_fps or self.max_fps > IDLE_FPS) else self.max_fps
+        if fps == self._fps:
+            return False
+        self._fps = fps
+        self._wake.set()
+        log.info("vision worker: %s (%s fps max)", "IDLE rate" if idle else "FULL rate", fps or "no")
+        return True
+
+    def idle(self):
+        return self._fps != self.max_fps
+
+    def wait_newer(self, frame_id, timeout):
+        """D1: wait at most `timeout` s for a result newer than frame_id (None: any result). -> that result, or None
+        (timed out, stopped). Measurement-free; the worker's loop never waits on it."""
+        def newer():
+            r = self._latest
+            return self._stop.is_set() or (r is not None and (frame_id is None or r.obs.frame_id != frame_id))
+        with self._published:
+            self._published.wait_for(newer, timeout)
+            r = self._latest
+            return r if r is not None and (frame_id is None or r.obs.frame_id != frame_id) else None
+
     def start(self):
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="vision-worker", daemon=True)
         self._thread.start()
 
     def stop(self, timeout=3.0):
-        self._stop.set()
+        self._stop.set(); self._wake.set()
+        with self._published:
+            self._published.notify_all()                    # a waiting wait_newer returns at once
         if self._thread is not None:
             self._thread.join(timeout)
         self.source.close()
@@ -515,9 +553,9 @@ class VisionWorker:
 
     def _run(self):
         times = []
-        period = 1.0 / self.max_fps if self.max_fps else 0.0
         while not self._stop.is_set():
             t0 = time.monotonic()
+            period = 1.0 / self._fps if self._fps else 0.0     # D1: read every frame (set_idle may change it)
             try:
                 p0 = time.perf_counter()                    # VISION_STATS (measurement only)
                 frame = self.source.grab()
@@ -534,8 +572,9 @@ class VisionWorker:
                 return
             times = [t for t in times if t0 - t < 2.0] + [t0]
             fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0.0
-            with self._lock:
+            with self._published:                           # = self._lock
                 self._latest = WorkerResult(obs, frame.image, ann, fps, capture_ms)
+                self._published.notify_all()
             self._log_changes(obs)
             if self._diag is not None:
                 self._diag.write(frame, obs)
@@ -554,7 +593,8 @@ class VisionWorker:
                 return
             wait = (self.retry_s if not frame.ok else period) - (time.monotonic() - t0)
             if wait > 0:
-                self._stop.wait(wait)
+                self._wake.wait(wait)                       # stop() and a rate change set it: no full idle wait
+            self._wake.clear()
 
     def _log_changes(self, o):
         """Log each component's status only when it changes (a readable log, not 30 lines per second)."""

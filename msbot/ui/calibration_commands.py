@@ -214,6 +214,20 @@ def live_check_line(profile_name, counts, learned):
             f"name_dx_asymmetry_l_minus_r={asym}")
 
 
+REASON = {"calib": "calibration", "monster": "monster wizard"}   # D1: the capture's full rate while open
+
+
+def _want(controller, kind, on):
+    """D1 (user-approved 2026-12-08): while a calibration or the Monster Wizard is open, its controller's capture keeps
+    its full rate (MainWindow.frames_wanted). Never blocks the command."""
+    fw = getattr(controller, "frames_wanted", None)
+    if callable(fw):
+        try:
+            fw(REASON[kind], on)
+        except Exception:
+            log.exception("capture rate (%s) not changed", kind)
+
+
 class _Session:
     def __init__(self, controller):
         self.controller = controller
@@ -269,6 +283,9 @@ class Screens:
         return s
 
     def _drop(self, kind, push=True, **extra):
+        s = self.calib if kind == "calib" else self.wizard
+        if s is not None:
+            _want(s.controller, kind, False)
         if kind == "calib":
             self.calib = None
         else:
@@ -378,7 +395,10 @@ class Screens:
             frame = FileSource(c.file_path, scale_to_game=c.scale_chk.isChecked()).grab().image
         if frame is None:
             raise Rejected(CONNECT_FIRST)
+        if self.calib is not None:                          # another controller's session is replaced
+            _want(self.calib.controller, "calib", False)
         s = self.calib = _Session(c)
+        _want(c, "calib", True)
         fl = s.flow = CalibrationFlow(c.profile, frame, grab_frame=c._current_frame)
         P = self.ctx.prompts
         fl.confirm = lambda title, text: P.confirm(title, text) is True
@@ -635,7 +655,10 @@ class Screens:
             raise Rejected(CONNECT_WIZARD)
         if getattr(c, "farm", None) is not None:
             c.farm.stop_farm("Monster Wizard opened")           # the user fights by hand: the bot must be idle
+        if self.wizard is not None:                         # another controller's session is replaced
+            _want(self.wizard.controller, "monster", False)
         s = self.wizard = _Session(c)
+        _want(c, "monster", True)
 
         def latest():                                       # the controller's CURRENT capture (it may reconnect)
             wk = getattr(c, "worker", None)

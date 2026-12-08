@@ -107,6 +107,7 @@ class FarmPanel(QGroupBox):
         self.main = main
         self.estop = EmergencyStop(); self.estop.on_trigger(self._on_estop)
         self.loop = None; self._note = None
+        self.starting = False                           # D1: True while start_farm runs (the capture keeps its full rate)
         self.guard = None                               # key-release guard of an input mode (a separate process)
         self.release_guard = lambda keys, log_file: ReleaseGuard(keys, log=log_file)     # replaceable in tests
         self.cfg = load_farm(self._profile_dir())
@@ -627,6 +628,19 @@ class FarmPanel(QGroupBox):
         return True
 
     def start_farm(self):
+        """D1 (user-approved 2026-12-08): the capture's existing full rate is restored BEFORE the first check (and one
+        frame grabbed at that rate is awaited, bounded), and kept while the start runs; afterwards the running loop keeps
+        it (MainWindow._frames_busy). Every gate below is unchanged (_start_farm)."""
+        self.starting = True
+        try:
+            full = getattr(self.main, "full_rate_now", None)
+            if callable(full):
+                full()
+            return self._start_farm()
+        finally:
+            self.starting = False
+
+    def _start_farm(self):
         if self.loop is not None:                        # never two loops (bug seen live: both sent pulses)
             self.loop.stop("restarted")
             image = self._run_lie_detector()
