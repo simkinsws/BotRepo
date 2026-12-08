@@ -57,13 +57,22 @@ def merge_species(found, dist=GENERIC_MERGE_PX):
     return out
 
 
+MONSTER_THREADS = 2        # 0.1.3-perf1 B1 (user decision D-1, 2026-12-08): was 3
+
+
 def _workers():
     """Bounded parallel search (Phase 2): OpenCV's matching releases the GIL, so monster types are searched in up to
-    this many threads (default 3: measured best latency/CPU balance, Phase 2 benchmark). 1 = the old sequential search. Results are identical either way (collected in profile order)."""
+    this many threads. Default MONSTER_THREADS = 2 (0.1.3-perf1 B1, user decision D-1; before: 3, the Phase 2
+    benchmark's latency/CPU balance): measured offline, 2 threads with the perf1 search changes cost about a quarter
+    less CPU per R-B8 detection at a similar wall time (IMAGE_PROCESSING_ARCHITECTURE_ASSESSMENT L3). The same default
+    also applies to every other caller of detect_monsters: the engine's idle monster search and the calibration -
+    identical output, different wall time. MSBOT_MONSTER_THREADS (read on every call) overrides it, exactly as before:
+    the rollback switch (3 = the former default). 1 = the old sequential search. Results are identical either way
+    (collected in profile order)."""
     try:
-        n = int(os.environ.get("MSBOT_MONSTER_THREADS", "3"))
+        n = int(os.environ.get("MSBOT_MONSTER_THREADS", str(MONSTER_THREADS)))
     except ValueError:
-        n = 3
+        n = MONSTER_THREADS
     return max(1, min(n, (os.cpu_count() or 1)))
 
 

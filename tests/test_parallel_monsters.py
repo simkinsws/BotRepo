@@ -44,6 +44,17 @@ class TestParallelSearchIsIdentical(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MSBOT_MONSTER_THREADS": "nonsense"}):
             self.assertGreaterEqual(M._workers(), 1)
 
+    def test_default_two_threads_and_the_rollback_switch(self):
+        """0.1.3-perf1 B1 (D-1): the default is 2 search threads; MSBOT_MONSTER_THREADS still overrides it, read on
+        every call (3 = the former default); a value that is not a number falls back to the default."""
+        cpus = os.cpu_count() or 1
+        env = {k: v for k, v in os.environ.items() if k != "MSBOT_MONSTER_THREADS"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(M._workers(), min(2, cpus))
+        for v, want in (("3", 3), ("1", 1), ("nonsense", 2)):
+            with mock.patch.dict(os.environ, {"MSBOT_MONSTER_THREADS": v}):
+                self.assertEqual(M._workers(), min(want, cpus))
+
 
 if __name__ == "__main__":
     unittest.main()
