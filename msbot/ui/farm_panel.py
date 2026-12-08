@@ -182,6 +182,7 @@ def native_fault_refusal(reason):
 # it on. Off (tests, every other host): the start chain loads R-B8 inline on the UI thread, exactly as before.
 PREPARE_RB8 = False
 RB8_PREPARING = "Preparing recognition ..."
+RB8_NOT_STARTED = "Smart Patrol was not started"  # + why: the Start's wait ended without a start (Stop, F12, ...)
 RB8_POLL_MS = 100                               # the Start's wait for the preparation polls on the UI thread
 RB8_CLOSE_WAIT_S = 2.0                          # L-1: the window's close waits at most this long for a running one
 _rb8_prep, _rb8_prep_lock = None, threading.Lock()
@@ -1173,7 +1174,8 @@ class FarmPanel(QGroupBox):
         self.start_farm()                               # the chain from the top, unchanged
 
     def _end_rb8_wait(self, why=None):
-        """End the Start's wait (no start); its F12 watch ends with it. True when a wait was running."""
+        """End the Start's wait (no start); its F12 watch ends with it. True when a wait was running. why: the wait
+        ended WITHOUT a start (Stop, F12, another mode): logged and told (a notice) - not when the window closes."""
         t, self._rb8_wait = self._rb8_wait, None
         if t is None:
             return False
@@ -1184,6 +1186,8 @@ class FarmPanel(QGroupBox):
             poller.join(0.2)                            # it ends within one poll period; the chain may start its own
         if why:
             log.info("START FARM: the wait for the R-B8 preparation ended (%s)", why)
+            if not self._closing:
+                P.notify("info", "Smart Patrol", f"{RB8_NOT_STARTED}: {why}.")
         return True
 
     def _sp_resolve(self, mid):
