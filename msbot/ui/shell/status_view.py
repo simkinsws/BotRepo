@@ -8,7 +8,8 @@ guard) and turns it into: one headline with a semantic tone, six simple tiles, a
 collapsible Advanced diagnostics section. Nothing is computed that the bot does not already compute."""
 from dataclasses import dataclass, field
 
-from ...farm.input import release_note           # stuck-key Part A: the pending-key note inside a stop reason (pure)
+from ...farm import input as _inp                # stuck-key Part A: the pending-key texts (the registry, read only)
+from ...farm.input import claim_free, live_texts, note_text, release_note, remedy
 
 OK, INFO, WARN, BAD, IDLE = "ok", "info", "warn", "bad", "idle"     # semantic tones -> theme colours
 
@@ -106,7 +107,7 @@ FOCUS_CHECK = "Paused — checking MapleStory before resuming"
 
 
 def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False,
-          patrol=None):
+          patrol=None, registry=None):
     """capturing: capture thread running; obs: latest Observation or None; snap: FarmLoop snapshot or None;
     cfg: FarmConfig; map_state: (status, expected_name, shown_name) from the map guard; labels: classic farm labels
     {name: text}; table: [(row, value, status, detail)] of the classic recognition table; client: the game client
@@ -114,27 +115,38 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     pause until the game is checked (FarmPanel.focus_check_pending); patrol: a Smart Patrol mode is chosen - the
     FarmPanel.smart_patrol_map() result (map id, refusal or None), shown in the "area" tile instead of the farming
     edges (F-13), optionally with a third item, the tile's line (0.1.3: the map and how it is known); None: a FarmLoop
-    mode (the edges tile as before)."""
+    mode (the edges tile as before). registry: the stuck-key KeyRegistry (default: the process-wide one) - with
+    nothing pending every text below is unchanged."""
     farming = bool(snap is not None and snap.running)
     away = getattr(obs, "foreground", None) is False
     # stuck-key Part A (Level 0): a stopped run whose stop reason names a key whose release may not have reached the
-    # game - the note (which key, why, what to press) is shown in full, never cut or hidden, also after the user's Stop
+    # game - the note (which key, why, what to press) is shown in full, never cut or hidden, also after the user's Stop.
+    # Review MAJOR-1 / the audit: while the registry still has such a key, no text below says the keys are released -
+    # during a run (a focus pause included) the detail names the key and the remedy instead, and when no run is active
+    # the note stays even after a later no-key run (its snapshot carries no note: it never touches the registry).
+    stuck = live_texts(_inp.REGISTRY if registry is None else registry)
     stopped = "" if snap is None or snap.running else (getattr(snap, "stopped_reason", "") or "")
     pending = release_note(stopped)
+    base = stopped if pending is None else stopped[:len(stopped) - len(pending)].rstrip(" -")
+    if pending is None and not farming and stuck is not None:
+        pending = note_text(stuck)
     # ---------------- headline
     if estop_reason:
         head, tone, det = "Emergency stop", BAD, f"{estop_reason} - reset it on the Farming page to continue"
         if pending:
             det += ". " + pending
     elif pending:
-        base = stopped[:len(stopped) - len(pending)].rstrip(" -")
         first = "" if not base or base == "stopped by user (STOP FARM)" else simple(base).rstrip(".")
         head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending)
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
         head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
-                                               "front again.")
+                                               "front again." if stuck is None else
+                                               f"{stuck[0]} {remedy(stuck[1])} The bot resumes by itself when "
+                                               f"MapleStory is in front again.")
     elif farming and refocus:
         head, tone, det = FOCUS_CHECK, WARN, "No key is sent until the game is checked."
+        if stuck is not None:
+            det += f" {stuck[0]} {remedy(stuck[1])}"
     elif farming:
         t = target_name(snap.target)
         st = snap.state
@@ -151,6 +163,8 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         det = simple(snap.reason)
         if t and t[1] is not None and st in ("ATTACK", "APPROACH"):
             det = f"{t[0].capitalize()} {abs(t[1])} px to the {'right' if t[1] > 0 else 'left'}"
+        if stuck is not None:                   # a key may still be down (from an earlier run): say so, not the reason
+            tone, det = (WARN if tone in (OK, INFO) else tone), f"{stuck[0]} {remedy(stuck[1])}"
         if snap.mode == "dry_run":
             det += "  (Practice - no keys are pressed)"
         elif snap.mode == "smart_patrol_dry":
@@ -250,6 +264,6 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
                  ("R-B8 picture", "-" if age is None else f"{age:.0f} ms")]
     elif snap is not None and snap.mode != "off":
         stats = [("Attacks", str(snap.attacks)), ("Walks", str(snap.pulses)), ("Turns", str(snap.turns))]
-    adv = [(k, v) for k, v in (labels or {}).items() if v and v != "-"]
+    adv = [(k, claim_free(v, stuck)) for k, v in (labels or {}).items() if v and v != "-"]
     adv += [(f"Recognition: {r}", " - ".join(x for x in (v, s, d) if x)) for r, v, s, d in table]
     return View(head, tone, det, farming, capturing, tiles, stats, adv, estop_reason)
