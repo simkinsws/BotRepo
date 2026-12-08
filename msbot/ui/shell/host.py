@@ -63,7 +63,8 @@ RESERVED = ("app", "prompt", "prompt_closed")      # the bridge's own channels: 
 # (module, any phase): the extension modules, loaded when present. any phase: its commands also work while the chooser
 # shows (no map; ctx.controller None) - a module's own ANY_PHASE (bool) overrides it.
 EXTENSIONS = (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
-              ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False))
+              ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False),
+              ("msbot.ui.onboarding_commands", True))
 
 
 def build_dir(env=None):

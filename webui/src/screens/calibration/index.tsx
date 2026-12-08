@@ -13,6 +13,7 @@ import { CalibrationScreen } from "./Calibration";
 import { MonsterWizardScreen } from "./MonsterWizard";
 import { useScreenState } from "./shared";
 import type { CalibState, WizardState } from "./model";
+import { useWizardOwnsCalib } from "@/screens/onboarding/owner";
 
 /** "Saved" as a toast: the screen itself closes on a successful save. */
 function useSavedNotice(s: { open: boolean; saved?: boolean; message?: { text: string } | null }, title: string) {
@@ -30,7 +31,9 @@ function Screens() {
   const wizard = useScreenState<WizardState>("monster");
   useSavedNotice(calib, "Calibration saved");
   useSavedNotice(wizard, "Monster saved");
-  if (calib.open) return <CalibrationScreen s={calib} />;
+  // the setup wizard shows its own calibration session in its steps (0.1.3 W2, gap 3): this panel yields meanwhile
+  const wizardOwns = useWizardOwnsCalib();
+  if (calib.open && !wizardOwns) return <CalibrationScreen s={calib} />;
   if (wizard.open) return <MonsterWizardScreen s={wizard} />;
   return null;
 }

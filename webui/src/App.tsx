@@ -17,6 +17,7 @@ import { CompactDashboard, FullDashboard } from "./screens/dashboard";
 import { fromSnapshot, mapText } from "./screens/dashboard-model";
 import { MiniView } from "./screens/mini";
 import { NAV, SCREENS, SETTINGS_NAV, Screen, isScreen, type PageKey } from "./screens";
+import Onboarding from "./screens/onboarding";
 
 /* Extension point for the calibration / monster wizard screens (webui/src/screens/calibration/index.tsx, optional):
    its default export is mounted once at the app root, in both phases. It subscribes to its own channels. */
@@ -168,7 +169,8 @@ export default function App() {
       <div id="app-main" className="h-full">
         {signin ? <AccountScreens /> : choosing ? <MapChooser app={app} /> : snap ? <Main snap={snap} app={app} /> : <Waiting />}
       </div>
-      {Plugin && <div id="app-plugins"><Plugin /></div>}
+      {/* the setup wizard (0.1.3 W2) shows over the page once the account allows a session; inert under a prompt */}
+      <div id="app-plugins">{Plugin && <Plugin />}<Onboarding /></div>
       {UpdatePlugin && <div id="app-update"><UpdatePlugin /></div>}
       <PromptHost footer={choosing ? undefined : <ModalFooter latched={!!snap?.view.estop} />} />
       <Toaster />

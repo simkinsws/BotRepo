@@ -86,7 +86,8 @@ class TestHostHelpers(unittest.TestCase):
 
     def test_the_extension_list(self):
         self.assertEqual(H.EXTENSIONS, (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
-                                        ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False)))
+                                        ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False),
+                                        ("msbot.ui.onboarding_commands", True)))
 
     def test_later_in_both_forms_and_a_failing_call_is_contained(self):
         calls, ran = [], []
