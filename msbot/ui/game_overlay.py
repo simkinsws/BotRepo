@@ -18,13 +18,14 @@ What it shows (Overlay V2, owner-approved 2026-12-08; msbot.ui.overlay_hud):
 - the DIAGNOSTIC view (authorized lab only, off by default, refused in a release build): additionally rings at the
   recorded monsters of a usable picture (captioned with the picture's age), the character box, the name-tag box with
   the attack range, and the farm loop's edges.
-Partial repaint: in the normal view only the region of the HUD, its strip and the minimap layers is repainted."""
+Partial repaint: in the normal view only the region of the HUD, its strip and the minimap layers (separate rects)
+is repainted."""
 import ctypes
 import logging
 import time
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QWidget
 
 from .. import release
@@ -44,7 +45,7 @@ HWND_TOPMOST, HWND_NOTOPMOST, WS_EX_TOPMOST = -1, -2, 0x8
 YOU, EDGE, TEXT = QColor(255, 220, 0), QColor(255, 80, 255), QColor(255, 255, 255)
 GEO_FLOOR, GEO_ROPE, GEO_WARN = QColor(0, 255, 255), QColor(255, 90, 90), QColor(255, 190, 60)   # D49 geometry
 SP_HERE, SP_GOAL, SP_ROPE = QColor(255, 220, 0), QColor(60, 230, 90), QColor(255, 80, 255)   # Smart Patrol plan
-STALL_REPAINT_S = 0.25                         # no new frame for this long: repaint so the picture's age keeps counting
+STALL_REPAINT_S = 0.25                         # no new frame for this long: refresh so the picture's age keeps counting
 
 
 def _u32():
@@ -66,8 +67,10 @@ class GameOverlay(QWidget):
         self.picture = None                     # the monster picture the HUD describes (monster_source.MonsterView)
         self.diagnostic = False                 # the lab-only diagnostic view (set_diagnostic); off by default
         self._hud = V.Hud(); self._fresh = "fresh"; self._mm = None
-        self._region = None                     # the last update region (logical px); None: repaint everything
-        self._painted_t = None
+        self._region = None                     # the last update region (QRegion, logical px); None: repaint everything
+        self._asked_t = None                    # when the last repaint was asked for (set_data / a stall refresh)
+        self._painted = []                      # the rects the last paint drew in the normal view (physical px)
+        self.on_paint = None                    # measurement only: on_paint(ms) after each paint (POLL_STATS)
         self._owner = None; self._rect = None; self._top = None
 
     def set_diagnostic(self, on):
@@ -146,15 +149,15 @@ class GameOverlay(QWidget):
             self._mm = tuple(mm.rect)        # the last minimap seen: a missed minimap must not move the HUD
         self._repaint()
 
-    def tick(self, now=None):
-        """The UI poll calls this when no new frame arrived: after STALL_REPAINT_S without a paint the HUD is repainted,
-        so the picture's age keeps counting (and turns stale) while frames stall. No timer of its own."""
+    def stall_due(self, now=None):
+        """True when frames stall and the HUD should be refreshed: no repaint asked for STALL_REPAINT_S while a run is
+        running (or the lab's diagnostic view is on). The caller (the UI poll, no new frame) then calls set_data again
+        with a FRESH loop snapshot over the last observation (MainWindow._update_overlay), so the run's own pause / stop
+        text appears and the picture's age keeps counting. No timer of its own; nothing is guessed ahead."""
         now = time.monotonic() if now is None else now
-        if self.isVisible() and (self.hud is not None or self.diagnostic) and (self._painted_t is None
-                                                          or now - self._painted_t >= STALL_REPAINT_S):
-            self._repaint()
-            return True
-        return False
+        live = self.hud is not None and getattr(self.status, "running", False)
+        return (self.isVisible() and (live or self.diagnostic)
+                and (self._asked_t is None or now - self._asked_t >= STALL_REPAINT_S))
 
     # ------------------------------------------------------------------ the update region
     def _dpr(self):
@@ -175,57 +178,67 @@ class GameOverlay(QWidget):
         return (o.minimap.rect[3] + 16) if o is not None and getattr(o, "minimap", None) is not None else 220
 
     def _expected(self):
-        """What the normal view will draw (physical px), from the data alone: the HUD and its strip, the minimap layers.
-        The strip's text is read again at paint; a longer text extends the region there (paintEvent)."""
-        r = QRectF()
+        """What the normal view will draw (physical px, a list of rects), from the data alone: the HUD and its strip, the
+        minimap layers. The strip's text is read again at paint; a longer text extends the region there (paintEvent)."""
+        rects = []
         L = self._layout()
         if self.hud is not None:
-            r = r.united(self._hud.body_rect(L))
+            rects.append(self._hud.body_rect(L))
             sev, warn = V.safety_text(self.status, live_texts())
             if warn:
-                r = r.united(self._hud.strip_rect(L, warn, sev))
+                rects.append(self._hud.strip_rect(L, warn, sev))
         for layer in (self.geometry, self.patrol):
             if not layer:
                 continue
             d, text = layer if layer is self.geometry else (layer.get("draw"), layer.get("text"))
             if d is not None:
                 x1, y1, x2, y2 = d["clip"]
-                r = r.united(QRectF(x1, y1, x2 - x1, y2 - y1))
+                rects.append(QRectF(x1, y1, x2 - x1, y2 - y1))
             if text and (d is None or layer is self.patrol):
-                r = r.united(self._label_rect(text[:90], 6, self._label_y(), size=8, bold=False)[1])
-        return r
+                rects.append(self._label_rect(text[:90], 6, self._label_y(), size=8, bold=False)[1])
+        return rects
 
     def _logical(self, r):
         dpr = self._dpr()
         return QRectF(r.left() / dpr, r.top() / dpr, r.width() / dpr, r.height() / dpr).toAlignedRect().adjusted(
             -2, -2, 2, 2)
 
+    def _region_of(self, rects):
+        reg = QRegion()
+        for r in rects:
+            reg = reg.united(QRegion(self._logical(r)))
+        return reg
+
     def _repaint(self):
-        """Normal view: repaint only the region drawn now or last time. Diagnostic view: everything."""
+        """Normal view: repaint only the rects drawn now or last time (a region, not their bounding box). Diagnostic
+        view: everything."""
+        self._asked_t = time.monotonic()
         if self.diagnostic or self._region is None:
-            self._region = QRect() if self.diagnostic else self._logical(self._expected())
+            self._region = QRegion() if self.diagnostic else self._region_of(self._expected())
             self.update()
             return
-        new = self._logical(self._expected())
+        new = self._region_of(self._expected())
         self.update(new.united(self._region))
         self._region = new
 
     # ------------------------------------------------------------------ drawing
     def paintEvent(self, e):
+        t0 = time.perf_counter()
         p = QPainter(self)
-        p.fillRect(e.rect(), KEY)
+        p.fillRect(e.rect(), KEY)                    # clipped by Qt to the update region
         dpr = self._dpr()
         if dpr != 1:
             p.scale(1 / dpr, 1 / dpr)                # observations are in physical game pixels
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         drawn = self.paint_markers(p)
         p.end()
-        self._painted_t = time.monotonic()
         if drawn is not None and not self.diagnostic and self._region is not None:
-            got = self._logical(drawn)
-            if not self._region.contains(got):       # the strip grew since the region was planned: paint it too
+            got = self._region_of(self._painted)
+            if not got.subtracted(self._region).isEmpty():   # the strip grew since the region was planned: paint it too
                 self._region = self._region.united(got)
                 self.update(got)
+        if self.on_paint is not None:
+            self.on_paint((time.perf_counter() - t0) * 1000.0)
 
     def _label(self, p, text, x, y, col, size=9, bold=True):
         f, r = self._label_rect(text, x, y, size, bold)
@@ -283,23 +296,26 @@ class GameOverlay(QWidget):
         ok = self.picture is not None and self.picture.ok
         fresh = self._fresh = V.freshness(age, ok, self._fresh)
         L = self._layout()
-        if self.diagnostic:
-            self._paint_diagnostic(p, fresh, L.s)
+        sev, warn = V.safety_text(self.status, live_texts()) if self.hud is not None else (None, None)
+        if self.diagnostic:                          # rings only beside their age caption: a safety text outranks it
+            self._paint_diagnostic(p, fresh, L.s, rings=not warn)
+        self._painted = []
         if self.hud is None:
             if self.diagnostic:
                 return self._hud.strip(p, L, V.diagnostic_caption(age, fresh), "diag")
             return None
-        sev, warn = V.safety_text(self.status, live_texts())
         seen = len(self.picture.monsters) if ok else None
         drawn = self._hud.paint(p, L, self.hud, sev, warn, seen, age, fresh)
+        self._painted = [self._hud.body_rect(L)] + ([self._hud.strip_rect(L, warn, sev)] if warn else [])
         if self.diagnostic and not warn:             # a safety text outranks the caption
             drawn = drawn.united(self._hud.strip(p, L, V.diagnostic_caption(age, fresh), "diag"))
         return drawn
 
-    def _paint_diagnostic(self, p, fresh, s):
+    def _paint_diagnostic(self, p, fresh, s, rings=True):
         """The lab's diagnostic view: rings at the recorded monsters of a USABLE picture only (never a stale or missing
-        one), the character box, the name-tag box with the attack range, the farm loop's edges (FarmLoop modes)."""
-        if fresh in ("fresh", "delayed"):
+        one) and only while their age caption shows (rings=False under a safety text), the character box, the name-tag
+        box with the attack range, the farm loop's edges (FarmLoop modes)."""
+        if rings and fresh in ("fresh", "delayed"):
             V.paint_rings(p, self.picture.monsters, s)
         o = self.obs
         if o is None:

@@ -310,13 +310,17 @@ def _vital(obs, name):
     return float(v.percent) if v is not None and st == "OK" else None
 
 
-def hud_data(snap, obs):
+def hud_data(snap, obs, obs_age=None):
     """The HUD's data from ONE loop snapshot and the observation of the same update, or None when no run has been
-    started (no HUD). The decision fields (state, target) come from the snapshot; HP / MP from the observation."""
+    started (no HUD). The decision fields (state, target) come from the snapshot; HP / MP from the observation, and
+    unknown ("—") once that observation is older than STALE_S (obs_age: now - its capture time; frames stall: an old
+    reading is never shown as current)."""
     if snap is None or getattr(snap, "mode", "off") == "off":
         return None
     state = snap.state if snap.running else "STOPPED"
     target = target_from_reason(snap.reason) if snap.running and state in ("ATTACK", "APPROACH") else None
+    if obs_age is not None and obs_age > STALE_S:
+        return HudData(state=state or "-", target=target)
     return HudData(state=state or "-", target=target, hp=_vital(obs, "hp"), mp=_vital(obs, "mp"))
 
 
@@ -505,7 +509,8 @@ class Hud:
         fcol = T.get(FRESH_COL[fresh], FRESH_COL[fresh])
         name = "timer" if fresh != "unavailable" else "circle-dashed"
         p.drawImage(QPointF(slot.left(), y - ic / 2), icon(name, fcol, ic, 2.0))
-        txt = "—" if age is None or fresh == "unavailable" else f"{min(age, 9.99):.2f} s"
+        txt = ("—" if age is None or fresh == "unavailable" else "≥10 s" if age >= 9.995    # never an understated age
+               else f"{max(0.0, age):.2f} s")                  # -0.05..0 s (rounding tolerance) reads 0.00 s
         self._text(p, slot.adjusted(ic + 5 * L.s, 0, 0, 0), txt, L.f_secondary, 700, QColor(fcol))
 
     def _bar(self, p, L, r, pct, kind):
@@ -514,9 +519,12 @@ class Hud:
         tg.setColorAt(0.0, QColor("#05030C")); tg.setColorAt(1.0, QColor("#120B22"))
         p.setPen(QPen(QColor("#2B2045"), 1.0)); p.setBrush(QBrush(tg))
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
-        if pct is not None:
-            fw = max(rad * 2, r.width() * max(0.0, min(100.0, pct)) / 100.0)
-            fr = QRectF(r.left(), r.top(), fw, r.height())
+        fw = r.width() * max(0.0, min(100.0, pct)) / 100.0 if pct is not None else 0.0
+        if pct is not None and fw > 0:
+            low = fw < rad * 2                     # below the rounded ends' width: the same fill, CLIPPED to the value
+            fr = QRectF(r.left(), r.top(), max(fw, rad * 2), r.height())   # (never a wider bar than the value)
+            if low:
+                p.save(); p.setClipRect(QRectF(r.left(), r.top(), fw, r.height()), Qt.ClipOperation.IntersectClip)
             g = QLinearGradient(0, fr.top(), 0, fr.bottom())
             stops = ((0, "#FF8199"), (0.24, "#FF4567"), (0.55, "#E11D48"), (1, "#9F1239")) if kind == "hp" else \
                     ((0, "#7DD3FC"), (0.24, "#38BDF8"), (0.55, "#0284C7"), (1, "#075985"))
@@ -527,9 +535,9 @@ class Hud:
             p.drawRoundedRect(fr.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
             p.setPen(QPen(QColor(255, 255, 255, 97), 1.0))
             p.drawLine(QPointF(fr.left() + rad * 0.8, fr.top() + 1.5), QPointF(fr.right() - rad * 0.8, fr.top() + 1.5))
-            txt = f"{pct:.0f}%"
-        else:
-            txt = "—"
+            if low:
+                p.restore()
+        txt = f"{pct:.0f}%" if pct is not None else "—"
         p.setFont(font(max(L.f_small, round(10 * L.s)), 700))
         p.setPen(QColor(0, 0, 0, 150)); p.drawText(r.translated(0, 1), Qt.AlignmentFlag.AlignCenter, txt)
         p.setPen(c("text") if pct is not None else c("muted")); p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
@@ -588,13 +596,14 @@ class Hud:
 
 
 def diagnostic_caption(age, fresh):
-    """The diagnostic view's caption: the markers show a RECORDED picture, never the present."""
+    """The diagnostic view's caption: the monster rings show a RECORDED picture, never the present."""
     if fresh in ("fresh", "delayed") and age is not None:
-        return (f"Diagnostic view · markers show the recorded picture from {age:.2f} s ago "
+        return (f"Diagnostic view · monster rings show the recorded picture from {max(0.0, age):.2f} s ago "
                 "(where monsters were, not where they are)")
     if fresh == "stale" and age is not None:
-        return f"Diagnostic view · markers hidden: the picture is {min(age, 99.99):.2f} s old (decision limit 0.80 s)"
-    return "Diagnostic view · markers hidden: no monster picture"
+        return (f"Diagnostic view · monster rings hidden: the picture is {min(age, 99.99):.2f} s old "
+                "(decision limit 0.80 s)")
+    return "Diagnostic view · monster rings hidden: no monster picture"
 
 
 def paint_rings(p, monsters, s=1.0):

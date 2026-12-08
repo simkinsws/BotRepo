@@ -65,6 +65,10 @@ class PollStats:
             d = self._parts[part] = collections.deque(maxlen=POLL_STATS_MAX)
         d.append(ms)
 
+    def record(self, part, ms):
+        """a measured value from outside poll (the overlay's receipt delay and paint time, Overlay V2)."""
+        self._add(part, ms)
+
     def lap(self, part):
         """the time since the previous lap (or begin) is `part`'s."""
         now = self.clock()
@@ -138,8 +142,9 @@ class MainWindow(QMainWindow):
         self.stop_btn = QPushButton("Disconnect"); self.stop_btn.clicked.connect(self.stop); self.stop_btn.setEnabled(False)
         r1.addWidget(self.stop_btn)
         self.overlay_chk = QCheckBox("Detection overlay")
-        self.overlay_chk.setToolTip("Draw the bot's markers (monsters, you, target, edges) on top of the MapleStory "
-                                    "window instead of the preview here. Hidden from the bot's own screen capture.")
+        self.overlay_chk.setToolTip("Show the bot's status HUD (state, target, monsters seen, picture age, HP / MP) and "
+                                    "the minimap layers on top of the MapleStory window instead of the preview here. "
+                                    "No markers on the game picture. Hidden from the bot's own screen capture.")
         self.overlay_chk.setChecked(bool(self.settings.get("overlay", True)))
         bind(self.settings_model, "overlay", self.overlay_chk, "check")      # before set_overlay: the model is current
         self.overlay_chk.toggled.connect(self.set_overlay); r1.addWidget(self.overlay_chk)
@@ -403,6 +408,7 @@ class MainWindow(QMainWindow):
                 self.view.setVisible(True)
                 return False
             self.game_overlay = ov
+            ov.on_paint = lambda ms: self._poll_stats.record("overlay paint", ms)     # measurement only (POLL_STATS)
             self.set_overlay_diagnostic(self.overlay_diag_chk is not None and self.overlay_diag_chk.isChecked())
             log.info("markers on the game window: on (hidden from the bot's capture)")
         elif not on and self.game_overlay is not None:
@@ -417,7 +423,7 @@ class MainWindow(QMainWindow):
         ov = self.game_overlay
         return ov.set_diagnostic(on) if ov is not None else False
 
-    def _update_overlay(self, r):
+    def _update_overlay(self, r, stalled=False):
         ov = self.game_overlay
         if ov is None:
             return
@@ -435,10 +441,14 @@ class MainWindow(QMainWindow):
         loop = self.farm.loop
         snap = loop.snapshot() if loop is not None else None    # ONE snapshot: the HUD, its picture, the patrol layer
         res = getattr(loop, "resolved", None)                  # a Smart Patrol input run: ITS attack range
+        t = getattr(r.obs, "t", None)                          # the observation's capture time (monotonic)
+        obs_age = time.monotonic() - t if t is not None else None   # frames stall: an old HP / MP -> "—"
+        if not stalled and obs_age is not None:
+            self._poll_stats.record("overlay receipt", obs_age * 1000.0)   # measurement only: capture -> overlay data
+        hud = overlay_hud.hud_data(snap, r.obs, obs_age)
         ov.set_data(r.obs, getattr(res, "farm_cfg", None) or self.farm.cfg, snap,
-                    geometry=self._geometry_for(r), patrol=self._patrol_overlay(r, loop, snap),
-                    hud=overlay_hud.hud_data(snap, r.obs),
-                    picture=self._overlay_picture(r, loop, snap, present=ov.diagnostic))
+                    geometry=self._geometry_for(r), patrol=self._patrol_overlay(r, loop, snap), hud=hud,
+                    picture=self._overlay_picture(r, loop, snap, present=ov.diagnostic or hud is not None))
 
     def _patrol_overlay(self, r, loop, snap):
         """F-13 completion: the Smart Patrol overlay layer, or None when no Smart Patrol mode is in use (the FarmLoop
@@ -623,7 +633,8 @@ class MainWindow(QMainWindow):
         - A Smart Patrol input run: the RUN's latest R-B8 result from its snapshot - what its decisions use (F-13
           completion; the overlay never calls presented(): that measure belongs to the run's own log row).
         - Else the lab's R-B8 diagnostics result for this map (display only; while a Walk mode runs it is paused).
-          present=True (the diagnostic view draws it) records its presentation age, as before.
+          present=True (the HUD shows its count and age, or the diagnostic view draws it) records its presentation
+          age, as before.
         - Else the engine's list on this frame (what the farm loop decides on)."""
         from ..smart_patrol import monster_source as MS
         from ..smart_patrol.app_run import INPUT_MODE, SmartPatrolRun
@@ -902,8 +913,9 @@ class MainWindow(QMainWindow):
             self.state_label.setText(f"Capture stopped{': ' + w.error if w.error else '.'}")
         r = w.latest()
         if r is None or r.obs.frame_id == self._shown_id:
-            if self.game_overlay is not None:
-                self.game_overlay.tick()            # frames stall: the HUD's picture age keeps counting (Overlay V2)
+            if self.game_overlay is not None and self.game_overlay.stall_due():
+                self._update_overlay(self._last, stalled=True)   # frames stall: a FRESH snapshot over the last
+                #   observation (the run's own pause / stop text shows, the picture's age keeps counting; Overlay V2)
             ps.end(); return
         self._shown_id = r.obs.frame_id; self._last = r
         headless = self._headless()                 # A4: a never-shown controller draws no preview

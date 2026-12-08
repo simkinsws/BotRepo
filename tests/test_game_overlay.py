@@ -142,6 +142,11 @@ class TestSafetyText(unittest.TestCase):
         self.assertEqual(safety_text(None, self.RIGHT), (None, None))                 # no run: no HUD (as before)
         self.assertEqual(safety_text(SimpleNamespace(mode="off"), self.RIGHT), (None, None))
 
+    def test_a_latched_run_is_a_stop_with_its_reason_in_full(self):
+        from msbot.ui.overlay_hud import safety_text
+        reason = "climb timeout on rope 3: latched for review " + "y" * 60
+        self.assertEqual(safety_text(self.st(True, reason, state="LATCHED"), None), ("stop", reason))
+
     def test_a_pending_key_is_named_and_nothing_claims_a_release(self):
         from msbot.ui.overlay_hud import safety_text
         run = safety_text(self.st(True, self.AWAY), self.RIGHT)

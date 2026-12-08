@@ -9,8 +9,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QRectF                                           # noqa: E402
-from PySide6.QtGui import QFontMetricsF, QImage, QPainter                   # noqa: E402
+from PySide6.QtCore import QRect, QRectF                                    # noqa: E402
+from PySide6.QtGui import QFontMetricsF, QImage, QPainter, QRegion          # noqa: E402
 from PySide6.QtWidgets import QApplication                                  # noqa: E402
 
 from msbot.observation import MonsterObs, PlayerObs                         # noqa: E402
@@ -113,18 +113,24 @@ class TestAge(unittest.TestCase):
             render(ov)
         self.assertEqual(drawn, [(0.72, "delayed")])
 
-    def test_a_stall_repaints_the_hud_so_the_age_keeps_counting(self):
+    def test_a_stall_asks_for_a_refresh_only_while_a_run_is_running(self):
         ov = overlay(); self.addCleanup(ov.deleteLater); ov.show()
         ov.set_data(obs(), None, snap(), hud=V.hud_data(snap(), obs()), picture=picture(0.3))
-        ov._painted_t = 100.0
-        with mock.patch.object(ov, "update") as upd:
-            self.assertFalse(ov.tick(now=100.1))                               # painted recently: nothing
-            upd.assert_not_called()
-            self.assertTrue(ov.tick(now=100.0 + GO.STALL_REPAINT_S))            # a stall: the HUD region again
-            upd.assert_called_once()
-        ov.set_data(obs(), None, None)                                          # no run: no HUD, no tick repaint
-        self.assertFalse(ov.tick(now=200.0))
+        ov._asked_t = 100.0
+        self.assertFalse(ov.stall_due(now=100.1))                               # asked recently: nothing
+        self.assertTrue(ov.stall_due(now=100.0 + GO.STALL_REPAINT_S))            # a stall: refresh (fresh snapshot)
+        st = snap(running=False, stopped="stopped by the user")
+        ov.set_data(obs(), None, st, hud=V.hud_data(st, obs())); ov._asked_t = 100.0
+        self.assertFalse(ov.stall_due(now=200.0))                               # stopped: no idle refreshes
+        ov.set_data(obs(), None, None); ov._asked_t = 100.0                     # no run: no HUD, no refresh
+        self.assertFalse(ov.stall_due(now=200.0))
         ov.hide()
+
+    def test_an_old_observation_shows_hp_and_mp_as_unknown(self):             # review MAJOR-2: frames stall
+        o = obs(hp=74.0, mp=50.0)
+        self.assertEqual((V.hud_data(snap(), o, 0.3).hp, V.hud_data(snap(), o, 0.3).mp), (74.0, 50.0))
+        old = V.hud_data(snap(), o, V.STALE_S + 0.01)
+        self.assertEqual((old.state, old.target, old.hp, old.mp), ("ATTACK", ("Pig", 54), None, None))
 
 
 class TestSnapshotAndPolicy(unittest.TestCase):
@@ -182,9 +188,24 @@ class TestSnapshotAndPolicy(unittest.TestCase):
             r = drawn.adjusted(-1, -1, 1, 1)
             outside = [xy for xy in keyed_pixels(img) if not r.contains(*xy)]
             self.assertEqual(outside, [], st.state)                             # no marker anywhere in the game
-            self.assertTrue(ov._region.contains(ov._logical(drawn)))            # the update region covers it
+            self.assertTrue(ov._region_of(ov._painted).subtracted(ov._region).isEmpty())   # the region covers it
+            self.assertEqual(len(ov._painted), 2 if warn else 1)                # HUD body (+ strip), drawn separately
             if warn:
                 self.assertGreater(drawn.height(), V.layout(800, 600, COSMIC_MM).h + 2 * V.RIM)
+
+    def test_the_update_covers_the_previous_region_and_only_the_drawn_rects(self):
+        ov = overlay(); self.addCleanup(ov.deleteLater)
+        paused = snap("PAUSED", reason="game window not in front: paused, keys released")
+        ov.set_data(obs(), None, paused, hud=V.hud_data(paused, obs()))
+        before = QRegion(ov._region)                                             # HUD + its strip
+        with mock.patch.object(ov, "update") as upd:
+            ov.set_data(obs(), None, snap(), hud=V.hud_data(snap(), obs()))    # the strip goes away
+        asked = upd.call_args.args[0]
+        self.assertTrue(before.subtracted(asked).isEmpty())                     # the old strip is repainted (cleared)
+        patrol = {"draw": dict(floors=[], ropes=[], clip=COSMIC_MM), "text": None}
+        ov.set_data(obs(), None, snap(), patrol=patrol, hud=V.hud_data(snap(), obs()))
+        gap = QRect(400, 150, 20, 20)                  # below the HUD, right of the minimap: inside their bounding box
+        self.assertTrue(QRegion(gap).subtracted(ov._region) == QRegion(gap))     # a region, not a bounding box
 
     def test_no_run_draws_nothing(self):
         ov = overlay(); self.addCleanup(ov.deleteLater)
@@ -220,7 +241,21 @@ class TestSnapshotAndPolicy(unittest.TestCase):
                 self.assertEqual(tuple(got), pic.monsters)                        # the HUD's own picture
                 self.assertIn("where monsters were, not where they are", captions[0])
             else:
-                self.assertIn("markers hidden", captions[0])
+                self.assertIn("monster rings hidden", captions[0])
+
+    def test_diagnostic_rings_never_without_their_age_caption(self):           # review MAJOR-1: D4 labels
+        paused = snap("PAUSED", reason="game window not in front: paused, keys released")
+        for st, rings in ((snap(), 2), (paused, 0), (snap(running=False, stopped="stopped by the user"), 0)):
+            ov = overlay(); self.addCleanup(ov.deleteLater); ov.diagnostic = True
+            ov.set_data(obs(), None, st, hud=V.hud_data(st, obs()), picture=picture(0.3))
+            got, kinds = [], []
+            orig = V.Hud.strip
+            with mock.patch.object(V, "paint_rings", side_effect=lambda p, m, s: got.extend(m)), \
+                    mock.patch.object(V.Hud, "strip", autospec=True,
+                                      side_effect=lambda h, p, L, t, k, *a: (kinds.append(k), orig(h, p, L, t, k, *a))[1]):
+                render(ov)
+            self.assertEqual(len(got), rings, st.state)
+            self.assertEqual("diag" in kinds, bool(rings), st.state)              # rings exactly when captioned
 
     def test_no_target_bracket_from_a_shifted_dx(self):
         src = inspect.getsource(GO)
