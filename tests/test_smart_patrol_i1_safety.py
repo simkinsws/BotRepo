@@ -3,6 +3,7 @@ no real key is ever sent. The session stops on another input owner, on the Lie D
 attacks go only through the farm loop's own rules (turn first, max turn taps, max bursts per target) and need a recent
 Lie Detector check; every stop path releases every key; the live tool stays movement-only without attacks."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -364,7 +365,11 @@ class TestToolConfig(unittest.TestCase):
         class Spy(E.SmartPatrolSession):
             def __init__(self, ctl, engine, estop, log_dir=None, exec_cfg=ExecConfig(), *a, **k):
                 seen.append((ctl.cfg.movement_only, exec_cfg.allow_attack)); super().__init__(ctl, engine, estop, log_dir, exec_cfg, *a, **k)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(E, "SmartPatrolSession", Spy):
+        # T.main is the lab tool's own process entry: it switches the lab mode on in os.environ for the rest of ITS
+        # process. Run in-process here, the environment is restored afterwards, or every later window in this test
+        # process is built in lab mode (test_f13_app_wiring test_b12_no_geometry_and_classic failed after this test).
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(E, "SmartPatrolSession", Spy), \
+                mock.patch.dict(os.environ):
             T.main(["--map", "104040001", "--seconds", "1", "--runs-dir", tmp], source=types.SimpleNamespace(grab=grab),
                    confirm=lambda: self.fail("asked in a dry run"))
         self.assertEqual(seen, [(True, False)])
