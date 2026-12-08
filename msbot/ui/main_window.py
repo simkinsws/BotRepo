@@ -361,12 +361,23 @@ class MainWindow(QMainWindow):
             from ..config import Profile
             self.engine.set_lab_fallback(Profile(name="lab_library", monsters=u.monsters, templates=u.templates))
         fps = 30.0 if isinstance(src, WindowSource) else 10.0
-        farm = getattr(self, "farm", None)               # boundaries are drawn on the preview (display only)
-        self.worker = VisionWorker(src, self.engine, max_fps=fps,
-                                   draw=lambda img, o: draw_observation(img, o, farm.cfg if farm else None))
+        self.worker = VisionWorker(src, self.engine, max_fps=fps, draw=None if self._headless() else self._draw_preview)
         self.worker.start()
         self.start_btn.setEnabled(False); self.stop_btn.setEnabled(True)
         log.info("started: %s", getattr(src, "description", src))
+
+    def _draw_preview(self, img, o):
+        """The preview picture (vision worker thread): the observation drawn on a copy of the frame, with the farming
+        boundaries (display only)."""
+        farm = getattr(self, "farm", None)
+        return draw_observation(img, o, farm.cfg if farm else None)
+
+    def _headless(self):
+        """A4 (0.1.3-perf1, review B3): True for the React shell's controller, which is never on screen
+        (WA_DontShowOnScreen, set by msbot.ui.shell.session): nothing draws the preview picture for it (the worker's
+        draw is off) and the preview is not updated. The recognition table, the game overlay, the map identity and R-B8
+        are unchanged (the React screens read the table). A window that can be shown (development tools) is unchanged."""
+        return self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
 
     # ------------------------------------------------------------------ markers on the game window
     def set_overlay(self, on, quiet=False):
@@ -844,12 +855,17 @@ class MainWindow(QMainWindow):
         if r is None or r.obs.frame_id == self._shown_id:
             ps.end(); return
         self._shown_id = r.obs.frame_id; self._last = r
+        headless = self._headless()                 # A4: a never-shown controller draws no preview
+        if headless == (getattr(w, "draw", None) is not None):
+            w.draw = None if headless else self._draw_preview
         ps.lap("worker.latest")
         self._observe_map(r); ps.lap("observe_map")
         self._sync_rb8(); ps.lap("sync_rb8")
         self._sync_smart_patrol_dry(); ps.lap("sync_sp_dry")
         self._update_overlay(r); ps.lap("update_overlay")
-        self.view.set_image(r.annotated if r.annotated is not None else None); ps.lap("set_image")
+        if not headless:
+            self.view.set_image(r.annotated if r.annotated is not None else None)
+        ps.lap("set_image")
         self._fill_table(r); ps.lap("fill_table")
         ps.end(frame=True)
 

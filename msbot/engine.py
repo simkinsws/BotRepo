@@ -569,8 +569,9 @@ class VisionWorker:
                 p1 = time.perf_counter()
                 obs = self.engine.process(frame)
                 p2 = time.perf_counter()
-                drawn = bool(self.draw and frame.image is not None)
-                ann = self.draw(frame.image, obs) if drawn else None
+                draw = self.draw                            # A4: read once (the UI thread may switch it off)
+                drawn = bool(draw and frame.image is not None)
+                ann = draw(frame.image, obs) if drawn else None
                 p3 = time.perf_counter()
             except Exception as e:                          # report and stop; the UI stays alive
                 log.exception("vision worker stopped")
