@@ -47,6 +47,9 @@ Channel "update" (a full payload on every change, and on update.state):
    current_version:   the running version ("MAJOR.MINOR.PATCH"),
    available_version: the offered version, or null,
    notes:             the offer's release notes (plain text, signed with the manifest), or null,
+   size:              the offer's exact package size in bytes, read from the VERIFIED manifest (the signed "size"),
+                      while that offer exists and is the available_version shown; else null (no offer: idle, a check,
+                      up to date, manual_required, after a dismiss, after the install),
    progress:          0..1 while downloading, else null,
    error:             null or {code, message}; codes: unavailable, farming, signature, manifest, package, apply,
                       manual_required, changed, rolled_back, error; and, with state "ready", relaunch (installed, but
@@ -202,6 +205,15 @@ def _core_error(e):
     return _err(code, f"{text} ({e}).")
 
 
+def _offer_size(offer, shown):
+    """The page's "size": the signed package size of the VERIFIED offer (the manifest's own "size" field, which the core
+    checked and checks again against the download), only while that offer is the version the page shows; else None.
+    Nothing is measured or estimated here."""
+    if offer is None or not is_verified(offer) or shown != offer.version:
+        return None
+    return offer.size
+
+
 def _no_args(a):
     if a:
         raise Rejected("this command takes no arguments")
@@ -254,8 +266,10 @@ class Updates:
     def payload(self):
         with self._lock:
             s = dict(self._s)
+            offer = self._offer
         return {"state": s["state"], "current_version": self.build.version,
-                "available_version": s["available_version"], "notes": s["notes"], "progress": s["progress"],
+                "available_version": s["available_version"], "notes": s["notes"],
+                "size": _offer_size(offer, s["available_version"]), "progress": s["progress"],
                 "error": dict(s["error"]) if s["error"] else None}
 
     def _set(self, **kw):

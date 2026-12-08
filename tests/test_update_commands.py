@@ -30,7 +30,7 @@ from msbot.update.source import MANIFEST_NAME, LocalFileSource, NoUpdateSource
 from msbot.update.updater import Updater
 
 NAME = "MSFarmBot-1.0.1.zip"
-PAYLOAD_KEYS = {"state", "current_version", "available_version", "notes", "progress", "error"}
+PAYLOAD_KEYS = {"state", "current_version", "available_version", "notes", "size", "progress", "error"}
 
 
 def package(exe=b"MZ new"):
@@ -335,6 +335,48 @@ class TestCheck(UpdateCase):
         h["update.check"]({}); self.pump()
         self.assertEqual(self.last()["state"], "available")
 
+    def test_the_offer_carries_the_signed_size_byte_for_byte_and_only_while_it_exists(self):
+        """UP-1 / U-1: "size" is the VERIFIED manifest's own size field (equal to the package's byte count), sent only
+        with the offer the page shows; null before a check, while a new check runs, when up to date, for
+        manual_required (no offer) and after a dismiss."""
+        h = self.updates()
+        h["update.state"]({})
+        self.assertIsNone(self.last()["size"])                     # nothing checked yet
+        data = self.publish()
+        h["update.check"]({}); self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["size"]), ("available", len(data)))
+        self.assertIs(type(p["size"]), int)
+        self.assertEqual(p["size"], self.u._offer.size)            # the signed field itself, nothing measured here
+        self.ctx.pushed.clear()
+        h["update.check"]({})                                       # a new check: the old offer's size is not shown
+        self.assertEqual([(q["state"], q["size"]) for c, q in self.ctx.pushed][:1], [("checking", None)])
+        self.pump()
+        self.assertEqual(self.last()["size"], len(data))
+        self.assertEqual(h["update.dismiss"]({}), "dismissed")
+        self.assertEqual((self.last()["state"], self.last()["size"]), ("idle", None))
+        self.publish(version="1.0.0")
+        h["update.check"]({}); self.pump()
+        self.assertEqual((self.last()["state"], self.last()["size"]), ("up_to_date", None))
+        self.publish(version="2.0.0", min_version="1.5.0")
+        h["update.check"]({}); self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["error"]["code"], p["available_version"], p["size"]),
+                         ("failed", "manual_required", "2.0.0", None))
+
+    def test_a_size_never_comes_from_an_unverified_or_another_offer(self):
+        data = self.publish()
+        h = self.updates()
+        h["update.check"]({}); self.pump()
+        offer = self.u._offer
+        self.assertEqual(UC._offer_size(offer, "1.0.1"), len(data))
+        self.assertIsNone(UC._offer_size(offer, "1.0.2"))           # not the version the page shows
+        self.assertIsNone(UC._offer_size(offer, None))
+        self.assertIsNone(UC._offer_size(None, "1.0.1"))
+        plain = Manifest(version="1.0.1", min_version="1.0.0", package=NAME, size=len(data),
+                         sha256=hashlib.sha256(data).hexdigest(), notes="")
+        self.assertIsNone(UC._offer_size(plain, "1.0.1"))           # a hand-built (unverified) manifest: no size
+
     def test_busy_states_refuse_a_second_check_and_dismiss(self):
         self.publish()
         h = self.updates(); held = []
@@ -363,7 +405,7 @@ class TestInstall(UpdateCase):
         return h, data
 
     def test_install_downloads_verifies_and_applies_through_the_core(self):
-        h, _ = self.offered()
+        h, data = self.offered()
         self.ctx.pushed.clear()
         self.assertEqual(h["update.install"]({"version": "1.0.1"}), "installing 1.0.1")
         self.pump()
@@ -372,6 +414,9 @@ class TestInstall(UpdateCase):
         self.assertEqual(states[-3:], ["verifying", "installing", "ready"])
         progress = [p["progress"] for c, p in self.ctx.pushed if p["state"] == "downloading"]
         self.assertTrue(all(0.0 <= x <= 1.0 for x in progress))
+        # the signed size stays with the offer while it is downloaded, checked and installed; gone once installed
+        self.assertEqual({p["size"] for c, p in self.ctx.pushed if p["state"] != "ready"}, {len(data)})
+        self.assertIsNone(self.last()["size"])
         self.assertEqual(self.last()["error"], None)
         self.assertEqual(self.state(), ("1.0.1", "1.0.0", "1.0.1"))           # pending: the launcher proves it
         self.assertEqual((self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE).read_bytes(), b"MZ new")
