@@ -701,7 +701,7 @@ class SmartPatrolRun:
                    located_walk=res.located_walk, seconds=round(self.clock() - ses.t0, 1), end=why,
                    counts=ses.counts, events=ses.events,
                    cpu_cores=round((time.process_time() - self._cpu0) / wall, 2),
-                   unconfirmed_at_stop=self._unconfirmed,   # Part A: [{key, reason, pending_s}]; None = not tracked
+                   unconfirmed_at_stop=self._unconfirmed,   # Part A: [{key, reason, pending_s, pid, this_game}]; None = not tracked
                    ram_mb=None if self._ram is None else [round(self._ram, 1)], estop_release_ms=None, keys_down=None,
                    release_guard=None, native_fault=self._native_fault, native_state=self._native_text(),
                    features=res.as_features(), blocker=ses.blocker,

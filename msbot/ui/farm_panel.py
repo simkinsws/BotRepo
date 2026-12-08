@@ -247,7 +247,7 @@ class FarmPanel(QGroupBox):
         self._rb8_wait = None                           # S1: the Start's wait for the preparation (a QTimer)
         self._closing = False                           # S1 L-1: the window is closing (shutdown): nothing prepared
         self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
-        self._stop_push = None                          # the last stop push's thread (wait_push at the window's close)
+        self._stop_pushes = []                          # phone pushes still being sent (wait_push at the window's close)
         self._note_pushed = None                        # stuck-key review MINOR-3: the loop whose pending-key note
         #                                                 was pushed (once per stop; under _push_lock)
 
@@ -412,8 +412,9 @@ class FarmPanel(QGroupBox):
         self.alarm()
         t = self.settings_model.alert_topic.strip()
         if t:
-            self.push(t, "MapleStory: Lie Detector!",
-                      self._with_note("Lie Detector on screen - bot stopped. Pass it by hand now.", mine))
+            self._track_push(self.push(t, "MapleStory: Lie Detector!",
+                                       self._with_note("Lie Detector on screen - bot stopped. Pass it by hand now.",
+                                                       mine)))
         else:
             log.warning("no phone alert channel set - only the PC alarm sounded")
         # The screenshot is evidence only, never in the release configuration (msbot.release); development / lab: while
@@ -619,7 +620,7 @@ class FarmPanel(QGroupBox):
         self.alarm()
         t = self.settings_model.alert_topic.strip()
         if t:
-            self.push(t, "MapleStory: wrong map", self._with_note(push, mine))
+            self._track_push(self.push(t, "MapleStory: wrong map", self._with_note(push, mine)))
 
     def start_check_map(self):
         """Before START FARM: None = OK (or no guard), else the reason to refuse."""
@@ -1467,25 +1468,30 @@ class FarmPanel(QGroupBox):
         if first is None and len(short) > 140:
             short = short[:137] + "..."
         try:
-            th = self.push(t, title or self.SP_TITLE, short if first is None else first)
-            if isinstance(th, threading.Thread):        # the window's close waits for it (wait_push, bounded)
-                self._stop_push = th
+            self._track_push(self.push(t, title or self.SP_TITLE, short if first is None else first))
         except Exception:
             log.exception("Smart Patrol stop push failed")
 
+    def _track_push(self, th):
+        """A stop's or an alert's phone push thread (notify.push), kept for wait_push at the window's close; the ones
+        already sent are dropped. Anything else (a test's mock, None) is ignored."""
+        if isinstance(th, threading.Thread):
+            self._stop_pushes = [x for x in self._stop_pushes if x.is_alive()] + [th]
+
     def wait_push(self, timeout=None):
-        """At the window's close, AFTER its stop: wait at most PUSH_CLOSE_WAIT_S for the stop's phone push still being
-        sent (notify.push sends on a daemon thread, which ends with the process - a stop note naming a key that may
-        still be down would be lost exactly when the app closes). Nothing in flight: returns at once. Never sends."""
-        th = getattr(self, "_stop_push", None)
-        if th is None or not th.is_alive():
-            return True
-        th.join(PUSH_CLOSE_WAIT_S if timeout is None else timeout)
-        if th.is_alive():
-            log.warning("the stop's phone push was still being sent after %.1f s at close: not waited for longer",
-                        PUSH_CLOSE_WAIT_S if timeout is None else timeout)
-            return False
-        return True
+        """At the window's close, AFTER its stop: wait at most PUSH_CLOSE_WAIT_S in all for the phone pushes still
+        being sent - the stops' (_sp_push) and the Lie Detector / map guard alerts' (safety re-check m-3). notify.push
+        sends on a daemon thread, which ends with the process: a note naming a key that may still be down would be lost
+        exactly when the app closes. Nothing in flight: returns at once. Never sends."""
+        limit = PUSH_CLOSE_WAIT_S if timeout is None else timeout
+        end = time.monotonic() + limit
+        for th in list(self._stop_pushes):
+            th.join(max(0.0, end - time.monotonic()))
+        left = [th for th in self._stop_pushes if th.is_alive()]
+        if left:
+            log.warning("%d phone push(es) still being sent after %.1f s at close: not waited for longer",
+                        len(left), limit)
+        return not left
 
     def _claim_note_locked(self):
         """(_push_lock held) True once per loop: the caller's push carries that stop's pending-key note."""

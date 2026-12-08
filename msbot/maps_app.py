@@ -316,6 +316,12 @@ class MapSession:
                           "(e.g. a new calibration).\n\nSave them before changing the map?")
             if a == "cancel" or (a == "save" and not w.save_profile()):
                 return False
+        farm = getattr(w, "farm", None)
+        if farm is not None:                         # 0.1.3-perf1 (safety re-check m-1, the L-1 class): the window
+            try:                                     # closes next - its stop must not start an R-B8 preparation
+                farm.shutdown()
+            except Exception:
+                log.exception("change map: the R-B8 preparation was not shut down (the stop goes on)")
         w.stop()                                     # stops the farm loop (keys released) and the capture first
         log.info("change map: bot stopped, leaving %r", self.pack.name)
         app = QApplication.instance()

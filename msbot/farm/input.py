@@ -442,11 +442,40 @@ class KeyRegistry:
     calls into an engine, and nothing slow runs under its lock. Only engines on the real keyboard with a PinnedGame
     use it; tests inject their own."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, gone=None):
+        """gone: pid -> True only when that game process has certainly exited (REGISTRY: _process_gone); None (tests,
+        by default): entries are never dropped for that reason."""
         self.lock = threading.Lock()
         self.clock = clock
+        self.gone = gone
         self.pending = {}            # (key, game pid) -> _Pending (the empty check is one unlocked read: rule 7)
         self.holders = {}            # key -> {engine token}
+
+    def _forget_gone(self):
+        """0.1.3-perf1 safety re-check m-2: an entry of a game process that has EXITED is no longer pending - the
+        game's view of the keyboard ended with that process, so no key is down there any more (a restarted client
+        would otherwise keep an alarm that nothing can clear for the rest of the app session). Only a process Windows
+        reports as exited counts; one that runs, cannot be opened or errs keeps its entries. The check runs outside the
+        lock (rule: nothing slow under it); no key is sent."""
+        if self.gone is None or not self.pending:
+            return
+        with self.lock:
+            pids = {g for _, g in self.pending}
+        dead = set()
+        for g in pids:
+            try:
+                if g and self.gone(g) is True:
+                    dead.add(g)
+            except Exception:                                    # pragma: no cover - never at the cost of a report
+                pass
+        if not dead:
+            return
+        with self.lock:
+            drop = [kp for kp in self.pending if kp[1] in dead]
+            for kp in drop:
+                del self.pending[kp]
+        for k, g in drop:
+            log.info("key-up of %s no longer pending: its game process (%d) has exited", k, g)
 
     # -- called by an engine with BOTH its _lock and self.lock held; never raise
     def _pressed(self, key, token, pid):
@@ -485,7 +514,8 @@ class KeyRegistry:
     def report(self, pid=None):
         """[{key, reason, pending_s, pid, this_game}] sorted by key: what is pending now (the run summary's
         unconfirmed_at_stop). this_game: the entry belongs to game process `pid` (review MINOR-4: the others are listed
-        too)."""
+        too). Entries of an exited game process are dropped first (_forget_gone)."""
+        self._forget_gone()
         with self.lock:
             items = sorted(self.pending.items())
         now = self.clock()
@@ -495,7 +525,9 @@ class KeyRegistry:
     def texts(self):
         """(reasons, keys) for the pending keys - the two pieces every pending-key message is worded from (the stop
         note; the React status during a focus pause or a later run) - or None. reasons: why each key's release may not
-        have reached the game; keys: the key names for the remedy."""
+        have reached the game; keys: the key names for the remedy. Entries of an exited game process are dropped first
+        (_forget_gone)."""
+        self._forget_gone()
         with self.lock:
             items = sorted(self.pending.items())
         if not items:
@@ -518,7 +550,7 @@ class KeyRegistry:
         return note_text(self.texts())
 
 
-REGISTRY = KeyRegistry()                                         # the ONE process-wide registry (Level 0 item 1)
+REGISTRY = KeyRegistry(gone=lambda pid: _process_gone(pid))      # the ONE process-wide registry (Level 0 item 1)
 
 
 def remedy(keys):
@@ -1076,6 +1108,29 @@ def _token_state(pid):
             k.CloseHandle(tok)
     finally:
         k.CloseHandle(h)
+
+
+def _process_gone(pid):
+    """True ONLY when Windows reports that process `pid` has exited (OpenProcess: no such process, or an exit code
+    other than STILL_ACTIVE). False when it runs or cannot be told (access denied, any error, pid 0): the caller keeps
+    the entry. A reused pid reads as running (kept: conservative). Read-only; no key is sent (safety re-check m-2)."""
+    if not pid or sys.platform != "win32":
+        return False
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        h = k.OpenProcess(0x1000, False, int(pid))              # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.get_last_error() == 87                 # ERROR_INVALID_PARAMETER: no such process
+        try:
+            code = wintypes.DWORD()
+            if not k.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value != 259                             # STILL_ACTIVE
+        finally:
+            k.CloseHandle(h)
+    except Exception:
+        return False
 
 
 _GATE_DECISION = {"elevated": True, "normal": False, "unreadable": True}

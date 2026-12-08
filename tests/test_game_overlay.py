@@ -120,6 +120,52 @@ class TestOverlay(unittest.TestCase):
         self.assertEqual(heights_for(prof), {"slime": 64, "stump": 50})
 
 
+class TestStatusLineKeyRelease(unittest.TestCase):
+    """0.1.3-perf1 safety re-check M-1: the overlay's status line never says the keys were released while a key's
+    release may not have reached the game; it names the key first, never cut. Nothing pending: the line as before."""
+    RIGHT = ("The release of Right may not have reached the game because another window was in front.", "Right")
+    AWAY = "game window not in front: paused, keys released"
+    CLOSED = ("game window closed - bot STOPPED, all keys released. Open the game, then press Start to continue. "
+              "More words so the reason is longer than seventy characters.")
+
+    def st(self, running, reason="", stopped=""):
+        return SimpleNamespace(mode="smart_patrol", running=running, state="PAUSED", reason=reason,
+                               stopped_reason=stopped, target="")
+
+    def before(self, s):                                                     # the line as drawn before the fix
+        return (f"{s.state}  {s.reason[:70]}" if s.running else f"STOPPED  {(s.stopped_reason or '')[:70]}") + \
+            "   (F12 = stop)"
+
+    def test_nothing_pending_is_the_line_as_before(self):
+        from msbot.ui.game_overlay import status_line
+        for s in (self.st(True, self.AWAY), self.st(True, "x" * 90), self.st(False, stopped=self.CLOSED),
+                  self.st(False, stopped=None)):
+            self.assertEqual(status_line(s, None), self.before(s))
+
+    def test_a_pending_key_is_named_and_nothing_claims_a_release(self):
+        from msbot.ui.game_overlay import status_line
+        run = status_line(self.st(True, self.AWAY), self.RIGHT)
+        self.assertEqual(run, "PAUSED  KEY MAY STILL BE DOWN: Right   (F12 = stop)")
+        stop = status_line(self.st(False, stopped=self.CLOSED), self.RIGHT)
+        self.assertEqual(stop, "STOPPED  KEY MAY STILL BE DOWN: Right. Click the game, then press and release Right "
+                               "once.   (F12 = stop)")
+        for t in (run, stop):
+            self.assertNotIn("released", t.lower().replace("press and release", ""))
+
+    def test_the_paint_reads_the_registry(self):
+        ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare(); ov.resize(1366, 768)
+        s = self.st(True, self.AWAY)
+        ov.set_data(obs(), None, s)
+        for live, want in ((None, self.before(s)), (self.RIGHT, "PAUSED  KEY MAY STILL BE DOWN: Right   (F12 = stop)")):
+            drawn = []
+            orig = ov._label
+            with mock.patch.object(ov, "_label", side_effect=lambda p, text, *a, **k: (drawn.append(text),
+                                                                                       orig(p, text, *a, **k))[1]), \
+                    mock.patch("msbot.ui.game_overlay.live_texts", return_value=live):
+                ov.grab()
+            self.assertIn(want, drawn)
+
+
 class TestMainWindowToggle(unittest.TestCase):
     def setUp(self):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)

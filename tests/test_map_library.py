@@ -205,9 +205,12 @@ class TestChangeMap(Tmp):
         self.assertEqual(w1.profile.name, "perion_street_corner"); self.assertIn("Perion", w1.windowTitle())
         self.assertEqual(w1.change_map_btn.text(), "Change map...")
         stopped = []; orig = w1.stop
-        w1.stop = lambda: (stopped.append(1), orig())
+        w1.stop = lambda: (stopped.append(w1.farm._closing), orig())
         self.assertTrue(s.change_map())
         self.assertTrue(stopped)                                             # farming + capture stopped (again on close: harmless)
+        # 0.1.3-perf1 safety re-check m-1: the window closes next, so its farm panel is shut down BEFORE the stop (whose
+        # stop_farm would otherwise prepare the next run's R-B8 - a catalog load / native self-test - while closing)
+        self.assertTrue(stopped[0])
         self.assertIsNot(s.window, w1); self.assertEqual(s.window.profile.name, "forest_of_wisdom")
         self.assertEqual(self.asked, [])                                     # nothing unsaved -> no question
         self.assertTrue(self.app.quitOnLastWindowClosed())
@@ -218,6 +221,7 @@ class TestChangeMap(Tmp):
         w1.profile = replace(w1.profile, monster_interval_s=0.3)              # e.g. a calibration not saved
         self.assertFalse(s.change_map())
         self.assertIs(s.window, w1); self.assertEqual(len(self.asked), 1)
+        self.assertFalse(w1.farm._closing)                                   # cancelled: the window stays usable
 
     def test_unsaved_calibration_save_then_switch(self):
         s = self.session(["perion_street_corner", "forest_of_wisdom"], ask="save")

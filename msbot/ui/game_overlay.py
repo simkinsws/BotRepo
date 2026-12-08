@@ -18,6 +18,23 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from ..farm.input import live_texts, remedy
+
+
+def status_line(s, live):
+    """The overlay's status line for the loop snapshot `s` (mode not off). live: input.live_texts() - (reasons, keys)
+    of keys whose release may not have reached the game, or None. Nothing pending: exactly the line as before. A key
+    pending (0.1.3-perf1 safety re-check M-1, the stuck-key MAJOR-1 class): the line never says the keys are released
+    (a focus pause's reason does) and names the key first, never cut - during a run the bot sends the release again
+    when the game is in front, before any key-down; after the stop the remedy (input.remedy)."""
+    if live is None:
+        text = f"{s.state}  {s.reason[:70]}" if s.running else f"STOPPED  {(s.stopped_reason or '')[:70]}"
+    elif s.running:
+        text = f"{s.state}  KEY MAY STILL BE DOWN: {live[1]}"
+    else:
+        text = f"STOPPED  KEY MAY STILL BE DOWN: {live[1]}. {remedy(live[1])}"
+    return text + "   (F12 = stop)"
+
 log = logging.getLogger("msbot.ui")
 
 KEY = QColor(1, 1, 1)                          # see-through colour (never drawn on purpose)
@@ -238,9 +255,8 @@ class GameOverlay(QWidget):
             self._paint_edges(p, o)
         s = self.status
         if s is not None and getattr(s, "mode", "off") != "off":
-            text = f"{s.state}  {s.reason[:70]}" if s.running else f"STOPPED  {(s.stopped_reason or '')[:70]}"
+            text = status_line(s, live_texts())
             col = STATE_COL.get(s.state, TEXT) if s.running else STATE_COL["PAUSED"]
-            text += "   (F12 = stop)"
             f = QFont("Segoe UI", 10); f.setBold(True); p.setFont(f)
             W = self.width() * self.devicePixelRatioF()
             self._label(p, text, max(190, (W - p.fontMetrics().horizontalAdvance(text)) / 2), 26, col, size=10)

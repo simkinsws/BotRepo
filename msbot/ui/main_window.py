@@ -791,7 +791,10 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         farm = getattr(self, "farm", None)
         if farm is not None:
-            farm.shutdown()             # 0.1.3-perf1 S1 L-1: no R-B8 preparation once the window closes (before stop)
+            try:                        # 0.1.3-perf1 S1 L-1: no R-B8 preparation once the window closes (before stop)
+                farm.shutdown()
+            except Exception:           # never at the cost of the stop below (every key released)
+                log.exception("close: the R-B8 preparation was not shut down (the stop goes on)")
         self.stop()
         if self.game_overlay is not None:
             self.game_overlay.close(); self.game_overlay.deleteLater(); self.game_overlay = None
