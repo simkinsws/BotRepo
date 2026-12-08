@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 
 from ..capture import FileSource, WindowSource
 from ..config import NAME_RE, ConfigStore, Profile, copy_base_profile
-from ..diagnostics import save_snapshot, startup_checks, ui_queue
+from ..diagnostics import CRASH_LOG, STALL_DUMP_S, save_snapshot, stall_watch, startup_checks, ui_queue
 from ..engine import PerceptionEngine, VisionWorker
 from ..observation import CaptureStatus, Status
 from ..overlay import draw_observation
@@ -33,6 +33,7 @@ ROWS = ["Capture", "Foreground", "Character", "Monsters", "Minimap", "Marker", "
 GOOD, BAD, NEUTRAL = QColor(205, 240, 205), QColor(250, 215, 205), QColor(235, 235, 235)
 POLL_STATS_S = 5.0          # POLL_STATS log line period (0.1.3 D-P0, measurement only)
 POLL_STATS_MAX = 1024       # samples kept per part and window (the timer: ~30 polls/s x 5 s = 150): bounded RAM
+STALL_LOG_S = 0.5           # a gap between two polls above this is logged as UI_STALL (the safety heartbeat: 0.8 s)
 
 
 class PollStats:
@@ -45,12 +46,17 @@ class PollStats:
     def __init__(self, every_s=POLL_STATS_S, clock=time.perf_counter, logger=None):
         self.every_s, self.clock, self.log = every_s, clock, logger or log
         self._parts = {}; self._polls = self._frames = 0; self._w0 = None; self._t = self._p0 = None
-        self._last = None
+        self._last = None; self._prev = None
 
     def begin(self):
-        self._t = self._p0 = self.clock()
+        self._t = self._p0 = now = self.clock()
         if self._w0 is None:
             self._w0 = self._t
+        prev, self._prev = self._prev, now
+        if prev is not None and now - prev > STALL_LOG_S:       # the UI thread was blocked (or the PC slept)
+            self.log.warning("UI_STALL: the UI thread did not poll for %.2f s (>= %.1f s: every thread's stack in "
+                             "logs/%s)", now - prev, STALL_DUMP_S, CRASH_LOG)
+        stall_watch(now)                                         # re-arms the stall dump (at most every 0.2 s)
 
     def _add(self, part, ms):
         d = self._parts.get(part)

@@ -98,9 +98,10 @@ class TestWiring(unittest.TestCase):
                 mock.patch("msbot.maplib.user_store", return_value=store), \
                 mock.patch("msbot.diagnostics.setup_logging", side_effect=lambda d: order.append(("log", d))), \
                 mock.patch("msbot.diagnostics.enable_crash_log", side_effect=lambda d: order.append(("crash", d))), \
+                mock.patch("msbot.diagnostics.limit_opencv_threads", side_effect=lambda: order.append(("cv",))), \
                 mock.patch("msbot.client.load"), mock.patch.dict("os.environ", {}, clear=False):
             self.assertIs(M._start_up([]), store)
-        self.assertEqual(order, [("log", Path("x") / "logs"), ("crash", Path("x") / "logs")])
+        self.assertEqual(order, [("log", Path("x") / "logs"), ("crash", Path("x") / "logs"), ("cv",)])
 
     def test_each_poll_stats_window_checks_the_bound(self):
         from msbot.ui.main_window import PollStats
@@ -109,6 +110,91 @@ class TestWiring(unittest.TestCase):
         with mock.patch("msbot.diagnostics.crash_log_guard") as g:
             ps.begin(); t[0] = 1.5; ps.end()
         g.assert_called_once_with()
+
+
+class TestStallWatch(_Restore):
+    """The UI-thread stall dump (stall_watch): armed only while the crash log is on, re-armed at most every
+    STALL_REARM_S, and a real (short) timeout writes every thread's stack. No process is crashed."""
+
+    def tearDown(self):
+        DG.stall_watch_stop()
+        super().tearDown()
+
+    def test_nothing_armed_without_the_crash_log(self):
+        DG._crash.update(file=None)
+        with mock.patch("faulthandler.dump_traceback_later") as arm:
+            self.assertFalse(DG.stall_watch(10.0))
+        arm.assert_not_called()
+
+    def test_rearmed_at_most_every_interval(self):
+        DG.enable_crash_log(self.dir, header="=== h\n")
+        with mock.patch("faulthandler.dump_traceback_later") as arm:
+            for t in (100.0, 100.05, 100.1, 100.19, 100.21, 100.3, 100.42):
+                self.assertTrue(DG.stall_watch(t))
+        self.assertEqual(arm.call_count, 3)                     # 100.0, 100.21, 100.42
+        self.assertEqual(arm.call_args.args[0], DG.STALL_DUMP_S)
+        self.assertIs(arm.call_args.kwargs["file"], DG._crash["file"])
+        self.assertFalse(arm.call_args.kwargs["exit"])
+
+    def test_a_real_stall_writes_every_thread(self):
+        DG.enable_crash_log(self.dir, header="=== h\n")
+        with mock.patch.object(DG, "STALL_DUMP_S", 0.05):
+            self.assertTrue(DG.stall_watch(1.0))
+        threading.Event().wait(0.3)                             # this thread "stalls": nothing re-arms
+        DG._crash["file"].flush()
+        text = (self.dir / DG.CRASH_LOG).read_text(encoding="utf-8")
+        self.assertIn("Timeout (0:00:00.050000)!", text)
+        self.assertIn("test_a_real_stall_writes_every_thread", text)
+
+    def test_switching_the_crash_log_off_cancels_it(self):
+        DG.enable_crash_log(self.dir, max_bytes=50, header="=== h\n")
+        DG.stall_watch(5.0)
+        DG._crash["file"].write("y" * 120); DG._crash["file"].flush()
+        with mock.patch("faulthandler.cancel_dump_traceback_later") as cancel:
+            self.assertFalse(DG.crash_log_guard())
+        cancel.assert_called_once_with()
+
+
+class TestPollGap(unittest.TestCase):
+    def _ps(self, t):
+        from msbot.ui.main_window import PollStats
+        return PollStats(every_s=100.0, clock=lambda: t[0], logger=mock.Mock())
+
+    def test_a_long_gap_is_logged_and_each_poll_rearms(self):
+        t = [0.0]; ps = self._ps(t)
+        with mock.patch("msbot.ui.main_window.stall_watch") as w:
+            for now in (1.0, 1.05, 1.1, 1.95):                  # 0.85 s without a poll before the last one
+                t[0] = now; ps.begin(); ps.end()
+        self.assertEqual([c.args[0] for c in w.call_args_list], [1.0, 1.05, 1.1, 1.95])
+        warns = [c.args for c in ps.log.warning.call_args_list]
+        self.assertEqual(len(warns), 1)
+        self.assertTrue(warns[0][0].startswith("UI_STALL"))
+        self.assertAlmostEqual(warns[0][1], 0.85)
+
+    def test_ordinary_polls_log_nothing(self):
+        t = [0.0]; ps = self._ps(t)
+        with mock.patch("msbot.ui.main_window.stall_watch"):
+            for k in range(20):
+                t[0] = k * 0.047; ps.begin(); ps.end()
+        ps.log.warning.assert_not_called()
+
+
+class TestOpenCvThreads(unittest.TestCase):
+    def setUp(self):
+        import cv2
+        self.cv2, self._was = cv2, cv2.getNumThreads()
+
+    def tearDown(self):
+        self.cv2.setNumThreads(self._was)
+
+    def test_capped_at_four_and_never_above_the_processors(self):
+        for cpus, want in ((12, 4), (8, 4), (4, 4), (2, 2), (1, 1)):
+            self.assertEqual(DG.limit_opencv_threads(cpus), want)
+            self.assertEqual(self.cv2.getNumThreads(), want)
+
+    def test_a_failure_never_blocks_the_start(self):
+        with mock.patch.object(self.cv2, "setNumThreads", side_effect=RuntimeError("no")):
+            self.assertIsNone(DG.limit_opencv_threads(12))
 
 
 if __name__ == "__main__":

@@ -94,10 +94,69 @@ def crash_log_guard():
         if os.fstat(f.fileno()).st_size <= 2 * _crash["max"]:
             return True
         faulthandler.disable()
+        stall_watch_stop()
         logging.getLogger("msbot.diag").warning("crash log switched off: %s passed its size limit", _crash["path"])
     except Exception:
         pass
     return False
+
+
+STALL_DUMP_S = 0.6      # the UI thread has not polled for this long: every thread's stack goes to the crash log
+STALL_REARM_S = 0.2     # the watch is re-armed at most this often (one re-arm costs ~70 us: it restarts a C thread)
+
+
+def stall_watch(now):
+    """UI-thread stall dump (0.1.3 stability, after diag1's 0.8 s "SAFETY CHECKS DELAYED" stop): the Qt main thread
+    calls this from every poll (`now`: its perf_counter). It re-arms the standard library's faulthandler watchdog
+    (dump_traceback_later, a C thread that needs no GIL), so when the UI thread has not polled for STALL_DUMP_S the
+    stack of EVERY thread is written to the crash log once (text only), naming what blocked it. Nothing is stopped or
+    changed: the safety heartbeat (the farm panel's SAFETY_STALE_S rule) is unchanged. Only while the crash log is
+    enabled. True while armed."""
+    import faulthandler
+    f = _crash["file"]
+    if f is None or not faulthandler.is_enabled():
+        return False
+    if now - _crash.get("armed", -1e9) < STALL_REARM_S:
+        return True
+    try:
+        faulthandler.dump_traceback_later(STALL_DUMP_S, repeat=False, file=f, exit=False)
+    except Exception:
+        return False
+    _crash["armed"] = now
+    return True
+
+
+def stall_watch_stop():
+    """Cancels the stall dump (the application is closing, or the crash log was switched off)."""
+    import faulthandler
+    try:
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
+    _crash["armed"] = -1e9
+
+
+CV_THREADS_MAX = 4      # OpenCV's own worker pool: at most this many threads (default: one per logical processor)
+
+
+def limit_opencv_threads(n_cpu=None):
+    """CPU efficiency (0.1.3 P0, measured offline 2026-12-08 on the lab desktop, 12 logical processors): OpenCV's
+    default pool spreads single calls (a full-frame template match, the perception steps) over every logical processor,
+    which costs more CPU in total (the Lie Detector match: 56 ms CPU over 12 threads vs 40 ms on one) and competes with
+    the R-B8 search threads. min(CV_THREADS_MAX, logical processors): the lab desktop 12 -> 4 (perception during a run
+    -16 % CPU per frame, idle with the monster search -32 %, recognition results identical on the run path); a machine
+    with 4 or fewer logical processors keeps OpenCV's own default (unchanged, unmeasured there). Results, references,
+    thresholds and freshness rules are not touched. Returns the thread count set, or None (fail-soft)."""
+    import os
+    try:
+        n = max(1, min(CV_THREADS_MAX, int(n_cpu or os.cpu_count() or 1)))
+        cv2.setNumThreads(n)
+        logging.getLogger("msbot.diag").info("OpenCV threads: %d (of %s logical processors)", cv2.getNumThreads(),
+                                             n_cpu or os.cpu_count())
+        return n
+    except Exception as e:
+        logging.getLogger("msbot.diag").warning("OpenCV threads not limited (%s: %s)", type(e).__name__, e)
+        return None
 
 
 def startup_checks(o):

@@ -34,12 +34,13 @@ def _start_up(argv):
     from . import release                         # beside the program from source; the per-user folder in release
     os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if release.lab_mode() else "data_maps"))
     from .capture import enable_dpi_awareness
-    from .diagnostics import enable_crash_log, setup_logging
+    from .diagnostics import enable_crash_log, limit_opencv_threads, setup_logging
     from . import maplib
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
     enable_crash_log(store.root / "logs")         # a fatal native error writes every thread's Python stack (text only)
+    limit_opencv_threads()                        # OpenCV's own pool: at most 4 threads (CPU; results unchanged)
     from . import client as game_client
     game_client.load(store)                       # the saved game client choice (Automatic / Cosmic / Classic)
     return store
@@ -134,6 +135,8 @@ def main(argv=None):
                                                   # the chooser (in the shell)
     shell.show()
     rc = app.exec()
+    from .diagnostics import stall_watch_stop
+    stall_watch_stop()                            # closing may block the UI thread: no stall dump for it
     if session.window is not None:
         session.window.deleteLater(); app.processEvents()
     return rc
@@ -178,6 +181,8 @@ def _run_legacy(argv=None):
     if not session.start():
         return 0
     rc = app.exec()
+    from .diagnostics import stall_watch_stop
+    stall_watch_stop()
     if session.window is not None:
         session.window.deleteLater(); app.processEvents()
     return rc
