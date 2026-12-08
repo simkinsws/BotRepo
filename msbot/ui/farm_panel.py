@@ -45,6 +45,79 @@ from ..farm.release_guard import ReleaseGuard
 log = logging.getLogger("msbot.ui")
 STATE_COL = {"APPROACH": "#0050c0", "ATTACK": "#c00000", "WAIT": "#555", "PAUSED": "#b35900", "-": "#555"}
 GUARD_LOG_MAX = 256_000         # bytes of the key-release guard's own log before it is rotated (one older file kept)
+LD_WATCH_S = 0.45               # D2: the panel's Lie Detector check, one attempt per this period (it was 0.5 s on the UI
+                                # thread, plus up to one poll; the run still acts on a hit within the same deadline)
+LD_MSG = "LIE DETECTOR on screen - bot STOPPED. Pass it yourself in the game, then start again."
+
+
+class LieDetectorWatch:
+    """D2 (user-approved 2026-12-08 on condition that every safety guarantee, independent safeguard, detection
+    coverage and response deadline is preserved): the farm panel's OWN Lie Detector check, unchanged in what it checks
+    (the capture's newest frame, find_lie_detector, LD_THRESHOLD), moved off the UI thread to its own thread
+    ("lie-detector-watch"), one per running loop. The run's own check is untouched: both stay independent.
+    - One attempt every LD_WATCH_S (no frame counts as an attempt, as before). An exception is NOT an attempt.
+    - A hit is stored for the UI first (take(): the alarm, push and stop order, once), then stop_now(LD_MSG) stops the
+      run AT ONCE from this thread when the run allows it (a Smart Patrol run: any thread, as the lab verifier does).
+    - beat(): the last finished attempt (or the start) + LD_WATCH_S. FarmPanel.refresh caps the loop's safety
+      heartbeat with it, so a stuck or dead watch stops the run through the UNCHANGED SAFETY_STALE_S rule.
+    - stop(): never blocks (an event); the thread ends after its current attempt."""
+
+    def __init__(self, owner, frame, clock, stop_now=None, period=LD_WATCH_S):
+        self.owner, self.frame, self.clock, self.stop_now, self.period = owner, frame, clock, stop_now, period
+        self._ev = threading.Event(); self._lock = threading.Lock()
+        self._hit = None; self.attempts = 0; self.errors = 0; self._err_logged = -1e9
+        self._done = None; self._t0 = None; self._thread = None
+
+    def start(self):
+        self._t0 = self.clock()
+        self._thread = threading.Thread(target=self._run, name="lie-detector-watch", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._ev.set()
+
+    @property
+    def alive(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def beat(self):
+        """The time up to which the panel's check is covered: the last finished attempt (or the start) + period."""
+        with self._lock:
+            t = self._done if self._done is not None else self._t0
+        return t + self.period
+
+    def take(self):
+        """(image, score, loc) of a detection, ONCE; else None."""
+        with self._lock:
+            hit, self._hit = self._hit, None
+        return hit
+
+    def _run(self):
+        while not self._ev.is_set():
+            t = time.monotonic()
+            try:
+                self._attempt()
+            except Exception:                           # not an attempt: the heartbeat ages (fail-closed)
+                self.errors += 1
+                if t - self._err_logged >= 5.0:
+                    self._err_logged = t; log.exception("Lie Detector check failed")
+            self._ev.wait(max(0.0, self.period - (time.monotonic() - t)))
+
+    def _attempt(self):
+        image = self.frame()
+        hit = None
+        if image is not None:
+            score, loc = find_lie_detector(image)        # the module's name (tests replace it), as the UI check did
+            if score >= LD_THRESHOLD:
+                hit = (image, score, loc)
+        with self._lock:
+            self.attempts += 1; self._done = self.clock()
+            if hit is not None and self._hit is None:
+                self._hit = hit
+        if hit is not None and self.stop_now is not None and not self._ev.is_set():
+            self._ev.set()                              # one stop, then this watch ends
+            self.stop_now(LD_MSG)
 
 
 def guard_keys(cfg):
@@ -121,6 +194,7 @@ class FarmPanel(QGroupBox):
         self.recorder = FarmRecorder(self.main.store.root / "farm_runs")   # evidence for live tests
         self.clock = time.monotonic                                  # replaceable in tests
         self._ld_checked = 0.0; self._ld_alerted = None
+        self._ld_watch = None                           # D2: the panel's Lie Detector check of the running loop
         self.alarm, self.push = notify.alarm, notify.push            # replaceable in tests
         # V1 foreground safety (2026-12-07): the input mode's pinned (source, window handle) (F1 / F2), and the time of
         # the last focus pause still waiting for a fresh map confirmation (F3; time.monotonic, any thread)
@@ -239,28 +313,44 @@ class FarmPanel(QGroupBox):
             "Phone alerts", "Test sent - did your phone show it?" if ok else f"Sending failed: {detail}", self)
 
     def check_lie_detector(self):
-        """Twice a second while the farm loop runs: is the Lie Detector window on screen? A Smart Patrol run also checks
-        it itself and may stop first: that stop gets this alarm and push too, once (F-13 review M1)."""
-        if self.loop is None:
+        """While the farm loop runs: is the Lie Detector window on screen? The panel's own check runs on its own thread
+        (LieDetectorWatch, D2), one per running loop; here, on the UI thread, its detection gets the alarm, the push and
+        the stop order, once. A Smart Patrol run also checks it itself and may stop first: that stop gets this alarm and
+        push too, once (F-13 review M1)."""
+        loop = self.loop
+        running = loop is not None and loop.snapshot().running
+        watch = self._ld_watch
+        if watch is not None and (not running or watch.owner is not loop):
+            self._ld_watch = None; watch.stop()
+        hit = watch.take() if watch is not None else None   # after `running`: a hit stored before the watch's own
+        if hit is not None:                                  # stop of the run is seen here
+            self.on_lie_detector(*hit)
+            return True
+        if loop is None:
             return False
-        if not self.loop.snapshot().running:
+        if not running:
             image = self._run_lie_detector()
             if image is None:
                 return False
             self.on_lie_detector(image, None, None)
             return True
-        now = self.clock()
-        if now - self._ld_checked < 0.5:
-            return False
-        self._ld_checked = now
+        if self._ld_watch is None:
+            from ..smart_patrol.app_run import SmartPatrolRun
+            self._ld_watch = LieDetectorWatch(loop, self._ld_frame, lambda: self.clock(),
+                                              stop_now=loop.stop if isinstance(loop, SmartPatrolRun) else None).start()
+        return False
+
+    def _ld_frame(self):
+        """The capture's newest frame (the watch's thread; the worker's own lock), or None."""
         w = self.main.worker; r = w.latest() if w is not None else None
-        if r is None or r.image is None:
-            return False
-        score, loc = find_lie_detector(r.image)
-        if score < LD_THRESHOLD:
-            return False
-        self.on_lie_detector(r.image, score, loc)
-        return True
+        return None if r is None else r.image
+
+    def _safety_beat(self):
+        """The safety heartbeat (SAFETY_STALE_S, read by the loop): now, capped by the panel's Lie Detector check while it
+        watches a loop (D2: a stuck or dead check makes it stale, as a stuck UI thread did)."""
+        now = self.clock()
+        w = self._ld_watch
+        return now if w is None else min(now, w.beat())
 
     def _run_lie_detector(self):
         """The frame on which a Smart Patrol run's OWN Lie Detector check stopped it (SmartPatrolRun.take_lie_detector),
@@ -270,7 +360,7 @@ class FarmPanel(QGroupBox):
 
     def on_lie_detector(self, image, score, loc):
         """score / loc: the panel's own detection; None when a Smart Patrol run's own check stopped it first."""
-        msg = "LIE DETECTOR on screen - bot STOPPED. Pass it yourself in the game, then start again."
+        msg = LD_MSG
         self.stop_farm(msg)                                        # releases every key at once
         self._run_lie_detector()                                   # the run may ALSO have stopped for it: one alert
         self._note = msg
@@ -641,6 +731,12 @@ class FarmPanel(QGroupBox):
             self.starting = False
 
     def _start_farm(self):
+        watch, self._ld_watch = self._ld_watch, None     # D2: the panel's check of the previous loop ends here; a
+        if watch is not None:                            # detection it made and the UI has not acted on yet: alert,
+            watch.stop()                                 # no start (as the synchronous check never let one through)
+            hit = watch.take()
+            if hit is not None:
+                self.on_lie_detector(*hit); return
         if self.loop is not None:                        # never two loops (bug seen live: both sent pulses)
             self.loop.stop("restarted")
             image = self._run_lie_detector()
@@ -1261,6 +1357,8 @@ class FarmPanel(QGroupBox):
         Patrol input) -> F12 stops -> the run's R-B8 is stopped -> the engine's monster search is restored."""
         if self.loop is not None:
             self.loop.stop(reason)
+        if self._ld_watch is not None:                   # D2: its thread ends; a detection it made is still taken
+            self._ld_watch.stop()                        # by the next check_lie_detector (alerted once)
         self._disarm_guard()                             # after the loop released its keys: the guard sends nothing
         sp, self._sp = self._sp, None
         if sp is not None:
@@ -1368,7 +1466,7 @@ class FarmPanel(QGroupBox):
     def refresh(self):
         self.check_lie_detector()              # first: a Lie Detector stops everything else
         self.check_map()                       # then: still on the map this profile belongs to?
-        self._safety_hb = self.clock()         # both safety checks have run (read by the farm loop: SAFETY_STALE_S)
+        self._safety_hb = self._safety_beat()  # both safety checks have run (read by the farm loop: SAFETY_STALE_S)
         self.learn_map_values()
         self.labels["Map setup"].setText(self.setup_text())
         self._show_bounds()                    # live: where you are relative to the edges
