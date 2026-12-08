@@ -15,7 +15,12 @@ app_config.resolve does), then its own load(). Nothing else: no capture, no key,
   at once, as before, and on_fault latches it again (the start chain did the same after load); the instance is
   dropped, never used.
 - A failed preparation is logged and dropped; the next Start loads inline (fail-closed: its own checks refuse a run
-  without a loaded catalog, as before)."""
+  without a loaded catalog, as before).
+- Fix round L-1 (lead finding, 2026-12-08): close() when the window closes (FarmPanel.shutdown, before the window's own
+  stop): ensure() refuses from then on - the stop chain that runs at close no longer starts a catalog load or the native
+  self-test during shutdown -, the prepared instance is released, a running preparation's result is dropped when it
+  ends. join(timeout) is the bounded wait for a running one (logged when it is still running). A native fault that a
+  running preparation sees during or after close still latches (on_fault): never dropped, never cleared."""
 import logging
 import threading
 
@@ -35,6 +40,7 @@ class Preparation:
         self._thread = None
         self._ready = None              # the prepared Diagnostics (loaded, no native fault)
         self.failed = None              # why the last preparation failed (diagnostic), None after a success
+        self.closed = False             # L-1: the window closed - nothing is prepared or handed over any more
 
     def busy(self):
         """True while a preparation runs."""
@@ -52,6 +58,9 @@ class Preparation:
         k = _key(dirs, native)
         try:
             with self._lock:
+                if self.closed:                        # L-1: never a preparation once the window closes
+                    log.info("R-B8 preparation not started: the window is closing")
+                    return
                 if self._thread is not None:           # one at a time; its result is checked at take()
                     return
                 if self._ready is not None:
@@ -75,7 +84,9 @@ class Preparation:
         k = _key(dirs, native)
         with self._lock:
             d, why = None, None
-            if self._thread is not None:
+            if self.closed:
+                why = "the window is closing"
+            elif self._thread is not None:
                 why = "still preparing"
             elif self._ready is None:
                 why = f"preparation failed ({self.failed})" if self.failed else "nothing prepared"
@@ -107,14 +118,45 @@ class Preparation:
             why = f"{type(e).__name__}: {e}"
         with self._lock:
             self._thread = None
-            if why is None and self._key == k:
+            if why is None and self._key == k and not self.closed:
                 self._ready, self.failed = d, None
             else:
-                self._ready, self.failed = None, why or "superseded"
+                if why is None:
+                    why = "the window closed: the result is dropped" if self.closed else "superseded"
+                self._ready, self.failed = None, why
         if why is None:
             log.info("R-B8 preparation done (native %s)", k[1])
+        elif self.closed:
+            log.info("R-B8 preparation ended after the window closed (%s): nothing is kept", why)
         else:
             log.warning("R-B8 preparation failed (%s): the next Start loads it inline", why)
+
+    def close(self):
+        """L-1: the window is closing. From now on ensure() starts nothing and take() hands nothing over; the prepared
+        instance is released (it was never started: no thread, no capture); a running preparation's result is dropped
+        when it ends (its native fault still latches). Never blocks (join is the bounded wait). Idempotent."""
+        with self._lock:
+            first = not self.closed
+            self.closed = True
+            d, self._ready = self._ready, None
+            running = self._thread is not None
+        if first:
+            log.info("R-B8 preparation closed (%s)", "the prepared instance released" if d is not None else
+                     "a preparation still running: its result is dropped" if running else "nothing prepared")
+
+    def join(self, timeout):
+        """Wait at most `timeout` s for a running preparation. True when none runs any more; False (logged) when it
+        still runs - a daemon thread, its result dropped after close()."""
+        with self._lock:
+            th = self._thread
+        if th is None or th is threading.current_thread():
+            return True
+        th.join(timeout)
+        if th.is_alive():
+            log.warning("R-B8 preparation still running after %.1f s at close: not waited for longer (its result is "
+                        "dropped)", timeout)
+            return False
+        return True
 
     def _fault(self, reason):
         if self.on_fault is not None:

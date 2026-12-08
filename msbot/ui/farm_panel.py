@@ -183,15 +183,17 @@ def native_fault_refusal(reason):
 PREPARE_RB8 = False
 RB8_PREPARING = "Preparing recognition ..."
 RB8_POLL_MS = 100                               # the Start's wait for the preparation polls on the UI thread
+RB8_CLOSE_WAIT_S = 2.0                          # L-1: the window's close waits at most this long for a running one
 _rb8_prep, _rb8_prep_lock = None, threading.Lock()
 
 
 def rb8_preparation():
-    """The process-wide R-B8 preparation (one prepared instance for every window of this process)."""
+    """The process-wide R-B8 preparation (one prepared instance for every window of this process; a window that
+    closed closed it - a later window gets a new one)."""
     global _rb8_prep
     from .rb8_prepare import Preparation
     with _rb8_prep_lock:
-        if _rb8_prep is None:
+        if _rb8_prep is None or _rb8_prep.closed:
             _rb8_prep = Preparation(on_fault=latch_native_fault)
         return _rb8_prep
 
@@ -241,6 +243,7 @@ class FarmPanel(QGroupBox):
         self._sp = None
         self.rb8_prep = rb8_preparation() if PREPARE_RB8 else None    # S1; None: the inline load, as before
         self._rb8_wait = None                           # S1: the Start's wait for the preparation (a QTimer)
+        self._closing = False                           # S1 L-1: the window is closing (shutdown): nothing prepared
         self._push_lock = threading.Lock()              # one phone push per Smart Patrol run (_sp_push)
 
         g = QGridLayout(self); g.setColumnStretch(1, 1)
@@ -1092,10 +1095,10 @@ class FarmPanel(QGroupBox):
 
     def prepare_rb8(self):
         """S1: prepare the next run's R-B8 in the background - rb8_factory(native) + its load(), the run's folders and
-        native setting - unless one is prepared or being prepared for them. Never blocks, never after a native fault.
-        No capture, no key."""
+        native setting - unless one is prepared or being prepared for them. Never blocks, never after a native fault,
+        never once the window is closing (L-1: the stop chain at close ends here too). No capture, no key."""
         prep = self.rb8_prep
-        if prep is None or native_fault() is not None:
+        if prep is None or self._closing or native_fault() is not None:
             return
         try:
             dirs, native = self._rb8_dirs(), self._sp_native()
@@ -1103,6 +1106,23 @@ class FarmPanel(QGroupBox):
             log.exception("R-B8 preparation: the run's settings could not be read")
             return
         prep.ensure(self.rb8_factory, dirs, native)
+
+    def shutdown(self):
+        """S1 fix L-1: the window is closing (MainWindow.closeEvent, BEFORE its stop() - whose stop_farm would otherwise
+        start a new catalog load and native self-test during shutdown). From now on nothing is prepared (prepare_rb8)
+        or handed over; a Start's wait ends (no start); the prepared instance is released; a running preparation's
+        result is dropped when it ends. Never blocks: wait_rb8_preparation is the bounded wait, AFTER the stop (every
+        key released first). Idempotent. PREPARE_RB8 off: nothing to do (the inline load, as before)."""
+        self._closing = True
+        self._end_rb8_wait("the window is closing")
+        if self.rb8_prep is not None:
+            self.rb8_prep.close()
+
+    def wait_rb8_preparation(self, timeout=None):
+        """L-1: at close, wait at most RB8_CLOSE_WAIT_S for a running preparation (no native self-test or catalog load
+        left running into interpreter shutdown when it ends in time; logged when it does not)."""
+        if self.rb8_prep is not None:
+            self.rb8_prep.join(RB8_CLOSE_WAIT_S if timeout is None else timeout)
 
     def _run_rb8(self, native):
         """The run's R-B8: the prepared instance when it was prepared for exactly these folders and this native

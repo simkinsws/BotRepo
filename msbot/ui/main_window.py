@@ -789,6 +789,9 @@ class MainWindow(QMainWindow):
         self.start_btn.setEnabled(True); self.stop_btn.setEnabled(False)
 
     def closeEvent(self, e):
+        farm = getattr(self, "farm", None)
+        if farm is not None:
+            farm.shutdown()             # 0.1.3-perf1 S1 L-1: no R-B8 preparation once the window closes (before stop)
         self.stop()
         if self.game_overlay is not None:
             self.game_overlay.close(); self.game_overlay.deleteLater(); self.game_overlay = None
@@ -796,6 +799,8 @@ class MainWindow(QMainWindow):
             self.store.save_app(self._app_settings())
         except OSError:
             pass
+        if farm is not None:
+            farm.wait_rb8_preparation()  # S1 L-1: bounded (about 2 s), after the stop released every key
         super().closeEvent(e)
 
     # ------------------------------------------------------------------ calibration / diagnostics
