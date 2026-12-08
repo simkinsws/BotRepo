@@ -479,6 +479,7 @@ class VisionWorker:
         self._published = threading.Condition(self._lock)       # D1: notified with every new result (wait_newer)
         self._fps = max_fps; self._wake = threading.Event()     # D1: the rate in force; a rate change wakes the wait
         self._mode = "full"                                     # "full" | "idle" (D1) | "paced" (C1)
+        self._capture = None                                    # C2: the newest raw capture (latest_capture)
         self._thread = None; self.error = None; self._prev = {}
         self._stats_t, self._stats_frames = None, 0     # MONSTER_STATS diagnostics (logged every STATS_EVERY_S)
         self._vs = self._new_vision_window(); self._vstats = None   # VISION_STATS: this window's samples, the last one
@@ -576,6 +577,15 @@ class VisionWorker:
         with self._lock:
             return self._latest
 
+    def latest_capture(self):
+        """C2 (decision D-2, 0.1.3-perf1): the newest RAW capture (msbot.capture.Frame: image, status, foreground, its
+        true capture time t and frame id - the ids and times its WorkerResult will carry), published right after the
+        grab, BEFORE engine.process; None before the first grab. The image is the same object the worker processes
+        and publishes: readers never write into it (tests/test_rb8_newest.py). The Smart Patrol run's R-B8 reads it
+        (SmartPatrolRun._rb8_source)."""
+        with self._lock:
+            return self._capture
+
     def _run(self):
         times = []
         while not self._stop.is_set():
@@ -585,6 +595,8 @@ class VisionWorker:
                 p0 = time.perf_counter()                    # VISION_STATS (measurement only)
                 frame = self.source.grab()
                 capture_ms = (time.monotonic() - t0) * 1000     # measurement only (R-B8 diagnostics)
+                with self._lock:                            # C2: the raw capture first, then the processing
+                    self._capture = frame
                 p1 = time.perf_counter()
                 obs = self.engine.process(frame)
                 p2 = time.perf_counter()

@@ -553,14 +553,18 @@ class MainWindow(QMainWindow):
     def _sync_rate(self):
         """D1: the worker at engine.IDLE_FPS while only displays use its frames; C1: at the decision loop's rate while a
         paced Smart Patrol input run is the only user of its frames (_paced_run); else its full rate. Every poll,
-        idempotent (a change is logged once)."""
+        idempotent (a change is logged once). C2: a Smart Patrol run gets this worker's newest raw capture
+        (VisionWorker.latest_capture, read by its R-B8 through SmartPatrolRun._rb8_source)."""
         w = self.worker
         if w is None or not w.running:
             return
+        from ..smart_patrol.app_run import TICK_S, SmartPatrolRun
+        loop = getattr(getattr(self, "farm", None), "loop", None)
+        if isinstance(loop, SmartPatrolRun) and loop.newest_capture != w.latest_capture:
+            loop.newest_capture = w.latest_capture
         if not self._frames_busy():
             w.set_idle(True)
         elif self._paced_run():
-            from ..smart_patrol.app_run import TICK_S
             w.set_paced(1.0 / TICK_S)
         else:
             w.set_idle(False)

@@ -48,6 +48,8 @@ Thread: one daemon thread ticks the session at most every TICK_S on NEW frames; 
 once it is older than the session's stale_s, so the stale-observation pause and the capture-stall stop still work.
 C1 (decision D-2, 0.1.3-perf1; switch PACED_ENV): an input run asks the host to grab at the decision rate once its start
 gate passed (MainWindow._paced_run), and each such paced frame is decided as soon as it is seen (_paced_frame).
+C2 (decision D-2; switch NEWEST_ENV): the run's R-B8 analyses the capture's newest raw frame while the run's decisions
+pass their hand-off (_rb8_source); otherwise the run's own decided frame, as before.
 SmartPatrolSession is not thread-safe (R10): decide() and stop() are serialised by one lock, and the thread is joined
 outside it. snapshot() reads a copy under its own lock (any thread); the status's dict / tuple fields are replaced,
 never changed in place, so a snapshot may share them."""
@@ -71,6 +73,7 @@ INPUT_MODE = "smart_patrol"
 TICK_S = 0.1                    # at most 10 decisions per second
 PACED_ENV = "MSBOT_RUN_PACED"   # C1 switch, read when a run starts: "0" = the capture's full rate during runs (as before)
 PACE_TOL_S = 0.01               # C1: a frame whose grab began >= TICK_S - this after the last decided one's is paced
+NEWEST_ENV = "MSBOT_RB8_NEWEST" # C2 switch, read when a run starts: "0" = R-B8 analyses the run's decided frame (as before)
 EVENTS_MAX = 2000               # recorded (never sent) key events kept: bounded memory
 LD_REASON = "LIE DETECTOR"      # the session's own Lie Detector stop reason starts with it (status_view reads it too)
 NATIVE_FAULT_STOP = "R-B8 native fault: session stopped"   # the lab session tool's text
@@ -264,6 +267,8 @@ class SmartPatrolRun:
         self.mode = None; self.resolved = self.rb8 = None
         self._ld_image = None           # the frame on which the session's OWN Lie Detector check stopped the run
         self.paced = False              # C1: an input run asked for the run rate (PACED_ENV, read by start())
+        self.newest_capture = None      # C2: the host's VisionWorker.latest_capture (MainWindow attaches it)
+        self._rb8_newest = False        # C2: NEWEST_ENV, read by start()
         self.status = SmartPatrolStatus(map_id=self.map_id)
         self._tick_lock = threading.Lock(); self._status_lock = threading.Lock()
         self._stop_ev = threading.Event(); self._thread = None; self._ended = False
@@ -273,6 +278,7 @@ class SmartPatrolRun:
     def _reset_input(self):
         self.log_dir = self.profiler = self.gate_check = None
         self._slog = self._rlog = None; self._rb8_rows = None; self._rb8_frame = None
+        self._rb8_tick_ok = False       # C2: the latest decision tick handed its frame to R-B8 (decide)
         self._rb8_started = False; self._rb8_err = None; self._rb8_alive = None; self._rb8_rec = None
         self._native_fault = None; self._native_t = None; self._ticks = 0
         self._wall0 = time.monotonic(); self._cpu0 = time.process_time(); self._ram = None
@@ -381,12 +387,13 @@ class SmartPatrolRun:
         # C1 (decision D-2): an input run asks the host for the run rate (MainWindow._paced_run) and ticks every paced
         # frame; the switch is read once, here. "0": the capture's full rate during the run, exactly as before.
         self.paced = self.mode == INPUT_MODE and os.environ.get(PACED_ENV, "1").strip() != "0"
+        self._rb8_newest = os.environ.get(NEWEST_ENV, "1").strip() != "0"     # C2, read once, here
         self.engine.start_watchdog()                    # releases held keys when their lease runs out
         if self.mode == INPUT_MODE and self.rb8 is not None:
             try:                                        # as the lab tool: the map's profile, then the thread
                 rec_dir = None if self.log_dir is None else self.log_dir / "rb8"
                 self.rb8.map_profile(self.map_id)       # the map's R-B8 references (cached; the caller loaded R-B8)
-                self.rb8.start(lambda: self._rb8_frame, lambda: self.map_id, interval_s=self.rb8_interval_s,
+                self.rb8.start(self._rb8_source, lambda: self.map_id, interval_s=self.rb8_interval_s,
                                record_dir=rec_dir, record_limits={"series": RB8_SERIES, "bytes": RB8_METRICS_CAP},
                                record_text_only=True)
                 self._rb8_started = True
@@ -447,6 +454,7 @@ class SmartPatrolRun:
             if self._ended or self.session is None:
                 return None
             why = self._input_stop()
+            self._rb8_tick_ok = why is None and self.mode == INPUT_MODE and image is not None   # C2: _rb8_source
             if why is None:
                 inp = self.mode == INPUT_MODE
                 if inp and image is not None:
@@ -741,6 +749,27 @@ class SmartPatrolRun:
         self._end(f"start gate: the geometry of map {self.map_id} does not match the live minimap ({rec['reason']}) "
                   f"- no key sent", own=True)
         return False
+
+    def _rb8_source(self):
+        """C2 (decision D-2, 0.1.3-perf1): R-B8's get_frame (its own thread). The capture's NEWEST raw frame (the host's
+        VisionWorker.latest_capture: grabbed, possibly not processed yet) - (image, frame id, its TRUE capture time,
+        None), the same ids and times as the run's own frames - ONLY while all of these hold: the switch is on, a
+        source is attached, the run's latest decision tick passed today's hand-off (decide(): no input stop and an
+        image), the run has not ended, that capture is OK and in the foreground, and it is not older than the run's own
+        frame. Otherwise, and on any error, exactly today's tuple: the run's own decided frame (also during the start
+        gate, before the first decision)."""
+        own = self._rb8_frame
+        src = self.newest_capture
+        if not (self._rb8_newest and self._rb8_tick_ok) or src is None or own is None or self._ended:
+            return own
+        try:
+            c = src()
+            if (c is None or c.image is None or not c.ok or c.foreground is not True or c.frame_id is None
+                    or c.frame_id < own[1]):
+                return own
+            return (c.image, c.frame_id, c.t, None)
+        except Exception:                               # never take R-B8 down: today's frame
+            return own
 
     def _paced_frame(self, obs, last_id, grab, last_grab):
         """C1: a NEW frame whose grab began at least TICK_S (less PACE_TOL_S) after the grab of the last decided frame
