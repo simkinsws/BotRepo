@@ -22,7 +22,19 @@ Not covered by any state: a native error that corrupts memory without faulting, 
 msbot/native/README.md.
 
 A template the native path does not handle (flat, larger than the frame, too large for exact window sums, not 2-D
-uint8) is simply declined (None) before any native work; that is not a failure and changes no state."""
+uint8) is simply declined (None) before any native work; that is not a failure and changes no state.
+
+REUSED BUFFERS (0.1.3-perf1 A2: L2 + L8; the values are unchanged, only where they are written):
+  - score_map writes OpenCV's raw correlation, and then the normalised map, into ONE float32 buffer of the CALLING
+    thread (before: a fresh ~1.7 MB array per template, ~23k page faults per HHG II detection). The returned map IS
+    that buffer: it is valid only until the same thread's next score_map. Its one consumer (matching.find: the peaks of
+    the pre-pass) and the self-test finish with it before that; nothing keeps it.
+  - frame() writes the integral images into two float64 buffers of the CALLING thread. A Frame built by frame() is
+    valid until the same thread's next frame(): detect_monsters prepares one per detection and every search with it
+    ends before it returns. A Frame whose buffers were reused since is never scored: score_map declines it (None,
+    counted as "frame reused"), so the caller's original OpenCV match runs on its own picture instead.
+  Buffers of one thread are never handed to another thread for writing; a Frame's buffers are only READ by the search
+  threads of its detection."""
 import collections
 import ctypes
 import hashlib
@@ -60,17 +72,37 @@ def same_bits(a, b):
             and np.array_equal(np.ascontiguousarray(a).view(np.uint32), np.ascontiguousarray(b).view(np.uint32)))
 
 
+class _Sums:
+    """One thread's reused integral-image buffers (0.1.3-perf1 L8) and a count of the Frames written into them."""
+    __slots__ = ("S", "Q", "gen")
+
+    def __init__(self, shape):
+        self.S, self.Q, self.gen = np.empty(shape, np.float64), np.empty(shape, np.float64), 0
+
+
 class Frame:
     """One image prepared for many templates: a private, read-only copy of the image and its integral images.
     Immutable after construction, so it can be shared by the search threads of one detection. It belongs to that
-    detection only - nothing is cached by the identity of the caller's array."""
-    __slots__ = ("gray", "S", "Q", "H", "W")
+    detection only - nothing is cached by the identity of the caller's array.
+    sums (NativeNorm.frame only): the calling thread's reused integral-image buffers (_Sums). Such a Frame is valid
+    until the next Frame written into the same buffers (`valid`); without sums the integral images are its own."""
+    __slots__ = ("gray", "S", "Q", "H", "W", "_sums", "_gen")
 
-    def __init__(self, gray):
+    def __init__(self, gray, sums=None):
         g = np.array(gray, dtype=np.uint8, order="C", copy=True)
         g.flags.writeable = False
         self.gray, (self.H, self.W) = g, g.shape
-        self.S, self.Q = cv2.integral2(g, sdepth=cv2.CV_64F, sqdepth=cv2.CV_64F)
+        self._sums, self._gen = sums, None
+        if sums is None:
+            self.S, self.Q = cv2.integral2(g, sdepth=cv2.CV_64F, sqdepth=cv2.CV_64F)
+        else:
+            sums.gen += 1; self._gen = sums.gen                         # every earlier Frame of these buffers: invalid
+            self.S, self.Q = cv2.integral2(g, sum=sums.S, sqsum=sums.Q, sdepth=cv2.CV_64F, sqdepth=cv2.CV_64F)
+
+    @property
+    def valid(self):
+        """False once the buffers this Frame was written into hold a later Frame's integral images."""
+        return self._sums is None or self._sums.gen == self._gen
 
 
 class NativeNorm:
@@ -157,7 +189,11 @@ class NativeNorm:
         if not (isinstance(gray, np.ndarray) and gray.dtype == np.uint8 and gray.ndim == 2 and gray.size > 0
                 and gray.shape[0] <= MAX_SIDE and gray.shape[1] <= MAX_SIDE):
             self._count("declined:image not 2-D uint8"); return None
-        fr = Frame(gray)
+        t, shape = self._tls, (gray.shape[0] + 1, gray.shape[1] + 1)
+        sums = getattr(t, "sums", None)
+        if sums is None or sums.S.shape != shape:                       # this thread's buffers (L8), sized per picture
+            sums = t.sums = _Sums(shape)
+        fr = Frame(gray, sums)
         if not (fr.S.dtype == np.float64 and fr.Q.dtype == np.float64 and fr.S.shape == (fr.H + 1, fr.W + 1) == fr.Q.shape
                 and fr.S.flags.c_contiguous and fr.Q.flags.c_contiguous):
             self._disable("unexpected integral images from OpenCV"); return None
@@ -181,11 +217,14 @@ class NativeNorm:
     def score_map(self, fr, template):
         """The normalised score map (float32) with the same bits as cv2.matchTemplate(fr.gray, template,
         TM_CCOEFF_NORMED) - or None: the caller runs the original OpenCV match for this template. Raises NativeFault
-        after a fault inside native code."""
+        after a fault inside native code. The map is this thread's reused buffer: valid until this thread's next
+        score_map (module docstring)."""
         if self.state == FAULT:
             raise NativeFault(self.reason)
         if self.state != ACTIVE or fr is None:
             return None
+        if not fr.valid:                                                # its buffers hold a later picture (L8)
+            self._count("declined:frame reused"); return None
         if not (isinstance(template, np.ndarray) and template.dtype == np.uint8 and template.ndim == 2 and template.size > 0):
             self._count("declined:template not 2-D uint8"); return None
         th, tw = template.shape
@@ -206,7 +245,12 @@ class NativeNorm:
             self._tls.key = None; self._fault(e)
         if rc != 0:
             self._disable("native routine refused a call (prepare: %s)" % STATUS.get(rc, rc)); return None
-        s = cv2.matchTemplate(fr.gray, template, cv2.TM_CCORR)           # OpenCV's own raw correlation, unchanged
+        t = self._tls                                                   # L2: one result buffer per thread, reused
+        buf = getattr(t, "res", None)
+        if buf is None or buf.size < rows * cols:
+            buf = t.res = np.empty(fr.H * fr.W, np.float32)
+        s = cv2.matchTemplate(fr.gray, template, cv2.TM_CCORR,           # OpenCV's own raw correlation, unchanged
+                              result=buf[:rows * cols].reshape(rows, cols))
         if not (isinstance(s, np.ndarray) and s.dtype == np.float32 and s.shape == (rows, cols) and s.flags.c_contiguous
                 and s.flags.writeable):
             self._disable("unexpected correlation map from OpenCV"); return None

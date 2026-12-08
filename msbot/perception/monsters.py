@@ -105,7 +105,10 @@ def detect_monsters(frame, profile, coarse=False, native=None):
     native (optional; only with coarse): a native_match.NativeNorm. The frame is then prepared ONCE for this
     detection and every template's pre-pass score map comes from the native path instead of OpenCV's normalised
     match (same bits, one path per template - see native_match). Without it, or when it is not active, nothing is
-    prepared and the search is exactly the original one. A native fault raises native_match.NativeFault."""
+    prepared and the search is exactly the original one. A native fault raises native_match.NativeFault.
+    With the native path (0.1.3-perf1 A2) the search jobs are grouped by template size, and the prepared Frame and the
+    search threads' reused score buffers are finished with before this returns (native_match: buffer lifetime); the
+    results are collected per monster in profile order exactly as before, so the output is the same."""
     found, notes, dropped, searched = [], [], [], 0
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if coarse else None
     prepared = native.frame(gray) if (native is not None and gray is not None) else None
@@ -118,11 +121,21 @@ def detect_monsters(frame, profile, coarse=False, native=None):
         jobs.append((m, tpls))
     n = _workers()
     todo = [(m, t) for m, t in jobs if t]
-    if n > 1 and len(todo) > 1:
-        futures = {id(m): _pool(n).submit(_search, frame, gray, m, t, native, prepared) for m, t in todo}
-        results = {k: f.result() for k, f in futures.items()}
+    if prepared is not None:                # 0.1.3-perf1 A2 (L2): one search job per template SIZE (first-seen order),
+        groups = {}                         # so a thread prepares the native window statistics once per size
+        for m, t in todo:
+            groups.setdefault(next(iter(t.values())).shape[:2], []).append((m, t))
+        tasks = list(groups.values())
+    else:                                   # no native path: one job per monster, exactly as before
+        tasks = [[mt] for mt in todo]
+
+    def run(lst):
+        return [(id(m), _search(frame, gray, m, t, native, prepared)) for m, t in lst]
+    if n > 1 and len(tasks) > 1:
+        futures = [_pool(n).submit(run, lst) for lst in tasks]
+        results = dict(kv for f in futures for kv in f.result())
     else:
-        results = {id(m): _search(frame, gray, m, t, native, prepared) for m, t in todo}
+        results = dict(kv for lst in tasks for kv in run(lst))
     for m, tpls in jobs:
         if not tpls:
             notes.append(f"{m.name}: no template")
