@@ -62,6 +62,15 @@ never reach it.
 
 Two derived tokens (`--ds-cat-rim`, `--ds-icon-glow`) use CSS `color-mix()`, which needs Chromium 111 or later (Qt WebEngine 6.6 or later).
 
+### Text over the glow
+
+`--ds-sidebar-bg` (the navigation rail: the wizard's `.ob-rail` and the preview sidebar) and the accent sheens
+(`--ds-accent-sheen`, `--ds-accent-sheen-nav`) lighten what is behind text. Their strength is bounded by the text they
+carry: every text on them keeps at least 4.5 : 1 against the rendered background's LIGHTEST pixel under its box, measured
+at 1440x900, 1280x720 and 1000x640 (the impact harness, `poc_out/ds_polish_impact_2026-12-09/after_fix/`). Do not
+place text over the glow centre (80 % of the rail height, and its bottom-left corner) or raise a glow or sheen without
+re-measuring that contrast; a token-pair ratio is not enough.
+
 ## Components
 
 | Component | Props (design system) | Notes |
