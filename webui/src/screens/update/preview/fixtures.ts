@@ -1,0 +1,111 @@
+/* PREVIEW ONLY: simulated "update" payloads for the isolated update-card preview (update-preview.html). Fixture data,
+   no backend: nothing here is sent anywhere, and the production build never imports this folder. Each payload goes
+   through the page's own normalizeUpdate, so a fixture is shown only if Python could have sent it.
+   The app's messages are the strings msbot/ui/update_commands.py sends; the reasons in brackets (the update core's
+   own words) are ILLUSTRATIVE examples. Versions and the size are examples too. */
+import type { UpdateInfo } from "../model";
+
+export const SIZE = 231412345;
+const CUR = "0.1.3", NEW = "0.1.4";
+
+/** Notes in the convention (release_build/PUBLISHING.md, "Release notes"). */
+export const NOTES = [
+  "This release brings the new Dashboard and a clearer update card.",
+  "",
+  "New Features",
+  "- Full and Mini Dashboard with live HP, MP and EXP.",
+  "- Session statistics: EXP per hour and levels gained,",
+  "  counted from the game's own status bar.",
+  "- Keyboard Mapping: import your in-game key layout from a screenshot.",
+  "",
+  "Improvements",
+  "- The update card shows the exact download size and these notes in sections.",
+  "- Faster start-up on older computers.",
+  "• Calibration explains each step with examples.",
+  "",
+  "Bug Fixes:",
+  "* The overlay no longer flickers when the game window moves.",
+  "* A stopped session always releases every key.",
+  "",
+  "Thank you for testing MS Farm Bot.",
+].join("\n");
+
+/** Notes without any recognised heading: one plain block, as before. */
+export const PLAIN = [
+  "What's new:",
+  "- Faster start-up on older computers.",
+  "- The overlay no longer flickers when the game window moves.",
+  "",
+  "See you in the next version.",
+].join("\n");
+
+/** Notes that contain literal HTML, a script and javascript: addresses: shown as text (U-3). */
+export const HOSTILE = [
+  "<b>This is not bold</b> and <i>not slanted</i>.",
+  "",
+  "New Features",
+  "- <img src=x onerror=alert(1)> stays text",
+  "- <script>alert('not run')</script>",
+  "- [a link](javascript:alert(2)) and javascript:alert(3) are not links",
+  "",
+  "Bug Fixes",
+  "- <a href=\"https://example.com\">not a link either</a> &amp; &lt;b&gt;",
+].join("\n");
+
+const offer: UpdateInfo = { state: "available", current_version: CUR, available_version: NEW, notes: NOTES, size: SIZE,
+                            progress: null, error: null };
+const at = (o: Partial<UpdateInfo>): UpdateInfo => ({ ...offer, ...o });
+const failed = (code: string, message: string, o: Partial<UpdateInfo> = {}): UpdateInfo =>
+  at({ state: "failed", error: { code, message }, ...o });
+const atCheck = { available_version: null, notes: null, size: null };        // a refusal of the check: no offer
+
+export interface Fixture {
+  id: string;
+  label: string;
+  u: UpdateInfo | null;
+  /** "ready": seconds left before the app closes */
+  left?: number;
+  /** show the confirmation (the app's prompt) over the card */
+  confirm?: boolean;
+  note?: string;
+}
+
+export const FIXTURES: Fixture[] = [
+  { id: "available", label: "Available: notes in sections and the download size", u: offer },
+  { id: "available-plain", label: "Available: notes without headings (one plain block)", u: at({ notes: PLAIN }) },
+  { id: "available-html", label: "Available: notes with literal HTML, a script and javascript: text", u: at({ notes: HOSTILE }) },
+  { id: "available-empty", label: "Available: no release notes", u: at({ notes: "" }) },
+  { id: "confirm", label: "Install... pressed: the existing confirmation (unchanged; one more line: the size)", u: offer, confirm: true },
+  { id: "downloading-0", label: "Downloading: 0 %", u: at({ state: "downloading", progress: 0 }) },
+  { id: "downloading-37", label: "Downloading: 37 %", u: at({ state: "downloading", progress: 0.37 }) },
+  { id: "downloading-100", label: "Downloading: 100 %", u: at({ state: "downloading", progress: 1 }) },
+  { id: "verifying", label: "Checking the download (a named step, no percentage)", u: at({ state: "verifying" }) },
+  { id: "installing", label: "Installing (a named step, no percentage)", u: at({ state: "installing" }) },
+  { id: "ready", label: "Installed: the restart countdown", u: at({ state: "ready", size: null }), left: 3 },
+  { id: "ready-relaunch", label: "Installed, but the app could not restart itself (error relaunch)", left: 2,
+    u: at({ state: "ready", size: null, error: { code: "relaunch",
+      message: `Version ${NEW} is installed, but MS Farm Bot could not restart by itself. It closes now: start it again from the Start menu.` } }) },
+  { id: "failed-farming", label: "Failed: farming started before the install (farming)",
+    u: failed("farming", "The update was not installed: farming started. Stop farming, then install again.") },
+  { id: "failed-signature", label: "Failed: not signed by the update key (signature)",
+    u: failed("signature", "The update was refused: it is not signed by the MS Farm Bot update key (no built-in key verifies the manifest's signature).", atCheck) },
+  { id: "failed-manifest", label: "Failed: update information unreadable (manifest)",
+    u: failed("manifest", "The update information could not be read (GitHub could not be reached (timed out)).", atCheck) },
+  { id: "failed-package", label: "Failed: the package was refused (package)",
+    u: failed("package", "The downloaded update did not verify; nothing was installed.") },
+  { id: "failed-apply", label: "Failed: the install was refused (apply)",
+    u: failed("apply", "The update could not be installed; the installed version is unchanged (apply refused: the current version has not yet recorded that it starts (pending)).") },
+  { id: "failed-changed", label: "Failed: the offer changed after the confirmation (changed)",
+    u: failed("changed", "The update offer changed after you confirmed it; nothing was installed. Check again.") },
+  { id: "failed-error", label: "Failed: an unexpected error (error)",
+    u: failed("error", "The update failed; nothing was installed (an unexpected error).") },
+  { id: "manual-required", label: "Needs the full installer (manual_required)",
+    u: failed("manual_required", "Version 0.2.0 needs the full installer: this version is too old to update directly.",
+              { available_version: "0.2.0", size: null }) },
+  { id: "rolled-back", label: "Rolled back at the next start (rolled_back)",
+    u: failed("rolled_back", `Version ${NEW} could not start, so MS Farm Bot went back to version ${CUR}.`, atCheck) },
+  { id: "unavailable", label: "Not available in this build (unavailable): nothing is shown, unchanged",
+    u: { ...offer, ...atCheck, state: "idle", error: { code: "unavailable",
+      message: "Updates are not available in this build (this is not an installed build)." } },
+    note: "The card stays quiet for a build without updates (a run from source, no key, no source): unchanged behaviour." },
+];

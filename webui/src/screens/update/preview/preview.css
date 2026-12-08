@@ -1,0 +1,10 @@
+/* PREVIEW ONLY: the preview page's own label (dev only; the card itself uses update.css). Tokens only, .up-* classes
+   (tests/design-system.test.ts). */
+.up-preview { padding: 16px 20px; max-width: 760px; }
+.up-preview__tag { margin: 0 0 4px; font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-bold); letter-spacing: 0.06em; color: var(--ds-warning-text); }
+.up-preview__title { margin: 0 0 6px; font-size: var(--ds-fs-xl); font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); }
+.up-preview__note { margin: 0 0 6px; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); }
+.up-preview__bad { margin: 0 0 6px; font-size: var(--ds-fs-md); color: var(--ds-error-text); }
+.up-preview__nav { margin: 0; font-size: var(--ds-fs-sm); }
+.up-preview__list { margin: 8px 0 0; padding-left: 18px; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); line-height: var(--ds-lh-text); }
+.up-preview__link { color: var(--ds-accent-text); }
