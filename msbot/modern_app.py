@@ -34,16 +34,22 @@ def _start_up(argv):
     from . import release                         # beside the program from source; the per-user folder in release
     os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if release.lab_mode() else "data_maps"))
     from .capture import enable_dpi_awareness
-    from .diagnostics import enable_crash_log, limit_opencv_threads, setup_logging
+    from .diagnostics import setup_logging
     from . import maplib
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
-    enable_crash_log(store.root / "logs")         # a fatal native error writes every thread's Python stack (text only)
-    limit_opencv_threads()                        # OpenCV's own pool: at most 4 threads (CPU; results unchanged)
     from . import client as game_client
     game_client.load(store)                       # the saved game client choice (Automatic / Cosmic / Classic)
     return store
+
+
+def _process_diagnostics(store):
+    """0.1.3 stability (user-approved 2026-12-08): the fault handler's crash log + the UI stall log (text only), and
+    OpenCV's own pool capped (msbot.diagnostics). Fail-soft: neither ever blocks the start."""
+    from .diagnostics import enable_crash_log, limit_opencv_threads
+    enable_crash_log(store.root / "logs")         # a fatal native error writes every thread's Python stack
+    limit_opencv_threads()                        # OpenCV's own pool: at most 4 threads (CPU; results unchanged)
 
 
 def _prepare_session(store):
@@ -55,7 +61,8 @@ def _prepare_session(store):
     if not single_instance.acquire():
         prompts.native_message(TITLE, "MS Farm Bot is already running.\n\nOnly one bot may run at a time.")
         return None
-    release.migrate_user_data()                   # release, first start: copy the user's set-up (development: nothing)
+    _process_diagnostics(store)                   # after the lock: a refused second start writes nothing
+    release.migrate_user_data()                  # release, first start: copy the user's set-up (development: nothing)
     from .maps_app import prepare_data
     if not prepare_data(store):                   # its own native message
         return None

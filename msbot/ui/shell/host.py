@@ -537,6 +537,10 @@ def _classes():
                 self.page.runJavaScript("window.__msbotPages&&window.__msbotPages(%s)" % text)
 
         def _tick(self):
+            self._ticks = getattr(self, "_ticks", 0) + 1
+            if self._ticks % 20 == 0:                                 # every 5 s: the crash log's size bound, also
+                from ...diagnostics import crash_log_guard            # before the bot window exists (review m4)
+                crash_log_guard()
             if self.map is not None:
                 try:
                     self.map.app.session_tick()                       # session lifecycle, as the Qt window's timer
@@ -553,6 +557,8 @@ def _classes():
         def closeEvent(self, e):
             if not self._closed:
                 self._closed = True
+                from ...diagnostics import stall_watch_stop
+                stall_watch_stop()                                     # closing may block the UI: no stall dump for it
                 self.presenter.close()                                 # an open prompt ends "closed" (no answer)
                 P.unregister(self.presenter)
                 self.gate.close()

@@ -37,10 +37,30 @@ def setup_logging(log_dir, level=logging.INFO):
 
 CRASH_LOG = "crash_python.log"
 CRASH_LOG_MAX = 1_000_000       # bytes: rotated at start-up beyond this (one old copy); switched off at 2x while running
+STALL_LOG = "ui_stall.log"      # the UI-thread stall dumps: their OWN file, so stalls never use the crash log's room
+STALL_LOG_MAX = 300_000         # bytes: rotated at start-up beyond this; the stall watch stops (alone) once it is passed
 _crash = {"file": None, "path": None, "max": CRASH_LOG_MAX}
+_stall = {"file": None, "path": None, "max": STALL_LOG_MAX, "armed": -1e9}
 
 
-def enable_crash_log(log_dir, max_bytes=CRASH_LOG_MAX, header=None):
+def _open_log(path, max_bytes, header):
+    """Opens one diagnostic text log for appending, after rotating it to <name>.1 when it is larger than max_bytes.
+    A failed rotation (the file held by another program) only means appending to the large file."""
+    import os
+    try:
+        if path.exists() and path.stat().st_size > max_bytes:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError as e:
+        logging.getLogger("msbot.diag").warning("%s not rotated (%s); appending", path.name, e)
+    f = open(path, "a", encoding="utf-8")
+    try:
+        f.write(header); f.flush()
+    except Exception:
+        f.close(); raise
+    return f
+
+
+def enable_crash_log(log_dir, max_bytes=CRASH_LOG_MAX, header=None, stall_max=STALL_LOG_MAX):
     """Python's built-in fault handler (standard library faulthandler) for the application process (user-approved
     2026-12-08, after the 0.1.3-diag1 native crash). On a fatal native error (on Windows: an access violation or other
     fatal exception; also SIGSEGV / SIGFPE / SIGABRT / SIGILL) it writes EVERY Python thread's stack to
@@ -49,19 +69,18 @@ def enable_crash_log(log_dir, max_bytes=CRASH_LOG_MAX, header=None):
     Bounded: a file over max_bytes is renamed to crash_python.log.1 at start-up (replacing the older copy), and
     crash_log_guard() switches the handler off once the file passes 2x max_bytes while running (a burst of first-chance
     exceptions). Each start writes one header line (time, process id, version) to match a crash to its process.
-    Returns the file path, or None when it could not be enabled (fail-soft: it never blocks the start)."""
+    It also opens <log_dir>/ui_stall.log for stall_watch() (its own file and bound, review MAJOR-1). Called after the
+    single-instance lock, so a refused second start never writes into the running instance's logs.
+    Returns the crash log's path, or None when it could not be enabled (fail-soft: it never blocks the start)."""
     import faulthandler
     import os
     from . import version as V
+    head = header or f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} version {V.VERSION}\n"
     f = None
     try:
         path = Path(log_dir) / CRASH_LOG
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size > max_bytes:
-            os.replace(path, path.with_name(CRASH_LOG + ".1"))
-        f = open(path, "a", encoding="utf-8")
-        f.write(header or f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} version {V.VERSION}\n")
-        f.flush()
+        f = _open_log(path, max_bytes, head)
         faulthandler.enable(file=f, all_threads=True)
     except Exception as e:                                       # never blocks the start
         if f is not None:
@@ -71,9 +90,22 @@ def enable_crash_log(log_dir, max_bytes=CRASH_LOG_MAX, header=None):
                 pass
         logging.getLogger("msbot.diag").warning("crash log not enabled (%s: %s)", type(e).__name__, e)
         return None
+    stall_watch_stop()                                           # nothing armed on a file about to be replaced
     old = _crash["file"]
     _crash.update(file=f, path=path, max=max_bytes)              # kept open for the process: faulthandler writes to it
     if old is not None and old is not f:
+        try:
+            old.close()
+        except Exception:
+            pass
+    sf, spath = None, Path(log_dir) / STALL_LOG
+    try:
+        sf = _open_log(spath, stall_max, head)
+    except Exception as e:
+        logging.getLogger("msbot.diag").warning("stall log not opened (%s: %s)", type(e).__name__, e)
+    old = _stall["file"]
+    _stall.update(file=sf, path=spath if sf is not None else None, max=stall_max, armed=-1e9)
+    if old is not None and old is not sf:
         try:
             old.close()
         except Exception:
@@ -84,7 +116,8 @@ def enable_crash_log(log_dir, max_bytes=CRASH_LOG_MAX, header=None):
 
 def crash_log_guard():
     """Cheap bound for the running process (one fstat): the fault handler is switched off when its file has grown past
-    2x its limit, i.e. many handled first-chance exceptions were logged. True while it is enabled."""
+    2x its limit, i.e. many handled first-chance exceptions were logged. True while it is enabled. Called every 5 s by
+    the bot window's poll statistics and by the React shell's timer (also before the bot window exists)."""
     import faulthandler
     import os
     f = _crash["file"]
@@ -93,67 +126,81 @@ def crash_log_guard():
     try:
         if os.fstat(f.fileno()).st_size <= 2 * _crash["max"]:
             return True
-        faulthandler.disable()
         stall_watch_stop()
+        faulthandler.disable()
         logging.getLogger("msbot.diag").warning("crash log switched off: %s passed its size limit", _crash["path"])
     except Exception:
         pass
     return False
 
 
-STALL_DUMP_S = 0.6      # the UI thread has not polled for this long: every thread's stack goes to the crash log
+STALL_DUMP_S = 0.6      # the UI thread has not re-armed for this long: every thread's stack goes to the stall log
 STALL_REARM_S = 0.2     # the watch is re-armed at most this often (one re-arm costs ~70 us: it restarts a C thread)
+STALL_FROM_S = STALL_DUMP_S - STALL_REARM_S   # so a poll gap of 0.4-0.6 s or more may get a dump; 0.6 s always does
 
 
 def stall_watch(now):
-    """UI-thread stall dump (0.1.3 stability, after diag1's 0.8 s "SAFETY CHECKS DELAYED" stop): the Qt main thread
-    calls this from every poll (`now`: its perf_counter). It re-arms the standard library's faulthandler watchdog
-    (dump_traceback_later, a C thread that needs no GIL), so when the UI thread has not polled for STALL_DUMP_S the
-    stack of EVERY thread is written to the crash log once (text only), naming what blocked it. Nothing is stopped or
-    changed: the safety heartbeat (the farm panel's SAFETY_STALE_S rule) is unchanged. Only while the crash log is
-    enabled. True while armed."""
+    """UI-thread stall dump (0.1.3 stability, after diag1's "SAFETY CHECKS DELAYED" stop): the Qt main thread calls
+    this from every poll (`now`: its perf_counter). It re-arms the standard library's faulthandler watchdog
+    (dump_traceback_later, a C thread that needs no GIL) at most every STALL_REARM_S, so a poll gap of STALL_DUMP_S
+    (from STALL_FROM_S) writes the stack of EVERY thread once to logs/ui_stall.log (text only, its own file), naming
+    what blocked the UI thread. Nothing is stopped or changed: the safety heartbeat (SAFETY_STALE_S) is unchanged.
+    Bounded: once the stall log passes its limit, only the stall watch stops (the crash log is not touched).
+    Known limit (faulthandler): the watchdog reads other threads' stacks without the GIL; in rare cases a dump can
+    itself crash the process - a "Timeout" header followed by a fatal error on the watchdog thread means exactly that.
+    Only while the fault handler is enabled. True while armed."""
     import faulthandler
-    f = _crash["file"]
-    if f is None or not faulthandler.is_enabled():
+    import os
+    f = _stall["file"]
+    if f is None or _crash["file"] is None or not faulthandler.is_enabled():
         return False
-    if now - _crash.get("armed", -1e9) < STALL_REARM_S:
+    if now - _stall["armed"] < STALL_REARM_S:
         return True
     try:
+        if os.fstat(f.fileno()).st_size > _stall["max"]:
+            stall_watch_stop(); _stall["file"] = None
+            logging.getLogger("msbot.diag").warning("stall dumps stopped: %s passed its size limit", _stall["path"])
+            try:
+                f.close()
+            except Exception:
+                pass
+            return False
         faulthandler.dump_traceback_later(STALL_DUMP_S, repeat=False, file=f, exit=False)
     except Exception:
         return False
-    _crash["armed"] = now
+    _stall["armed"] = now
     return True
 
 
 def stall_watch_stop():
-    """Cancels the stall dump (the application is closing, or the crash log was switched off)."""
+    """Cancels the stall dump (the application is closing, or a log was switched off or replaced)."""
     import faulthandler
     try:
         faulthandler.cancel_dump_traceback_later()
     except Exception:
         pass
-    _crash["armed"] = -1e9
+    _stall["armed"] = -1e9
 
 
 CV_THREADS_MAX = 4      # OpenCV's own worker pool: at most this many threads (default: one per logical processor)
 
 
-def limit_opencv_threads(n_cpu=None):
+def limit_opencv_threads(n_default=None):
     """CPU efficiency (0.1.3 P0, measured offline 2026-12-08 on the lab desktop, 12 logical processors): OpenCV's
     default pool spreads single calls (a full-frame template match, the perception steps) over every logical processor,
     which costs more CPU in total (the Lie Detector match: 56 ms CPU over 12 threads vs 40 ms on one) and competes with
-    the R-B8 search threads. min(CV_THREADS_MAX, logical processors): the lab desktop 12 -> 4 (perception during a run
-    -16 % CPU per frame, idle with the monster search -32 %, recognition results identical on the run path); a machine
-    with 4 or fewer logical processors keeps OpenCV's own default (unchanged, unmeasured there). Results, references,
-    thresholds and freshness rules are not touched. Returns the thread count set, or None (fail-soft)."""
-    import os
+    the R-B8 search threads. When OpenCV's own default (n_default; it respects the process affinity) is above
+    CV_THREADS_MAX it is set to CV_THREADS_MAX: the lab desktop 12 -> 4 (perception during a run -16 % CPU per frame,
+    idle with the monster search -32 %; R-B8, the Lie Detector and run-path perception results identical). At or below
+    CV_THREADS_MAX nothing is called at all: OpenCV's default stays exactly as it is (the low-spec target; unmeasured).
+    Results, references, thresholds and freshness rules are not touched. Returns the thread count in force, or None
+    (fail-soft)."""
     try:
-        n = max(1, min(CV_THREADS_MAX, int(n_cpu or os.cpu_count() or 1)))
-        cv2.setNumThreads(n)
-        logging.getLogger("msbot.diag").info("OpenCV threads: %d (of %s logical processors)", cv2.getNumThreads(),
-                                             n_cpu or os.cpu_count())
-        return n
+        n = int(n_default if n_default is not None else cv2.getNumThreads())
+        if n > CV_THREADS_MAX:
+            cv2.setNumThreads(CV_THREADS_MAX)
+        logging.getLogger("msbot.diag").info("OpenCV threads: %d (default %d)", cv2.getNumThreads(), n)
+        return cv2.getNumThreads()
     except Exception as e:
         logging.getLogger("msbot.diag").warning("OpenCV threads not limited (%s: %s)", type(e).__name__, e)
         return None
