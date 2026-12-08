@@ -42,6 +42,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from msbot import client as game_client  # noqa: E402
 from msbot import map_settings as MS  # noqa: E402
 from msbot import maplib  # noqa: E402
 from msbot import release  # noqa: E402
@@ -201,6 +202,11 @@ class _Panel(_Base):
         env = configuration(); env.start(); self.addCleanup(env.stop)              # development: no release
         LV.end(); LV.set_account(None); self.addCleanup(LV.end); self.addCleanup(LV.set_account, None)
         p = mock.patch.object(FP, "_native_fault", None); p.start(); self.addCleanup(p.stop)   # M-1: per test only
+        # The process-wide client identity (msbot.client: the last measured game window, the manual choice) is per test
+        # only: these windows are 800x600 (Cosmic), and a later module's non-lab window must not inherit it
+        # (test_map_dynamic test_without_the_lab_layer_nothing_changes failed after this module, bc7ec4f included).
+        for name in ("_size", "_manual"):
+            p = mock.patch.object(game_client, name, getattr(game_client, name)); p.start(); self.addCleanup(p.stop)
         self.calls, self.runs, self.run_start_error, self.search_at_start = [], [], None, None
         self.rb8s = []
 
