@@ -1126,7 +1126,7 @@ class FarmPanel(QGroupBox):
             run = (self.sp_run_factory or AR.SmartPatrolRun)(
                 latest, self._sp_catalog(), mid, self.estop, minimap_cfg=self.main.profile.minimap,
                 notify=self._sp_notify, log_root=root, rb8_interval_s=self.main.profile.monster_interval_s,
-                safety_age=self._safety_age)
+                safety_age=self._safety_age, profile=self.main.profile)   # measurement only: summary.json's calibration
             run.start(AR.INPUT_MODE, engine=engine, resolved=res, rb8=rb8)
         except _NotStarted as e:
             return self._sp_abort(e.why, run)
