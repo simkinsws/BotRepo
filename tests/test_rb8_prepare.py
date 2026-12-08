@@ -10,17 +10,28 @@ the panel: a prepared instance is used with no factory call or load on the UI th
 while preparing waits without blocking (nothing checked or built), F12 is watched, then the whole chain runs; failed
 and mismatching preparations fall back to the inline load; Stop and F12 end the wait; a native fault while preparing
 latches and refuses; a fault latched after the preparation is never ignored; a fresh instance after a run ends; the
-production switch; readiness reads the prepared catalog."""
+production switch; readiness reads the prepared catalog.
+
+Fix round (2026-12-08): L-1 (no preparation once the window closes; close / join of the preparation); the isolation of
+these tests (every window closed and every preparation thread ended BEFORE the per-test native-fault latch patch is
+restored - a fault a preparation sees latches the test's latch, never the process's; the latch is never reset by a
+test); the complete application lifecycle, one test per row (TestLifecycle), each checking what the React shell shows
+(the real ReactPresenter on a fake page, the real AppFacade) and that no unintended preparation thread starts."""
 import threading
 import time
 import unittest
 from unittest import mock
 
+from PySide6.QtCore import QTimer
+
 from msbot.perception.native_match import NativeFault
 from msbot.smart_patrol import app_config as AC
 from msbot.smart_patrol import app_run as AR
 from msbot.ui import farm_panel as FP
+from msbot.ui import prompts as P
 from msbot.ui.rb8_prepare import Preparation
+from msbot.ui.shell.facade import AppFacade
+from msbot.ui.shell.presenter import ReactPresenter
 from tests.test_f13_app_wiring import FSOE, Rb8, _Panel
 from tests.test_ui import pump
 
@@ -32,6 +43,21 @@ def wait_idle(prep, timeout=5.0):
     while prep.busy() and time.monotonic() < end:
         time.sleep(0.005)
     return not prep.busy()
+
+
+def prep_threads():
+    """Every preparation thread alive in this process."""
+    return [t for t in threading.enumerate() if t.name == "rb8-prepare"]
+
+
+def end_preparations(test):
+    """Isolation: wait for every preparation thread; one still running fails the test (never left to latch a fault
+    after the test's own latch patch is restored)."""
+    for t in prep_threads():
+        t.join(10)
+    left = prep_threads()
+    if left:
+        raise AssertionError(f"R-B8 preparation threads still running at the end of {test.id()}: {left}")
 
 
 class PRb8(Rb8):
@@ -62,6 +88,7 @@ class TestPreparation(unittest.TestCase):
     def setUp(self):
         self.made, self.faults = [], []
         self.prep = Preparation(on_fault=self.faults.append)
+        self.addCleanup(end_preparations, self)         # (after each test's own gate.set cleanup)
 
     def factory(self, **kw):
         def make(native):
@@ -127,11 +154,51 @@ class TestPreparation(unittest.TestCase):
         self.assertIsNone(self.prep.take(DIRS, True))
         self.assertEqual(self.faults, ["native self-test failed: access violation", "fault inside native code"])
 
+    def test_close_refuses_new_preparations_and_drops_a_running_ones_result(self):
+        gate = threading.Event(); self.addCleanup(gate.set)
+        self.prep.ensure(self.factory(gate=gate), DIRS, True)
+        self.prep.close()
+        self.prep.ensure(self.factory(), DIRS, True)                       # refused: no second factory call
+        self.assertEqual(len([m for m in self.made if isinstance(m, tuple)]), 1)
+        self.assertIsNone(self.prep.take(DIRS, True))                      # nothing handed over once closed
+        gate.set(); self.assertTrue(self.prep.join(5))
+        self.assertIsNone(self.prep.ready(DIRS, True)); self.assertIsNone(self.prep.take(DIRS, True))
+        self.assertIn("closed", self.prep.failed)                          # the result was dropped
+        self.assertEqual(self.faults, [])
+
+    def test_close_releases_the_prepared_instance(self):
+        self.prep.ensure(self.factory(), DIRS, True); self.assertTrue(wait_idle(self.prep))
+        self.assertIsNotNone(self.prep.ready(DIRS, True))
+        self.prep.close(); self.prep.close()                               # idempotent
+        self.assertIsNone(self.prep.ready(DIRS, True)); self.assertIsNone(self.prep._ready)
+        self.prep.ensure(self.factory(), DIRS, True); self.assertFalse(self.prep.busy())
+
+    def test_join_is_bounded_and_logged(self):
+        gate = threading.Event(); self.addCleanup(gate.set)
+        self.prep.ensure(self.factory(gate=gate), DIRS, True); self.prep.close()
+        t = time.monotonic()
+        with self.assertLogs("msbot.ui", "WARNING") as logs:
+            self.assertFalse(self.prep.join(0.2))
+        self.assertLess(time.monotonic() - t, 1.5)
+        self.assertIn("still running after 0.2 s at close", logs.output[0])
+        gate.set(); self.assertTrue(self.prep.join(5)); self.assertTrue(self.prep.join(0))
+
+    def test_a_fault_seen_after_close_still_latches(self):
+        gate = threading.Event(); self.addCleanup(gate.set)
+        self.prep.ensure(self.factory(gate=gate, raises=NativeFault("fault inside native code")), DIRS, True)
+        self.prep.close(); gate.set(); self.assertTrue(self.prep.join(5))
+        self.assertEqual(self.faults, ["fault inside native code"])         # never dropped with the result
+        self.assertIsNone(self.prep.take(DIRS, True))
+
 
 class _Prep(_Panel):
     def setUp(self):
-        super().setUp()
+        super().setUp()                                # (registers the restore of the per-test native-fault latch)
+        # Isolation (fix round item 2): registered after the latch patch and before the window, so it runs AFTER the
+        # window's close and the gate's release and BEFORE the latch patch is restored. The latch is never reset.
+        self.addCleanup(end_preparations, self)
         p = mock.patch.object(FP, "_rb8_prep", None); p.start(); self.addCleanup(p.stop)   # per test only
+        p = mock.patch.object(FP, "RB8_CLOSE_WAIT_S", 0.3, create=True); p.start(); self.addCleanup(p.stop)
         self.gate = threading.Event(); self.addCleanup(self.gate.set)
         self.made = []                                 # (native, thread) of every factory call
 
@@ -322,6 +389,254 @@ class TestProductionSwitch(_Prep):
         self.assertIs(f.rb8_prep, FP.rb8_preparation())                  # one per process
         self.assertTrue(pump(lambda: made and wait_idle(f.rb8_prep, 0.01), 5))
         self.assertEqual(made, [(True, "rb8-prepare")])
+        self.assertIsNotNone(f.rb8_prep.ready(f._rb8_dirs(), True))
+
+
+
+class Page:
+    """The React page, faked for the real ReactPresenter: records every push (notices = toasts, prompts); a message
+    prompt is taken and answered OK by the page (the user clicks OK)."""
+
+    def __init__(self):
+        self.pushed, self.presenter = [], None
+
+    def push(self, channel, payload):
+        self.pushed.append((channel, payload))
+
+    def deliver(self, channel, payload, done):
+        self.pushed.append((channel, payload))
+        QTimer.singleShot(0, lambda: (done(True), self.presenter.answer(payload["id"], payload["default_key"])))
+
+    def toasts(self):
+        return [p["text"] for c, p in self.pushed if c == "notify"]
+
+    def prompts(self):
+        return [p["text"] for c, p in self.pushed if c == "prompt"]
+
+
+class TestLifecycle(_Prep):
+    """The complete application lifecycle (fix round, user requirement), one test per row: the real MainWindow /
+    FarmPanel, the real AppFacade (the React shell's Start / Stop / status) and the real ReactPresenter on a fake page
+    (what React shows: toasts, prompts, the status headline). The app's close is the React host's order: the presenter
+    closes, then the classic window (MainWindow.closeEvent). Every test also checks the preparation threads started."""
+
+    def setUp(self):
+        super().setUp()
+        self.page = Page()
+        self.page.presenter = r = ReactPresenter(self.page.push, self.page.deliver, lambda: True)
+        P.register(r); self.addCleanup(P.unregister, r)
+
+    def react(self, w):
+        """The shell's facade on this window; warnings through the broker to the React presenter (as in the app)."""
+        w.farm.warn = w.farm.requests.warn
+        self.facade = AppFacade(w)
+        return self.facade
+
+    def headline(self):
+        return self.facade.view().headline
+
+    def close_app(self, w):
+        """The React host's closeEvent order (msbot/ui/shell/host.py): the presenter closes, then classic.close()."""
+        r = self.page.presenter
+        r.close(); P.unregister(r)
+        t = time.monotonic(); w.close()
+        return time.monotonic() - t
+
+    def threads_made(self):
+        return [m for m in self.made if m[1] == "rb8-prepare"]
+
+    # ---- (1) application start-up
+    def test_1_startup_prepares_after_the_set_up_never_during_it(self):
+        made = []
+
+        def fake(panel, native):
+            made.append((native, threading.current_thread().name))
+            return PRb8([], native)
+        with mock.patch.object(FP, "PREPARE_RB8", True), mock.patch.object(FP.FarmPanel, "_new_rb8", fake):
+            w = self.w = self.window(lambda: None)
+            self.assertEqual(made, [])                                  # nothing during the window's set-up
+            self.assertEqual(prep_threads(), [])
+            self.assertTrue(pump(lambda: made and wait_idle(w.farm.rb8_prep, 0.01), 5))
+        self.react(w)
+        self.assertEqual(made, [(True, "rb8-prepare")])                 # once, off the UI thread
+        self.assertIsNotNone(w.farm.rb8_prep.ready(w.farm._rb8_dirs(), True))
+        self.assertEqual(self.page.pushed, [])                          # React: nothing shown for it
+        self.assertEqual(self.headline(), "Ready")
+
+    # ---- (2) the first Start
+    def test_2_first_start_uses_the_prepared_instance(self):
+        w, f = self.prepared(); self.assertTrue(wait_idle(f.rb8_prep))
+        fc = self.react(w)
+        self.assertTrue(fc.start())
+        run = self.runs[-1]; self.assertTrue(run.snapshot().running)
+        self.assertIs(run.rb8, self.rb8s[0]); self.assertEqual(self.rb8s[0].loads, ["rb8-prepare"])
+        self.assertEqual(self.made, [(True, "rb8-prepare")])            # no load on the UI thread, no second thread
+        self.assertNotIn(FP.RB8_PREPARING, self.page.toasts())          # nothing to wait for
+        self.assertEqual(self.page.prompts(), [])
+        self.assertEqual(self.headline(), "Farming")
+        fc.stop()
+
+    # ---- (3) a later Start after a completed run
+    def test_3_a_later_start_after_a_completed_run_uses_a_fresh_instance(self):
+        w, f = self.prepared(); self.assertTrue(wait_idle(f.rb8_prep))
+        fc = self.react(w)
+        fc.start(); first = self.runs[-1]
+        fc.stop(); self.assertFalse(first.snapshot().running)
+        self.assertEqual(self.headline(), "Ready")
+        self.assertTrue(wait_idle(f.rb8_prep))                           # a fresh one, prepared after the stop
+        self.assertEqual(self.made, [(True, "rb8-prepare"), (True, "rb8-prepare")])
+        fc.start(); second = self.runs[-1]
+        self.assertTrue(second.snapshot().running)
+        self.assertIs(second.rb8, self.rb8s[1]); self.assertIsNot(second.rb8, first.rb8)
+        self.assertEqual(self.rb8s[1].loads, ["rb8-prepare"])
+        self.assertEqual(len(self.made), 2)                              # nothing else prepared, nothing inline
+        self.assertEqual(self.page.prompts(), []); self.assertEqual(self.headline(), "Farming")
+        fc.stop()
+
+    # ---- (4) Stop during the preparation
+    def test_4_stop_during_the_preparation(self):
+        w, f = self.prepared(gate=self.gate)
+        fc = self.react(w)
+        fc.start()
+        self.assertEqual(self.page.toasts(), [FP.RB8_PREPARING])         # React: the wait is shown
+        self.assertIsNotNone(f._rb8_wait); self.assertTrue(self.f12_on())
+        fc.stop()
+        self.assertIsNone(f._rb8_wait); self.assertFalse(self.f12_on())
+        self.assertEqual(self.page.toasts()[-1],
+                         "Smart Patrol was not started: stopped by user (STOP FARM).")
+        self.gate.set(); self.assertTrue(wait_idle(f.rb8_prep))
+        self.assertFalse(pump(lambda: self.runs, 0.5))                   # nothing starts afterwards
+        self.assertNotIn("lab.verify", self.calls); self.assertEqual(self.guards, []); self.assertEqual(self.downs(), [])
+        self.assertEqual(self.headline(), "Ready"); self.assertEqual(self.page.prompts(), [])
+        self.assertEqual(self.made, [(True, "rb8-prepare")])             # the one preparation, nothing else
+
+    # ---- (5) F12 during the preparation
+    def test_5_f12_during_the_preparation(self):
+        w, f = self.prepared(gate=self.gate)
+        fc = self.react(w)
+        fc.start(); self.assertTrue(self.f12_on())
+        f.estop.trigger("hotkey (vk 0x7B) pressed")                      # what the F12 poller does
+        self.assertTrue(pump(lambda: f._rb8_wait is None, 3))
+        self.assertTrue(f.estop.latched); self.assertFalse(self.f12_on())
+        self.assertEqual(self.page.toasts()[-1],
+                         "Smart Patrol was not started: emergency stop: hotkey (vk 0x7B) pressed.")
+        self.assertEqual(self.headline(), "Emergency stop")
+        self.gate.set(); self.assertTrue(wait_idle(f.rb8_prep))
+        self.assertFalse(pump(lambda: self.runs, 0.5)); self.assertNotIn("lab.verify", self.calls)   # never continued
+        fc.start()                                                       # latched: the chain's own refusal
+        self.assertIn("Emergency stop is latched", self.page.prompts()[-1])
+        self.assertEqual(self.runs, []); self.assertNotIn("keyboard", self.calls); self.assertEqual(self.downs(), [])
+        self.assertEqual(self.made, [(True, "rb8-prepare")])
+
+    # ---- (6) the application closes during the preparation
+    def test_6_closing_the_application_during_the_preparation(self):
+        w, f = self.prepared(gate=self.gate)
+        fc = self.react(w)
+        fc.start(); self.assertIsNotNone(f._rb8_wait)                     # a Start waiting for it, too
+        with self.assertLogs("msbot.ui", "INFO") as logs:
+            took = self.close_app(w)
+        self.assertGreaterEqual(took, 0.25); self.assertLess(took, 2.0)  # the bounded wait (patched: 0.3 s)
+        self.assertTrue(any("still running after 0.3 s at close" in m for m in logs.output), logs.output)
+        self.assertIsNone(f._rb8_wait); self.assertFalse(self.f12_on())
+        self.assertEqual(self.made, [(True, "rb8-prepare")])             # no new thread at close
+        self.gate.set(); self.assertTrue(wait_idle(f.rb8_prep))
+        self.assertIsNone(f.rb8_prep.ready(f._rb8_dirs(), True))         # its result dropped: released
+        self.assertIsNone(f.rb8_prep.take(f._rb8_dirs(), True))
+        f.prepare_rb8(); f.stop_farm("capture stopped")                  # after close: nothing prepared any more
+        self.assertFalse(f.rb8_prep.busy()); self.assertEqual(len(self.made), 1)
+        self.assertEqual(self.runs, []); self.assertNotIn("keyboard", self.calls); self.assertEqual(self.downs(), [])
+        self.assertEqual(self.page.toasts(), [FP.RB8_PREPARING])         # nothing told after the shell closed
+        self.assertIsNone(FP.native_fault())
+
+    # ---- (7) the application closes after a completed run
+    def test_7_closing_the_application_after_a_run_starts_no_preparation(self):
+        w, f = self.prepared(); self.assertTrue(wait_idle(f.rb8_prep))
+        fc = self.react(w)
+        fc.start(); run = self.runs[-1]
+        self.assertIsNone(f.rb8_prep.ready(f._rb8_dirs(), True))         # the run took the prepared instance
+        run.own_stop("Smart Patrol session ended (time limit)")         # the run completed by itself
+        n = len(prep_threads())
+        self.close_app(w)
+        self.assertEqual(self.made, [(True, "rb8-prepare")])             # NO preparation started at shutdown
+        self.assertLessEqual(len(prep_threads()), n)
+        self.assertFalse(f.rb8_prep.busy()); self.assertIsNone(f.rb8_prep.ready(f._rb8_dirs(), True))
+        self.assertEqual(sorted(self.downs()), sorted(self.ups()))       # every key released
+        self.assertIsNone(f._sp); self.assertTrue(all(not g.running for g in self.guards))
+
+    # ---- (8) the background preparation failed
+    def test_8_a_failed_background_preparation_loads_inline_at_start(self):
+        w, f = self.prepared(load_ok=False); self.assertTrue(wait_idle(f.rb8_prep))
+        fc = self.react(w)
+        f.rb8_factory = self.factory()                                   # the inline load works
+        with self.assertLogs("msbot.ui", "INFO") as logs:
+            fc.start()
+        self.assertTrue(any("loaded inline (preparation failed (catalog unavailable: test))" in m
+                            for m in logs.output), logs.output)
+        run = self.runs[-1]; self.assertTrue(run.snapshot().running)
+        self.assertIs(run.rb8, self.rb8s[1]); self.assertEqual(self.rb8s[1].loads, ["MainThread"])
+        self.assertEqual(self.made, [(True, "rb8-prepare"), (True, "MainThread")])
+        self.assertNotIn(FP.RB8_PREPARING, self.page.toasts())           # React: the run starts as before
+        self.assertEqual(self.page.prompts(), []); self.assertEqual(self.headline(), "Farming")
+        fc.stop()
+
+    def test_8b_a_failed_inline_load_after_it_is_refused_in_react(self):
+        w, f = self.prepared(load_ok=False); self.assertTrue(wait_idle(f.rb8_prep))
+        fc = self.react(w)
+        fc.start()                                                       # (the factory's inline load fails too)
+        self.assertIn("R-B8 monster recognition could not be loaded (RuntimeError: catalog unavailable: test). No "
+                      "input is sent.", self.page.prompts()[-1])
+        self.assertEqual(self.runs, []); self.assertEqual(self.downs(), [])
+
+    # ---- (9) a native fault while preparing, and after it
+    def test_9_a_native_fault_while_preparing_and_after_it(self):
+        why = "fault inside native code"
+        w, f = self.prepared(gate=self.gate, raises=NativeFault(why))
+        fc = self.react(w)
+        fc.start(); self.assertEqual(self.page.toasts(), [FP.RB8_PREPARING])
+        self.gate.set()
+        self.assertTrue(pump(lambda: f._rb8_wait is None and self.page.prompts(), 5))
+        self.assertEqual(FP.native_fault(), why)                          # latched for the process
+        self.assertEqual(self.page.prompts()[-1], FP.native_fault_refusal(why))   # React: the refusal text
+        self.assertIsNone(f.rb8_prep.take(f._rb8_dirs(), True))          # never handed over
+        f.prepare_rb8(); fc.stop(); fc.start()                           # afterwards: nothing prepared, still refused
+        self.assertEqual(self.page.prompts()[-1], FP.native_fault_refusal(why))
+        self.assertFalse(f.rb8_prep.busy()); self.assertEqual(self.made, [(True, "rb8-prepare")])
+        self.assertEqual(self.runs, []); self.assertEqual(self.downs(), []); self.assertNotIn("keyboard", self.calls)
+        self.close_app(w)
+        self.assertEqual(FP.native_fault(), why)                          # never cleared, not even by the close
+        self.assertEqual(self.made, [(True, "rb8-prepare")])
+
+    def test_9b_a_native_fault_latched_after_the_preparation(self):
+        w, f = self.prepared(); self.assertTrue(wait_idle(f.rb8_prep))
+        fc = self.react(w)
+        FP.latch_native_fault("NativeFault: from the display R-B8")
+        fc.start()
+        self.assertEqual(self.page.prompts()[-1], FP.native_fault_refusal("NativeFault: from the display R-B8"))
+        self.assertEqual(self.runs, []); self.assertEqual(self.downs(), [])
+        self.assertIsNotNone(f.rb8_prep.ready(f._rb8_dirs(), True))      # kept, never handed over to a run
+        fc.stop(); f.prepare_rb8()
+        self.assertFalse(f.rb8_prep.busy()); self.assertEqual(self.made, [(True, "rb8-prepare")])
+        self.close_app(w)
+        self.assertIsNone(f.rb8_prep.ready(f._rb8_dirs(), True))         # released at close
+        self.assertEqual(FP.native_fault(), "NativeFault: from the display R-B8")
+
+    # ---- fault-state integrity at close
+    def test_a_fault_a_preparation_sees_after_close_still_latches(self):
+        why = "fault inside native code"
+        w, f = self.prepared(gate=self.gate, raises=NativeFault(why))
+        self.react(w)
+        self.close_app(w)
+        self.assertIsNone(FP.native_fault())
+        self.gate.set(); self.assertTrue(wait_idle(f.rb8_prep))
+        self.assertEqual(FP.native_fault(), why)                          # latched, never dropped with the result
+        self.assertIsNone(f.rb8_prep.take(f._rb8_dirs(), True))
+
+    def test_disconnect_without_closing_may_still_prepare(self):
+        w, f = self.prepared(); self.assertTrue(wait_idle(f.rb8_prep))
+        self.react(w).start()
+        w.stop()                                                         # Disconnect: the capture stops, no close
+        self.assertTrue(wait_idle(f.rb8_prep))
+        self.assertEqual(self.made, [(True, "rb8-prepare"), (True, "rb8-prepare")])
         self.assertIsNotNone(f.rb8_prep.ready(f._rb8_dirs(), True))
 
 
