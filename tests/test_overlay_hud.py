@@ -30,10 +30,10 @@ def snap(state="ATTACK", running=True, reason="Pig in range (54 <= 70 px)", stop
     return SimpleNamespace(mode=mode, running=running, state=state, reason=reason, stopped_reason=stopped, target="-")
 
 
-def obs(hp=74.0, mp=None, mm=COSMIC_MM):
+def obs(hp=74.0, mp=None, mm=COSMIC_MM, t=None):
     ok, no = SimpleNamespace(value="OK"), SimpleNamespace(value="NOT_FOUND")
-    return SimpleNamespace(player=PlayerObs(x=430.0, feet_y=316.0, box=(422, 256, 438, 272), confidence=1.0,
-                                            facing="left"),
+    return SimpleNamespace(t=t, player=PlayerObs(x=430.0, feet_y=316.0, box=(422, 256, 438, 272), confidence=1.0,
+                                                 facing="left"),
                            minimap=SimpleNamespace(rect=mm) if mm is not None else None,
                            hp=SimpleNamespace(percent=hp) if hp is not None else None, hp_status=ok if hp is not None else no,
                            mp=SimpleNamespace(percent=mp) if mp is not None else None, mp_status=ok if mp is not None else no)
@@ -126,11 +126,39 @@ class TestAge(unittest.TestCase):
         self.assertFalse(ov.stall_due(now=200.0))
         ov.hide()
 
-    def test_an_old_observation_shows_hp_and_mp_as_unknown(self):             # review MAJOR-2: frames stall
-        o = obs(hp=74.0, mp=50.0)
-        self.assertEqual((V.hud_data(snap(), o, 0.3).hp, V.hud_data(snap(), o, 0.3).mp), (74.0, 50.0))
-        old = V.hud_data(snap(), o, V.STALE_S + 0.01)
-        self.assertEqual((old.state, old.target, old.hp, old.mp), ("ATTACK", ("Pig", 54), None, None))
+    def test_a_refresh_at_once_when_the_observation_turns_too_old_running_or_stopped(self):   # re-check (a) / (b)
+        ov = overlay(); self.addCleanup(ov.deleteLater); ov.show()
+        for st in (snap(), snap(running=False, stopped="stopped by the user")):
+            o = obs(t=100.0)
+            ov.set_data(o, None, st, hud=V.hud_data(st, o)); ov._asked_t = 100.7          # last paint: still current
+            self.assertFalse(ov.stall_due(now=100.0 + V.STALE_S))                        # not yet too old
+            self.assertTrue(ov.stall_due(now=100.0 + V.STALE_S + 0.01), st.running)     # at once, not 0.25 s later
+            ov._asked_t = 100.0 + V.STALE_S + 0.01                                       # that refresh showed "—"
+            self.assertEqual(ov.stall_due(now=105.0), st.running)                       # stopped: nothing more
+        ov.hide()
+
+    def test_an_old_observation_shows_target_hp_and_mp_as_unknown(self):      # review MAJOR-2, re-check (c)
+        o = obs(hp=74.0, mp=50.0, t=100.0)
+        d = V.hud_data(snap(), o)
+        self.assertEqual((d.target, d.hp, d.mp, d.obs_t), (("Pig", 54), 74.0, 50.0, 100.0))
+        self.assertIs(V.aged(d, 100.0 + V.STALE_S), d)                                   # up to the decision's limit
+        old = V.aged(d, 100.0 + V.STALE_S + 0.01)
+        self.assertEqual((old.state, old.target, old.hp, old.mp, old.old), ("ATTACK", None, None, None, True))
+        nt = V.hud_data(snap(), obs())
+        self.assertIs(V.aged(nt, 1e9), nt)                                               # no capture time: as given
+        ov = overlay(); self.addCleanup(ov.deleteLater)
+        o = obs(hp=74.0, mp=50.0, t=100.0, mm=None)                      # no minimap: the layout has a target slot
+        ov.set_data(o, None, snap(), hud=d)
+        self.assertIn("target", [s[0] for s in ov._layout().slots])
+        texts, bars = [], []
+        with mock.patch.object(GO.time, "monotonic", lambda: 100.0 + V.STALE_S + 0.01), \
+                mock.patch.object(V.Hud, "_text", autospec=True,
+                                  side_effect=lambda h, p_, r, text, *a, **k: texts.append(text)), \
+                mock.patch.object(V.Hud, "_bar", autospec=True,
+                                  side_effect=lambda h, p_, L, r, pct, kind: bars.append((kind, pct))):
+            render(ov)
+        self.assertEqual(texts, ["ATTACKING", "—", "—", "—"])       # the run's own state; target, seen, age unknown
+        self.assertEqual(bars, [("hp", None), ("mp", None)])        # the bars' own "—"
 
 
 class TestSnapshotAndPolicy(unittest.TestCase):

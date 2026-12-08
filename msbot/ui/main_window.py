@@ -442,10 +442,9 @@ class MainWindow(QMainWindow):
         snap = loop.snapshot() if loop is not None else None    # ONE snapshot: the HUD, its picture, the patrol layer
         res = getattr(loop, "resolved", None)                  # a Smart Patrol input run: ITS attack range
         t = getattr(r.obs, "t", None)                          # the observation's capture time (monotonic)
-        obs_age = time.monotonic() - t if t is not None else None   # frames stall: an old HP / MP -> "—"
-        if not stalled and obs_age is not None:
-            self._poll_stats.record("overlay receipt", obs_age * 1000.0)   # measurement only: capture -> overlay data
-        hud = overlay_hud.hud_data(snap, r.obs, obs_age)
+        if not stalled and t is not None:                      # measurement only: capture -> overlay data
+            self._poll_stats.record("overlay receipt", (time.monotonic() - t) * 1000.0)
+        hud = overlay_hud.hud_data(snap, r.obs)                # target / HP / MP: "—" at paint once obs is too old
         ov.set_data(r.obs, getattr(res, "farm_cfg", None) or self.farm.cfg, snap,
                     geometry=self._geometry_for(r), patrol=self._patrol_overlay(r, loop, snap), hud=hud,
                     picture=self._overlay_picture(r, loop, snap, present=ov.diagnostic or hud is not None))

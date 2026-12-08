@@ -150,14 +150,21 @@ class GameOverlay(QWidget):
         self._repaint()
 
     def stall_due(self, now=None):
-        """True when frames stall and the HUD should be refreshed: no repaint asked for STALL_REPAINT_S while a run is
-        running (or the lab's diagnostic view is on). The caller (the UI poll, no new frame) then calls set_data again
-        with a FRESH loop snapshot over the last observation (MainWindow._update_overlay), so the run's own pause / stop
-        text appears and the picture's age keeps counting. No timer of its own; nothing is guessed ahead."""
+        """True when frames stall and the HUD should be refreshed. The caller (the UI poll, no new frame) then calls
+        set_data again with a FRESH loop snapshot over the last observation (MainWindow._update_overlay), so the run's
+        own pause / stop text appears and the ages keep counting. Due:
+        - at once when the observation's target / HP / MP turn unknown (older than STALE_S, overlay_hud.aged) and the
+          last repaint still showed them - running or stopped, so a stopped HUD never keeps them;
+        - every STALL_REPAINT_S while a run is running (or the lab's diagnostic view is on).
+        No timer of its own; nothing is guessed ahead."""
         now = time.monotonic() if now is None else now
+        if not self.isVisible() or (self.hud is None and not self.diagnostic):
+            return False
+        t = self.hud.obs_t if self.hud is not None else None
+        if t is not None and self._asked_t is not None and self._asked_t - t <= V.STALE_S < now - t:
+            return True
         live = self.hud is not None and getattr(self.status, "running", False)
-        return (self.isVisible() and (live or self.diagnostic)
-                and (self._asked_t is None or now - self._asked_t >= STALL_REPAINT_S))
+        return (live or self.diagnostic) and (self._asked_t is None or now - self._asked_t >= STALL_REPAINT_S)
 
     # ------------------------------------------------------------------ the update region
     def _dpr(self):
@@ -305,7 +312,7 @@ class GameOverlay(QWidget):
                 return self._hud.strip(p, L, V.diagnostic_caption(age, fresh), "diag")
             return None
         seen = len(self.picture.monsters) if ok else None
-        drawn = self._hud.paint(p, L, self.hud, sev, warn, seen, age, fresh)
+        drawn = self._hud.paint(p, L, V.aged(self.hud, now), sev, warn, seen, age, fresh)
         self._painted = [self._hud.body_rect(L)] + ([self._hud.strip_rect(L, warn, sev)] if warn else [])
         if self.diagnostic and not warn:             # a safety text outranks the caption
             drawn = drawn.united(self._hud.strip(p, L, V.diagnostic_caption(age, fresh), "diag"))

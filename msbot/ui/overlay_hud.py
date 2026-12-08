@@ -25,7 +25,7 @@ strip's wrapped text per (layout, text). Per frame: one body blit, a few icon bl
 fills."""
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt
@@ -296,6 +296,8 @@ class HudData:
     target: tuple = None                   # (name, distance px) from the decision's own text, or None
     hp: float = None                       # HP % read on the frame the overlay was given, or None (unreadable)
     mp: float = None
+    obs_t: float = None                    # capture time (monotonic) of the observation target / HP / MP come from
+    old: bool = False                      # set at paint (aged()): that observation is older than STALE_S
 
 
 def target_from_reason(reason):
@@ -310,18 +312,25 @@ def _vital(obs, name):
     return float(v.percent) if v is not None and st == "OK" else None
 
 
-def hud_data(snap, obs, obs_age=None):
+def hud_data(snap, obs):
     """The HUD's data from ONE loop snapshot and the observation of the same update, or None when no run has been
-    started (no HUD). The decision fields (state, target) come from the snapshot; HP / MP from the observation, and
-    unknown ("—") once that observation is older than STALE_S (obs_age: now - its capture time; frames stall: an old
-    reading is never shown as current)."""
+    started (no HUD). The decision fields (state, target) come from the snapshot; HP / MP from the observation. obs_t:
+    that observation's capture time (aged() decides at paint whether target / HP / MP are still shown)."""
     if snap is None or getattr(snap, "mode", "off") == "off":
         return None
     state = snap.state if snap.running else "STOPPED"
     target = target_from_reason(snap.reason) if snap.running and state in ("ATTACK", "APPROACH") else None
-    if obs_age is not None and obs_age > STALE_S:
-        return HudData(state=state or "-", target=target)
-    return HudData(state=state or "-", target=target, hp=_vital(obs, "hp"), mp=_vital(obs, "mp"))
+    return HudData(state=state or "-", target=target, hp=_vital(obs, "hp"), mp=_vital(obs, "mp"),
+                   obs_t=getattr(obs, "t", None))
+
+
+def aged(d, now):
+    """`d` as the HUD shows it at `now` (paint time, like the picture's age): once the observation is older than
+    STALE_S (frames stall), the values taken from it - the target (the decision on it), HP, MP - are unknown ("—"),
+    never shown as current. The state is the run's own published state and stays."""
+    if d is None or d.obs_t is None or now - d.obs_t <= STALE_S:
+        return d
+    return replace(d, target=None, hp=None, mp=None, old=True)
 
 
 def safety_text(s, live):
@@ -457,7 +466,7 @@ class Hud:
             if name == "state":
                 self._state(p, L, slot, d.state, ic)
             elif name == "target":
-                self._target(p, L, slot, d.target, ic2)
+                self._target(p, L, slot, d.target, ic2, unknown=d.old)
             elif name == "mon":
                 self._mon(p, L, slot, seen, fresh, ic2)
             elif name == "age":
@@ -481,11 +490,12 @@ class Hud:
         tc = c("danger_bright") if word == "STOPPED" else c("warning") if word == "PAUSED" else c("text")
         self._text(p, slot.adjusted(ic + 6 * L.s, 0, 0, 0), word, L.f_primary, 700, tc)
 
-    def _target(self, p, L, slot, target, ic):
+    def _target(self, p, L, slot, target, ic, unknown=False):
         y = slot.center().y()
-        if target is None:
+        if target is None:                       # unknown: the observation is too old to say (aged())
             p.drawImage(QPointF(slot.left(), y - ic / 2), icon("crosshair", T["muted"], ic, 2.0))
-            self._text(p, slot.adjusted(ic + 5 * L.s, 0, 0, 0), "No target", L.f_secondary, 500, c("muted"))
+            self._text(p, slot.adjusted(ic + 5 * L.s, 0, 0, 0), "—" if unknown else "No target", L.f_secondary, 500,
+                       c("muted"))
             return
         name, dist = target
         p.drawImage(QPointF(slot.left(), y - ic / 2), icon("crosshair", T["danger_bright"], ic, 2.0))
