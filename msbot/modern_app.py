@@ -34,11 +34,12 @@ def _start_up(argv):
     from . import release                         # beside the program from source; the per-user folder in release
     os.environ["MSBOT_DATA_DIR"] = str(release.data_root() / ("data_lab" if release.lab_mode() else "data_maps"))
     from .capture import enable_dpi_awareness
-    from .diagnostics import setup_logging
+    from .diagnostics import enable_crash_log, setup_logging
     from . import maplib
     enable_dpi_awareness()
     store = maplib.user_store()
     setup_logging(store.root / "logs")
+    enable_crash_log(store.root / "logs")         # a fatal native error writes every thread's Python stack (text only)
     from . import client as game_client
     game_client.load(store)                       # the saved game client choice (Automatic / Cosmic / Classic)
     return store

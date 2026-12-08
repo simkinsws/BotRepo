@@ -93,6 +93,8 @@ class PollStats:
                  frames_per_s=round(frames / seconds, 2), busy_share=round(busy / seconds, 4), parts=q)
         self._last = s
         self.log.info(format_poll_stats(s))
+        from ..diagnostics import crash_log_guard
+        crash_log_guard()                               # the crash log's size bound (one fstat per window)
 
 
 def format_poll_stats(s):
