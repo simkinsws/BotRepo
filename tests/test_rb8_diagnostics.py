@@ -193,5 +193,79 @@ def _frame(S):
     return C._frame(img, st, det, True, "test")
 
 
+class TestCatalogLoadLock(unittest.TestCase):
+    """0.1.3-perf1 review m2: one catalog load at a time per process (rb8/catalog.py, frozen, writes its cache through
+    fixed temporary names; the S1 preparation, the display R-B8 and a Start's inline load can each load). The frozen
+    Catalog is replaced by a fake that counts concurrent loads; nothing is read or written."""
+
+    def setUp(self):
+        import threading
+        from rb8 import diagnostics as RD
+        self.RD, self.lock = RD, threading.Lock()
+        self.active = self.most = 0
+        self.gate, self.raises = None, set()
+
+        test = self
+
+        class Catalog:
+            def __init__(self, catalog_dir, cache_dir):
+                self.dir = Path(catalog_dir).name
+
+            def load(self):
+                with test.lock:
+                    test.active += 1; test.most = max(test.most, test.active)
+                try:
+                    if test.gate is not None:
+                        test.gate.wait(5)
+                    time.sleep(0.05)
+                    if self.dir in test.raises:
+                        raise OSError("catalog folder missing")
+                    from types import SimpleNamespace
+                    return SimpleNamespace(info={"status": "test", "ms": 0}, monsters=[], refs=[], by_map={},
+                                           problems=[])
+                finally:
+                    with test.lock:
+                        test.active -= 1
+        p = mock.patch.object(RD.RC, "Catalog", Catalog); p.start(); self.addCleanup(p.stop)
+
+    def diag(self, name="C:/catalog"):
+        return self.RD.Diagnostics(name, "C:/cache")
+
+    def test_concurrent_loads_run_one_at_a_time(self):
+        import threading
+        ds = [self.diag() for _ in range(4)]
+        ts = [threading.Thread(target=d.load) for d in ds]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(10)
+        self.assertEqual(self.most, 1)
+        self.assertTrue(all(d.cat is not None for d in ds))
+
+    def test_the_ui_thread_inline_load_waits_for_a_running_load_then_loads(self):
+        import threading
+        self.gate = threading.Event()
+        bg = self.diag(); t = threading.Thread(target=bg.load, name="rb8-prepare"); t.start()
+        while self.active == 0:
+            time.sleep(0.005)
+        threading.Timer(0.3, self.gate.set).start()
+        ui = self.diag(); t0 = time.monotonic()
+        self.assertIsNotNone(ui.load())                                    # (this thread: the UI thread's case)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.25)               # it waited for the running load
+        t.join(5); self.assertIsNotNone(bg.cat); self.assertEqual(self.most, 1)
+
+    def test_a_failed_load_releases_the_lock(self):
+        self.raises.add("bad")
+        bad = self.diag("C:/bad")
+        self.assertIsNone(bad.load()); self.assertIn("catalog unavailable", bad.error)
+        self.assertFalse(self.RD._CATALOG_LOAD_LOCK.locked())
+        self.assertIsNotNone(self.diag().load())
+
+    def test_a_loaded_instance_never_takes_the_lock_again(self):
+        d = self.diag(); d.load()
+        with self.RD._CATALOG_LOAD_LOCK:                                   # another load running
+            self.assertIs(d.load(), d.cat)                                 # returns at once
+
+
 if __name__ == "__main__":
     unittest.main()

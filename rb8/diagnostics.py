@@ -209,6 +209,13 @@ class Recorder:
         return out
 
 
+# 0.1.3-perf1 review m2 (2026-12-08): ONE catalog load at a time in this process. rb8/catalog.py (frozen, hash-checked)
+# writes its cache through fixed temporary names; the S1 preparation thread, the display R-B8's thread and a Start's
+# inline load can each load. Serialized here, a second load waits and then reads the cache the first one wrote. Held
+# only around the catalog load - never around the native self-test or a detection. A load that raises releases it.
+_CATALOG_LOAD_LOCK = threading.Lock()
+
+
 class Diagnostics:
     def __init__(self, catalog_dir, cache_dir, threshold=THRESHOLD, native=False):
         """native=True (opt-in; hosts leave it off until it is approved for them): the grayscale pre-pass uses the
@@ -227,13 +234,15 @@ class Diagnostics:
     # ------------------------------------------------------------------ catalog / profiles
     def load(self):
         if self.cat is None and self.error is None:
-            try:
-                self.cat = RC.Catalog(self.catalog_dir, self.cache_dir).load()
-                log.info("R-B8 catalog %s (%s, %.0f ms): %d monsters, %d references, %d maps, %d problems",
-                         self.catalog_dir, self.cat.info.get("status"), self.cat.info.get("ms", 0), len(self.cat.monsters),
-                         len(self.cat.refs), len(self.cat.by_map), len(self.cat.problems))
-            except Exception as e:                  # missing / unreadable catalog: diagnostics simply show nothing
-                self.error = f"catalog unavailable: {e}"; log.warning("R-B8 %s", self.error)
+            with _CATALOG_LOAD_LOCK:                # m2: one catalog load per process at a time (see above)
+                if self.cat is None and self.error is None:     # (this instance, loaded by another thread meanwhile)
+                    try:
+                        self.cat = RC.Catalog(self.catalog_dir, self.cache_dir).load()
+                        log.info("R-B8 catalog %s (%s, %.0f ms): %d monsters, %d references, %d maps, %d problems",
+                                 self.catalog_dir, self.cat.info.get("status"), self.cat.info.get("ms", 0),
+                                 len(self.cat.monsters), len(self.cat.refs), len(self.cat.by_map), len(self.cat.problems))
+                    except Exception as e:      # missing / unreadable catalog: diagnostics simply show nothing
+                        self.error = f"catalog unavailable: {e}"; log.warning("R-B8 %s", self.error)
         if self._native_wanted and self.native is None:
             from msbot.perception import native_match
             self.native = native_match.get()        # created and self-tested once per process
