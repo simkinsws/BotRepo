@@ -2,7 +2,9 @@
    no backend: nothing here is sent anywhere, and the production build never imports this folder. Each payload goes
    through the page's own normalizeUpdate, so a fixture is shown only if Python could have sent it.
    The app's messages are the strings msbot/ui/update_commands.py sends; the reasons in brackets (the update core's
-   own words) are ILLUSTRATIVE examples. Versions and the size are examples too. */
+   own words) are ILLUSTRATIVE examples. Versions and the size are examples too.
+   The release-notes texts are EXAMPLES for the layout only: they name features that may not exist and must never be
+   copied into real release notes (release_build/PUBLISHING.md has the placeholder template). */
 import type { UpdateInfo } from "../model";
 
 export const SIZE = 231412345;
@@ -55,8 +57,8 @@ export const HOSTILE = [
 const offer: UpdateInfo = { state: "available", current_version: CUR, available_version: NEW, notes: NOTES, size: SIZE,
                             progress: null, error: null };
 const at = (o: Partial<UpdateInfo>): UpdateInfo => ({ ...offer, ...o });
-const failed = (code: string, message: string, o: Partial<UpdateInfo> = {}): UpdateInfo =>
-  at({ state: "failed", error: { code, message }, ...o });
+const failed = (code: string, message: string, o: Partial<UpdateInfo> = {}): UpdateInfo =>   // Python sends no size with "failed"
+  at({ state: "failed", size: null, error: { code, message }, ...o });
 const atCheck = { available_version: null, notes: null, size: null };        // a refusal of the check: no offer
 
 export interface Fixture {
@@ -85,9 +87,10 @@ export const FIXTURES: Fixture[] = [
   { id: "ready-relaunch", label: "Installed, but the app could not restart itself (error relaunch)", left: 2,
     u: at({ state: "ready", size: null, error: { code: "relaunch",
       message: `Version ${NEW} is installed, but MS Farm Bot could not restart by itself. It closes now: start it again from the Start menu.` } }) },
-  { id: "failed-farming", label: "Failed: farming started before the install (farming)",
-    u: failed("farming", "The update was not installed: farming started. Stop farming, then install again.") },
-  { id: "failed-signature", label: "Failed: not signed by the update key (signature)",
+  { id: "failed-farming", label: "Failed: farming running or the bot's state unreadable at the install step (farming)",
+    u: failed("farming", "The update was not installed: farming was running, or the bot's state could not be read, at "
+              + "the install step. Make sure farming is stopped and a map is open, then install again.") },
+  { id: "failed-signature", label: "Failed: the signature could not be verified (signature)",
     u: failed("signature", "The update was refused: it is not signed by the MS Farm Bot update key (no built-in key verifies the manifest's signature).", atCheck) },
   { id: "failed-manifest", label: "Failed: update information unreadable (manifest)",
     u: failed("manifest", "The update information could not be read (GitHub could not be reached (timed out)).", atCheck) },

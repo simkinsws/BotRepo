@@ -151,6 +151,38 @@ test("U-1: the card shows the signed size exactly; only the download has a perce
   assert.match(c["card downloading"], /Downloaded 37 % of 231\.4 MB\./);
   assert.doesNotMatch(c["card verifying"], /progressbar|\d+ %/);                      // a named step, no invented number
   assert.match(c["card verifying"], /aria-current="step"[^>]*>.*?Check</);
+  // the size row belongs to the offer only: never on a failure (even with a size in the payload), the steps or ready
+  for (const k of ["card failed signature", "card downloading", "card verifying", "card ready", "card ready relaunch"]) {
+    assert.doesNotMatch(c[k], /up-size|Download size|231,412,345/, k);
+  }
+});
+
+test("the steps: a restart in progress only when the app restarts itself; relaunch failed = the user starts it", async () => {
+  const c = await render();
+  assert.match(c["card ready"], /aria-current="step"[^>]*>.*?Restart<\/span><span class="ds-sr-only"> \(in progress\)/);
+  const r = c["card ready relaunch"];
+  assert.doesNotMatch(r, /aria-current|in progress|up-spin/);                         // nothing is under way
+  assert.doesNotMatch(r, />Restart</);
+  assert.match(r, /data-state="todo"[^>]*>.*?Start again<\/span><span class="ds-sr-only"> \(next\)/);
+  assert.equal((r.match(/data-state="done"/g) ?? []).length, 3);                      // download, check, install
+  assert.match(r, />Close now</);
+});
+
+test("preview isolation: the production build is index.html only; nothing outside preview/ imports it", () => {
+  const prod = fs.readFileSync(path.join(WEBUI, "vite.config.ts"), "utf8");
+  assert.doesNotMatch(prod, /rollupOptions|input|preview/);                         // Vite's default entry: index.html
+  assert.match(fs.readFileSync(path.join(WEBUI, "index.html"), "utf8"), /<script type="module" src="\/src\/main\.tsx"><\/script>/);
+  const inPreview = (f: string) => f.startsWith(`${SCREEN}/preview/`);
+  for (const f of walk("src").filter((x) => /\.(tsx?|css)$/.test(x) && !inPreview(x))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(WEBUI, f), "utf8"), /from\s+["'][^"']*\/preview\/|import\s+["'][^"']*\/preview\//, f);
+  }
+  for (const f of ["index.html", "src/main.tsx", "src/App.tsx"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(WEBUI, f), "utf8"), /update-preview|screens\/update\/preview/, f);
+  }
+  // the preview's Vite config names no output folder and empties nothing (a check build gives every option inline)
+  const cfg = fs.readFileSync(path.join(WEBUI, "vite.update-preview.config.ts"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(cfg, /build\s*:|outDir|emptyOutDir/);
+  assert.match(cfg, /host: "127\.0\.0\.1"/);
 });
 
 test("guards: no HTML injection API in the update screen; it imports only what the page already uses", () => {

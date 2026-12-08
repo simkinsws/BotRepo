@@ -25,12 +25,21 @@ export interface UpdateInfo {
 }
 
 const VERSION = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
-const TEXT_MAX = 20000;                  // the manifest's notes limit (msbot.update.manifest.MAX_NOTES_CHARS)
+/** the manifest's notes limit (msbot.update.manifest.MAX_NOTES_CHARS), in characters as Python counts them */
+export const MAX_NOTES_CHARS = 20000;
 /** the manifest's package limit (msbot.update.manifest.MAX_PACKAGE_BYTES): a signed size is 1 .. this */
 export const MAX_PACKAGE_BYTES = 2 * 1024 ** 3;
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const shortText = (x: unknown, max: number): x is string => typeof x === "string" && x.length <= max;
+/** At most `max` characters as Python's len() counts them: Unicode code points (an emoji is 1, not 2 UTF-16 units; a
+    lone surrogate is 1), so the page accepts exactly the notes the signed manifest may carry. */
+export const notesFit = (x: unknown, max = MAX_NOTES_CHARS): x is string => {
+  if (typeof x !== "string") return false;
+  if (x.length <= max) return true;          // never more code points than UTF-16 units
+  if (x.length > 2 * max) return false;      // never more than 2 units per code point
+  return [...x].length <= max;
+};
 const validSize = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 1 && x <= MAX_PACKAGE_BYTES;
 
 /** The payload as the page uses it, or null when it is not one (the page then ignores it). A size comes only with an
@@ -41,7 +50,7 @@ export function normalizeUpdate(raw: unknown): UpdateInfo | null {
   if (!(UPDATE_STATES as readonly unknown[]).includes(state)) return null;
   if (!shortText(cur, 32) || !cur) return null;
   if (av !== null && !(typeof av === "string" && VERSION.test(av))) return null;
-  if (notes !== null && !shortText(notes, TEXT_MAX)) return null;
+  if (notes !== null && !notesFit(notes)) return null;
   if (size !== null && !(validSize(size) && av !== null)) return null;
   if (p !== null && !(typeof p === "number" && Number.isFinite(p))) return null;
   let error: UpdateError | null = null;
@@ -86,6 +95,7 @@ export interface Notice {
   busy: boolean;                         // a step is running: a spinner, no action
   actions: NoticeAction[];
   stage: StageId | null;                 // the step under way (download .. restart); null outside the install steps
+  steps: Step[] | null;                  // the steps as the card shows them (installSteps)
   size: string | null;                   // an offer: its download size ("231.4 MB (231,412,345 bytes)" or "not reported")
   next: string | null;                   // a failure: what the user can do next
   details: string | null;                // a failure: the app's own message, when the page's plain text replaces it
@@ -105,11 +115,24 @@ const STAGE_OF: Partial<Record<UpdateStateName, StageId>> = {
   downloading: "download", verifying: "verify", installing: "install", ready: "restart",
 };
 export const stageOf = (u: UpdateInfo | null): StageId | null => (u ? STAGE_OF[u.state] ?? null : null);
+export type StepState = "done" | "current" | "todo";
 /** "done", "current" or "todo" for a step, given the step under way. */
-export const stepState = (step: StageId, current: StageId) => {
+export const stepState = (step: StageId, current: StageId): StepState => {
   const a = STAGES.indexOf(step), b = STAGES.indexOf(current);
   return a < b ? "done" : a === b ? "current" : "todo";
 };
+export interface Step { id: StageId; label: string; state: StepState }
+/** The steps the card shows, or null outside them. Installed, but the app could not start its own restart ("ready"
+    with the "relaunch" error): no restart is under way, so the last step is the user's "Start again", shown as next
+    (never "in progress"). */
+export function installSteps(u: UpdateInfo | null): Step[] | null {
+  const cur = stageOf(u);
+  if (!u || !cur) return null;
+  const userStarts = u.state === "ready" && !restarts(u);
+  return STAGES.map((s): Step => (s === "restart" && userStarts
+    ? { id: s, label: "Start again", state: "todo" }
+    : { id: s, label: STAGE_LABEL[s], state: stepState(s, cur) }));
+}
 
 /* ------------------------------------------------------------------ failures (UP-4: as the user sees them) */
 /** The page's plain text for each failure code Python sends (msbot/ui/update_commands.py): a title, what happened,
@@ -118,11 +141,11 @@ export const stepState = (step: StageId, current: StageId) => {
     the versions), so it is shown as the text rather than under Details. */
 export interface FailureCopy { title: string; text: string; next: string; tone: "warn" | "bad"; final: boolean; own?: boolean }
 export const FAILURES: Record<string, FailureCopy> = {
-  farming: { title: "Update not installed", tone: "warn", final: false,
-    text: "Farming started before the update could be installed, so nothing was installed. Your installed version is unchanged.",
-    next: "Stop farming, then choose Try again and install the update." },
-  signature: { title: "Update refused", tone: "bad", final: false,
-    text: "The update is not signed with the MS Farm Bot update key, so it was refused. Nothing was installed and your installed version is unchanged.",
+  farming: { title: "Update not installed", tone: "warn", final: false,          // also: the bot's state was unreadable (fail closed)
+    text: "Farming was running, or the bot's state could not be read, at the install step, so nothing was installed. Your installed version is unchanged.",
+    next: "Make sure farming is stopped and a map is open, then choose Try again." },
+  signature: { title: "Update refused", tone: "bad", final: false,               // also: no or a malformed signature, no usable key or verifier
+    text: "The update could not be verified as signed by the MS Farm Bot update key, so it was refused. Nothing was installed and your installed version is unchanged.",
     next: "Wait a while, then choose Try again. If it is refused again, keep using your current version." },
   manifest: { title: "Update information unreadable", tone: "bad", final: false,
     text: "The update information could not be downloaded or read. Nothing was installed and your installed version is unchanged.",
@@ -150,7 +173,8 @@ export function notice(u: UpdateInfo | null): Notice | null {
   if (!u) return null;
   const v = u.available_version ?? "?";
   const n = (tone: Notice["tone"], title: string, text: string, o: Partial<Notice> = {}): Notice =>
-    ({ tone, title, text, progress: null, busy: false, actions: [], stage: stageOf(u), size: null, next: null, details: null, ...o });
+    ({ tone, title, text, progress: null, busy: false, actions: [], stage: stageOf(u), steps: installSteps(u), size: null,
+       next: null, details: null, ...o });
   switch (u.state) {
     case "available":
       return n("info", `Update available: version ${v}`, `You have version ${u.current_version}.`,

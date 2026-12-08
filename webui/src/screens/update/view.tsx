@@ -13,8 +13,7 @@ import { ArrowRight, Circle, CircleAlert, CircleCheck, Download, HardDriveDownlo
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, type CardIconTone } from "@/components/ui/card";
 import { DsScope } from "@/components/ui/ds-scope";
-import { STAGES, STAGE_LABEL, closing, restarts, stepState, type Notice, type NoticeAction, type StageId,
-  type UpdateInfo } from "./model";
+import { closing, restarts, type Notice, type NoticeAction, type Step, type UpdateInfo } from "./model";
 import { ReleaseNotes } from "./notes-view";
 import "./update.css";
 
@@ -30,18 +29,18 @@ function headerIcon(u: UpdateInfo, n: Notice): LucideIcon {
 
 const STEP_WORDS = { done: "done", current: "in progress", todo: "next" } as const;
 
-/** The install steps, in order: done (a check mark), the one under way (a spinner; "Restart" waits for the close) and
-    the next ones (an empty circle). Words for screen readers: never the icon or colour alone. */
-function Steps({ stage }: { stage: StageId }) {
+/** The install steps (model.installSteps), in order: done (a check mark), the one under way (a spinner; "Restart"
+    waits for the close) and the next ones (an empty circle). Words for screen readers: never the icon or colour
+    alone. */
+function Steps({ steps }: { steps: Step[] }) {
   return (
     <ol className="up-steps" aria-label="Update steps">
-      {STAGES.map((s) => {
-        const st = stepState(s, stage);
-        const Icon = st === "done" ? CircleCheck : st === "todo" ? Circle : s === "restart" ? RotateCw : Loader2;
+      {steps.map(({ id, label, state: st }) => {
+        const Icon = st === "done" ? CircleCheck : st === "todo" ? Circle : id === "restart" ? RotateCw : Loader2;
         return (
-          <li key={s} className="up-step" data-state={st} aria-current={st === "current" ? "step" : undefined}>
-            <Icon aria-hidden="true" className={st === "current" && s !== "restart" ? "up-step__icon up-spin" : "up-step__icon"} />
-            <span className="up-step__label">{STAGE_LABEL[s]}</span>
+          <li key={id} className="up-step" data-state={st} aria-current={st === "current" ? "step" : undefined}>
+            <Icon aria-hidden="true" className={st === "current" && id !== "restart" ? "up-step__icon up-spin" : "up-step__icon"} />
+            <span className="up-step__label">{label}</span>
             <span className="ds-sr-only"> ({STEP_WORDS[st]})</span>
           </li>
         );
@@ -81,7 +80,7 @@ export function UpdateCardView({ u, n, left, onAction, rootRef }: UpdateCardView
             <span className="up-size__value">{n.size}</span>
           </p>
         )}
-        {n.stage && <Steps stage={n.stage} />}
+        {n.steps && <Steps steps={n.steps} />}
         {pct != null && (
           <div role="progressbar" aria-label="Download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
             aria-valuetext={n.text} className="up-progress">

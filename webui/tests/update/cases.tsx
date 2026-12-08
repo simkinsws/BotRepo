@@ -35,5 +35,8 @@ export function cases(): Record<string, string> {
     "card verifying": card({ ...base, state: "verifying" }),
     "card failed signature": card({ ...base, state: "failed", error: { code: "signature",
       message: "The update was refused: <script>alert(8)</script>." } }),
+    "card ready": card({ ...base, state: "ready", size: null }),
+    "card ready relaunch": card({ ...base, state: "ready", size: null, error: { code: "relaunch",
+      message: "Version 0.1.4 is installed, but MS Farm Bot could not restart by itself. It closes now." } }),
   };
 }

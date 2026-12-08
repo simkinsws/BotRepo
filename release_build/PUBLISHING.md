@@ -81,21 +81,21 @@ Nothing else is interpreted: no HTML, no Markdown (`**bold**`, `## heading`, `[t
 links. An address is shown as text and the app never opens it. Every character is shown as text, so a `<` or a tag
 appears exactly as typed.
 
-Example `notes.txt`:
+Example `notes.txt` (the layout only: every line is a placeholder; write the version's real changes):
 
 ```text
-This release brings the new Dashboard.
+<One or two sentences about this version.>
 
 New Features
-- Full and Mini Dashboard with live HP, MP and EXP.
-- Session statistics: EXP per hour and levels gained,
-  counted from the game's own status bar.
+- <A new feature, in one sentence.>
+- <A longer item can continue
+  on the next line, indented.>
 
 Improvements
-- Faster start-up on older computers.
+- <An improvement to something that already exists.>
 
 Bug Fixes
-- The overlay no longer flickers when the window moves.
+- <A fixed problem, as the user saw it.>
 ```
 
 The card also shows the download size, taken from the signed manifest (the package's exact byte count), for example

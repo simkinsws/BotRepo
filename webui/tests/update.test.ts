@@ -6,8 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, FAILURES,
-  MAX_PACKAGE_BYTES, STAGES, UPDATE_STATES, closeIn, closing, confirmDialog, formatSize, normalizeUpdate, notice, percent,
-  restarts, shouldAutoCheck, stageOf, stepState, unavailable, wantsState, type UpdateInfo } from "../src/screens/update/model.ts";
+  MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, STAGES, UPDATE_STATES, closeIn, closing, confirmDialog, formatSize, installSteps,
+  normalizeUpdate, notesFit, notice, percent, restarts, shouldAutoCheck, stageOf, stepState, unavailable, wantsState,
+  type UpdateInfo } from "../src/screens/update/model.ts";
 
 const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, size: null,
                            progress: null, error: null };
@@ -22,7 +23,39 @@ test("normalizeUpdate: every state of the contract, exactly the fields Python se
   assert.equal(normalizeUpdate({ ...base, state: "downloading", progress: 1.7 })?.progress, 1);   // clamped
   assert.equal(normalizeUpdate({ ...base, state: "downloading", progress: -1 })?.progress, 0);
   for (const size of [1, 231412345, MAX_PACKAGE_BYTES]) assert.equal(normalizeUpdate({ ...offer, size })?.size, size);
-  assert.equal(MAX_PACKAGE_BYTES, 2 * 1024 ** 3);                       // msbot.update.manifest.MAX_PACKAGE_BYTES
+});
+
+/** A constant of msbot/update/manifest.py, read from the source (a whole number or a product / power of numbers). */
+function pyConstant(name: string): number {
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/update/manifest.py"), "utf8");
+  const m = new RegExp(`^${name} = ([0-9_ *]+?)\\s*(?:#.*)?$`, "m").exec(py);
+  assert.ok(m, `${name} in manifest.py`);
+  const terms = m[1].replace(/_/g, "").trim();
+  const pow = /^(\d+) \* (\d+) \*\* (\d+)$/.exec(terms);
+  if (pow) return Number(pow[1]) * Number(pow[2]) ** Number(pow[3]);
+  assert.match(terms, /^\d+$/, `${name}: a form this test reads`);
+  return Number(terms);
+}
+
+test("the page's limits are the manifest's own (msbot/update/manifest.py)", () => {
+  assert.equal(MAX_PACKAGE_BYTES, pyConstant("MAX_PACKAGE_BYTES"));
+  assert.equal(MAX_NOTES_CHARS, pyConstant("MAX_NOTES_CHARS"));
+});
+
+test("the notes limit counts characters as Python does (code points), at the boundary", () => {
+  const emoji = "\u{1F600}";                                             // 1 code point, 2 UTF-16 units
+  assert.equal(emoji.length, 2);
+  const full = emoji.repeat(MAX_NOTES_CHARS);                            // 20,000 characters, 40,000 units
+  assert.deepEqual(normalizeUpdate({ ...offer, notes: full })?.notes, full);
+  assert.equal(normalizeUpdate({ ...offer, notes: full + emoji }), null);
+  assert.equal(normalizeUpdate({ ...offer, notes: full + "x" }), null);
+  const mixed = "x".repeat(MAX_NOTES_CHARS - 1) + emoji;                 // 20,000 characters, 20,001 units
+  assert.equal(normalizeUpdate({ ...offer, notes: mixed })?.notes, mixed);
+  assert.equal(normalizeUpdate({ ...offer, notes: "x".repeat(MAX_NOTES_CHARS) })?.notes?.length, MAX_NOTES_CHARS);
+  assert.equal(normalizeUpdate({ ...offer, notes: "x".repeat(MAX_NOTES_CHARS + 1) }), null);
+  const lone = "\uD83D".repeat(MAX_NOTES_CHARS);                         // lone surrogates: 1 each, as in Python
+  assert.equal(notesFit(lone), true); assert.equal(notesFit(lone + "\uD83D"), false);
+  assert.equal(notesFit(5), false);
 });
 
 test("normalizeUpdate: U-1 an invalid size refuses the whole payload; a size needs an offered version", () => {
@@ -90,6 +123,15 @@ test("the install steps: only the ones the updater reports, in order; installed 
   assert.deepEqual(STAGES.map((s) => stepState(s, "download")), ["current", "todo", "todo", "todo"]);
   assert.match(notice(at({ state: "installing", available_version: "1.0.1" }))!.title, /^Installing/);
   assert.match(notice(at({ state: "ready", available_version: "1.0.1" }))!.title, /installed$/);
+  const steps = (o: Partial<UpdateInfo>) => installSteps(at({ available_version: "1.0.1", ...o }))?.map((s) => `${s.label}:${s.state}`);
+  assert.deepEqual(steps({ state: "installing" }), ["Download:done", "Check:done", "Install:current", "Restart:todo"]);
+  assert.deepEqual(steps({ state: "ready" }), ["Download:done", "Check:done", "Install:done", "Restart:current"]);
+  // installed, but the app could not start its own restart: no restart is under way; the user starts it again
+  assert.deepEqual(steps({ state: "ready", error: { code: "relaunch", message: "Start it again." } }),
+                   ["Download:done", "Check:done", "Install:done", "Start again:todo"]);
+  assert.equal(installSteps(offer), null); assert.equal(installSteps(null), null);
+  assert.deepEqual(notice(at({ state: "verifying", available_version: "1.0.1" }))!.steps?.map((s) => s.state),
+                   ["done", "current", "todo", "todo"]);
 });
 
 test("notice: the outcome - installed and closing, failed (retry), rolled back and manual (dismiss only)", () => {
@@ -194,6 +236,13 @@ test("UP-4: every failure code Python sends has a plain message and a next step"
     if (!f.own) assert.match(n.text, /installed version is unchanged/, c);
   }
   assert.equal(notice(at({ error: { code: "unavailable", message: "m" } })), null);
+  // no more than the code proves: "farming" is also an unreadable bot state (fail closed); "signature" is also a
+  // missing or malformed signature, an unusable key or no verifier
+  assert.doesNotMatch(FAILURES.farming.text, /Farming started/); assert.match(FAILURES.farming.text, /could not be read/);
+  assert.match(FAILURES.farming.next, /farming is stopped and a map is open/);
+  assert.match(FAILURES.signature.text, /could not be verified as signed by the MS Farm Bot update key/);
+  assert.doesNotMatch(FAILURES.signature.text, /is not signed/);
+  assert.match(FAILURES.signature.next, /If it is refused again, keep using your current version/);
   const r = notice(at({ state: "ready", available_version: "1.0.1", error: { code: "relaunch", message: "Start it again." } }))!;
   assert.deepEqual(r.actions, ["close_now"]); assert.match(r.text, /Start it again\./);
 });
