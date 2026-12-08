@@ -60,8 +60,27 @@ from tests.test_lab_verification import SINGLE_FAILURES, good  # noqa: E402
 from tests.test_recording_consent import R, configuration  # noqa: E402
 from tests.test_smart_patrol_app_run_input import FakeRb8  # noqa: E402
 from tests.test_ui import pump  # noqa: E402
+from tests import synthetic as S  # noqa: E402
 
-FSOE, HHG1, HHG2, MG = "100040000", "104040000", "104040001", "104030001"   # MG: geometry, no recognition title
+COSMIC_SIZE = (800, 600)
+
+
+def cosmic_scene():
+    """An 800x600 Cosmic picture and the profile that fits it (0.1.3 integration, C1 x finding 6): the synthetic scene's
+    top-left 800x600 (character, minimap) with its HP / MP bars copied up into the picture, and the profile's bar
+    regions there. The 1366x768 scene squeezed into 800x600 put the profile's bars out of frame, so C1's Start gate
+    (readiness: the HP / MP region does not fit the game picture) correctly refused every Start."""
+    full = S.scene()
+    (x1, y1, x2, y2), (mx1, my1, mx2, my2) = S.HP_RECT, S.MP_RECT
+    dy = 580 - y1                                            # the bars' rows inside the 600 px picture
+    img = full[:COSMIC_SIZE[1], :COSMIC_SIZE[0]].copy()
+    img[y1 + dy:y2 + dy, x1:mx2] = full[y1:y2, x1:mx2]
+    p = S.profile()
+    vitals = replace(p.vitals, hp_rect=(x1, y1 + dy, x2, y2 + dy), mp_rect=(mx1, my1 + dy, mx2, my2 + dy))
+    return img, replace(p, vitals=vitals)
+
+
+FSOE, HHG1, HHG2, MG ="100040000", "104040000", "104040001", "104030001"   # MG: geometry, no recognition title
 TITLED = frozenset({FSOE, HHG1, HHG2})                     # the maps with a recognition title in these tests
 KB = "msbot.ui.farm_panel.Win32Keyboard"
 HWND = 101                                                   # FakeApi's window
@@ -191,7 +210,12 @@ class _Panel(_Base):
         for a map with a recognition title, that title VERIFIED - the game shows the window's map (w.live_map injected,
         as the live title check reports it; a test that needs another title state sets its own). A test that needs
         Classic passes size=(1366, 768) explicitly (then nothing is injected: the title check does not run there)."""
-        self.api = FakeApi(size=size)
+        if tuple(size) == COSMIC_SIZE:                               # a real 800x600 picture, its profile saved first
+            img, prof = cosmic_scene()
+            self.store.save_profile(prof)
+            self.api = FakeApi(image=img, size=size)
+        else:
+            self.api = FakeApi(size=size)
         w = self.w = self.window(lambda: WindowSource("MapleStory", api=self.api))
         f = w.farm
         f.input_authorized = lambda hwnd: True                       # the per-check S1 (the real one: lab only)
