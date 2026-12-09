@@ -45,9 +45,13 @@ def snap(**kw):
     d.update(kw); return SimpleNamespace(**d)
 
 
+NOW = 100.0                     # the clock the tile tests judge the readings' age at (status_view.build(now=...))
+
+
 def obs(**kw):
     d = dict(capture=CaptureStatus.OK, foreground=True, player=SimpleNamespace(facing="left"),
-             monsters=(1, 2, 3), hp=VitalObs(80.0), marker=(50.0, 50.0))
+             monsters=(1, 2, 3), hp=VitalObs(80.0), marker=(50.0, 50.0),
+             t=NOW, hp_status="OK", monsters_status="OK", monsters_age_s=0.0)   # a reading captured "now"
     d.update(kw); return SimpleNamespace(**d)
 
 
@@ -60,52 +64,70 @@ class TestStatusModel(unittest.TestCase):
         return {t.key: t for t in v.tiles}
 
     def test_idle_and_ready(self):
-        v = ST.build(False, None, None, CFG, None)
+        v = ST.build(False, None, None, CFG, None, now=NOW)
         self.assertEqual((v.headline, v.tone), ("Ready", ST.IDLE)); self.assertIn("Press Start", v.detail)
         self.assertEqual(self.tiles(v)["game"].value, "Not connected")
         self.assertEqual(self.tiles(v)["hp"].value, "Waiting")
-        v = ST.build(True, obs(), None, CFG, ("ok", "Forest", None))
+        v = ST.build(True, obs(), None, CFG, ("ok", "Forest", None), now=NOW)
         self.assertEqual((v.headline, v.tone), ("Ready", ST.INFO))
 
     def test_farming_headlines_are_plain_language(self):
-        v = ST.build(True, obs(), snap(), CFG, ("ok", "Forest", None))
+        v = ST.build(True, obs(), snap(), CFG, ("ok", "Forest", None), now=NOW)
         self.assertEqual((v.headline, v.tone), ("Attacking slime", ST.OK))
         self.assertEqual(v.detail, "Slime 30 px to the right")
-        v = ST.build(True, obs(), snap(state="APPROACH", target="slime open dx -140 px (left)"), CFG, None)
+        v = ST.build(True, obs(), snap(state="APPROACH", target="slime open dx -140 px (left)"), CFG, None, now=NOW)
         self.assertEqual(v.headline, "Moving to slime"); self.assertIn("140 px to the left", v.detail)
-        v = ST.build(True, obs(), snap(state="PAUSED", reason="game window is not in front", target="-"), CFG, None)
+        v = ST.build(True, obs(), snap(state="PAUSED", reason="game window is not in front", target="-"), CFG, None,
+                     now=NOW)
         self.assertEqual((v.headline, v.tone), ("Paused — MapleStory is not in focus", ST.WARN))   # user, 2026-12-07
         self.assertIn("resumes by itself", v.detail)
         v = ST.build(True, obs(), snap(state="WAIT", reason="monster list is cached (120 ms old) - waiting", target="-",
-                                       mode="dry_run"), CFG, None)
+                                       mode="dry_run"), CFG, None, now=NOW)
         self.assertIn("Scanning for monsters", v.detail); self.assertIn("no keys are pressed", v.detail)
         self.assertEqual(v.stats, [("Attacks", "7"), ("Walks", "3"), ("Turns", "1")])
 
     def test_stops_and_safety(self):
-        v = ST.build(True, obs(), snap(running=False, stopped_reason="WRONG MAP - the game shows Perion ..."), CFG, None)
+        v = ST.build(True, obs(), snap(running=False, stopped_reason="WRONG MAP - the game shows Perion ..."), CFG, None,
+                     now=NOW)
         self.assertEqual((v.headline, v.tone, v.detail), ("Stopped", ST.BAD, "Wrong map - use Change map"))
-        v = ST.build(True, obs(), snap(running=False, stopped_reason="LIE DETECTOR on screen - bot STOPPED."), CFG, None)
+        v = ST.build(True, obs(), snap(running=False, stopped_reason="LIE DETECTOR on screen - bot STOPPED."), CFG, None,
+                     now=NOW)
         self.assertIn("Lie Detector", v.detail); self.assertEqual(v.tone, ST.BAD)
-        v = ST.build(True, obs(), snap(running=False, stopped_reason="stopped by user (STOP FARM)"), CFG, None)
+        v = ST.build(True, obs(), snap(running=False, stopped_reason="stopped by user (STOP FARM)"), CFG, None, now=NOW)
         self.assertEqual(v.headline, "Ready")                                   # a normal Stop is not a problem
-        v = ST.build(True, obs(), snap(running=False), CFG, None, estop_reason="F12")
+        v = ST.build(True, obs(), snap(running=False), CFG, None, estop_reason="F12", now=NOW)
         self.assertEqual((v.headline, v.tone, v.estop), ("Emergency stop", ST.BAD, "F12"))
 
     def test_tiles(self):
+        # DELIBERATE CHANGE (Dashboard display honesty G1, owner-approved 2026-12-09): with the game NOT in front the
+        # HP and Monsters readings are no longer shown (this test pinned "40%" and "None nearby" there): their pixels
+        # are another window's, so they read "—" with the reason "Paused — MapleStory is not in focus", no HP bar.
+        # DELIBERATE CHANGE (WP2 review m4): the same for the Character tile (pinned "Not visible" WARN there) and the
+        # Farming area tile (pinned "Inside" OK there): both are readings of that picture.
         t = self.tiles(ST.build(True, obs(hp=VitalObs(40.0), foreground=False, player=None, monsters=()), None, CFG,
-                                ("wrong", "Forest", "Perion")))
+                                ("wrong", "Forest", "Perion"), now=NOW))
         self.assertEqual((t["game"].value, t["game"].tone), ("Not in front", ST.WARN))
-        self.assertEqual((t["character"].value, t["character"].tone), ("Not visible", ST.WARN))
+        self.assertEqual((t["character"].value, t["character"].kind, t["character"].sub), ("—", ST.PAUSED, ST.PAUSED_SUB))
+        self.assertEqual((t["monsters"].value, t["monsters"].kind), ("—", ST.PAUSED))
+        self.assertEqual((t["hp"].value, t["hp"].tone, t["hp"].progress, t["hp"].kind, t["hp"].sub),
+                         ("—", ST.IDLE, None, ST.PAUSED, ST.PAUSED_SUB))
+        self.assertEqual((t["map"].value, t["map"].tone), ("Wrong map", ST.BAD)); self.assertIn("Perion", t["map"].sub)
+        self.assertEqual((t["area"].value, t["area"].kind, t["area"].sub), ("—", ST.PAUSED, ST.PAUSED_SUB))
+        t = self.tiles(ST.build(True, obs(hp=VitalObs(40.0), monsters=()), None, CFG, None, now=NOW))   # in front
         self.assertEqual(t["monsters"].value, "None nearby")
         self.assertEqual((t["hp"].value, t["hp"].tone, t["hp"].progress), ("40%", ST.WARN, 0.4))
-        self.assertEqual((t["map"].value, t["map"].tone), ("Wrong map", ST.BAD)); self.assertIn("Perion", t["map"].sub)
-        self.assertEqual((t["area"].value, t["area"].tone), ("Inside", ST.OK))
-        t = self.tiles(ST.build(True, obs(hp=VitalObs(20.0), marker=(95.0, 50.0)), None, FarmConfig(), ("unseen", "F", None)))
+        self.assertEqual((t["character"].value, t["character"].kind), ("Found", ST.FRESH))
+        self.assertEqual((t["area"].value, t["area"].tone, t["area"].kind), ("Inside", ST.OK, ST.FRESH))
+        t = self.tiles(ST.build(True, obs(hp=VitalObs(20.0), marker=(95.0, 50.0)), None, FarmConfig(), ("unseen", "F", None),
+                                now=NOW))
         self.assertEqual(t["hp"].tone, ST.BAD); self.assertEqual(t["area"].value, "Edges not set")
         self.assertEqual(t["map"].value, "Not confirmed")
-        t = self.tiles(ST.build(True, obs(marker=(95.0, 50.0)), None, CFG, None))
+        t = self.tiles(ST.build(True, obs(marker=(95.0, 50.0)), None, CFG, None, now=NOW))
         self.assertEqual((t["area"].value, t["area"].tone), ("Outside", ST.WARN))
-        t = self.tiles(ST.build(True, obs(capture=CaptureStatus.WINDOW_NOT_FOUND), None, CFG, None))
+        t = self.tiles(ST.build(True, obs(marker=(95.0, 50.0)), None, CFG, None, now=NOW + 0.81))   # an old picture
+        self.assertEqual((t["area"].value, t["area"].kind, t["character"].value, t["character"].kind),
+                         ("—", ST.STALE, "—", ST.STALE))
+        t = self.tiles(ST.build(True, obs(capture=CaptureStatus.WINDOW_NOT_FOUND), None, CFG, None, now=NOW))
         self.assertEqual((t["game"].value, t["game"].tone), ("Not found", ST.BAD))
 
 

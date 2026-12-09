@@ -6,7 +6,14 @@
    - null is UNKNOWN: it is shown as "—", never as 0;
    - a range [lo, hi] holds the true figure; hi null = partial (only the lower bound is known): "at least lo";
    - nothing is estimated here. Rounding for display goes the honest way: a lower bound down, an upper bound up;
-   - Mesos are not read by the app (optional F-15 item, not implemented): "not available", never a number. */
+   - Mesos are not read by the app (optional F-15 item, not implemented): "not available", never a number.
+
+   Display honesty (WP2, 2026-12-09):
+   - G2: MP is the status snapshot's MP reading (view.mp: the HP tile's rules, 0.8 s, game in front), never the
+     channel's mp_pct, which is the latest update only and is kept after Stop and through stalls;
+   - G9: a silent channel (no push for more than 3 s; it pushes every second while a map is open) marks the figures
+     stale with their age; every value stays (they are cumulative and were valid when sent). The silence itself is
+     judged by honesty.dashSilence (the caller passes it in: this module stays import-free). */
 
 export type DashSessionState = "idle" | "running" | "stopped";
 export type Range = [lo: number, hi: number | null];
@@ -31,6 +38,8 @@ export interface DashState {
   partial: boolean;                 // only lower bounds (a stretch was not accounted)
   unresolved: string | null;        // the provider's reason; never used to infer exactness
   exp_reads: number; exp_reads_ok: number; read_errors: number;
+  run_limit_s: number | null;       // the running Smart Patrol input run's own time limit (null: none / not running)
+  run_left_s: number | null;        // and the time left of it, from the run's own clock
 }
 
 type Obj = Record<string, unknown>;
@@ -38,6 +47,8 @@ const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !
 const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const count = (x: unknown): number => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : 0);
 const str = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
+const positive = (x: unknown): number | null => { const n = num(x); return n !== null && n > 0 ? n : null; };
+const nonNegative = (x: unknown): number | null => { const n = num(x); return n !== null && n >= 0 ? n : null; };
 const STATES: DashSessionState[] = ["idle", "running", "stopped"];
 
 /** [lo, hi] with lo a number and hi a number >= lo or null; anything else is unknown (null). */
@@ -63,6 +74,7 @@ export function normalizeDash(raw: unknown): DashState | null {
     levels_gained: num(raw.levels_gained), levels_gained_min: num(raw.levels_gained_min),
     unknown: raw.unknown !== false, partial: raw.partial === true, unresolved: str(raw.unresolved),
     exp_reads: count(raw.exp_reads), exp_reads_ok: count(raw.exp_reads_ok), read_errors: count(raw.read_errors),
+    run_limit_s: positive(raw.run_limit_s), run_left_s: nonNegative(raw.run_left_s),
   };
 }
 
@@ -122,6 +134,8 @@ export interface StatRow { key: string; label: string; value: string; title?: st
 export interface StatsView {
   state: DashSessionState | null;
   header: string;                   // "waiting for the bot" / "starts with Start" / "running · 12 min" / "stopped · 12 min"
+                                    // + " · stale, no update for 5 s" when the channel is silent (G9)
+  stale: boolean;                   // the channel is silent: the figures are shown as old (never blanked)
   rows: StatRow[];                  // the Dashboard's rows, in order
   progress: number | null;          // EXP % as 0..1 for a bar (null: unknown)
   note: string | null;              // why the EXP figures are only bounds, or not read yet
@@ -134,13 +148,35 @@ const levelsText = (d: DashState | null, short: boolean) => (!d ? UNKNOWN : d.le
   : d.levels_gained_min !== null ? (short ? "≥" : "at least ") + grouped(d.levels_gained_min) : UNKNOWN);
 const levelText = (d: DashState | null) => (d && d.level !== null ? grouped(d.level) : UNKNOWN);
 const pctText = (d: DashState | null) => (d ? percent(d.exp_pct, 2) : UNKNOWN);
-const mpText = (d: DashState | null) => (d ? percent(d.mp_pct) : UNKNOWN);
 
-/** The rows of the Dashboard's session statistics card. d null = no data from the app yet. */
-export function statsView(d: DashState | null): StatsView {
+/** The MP reading of the status snapshot (view.mp, G1 / G2): its value only when fresh, otherwise "—" / "Waiting" and
+    the reason. null: the status has no MP reading (an older app). */
+export interface MpReading { value: string; sub: string; kind?: string }
+const mpValue = (mp: MpReading | null) => (mp ? mp.value : UNKNOWN);
+const mpWhy = (mp: MpReading | null) => (!mp ? "Not reported by the app" : mp.kind !== "fresh" ? mp.sub || undefined : undefined);
+
+/* A reading's state in one short word beside its label where only a label and a value fit (the Mini's grid, the MP
+   row and cell; WP2 review m2): "HP · Stale", "MP · Paused", "Monsters · Unavailable". Only when the value is "—"; a
+   fresh reading and the other tiles keep their plain title. (Here rather than in honesty.ts: this module stays
+   import-free for the node tests, and the Mini imports it.) */
+export const READING_WORD: Record<string, string> = { stale: "Stale", paused: "Paused", unavailable: "Unavailable" };
+export function withState(title: string, kind: string | undefined, value: string): string {
+  const w = kind ? READING_WORD[kind] : undefined;
+  return w && value === UNKNOWN ? `${title} · ${w}` : title;
+}
+const mpLabel = (label: string, mp: MpReading | null) => (mp ? withState(label, mp.kind, mp.value) : label);
+
+/** The channel's silence (G9, honesty.dashSilence): silent = no push for more than 3 s; ageMs = since the last push. */
+export interface Silence { silent: boolean; ageMs: number | null }
+
+/** The rows of the Dashboard's session statistics card. d null = no data from the app yet. mp: the status snapshot's MP
+    reading (G2). silence: the channel's silence (G9). */
+export function statsView(d: DashState | null, mp: MpReading | null = null, silence: Silence | null = null): StatsView {
   const state = d?.state ?? null;
-  const header = d === null ? "waiting for the bot" : d.state === "idle" ? "starts with Start"
-    : `${d.state} · ${duration(d.session_s)}`;
+  const stale = d !== null && !!silence?.silent;
+  const header = (d === null ? "waiting for the bot" : d.state === "idle" ? "starts with Start"
+    : `${d.state} · ${duration(d.session_s)}`)
+    + (stale ? ` · stale, no update for ${Math.floor((silence?.ageMs ?? 0) / 1000)} s` : "");
   const progress = d && d.exp !== null && d.exp_pct !== null ? `${grouped(d.exp)} (${pctText(d)})` : UNKNOWN;
   const rows: StatRow[] = [
     { key: "exp", label: "EXP this session", value: gainedText(d, false),
@@ -149,7 +185,7 @@ export function statsView(d: DashState | null): StatsView {
     { key: "levels", label: "Levels gained", value: levelsText(d, false) },
     { key: "level", label: "Level", value: levelText(d) },
     { key: "progress", label: "EXP progress", value: progress, title: "Current EXP and EXP % of this level, as the game shows them" },
-    { key: "mp", label: "MP", value: mpText(d), why: d === null || d.mp_pct === null ? vitalWhy(state, d?.mp_status ?? null) : undefined },
+    { key: "mp", label: mpLabel("MP", mp), value: mpValue(mp), why: mpWhy(mp) },
     { key: "mesos", label: "Mesos", value: MESOS_TEXT, faint: true, title: "Mesos are not read by the app" },
   ];
   let note: string | null = null;
@@ -157,16 +193,16 @@ export function statsView(d: DashState | null): StatsView {
     if (d.partial) note = "Part of the session could not be read: the EXP figures are lower bounds.";
     else if (d.unknown) note = "The EXP bar has not been read yet.";
   }
-  return { state, header, rows, progress: d && d.exp_pct !== null ? Math.max(0, Math.min(1, d.exp_pct / 100)) : null,
+  return { state, header, stale, rows, progress: d && d.exp_pct !== null ? Math.max(0, Math.min(1, d.exp_pct / 100)) : null,
            note, noteTitle: d?.unresolved ?? null };
 }
 
 export interface Cell { key: string; label: string; value: string; title: string }
 
 /** The Mini Dashboard's six compact cells: a lower bound reads "≥n"; the tooltip has the full text. Mesos are left
-    out (not available). */
-export function miniCells(d: DashState | null): Cell[] {
-  const v = statsView(d);
+    out (not available). mp / silence: as statsView. */
+export function miniCells(d: DashState | null, mp: MpReading | null = null, silence: Silence | null = null): Cell[] {
+  const v = statsView(d, mp, silence);
   const t = (k: string) => {
     const r = v.rows.find((x) => x.key === k)!;
     return `${r.label}: ${r.value}${r.why ? ` (${r.why})` : ""}`;
@@ -177,6 +213,63 @@ export function miniCells(d: DashState | null): Cell[] {
     { key: "levels", label: "Lv gained", value: levelsText(d, true), title: t("levels") },
     { key: "level", label: "Level", value: levelText(d), title: t("level") },
     { key: "pct", label: "EXP %", value: pctText(d), title: t("progress") },
-    { key: "mp", label: "MP", value: mpText(d), title: t("mp") },
+    { key: "mp", label: mpLabel("MP", mp), value: mpValue(mp), title: t("mp") },
   ];
+}
+
+/* ------------------------------------------------------------------------------------------------ Dashboard cards */
+/* The production Desktop / Compact / Mini Dashboard (owner specification 2026-12-09): the same figures as above, each
+   shown once. Lower bounds use the short form ("≥n") so a figure is never cut; the card's sub-line says why. */
+export type KpiKey = "exp" | "exp_h" | "levels" | "duration";
+export interface Kpi { key: KpiKey; label: string; value: string; sub: string; title: string }
+export interface KpiView { kpis: Kpi[]; stale: boolean }
+
+/** The four KPI cards (EXP gained, EXP per hour, Levels gained, Session duration). d null = nothing from the app yet;
+    silence: the channel's silence (G9): a silent channel keeps every value and says so in each sub-line. */
+export function kpiView(d: DashState | null, silence: Silence | null = null): KpiView {
+  const v = statsView(d, null, silence);
+  const row = (k: string) => v.rows.find((r) => r.key === k)!;
+  const idle = d === null || d.state === "idle";
+  const wait = d === null ? "Waiting for the bot" : "Starts with Start";
+  const staleSub = v.stale ? `Stale - no update for ${Math.floor((silence?.ageMs ?? 0) / 1000)} s` : null;
+  const expSub = idle ? wait : d!.partial ? "A bound: part of the session was not read"
+    : d!.unknown ? "The EXP bar has not been read yet" : "Gross EXP this session";
+  const kpis: Kpi[] = [
+    { key: "exp", label: "EXP gained", value: gainedText(d, true), sub: staleSub ?? expSub, title: row("exp").title ?? "" },
+    { key: "exp_h", label: "EXP per hour", value: perHourText(d, true), sub: staleSub ?? (idle ? wait : "By session time"),
+      title: row("exp_h").title ?? "" },
+    { key: "levels", label: "Levels gained", value: levelsText(d, true), sub: staleSub ?? (idle ? wait : "This session"),
+      title: "Levels gained this session, from the EXP accounting" },
+    { key: "duration", label: "Session duration", value: idle ? UNKNOWN : duration(d!.session_s),
+      sub: staleSub ?? (idle ? wait : d!.state === "running" ? "Running" : "Stopped - the figures are kept"),
+      title: "Time since Start (frozen at Stop)" },
+  ];
+  return { kpis, stale: v.stale };
+}
+
+/** The character's level and EXP progress (the status bar's latest confirmed reads; shown while a session has figures). */
+export interface CharacterView { level: string; expPct: string; expAmount: string | null; progress: number | null; asOf: string | null }
+/* After Stop the level and the EXP bar keep their last confirmed reads (the session's figures are kept), beside the live
+   HP / MP: they are labelled with when they were read (review m6). The values are unchanged. */
+export const AS_OF_STOP = "as of Stop";
+export function characterView(d: DashState | null): CharacterView {
+  return { level: levelText(d), expPct: pctText(d), expAmount: d && d.exp !== null ? `${grouped(d.exp)} EXP` : null,
+           progress: d && d.exp_pct !== null ? Math.max(0, Math.min(1, d.exp_pct / 100)) : null,
+           asOf: d && d.state === "stopped" && (d.level !== null || d.exp_pct !== null) ? AS_OF_STOP : null };
+}
+
+/** Session Information's remaining time, only from a real limit: the running Smart Patrol input run's own limit and
+    clock, or (before a run) the configured run limit of the Smart Patrol mode. Never an estimate, never the account's
+    trial time. farming: a run is active (the status); configuredMin: pages.farming.smart_patrol.minutes, passed only
+    in the Smart Patrol mode. */
+export function remainingView(d: DashState | null, farming: boolean, configuredMin: unknown): { value: string; sub: string | null } {
+  if (farming) {
+    if (d === null || d.state !== "running") return { value: UNKNOWN, sub: null };          // the figures are on their way
+    if (d.run_limit_s !== null && d.run_left_s !== null) {
+      return { value: `${duration(d.run_left_s)} left`, sub: `Run limit ${duration(d.run_limit_s)}` };
+    }
+    return { value: "No limit set", sub: null };
+  }
+  const m = typeof configuredMin === "number" && Number.isFinite(configuredMin) && configuredMin > 0 ? configuredMin : null;
+  return { value: UNKNOWN, sub: m !== null ? `Run limit ${grouped(m)} min, counted from Start` : null };
 }

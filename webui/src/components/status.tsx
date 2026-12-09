@@ -2,8 +2,9 @@
 import { memo } from "react";
 import { Activity, CircleCheck, CircleHelp, Clock, Cpu, Footprints, Heart, Hourglass, Image as ImageIcon, Info, Repeat, Unplug, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { Area, MapPayload, ReceivedSnapshot, Snapshot } from "@/bridge/types";
+import type { Area, MapPayload, Snapshot } from "@/bridge/types";
 import type { Icon } from "./common";
+import type { Fresh, FreshKind } from "@/screens/dashboard/honesty";
 
 /* The farming edges and the character's minimap x, drawn like the Qt Dashboard's AreaBar: zoomed to the edges
    (+12 % padding), L / R marks, a dot green inside / amber outside. */
@@ -43,30 +44,18 @@ export function StatChips({ stats }: { stats: [string, string][] }) {
   );
 }
 
-export const SILENT_MS = 3000;
-/* Four clearly different situations:
-   live           - green "Live" pill
-   stale / silent - VIOLET "Stale" / "No update" pill + banner, status dimmed and greyed (old data)
-   not connected  - grey "Not connected" pill (no game picture; tiles say so)
-   warnings       - amber, from the bot's own status (hero, tiles) - unchanged by freshness */
-export type FreshKind = "live" | "stale" | "silent" | "not_connected" | "no_data";
-export interface Fresh { kind: FreshKind; text: string | null }
-export function freshness(x: ReceivedSnapshot | null, now: number): Fresh | null {
-  if (!x) return null;
-  const silentMs = Math.max(0, now - x.recv);
-  if (silentMs > SILENT_MS) return { kind: "silent", text: `No update from the bot for ${Math.round(silentMs / 1000)} s - the status shown is out of date` };
-  if (x.freshness === "stale") return { kind: "stale", text: `Game picture not updating for ${Math.round((x.age_ms ?? 0) / 1000)} s - the status shown may be out of date` };
-  return { kind: x.freshness, text: null };
-}
+/* The status freshness rules (G20: "Updated <age>" in place of a green "Live") are pure and unit-tested:
+   screens/dashboard/honesty.ts. Re-exported here for the other screens. */
+export { SILENT_MS, freshness, type Fresh, type FreshKind } from "@/screens/dashboard/honesty";
 const FRESH: Record<FreshKind, [string, string, Icon]> = {
-  live: ["Live", "border-success/50 bg-success/10 text-success", Activity],
+  live: ["Updated", "border-border-strong bg-card-2 text-muted", Activity],     // neutral; the label carries the age (G20)
   stale: ["Stale", "border-stale/60 bg-stale/15 text-stale", Clock],
   silent: ["No update", "border-stale/60 bg-stale/15 text-stale", Clock],
   not_connected: ["Not connected", "border-border-strong bg-card-2 text-muted", Unplug],
   no_data: ["Waiting for picture", "border-border-strong bg-card-2 text-muted", Hourglass],
 };
 export function FreshPill({ f, small }: { f: Fresh; small?: boolean }) {
-  const [label, cls, I] = FRESH[f.kind];
+  const [word, cls, I] = FRESH[f.kind]; const label = f.label ?? word;
   return <span className={cn("flex shrink-0 items-center gap-1 rounded-md border font-bold uppercase tracking-wide", cls,
     small ? "px-1 py-px text-[9.5px]" : "px-1.5 py-0.5 text-[10.5px]")} title={f.text ?? label}>
     <I className={small ? "size-2.5" : "size-3"} />{label}</span>;
@@ -76,7 +65,7 @@ export function StaleBanner({ text, small }: { text: string; small?: boolean }) 
   return (
     <div role="alert" className={cn("flex items-start gap-2 rounded-md border border-stale/60 bg-stale/15 font-semibold leading-snug text-stale",
       small ? "px-2 py-1 text-[11.5px]" : "px-3 py-2 text-[13px]")}>
-      <Clock className={cn("shrink-0", small ? "mt-px size-3.5" : "mt-0.5 size-4")} /><span className={small ? "line-clamp-2" : ""}>{text}</span>
+      <Clock className={cn("shrink-0", small ? "mt-px size-3.5" : "mt-0.5 size-4")} /><span>{text}</span>
     </div>
   );
 }

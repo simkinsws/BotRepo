@@ -35,6 +35,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from .. import release
 from ..farm.input import remedy
+from .run_words import OTHER_STATE, STALE_S, STATE_ICON, STATE_WORD, state_word  # noqa: F401 (T-1)
 
 KEY = QColor(1, 1, 1)                     # the window's see-through colour (game_overlay.KEY)
 LUCIDE = release.resource_path("msbot/assets/icons/lucide")     # the bundled Lucide icons (ISC, lucide-static 0.469.0)
@@ -56,28 +57,16 @@ def c(name, a=None):
 # ------------------------------------------------------------------ the monster picture's age (D3, revised)
 FRESH_MAX_S = 0.60        # above this the age turns "delayed" (measured perf1 per-tick p95: 0.586 s)
 FRESH_BACK_S = 0.55       # hysteresis: back to "normal" only below this
-STALE_S = 0.80            # the decision's own rule (SmartPatrolConfig.max_monster_age_s): exact, no hysteresis
 FUTURE_TOL_S = 0.05       # a capture time later than now comes from another clock: no age (monster_source C1)
 NO_PICTURE_T = -1e9       # monster_source.NO_PICTURE_T: the capture time is unknown
 OK_STATUS = ("ok", "partial", "OK", "TOO_MANY")      # monster_source: a source that produced a usable list
 # "fresh" means the pipeline's NORMAL age, never real time: neutral ink, no green (owner, D3 revised)
 FRESH_COL = {"fresh": "text2", "delayed": "warning", "stale": "#B59A6A", "unavailable": "muted"}
 
-# the run's states -> the HUD's words (D5) and icons. JUMP is a leg of travel; LATCHED is a functional stop.
-STATE_WORD = {"ATTACK": "ATTACKING", "APPROACH": "CHASING", "WAIT": "WAITING", "SEARCH": "SEARCHING",
-              "TRAVEL": "TRAVELING", "JUMP": "TRAVELING", "CLIMB": "CLIMBING", "RECOVER": "RECOVERING",
-              "LOCATED": "HIDDEN", "PAUSED": "PAUSED", "LATCHED": "STOPPED", "STOPPED": "STOPPED",
-              "-": "STARTING"}            # '-': the run's own state before its first decision
-STATE_ICON = {"ATTACK": "swords", "APPROACH": "crosshair", "WAIT": "circle-dashed", "SEARCH": "scan-search",
-              "TRAVEL": "footprints", "JUMP": "footprints", "CLIMB": "arrow-up-down", "RECOVER": "rotate-ccw",
-              "LOCATED": "ghost", "PAUSED": "pause", "LATCHED": "octagon-x", "STOPPED": "octagon-x", "-": "play"}
-OTHER_STATE = "ACTIVE"                    # a state this table does not know: shown neutrally, never as another state
+# STALE_S and the run's state words / icons (STATE_WORD, STATE_ICON, OTHER_STATE, state_word) live in
+# msbot/ui/run_words.py, shared with the Dashboard (T-1, 2026-12-09), and are imported above unchanged
 ICONS = sorted(set(STATE_ICON.values()) | {"activity", "crosshair", "scan-search", "timer", "circle-dashed", "heart",
                                            "droplet", "triangle-alert", "eye"})     # every icon the HUD can draw
-
-
-def state_word(state):
-    return STATE_WORD.get(state, OTHER_STATE)
 
 
 def freshness(age, ok, prev="fresh"):

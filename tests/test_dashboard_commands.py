@@ -6,6 +6,8 @@
 - Channel "dash": the provider's figures unchanged and JSON-safe (unknown = null, never 0; ranges as lists), at most
   once per second, only while a map is open; a snapshot that cannot be taken or sent is skipped, never raised.
 - dash.state / dash.reset: strict arguments (Rejected, nothing done), reset by the provider's rule.
+- dash.readiness (WP2 review M1 / m1 / m3): the readiness line in the reply only, never pushed; an unknown verdict reads
+  "could not be checked".
 - Privacy and input: no frame kept, no disk write, the controller is only read (worker, farm loop state, profile).
 No game, no input: a fake controller and worker, the provider's own test fixtures (painted HP / MP bars) and its
 stand-in status-bar reader."""
@@ -33,7 +35,9 @@ from tests.test_dashboard_stats import LAB_VITALS, FakeReader, lab_bars      # n
 FIGURES = ("session_s", "hp_pct", "mp_pct", "hp_status", "mp_status", "level", "exp", "exp_pct", "exp_gained",
            "exp_gained_range", "exp_per_hour", "exp_per_hour_range", "levels_gained", "levels_gained_min")
 KEYS = {"schema", "state", "unknown", "partial", "excluded", "unresolved", "exp_reads", "exp_reads_ok", "read_errors",
-        "mesos"} | set(FIGURES)
+        "mesos", "seq", "wall_ms", "run_limit_s", "run_left_s"} | set(FIGURES)
+# seq / wall_ms: DELIBERATE addition (display honesty G9, 2026-12-09); run_limit_s / run_left_s: DELIBERATE addition
+# (Dashboard package 2026-12-09, "Remaining session time"; tests/test_app_resources.py)
 
 
 # ------------------------------------------------------------------------------------------ fakes
@@ -147,12 +151,15 @@ class Rig:
 class TestHandlers(unittest.TestCase):
     def test_names_one_dashboard_and_the_timer(self):
         r = Rig()
-        self.assertEqual(set(r.h), {"dash.state", "dash.reset"})
+        # dash.readiness: DELIBERATE addition (WP2 review M1 / m3, 2026-12-09); dash.resources: DELIBERATE addition
+        # (Dashboard package 2026-12-09, System Resources card; tests/test_app_resources.py)
+        self.assertEqual(set(r.h), {"dash.state", "dash.reset", "dash.readiness", "dash.resources"})
         self.assertIs(r.h["dash.reset"].__self__, r.d)
+        self.assertIs(r.h["dash.readiness"].__self__, r.d)
         self.assertEqual(r.d.ticker.ms, DC.FEED_MS)
         self.assertLessEqual(DC.FEED_MS, 1000 * ds.EXP_READ_INTERVAL_S)    # the provider's read rate is reachable
         bridge = CommandBridge(None, None, reply=lambda d: None)
-        self.assertEqual(bridge.extend("dash", r.h), ("dash.reset", "dash.state"))
+        self.assertEqual(bridge.extend("dash", r.h), ("dash.readiness", "dash.reset", "dash.resources", "dash.state"))
         r.d.close()
         self.assertIsNone(r.d.ticker)
 
@@ -160,7 +167,7 @@ class TestHandlers(unittest.TestCase):
         r = Rig(farming=True)
         r.step(value=(1000, 1000, 50)); r.step()
         before, pushes = r.snap(), len(r.ctx.pushes)
-        for name in ("dash.state", "dash.reset"):
+        for name in ("dash.state", "dash.reset", "dash.readiness"):
             for bad in (None, [], "x", 1, {"a": 1}, {"x": None}, {"": ""}):
                 with self.assertRaises(Rejected, msg=f"{name} {bad!r}"):
                     r.h[name](bad)
@@ -173,9 +180,74 @@ class TestHandlers(unittest.TestCase):
             r.clock.t += 0.5; r.d.tick()
         self.assertEqual(r.ctx.pushes, [])
         self.assertEqual(r.made, [])
-        for name in ("dash.state", "dash.reset"):
+        for name in ("dash.state", "dash.reset", "dash.readiness"):
             with self.assertRaisesRegex(Rejected, "open a map first"):
                 r.h[name]({})
+
+
+REPORT = {"items": [{"id": "connection", "label": "Game connection", "reason": "Not connected to the game"},
+                    {"id": "character_feet", "label": "Character feet", "reason": ""},
+                    {"id": "keys", "label": "Keys", "reason": "Keys set"}],
+          "start_ok": False, "blocking": ["connection", "character_feet"]}
+
+
+class TestReadiness(unittest.TestCase):
+    """G10 with the WP2 review's M1 / m1 / m3 (2026-12-09): the Dashboard's readiness line comes in the reply of
+    dash.readiness, read-only, from the same report as the Start refusal and the setup wizard; nothing is pushed."""
+
+    def test_the_line_of_a_report(self):
+        self.assertEqual(DC.readiness_line(REPORT),
+                         "Not ready to start: Game connection — Not connected to the game; Character feet")
+        self.assertEqual(DC.readiness_line({**REPORT, "start_ok": True, "blocking": []}), "")
+        self.assertEqual(DC.readiness_line({**REPORT, "blocking": ["gone"]}), "Not ready to start: gone")
+
+    def test_an_unknown_verdict_is_never_shown_as_a_known_one(self):
+        """m1: the onboarding error report (start_ok None, blocking []), a missing or non-bool start_ok, a "not ready"
+        without a blocker, or no report at all read "could not be checked" - never "see Setup"."""
+        for rep in ({"items": [], "start_ok": None, "blocking": [], "scope": "error", "error": "x"},
+                    {"items": [], "blocking": []}, {**REPORT, "start_ok": 0}, {**REPORT, "start_ok": "false"},
+                    {**REPORT, "blocking": []}, None, [], "report"):
+            line = DC.readiness_line(rep)
+            self.assertEqual(line, DC.NOT_CHECKED, rep); self.assertNotIn("see Setup", line)
+
+    def test_dash_readiness_replies_and_pushes_nothing(self):
+        """m3: the reply carries the line; no push on any channel (the wizard's "onboarding" state and its first-run
+        opening are untouched), no statistics session started or changed, the controller only read."""
+        r = Rig()
+        r.step(frame=False)                                              # the map's session object exists
+        r.c.farm.sp_readiness = lambda: REPORT
+        before, pushes = r.snap(), list(r.ctx.pushes)
+        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_line(REPORT))
+        r.c.farm.sp_readiness = lambda: {**REPORT, "start_ok": True, "blocking": []}
+        self.assertEqual(r.h["dash.readiness"]({}), "")
+        self.assertEqual(r.ctx.pushes, pushes)
+        self.assertEqual(r.snap(), before)
+        self.assertEqual(r.c.touched, [])
+
+    def test_refused_while_a_farm_run_is_active(self):
+        """Re-check N1: the line answers a Start, so it is refused while a run is active, and fail-closed when the farm
+        state cannot be read. The readiness check is not run, nothing is pushed."""
+        r = Rig(farming=True)
+        asked = []
+        r.c.farm.sp_readiness = lambda: asked.append(1) or REPORT
+        with self.assertRaisesRegex(Rejected, "farm run is active"):
+            r.h["dash.readiness"]({})
+        r.c.farm.loop.fail = True
+        with self.assertRaisesRegex(Rejected, "farm state could not be read"):
+            r.h["dash.readiness"]({})
+        r.c.farm.loop.fail = False; r.c.farm.loop.running = False             # the run ended: answered again
+        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_line(REPORT))
+        self.assertEqual((asked, r.ctx.pushes), ([1], []))
+
+    def test_a_failed_check_reads_could_not_be_checked(self):
+        r = Rig()
+
+        def boom():
+            raise RuntimeError("catalog unreadable")
+        r.c.farm.sp_readiness = boom
+        with self.assertLogs("msbot.ui.dashboard_commands", "ERROR"):
+            self.assertEqual(r.h["dash.readiness"]({}), DC.NOT_CHECKED)
+        self.assertEqual(r.ctx.pushes, [])
 
 
 class TestPayload(unittest.TestCase):
@@ -323,6 +395,31 @@ class TestSession(unittest.TestCase):
         p = r.ctx.last()
         self.assertEqual(p["state"], "running")
         self.assertAlmostEqual(p["session_s"], times[-1] - start, places=6)   # the duration at that push
+
+    def test_each_push_is_numbered_and_time_stamped(self):
+        """G9 (display honesty, 2026-12-09): seq 1, 2, ... per Dashboard, counted only for a push that was sent, and
+        the wall-clock time of the push, so that the page can tell a silent channel from a quiet session."""
+        wall = [1.7e9]
+        r = Rig(farming=True)
+        r.d.wall = lambda: wall[0]
+        seqs = []
+        for i in range(6):
+            wall[0] += 1.0
+            r.step(dt=1.0, value=(1000, 1000, 50))
+            seqs.append((r.ctx.last()["seq"], r.ctx.last()["wall_ms"]))
+        self.assertEqual([s for s, _ in seqs], list(range(seqs[0][0], seqs[0][0] + 6)))
+        self.assertEqual(seqs[0][0], 1 + (len(r.ctx.pushes) - 6))
+        self.assertEqual(seqs[-1][1], wall[0] * 1000)
+        n = r.d.seq
+        r.ctx.fail = True
+        with self.assertLogs("msbot.ui.dashboard_commands", "ERROR"):
+            r.step(dt=1.0)
+        self.assertEqual(r.d.seq, n)                                     # not sent: not counted
+        r.ctx.fail = False
+        r.step(dt=1.0)
+        self.assertEqual(r.ctx.last()["seq"], n + 1)
+        p = DC.payload(ds.DashboardStats().snapshot())                  # the payload alone: no push number or time
+        self.assertEqual((p["seq"], p["wall_ms"]), (0, None))
 
     def test_snapshot_or_send_failure_is_skipped_never_raised(self):
         class Broken:

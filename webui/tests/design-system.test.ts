@@ -35,9 +35,13 @@ const UPDATE_CSS = walk(UPDATE).filter((f) => f.endsWith(".css"));
 // the production app shell (owner specification 2026-12-09): its own elements styled with the :root tokens
 const APP_SHELL = "src/App.tsx";
 const APP_SHELL_CSS = ["src/styles/appShell.css"];
-const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS];
+// the production Desktop / Compact and Mini Dashboard (owner specification 2026-12-09): design-system screens with their
+// own scoped stylesheet (the owner's accent variables are its only literals, allowlisted below)
+const DASHBOARD = ["src/screens/dashboard.tsx", "src/screens/mini.tsx"];
+const DASHBOARD_CSS = ["src/screens/dashboard/dashboard.css"];
+const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS, ...DASHBOARD_CSS];
 const SCRIPT = /\.tsx?$/;
-const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE)].filter((f) => SCRIPT.test(f));
+const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE), ...DASHBOARD].filter((f) => SCRIPT.test(f));
 
 // ------------------------------------------------------------------------------------------------ a small CSS reader
 interface Decl { prop: string; value: string; line: number }
@@ -122,6 +126,17 @@ const ALLOW: Allow[] = [
   { file: "src/components/ui/button.tsx", kind: "rgb", text: "rgba(255,255,255,0.15)", reason: `${LEGACY_REASON} (inside the arbitrary shadow class of the legacy success variant)` },
 ];
 
+// the stylesheets' allowlist (checked by the CSS test, an unused entry fails there)
+const OWNER_ACCENTS = "the owner's Dashboard accent variables, declared exactly as given in the owner's specification (DASHBOARD_IMPLEMENTATION_SPEC.md section B.4, 2026-12-09) on the two Dashboard scopes only; they colour the KPI values and the HP / MP / EXP bars";
+const CSS_ALLOW: Allow[] = [
+  ["--dashboard-exp-accent", "#b779ff"], ["--dashboard-rate-accent", "#56baff"], ["--dashboard-levels-accent", "#ffd166"],
+  ["--dashboard-duration-accent", "#52dfa3"], ["--dashboard-hp-accent", "#ef476f"], ["--dashboard-mp-accent", "#3498ff"],
+  ["--dashboard-exp-bar-accent", "#a855f7"],
+].map(([prop, value]) => ({ file: DASHBOARD_CSS[0], kind: "hex", text: `${prop}: ${value}`, reason: OWNER_ACCENTS } as Allow)).concat([
+  { file: DASHBOARD_CSS[0], kind: "font-size", text: "font-size: 30px",
+    reason: "the owner's Desktop KPI figure (final visual polish, 2026-12-09: 26 -> ~30 px, 'a scoped value is allowed; no new global token'): .dashboard-kpi__value on the full layout only; Compact and narrow keep the scale's 26 / 20 px" },
+]);
+
 interface Finding { file: string; line: number; kind: string; text: string }
 
 function cssFindings(rel: string, source?: string): Finding[] {
@@ -183,8 +198,8 @@ function scriptFindings(rel: string, source?: string): Finding[] {
 const golden = JSON.parse(read("tests/design-system/legacy-golden.json")) as { base: string; files: string[]; cases: Record<string, string> };
 const GOLDEN_CLASSES = new Set(Object.values(golden.cases).flatMap((html) => [...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/))));
 
-function allowed(f: Finding, used: Set<Allow>): boolean {
-  for (const a of ALLOW) {
+function allowed(f: Finding, used: Set<Allow>, list: Allow[] = ALLOW): boolean {
+  for (const a of list) {
     const fileOk = a.file.endsWith("/*") ? f.file.startsWith(a.file.slice(0, -1)) : f.file === a.file;
     if (!fileOk || a.kind !== f.kind || (a.text !== undefined && a.text !== f.text)) continue;
     if (a.kind === "tailwind" && !GOLDEN_CLASSES.has(f.text)) continue;      // legacy only: the class must be legacy output
@@ -196,8 +211,12 @@ function allowed(f: Finding, used: Set<Allow>): boolean {
 
 test("(a) no visual literal outside tokens.css (CSS of the design system, the showcase and the module)", () => {
   const used = new Set<Allow>();
-  const bad = GUARDED_CSS.flatMap((f) => cssFindings(f)).filter((f) => !allowed(f, used));
+  const bad = GUARDED_CSS.flatMap((f) => cssFindings(f)).filter((f) => !allowed(f, used, CSS_ALLOW));
   assert.deepEqual(bad.map((f) => `${f.file}:${f.line} [${f.kind}] ${f.text}`), []);
+  assert.deepEqual(CSS_ALLOW.filter((a) => !used.has(a)).map((a) => `${a.file} ${a.kind} ${a.text ?? ""}`), [], "unused allowlist entries");
+  // each owner value once, on exactly the two Dashboard scopes
+  const owner = parseCss(DASHBOARD_CSS[0]).filter((b) => b.decls.some((d) => d.prop.startsWith("--dashboard-") && /^#/.test(d.value)));
+  assert.deepEqual(owner.map((b) => b.prelude), [".dashboard-scope, .mini-dashboard-scope"]);
 });
 
 test("(a) no visual literal in the scripts of components/ui, the design system and the module (allowlist with reasons)", () => {
@@ -266,6 +285,7 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   check(MODULE_CSS, (s) => /\.km-/.test(s));
   check(ONBOARDING_CSS, (s) => /\.ob-/.test(s));
   check(APP_SHELL_CSS, (s) => s.startsWith(".app-shell"));
+  check(DASHBOARD_CSS, (s) => /^\.(?:mini-)?dashboard(?![a-z])/.test(s));
   assert.ok(ONBOARDING_CSS.length > 0, "the onboarding stylesheet is checked");
   check(UPDATE_CSS, (s) => /\.up-/.test(s));
   assert.ok(UPDATE_CSS.length > 0, "the update card's stylesheet is checked");
@@ -296,11 +316,13 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.deepEqual(who(/onboarding\.css$/), [`${ONBOARDING}/index.tsx`]);
   assert.deepEqual(who(/\/update\.css$/), [`${UPDATE}/view.tsx`]);
   assert.deepEqual(who(/appShell\.css$/), [APP_SHELL]);
+  assert.deepEqual(who(/dashboard\/dashboard\.css$/), DASHBOARD);
   // DsScope (the only path to the stylesheets) is used by the module, the showcase, the onboarding wizard, the update
-  // card and the app shell's navigation region (checked below) only; no other ui file imports it
+  // card, the Dashboard screens and the app shell's navigation region (checked below) only; no other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
   for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
-    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL, `${f} imports ds-scope`);
+    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL || DASHBOARD.includes(f), `${f} imports ds-scope`);
+  for (const f of DASHBOARD) assert.ok(scopes.includes(f), `${f} renders inside a DsScope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
   assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
 });
@@ -323,7 +345,8 @@ test("(b) production files do not reference the design system (incremental adopt
   assert.doesNotMatch(rest, /ds-scope|DsScope|design-system|--ds-|ds-root|keyboard-mapping/);
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
-      && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)),
+      && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)
+      && !DASHBOARD.includes(f) && !DASHBOARD_CSS.includes(f)),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));

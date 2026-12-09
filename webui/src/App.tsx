@@ -3,11 +3,14 @@
    account phase and the farm start are decided in Python).
    Visual shell (owner specification 2026-12-09, styles/appShell.css): the design-system tokens on the shell's own
    elements; ONE DsScope, around the sidebar's brand and navigation only (shared NavItem, one tooltip layer). The screens,
-   the header's status and emergency-stop controls, the account panel and the dashboards keep their own markup. */
+   the header's status and emergency-stop controls, the account panel and the dashboards keep their own markup.
+   The Dashboard and the Mini have ONE emergency stop, in their own control area (owner specification 2026-12-09, A.5):
+   on them the header shows the update age and the F12 notice without a button. Every other screen, the waiting page
+   and every dialog keep their own Emergency stop. */
 import { useEffect, useState, type ComponentType } from "react";
 import { Info, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { CtlCtx, EstopBar, EstopButton, F12_TEXT, ResetEstopButton, makeCtl } from "@/components/controls";
-import { Dot } from "@/components/common";
+import { CtlCtx, EstopBar, EstopButton, F12Hint, F12_TEXT, ResetEstopButton, makeCtl } from "@/components/controls";
+import { Dot, TONE_TEXT } from "@/components/common";
 import { PromptHost } from "@/components/PromptHost";
 import { Toaster } from "@/components/Toaster";
 import { FreshPill, MapPreviewCard, StaleBanner, freshness } from "@/components/status";
@@ -20,8 +23,8 @@ import { cn } from "@/lib/utils";
 import "./styles/appShell.css";
 import AccountScreens, { AccountPanel } from "./screens/account";
 import { MapChooser } from "./screens/chooser";
-import { CompactDashboard, FullDashboard } from "./screens/dashboard";
-import { fromSnapshot, mapText } from "./screens/dashboard-model";
+import { DASHBOARD_SUBTITLE, DASHBOARD_TITLE, Dashboard } from "./screens/dashboard";
+import { fromSnapshot, gameFooter } from "./screens/dashboard-model";
 import { MiniView } from "./screens/mini";
 import { NAV, SCREENS, SETTINGS_NAV, Screen, isScreen, type PageKey } from "./screens";
 import Onboarding from "./screens/onboarding";
@@ -47,7 +50,7 @@ function Waiting() {
 function ModalFooter({ latched }: { latched: boolean }) {
   return (
     <div className="flex items-center justify-end gap-2">
-      <span className="flex min-w-0 items-center gap-1.5 truncate text-[12px] font-medium text-warning"><Info className="size-3.5 shrink-0" /><span className="truncate">{F12_TEXT}</span></span>
+      <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-warning"><Info className="size-3.5 shrink-0" /><span>{F12_TEXT}</span></span>
       {latched ? <ResetEstopButton small label="Reset e-stop" className="shrink-0" /> : <EstopButton small className="shrink-0" />}
     </div>
   );
@@ -82,7 +85,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
     }, 0));
   }, [snap]);
 
-  if (layout === "mini") return <MiniView s={model} mapShort={mapText(snap).mapShort} stale={stale} fresh={fresh} />;
+  if (layout === "mini") return <MiniView s={model} snap={snap} stale={stale} fresh={fresh} />;
   // the shared design-system navigation item: the real page, the real page change, the collapsed rail (label = the
   // accessible name and, collapsed, the tooltip), aria-current on the active page
   const navItem = (n: { key: PageKey; icon: (typeof NAV)[number]["icon"]; label: string }) => (
@@ -94,6 +97,9 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   // height instead of scrolling (spec 7), and its page ambient lights the main column in place of the shell's
   // (km-ambient-host, appShell.css)
   const keyboard = page === "keyboard";
+  // the Dashboard: its title in the header, the page ambient behind it, its own dimming of stale cards (never of its
+  // control area), and its one Emergency stop at the bottom of its page instead of the header's
+  const dashboard = !screen;
   return (
     <div className="app-shell">
       {/* sidebar: expanded by default in Full, icon rail in Compact; the user can collapse / expand it at any size */}
@@ -116,40 +122,33 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         <div className="app-shell__sidebar-info text-foreground">
           <AccountPanel />
           <div className="app-shell__connection-card">
-            <Dot tone={snap.view.capturing ? "ok" : "idle"} />
+            <Dot tone={gameFooter(snap).tone} />
             <div>
-              <div className={cn("text-[12.5px] font-semibold", snap.view.capturing ? "text-success" : "text-muted")}>
-                Game: {snap.view.capturing ? "Connected" : "Not connected"}</div>
-              <div className="text-[11px] text-faint">{app?.version ? `Version ${app.version}` : "Live from the bot"}</div>
+              <div className={cn("text-[12.5px] font-semibold", gameFooter(snap).tone === "idle" ? "text-muted" : TONE_TEXT[gameFooter(snap).tone])}>
+                {gameFooter(snap).text}</div>
+              <div className="text-[11px] text-faint">{app?.version ? `Version ${app.version}` : "Status from the bot"}</div>
             </div>
           </div>
         </div>
       </aside>
 
-      <main className={cn("app-shell__main", keyboard && "km-ambient-host")}>
+      <main className={cn("app-shell__main", (keyboard || dashboard) && "km-ambient-host")}>
         {/* data-estop-zone: a popover of a screen (Keyboard Mapping's item picker) never covers the header, so its
             Emergency stop and F12 notice stay visible and clickable */}
-        {(screen || stale) && (
-          <div className="app-shell__header" data-estop-zone="">
-            {screen && (
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                {!keyboard && <h1 className="app-shell__header-title">{screen.title}</h1>}
-                {fresh && <FreshPill f={fresh} />}
-                <div className="ml-auto"><EstopBar latched={latched} /></div>
-              </div>
-            )}
-            {screen && !keyboard && <div className="app-shell__header-subtitle">{screen.subtitle}</div>}
-            {stale && <div className="flex flex-wrap items-start gap-2">
-              <div className="min-w-0 flex-1"><StaleBanner text={stale} /></div>
-              {!screen && <EstopBar latched={latched} />}
-            </div>}
+        <div className="app-shell__header" data-estop-zone="">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            {!keyboard && <h1 className="app-shell__header-title">{screen ? screen.title : DASHBOARD_TITLE}</h1>}
+            {fresh && <FreshPill f={fresh} />}
+            <div className="ml-auto">{dashboard ? <F12Hint /> : <EstopBar latched={latched} />}</div>
           </div>
-        )}
+          {!keyboard && <div className="app-shell__header-subtitle">{screen ? screen.subtitle : DASHBOARD_SUBTITLE}</div>}
+          {stale && <StaleBanner text={stale} />}
+        </div>
         {/* the one scrolling region of a screen; the screens keep the legacy text colour they inherited before. The
             backgrounds (the shell's ambient, Keyboard Mapping's page ambient) are outside the stale dimming, which applies
             to the content only, as before */}
         <div className={cn("app-shell__content text-foreground", keyboard && "app-shell__content--bounded")}>
-          <div className={cn("app-shell__body", stale && "opacity-45 grayscale")}>
+          <div className={cn("app-shell__body", stale && !dashboard && "opacity-45 grayscale")}>
             {screen && isScreen(page) ? (
               <div className={cn("app-shell__page mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5", !keyboard && "pt-3")}>
                 <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release}
@@ -157,12 +156,9 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
                   bridge={[["Status updates", `#${snap.seq}`], ["Freshness", fresh ? fresh.kind : "-"],
                     ["Game picture age", snap.age_ms != null ? `${snap.age_ms} ms` : "-"], ["Last update", `${Math.round(silentMs / 100) / 10} s ago`]]} />
               </div>
-            ) : layout === "compact" ? (
-              <CompactDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
-                release={release} />
             ) : (
-              <FullDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
-                release={release} />
+              <Dashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
+                release={release} stale={!!stale} compact={layout === "compact"} />
             )}
           </div>
         </div>
@@ -185,9 +181,11 @@ export default function App() {
       </div>
       {/* the setup wizard (0.1.3 W2) shows over the page once the account allows a session; inert under a prompt */}
       <div id="app-plugins">{Plugin && <Plugin />}<Onboarding /></div>
+      {/* the update notice and the toasts keep above the Dashboard's and the Mini's Emergency stop while either is shown
+          (screens/dashboard/estop-lift.ts, dashboard.css: these two wrappers are how it finds them) */}
       {UpdatePlugin && <div id="app-update"><UpdatePlugin /></div>}
       <PromptHost footer={choosing ? undefined : <ModalFooter latched={!!snap?.view.estop} />} />
-      <Toaster />
+      <div id="app-toasts"><Toaster /></div>
     </CtlCtx.Provider>
   );
 }

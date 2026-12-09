@@ -1,82 +1,108 @@
-/* Mini: a small always-visible monitor window next to the game (width < 520 or height < 360), as in the prototype.
-   Status headline, 2x2 Game / HP / Monsters / Map, the session statistics strip (F-15: EXP, EXP/h, levels gained,
-   level, EXP %, MP from the app's "dash" channel; unknown "—", a lower bound "≥n"), one-line warning, Start / Stop,
-   Emergency stop (F12) full width. */
-import { AlertTriangle, OctagonX } from "lucide-react";
-import { Dot, TONE_BG, TONE_TEXT, headText } from "@/components/common";
-import { EstopButton, MODE_NAME, ResetEstopButton, StartStop, useCtl } from "@/components/controls";
-import { FreshPill, StaleBanner, type Fresh } from "@/components/status";
-import { cn } from "@/lib/utils";
-import type { Model, Tile } from "./dashboard-model";
-import { UNKNOWN, miniCells } from "./dashboard/stats";
-import { useDash } from "./dashboard/use-dash";
+/* The production Mini Dashboard (window narrower than 520 px or lower than 360 px; no sidebar) - owner specification
+   2026-12-09 (DASHBOARD_IMPLEMENTATION_SPEC.md sections A.6 / B.6; lead's interpretations in section C).
+   - Top: the activity (status headline), the game connection, the map and the status's freshness.
+   - The middle part scrolls. Safety and problem messages come FIRST and in full (G4; honesty.miniSections: the stale
+     banner, the status detail when bad / warning or latched, every problem of a reading the Mini does not show itself),
+     then two columns: the level and the HP / MP / EXP bars | EXP gained, EXP per hour, levels gained, duration.
+   - One bottom row that never scrolls: Start, Stop and the ONE Emergency stop (F12), or its Reset when latched. The
+     window header has no other emergency stop button on the Mini (App.tsx). Its labels are never cut (review m2): each
+     button is at least as wide as its label, and a window too narrow for the row puts the Emergency stop on its own
+     full-width line (dashboard.css). The update notice and the toasts stay above the row (review B1,
+     ./dashboard/estop-lift.ts). A render error in the vitals or the session figures replaces only that part (review m1,
+     PartBoundary): the stale banner, the messages and the row stay (re-check m1).
+   Not on the Mini: CPU / RAM, map art, the activity list, developer items.
+   Data and honesty rules as on the Desktop Dashboard (./dashboard.tsx): unknown is "—", a reading that is not current
+   names its state and has no bar fill, a silent "dash" channel keeps the figures dimmed. */
+import { useRef } from "react";
+import { OctagonX, TriangleAlert } from "lucide-react";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { DsScope } from "@/components/ui/ds-scope";
+import { AlertBanner } from "@/components/ui/feedback";
+import { EstopButton, ResetEstopButton, StartStop, useCtl } from "@/components/controls";
+import type { Fresh } from "@/components/status";
+import type { ReceivedSnapshot } from "@/bridge/types";
+import { mapText, type Model } from "./dashboard-model";
+import { Meter, PartBoundary, TileMeter } from "./dashboard";
+import { useEstopLift } from "./dashboard/estop-lift";
+import { miniNotes, miniSections } from "./dashboard/honesty";
+import { UNKNOWN, characterView, kpiView } from "./dashboard/stats";
+import { useDash, useDashSilence } from "./dashboard/use-dash";
+import "./dashboard/dashboard.css";
 
-function MiniStat({ t }: { t: Tile | undefined }) {
-  if (!t) return <div className="rounded-lg border border-dashed border-border bg-card px-2 py-1 text-[11px] text-faint">-</div>;
+const FRESH: Record<Fresh["kind"], [string, BadgeTone]> = {
+  live: ["Updated", "neutral"], stale: ["Stale", "stale"], silent: ["No update", "stale"],
+  not_connected: ["Not connected", "neutral"], no_data: ["Waiting for picture", "neutral"],
+};
+const STAT_LABEL: Record<string, string> = { exp: "EXP gained", exp_h: "EXP per hour", levels: "Levels gained", duration: "Duration" };
+
+/** The left column: level and the HP / MP / EXP bars (a fill only for a current reading). */
+function MiniVitals({ s, stale }: { s: Model; stale: boolean }) {
+  const d = useDash(); const silence = useDashSilence(); const c = characterView(d);
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-2 py-1">
-      <t.icon className={cn("size-4 shrink-0", t.tone === "ok" || t.tone === "idle" ? "text-muted" : TONE_TEXT[t.tone])} />
-      <div className="min-w-0 flex-1">
-        <div className="text-[10.5px] leading-none text-faint">{t.title}</div>
-        <div className={cn("truncate text-[13px] font-bold leading-tight", t.tone === "warn" && "text-warning", t.tone === "bad" && "text-danger")}>{t.value}</div>
-        {t.progress !== undefined && <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-card-2">
-          <div className={cn("h-full rounded-full", TONE_BG[t.tone])} style={{ width: `${t.progress * 100}%` }} /></div>}
-      </div>
-      <Dot tone={t.tone} className="size-2" />
-    </div>
+    <Card variant="inset" as="section" className="mini-dashboard__panel" aria-label="Character" data-stale={stale || undefined}>
+      <span className="mini-dashboard__level" data-unknown={c.level === UNKNOWN || undefined}>Level {c.level}
+        {c.asOf && <small className="dashboard-asof">{c.asOf}</small>}</span>
+      <TileMeter kind="hp" label="HP" t={s.tiles.find((t) => t.key === "hp")} />
+      <TileMeter kind="mp" label="MP" t={s.mp} />
+      <Meter kind="exp" label={c.asOf ? `EXP · ${c.asOf}` : "EXP"} value={c.expPct} progress={silence.silent ? null : c.progress} />
+    </Card>
   );
 }
 
-const MINI_GRID = ["game", "hp", "monsters", "map"];
-
-/* the session statistics: 3 x 2 compact cells; the full text (a range, why a value is unknown) is the tooltip */
-function MiniSession() {
-  const cells = miniCells(useDash());
+/** The right column: the four session figures (the Desktop's KPI cards: the same values and the same unknown). */
+function MiniSession({ stale }: { stale: boolean }) {
+  const v = kpiView(useDash(), useDashSilence());
   return (
-    <div className="grid grid-cols-3 gap-x-2 gap-y-0.5 rounded-lg border border-border bg-card px-2 py-1">
-      {cells.map((c) => (
-        <div key={c.key} className="min-w-0" title={c.title}>
-          <div className="text-[10px] leading-none text-faint">{c.label}</div>
-          <div className={cn("truncate text-[12px] font-semibold leading-tight tabular-nums", c.value === UNKNOWN && "font-normal text-faint")}>{c.value}</div>
-        </div>
-      ))}
-    </div>
+    <Card variant="inset" as="section" className="mini-dashboard__panel" aria-label="Session" data-stale={stale || v.stale || undefined}>
+      <dl className="mini-dashboard__stats">
+        {v.kpis.map((k) => (
+          <div key={k.key} className="mini-dashboard__stat" data-stat={k.key} title={`${k.label}: ${k.value} - ${k.sub}`}>
+            <dt>{STAT_LABEL[k.key]}</dt>
+            <dd data-unknown={k.value === UNKNOWN || undefined}>{k.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
   );
 }
 
-export function MiniView({ s, mapShort, stale, fresh }: { s: Model; mapShort: string; stale: string | null; fresh: Fresh | null }) {
+export function MiniView({ s, snap, stale, fresh }: { s: Model; snap: ReceivedSnapshot; stale: string | null; fresh: Fresh | null }) {
   const c = useCtl(); const latched = !!c?.latched;
-  // the grid already colours Game / HP / Monsters / Map; the strip names the problems the grid cannot show
-  const warnings = s.tiles.filter((t) => (t.tone === "warn" || t.tone === "bad") && !MINI_GRID.includes(t.key));
-  const text = warnings.map((t) => `${t.title}: ${t.value}`).join(" · ");
-  const modeName = c ? MODE_NAME[c.mode] ?? c.mode : "";
+  const notes = miniNotes(s, latched);                    // in full, also while stale (G4)
+  const controls = useRef<HTMLDivElement>(null);
+  useEstopLift(controls);                                 // B1: the update notice and the toasts stay above the row
+  const game = s.tiles.find((t) => t.key === "game");
+  const { mapShort } = mapText(snap);
+  const f = fresh ? FRESH[fresh.kind] : null;
   return (
-    <div className={cn("flex h-full flex-col gap-1.5 p-2.5", s.tone === "bad" && "bg-[linear-gradient(180deg,rgba(239,68,68,0.10),transparent_45%)]",
-      s.tone === "warn" && "bg-[linear-gradient(180deg,rgba(245,158,11,0.08),transparent_45%)]")}>
-      <div className="flex items-center gap-2">
-        <Dot tone={s.tone} className="size-3 shrink-0" />
-        <div className="min-w-0 flex-1">
-          <div className={cn("truncate text-[15px] font-bold leading-tight", headText(s.tone))} title={s.detail}>{s.title}</div>
-          <div className="flex items-center gap-1 text-[11px] text-muted">{fresh && <FreshPill f={fresh} small />}<span className="truncate">{mapShort} · {modeName}</span></div>
+    <DsScope className="mini-dashboard-scope km-editor">
+      <div className="mini-dashboard" data-cat="dash-panel">
+        <header className="mini-dashboard__top">
+          <span className="mini-dashboard__dot" data-tone={s.tone} aria-hidden="true" />
+          <div className="mini-dashboard__status">
+            <span className="mini-dashboard__headline" data-tone={s.tone}>{s.title}</span>
+            <span className="mini-dashboard__meta">
+              {game && <span data-tone={game.tone}>Game: {game.value}</span>}
+              <span>Map: {mapShort}</span>
+              {f && fresh && <Badge size="sm" tone={f[1]} tip={fresh.text}>{fresh.label ?? f[0]}</Badge>}
+            </span>
+          </div>
+        </header>
+        <div className="mini-dashboard__scroll">
+          {miniSections(!!stale, notes).map((x, i) => x.kind === "stale"
+            ? <AlertBanner key="stale" tone="warning" icon={TriangleAlert} role="alert">{stale}</AlertBanner>
+            : x.kind === "grid" ? <PartBoundary key="grid" label="Level, HP, MP and EXP"><MiniVitals s={s} stale={!!stale} /></PartBoundary>
+            : x.kind === "session" ? <PartBoundary key="session" label="The session figures"><MiniSession stale={!!stale} /></PartBoundary>
+            : x.note.tone === "bad"
+              ? <AlertBanner key={i} tone="danger" icon={OctagonX} role="alert">{x.note.text}</AlertBanner>
+              : <AlertBanner key={i} tone="warning" icon={TriangleAlert} role="status">{x.note.text}</AlertBanner>)}
+        </div>
+        <div className="mini-dashboard__controls" role="region" aria-label="Controls" data-estop-zone="" ref={controls}>
+          <StartStop small />
+          {latched ? <ResetEstopButton small label="Reset emergency stop" /> : <EstopButton small label="Emergency stop (F12)" />}
         </div>
       </div>
-      <div className={cn("grid grid-cols-2 gap-1.5", stale && "opacity-45 grayscale")}>
-        {MINI_GRID.map((k) => <MiniStat key={k} t={s.tiles.find((t) => t.key === k)} />)}
-      </div>
-      <div className={cn(stale && "opacity-45 grayscale")}><MiniSession /></div>
-      {stale ? <StaleBanner text={stale} small /> : latched ? (
-        <div className="flex items-start gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-danger" title={s.detail}>
-          <OctagonX className="mt-px size-3.5 shrink-0" /><span className="line-clamp-2">{s.detail}</span>
-        </div>
-      ) : warnings.length > 0 && (
-        <div className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-warning" title={text}>
-          <AlertTriangle className="mt-px size-3.5 shrink-0" /><span className="line-clamp-2">{text}</span>
-        </div>
-      )}
-      <div className="mt-auto grid grid-cols-2 gap-1.5">
-        <StartStop small />
-      </div>
-      {latched ? <ResetEstopButton small label="Reset emergency stop" /> : <EstopButton small label="Emergency stop (F12)" />}
-    </div>
+    </DsScope>
   );
 }

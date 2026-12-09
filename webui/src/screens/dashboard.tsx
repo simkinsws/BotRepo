@@ -1,125 +1,313 @@
-/* Dashboard, Full (>= 1100 px wide) and Compact (a window next to the game, ~800x600) layouts, as in the prototype.
-   Everything needed to monitor (status, controls, emergency stop + F12 notice, the six tiles) is above the fold. */
-import { useState } from "react";
-import { Activity, ChartColumn, ChevronDown, ChevronRight, Eye, Gamepad2, Layers, Map, MapPin, Plug, RotateCcw, ScanSearch, Unplug } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+/* The production Dashboard, Desktop (window >= 1100 px wide) and Compact (520-1099 px) - owner specification 2026-12-09
+   (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/DASHBOARD_IMPLEMENTATION_SPEC.md, sections A and B; the lead's interpretations
+   in its section C). One component for both: the internal grid follows the Dashboard's own width (dashboard.css,
+   container queries); the window breakpoints are unchanged.
+
+   Rows: four KPI cards; Character status + Current map; Session information + System resources + Recent activity; the
+   control area (sticky at the bottom of the shell's scroll region: Start, Stop and the ONE Emergency stop, or its Reset,
+   never scroll away). The header's Emergency stop button is omitted on the Dashboard (App.tsx); every other screen and
+   every dialog keeps its own.
+
+   Data: only the existing providers, under the display-honesty rules (screens/dashboard/honesty.ts, stats.ts): the status
+   snapshot (headline, tiles under the 0.8 s rule, MP, log), the "dash" session statistics, dash.readiness, the pages
+   channel (profile, calibration, run limit), the map preview and the "resources" channel. Unknown is "—" or a labelled
+   bound, never 0; nothing is estimated or invented. Each figure appears once. Development builds only: one collapsed
+   "Developer" section BEFORE the controls (review B2: the control area is always the last row, so the sticky bar can
+   never scroll away with an expanded section under it; mode, lab switches, run counters, recognition rows).
+
+   The control area is never removed by a card: the KPI row, the Character / Map row and each card of the third row
+   (Session information on its own, so its readiness line survives a fault in a neighbour: re-check m1) render inside a
+   PartBoundary (review m1), which shows a short message in place of the part whose render failed. The update notice
+   and the toast stack are kept above the control area (review B1; ./dashboard/estop-lift.ts). */
+import { Component, memo, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Clock, Gauge, Gamepad2, History, Layers, ListChecks, Map, Plug, RotateCcw, ScanSearch,
+  Sparkles, Timer, TrendingUp, TriangleAlert, Trophy, Unplug, UserRound, Wrench } from "lucide-react";
+import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DsScope } from "@/components/ui/ds-scope";
+import { AlertBanner, StickyActionBar } from "@/components/ui/feedback";
+import { ProductMark } from "@/components/ui/product-mark";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Dot, IconWell, TONE_BG, TONE_TEXT, headText, type Icon } from "@/components/common";
-import { ActionButton, EstopButton, F12Notice, ResetEstopButton, StartStop, useCtl } from "@/components/controls";
-import { AreaBar, FreshPill, MapPreviewCard, StatChips, type Fresh } from "@/components/status";
-import { cn } from "@/lib/utils";
+import { ActionButton, EstopButton, ResetEstopButton, StartStop, useCtl } from "@/components/controls";
+import { MapPreviewCard, StatChips, type Fresh } from "@/components/status";
+import type { Icon } from "@/components/common";
 import type { MapPayload, ReceivedSnapshot, Tone } from "@/bridge/types";
-import { LEVEL_TONE, mapText, type Model, type Tile } from "./dashboard-model";
-import { UNKNOWN, statsView } from "./dashboard/stats";
-import { resetDash, useDash } from "./dashboard/use-dash";
+import { usePages } from "@/bridge/hooks";
+import { mapText, type Model, type Tile } from "./dashboard-model";
+import { mergeActivity, type ActivityEvent } from "./dashboard/activity";
+import { useEstopLift } from "./dashboard/estop-lift";
+import { DESKTOP_TILES, tileNotes } from "./dashboard/honesty";
+import { UNKNOWN, characterView, kpiView, remainingView, withState, type KpiKey } from "./dashboard/stats";
+import { resourcesView } from "./dashboard/resources";
+import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
+import { useReadinessState, type Readiness } from "./dashboard/use-readiness";
+import { useResources } from "./dashboard/use-resources";
+import "./dashboard/dashboard.css";
 
-const HERO: Record<Tone, string> = {
-  ok: "border-success/35 bg-[linear-gradient(135deg,rgba(34,197,94,0.14),rgba(17,23,35,0.0)_55%)]",
-  info: "border-primary/35", warn: "border-warning/40 bg-[linear-gradient(135deg,rgba(245,158,11,0.13),rgba(17,23,35,0)_55%)]",
-  bad: "border-danger/45 bg-[linear-gradient(135deg,rgba(239,68,68,0.16),rgba(17,23,35,0)_55%)]", idle: "",
-};
+export const DASHBOARD_TITLE = "Dashboard";
+export const DASHBOARD_SUBTITLE = "Your session, character and map - Start, Stop and the emergency stop stay at the bottom";
 
-function ConnectButton({ dense }: { dense?: boolean }) {
-  const c = useCtl();
-  const connected = !!c?.connected;
-  if (dense) {
-    return (
-      <button onClick={c?.toggleConn} disabled={!c || c.farming} title={connected ? "Disconnect (stop watching the game)" : "Connect - watch the game without farming, no keys are pressed"}
-        className="flex h-5 items-center gap-1 rounded border border-border bg-card-2 px-1.5 text-[10.5px] text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60">
-        {connected ? <><Unplug className="size-3" />Disconnect</> : <><Plug className="size-3" />Connect</>}
-      </button>
-    );
-  }
+/* a tile's tone as a design-system badge tone; a reading that is not current is the neutral grey stale (U3) */
+const BADGE: Record<Tone, BadgeTone> = { ok: "success", info: "info", warn: "warning", bad: "danger", idle: "neutral" };
+const badgeTone = (t: Pick<Tile, "tone" | "kind">): BadgeTone => (t.kind && t.kind !== "fresh" ? "stale" : BADGE[t.tone]);
+
+/* ------------------------------------------------------------------------------------------------ KPI row */
+const KPI_ICON: Record<KpiKey, Icon> = { exp: Sparkles, exp_h: TrendingUp, levels: Trophy, duration: Timer };
+const KPI_CAT: Record<KpiKey, string> = { exp: "dash-exp", exp_h: "dash-rate", levels: "dash-levels", duration: "dash-duration" };
+
+function KpiRow() {
+  const v = kpiView(useDash(), useDashSilence());
   return (
-    <Button size="sm" className="mt-2" disabled={!c || c.farming} onClick={c?.toggleConn} title="Watch the game without farming - no keys are pressed">
-      {connected ? <><Unplug />Disconnect</> : <><Plug />Connect</>}
-    </Button>
+    <div className="dashboard-kpis" data-stale={v.stale || undefined}>
+      {v.kpis.map((k) => {
+        const I = KPI_ICON[k.key];
+        return (
+          <Card key={k.key} as="section" className="dashboard-kpi" data-cat={KPI_CAT[k.key]} aria-label={k.label}>
+            <I className="dashboard-kpi__icon" aria-hidden="true" />
+            <div className="dashboard-kpi__text" title={k.title || undefined}>
+              <span className="dashboard-kpi__label">{k.label}</span>
+              <span className="dashboard-kpi__value" data-unknown={k.value === UNKNOWN || undefined}>{k.value}</span>
+              <span className="dashboard-kpi__sub">{k.sub}</span>
+            </div>
+          </Card>
+        );
+      })}
+    </div>
   );
 }
 
-function StatusTile({ t }: { t: Tile }) {
+/* ------------------------------------------------------------------------------------------------ meters */
+/** One labelled bar. The fill only for a current reading (a fresh tile, or a dash value); otherwise "—", the reading's
+    state beside the label and the reason underneath. */
+export function Meter({ kind, label, value, progress, sub }: {
+  kind: "hp" | "mp" | "exp" | "cpu"; label: string; value: string; progress: number | null; sub?: string | null;
+}) {
   return (
-    <Card className="flex min-h-[96px] gap-3 p-3.5">
-      <IconWell icon={t.icon} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between">
-          <span className="text-[12.5px] text-muted">{t.title}</span>
-          <Dot tone={t.tone} />
-        </div>
-        <div className={cn("mt-0.5 text-[19px] font-bold leading-tight tracking-tight", t.tone === "warn" && "text-warning",
-          t.tone === "bad" && "text-danger")}>{t.value}</div>
-        <div className="truncate text-[12.5px] text-muted">{t.sub}</div>
-        {t.progress !== undefined && (
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-card-2">
-            <div className={cn("h-full rounded-full", TONE_BG[t.tone])} style={{ width: `${t.progress * 100}%` }} />
+    <div className="dashboard-meter">
+      <div className="dashboard-meter__head">
+        <span className="dashboard-meter__label">{label}</span>
+        <span className="dashboard-meter__value" data-unknown={value === UNKNOWN || undefined}>{value}</span>
+      </div>
+      <div className="dashboard-bar" data-kind={kind} role="presentation">
+        {progress !== null && <div className="dashboard-bar__fill" style={{ width: `${Math.max(0, Math.min(1, progress)) * 100}%` }} />}
+      </div>
+      {sub && <div className="dashboard-meter__sub">{sub}</div>}
+    </div>
+  );
+}
+
+/** A status tile (HP, MP) as a meter: Python's 0.8 s rule decides (kind); only a fresh reading has a fill. */
+export function TileMeter({ kind, label, t }: { kind: "hp" | "mp"; label: string; t: Tile | null | undefined }) {
+  if (!t) return <Meter kind={kind} label={label} value={UNKNOWN} progress={null} sub="Not reported by the app" />;
+  const current = (!t.kind || t.kind === "fresh") && typeof t.progress === "number";
+  return <Meter kind={kind} label={withState(label, t.kind, t.value)} value={t.value} progress={current ? t.progress as number : null} sub={t.sub || null} />;
+}
+
+/* ------------------------------------------------------------------------------------------------ Character status */
+const CALIBRATION: Record<string, [string, BadgeTone]> = {
+  none: ["Calibration: not available", "neutral"], no: ["Not calibrated", "warning"],
+  yes: ["Calibrated", "success"], unsaved: ["Calibration not saved yet", "warning"],
+};
+/** The character calibration, worded as Settings shows it (pages.settings.character; null: not available). */
+function calibration(ch: unknown): [string, BadgeTone] | null {
+  if (ch === undefined) return null;                                       // the pages channel has not arrived yet
+  if (!ch || typeof ch !== "object") return CALIBRATION.none;
+  const c = ch as { calibrated?: unknown; in_use?: unknown };
+  return !c.calibrated ? CALIBRATION.no : c.in_use ? CALIBRATION.yes : CALIBRATION.unsaved;
+}
+
+function CharacterCard({ s }: { s: Model }) {
+  const pages = usePages(); const d = useDash(); const silence = useDashSilence();
+  const c = characterView(d);
+  const detect = s.tiles.find((t) => t.key === "character");
+  const cal = calibration(pages ? pages.settings?.character : undefined);
+  const idle = !d || d.state === "idle";
+  const expSub = silence.silent ? `Stale - no update for ${Math.floor((silence.ageMs ?? 0) / 1000)} s`
+    : c.expAmount ?? (idle ? "Read from the game while farming" : "Not read yet");
+  return (
+    <Card as="section" className="dashboard-card" aria-labelledby="dash-character">
+      <CardHeader icon={UserRound} id="dash-character" title="Character status" />
+      <div className="dashboard-character__top">
+        <span className="dashboard-character__art"><ProductMark /></span>
+        <div className="dashboard-character__who">
+          <span className="dashboard-character__level" data-unknown={c.level === UNKNOWN || undefined}
+            title={idle ? "Read from the game's status bar while farming" : undefined}>Level {c.level}
+            {c.asOf && <small className="dashboard-asof">{c.asOf}</small>}</span>
+          <div className="dashboard-badges">
+            {detect && <StatusBadge tone={badgeTone(detect)} tip={detect.sub || undefined}>
+              {withState("Character", detect.kind, detect.value)}: {detect.value}</StatusBadge>}
+            {cal && <StatusBadge tone={cal[1]}>{cal[0]}</StatusBadge>}
           </div>
-        )}
-        {t.area && <AreaBar a={t.area} />}
-        {t.key === "game" && <ConnectButton />}
+        </div>
+      </div>
+      <div className="dashboard-character__bars">
+        <TileMeter kind="hp" label="HP" t={s.tiles.find((t) => t.key === "hp")} />
+        <TileMeter kind="mp" label="MP" t={s.mp} />
+        <Meter kind="exp" label={c.asOf ? `EXP · ${c.asOf}` : "EXP"} value={c.expPct} progress={silence.silent ? null : c.progress} sub={expSub} />
       </div>
     </Card>
   );
 }
 
-/* Compact: one-line header per tile, ~74 px high, 3 per row */
-function DenseTile({ t }: { t: Tile }) {
+/* ------------------------------------------------------------------------------------------------ Current map */
+function MapCard({ snap, model: s, mapData, changeMap, compact }: { snap: ReceivedSnapshot; model: Model; mapData: MapPayload | null; changeMap: boolean; compact: boolean }) {
+  const { mapName, setupNote } = mapText(snap);                // the profile is in Session information (shown once)
+  const check = s.tiles.find((t) => t.key === "map");
   return (
-    <Card className="flex min-w-0 flex-col gap-0.5 px-3 py-2">
-      <div className="flex items-center gap-1.5">
-        <t.icon className={cn("size-3.5 shrink-0", t.tone === "ok" || t.tone === "idle" ? "text-muted" : TONE_TEXT[t.tone])} />
-        <span className="truncate text-[12px] text-muted">{t.title}</span>
-        <span className="ml-auto flex items-center gap-1.5">
-          {t.key === "game" && <ConnectButton dense />}
-          <Dot tone={t.tone} className="size-2" />
-        </span>
+    <Card as="section" className="dashboard-card" aria-labelledby="dash-map">
+      <CardHeader icon={Map} id="dash-map" title="Current map"
+        actions={changeMap ? <ActionButton label="Change map" icon={Map} cmd="map.change" /> : undefined} />
+      <MapPreviewCard info={snap.map_preview} data={mapData} height={compact ? 112 : 120} />
+      <div className="dashboard-map__name">{mapName}</div>
+      <div className="dashboard-map__status">
+        {check && <StatusBadge tone={badgeTone(check)}>Map check: {check.value}</StatusBadge>}
+        {check?.sub && check.tone !== "ok" && <span>{check.sub}</span>}
+        {setupNote && <span>{setupNote}</span>}
       </div>
-      <div className={cn("truncate text-[16.5px] font-bold leading-tight tracking-tight", t.tone === "warn" && "text-warning",
-        t.tone === "bad" && "text-danger")}>{t.value}</div>
-      <div className="truncate text-[11.5px] text-muted">{t.sub}</div>
-      {t.area && <AreaBar a={t.area} small />}
-      {t.progress !== undefined && (
-        <div className="relative mt-1 h-1 rounded-full bg-card-2">
-          <div className={cn("h-full rounded-full", TONE_BG[t.tone])} style={{ width: `${t.progress * 100}%` }} />
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------------ Session information */
+const READY: Record<Readiness["state"], [string, Tone, string | null]> = {
+  ready: ["Ready to start", "ok", null],
+  not_ready: ["Not ready to start", "warn", null],
+  checking: ["Checking...", "idle", null],
+  not_checked: ["Could not be checked", "warn", "Start checks again and names anything missing"],
+  running: ["Checked before each start", "idle", null],
+  other_mode: ["Checked for Smart Patrol only", "idle", null],
+};
+/* a latched emergency stop blocks Start whatever the readiness check says: never "Ready to start" then */
+const READY_LATCHED: [string, Tone, string | null] = ["Blocked by the emergency stop", "bad", "Reset the emergency stop before Start"];
+
+function Row({ label, value, tone, sub }: { label: string; value: string; tone?: Tone; sub?: string | null }) {
+  return (
+    <div className="dashboard-row">
+      <dt className="dashboard-row__label">{label}</dt>
+      <dd className="dashboard-row__value" data-tone={tone}>{value}{sub && <small>{sub}</small>}</dd>
+    </div>
+  );
+}
+
+function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model }) {
+  const pages = usePages(); const d = useDash(); const ready = useReadinessState(snap);
+  const game = s.tiles.find((t) => t.key === "game");
+  const profile = typeof pages?.settings?.profile === "string" && pages.settings.profile.trim() ? pages.settings.profile.trim() : UNKNOWN;
+  const limit = remainingView(d, snap.view.farming, snap.mode === "smart_patrol" ? pages?.farming?.smart_patrol?.minutes : null);
+  const latched = !!snap.view.estop;
+  const [rWord, rTone, rSub] = latched ? READY_LATCHED : READY[ready.state];
+  const notes = tileNotes(s.tiles, DESKTOP_TILES);           // the Mini's rule (review m3): area, monsters
+  return (
+    <Card as="section" className="dashboard-card" aria-labelledby="dash-session">
+      <CardHeader icon={ListChecks} id="dash-session" title="Session information" />
+      <dl className="dashboard-rows">
+        <Row label="Activity" value={s.title} tone={s.tone === "info" ? undefined : s.tone} sub={s.detail || null} />
+        <Row label="Profile" value={profile} />
+        <Row label="Game" value={game ? game.value : UNKNOWN} tone={game && game.tone !== "info" ? game.tone : undefined} sub={game?.sub || null} />
+        <Row label="Time remaining" value={limit.value} sub={limit.sub} />
+        <Row label="Readiness" value={rWord} tone={rTone} sub={rSub} />
+      </dl>
+      {!latched && ready.state === "not_ready" && ready.detail && (
+        <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{ready.detail}</AlertBanner>
+      )}
+      {notes.map((n) => (
+        <AlertBanner key={n.text} tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{n.text}</AlertBanner>
+      ))}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------------ System resources */
+/* Its own channel and its own render: a sample re-renders this card only (memo, no props). Mounted = sampling asked
+   for (use-resources.ts); hidden page or another screen = stopped. */
+const ResourcesCard = memo(function ResourcesCard() {
+  const v = resourcesView(useResources());
+  return (
+    <Card as="section" className="dashboard-card dashboard-resources" aria-labelledby="dash-resources">
+      <CardHeader icon={Gauge} id="dash-resources" title="System resources" description="This app and its page renderer" />
+      <div className="dashboard-character__bars">
+        <Meter kind="cpu" label="App CPU" value={v.cpu} progress={v.cpuBar} sub={v.cpuSub} />
+        <div className="dashboard-meter">
+          <div className="dashboard-meter__head">
+            <span className="dashboard-meter__label">App RAM</span>
+            <span className="dashboard-meter__value" data-unknown={v.ram === UNKNOWN || undefined}>{v.ram}</span>
+          </div>
+          <div className="dashboard-meter__sub">{v.ramSub}</div>
         </div>
+      </div>
+      <div className="dashboard-note"><Clock aria-hidden="true" width={12} height={12} /> {v.note}</div>
+    </Card>
+  );
+});
+
+/* ------------------------------------------------------------------------------------------------ Recent activity */
+function ActivityCard({ log }: { log: ReceivedSnapshot["log"] }) {
+  const [events, setEvents] = useState<ActivityEvent[]>(() => mergeActivity([], log));
+  useEffect(() => { setEvents((p) => mergeActivity(p, log)); }, [log]);
+  const shown = [...events].reverse();                                    // newest first
+  return (
+    <Card as="section" className="dashboard-card" aria-labelledby="dash-activity">
+      <CardHeader icon={History} id="dash-activity" title="Recent activity" description="The full record is in Logs" />
+      {shown.length === 0 ? <div className="dashboard-empty">Nothing to show yet</div> : (
+        <ul className="dashboard-activity">
+          {shown.map((e) => (
+            <li key={e.key} className="dashboard-activity__item">
+              <span className="dashboard-activity__time">{e.time}</span>
+              <span className="dashboard-activity__mark" data-tone={e.tone} aria-hidden="true" />
+              <span className="dashboard-activity__text">{e.text}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
   );
 }
 
-function SwitchRow({ icon, title, caption, checked, onChange }: {
-  icon: Icon; title: string; caption: string; checked: boolean; onChange: (v: boolean) => void;
-}) {
+/* ------------------------------------------------------------------------------------------------ control area */
+const OVERLAY_TIP = "Status HUD on the game window: state, target, monsters seen, picture age, HP and MP. No markers on the game picture.";
+
+function ControlArea({ snap }: { snap: ReceivedSnapshot }) {
+  const ctl = useCtl(); const d = useDash();
+  const latched = !!ctl?.latched; const connected = !!ctl?.connected;
+  const noFigures = !d || d.state === "idle";
+  const row = useRef<HTMLDivElement>(null);
+  useEstopLift(row);                                         // B1: the update notice and the toasts stay above this bar
   return (
-    <Card className="flex items-center gap-3 px-4 py-3">
-      <IconWell icon={icon} />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-semibold">{title}</div>
-        <div className="text-[12px] leading-snug text-muted">{caption}</div>
+    <StickyActionBar className="dashboard-controlbar" role="region" aria-label="Controls" data-estop-zone="">
+      <div className="dashboard-controls" ref={row}>
+        <StartStop big />
+        {latched ? <ResetEstopButton big label="Reset emergency stop" /> : <EstopButton big label="Emergency stop (F12)" />}
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={title} />
-    </Card>
+      <div className="dashboard-controls__more">
+        <label className="dashboard-toggle">
+          <Checkbox checked={snap.watching} onCheckedChange={(v) => ctl?.setWatching(v === true)} />I'm watching the game
+        </label>
+        <label className="dashboard-toggle" data-ds-tip={OVERLAY_TIP}>
+          <Switch checked={snap.overlay} onCheckedChange={(v) => ctl?.setting("overlay", v, "Detection overlay")} aria-label="Detection overlay" />
+          Detection overlay
+        </label>
+        <span className="dashboard-controls__actions">
+          <Button size="sm" icon={connected ? Unplug : Plug} disabled={!ctl || ctl.farming} onClick={ctl?.toggleConn}
+            tip={ctl?.farming ? "Stop the run first" : connected ? "Stop watching the game" : "Watch the game without farming - no keys are pressed"}>
+            {connected ? "Disconnect" : "Connect"}</Button>
+          <Button size="sm" icon={RotateCcw} disabled={noFigures} onClick={() => void resetDash()}
+            tip={noFigures ? "No session figures to reset yet" : "Clear this session's EXP figures (asks first)"}>Reset statistics</Button>
+        </span>
+      </div>
+    </StickyActionBar>
   );
 }
 
-function AdvancedRows({ rows }: { rows: [string, string][] }) {
-  return (
-    <div className="border-t border-border px-3 py-2 text-[12px] text-muted">
-      {rows.length === 0 ? "Nothing to show yet" : rows.map(([k, v]) => (
-        <div key={k} className="grid grid-cols-[minmax(0,180px)_1fr] gap-2 py-0.5"><span className="truncate text-faint">{k}</span><span className="break-words">{v}</span></div>
-      ))}
-    </div>
-  );
-}
-
-function ModeSelect({ compact }: { compact?: boolean }) {
+/* ------------------------------------------------------------------------------------------------ developer section */
+/* Development builds only (release false): never in the customer view. */
+function ModeSelect() {
   const c = useCtl();
   return (
     <Select value={c?.mode} onValueChange={(v) => c?.setMode(v)} disabled={!c || c.latched || c.farming}>
-      <SelectTrigger className={compact ? "h-8 w-[172px]" : "w-[164px]"} title="Mode"><span className="flex items-center gap-2"><Gamepad2 className="size-4 text-muted" /><SelectValue /></span></SelectTrigger>
+      <SelectTrigger className="w-[200px]" title="Mode"><span className="flex items-center gap-2"><Gamepad2 aria-hidden="true" width={16} height={16} /><SelectValue /></span></SelectTrigger>
       <SelectContent>
         <SelectItem value="practice">Practice</SelectItem>
         <SelectItem value="walk">Walk only</SelectItem>
@@ -131,220 +319,81 @@ function ModeSelect({ compact }: { compact?: boolean }) {
   );
 }
 
-function LiveActivity({ log, compact }: { log: Model["log"]; compact?: boolean }) {
+function DeveloperSection({ snap, lab }: { snap: ReceivedSnapshot; lab: boolean }) {
+  const ctl = useCtl(); const [open, setOpen] = useState(false);
   return (
-    <ul className="flex flex-col">
-      {log.length === 0 && <li className="py-1 text-[12px] text-faint">No activity yet</li>}
-      {log.map(([t, lvl, msg], i) => (
-        <li key={i} className={cn("grid items-center gap-2 border-b border-border/60 last:border-0",
-          compact ? "grid-cols-[54px_50px_1fr] py-[3px] text-[12px]" : "grid-cols-[58px_52px_1fr] py-2 text-[12.5px]")}>
-          <span className="tabular-nums text-faint">{t}</span>
-          <Badge tone={LEVEL_TONE[lvl]}>{lvl}</Badge>
-          <span className="truncate text-foreground/90">{msg}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/* F-15 session statistics: the app's "dash" channel (msbot/ui/dashboard_commands.py). Unknown shows "—", a bound or a
-   range exactly as the app reports it; nothing is estimated here (screens/dashboard/stats.ts). HP is the HP tile. */
-function SessionStats({ compact }: { compact?: boolean }) {
-  const d = useDash(); const v = statsView(d);
-  return (
-    <Card className={compact ? "px-3 py-2" : "p-4"}>
-      <div className={cn("flex items-center gap-2 font-semibold", compact ? "mb-1 text-[13px]" : "mb-2 text-[15px]")}>
-        <ChartColumn className={cn("text-primary", compact ? "size-4" : "size-[18px]")} />Session statistics
-        <span className="ml-auto truncate text-[11px] font-normal text-faint">{v.header}</span>
-        {d && d.state !== "idle" && (
-          <button onClick={() => void resetDash()} title="Reset the session statistics"
-            className="flex h-5 shrink-0 items-center gap-1 rounded border border-border bg-card-2 px-1.5 text-[10.5px] font-normal text-muted hover:text-foreground">
-            <RotateCcw className="size-3" />Reset
-          </button>
-        )}
-      </div>
-      <div className={cn("grid gap-x-3 gap-y-0.5", compact ? "grid-cols-3 text-[11.5px]" : "grid-cols-2 text-[12.5px]")}>
-        {v.rows.map((r) => (
-          <div key={r.key} className="flex min-w-0 justify-between gap-2" title={[r.title, r.why].filter(Boolean).join(" - ") || undefined}>
-            <span className="truncate text-muted">{r.label}</span>
-            <span className={cn("truncate tabular-nums", r.faint || r.value === UNKNOWN ? "text-faint" : "font-semibold")}>{r.value}</span>
+    <Card as="section" aria-label="Developer">
+      <button type="button" className="dashboard-dev__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}<Wrench aria-hidden="true" />Developer
+      </button>
+      {open && (
+        <div className="dashboard-dev__body">
+          <div className="dashboard-dev__row">
+            <ModeSelect />
+            {lab && <label className="dashboard-toggle">
+              <Switch checked={snap.geometry} onCheckedChange={(v) => ctl?.setting("geometry", v, "Show map geometry")} aria-label="Show map geometry (lab)" />
+              <Layers aria-hidden="true" width={16} height={16} />Show map geometry (lab)
+            </label>}
+            {lab && <ActionButton label="Calibrate map title..." icon={ScanSearch} cmd="ui.open_dialog" args={{ name: "map_title_wizard" }} />}
           </div>
-        ))}
-      </div>
-      {v.progress !== null && (
-        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-card-2" title="EXP % of this level">
-          <div className="h-full rounded-full bg-primary" style={{ width: `${v.progress * 100}%` }} />
+          <StatChips stats={snap.view.stats} />
+          <dl className="dashboard-dev__table">
+            {snap.view.advanced.length === 0 ? <><dt>Recognition</dt><dd>Nothing to show yet</dd></>
+              : snap.view.advanced.map(([k, v]) => <div key={k} className="contents"><dt>{k}</dt><dd>{v}</dd></div>)}
+          </dl>
         </div>
       )}
-      {v.note && <div className="mt-1 truncate text-[11px] text-warning" title={v.noteTitle ?? undefined}>{v.note}</div>}
     </Card>
   );
 }
 
+/* ------------------------------------------------------------------------------------------------ part boundary */
+/* Review m1: a render error inside a part shows this short message in place of that part; the other parts and the
+   control area (outside every boundary) stay. It stays until the screen is opened again (no automatic retry: a fault
+   that repeats would repeat on every update). The error goes to the page's console. */
+export class PartBoundary extends Component<{ label: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error(`Dashboard: ${this.props.label} could not be shown`, error, info.componentStack);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-part-error">
+        {this.props.label} could not be shown. Start, Stop and the emergency stop still work.
+      </AlertBanner>
+    );
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------ the Dashboard */
 export interface DashboardProps {
   snap: ReceivedSnapshot; model: Model; fresh: Fresh | null; mapData: MapPayload | null; lab: boolean; changeMap: boolean;
-  release: boolean;      // F-13: the customer build has ONE mode (Smart Patrol) - no mode selector
+  release: boolean;      // F-13: the customer build has ONE mode (Smart Patrol) - no developer section
+  stale: boolean;        // the status is stale or silent: the cards are dimmed, the control area and System resources (own freshness) are not
+  compact: boolean;      // the Compact window layout (the internal grid follows the Dashboard's own width)
 }
 
-function HeaderActions({ lab, changeMap }: { lab: boolean; changeMap: boolean }) {
-  return <>
-    {lab && <ActionButton label="Calibrate map title..." icon={ScanSearch} cmd="ui.open_dialog" args={{ name: "map_title_wizard" }} />}
-    {changeMap && <ActionButton label="Change map" icon={Map} cmd="map.change" />}
-  </>;
-}
-
-export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
-  const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
-  const { mapName, setupNote } = mapText(snap); const latched = !!ctl?.latched;
+export function Dashboard({ snap, model, mapData, lab, changeMap, release, stale, compact }: DashboardProps) {
   return (
-    <div className="flex flex-col gap-2.5 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2.5">
-          <h1 className="text-[19px] font-bold leading-tight tracking-tight">Dashboard</h1>
-          {fresh && <FreshPill f={fresh} />}
-          <span className="flex min-w-0 items-center gap-1 truncate text-[12.5px] text-muted">
-            <MapPin className="size-3.5 shrink-0 text-primary" />{mapName}{setupNote && <span className="text-faint"> · {setupNote}</span>}</span>
+    <DsScope className="dashboard-scope km-editor">
+      <div className="dashboard-content" data-cat="dash-panel" data-stale={stale || undefined}>
+        <PartBoundary label="The session figures"><KpiRow /></PartBoundary>
+        <div className="dashboard-primary">
+          <PartBoundary label="Character status"><CharacterCard s={model} /></PartBoundary>
+          <PartBoundary label="Current map">
+            <MapCard snap={snap} model={model} mapData={mapData} changeMap={changeMap} compact={compact} />
+          </PartBoundary>
         </div>
-        <div className="flex flex-wrap gap-1.5"><HeaderActions lab={lab} changeMap={changeMap} /></div>
-      </div>
-
-      <Card className={cn("p-3", HERO[s.tone])}>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <Dot tone={s.tone} className="mt-1.5 size-3 shrink-0" />
-            <div className="min-w-0">
-              <div className={cn("text-[19px] font-bold leading-tight tracking-tight", headText(s.tone))}>{s.title}</div>
-              <div className="text-[12.5px] text-muted">{s.detail}</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            {!release && <ModeSelect compact />}
-            <label className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px]">
-              <Checkbox checked={snap.watching} onCheckedChange={(v) => ctl?.setWatching(v === true)} />I'm watching
-            </label>
-          </div>
+        <div className="dashboard-secondary">
+          <PartBoundary label="Session information"><SessionCard snap={snap} model={model} /></PartBoundary>
+          <PartBoundary label="System resources"><ResourcesCard /></PartBoundary>
+          <PartBoundary label="Recent activity"><ActivityCard log={snap.log} /></PartBoundary>
         </div>
-        {snap.view.stats.length > 0 && <div className="mt-2"><StatChips stats={snap.view.stats} /></div>}
-        <div className="mt-2.5 grid grid-cols-3 gap-2">
-          <StartStop />
-          {latched ? <ResetEstopButton label="Reset e-stop" /> : <EstopButton />}
-        </div>
-        <div className="mt-2"><F12Notice small /></div>
-      </Card>
-
-      <div className="grid grid-cols-2 gap-2 min-[640px]:grid-cols-3">
-        {s.tiles.map((t) => <DenseTile key={t.key} t={t} />)}
+        {!release && <PartBoundary label="The developer section"><DeveloperSection snap={snap} lab={lab} /></PartBoundary>}
+        <ControlArea snap={snap} />
       </div>
-
-      <div className="grid gap-2.5 min-[700px]:grid-cols-[minmax(0,1fr)_260px]">
-        <Card className="px-3 py-2">
-          <div className="mb-1 flex items-center gap-2 text-[13px] font-semibold"><Activity className="size-4 text-primary" />Live activity</div>
-          <LiveActivity log={s.log} compact />
-        </Card>
-        <Card className="flex flex-col px-3 py-2">
-          <div className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold"><Map className="size-4 text-primary" />Current map</div>
-          <MapPreviewCard info={snap.map_preview} data={mapData} height={104} />
-        </Card>
-      </div>
-
-      <SessionStats compact />
-
-      <div className="grid gap-2.5 min-[700px]:grid-cols-2">
-        <SwitchRow icon={Eye} title="Detection overlay" caption="Status HUD on the game window: state, target, monsters seen, picture age, HP and MP. No markers on the game picture."
-          checked={snap.overlay} onChange={(v) => ctl?.setting("overlay", v, "Detection overlay")} />
-        {lab && <SwitchRow icon={Layers} title="Show map geometry (lab)" caption="Static floors and ropes on the minimap (lab only)"
-          checked={snap.geometry} onChange={(v) => ctl?.setting("geometry", v, "Show map geometry")} />}
-      </div>
-      <Card>
-        <button className="flex w-full items-center gap-2 px-3 py-2 text-[13px] font-semibold text-muted hover:text-foreground"
-          onClick={() => setAdvanced(!advanced)}>
-          {advanced ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}Advanced diagnostics
-        </button>
-        {advanced && <AdvancedRows rows={snap.view.advanced} />}
-      </Card>
-    </div>
-  );
-}
-
-export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
-  const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
-  const { mapName, setupNote } = mapText(snap); const latched = !!ctl?.latched;
-  return (
-    <div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4 min-[1100px]:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-[26px] font-bold leading-tight tracking-tight">Dashboard</h1>{fresh && <FreshPill f={fresh} />}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[14px] text-muted">
-            <MapPin className="size-4 text-primary" />{mapName}{setupNote && <span className="text-faint"> · {setupNote}</span>}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2"><HeaderActions lab={lab} changeMap={changeMap} /></div>
-      </div>
-
-      <div className="grid gap-3 min-[1180px]:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="flex min-w-0 flex-col gap-3">
-          <Card className={cn("p-4 min-[1100px]:p-5", HERO[s.tone])}>
-            <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-              <div className="flex items-start gap-3">
-                <Dot tone={s.tone} className="mt-2.5 size-3.5 shadow-[0_0_0_4px_rgba(255,255,255,0.04)]" />
-                <div>
-                  <div className={cn("text-[24px] font-bold leading-tight tracking-tight", headText(s.tone))}>{s.title}</div>
-                  <div className="text-[14px] text-muted">{s.detail}</div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                {!release && <div className="flex items-center gap-2">
-                  <span className="text-[13px] text-muted">Mode</span>
-                  <ModeSelect />
-                </div>}
-                <label className="flex items-center gap-2 text-[13.5px]">
-                  <Checkbox checked={snap.watching} onCheckedChange={(v) => ctl?.setWatching(v === true)} />I'm watching the game
-                </label>
-              </div>
-            </div>
-            {snap.view.stats.length > 0 && <div className="mt-3"><StatChips stats={snap.view.stats} /></div>}
-            <div className="mt-4 grid gap-2.5 min-[700px]:grid-cols-3">
-              <StartStop big />
-              {latched ? <ResetEstopButton big className="text-foreground" /> : <EstopButton big />}
-            </div>
-            <div className="mt-3"><F12Notice /></div>
-          </Card>
-
-          <div className="grid grid-cols-2 gap-3 min-[1100px]:grid-cols-3">
-            {s.tiles.map((t) => <StatusTile key={t.key} t={t} />)}
-          </div>
-
-          <div className="grid gap-3 min-[900px]:grid-cols-2">
-            <SwitchRow icon={Eye} title="Detection overlay" caption="Status HUD on the game window: state, target, monsters seen, picture age, HP and MP. No markers on the game picture."
-              checked={snap.overlay} onChange={(v) => ctl?.setting("overlay", v, "Detection overlay")} />
-            {lab && <SwitchRow icon={Layers} title="Show map geometry (lab)" caption="Static floors and ropes on the minimap (lab only)"
-              checked={snap.geometry} onChange={(v) => ctl?.setting("geometry", v, "Show map geometry")} />}
-          </div>
-
-          <Card>
-            <button className="flex w-full items-center gap-2 px-4 py-3 text-[14px] font-semibold text-muted hover:text-foreground"
-              onClick={() => setAdvanced(!advanced)}>
-              {advanced ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}Advanced diagnostics
-            </button>
-            {advanced && <AdvancedRows rows={snap.view.advanced} />}
-          </Card>
-        </div>
-
-        {/* right column: current map, session statistics, live activity (below the page on small windows) */}
-        <div className="grid gap-3 min-[700px]:grid-cols-2 min-[1180px]:grid-cols-1 min-[1180px]:content-start">
-          <Card className="p-4">
-            <div className="mb-3 flex items-center gap-2 text-[15px] font-semibold"><Map className="size-[18px] text-primary" />Current map</div>
-            <MapPreviewCard info={snap.map_preview} data={mapData} height={170} />
-          </Card>
-          <SessionStats />
-          <Card className="p-4">
-            <div className="mb-2 flex items-center gap-2 text-[15px] font-semibold"><Activity className="size-[18px] text-primary" />Live activity</div>
-            <LiveActivity log={s.log} />
-          </Card>
-        </div>
-      </div>
-    </div>
+    </DsScope>
   );
 }
