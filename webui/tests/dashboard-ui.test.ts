@@ -5,11 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { UNKNOWN, characterView, kpiView, normalizeDash, remainingView } from "../src/screens/dashboard/stats.ts";
-import { MINI_GRID, READINESS_NOT_CHECKED, ReadinessAsker, readinessStatus, type AskerIO, type ReadinessLine,
-  type ReadinessVerdict } from "../src/screens/dashboard/honesty.ts";
+import { AS_OF_STOP, UNKNOWN, characterView, kpiView, normalizeDash, remainingView } from "../src/screens/dashboard/stats.ts";
+import { DESKTOP_TILES, MINI_GRID, READINESS_NOT_CHECKED, ReadinessAsker, readinessStatus, type AskerIO, type ReadinessLine,
+  type ReadinessVerdict, miniNotes, tileNotes } from "../src/screens/dashboard/honesty.ts";
 import { ACTIVITY_MAX, activityEvent, mergeActivity } from "../src/screens/dashboard/activity.ts";
-import { MEASURING, ResourcesSwitch, memoryText, normalizeResources, resourcesView } from "../src/screens/dashboard/resources.ts";
+import { MEASURING, ResourcesSwitch, memoryText, normalizeResources, refusedResources, resourcesView } from "../src/screens/dashboard/resources.ts";
+import { LIFT_CLASS, LIFT_VAR, liftPx } from "../src/screens/dashboard/estop-lift.ts";
 
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
 const code = (rel: string) => read(rel).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/[^\n]*/g, "$1");
@@ -59,10 +60,24 @@ test("KPI cards: the four figures; unknown is '—', a lower bound '≥n' with i
 });
 
 test("character: level and EXP progress only from the status bar's reads; the amount only when present", () => {
-  assert.deepEqual(characterView(null), { level: UNKNOWN, expPct: UNKNOWN, expAmount: null, progress: null });
+  assert.deepEqual(characterView(null), { level: UNKNOWN, expPct: UNKNOWN, expAmount: null, progress: null, asOf: null });
   const c = characterView(normalizeDash(RUN));
   assert.equal(c.level, "37"); assert.equal(c.expAmount, "123,456 EXP"); assert.ok(Math.abs(c.progress! - 0.456) < 1e-9);
+  assert.equal(c.asOf, null);                                             // running: current reads, no label
   assert.equal(characterView(normalizeDash({ ...RUN, exp: null })).expAmount, null);
+});
+
+/* review m6: after Stop the level and the EXP bar keep their last reads, labelled; the values are unchanged */
+test("character: after Stop the level and EXP are labelled 'as of Stop' (same values); nothing read, no label", () => {
+  const run = characterView(normalizeDash(RUN)); const stopped = characterView(normalizeDash({ ...RUN, state: "stopped" }));
+  assert.equal(stopped.asOf, AS_OF_STOP);
+  assert.deepEqual({ ...stopped, asOf: null }, run);
+  assert.equal(characterView(normalizeDash({ ...IDLE, state: "stopped" })).asOf, null);
+  for (const f of ["src/screens/dashboard.tsx", "src/screens/mini.tsx"]) {
+    const t = code(f);
+    assert.match(t, /\{c\.asOf && <small className="dashboard-asof">\{c\.asOf\}<\/small>\}/, f);
+    assert.match(t, /label=\{c\.asOf \? `EXP · \$\{c\.asOf\}` : "EXP"\}/, f);
+  }
 });
 
 /* ---------------------------------------------------------------------------------------------- remaining time */
@@ -184,11 +199,75 @@ test("System Resources: sampling is asked only while the card is shown and the p
   assert.equal(sent.length, 4);                                           // never switched on: nothing to switch off
   const hook = code("src/screens/dashboard/use-resources.ts");
   assert.match(hook, /document\.addEventListener\("visibilitychange", onVis\)/);
-  assert.match(hook, /return \(\) => \{ document\.removeEventListener\("visibilitychange", onVis\); sw\.update\(false, false\); off\(\); \};/);
+  assert.match(hook, /return \(\) => \{ alive = false; document\.removeEventListener\("visibilitychange", onVis\); sw\.update\(false, false\); off\(\); \};/);
   assert.doesNotMatch(hook, /setInterval|replay: true/);                  // no page-side polling, no old reading replayed
   // only the Desktop / Compact card mounts it; the Mini never does
   assert.match(code("src/screens/dashboard.tsx"), /const v = resourcesView\(useResources\(\)\);/);
   assert.doesNotMatch(code("src/screens/mini.tsx"), /useResources|ResourcesCard|resources/);
+});
+
+/* review m5: a refused or unanswered dash.resources never leaves "Measuring..." on screen */
+test("System Resources: a refused or unanswered request to measure is said, with the app's reason", () => {
+  const v = resourcesView(refusedResources("open a map first"));
+  assert.deepEqual([v.cpu, v.ram, v.cpuSub, v.cpuBar], [UNKNOWN, UNKNOWN, "Not measured: open a map first", null]);
+  assert.equal(resourcesView(refusedResources("  ")).cpuSub, "Not measured: no reason given");
+  assert.equal(resourcesView(refusedResources("no reply from the app")).ramSub, "Not measured: no reply from the app");
+  assert.notEqual(v.cpu, MEASURING);
+  // a later reading replaces it (the push is normalised as before)
+  assert.equal(resourcesView(normalizeResources({ on: true, available: true, cpu_pct: 1, ram_mb: 10, processes: 2, cpus: 4 })).cpu, "1.0%");
+  const hook = code("src/screens/dashboard/use-resources.ts");
+  assert.match(hook, /send\(RESOURCES_CMD, \{ on \}\)\.then\(\(reply\) => \{ if \(on && alive && !reply\.ok\) setR\(refusedResources\(reply\.detail\)\); \}\)/);
+});
+
+/* ---------------------------------------------------------------------------------------------- floating layers (B1) */
+test("floating layers: the update notice and the toasts are kept above the Dashboard's and the Mini's control row", () => {
+  assert.equal(liftPx(700, 800), 100); assert.equal(liftPx(699.2, 800), 101); assert.equal(liftPx(900, 800), 0);
+  assert.equal(LIFT_VAR, "--dashboard-estop-lift"); assert.equal(LIFT_CLASS, "dashboard-estop-lift");
+  const lift = code("src/screens/dashboard/estop-lift.ts");
+  assert.match(lift, /closest<HTMLElement>\("\[data-estop-zone\]"\)/);                 // it measures the e-stop row itself
+  assert.match(lift, /root\.classList\.remove\(LIFT_CLASS\);\s*root\.style\.removeProperty\(LIFT_VAR\);/);  // gone on unmount
+  // both control rows publish it, from inside their [data-estop-zone]
+  const dash = code("src/screens/dashboard.tsx");
+  assert.match(dash, /useEstopLift\(row\);/); assert.match(dash, /<div className="dashboard-controls" ref=\{row\}>/);
+  const mini = code("src/screens/mini.tsx");
+  assert.match(mini, /useEstopLift\(controls\);/);
+  assert.match(mini, /<div className="mini-dashboard__controls" role="region" aria-label="Controls" data-estop-zone="" ref=\{controls\}>/);
+  // the two layers are found by their wrappers (screens/update is not edited)
+  const app = code("src/App.tsx");
+  assert.match(app, /\{UpdatePlugin && <div id="app-update"><UpdatePlugin \/><\/div>\}/);
+  assert.match(app, /<div id="app-toasts"><Toaster \/><\/div>/);
+  const css = read("src/screens/dashboard/dashboard.css");
+  assert.match(css, /\.dashboard-estop-lift #app-update > div \{\s*bottom: calc\(var\(--dashboard-estop-lift\) \+ var\(--ds-space-2\)\);\s*\}/);
+  assert.match(css, /\.dashboard-estop-lift #app-toasts > div \{\s*max-height: calc\(100% - var\(--dashboard-estop-lift\) - var\(--ds-space-4\)\);\s*overflow: hidden;\s*\}/);
+});
+
+/* ---------------------------------------------------------------------------------------------- the Mini's labels (m2) */
+test("Mini controls: no button narrower than its label; a narrow window puts the Emergency stop on its own line", () => {
+  const css = read("src/screens/dashboard/dashboard.css");
+  assert.match(css, /\.mini-dashboard__controls \{\s*display: flex;\s*flex: none;\s*flex-wrap: wrap;/);
+  assert.match(css, /\.mini-dashboard__controls \.ds-btn \{\s*flex: 1 1 0;\s*min-width: max-content;/);
+  assert.match(css, /\.mini-dashboard__controls > \.ds-btn:last-child \{\s*flex-grow: 1\.4;\s*\}/);
+  // the shared button keeps its own label rule (W1 item R-7 owns it)
+  assert.match(code("src/components/controls.tsx"), /<AlertTriangle \/><span className="truncate">\{label\}<\/span>/);
+});
+
+/* ---------------------------------------------------------------------------------------------- tile problems (m3) */
+test("tile problems: the Desktop lists the problems of the tiles it does not show, by the Mini's rule", () => {
+  const t = (key: string, title: string, value: string, tone: "ok" | "warn" | "bad" | "idle" | "info") => ({ key, title, value, tone });
+  const tiles = [t("game", "Game", "Not connected", "warn"), t("character", "Character", "Not visible", "warn"),
+    t("monsters", "Monsters", UNKNOWN, "idle"), t("hp", "HP", UNKNOWN, "idle"), t("map", "Map check", "Different map", "warn"),
+    t("area", "Smart Patrol", "Cosmic client only", "bad")];
+  assert.deepEqual(DESKTOP_TILES, ["game", "character", "hp", "map"]);
+  assert.deepEqual(tileNotes(tiles, DESKTOP_TILES), [{ tone: "warn", text: "Smart Patrol: Cosmic client only" }]);
+  const both = [...tiles.slice(0, 5), t("monsters", "Monsters", "Not readable", "warn"), tiles[5]];
+  assert.deepEqual(tileNotes(both, DESKTOP_TILES), [{ tone: "warn", text: "Monsters: Not readable · Smart Patrol: Cosmic client only" }]);
+  assert.deepEqual(tileNotes(tiles.map((x) => ({ ...x, tone: "ok" as const })), DESKTOP_TILES), []);
+  // one rule: the Mini's tile part is the same function over its own grid
+  const mini = miniNotes({ tone: "info", detail: "x", tiles }, false);
+  assert.deepEqual(mini, tileNotes(tiles, MINI_GRID));
+  const dash = code("src/screens/dashboard.tsx");
+  assert.match(dash, /const notes = tileNotes\(s\.tiles, DESKTOP_TILES\);/);
+  assert.match(dash, /\{notes\.map\(\(n\) => \(\s*<AlertBanner key=\{n\.text\} tone="warning" icon=\{TriangleAlert\} role="status" className="dashboard-readiness">\{n\.text\}<\/AlertBanner>/);
 });
 
 /* ---------------------------------------------------------------------------------------------- one emergency stop */
@@ -235,7 +314,18 @@ test("scope: no Mesos, no kill count, no mock values; no animation, transition, 
   // the owner's grid (B.2), verbatim
   assert.match(css, /\.dashboard-kpis \{\s*display: grid;\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);\s*gap: 16px;\s*\}/);
   assert.match(css, /\.dashboard-controls \{\s*display: grid;\s*grid-template-columns:\s*minmax\(0, 1fr\)\s*minmax\(0, 1fr\)\s*minmax\(0, 1\.4fr\);\s*gap: 12px;\s*\}/);
-  // developer items only in a development build, after the controls
+  // developer items only in a development build, BEFORE the controls (review B2: the control area is the last row, so
+  // an expanded developer section can never push the sticky bar's e-stop off screen); every card row inside a
+  // PartBoundary (review m1), the control area outside all of them
   const dash = code("src/screens/dashboard.tsx");
-  assert.match(dash, /<ControlArea snap=\{snap\} \/>\s*\{!release && <DeveloperSection snap=\{snap\} lab=\{lab\} \/>\}/);
+  assert.match(dash, /\{!release && <PartBoundary label="The developer section"><DeveloperSection snap=\{snap\} lab=\{lab\} \/><\/PartBoundary>\}\s*<ControlArea snap=\{snap\} \/>\s*<\/div>\s*<\/DsScope>/);
+  const body = dash.slice(dash.indexOf('<div className="dashboard-content"'), dash.indexOf("<ControlArea snap={snap} />"));
+  assert.equal(body.match(/<PartBoundary /g)?.length, 4);
+  assert.equal(body.match(/<\/PartBoundary>/g)?.length, 4);
+  for (const part of ["<KpiRow />", '<div className="dashboard-primary">', '<div className="dashboard-secondary">']) {
+    const at = body.indexOf(part); assert.ok(at > 0, part);
+    assert.ok(body.lastIndexOf("<PartBoundary ", at) > body.lastIndexOf("</PartBoundary>", at), `${part} is inside a boundary`);
+  }
+  assert.match(dash, /export class PartBoundary extends Component/);
+  assert.match(dash, /static getDerivedStateFromError\(\) \{ return \{ failed: true \}; \}/);
 });

@@ -609,15 +609,49 @@
 .mini-dashboard-scope [data-stat="exp_h"] { --dashboard-kpi-accent: var(--dashboard-rate-accent); }
 .mini-dashboard-scope [data-stat="levels"] { --dashboard-kpi-accent: var(--dashboard-levels-accent); }
 .mini-dashboard-scope [data-stat="duration"] { --dashboard-kpi-accent: var(--dashboard-duration-accent); }
-/* one bottom row: Start, Stop and the one Emergency stop (or its Reset), always visible */
+/* one bottom row: Start, Stop and the one Emergency stop (or its Reset), always visible. Review m2: the Emergency stop
+   labels stay fully readable (owner's binding decision). Each button is at least as wide as its own label and the row
+   shares the rest 1 : 1 : 1.4 as before; a window too narrow for the three puts the last one (the Emergency stop or its
+   Reset) on its own full-width line instead of cutting a label. */
 .mini-dashboard__controls {
-  display: grid;
+  display: flex;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  flex-wrap: wrap;
   gap: var(--ds-space-2);
 }
 .mini-dashboard__controls .ds-btn {
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: max-content;
   min-height: 36px;
   padding: 0 var(--ds-space-2);
+}
+.mini-dashboard__controls > .ds-btn:last-child {
+  flex-grow: 1.4;
+}
+/* review m1: a part that could not be shown keeps the control row at the bottom of the window */
+.mini-dashboard > .dashboard-part-error {
+  margin-bottom: auto;
+}
+
+/* ------------------------------------------------------------------------------------------------ as of Stop */
+/* review m6: after Stop, the level and the EXP bar are the last reads of the session, labelled so */
+.dashboard-asof {
+  margin-left: var(--ds-space-2);
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-regular);
+  color: var(--ds-text-secondary);
+}
+
+/* ------------------------------------------------------------------------------------------------ floating layers */
+/* Review B1: while the Dashboard's or the Mini's control row is mounted (the document element carries the class
+   dashboard-estop-lift and --dashboard-estop-lift, the distance from the row's top edge to the window's bottom;
+   ./estop-lift.ts), the update notice (App.tsx #app-update, its fixed card; screens/update is not edited) sits above
+   the row, and the toast stack (App.tsx #app-toasts) ends above it, so neither covers the Emergency stop. Without the
+   class both are exactly where they always were. */
+.dashboard-estop-lift #app-update > div {
+  bottom: calc(var(--dashboard-estop-lift) + var(--ds-space-2));
+}
+.dashboard-estop-lift #app-toasts > div {
+  max-height: calc(100% - var(--dashboard-estop-lift) - var(--ds-space-4));
+  overflow: hidden;
 }

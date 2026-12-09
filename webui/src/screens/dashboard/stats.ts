@@ -248,10 +248,14 @@ export function kpiView(d: DashState | null, silence: Silence | null = null): Kp
 }
 
 /** The character's level and EXP progress (the status bar's latest confirmed reads; shown while a session has figures). */
-export interface CharacterView { level: string; expPct: string; expAmount: string | null; progress: number | null }
+export interface CharacterView { level: string; expPct: string; expAmount: string | null; progress: number | null; asOf: string | null }
+/* After Stop the level and the EXP bar keep their last confirmed reads (the session's figures are kept), beside the live
+   HP / MP: they are labelled with when they were read (review m6). The values are unchanged. */
+export const AS_OF_STOP = "as of Stop";
 export function characterView(d: DashState | null): CharacterView {
   return { level: levelText(d), expPct: pctText(d), expAmount: d && d.exp !== null ? `${grouped(d.exp)} EXP` : null,
-           progress: d && d.exp_pct !== null ? Math.max(0, Math.min(1, d.exp_pct / 100)) : null };
+           progress: d && d.exp_pct !== null ? Math.max(0, Math.min(1, d.exp_pct / 100)) : null,
+           asOf: d && d.state === "stopped" && (d.level !== null || d.exp_pct !== null) ? AS_OF_STOP : null };
 }
 
 /** Session Information's remaining time, only from a real limit: the running Smart Patrol input run's own limit and

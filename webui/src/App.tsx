@@ -181,9 +181,11 @@ export default function App() {
       </div>
       {/* the setup wizard (0.1.3 W2) shows over the page once the account allows a session; inert under a prompt */}
       <div id="app-plugins">{Plugin && <Plugin />}<Onboarding /></div>
+      {/* the update notice and the toasts keep above the Dashboard's and the Mini's Emergency stop while either is shown
+          (screens/dashboard/estop-lift.ts, dashboard.css: these two wrappers are how it finds them) */}
       {UpdatePlugin && <div id="app-update"><UpdatePlugin /></div>}
       <PromptHost footer={choosing ? undefined : <ModalFooter latched={!!snap?.view.estop} />} />
-      <Toaster />
+      <div id="app-toasts"><Toaster /></div>
     </CtlCtx.Provider>
   );
 }

@@ -12,8 +12,13 @@
    snapshot (headline, tiles under the 0.8 s rule, MP, log), the "dash" session statistics, dash.readiness, the pages
    channel (profile, calibration, run limit), the map preview and the "resources" channel. Unknown is "—" or a labelled
    bound, never 0; nothing is estimated or invented. Each figure appears once. Development builds only: one collapsed
-   "Developer" section after the controls (mode, lab switches, run counters, recognition rows). */
-import { memo, useEffect, useState } from "react";
+   "Developer" section BEFORE the controls (review B2: the control area is always the last row, so the sticky bar can
+   never scroll away with an expanded section under it; mode, lab switches, run counters, recognition rows).
+
+   The control area is never removed by a card: the card rows render inside a PartBoundary (review m1), which shows a
+   short message in place of a row whose render failed. The update notice and the toast stack are kept above the
+   control area (review B1; ./dashboard/estop-lift.ts). */
+import { Component, memo, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Clock, Gauge, Gamepad2, History, Layers, ListChecks, Map, Plug, RotateCcw, ScanSearch,
   Sparkles, Timer, TrendingUp, TriangleAlert, Trophy, Unplug, UserRound, Wrench } from "lucide-react";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
@@ -32,6 +37,8 @@ import type { MapPayload, ReceivedSnapshot, Tone } from "@/bridge/types";
 import { usePages } from "@/bridge/hooks";
 import { mapText, type Model, type Tile } from "./dashboard-model";
 import { mergeActivity, type ActivityEvent } from "./dashboard/activity";
+import { useEstopLift } from "./dashboard/estop-lift";
+import { DESKTOP_TILES, tileNotes } from "./dashboard/honesty";
 import { UNKNOWN, characterView, kpiView, remainingView, withState, type KpiKey } from "./dashboard/stats";
 import { resourcesView } from "./dashboard/resources";
 import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
@@ -126,7 +133,8 @@ function CharacterCard({ s }: { s: Model }) {
         <span className="dashboard-character__art"><ProductMark /></span>
         <div className="dashboard-character__who">
           <span className="dashboard-character__level" data-unknown={c.level === UNKNOWN || undefined}
-            title={idle ? "Read from the game's status bar while farming" : undefined}>Level {c.level}</span>
+            title={idle ? "Read from the game's status bar while farming" : undefined}>Level {c.level}
+            {c.asOf && <small className="dashboard-asof">{c.asOf}</small>}</span>
           <div className="dashboard-badges">
             {detect && <StatusBadge tone={badgeTone(detect)} tip={detect.sub || undefined}>
               {withState("Character", detect.kind, detect.value)}: {detect.value}</StatusBadge>}
@@ -137,7 +145,7 @@ function CharacterCard({ s }: { s: Model }) {
       <div className="dashboard-character__bars">
         <TileMeter kind="hp" label="HP" t={s.tiles.find((t) => t.key === "hp")} />
         <TileMeter kind="mp" label="MP" t={s.mp} />
-        <Meter kind="exp" label="EXP" value={c.expPct} progress={silence.silent ? null : c.progress} sub={expSub} />
+        <Meter kind="exp" label={c.asOf ? `EXP · ${c.asOf}` : "EXP"} value={c.expPct} progress={silence.silent ? null : c.progress} sub={expSub} />
       </div>
     </Card>
   );
@@ -190,6 +198,7 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
   const limit = remainingView(d, snap.view.farming, snap.mode === "smart_patrol" ? pages?.farming?.smart_patrol?.minutes : null);
   const latched = !!snap.view.estop;
   const [rWord, rTone, rSub] = latched ? READY_LATCHED : READY[ready.state];
+  const notes = tileNotes(s.tiles, DESKTOP_TILES);           // the Mini's rule (review m3): area, monsters
   return (
     <Card as="section" className="dashboard-card" aria-labelledby="dash-session">
       <CardHeader icon={ListChecks} id="dash-session" title="Session information" />
@@ -203,6 +212,9 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
       {!latched && ready.state === "not_ready" && ready.detail && (
         <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{ready.detail}</AlertBanner>
       )}
+      {notes.map((n) => (
+        <AlertBanner key={n.text} tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{n.text}</AlertBanner>
+      ))}
     </Card>
   );
 }
@@ -260,9 +272,11 @@ function ControlArea({ snap }: { snap: ReceivedSnapshot }) {
   const ctl = useCtl(); const d = useDash();
   const latched = !!ctl?.latched; const connected = !!ctl?.connected;
   const noFigures = !d || d.state === "idle";
+  const row = useRef<HTMLDivElement>(null);
+  useEstopLift(row);                                         // B1: the update notice and the toasts stay above this bar
   return (
     <StickyActionBar className="dashboard-controlbar" role="region" aria-label="Controls" data-estop-zone="">
-      <div className="dashboard-controls">
+      <div className="dashboard-controls" ref={row}>
         <StartStop big />
         {latched ? <ResetEstopButton big label="Reset emergency stop" /> : <EstopButton big label="Emergency stop (F12)" />}
       </div>
@@ -332,6 +346,26 @@ function DeveloperSection({ snap, lab }: { snap: ReceivedSnapshot; lab: boolean 
   );
 }
 
+/* ------------------------------------------------------------------------------------------------ part boundary */
+/* Review m1: a render error inside a card row shows this short message in place of that row; the other rows and the
+   control area (outside every boundary) stay. It stays until the screen is opened again (no automatic retry: a fault
+   that repeats would repeat on every update). The error goes to the page's console. */
+export class PartBoundary extends Component<{ label: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error(`Dashboard: ${this.props.label} could not be shown`, error, info.componentStack);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-part-error">
+        {this.props.label} could not be shown. Start, Stop and the emergency stop still work.
+      </AlertBanner>
+    );
+  }
+}
+
 /* ------------------------------------------------------------------------------------------------ the Dashboard */
 export interface DashboardProps {
   snap: ReceivedSnapshot; model: Model; fresh: Fresh | null; mapData: MapPayload | null; lab: boolean; changeMap: boolean;
@@ -344,18 +378,22 @@ export function Dashboard({ snap, model, mapData, lab, changeMap, release, stale
   return (
     <DsScope className="dashboard-scope km-editor">
       <div className="dashboard-content" data-stale={stale || undefined}>
-        <KpiRow />
-        <div className="dashboard-primary">
-          <CharacterCard s={model} />
-          <MapCard snap={snap} model={model} mapData={mapData} changeMap={changeMap} compact={compact} />
-        </div>
-        <div className="dashboard-secondary">
-          <SessionCard snap={snap} model={model} />
-          <ResourcesCard />
-          <ActivityCard log={snap.log} />
-        </div>
+        <PartBoundary label="The session figures"><KpiRow /></PartBoundary>
+        <PartBoundary label="Character status and Current map">
+          <div className="dashboard-primary">
+            <CharacterCard s={model} />
+            <MapCard snap={snap} model={model} mapData={mapData} changeMap={changeMap} compact={compact} />
+          </div>
+        </PartBoundary>
+        <PartBoundary label="Session information, System resources and Recent activity">
+          <div className="dashboard-secondary">
+            <SessionCard snap={snap} model={model} />
+            <ResourcesCard />
+            <ActivityCard log={snap.log} />
+          </div>
+        </PartBoundary>
+        {!release && <PartBoundary label="The developer section"><DeveloperSection snap={snap} lab={lab} /></PartBoundary>}
         <ControlArea snap={snap} />
-        {!release && <DeveloperSection snap={snap} lab={lab} />}
       </div>
     </DsScope>
   );

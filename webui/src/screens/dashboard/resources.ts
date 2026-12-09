@@ -4,7 +4,8 @@
    - CPU: the app's process and its Qt WebEngine processes, CPU time used between two samples / the time between them /
      the number of logical processors (the Task Manager convention: 100 % = the whole machine).
    - RAM: the sum of their private memory (Private Bytes): shared pages are not counted, so nothing is counted twice.
-   The first CPU figure needs two samples ("Measuring..."); nothing is estimated here.
+   The first CPU figure needs two samples ("Measuring..."); nothing is estimated here. When the app refuses or does not
+   answer the request to measure (dash.resources), the card says so (review m5) instead of "Measuring...".
 
    Pure (no React, no bridge): unit-tested in webui/tests/dashboard-ui.test.ts. */
 
@@ -13,6 +14,7 @@ export const RESOURCES_CMD = "dash.resources";
 
 export interface ResourcesState {
   on: boolean;                       // the sampler runs (the card asked for it)
+  refused?: boolean;                 // the request to measure was refused or not answered (reason: the app's reply)
   available: boolean | null;         // null: off or no reading yet
   cpu_pct: number | null; ram_mb: number | null; processes: number | null; cpus: number | null;
   interval_s: number | null; reason: string | null;
@@ -29,6 +31,12 @@ export function normalizeResources(raw: unknown): ResourcesState | null {
   return { on: r.on, available: typeof r.available === "boolean" ? r.available : null, cpu_pct: num(r.cpu_pct),
            ram_mb: num(r.ram_mb), processes: num(r.processes), cpus: num(r.cpus), interval_s: num(r.interval_s),
            reason: typeof r.reason === "string" && r.reason ? r.reason : null };
+}
+
+/** The card's state after the app refused (or did not answer) the request to switch the measurement on. */
+export function refusedResources(detail: string | null | undefined): ResourcesState {
+  return { on: false, refused: true, available: false, cpu_pct: null, ram_mb: null, processes: null, cpus: null,
+           interval_s: null, reason: typeof detail === "string" && detail.trim() ? detail.trim() : "no reason given" };
 }
 
 /** Sends the wanted state only when it changes (pure; use-resources.ts wires it to the page). */
@@ -60,6 +68,10 @@ export function memoryText(mb: number): string {
 /** The card's text. r null: nothing from the app yet (the card has just asked). */
 export function resourcesView(r: ResourcesState | null): ResourcesView {
   const every = `Sampled every ${Math.round(r?.interval_s ?? 5)} s while this card is shown`;
+  if (r?.refused) {
+    const why = `Not measured: ${r.reason ?? "no reason given"}`;
+    return { cpu: "—", cpuSub: why, cpuBar: null, ram: "—", ramSub: why, note: "Measured only when the app accepts the request" };
+  }
   if (!r || !r.on || r.available === null) {
     return { cpu: MEASURING, cpuSub: "Share of the whole processor", cpuBar: null, ram: MEASURING, ramSub: "Private memory",
              note: every };

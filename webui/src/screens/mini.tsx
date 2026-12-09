@@ -5,10 +5,14 @@
      banner, the status detail when bad / warning or latched, every problem of a reading the Mini does not show itself),
      then two columns: the level and the HP / MP / EXP bars | EXP gained, EXP per hour, levels gained, duration.
    - One bottom row that never scrolls: Start, Stop and the ONE Emergency stop (F12), or its Reset when latched. The
-     window header has no other emergency stop button on the Mini (App.tsx).
+     window header has no other emergency stop button on the Mini (App.tsx). Its labels are never cut (review m2): each
+     button is at least as wide as its label, and a window too narrow for the row puts the Emergency stop on its own
+     full-width line (dashboard.css). The update notice and the toasts stay above the row (review B1,
+     ./dashboard/estop-lift.ts); a render error in the middle part leaves the row in place (review m1, PartBoundary).
    Not on the Mini: CPU / RAM, map art, the activity list, developer items.
    Data and honesty rules as on the Desktop Dashboard (./dashboard.tsx): unknown is "—", a reading that is not current
    names its state and has no bar fill, a silent "dash" channel keeps the figures dimmed. */
+import { useRef } from "react";
 import { OctagonX, TriangleAlert } from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -18,7 +22,8 @@ import { EstopButton, ResetEstopButton, StartStop, useCtl } from "@/components/c
 import type { Fresh } from "@/components/status";
 import type { ReceivedSnapshot } from "@/bridge/types";
 import { mapText, type Model } from "./dashboard-model";
-import { Meter, TileMeter } from "./dashboard";
+import { Meter, PartBoundary, TileMeter } from "./dashboard";
+import { useEstopLift } from "./dashboard/estop-lift";
 import { miniNotes, miniSections } from "./dashboard/honesty";
 import { UNKNOWN, characterView, kpiView } from "./dashboard/stats";
 import { useDash, useDashSilence } from "./dashboard/use-dash";
@@ -35,10 +40,11 @@ function MiniVitals({ s, stale }: { s: Model; stale: boolean }) {
   const d = useDash(); const silence = useDashSilence(); const c = characterView(d);
   return (
     <Card variant="inset" as="section" className="mini-dashboard__panel" aria-label="Character" data-stale={stale || undefined}>
-      <span className="mini-dashboard__level" data-unknown={c.level === UNKNOWN || undefined}>Level {c.level}</span>
+      <span className="mini-dashboard__level" data-unknown={c.level === UNKNOWN || undefined}>Level {c.level}
+        {c.asOf && <small className="dashboard-asof">{c.asOf}</small>}</span>
       <TileMeter kind="hp" label="HP" t={s.tiles.find((t) => t.key === "hp")} />
       <TileMeter kind="mp" label="MP" t={s.mp} />
-      <Meter kind="exp" label="EXP" value={c.expPct} progress={silence.silent ? null : c.progress} />
+      <Meter kind="exp" label={c.asOf ? `EXP · ${c.asOf}` : "EXP"} value={c.expPct} progress={silence.silent ? null : c.progress} />
     </Card>
   );
 }
@@ -63,6 +69,8 @@ function MiniSession({ stale }: { stale: boolean }) {
 export function MiniView({ s, snap, stale, fresh }: { s: Model; snap: ReceivedSnapshot; stale: string | null; fresh: Fresh | null }) {
   const c = useCtl(); const latched = !!c?.latched;
   const notes = miniNotes(s, latched);                    // in full, also while stale (G4)
+  const controls = useRef<HTMLDivElement>(null);
+  useEstopLift(controls);                                 // B1: the update notice and the toasts stay above the row
   const game = s.tiles.find((t) => t.key === "game");
   const { mapShort } = mapText(snap);
   const f = fresh ? FRESH[fresh.kind] : null;
@@ -80,16 +88,18 @@ export function MiniView({ s, snap, stale, fresh }: { s: Model; snap: ReceivedSn
             </span>
           </div>
         </header>
-        <div className="mini-dashboard__scroll">
-          {miniSections(!!stale, notes).map((x, i) => x.kind === "stale"
-            ? <AlertBanner key="stale" tone="warning" icon={TriangleAlert} role="alert">{stale}</AlertBanner>
-            : x.kind === "grid" ? <MiniVitals key="grid" s={s} stale={!!stale} />
-            : x.kind === "session" ? <MiniSession key="session" stale={!!stale} />
-            : x.note.tone === "bad"
-              ? <AlertBanner key={i} tone="danger" icon={OctagonX} role="alert">{x.note.text}</AlertBanner>
-              : <AlertBanner key={i} tone="warning" icon={TriangleAlert} role="status">{x.note.text}</AlertBanner>)}
-        </div>
-        <div className="mini-dashboard__controls" role="region" aria-label="Controls" data-estop-zone="">
+        <PartBoundary label="The Mini Dashboard's readings">
+          <div className="mini-dashboard__scroll">
+            {miniSections(!!stale, notes).map((x, i) => x.kind === "stale"
+              ? <AlertBanner key="stale" tone="warning" icon={TriangleAlert} role="alert">{stale}</AlertBanner>
+              : x.kind === "grid" ? <MiniVitals key="grid" s={s} stale={!!stale} />
+              : x.kind === "session" ? <MiniSession key="session" stale={!!stale} />
+              : x.note.tone === "bad"
+                ? <AlertBanner key={i} tone="danger" icon={OctagonX} role="alert">{x.note.text}</AlertBanner>
+                : <AlertBanner key={i} tone="warning" icon={TriangleAlert} role="status">{x.note.text}</AlertBanner>)}
+          </div>
+        </PartBoundary>
+        <div className="mini-dashboard__controls" role="region" aria-label="Controls" data-estop-zone="" ref={controls}>
           <StartStop small />
           {latched ? <ResetEstopButton small label="Reset emergency stop" /> : <EstopButton small label="Emergency stop (F12)" />}
         </div>

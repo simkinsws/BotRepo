@@ -132,9 +132,22 @@ export function miniNotes(s: { tone: Tone; detail: string; tiles: NoteTile[] }, 
   if ((latched || s.tone === "bad" || s.tone === "warn") && s.detail.trim()) {
     notes.push({ tone: latched || s.tone === "bad" ? "bad" : "warn", text: s.detail });
   }
-  const warnings = s.tiles.filter((t) => (t.tone === "warn" || t.tone === "bad") && !MINI_GRID.includes(t.key));
-  if (warnings.length) notes.push({ tone: "warn", text: warnings.map((t) => `${t.title}: ${t.value}`).join(" · ") });
-  return notes;
+  return [...notes, ...tileNotes(s.tiles, MINI_GRID)];
+}
+
+/* The tiles the Desktop / Compact Dashboard shows itself (review m3, 2026-12-09): the game connection (Session
+   information), the character (its badge), HP (its bar) and the map check (Current map). The problems of the OTHER
+   tiles (the Smart Patrol area: "Cosmic client only", "No map geometry", the farm loop's edges; Monsters) are listed in
+   Session information, chosen and worded by the same rule as the Mini's (tileNotes). The status detail is not repeated
+   there: the Desktop shows it in the Activity row. */
+export const DESKTOP_TILES = ["game", "character", "hp", "map"];
+
+/** The problems (WARN / BAD) of the tiles a view does not show itself, as ONE message in the tiles' order, in full.
+    Python's tone decides: a reading that is only paused, stale or unavailable is IDLE (status_view._not_shown), so it
+    is not a problem here; its state is the headline's ("Paused — MapleStory is not in focus"). */
+export function tileNotes(tiles: NoteTile[], shown: string[]): Note[] {
+  const warnings = tiles.filter((t) => (t.tone === "warn" || t.tone === "bad") && !shown.includes(t.key));
+  return warnings.length ? [{ tone: "warn", text: warnings.map((t) => `${t.title}: ${t.value}`).join(" · ") }] : [];
 }
 
 /* The order of the Mini's scrolling part (WP2 review M2): the stale banner and every message FIRST, then the 2x2 grid
