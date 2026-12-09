@@ -13,6 +13,8 @@ read the engine observation and the executor, never these tiles).
 - The instantaneous readings HP, MP and Monsters carry one of four states (Tile.kind): "fresh", "stale" (older than
   run_words.STALE_S, the Overlay's 0.8 s rule), "unavailable" (no usable value, or an unknown capture time; the reason
   is named) and "paused" (the game is not in front). Only "fresh" shows a value; the others show "—" and say why.
+  The Character tile and the farm loop's Farming area tile (Inside / Outside, from the minimap marker) are readings of
+  the same picture and follow the same rule (WP2 review m4); "Not calibrated" is a setup fact, not a reading.
 - During a Smart Patrol input run Monsters is the run's own monster picture (R-B8, SmartPatrolStatus.monsters), judged
   by monster_source's rules, not the engine's per-frame list.
 - View.kind names the situation in one word beside the unchanged texts (G5); View.mp is the MP reading (G1), kept out
@@ -32,7 +34,7 @@ from ..run_words import STALE_S, STATE_WORD
 OK, INFO, WARN, BAD, IDLE = "ok", "info", "warn", "bad", "idle"     # semantic tones -> theme colours
 FRESH, STALE, UNAVAILABLE, PAUSED = "fresh", "stale", "unavailable", "paused"    # a reading's state (Tile.kind)
 UNKNOWN = "—"                                    # a value that is not known now: never 0, never the last value
-PAUSED_SUB = "Paused — MapleStory is not in front"
+PAUSED_SUB = "Paused — MapleStory is not in focus"   # one wording with FOCUS_PAUSED (WP2 review n4)
 STALE_SUB = f"Stale — no new reading for over {STALE_S:g} s"
 SP_MODES = ("smart_patrol", "smart_patrol_dry")  # settings_model.SMART_PATROL_MODES
 RB8_MODE = "smart_patrol"                        # the input run: its monster picture is SmartPatrolStatus.monsters
@@ -169,6 +171,12 @@ def reading_state(away, age, usable):
     if age > STALE_S:
         return STALE
     return FRESH if usable else UNAVAILABLE
+
+
+def picture_state(obs, now):
+    """The state of a reading that is valid whenever it was taken (the character found or not, the minimap marker):
+    the picture's own age and the game's focus decide (WP2 review m4)."""
+    return reading_state(getattr(obs, "foreground", None) is False, _age(getattr(obs, "t", None), now), True)
 
 
 BAR_WHY = {"NOT_CONFIGURED": "{} bar not calibrated", "EMPTY_OR_MISALIGNED": "{} bar not readable now",
@@ -368,11 +376,14 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         mp = Tile("mp", "MP", "Waiting", IDLE, wait, kind=UNAVAILABLE)
     else:
         p = obs.player
+        seen = picture_state(obs, now)        # m4: "Found" / "Not visible" is a reading of this picture
         if p is None and _name(getattr(obs, "player_status", None)) == "NOT_CONFIGURED":     # G6: not set up, not hidden
             tiles.append(Tile("character", "Character", "Not calibrated", WARN, "Calibrate the character first"))
+        elif seen != FRESH:
+            tiles.append(_not_shown("character", "Character", seen, "Reading time unknown"))
         else:
             tiles.append(Tile("character", "Character", "Found" if p else "Not visible", OK if p else WARN,
-                              f"Facing {p.facing}" if p else "Behind a window or on a ladder?"))
+                              f"Facing {p.facing}" if p else "Behind a window or on a ladder?", kind=FRESH))
         tiles.append(monster_tile(obs, snap, now))
         tiles.append(vital_tile("hp", "HP", obs, now, hp_limit(cfg, snap, patrol)))
         mp = vital_tile("mp", "MP", obs, now)
@@ -402,11 +413,13 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         tiles.append(Tile("area", "Farming area", "Edges not set", WARN, "Set LEFT and RIGHT on the Farming page"))
     elif not live or obs.marker is None:
         tiles.append(Tile("area", "Farming area", "Edges set", IDLE, f"Minimap x {cfg.left_bound:.0f}-{cfg.right_bound:.0f}"))
+    elif picture_state(obs, now) != FRESH:        # m4: the marker is a reading of this picture
+        tiles.append(_not_shown("area", "Farming area", picture_state(obs, now), "Reading time unknown"))
     else:
         x = obs.marker[0]
         inside = cfg.left_bound - 1 <= x <= cfg.right_bound + 1
         tiles.append(Tile("area", "Farming area", "Inside" if inside else "Outside", OK if inside else WARN,
-                          f"{x - cfg.left_bound:.0f} from left, {cfg.right_bound - x:.0f} to right"))
+                          f"{x - cfg.left_bound:.0f} from left, {cfg.right_bound - x:.0f} to right", kind=FRESH))
     stats = []
     if snap is not None and snap.mode == "smart_patrol":     # F-13 completion: the Smart Patrol input run's counters
         age = getattr(snap, "rb8_age_ms", None)

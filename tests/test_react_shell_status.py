@@ -53,11 +53,11 @@ class TestClientText(unittest.TestCase):
 
     def test_the_game_tile(self):
         desc = {"client": "cosmic", "source": "automatic", "label": "Cosmic"}
-        t = game(SV.build(True, obs(), None, None, None, client=desc))
+        t = game(SV.build(True, obs(), None, None, None, client=desc, now=NOW))
         self.assertEqual((t.value, t.sub), ("Connected", "800 x 600 · Cosmic (Automatic)"))
-        self.assertEqual(game(SV.build(True, obs(), None, None, None)).sub, "800 x 600")   # without a client: as before
+        self.assertEqual(game(SV.build(True, obs(), None, None, None, now=NOW)).sub, "800 x 600")   # no client: as before
         for o, value in ((None, "Not connected"), (obs(foreground=False), "Not in front")):   # only when connected
-            t = game(SV.build(True, o, None, None, None, client=desc))
+            t = game(SV.build(True, o, None, None, None, client=desc, now=NOW))
             self.assertEqual(t.value, value); self.assertNotIn("Cosmic", t.sub)
 
 
@@ -77,7 +77,7 @@ class TestFocusStatus(unittest.TestCase):
     CHECK = ("Paused — checking MapleStory before resuming", SV.WARN, "No key is sent until the game is checked.")
 
     def head(self, *a, **k):
-        v = SV.build(*a, **k); return (v.headline, v.tone, v.detail)
+        v = SV.build(*a, now=NOW, **k); return (v.headline, v.tone, v.detail)
 
     def test_not_in_focus(self):
         self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None), self.AWAY)
@@ -181,6 +181,27 @@ class TestDisplayHonesty(unittest.TestCase):
         self.assertEqual((c.value, c.tone), ("Not calibrated", SV.WARN)); self.assertIn("Calibrate", c.sub)
         c = tiles(self.build(seen(player=None, player_status=Status.NOT_FOUND)))["character"]
         self.assertEqual(c.value, "Not visible")                               # calibrated but not seen: as before
+        c = tiles(self.build(seen(player=None, player_status=Status.NOT_CONFIGURED, foreground=False)))["character"]
+        self.assertEqual(c.value, "Not calibrated")                            # a setup fact: shown in every state
+
+    def test_m4_character_and_area_follow_the_reading_rule(self):
+        """WP2 review m4: "Found · Facing left" and the farm loop's Inside / Outside are readings of the picture: shown
+        only when it is at most 0.8 s old with the game in front, otherwise "—" with the reason."""
+        cfg = SimpleNamespace(left_bound=20.0, right_bound=80.0, min_hp_pct=30)
+        b = lambda o: tiles(SV.build(True, o, None, cfg, None, now=NOW))      # noqa: E731
+        t = b(seen())
+        self.assertEqual((t["character"].value, t["character"].kind), ("Found", SV.FRESH))
+        self.assertEqual((t["area"].value, t["area"].kind), ("Inside", SV.FRESH))
+        for o, state, sub in ((seen(foreground=False), SV.PAUSED, SV.PAUSED_SUB),
+                              (seen(t=NOW - 0.81), SV.STALE, SV.STALE_SUB),
+                              (seen(t=None), SV.UNAVAILABLE, "Reading time unknown"),
+                              (seen(t=NOW + 5.0), SV.UNAVAILABLE, "Reading time unknown")):       # a future time
+            t = b(o)
+            for k in ("character", "area"):
+                self.assertEqual((t[k].value, t[k].kind, t[k].sub), (SV.UNKNOWN, state, sub), (k, state))
+        self.assertEqual(b(seen(t=NOW - 0.79))["character"].kind, SV.FRESH)
+        self.assertIn("not in focus", SV.PAUSED_SUB)                            # n4: one wording with the headline
+        self.assertEqual(SV.PAUSED_SUB, SV.FOCUS_PAUSED)
 
     def test_g7_monsters_from_the_runs_picture_during_smart_patrol(self):
         """During a Smart Patrol input run the count is the run's R-B8 picture (3 boxes), not the engine's per-frame
