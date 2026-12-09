@@ -83,6 +83,75 @@ class TestHostHelpers(unittest.TestCase):
         self.assertFalse(H.may_load("file", str(root / "link" / "settings.json"), root))
         self.assertTrue(H.allowed(str(root / "onboarding" / "feet_ok.png"), root))
 
+    def _no_filesystem(self):
+        """Every filesystem entry point realpath uses (and stat / lstat) records its call and fails: (calls, stack)."""
+        import ntpath
+        from contextlib import ExitStack
+        calls, stack = [], ExitStack()
+
+        def rec(name):
+            def f(*a, **k):
+                calls.append(name); raise OSError("no filesystem access in this test")
+            return f
+        stack.enter_context(mock.patch("os.path.realpath", rec("realpath")))
+        stack.enter_context(mock.patch("os.stat", rec("stat"))); stack.enter_context(mock.patch("os.lstat", rec("lstat")))
+        for name in ("_getfinalpathname", "_getfinalpathname_nonstrict", "_nt_readlink", "_findfirstfile"):
+            if hasattr(ntpath, name):
+                stack.enter_context(mock.patch.object(ntpath, name, rec(name)))
+        return calls, stack
+
+    def test_unc_device_and_other_drive_paths_are_refused_without_filesystem_access(self):
+        """Review S-m1: a UNC path (file://host/share/x), a device / namespace path (file://./pipe/x's pipe, \\\\?\\UNC\\...,
+        //?/C:/..., \\\\.\\pipe\\...) and a path on another drive letter are refused LEXICALLY, before any filesystem call
+        on the page-supplied path (no SMB connection, no pipe opened on the UI thread). Proven by recording realpath,
+        its internal filesystem calls, stat and lstat: none is called (abspath is GetFullPathName: lexical). With the
+        guard's BuildRoot (resolved once, S-n1) and with a plain folder (its lexical drive is read first)."""
+        from PySide6.QtCore import QUrl
+        root = self.t / "web"; (root / "assets").mkdir(parents=True); (root / "index.html").write_text("x")
+        build = H.BuildRoot(root)                                              # as the guard: before any request
+        drive = os.path.splitdrive(os.path.abspath(root))[0]
+        other = next(f"{c}:" for c in "ZYXWVU" if f"{c}:".lower() != drive.lower())
+
+        def local(url):                                                        # what the interceptor hands over
+            u = QUrl(url); self.assertTrue(u.isLocalFile(), url); return u.toLocalFile()
+        self.assertEqual(local("file://host/share/x"), "//host/share/x")
+        self.assertEqual(local("file:////./pipe/x"), "//./pipe/x")
+        bad = [local("file://host/share/x"), local("file:////host/share/x"), local("file://localhost/C:/x"),
+               local("file:////./pipe/x"), "//./pipe/x", "\\\\.\\pipe\\x",                  # file://./pipe/x's pipe
+               "\\\\?\\UNC\\host\\share\\x", "//?/UNC/host/share/x", "\\\\?\\" + str(root / "index.html"),
+               "//?/" + str(root / "index.html"), local("file:///%5C%5Chost/share/x"), "/\\host/share/x",
+               other + "\\web\\index.html", local(f"file:///{other}/web/index.html"), other + "x"]
+        calls, stack = self._no_filesystem()
+        with stack:
+            for path in bad:
+                for r in (build, root, str(root)):
+                    self.assertFalse(H.allowed(path, r), (path, r))
+                    self.assertFalse(H.may_load("file", path, r), (path, r))
+        self.assertEqual(calls, [])
+        # Qt marks file://./pipe/x itself invalid and hands over "/pipe/x": a plain path on the current drive, outside
+        # the folder - refused by the unchanged containment check (local disk only, no pipe)
+        self.assertEqual(local("file://./pipe/x"), "/pipe/x")
+        self.assertFalse(H.may_load("file", local("file://./pipe/x"), build))
+        self.assertTrue(H.may_load("file", str(root / "index.html"), build))  # the folder's own files still load
+        self.assertTrue(H.may_load("file", local(QUrl.fromLocalFile(str(root / "assets" / "a.js")).toString()), build))
+
+    def test_the_build_folder_is_resolved_once(self):
+        """Review S-n1: the guard's BuildRoot resolves the folder once; a request then resolves only its own path. A
+        folder that is a UNC / device path or cannot be resolved allows nothing (fails closed)."""
+        root = self.t / "web"; root.mkdir()
+        build = H.BuildRoot(root)
+        self.assertEqual(build.path, os.path.normcase(os.path.realpath(root)))
+        with mock.patch("os.path.realpath", wraps=os.path.realpath) as rp:
+            self.assertTrue(H.allowed(str(root / "index.html"), build))
+            self.assertEqual(rp.call_count, 1)                                 # the request's path only
+            self.assertTrue(H.allowed(str(root / "index.html"), root))
+            self.assertEqual(rp.call_count, 3)                                 # a plain folder: resolved on the call
+        for bad_root in ("//host/share/web", "\\\\?\\" + str(root), "//./pipe/web", None):
+            b = H.BuildRoot(bad_root)
+            self.assertIsNone(b.path, bad_root)
+            self.assertFalse(H.allowed(str(root / "index.html"), b), bad_root)
+            self.assertFalse(H.allowed(str(root / "index.html"), bad_root), bad_root)
+
     def test_script_text_is_ascii_json(self):
         payload = {"title": "Snail \u00e9 </script> \"x\"", "n": [1, None, True]}
         for js in (H.push_js("app", payload), H.deliver_js("prompt", payload), H.js_call("__msbotReply", payload)):

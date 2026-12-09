@@ -807,11 +807,12 @@ class FarmPanel(QGroupBox):
         the account, an update install, the keys file dialog, a calibration / Monster Wizard screen), or None. Asked
         where the start actually begins: the top of the chain - which the deferred S1 start after the R-B8 wait also
         enters - and after each confirmation (the question runs in a nested event loop). It only refuses. Fails
-        closed."""
+        closed. The reason is returned as text (review S-n2: warn() shows it, whatever the provider returned)."""
         if self.start_blocked is None:
             return None
         try:
-            return self.start_blocked() or None
+            why = self.start_blocked()
+            return str(why) if why else None
         except Exception:
             log.exception("START FARM refused: the start check failed")
             return "the start check failed"

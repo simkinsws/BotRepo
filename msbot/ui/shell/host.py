@@ -4,7 +4,8 @@ thin compatibility shim now) and, for the customer, the QFluentWidgets window.
 A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the React build in a QWebEngineView:
 - hardened as the preview was: an off-the-record profile (nothing stored on disk), navigation locked to the build
   folder, every page request checked by the profile's interceptor (M5, C-7 security review: only the build folder's own
-  files - links resolved - and data: URLs; any other local file, http(s), ws(s), ... blocked; the page itself still
+  files - links resolved - and data: URLs; any other local file, http(s), ws(s), ... blocked; a UNC / device path or
+  another drive is refused before any filesystem call, review S-m1; the page itself still
   needs LocalContentCanAccessFileUrls for its module script and stylesheet, so that setting stays at Qt's default),
   no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
   a V8 heap cap (prepare()), and NO QWebChannel; no file chooser or picker gives the page a file: chooseFiles returns
@@ -101,16 +102,57 @@ def prepare():
     return True
 
 
+def _remote(s):
+    """S-m1: a UNC path (\\\\host\\share, //host/share) or a device / namespace path (\\\\.\\, \\\\?\\, //./, //?/; any
+    mix of / and \\). Lexical only."""
+    return s.replace("/", "\\").startswith("\\\\")
+
+
+def _drive(s):
+    """The normcased drive of abspath(s). Lexical: abspath is GetFullPathName, which never touches the filesystem."""
+    return os.path.normcase(os.path.splitdrive(os.path.abspath(s))[0])
+
+
+class BuildRoot:
+    """The build folder as allowed() compares it, resolved ONCE (S-n1: when the shell's interceptor and page are
+    created, not on every request): .drive, its lexical drive (the drive the page's own file: URLs carry) and .path, its
+    resolved path (realpath, normcase). A root that is itself a UNC / device path or cannot be resolved has .path None:
+    nothing is allowed (fails closed)."""
+    __slots__ = ("drive", "path")
+
+    def __init__(self, root):
+        self.drive = self.path = None
+        try:
+            s = os.fspath(root)
+            if isinstance(s, str) and not _remote(s) and not _remote(os.path.abspath(s)):
+                self.drive, self.path = _drive(s), os.path.normcase(os.path.realpath(s))
+        except (OSError, ValueError, TypeError):
+            self.drive = self.path = None
+
+
 def allowed(path, root):
-    """True when the local file `path` is inside the build folder `root` (None: not a local file). Both resolved: ".."
-    and symbolic links / junctions (M5: a link inside the folder never reaches outside it). Fails closed."""
+    """True when the local file `path` is inside the build folder `root` (a BuildRoot, or a folder resolved on this
+    call; None path: not a local file). S-m1: refused LEXICALLY, before any filesystem call on the page-supplied path,
+    when it is a UNC or device / namespace path (also after abspath) or lies on another drive than the root - so a
+    request never opens an SMB connection or a pipe. Only then both resolved: ".." and symbolic links / junctions (M5:
+    a link inside the folder never reaches outside it). Fails closed; never raises."""
     if not path:
         return False
     try:
-        p, r = (os.path.normcase(os.path.realpath(x)) for x in (path, root))
-    except (OSError, ValueError):
+        s = os.fspath(path)
+        if not isinstance(s, str) or _remote(s):
+            return False
+        a = os.path.abspath(s)
+        r = root if isinstance(root, BuildRoot) else None
+        if _remote(a) or _drive(a) != (r.drive if r is not None else _drive(root)):
+            return False
+        r = r if r is not None else BuildRoot(root)
+        if r.path is None:
+            return False
+        p = os.path.normcase(os.path.realpath(a))
+    except (OSError, ValueError, TypeError):
         return False
-    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+    return p == r.path or p.startswith(r.path.rstrip(os.sep) + os.sep)
 
 
 def may_load(scheme, path, root):
@@ -118,7 +160,7 @@ def may_load(scheme, path, root):
     the build folder (allowed(): its HTML, scripts, styles and the Setup examples) or a data: URL (every picture the
     bridge pushes: map previews, Keyboard Mapping icons, calibration frames; Qt WebEngine 6.12 never shows these to the
     interceptor, kept for clarity). Every other local file and every other scheme (http(s), ws(s), blob, qrc, ...) is
-    blocked. path: the local file of a file: URL, else None."""
+    blocked. path: the local file of a file: URL, else None; root: the build folder or its BuildRoot (allowed())."""
     s = str(scheme or "").lower()
     return allowed(path, root) if s == "file" else s == "data"
 
@@ -230,6 +272,7 @@ def _classes():
         def __init__(self, root, parent=None):
             super().__init__(parent)
             self.root = os.path.abspath(root)
+            self.build = BuildRoot(self.root)                 # S-n1: resolved once, not on every request
             self.blocked = deque(maxlen=50)
 
         def interceptRequest(self, info):
@@ -237,7 +280,7 @@ def _classes():
             try:
                 u = info.requestUrl()
                 scheme = u.scheme()
-                if may_load(scheme, u.toLocalFile() if u.isLocalFile() else None, self.root):
+                if may_load(scheme, u.toLocalFile() if u.isLocalFile() else None, self.build):
                     return
                 self.blocked.append(u.toString()[:300])
             except Exception:
@@ -252,6 +295,7 @@ def _classes():
         def __init__(self, profile, root, parent=None):
             super().__init__(profile, parent)
             self.root = os.path.abspath(root)
+            self.build = BuildRoot(self.root)                 # S-n1: resolved once, not on every request
             self.refused = []
             self.file_requests = deque(maxlen=50)              # the refused file choosers' modes (never a path)
             self.on_command = None
@@ -273,7 +317,7 @@ def _classes():
             request.reject()
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
-            ok = url.isLocalFile() and allowed(url.toLocalFile(), self.root)
+            ok = url.isLocalFile() and allowed(url.toLocalFile(), self.build)
             if not ok:
                 self.refused.append(url.toString()); log.warning("React shell: navigation refused (%s)", url.toString())
             return ok
@@ -283,7 +327,7 @@ def _classes():
 
         def javaScriptConsoleMessage(self, level, message, line, source):
             u = q["QUrl"](source)
-            local = u.isLocalFile() and allowed(u.toLocalFile(), self.root)
+            local = u.isLocalFile() and allowed(u.toLocalFile(), self.build)
             if self.on_command is not None and self.on_command(message, local):
                 return
             log.debug("React console: %s (%s:%s)", message, source, line)

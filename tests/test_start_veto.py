@@ -139,6 +139,20 @@ class TestSmartPatrolStart(_Prep):
         self.assertEqual(self.warned.call_args[0][0], "the start check failed")
         self.nothing_built()
 
+    def test_a_reason_that_is_not_text_is_shown_as_text(self):
+        """Review S-n2: whatever the provider returns, the warning gets its text (str)."""
+        w = self.make(); f = w.farm
+        f.rb8_prep = None
+
+        class Reason:
+            def __str__(self):
+                return "close the dialog first"
+        f.start_blocked = Reason
+        f.start_farm()
+        shown = self.warned.call_args[0][0]
+        self.assertIsInstance(shown, str); self.assertEqual(shown, "close the dialog first")
+        self.nothing_built()
+
     def test_no_veto_the_chain_is_unchanged(self):
         w = self.make(); f = w.farm
         f.rb8_prep = None
