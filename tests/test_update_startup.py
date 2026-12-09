@@ -104,7 +104,7 @@ class TestChooseVersion(Base):
             d = self.choose(now=1000.0 + k)
             self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, k))
             self.assertEqual(self.record(), {"format": S.START_FORMAT, "version": "1.0.1", "attempts": k,
-                                             "first": 1001.0})
+                                             "first": 1001.0, "last": 1000.0 + k})
             self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
         with self.assertLogs("msbot.update", "ERROR"):
             d = self.choose(now=1000.0 + N + 1)
@@ -121,9 +121,48 @@ class TestChooseVersion(Base):
         self.assertIn("recorded as a failed version", d.reason)
         self.assert_rolled_back(d)
 
-    def test_the_deadline_rolls_back(self):
+    def test_the_deadline_rolls_back_from_the_latest_of_two_launches(self):
+        """Review M-3 (the lead's decision): the wall-clock rule needs DEADLINE_ATTEMPTS counted launches and counts
+        from the latest one."""
+        self.assertEqual(S.DEADLINE_ATTEMPTS, 2)
         self.assertEqual(self.choose(now=1000.0).attempt, 1)
-        self.assertEqual(self.choose(now=1000.0 + S.START_DEADLINE_S).attempt, 2)
+        t2 = 1000.0 + S.START_DEADLINE_S + 60                              # one launch: no deadline yet
+        self.assertEqual(self.choose(now=t2).attempt, 2)
+        with self.assertLogs("msbot.update", "ERROR"):
+            d = self.choose(now=t2 + S.START_DEADLINE_S + 1)
+        self.assertIn("within", d.reason)
+        self.assertIn("latest of 2 launches", d.reason)
+        self.assert_rolled_back(d)
+
+    def test_the_deadline_boundary(self):
+        self.assertEqual(self.choose(now=1000.0).attempt, 1)
+        self.assertEqual(self.choose(now=1001.0).attempt, 2)
+        self.assertEqual(self.choose(now=1001.0 + S.START_DEADLINE_S).attempt, 3)   # exactly the deadline: counted
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+
+    def test_one_interrupted_start_reopened_much_later_is_not_rolled_back(self):
+        """Review M-3: the user closed the first start before it was ready (or a shutdown, a power loss) and opens
+        MS Farm Bot again 11 minutes - or a day - later: counted, never rolled back by the clock. The count still
+        bounds a version that does not get ready."""
+        self.assertEqual(self.choose(now=1000.0).attempt, 1)
+        for later in (1000.0 + S.START_DEADLINE_S + 60, 1000.0 + 86_400.0):
+            with self.subTest(later=later):
+                self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": 1, "first": 1000.0,
+                                   "last": 1000.0})
+                d = self.choose(now=later)
+                self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, 2))
+                self.assertEqual(self.record()["last"], later)
+                self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(self.choose(now=1000.0 + 86_400.0 + 5).attempt, 3)     # quick retries count on
+        with self.assertLogs("msbot.update", "ERROR"):
+            d = self.choose(now=1000.0 + 86_400.0 + 10)
+        self.assertIn(f"after {N} attempts", d.reason)
+        self.assert_rolled_back(d)
+
+    def test_a_record_without_last_reads_first_as_the_latest_launch(self):
+        """A start record written by an earlier launcher (no "last")."""
+        self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": 2, "first": 1000.0})
+        self.assertEqual(S._start_record(self.data), ("1.0.1", 2, 1000.0, 1000.0))
         with self.assertLogs("msbot.update", "ERROR"):
             d = self.choose(now=1000.0 + S.START_DEADLINE_S + 1)
         self.assertIn("within", d.reason)
@@ -138,7 +177,7 @@ class TestChooseVersion(Base):
         self.write_record({"format": S.START_FORMAT, "version": "1.0.0", "attempts": N, "first": 1.0})
         d = self.choose(now=5000.0)
         self.assertEqual((d.version, d.attempt), ("1.0.1", 1))
-        self.assertEqual(self.record()["first"], 5000.0)
+        self.assertEqual((self.record()["first"], self.record()["last"]), (5000.0, 5000.0))
 
     def test_an_unreadable_start_record_rolls_back(self):
         good = {"format": S.START_FORMAT, "version": "1.0.1", "attempts": 1, "first": 1000.0}
@@ -146,6 +185,8 @@ class TestChooseVersion(Base):
                json.dumps({**good, "attempts": -1}).encode(), json.dumps({**good, "attempts": True}).encode(),
                json.dumps({**good, "attempts": 1.5}).encode(), json.dumps({**good, "version": "1.0"}).encode(),
                json.dumps({**good, "first": "x"}).encode(), b'{"format": "msbot-start-attempts/1", "first": NaN}',
+               json.dumps({**good, "last": "x"}).encode(), json.dumps({**good, "last": None}).encode(),
+               b'{"format": "msbot-start-attempts/1", "version": "1.0.1", "attempts": 1, "first": 1, "last": NaN}',
                b'{"format": "a", "format": "msbot-start-attempts/1"}', b" " * (S.MAX_RECORD_BYTES + 1),
                b"\xff\xfe"]
         for raw in bad:

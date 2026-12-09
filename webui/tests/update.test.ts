@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, FAILURES,
   MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, READY_RETRY_MS, READY_START, READY_TRIES, STAGES, UPDATE_STATES, closeIn, closing,
-  confirmDialog, formatSize, installSteps, normalizeUpdate, notesFit, notice, percent, restarts, shouldAutoCheck, stageOf,
-  stepState, unavailable, wantsReady, wantsState, type UpdateInfo } from "../src/screens/update/model.ts";
+  confirmDialog, formatSize, installSteps, normalizeUpdate, notesFit, notice, percent, restarts, screenHasData, shouldAutoCheck,
+  stageOf, stepState, unavailable, wantsReady, wantsState, type UpdateInfo } from "../src/screens/update/model.ts";
 
 const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, size: null,
                            progress: null, updated_from: null, error: null };
@@ -164,9 +164,9 @@ test("notice: the outcome - installed and closing, failed (retry), rolled back a
   const f = notice(at({ state: "failed", error: { code: "package", message: "The update package was refused." } }))!;
   assert.equal(f.tone, "bad"); assert.equal(f.text, FAILURES.package.text); assert.deepEqual(f.actions, ["retry", "dismiss"]);
   assert.equal(f.details, "The update package was refused."); assert.equal(f.next, FAILURES.package.next);
-  const rb = notice(at({ state: "failed", error: { code: "rolled_back", message: "Version 1.0.1 could not start." } }))!;
+  const rb = notice(at({ state: "failed", error: { code: "rolled_back", message: "Version 1.0.1 did not finish starting." } }))!;
   assert.equal(rb.title, "Previous version restored"); assert.equal(rb.tone, "warn"); assert.deepEqual(rb.actions, ["dismiss"]);
-  assert.equal(rb.text, "Version 1.0.1 could not start."); assert.equal(rb.details, null);         // the app's own text
+  assert.equal(rb.text, "Version 1.0.1 did not finish starting."); assert.equal(rb.details, null); // the app's own text
   assert.match(rb.next!, /not offered again; a newer version will be/);
   // success: the new version reported its readiness (Python's "updated"): every step done, one Dismiss
   const up = notice(at({ state: "updated", current_version: "1.0.1", updated_from: "1.0.0" }))!;
@@ -218,23 +218,33 @@ test("wantsState: once a map is open, not during a question, bounded", () => {
   assert.equal(wantsState(null, "main", false, { tries: ASK_TRIES, last: 0 }, 1e9), false);
 });
 
-test("shouldAutoCheck: once per page session, only from a quiet idle with updates available", () => {
-  assert.equal(shouldAutoCheck(base, "main", false, AUTO_START, 5), true);
-  assert.equal(shouldAutoCheck(base, "choose_map", false, AUTO_START, 5), false);
-  assert.equal(shouldAutoCheck(base, "main", true, AUTO_START, 5), false);                 // a question is open
-  assert.equal(shouldAutoCheck(null, "main", false, AUTO_START, 5), false);
-  assert.equal(shouldAutoCheck(at({ error: { code: "unavailable", message: "m" } }), "main", false, AUTO_START, 5), false);
-  assert.equal(shouldAutoCheck(at({ state: "failed", error: { code: "rolled_back", message: "m" } }), "main", false, AUTO_START, 5), false);
-  assert.equal(shouldAutoCheck(offer, "main", false, AUTO_START, 5), false);
-  assert.equal(shouldAutoCheck(base, "main", false, { ...AUTO_START, done: true }, 5), false);
-  assert.equal(shouldAutoCheck(base, "main", false, { tries: 1, last: 0, done: false }, AUTO_RETRY_MS - 1), false);
-  assert.equal(shouldAutoCheck(base, "main", false, { tries: 1, last: 0, done: false }, AUTO_RETRY_MS), true);
-  assert.equal(shouldAutoCheck(base, "main", false, { tries: AUTO_TRIES, last: 0, done: false }, 1e9), false);
+test("shouldAutoCheck: once per page session, only from a quiet idle with updates available, after readiness", () => {
+  assert.equal(shouldAutoCheck(base, "main", false, AUTO_START, 5, false), false);      // readiness not settled (M-1)
+  assert.equal(shouldAutoCheck(base, "main", false, AUTO_START, 5, true), true);
+  assert.equal(shouldAutoCheck(base, "choose_map", false, AUTO_START, 5, true), false);
+  assert.equal(shouldAutoCheck(base, "main", true, AUTO_START, 5, true), false);                 // a question is open
+  assert.equal(shouldAutoCheck(null, "main", false, AUTO_START, 5, true), false);
+  assert.equal(shouldAutoCheck(at({ error: { code: "unavailable", message: "m" } }), "main", false, AUTO_START, 5, true), false);
+  assert.equal(shouldAutoCheck(at({ state: "failed", error: { code: "rolled_back", message: "m" } }), "main", false, AUTO_START, 5, true), false);
+  assert.equal(shouldAutoCheck(offer, "main", false, AUTO_START, 5, true), false);
+  assert.equal(shouldAutoCheck(base, "main", false, { ...AUTO_START, done: true }, 5, true), false);
+  assert.equal(shouldAutoCheck(base, "main", false, { tries: 1, last: 0, done: false }, AUTO_RETRY_MS - 1, true), false);
+  assert.equal(shouldAutoCheck(base, "main", false, { tries: 1, last: 0, done: false }, AUTO_RETRY_MS, true), true);
+  assert.equal(shouldAutoCheck(base, "main", false, { tries: AUTO_TRIES, last: 0, done: false }, 1e9, true), false);
 });
 
-test("wantsReady: once the app state arrived, in any phase, not during a question, retried, bounded", () => {
+test("screenHasData: the current phase's screen has its data, as App.tsx chooses the screen (review M-2)", () => {
+  assert.equal(screenHasData(undefined, false, false), false);                              // no app state yet
+  assert.equal(screenHasData("account", true, false), true);                                // the account screens
+  assert.equal(screenHasData("choose_map", true, false), true);                             // the map chooser
+  assert.equal(screenHasData("main", true, false), false);                                  // "Waiting": no snapshot yet
+  assert.equal(screenHasData("main", true, true), true);                                    // the main screen with its data
+  assert.equal(screenHasData("main", false, true), false);
+});
+
+test("wantsReady: once the screen has its data, in any phase, not during a question, retried, bounded", () => {
   assert.equal(wantsReady(true, false, READY_START, 5), true);
-  assert.equal(wantsReady(false, false, READY_START, 5), false);                         // the page has no app state yet
+  assert.equal(wantsReady(false, false, READY_START, 5), false);                         // the screen has no data yet
   assert.equal(wantsReady(true, true, READY_START, 5), false);                           // a question is open
   assert.equal(wantsReady(true, false, { ...READY_START, done: true }, 5), false);       // accepted: once per session
   assert.equal(wantsReady(true, false, { tries: 1, last: 1000, done: false }, 1000 + READY_RETRY_MS - 1), false);
@@ -246,11 +256,38 @@ test("wantsReady: once the app state arrived, in any phase, not during a questio
 test("the readiness signal: sent from the root plugin, outside the card's boundary, any phase (update.ready)", () => {
   const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/screens/update/index.tsx"), "utf8");
   assert.match(src, /send\("update\.ready"\)/);
-  assert.match(src, /<Boundary><ReadySignal \/><\/Boundary><Boundary><UpdateCard \/><\/Boundary>/);
+  assert.match(src, /<Boundary><ReadySignal onSettled=\{settled\} \/><\/Boundary><Boundary><UpdateCard readied=\{readied\} \/><\/Boundary>/);
+  // review M-2: on the screen's data (a snapshot in the main phase), after the render, cancelled with the page
+  assert.match(src, /const shown = screenHasData\(app\?\.phase, app !== null, useHas\(CH\.snapshot\)\);/);
+  assert.match(src, /const id = setTimeout\(\(\) => \{ +\/\/ after this render was committed[^\n]*\n\s+r\.current = [^\n]*\n\s+void send\("update\.ready"\)/);
+  assert.match(src, /\}, 0\);\n\s+return \(\) => clearTimeout\(id\);\n\s+\}, \[shown, promptOpen, tick, onSettled\]\);/);
+  // review M-1: the card's automatic check waits until readiness is settled
+  assert.match(src, /shouldAutoCheck\(u, phase, promptOpen, auto\.current, now, readied\)/);
   const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
   assert.match(py, /COMMANDS = \([^)]*"ready"[^)]*\)/);
   const host = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/shell/host.py"), "utf8");
   assert.match(host, /\("msbot\.ui\.update_commands", True\)/);                    // any phase: the account and chooser too
+});
+
+test("App.tsx mounts the update plugin once, outside the phase conditionals (review m-4: readiness depends on it)", () => {
+  const app = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/App.tsx"), "utf8");
+  assert.match(app, /import\.meta\.glob<[^>]*>\("\.\/screens\/update\/index\.tsx", \{ eager: true \}\)/);
+  const start = app.indexOf("export default function App()");
+  assert.ok(start >= 0, "the App component");
+  const body = app.slice(start);
+  const ret = body.slice(body.indexOf("return ("));
+  const mount = /^ *\{UpdatePlugin && <div id="app-update"><UpdatePlugin \/><\/div>\}\r?$/m;
+  assert.match(ret, mount);
+  assert.equal(app.match(/<UpdatePlugin \/>/g)?.length, 1, "mounted once");
+  // the phase screens are chosen inside <div id="app-main">; the plugin is mounted after that div closed, at the
+  // provider's top level, on a line of its own with no condition other than its presence
+  const mainOpen = ret.indexOf('<div id="app-main"');
+  const mainClose = ret.indexOf("</div>", mainOpen);
+  const at = ret.search(mount);
+  assert.ok(mainOpen >= 0 && mainClose > mainOpen && at > mainClose, "after the phase screens");
+  assert.ok(at < ret.indexOf("</CtlCtx.Provider>"), "inside the root provider");
+  const phaseLine = ret.split("\n").find((l) => l.includes("signin ?"));
+  assert.ok(phaseLine && !phaseLine.includes("UpdatePlugin"), "not in the phase conditional");
 });
 
 test("closeIn and percent", () => {

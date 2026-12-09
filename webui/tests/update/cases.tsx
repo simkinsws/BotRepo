@@ -59,7 +59,7 @@ export function cases(): Record<string, string> {
       message: "Version 0.1.5 is installed, but MS Farm Bot could not restart by itself. It closes now." } }),
     "card updated": card({ ...base, ...check, state: "updated", current_version: "0.1.5", updated_from: "0.1.4" }),
     "card rolled back": card({ ...base, ...check, state: "failed", error: { code: "rolled_back",
-      message: "The update to version 0.1.5 could not start, so MS Farm Bot went back to version 0.1.4. Your settings, profiles and calibration are kept." } }),
+      message: "The update to version 0.1.5 did not finish starting, so MS Farm Bot went back to version 0.1.4. Your settings, profiles and calibration are kept." } }),
     "card up to date": card({ ...base, ...check, state: "up_to_date" }, true),
   };
 }

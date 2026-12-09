@@ -1,6 +1,7 @@
 """The stable launcher, <install root>\\MSFarmBot.exe (msbot.install_layout.LAUNCHER_EXE): the Start-menu shortcut's
 target. It asks the update core which version to start, starts that version's application EXE with the same
-arguments, and exits.
+arguments, and exits: at once for a settled install; for a PENDING version after watching it, at most START_DEADLINE_S
+(10 minutes; "A PENDING version" below).
 
 Which version: msbot.update.startup.choose_version(install root, msbot.release.data_root()) - the current version of
 current.json; while an applied update is pending (not yet proven to start) it also counts the launch and rolls back to
@@ -33,7 +34,16 @@ in the user's data folder (at most MAX_START_ATTEMPTS starts of the new version 
 settled and never watched); a launch that is not counted (the application runs, the state lock is busy, no records)
 starts nothing more. A clean exit (code 0: the user closed the window before it was ready) is not restarted; the
 attempt stays counted. The launcher never ends or signals the application; it only reads its exit code. After a
-rollback (here or in a plain launch) the launcher starts the previous version, then tells the user (ROLLED_BACK_TEXT)."""
+rollback (here or in a plain launch) the launcher starts the previous version, then tells the user
+(rolled_back_text(): neutral, "did not finish starting" - the launcher cannot tell a crash from an interrupted start).
+
+Degraded session (review m-2; documented, no condition added for it): when the pending version runs but its readiness
+is never recorded (its page never sent update.ready), the user may still use it, a farm run included. If it then ends
+with a non-zero exit code within the watch's START_DEADLINE_S, the launcher starts the pending version again (a counted
+attempt) or rolls back. That start is the same as the user's own click on the shortcut: the application opens idle;
+the launcher sends no input and starts no farm run and no key-release guard; the ended application's own guard
+releases its keys (msbot.farm.release_guard), independently of this restart. After START_DEADLINE_S the launcher has
+stopped watching, and a later exit starts nothing."""
 import os
 import subprocess
 import sys
@@ -65,11 +75,13 @@ def _message(text, icon=_MB_ICONERROR):
 
 def rolled_back_text(failed, back):
     """What the user is told after a rollback (the launcher's box; the update card says the same). `failed`: the
-    version that could not start, or None when it could not be read."""
+    version that did not finish starting, or None when it could not be read. Neutral (review M-3): to the launcher a
+    crash and an interrupted start look the same."""
     if not failed:
-        return (f"The update could not start, so MS Farm Bot went back to version {back}.\n\n"
+        return (f"The update did not finish starting, so MS Farm Bot went back to version {back}.\n\n"
                 f"Your settings, profiles and calibration are kept.")
-    return (f"The update to version {failed} could not start, so MS Farm Bot went back to version {back}.\n\n"
+    return (f"The update to version {failed} did not finish starting, so MS Farm Bot went back to version {back}."
+            f"\n\n"
             f"Your settings, profiles and calibration are kept. Version {failed} will not be offered again; "
             f"a newer version will be.")
 
@@ -91,8 +103,9 @@ def watch_pending(root, data, proc, decision, start, *, sleep=time.sleep, clock=
     code); `start(exe)` starts an application EXE and returns such a process. Returns the launcher's exit code. It
     returns 0 at once when the version is no longer pending (ready, or rolled back by another launch), when the
     application closed cleanly (exit code 0) before it was ready, after deadline_s without readiness (the next launch
-    decides, START_DEADLINE_S rolls it back then), and when a new decision was not counted (nothing is started
-    then). Every automatic start is a counted attempt; at most MAX_START_ATTEMPTS + 1 starts in all."""
+    decides: it counts again, and from DEADLINE_ATTEMPTS counted launches START_DEADLINE_S after the latest one rolls
+    it back), and when a new decision was not counted (nothing is started then). Every automatic start is a counted
+    attempt; at most MAX_START_ATTEMPTS + 1 starts in all."""
     version = decision.version
     end = clock() + deadline_s
     starts = 1

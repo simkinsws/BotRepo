@@ -132,8 +132,8 @@ export const FIXTURES: Fixture[] = [
   { id: "manual-required", label: "Needs the full installer (manual_required)",
     u: failed("manual_required", "Version 0.2.0 needs the full installer: this version is too old to update directly.",
               { available_version: "0.2.0", size: null }) },
-  { id: "rolled-back", label: `Rollback: ${NEW} could not start, ${CUR} restored (rolled_back, first start after it)`,
-    u: failed("rolled_back", `The update to version ${NEW} could not start, so MS Farm Bot went back to version ${CUR}. `
+  { id: "rolled-back", label: `Rollback: ${NEW} did not finish starting, ${CUR} restored (rolled_back, first start after it)`,
+    u: failed("rolled_back", `The update to version ${NEW} did not finish starting, so MS Farm Bot went back to version ${CUR}. `
               + "Your settings, profiles and calibration are kept.", atCheck) },
   { id: "unavailable", label: "Not available in this build (unavailable): nothing is shown, unchanged",
     u: { ...offer, ...atCheck, state: "idle", error: { code: "unavailable",

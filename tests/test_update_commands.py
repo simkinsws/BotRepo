@@ -164,9 +164,10 @@ class UpdateCase(unittest.TestCase):
         args.update(kw)
         return UC.Build(**args)
 
-    def updates(self, **kw):
+    def updates(self, start=None, **kw):
+        """The handlers; `start` runs a background job (default: at once, in this thread)."""
         h = UC.handlers(self.ctx, self.build(**kw), later=lambda fn, ms=0: self.laters.append(fn), ticker=Ticker,
-                        start=lambda fn: fn())
+                        start=start or (lambda fn: fn()))
         self.h = h
         self.u = h["update.check"].__self__
         return h
@@ -706,6 +707,51 @@ class TestReady(UpdateCase):
         with self.assertRaisesRegex(Rejected, "no arguments"):
             h["update.ready"]({"x": 1})
         self.assertIn("not an installed build", h["update.ready"]({}))
+
+    def test_the_confirmation_survives_the_page_s_first_check_in_the_real_order(self):
+        """Review M-1, the real order: the page sends update.ready, asks for the state and checks once by itself
+        (update.check from idle) while readiness still runs on its thread; then the UI timer runs. The check and an
+        install are refused while readiness runs, and the check while "updated" shows; after Dismiss it is accepted."""
+        self.pending()
+        self.publish(version="1.0.2", min_version="1.0.0")    # an offer exists: an accepted check would replace it
+        threads = []                                          # background jobs, run when this test says so
+        h = self.updates(found=(self.root, "1.0.1"), ready=UC.application_ready, start=threads.append)
+        self.assertEqual(h["update.ready"]({}), "ready")
+        h["update.state"]({})
+        self.assertEqual(self.last()["state"], "idle")
+        with self.assertRaisesRegex(Rejected, "still recording its start"):
+            h["update.check"]({})
+        with self.assertRaisesRegex(Rejected, "still recording its start"):
+            h["update.install"]({"version": "1.0.2"})
+        self.assertEqual(len(threads), 1)                     # only readiness: no check started
+        threads.pop(0)()
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["updated_from"]), ("updated", "1.0.0"))
+        self.assertEqual(self.state(), ("1.0.1", "1.0.0", None))
+        with self.assertRaisesRegex(Rejected, "dismiss its confirmation first"):
+            h["update.check"]({})                             # a retry while the confirmation shows
+        self.assertEqual((self.last()["state"], threads), ("updated", []))
+        self.assertEqual(h["update.dismiss"]({}), "dismissed")
+        self.assertEqual(h["update.check"]({}), "checking for updates")
+        threads.pop(0)()
+        self.pump()
+        self.assertEqual((self.last()["state"], self.last()["available_version"]), ("available", "1.0.2"))
+
+    def test_without_the_refusal_the_check_would_replace_the_confirmation(self):
+        """The M-1 race itself, shown on the same steps: a check accepted while readiness runs takes the state, and
+        readiness then leaves it (it never replaces another notice)."""
+        self.pending()
+        threads = []
+        h = self.updates(found=(self.root, "1.0.1"), ready=UC.application_ready, start=threads.append)
+        h["update.ready"]({})
+        with mock.patch.object(self.u, "_not_during_readiness"):
+            self.assertEqual(h["update.check"]({}), "checking for updates")
+        for fn in threads:
+            fn()
+        self.pump()
+        self.assertNotIn("updated", self.states())
+        self.assertEqual(self.state(), ("1.0.1", "1.0.0", None))   # readiness itself was recorded
 
     def test_the_confirmation_never_replaces_another_notice(self):
         """An update proved while another state shows (here: a rollback notice of an even newer version) keeps it."""

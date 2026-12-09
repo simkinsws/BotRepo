@@ -179,7 +179,7 @@ class TestWatchPending(LauncherCase):
         self.assertEqual(L.read_state(self.root), L.InstallState("1.0.0"))
         self.assertEqual(US.failed_versions(self.data), {"1.0.1"})
         text, icon = msg.call_args[0]
-        self.assertIn("could not start", text)
+        self.assertIn("did not finish starting", text)
         self.assertIn("1.0.1", text); self.assertIn("1.0.0", text)
         self.assertIn("settings, profiles and calibration are kept", text)
         self.assertEqual(icon, launcher._MB_ICONWARNING)
@@ -204,19 +204,40 @@ class TestWatchPending(LauncherCase):
         self.assertEqual((rc, self.started), (0, ["1.0.1"]))
         self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0"))
 
-    def test_a_hang_stops_the_watch_at_the_deadline_and_the_next_launch_rolls_back(self):
+    def age_latest_launch(self, s):
+        """As if the latest counted launch was `s` seconds ago (the records use the wall clock)."""
+        _v, attempts, first, last = US._start_record(self.data)
+        US._write(self.data, US.START_RECORD, {"format": US.START_FORMAT, "version": "1.0.1", "attempts": attempts,
+                                               "first": first - s, "last": last - s})
+
+    def test_a_hang_stops_the_watch_at_the_deadline_and_two_hung_launches_roll_back(self):
+        """Review M-3: the watch ends at its deadline and changes nothing. ONE hung (or interrupted) launch reopened
+        11 minutes later is counted, not rolled back; after a second one, a launch START_DEADLINE_S after the latest
+        one rolls back."""
         rc, msg = self.launch([FakeProc([None])])
         self.assertEqual((rc, self.started), (0, ["1.0.1"]))
         self.assertGreaterEqual(self.t_now, US.START_DEADLINE_S)
         self.assertLess(self.t_now, US.START_DEADLINE_S + 5)
         msg.assert_not_called()
         self.assertEqual(L.read_state(self.root).pending, "1.0.1")           # nothing changed by the watch
-        record = US._start_record(self.data)                                  # the deadline counts from the record's
-        US._write(self.data, US.START_RECORD, {"format": US.START_FORMAT, "version": "1.0.1", "attempts": record[1],
-                                               "first": record[2] - US.START_DEADLINE_S - 1})   # wall clock: aged here
+        self.age_latest_launch(US.START_DEADLINE_S + 60)                      # reopened 11 minutes later
+        exe, d = launcher.target(self.root, self.data)
+        self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, 2))
+        self.age_latest_launch(US.START_DEADLINE_S + 60)                      # the second start hung as well
         with self.assertLogs("msbot.update", "ERROR"):
             exe, d = launcher.target(self.root, self.data)
         self.assertEqual((d.version, d.rolled_back), ("1.0.0", True))
+
+    def test_one_interrupted_start_reopened_later_keeps_the_update(self):
+        """Review M-3, the owner-facing case: the first start was closed before it was ready (here: exit code 0), the
+        user opens MS Farm Bot again 11 minutes later and it gets ready: kept, no rollback, no message."""
+        rc, msg = self.launch([FakeProc([None, 0])])
+        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
+        self.age_latest_launch(US.START_DEADLINE_S + 60)
+        rc, msg = self.launch([FakeProc([None, None], self.ready_at(2))])
+        self.assertEqual((rc, self.started), (0, ["1.0.1", "1.0.1"]))
+        msg.assert_not_called()
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0"))
 
     def test_a_retry_that_is_not_counted_starts_nothing(self):
         """The application runs (another instance took the lock) when the watched start fails: no automatic start."""

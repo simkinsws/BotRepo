@@ -173,7 +173,7 @@ export const FAILURES: Record<string, FailureCopy> = {
   manual_required: { title: "Update needs the installer", tone: "warn", final: true, own: true, text: "",
     next: "Install the new version with the full installer." },
   rolled_back: { title: "Previous version restored", tone: "warn", final: true, own: true, text: "",
-    next: "Nothing to do: keep using this version. The version that could not start is not offered again; a newer version will be." },
+    next: "Nothing to do: keep using this version. The version that did not finish starting is not offered again; a newer version will be." },
 };
 
 /** What the notice shows; null = nothing (idle, a quiet check, up to date, or not available in this build).
@@ -261,12 +261,14 @@ export const wantsState = (u: UpdateInfo | null, phase: string | undefined, prom
                            now: number) =>
   phase === "main" && !u && !promptOpen && a.tries < ASK_TRIES && (a.tries === 0 || now - a.last >= ASK_STATE_MS);
 
-/** At most one accepted automatic check per page session, once the main screen shows and the notice is empty (idle,
-    no error). Never while a question is open and never when updates are not available in this build; a refused one
+/** At most one accepted automatic check per page session, once the main screen shows, readiness was settled
+    (`readied`: update.ready accepted or given up; review M-1 - a check started before readiness would take the place
+    of the "updated" confirmation) and the notice is empty (idle, no error: after "updated" only once it is
+    dismissed). Never while a question is open and never when updates are not available in this build; a refused one
     is tried again after AUTO_RETRY_MS, AUTO_TRIES times in all. */
 export function shouldAutoCheck(u: UpdateInfo | null, phase: string | undefined, promptOpen: boolean, a: AutoCheck,
-                                now: number): boolean {
-  if (phase !== "main" || promptOpen || !u || a.done || a.tries >= AUTO_TRIES) return false;
+                                now: number, readied: boolean): boolean {
+  if (phase !== "main" || !readied || promptOpen || !u || a.done || a.tries >= AUTO_TRIES) return false;
   if (u.state !== "idle" || u.error) return false;
   return a.tries === 0 || now - a.last >= AUTO_RETRY_MS;
 }
@@ -277,12 +279,18 @@ export const READY_TRIES = 20;           // then stop: the launcher's count deci
 export interface ReadyTries extends Tries { done: boolean }
 export const READY_START: ReadyTries = { tries: 0, last: 0, done: false };
 
-/** Send update.ready: the page has loaded and received the app state from Python (any phase: the account screens
-    and the map chooser count, the commands work there), no question is open (the app refuses commands then), it was
-    not yet accepted and not tried READY_TRIES times. This, answered through the bridge, is the application's
-    READINESS: only then does Python record that a newly installed version starts (msbot/update/startup.py). */
-export const wantsReady = (appReceived: boolean, promptOpen: boolean, r: ReadyTries, now: number) =>
-  appReceived && !promptOpen && !r.done && r.tries < READY_TRIES && (r.tries === 0 || now - r.last >= READY_RETRY_MS);
+/** The current phase's screen has its data (review M-2), as App.tsx chooses the screen: the account screens and
+    the map chooser need the app state; the main screen needs a snapshot too (until one arrives App shows "Waiting"). */
+export const screenHasData = (phase: string | undefined, appReceived: boolean, snapshot: boolean) =>
+  appReceived && (phase === "account" || phase === "choose_map" || snapshot);
+
+/** Send update.ready: the current phase's screen has rendered with its data (`shown`: screenHasData; any phase - the
+    account screens and the map chooser count, the commands work there), no question is open (the app refuses
+    commands then), it was not yet accepted and not tried READY_TRIES times. This, answered through the bridge, is
+    the application's READINESS: only then does Python record that a newly installed version starts
+    (msbot/update/startup.py). */
+export const wantsReady = (shown: boolean, promptOpen: boolean, r: ReadyTries, now: number) =>
+  shown && !promptOpen && !r.done && r.tries < READY_TRIES && (r.tries === 0 || now - r.last >= READY_RETRY_MS);
 
 /** Seconds left before the page closes the app after "ready" (0 = close now). */
 export const closeIn = (readySince: number, now: number) =>

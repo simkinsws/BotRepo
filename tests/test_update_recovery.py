@@ -212,7 +212,7 @@ class RecoveryCase(unittest.TestCase):
         self.assertIsNone(S._start_record(self.data))
         msg.assert_called_once()
         text, icon = msg.call_args[0]
-        self.assertIn(f"The update to version {NEW} could not start", text)
+        self.assertIn(f"The update to version {NEW} did not finish starting", text)
         self.assertIn(f"went back to version {OLD}", text)
         self.assertIn("settings, profiles and calibration are kept", text)
         self.assertEqual(icon, launcher._MB_ICONWARNING)
@@ -261,6 +261,24 @@ class TestSuccess(RecoveryCase):
         rc, msg = self.launch({NEW: ["ready"]})                               # the user starts it again
         self.assertEqual(L.read_state(self.root), L.InstallState(NEW, OLD))
         msg.assert_not_called()
+
+    def test_an_interrupted_first_start_reopened_11_minutes_later_is_kept(self):
+        """Review M-3 (the lead's decision): one interrupted first start - the user closed the window before it was
+        ready, a shutdown, a power loss - and MS Farm Bot is opened again 11 minutes later. The deadline needs two
+        counted launches, so this launch is counted, not rolled back, and the version gets ready."""
+        self.install_update()
+        rc, msg = self.launch({NEW: ["close"]})
+        self.assertEqual(S._start_record(self.data)[:2], (NEW, 1))
+        _v, attempts, first, last = S._start_record(self.data)
+        aged = S.START_DEADLINE_S + 60                                       # the records use the wall clock
+        S._write(self.data, S.START_RECORD, {"format": S.START_FORMAT, "version": NEW, "attempts": attempts,
+                                             "first": first - aged, "last": last - aged})
+        rc, msg = self.launch({NEW: ["ready"]})
+        self.assertEqual((rc, self.started[-1]), (0, (NEW, "ready")))
+        self.assertEqual(L.read_state(self.root), L.InstallState(NEW, OLD))
+        self.assertEqual(S.failed_versions(self.data), set())
+        msg.assert_not_called()
+        self.assert_data_kept()
 
 
 class TestRollback(RecoveryCase):
@@ -340,15 +358,19 @@ class TestNoLoops(RecoveryCase):
         self.package(version="0.1.6")
         self.assertEqual(self.updater().check().status, U.AVAILABLE)
 
-    def test_the_watch_never_starts_more_than_the_attempt_limit(self):
-        """Even when the records cannot be written (the start is never counted), one launcher starts the new version
-        at most once more than the limit, then stops."""
+    def test_an_unwritable_start_record_rolls_back_at_once_and_never_starts_the_new_version(self):
+        """Review m-3 (renamed: it never reaches the watch's bound). When the start attempt cannot be recorded, an
+        unbounded number of uncounted starts is never risked: the launch rolls back before the new version starts.
+        (The watch's own bound, MAX_START_ATTEMPTS + 1 starts per launcher, is tested in
+        tests/test_update_launcher.TestWatchPending.)"""
         self.install_update()
         with mock.patch.object(S, "_write", side_effect=OSError(13, "denied")):
             with self.assertLogs("msbot.update", "ERROR"):
                 rc, msg = self.launch({NEW: ["late"] * 5, OLD: ["close"] * 5})
         self.assertEqual(rc, 0)
-        self.assertLessEqual(len(self.started), S.MAX_START_ATTEMPTS + 1)
+        self.assertEqual(self.started, [(OLD, "close")])
+        self.assertEqual(L.read_state(self.root), L.InstallState(OLD))
+        msg.assert_called_once()
         self.assert_data_kept()
 
 

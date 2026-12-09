@@ -17,11 +17,16 @@ The update core (msbot.update) is used UNCHANGED, in the order its documentation
            so no farm start can slip in): the quiescence facts read from the open map's farm panel, Quiesced(...)
            and apply_update(...) (A2, A4, A7: apply removes the staging folder).
   outcome  "ready" = installed and pending its first start (current.json names the new version as pending).
-  ready    update.ready: the page sends it ONCE, when it has loaded and received the app state (webui/src/screens/
+  ready    update.ready: the page sends it ONCE, when the current phase's screen has rendered with its data (the
+           account screens and the map chooser: the app state; the main screen: a snapshot too; webui/src/screens/
            update/index.tsx). It is the application's READINESS (msbot.update.startup, READINESS): a background thread
            runs startup.on_application_ready(), which records the start (mark_started) - only then is a pending update
-           proven and the previous version's folder removed. When that call proved a pending update, the page gets
-           state "updated" (updated_from: the replaced version): the successful update confirmation.
+           proven; then the version folders other than the current and the previous one are removed
+           (cleanup.prune_versions; after a rollback that is the failed version's folder). When that call proved a
+           pending update, the page gets state "updated" (updated_from: the replaced version): the successful update
+           confirmation. While readiness runs, update.check and update.install are refused (review M-1: a check would
+           replace the confirmation, and an install must never run beside the folder clean-up); while "updated" shows,
+           update.check is refused (the page checks by itself only from idle: after Dismiss).
   relaunch Right after apply, this module starts the install root's launcher (install_layout.LAUNCHER_EXE) detached
            with AFTER_UPDATE <this process id>; the page then closes the application through the normal close
            (app.quit) after a short countdown. The launcher waits, bounded, until this process has exited and the
@@ -96,6 +101,7 @@ POLL_MS = 200                        # the UI-thread timer that pushes a worker'
 APPLY_DELAY_MS = 300                 # lets the page show "installing" before the UI thread is busy with apply
 MESSAGE_MAX = 400
 NOT_AVAILABLE = "updates are not available in this build"
+READINESS_RUNNING = "MS Farm Bot is still recording its start - try again in a moment"
 COMMANDS = ("check", "state", "install", "dismiss", "ready")
 AFTER_UPDATE = "--after-update"      # release_build.launcher.AFTER_UPDATE (release_build is never bundled: not imported)
 FARM_BLOCKED = {"downloading": "an update is being downloaded - wait until it is installed",
@@ -312,8 +318,8 @@ class Updates:
 
     def _rolled_back(self):
         """A version newer than the running one that a rollback recorded as failed (A5) and whose folder is still
-        installed: the last update could not start and the launcher went back to this version, and this is the first
-        start since (readiness removes the failed folder: startup.mark_started -> cleanup.prune_versions). So the
+        installed: the last update did not finish starting and the launcher went back to this version, and this is the
+        first start since (readiness removes the failed folder: startup.mark_started -> cleanup.prune_versions). So the
         notice shows once, not on every start until a newer version exists; the failed version stays withheld."""
         try:
             current = parse_version(self.build.version)
@@ -326,8 +332,8 @@ class Updates:
         if newer:
             v = max(newer, key=parse_version)
             self._s.update(state="failed", error=_err(
-                "rolled_back", f"The update to version {v} could not start, so MS Farm Bot went back to version "
-                               f"{self.build.version}. Your settings, profiles and calibration are kept."))
+                "rolled_back", f"The update to version {v} did not finish starting, so MS Farm Bot went back to "
+                               f"version {self.build.version}. Your settings, profiles and calibration are kept."))
             log.warning("update: %s was rolled back; running %s", v, self.build.version)
 
     def _poll(self):
@@ -404,10 +410,20 @@ class Updates:
         self._push()
         return self.payload()["state"]
 
+    def _not_during_readiness(self):
+        """Review M-1: no check and no install while readiness runs (module docstring, "ready")."""
+        with self._lock:
+            if self._ready == "running":
+                raise Rejected(READINESS_RUNNING)
+
     def update_check(self, a):
         _no_args(a)
         if self.build.unavailable():
             raise Rejected(NOT_AVAILABLE)
+        self._not_during_readiness()
+        with self._lock:
+            if self._s["state"] == "updated":
+                raise Rejected("the update was just installed - dismiss its confirmation first")
         self._begin(state="checking", available_version=None, notes=None, progress=None, error=None)
         with self._lock:
             self._offer = None
@@ -423,6 +439,7 @@ class Updates:
             raise Rejected("bad version") from None
         if self.build.unavailable():
             raise Rejected(NOT_AVAILABLE)
+        self._not_during_readiness()
         facts = self._facts()
         if facts is None:
             raise Rejected("the bot's state cannot be read - open a map first")

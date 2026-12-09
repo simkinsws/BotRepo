@@ -28,7 +28,7 @@ current.json, a UTF-8 JSON object with exactly these keys:
   current   the version the launcher starts. MAJOR.MINOR.PATCH in the update manifest's grammar
             (msbot.update.manifest.parse_version), so a version folder and a signed update name versions alike.
   previous  null, or the version kept for a rollback (never == current).
-  pending   null, or == current: current was just applied and has not yet proven that it starts (R4 design A4 / A5).
+  pending   null, or == current: current was just applied and has not yet reached readiness (msbot.update.startup).
             Set and cleared by the updater (M9); the installer writes null.
 
 USER DATA lives only under msbot.release.data_root() (release: %LOCALAPPDATA%\\<APP_DIR_NAME>): settings, profiles,

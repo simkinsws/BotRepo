@@ -3,10 +3,14 @@
    in the bottom-right corner: an available update (Install... / Later), the download progress, the check of the
    signature and contents, the install, and the outcome (installed and closing / updated and running / failed /
    rolled back).
-   - READINESS: once the page has the app state from Python, it sends update.ready (ReadySignal, outside the card's
-     error boundary, so a fault in the card never withholds it). Python records only then that a newly installed
-     version starts; until then the previous version is kept and the launcher counts the start as unproven
-     (msbot/update/startup.py, READINESS). A version whose page never gets this far is rolled back.
+   - READINESS: once the current phase's screen has rendered with its data (model.screenHasData: the account screens
+     and the map chooser with the app state; the main screen with a snapshot too - review M-2), it sends update.ready
+     (ReadySignal, outside the card's error boundary, so a fault in the card never withholds it). It is sent on the
+     next task after that render, so a screen that throws on its data (no root error boundary: the page unmounts)
+     cancels it. Python records only then that a newly installed version starts; until then the previous version is
+     kept and the launcher counts the start as unproven (msbot/update/startup.py, READINESS). A version whose page
+     never gets this far is rolled back. The card's own automatic check waits until readiness is settled (accepted
+     or given up; review M-1), so it never takes the place of the "updated" confirmation.
    - Nothing is installed without the user's confirmation here: Install... opens the confirmation (the existing modal,
      confirmLocal) with the version, the download size and the release notes as plain text; only its Install button
      sends update.install with that version. Python and the update core decide everything else (signature, farming stopped, apply).
@@ -22,12 +26,13 @@
    - The card itself (view.tsx, DS1) shows the download size the signed manifest states, the release notes in their
      sections, the install steps as the updater reports them and, for a failure, what happened and the next step. It
      only presents; the commands are sent here. */
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
-import { act, confirmLocal, send, subscribe } from "@/bridge/client";
+import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo,
+  type ReactNode } from "react";
+import { CH, act, confirmLocal, hub, send, subscribe } from "@/bridge/client";
 import { useApp, useNow, usePrompts, useWindowSize } from "@/bridge/hooks";
 import { ASK_START, AUTO_START, READY_RETRY_MS, READY_START, READY_TRIES, closeIn, closing, confirmDialog, notice,
-  normalizeUpdate, shouldAutoCheck, wantsReady, wantsState, type AutoCheck, type NoticeAction, type ReadyTries, type Tries,
-  type UpdateInfo } from "./model";
+  normalizeUpdate, screenHasData, shouldAutoCheck, wantsReady, wantsState, type AutoCheck, type NoticeAction,
+  type ReadyTries, type Tries, type UpdateInfo } from "./model";
 import { UpdateCardView } from "./view";
 
 /** The latest "update" payload (null until Python sent a valid one; back to null when the hub forgets it). */
@@ -48,7 +53,7 @@ async function install(u: UpdateInfo) {
   await act("Update", "update.install", { version: u.available_version });
 }
 
-function UpdateCard() {
+function UpdateCard({ readied }: { readied: boolean }) {
   const u = useUpdate();
   const phase = useApp()?.phase;
   const promptOpen = usePrompts().length > 0;
@@ -67,11 +72,11 @@ function UpdateCard() {
     void send("update.state");
   }, [u, phase, promptOpen, now]);
 
-  useEffect(() => {                                    // one automatic check per page session
-    if (!shouldAutoCheck(u, phase, promptOpen, auto.current, now)) return;
+  useEffect(() => {                                    // one automatic check per page session, after readiness
+    if (!shouldAutoCheck(u, phase, promptOpen, auto.current, now, readied)) return;
     auto.current = { ...auto.current, tries: auto.current.tries + 1, last: now };
     void send("update.check").then((r) => { if (r.ok) auto.current = { ...auto.current, done: true }; });
-  }, [u, phase, promptOpen, now]);
+  }, [u, phase, promptOpen, now, readied]);
 
   const ready = u?.state === "ready";
   useEffect(() => { setReadyAt(ready ? Date.now() : null); quitSent.current = false; }, [ready]);
@@ -101,27 +106,42 @@ function UpdateCard() {
   return <UpdateCardView u={u} n={n} left={left} onAction={run} rootRef={root} />;
 }
 
-/** update.ready, once (model.wantsReady): the page loaded and has the app state; a refused one is sent again after
-    READY_RETRY_MS. No timer runs once it was accepted (or given up), so it costs nothing for the rest of the session. */
-function ReadySignal() {
-  const appReceived = useApp() !== null;
+/** Whether a channel has a payload. It re-renders only when that changes, not on every push (the snapshot arrives
+    several times a second). */
+function useHas(channel: string) {
+  const sub = useCallback((cb: () => void) => hub.subscribe(channel, cb), [channel]);
+  return useSyncExternalStore(sub, () => hub.latest(channel) != null);
+}
+
+/** update.ready, once (model.wantsReady): the current phase's screen has rendered with its data
+    (model.screenHasData; review M-2). Sent on the next task after that render, so a screen that throws on its data
+    (the page unmounts: no root error boundary) cancels it in the cleanup. A refused one is sent again after
+    READY_RETRY_MS. `onSettled` once it was accepted or given up (the card's automatic check waits for it). No timer
+    runs then, so it costs nothing for the rest of the session. */
+function ReadySignal({ onSettled }: { onSettled: () => void }) {
+  const app = useApp();
+  const shown = screenHasData(app?.phase, app !== null, useHas(CH.snapshot));
   const promptOpen = usePrompts().length > 0;
   const r = useRef<ReadyTries>(READY_START);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const now = Date.now();
     const c = r.current;
-    if (!wantsReady(appReceived, promptOpen, c, now)) {
-      if (!appReceived || promptOpen || c.done || c.tries === 0 || c.tries >= READY_TRIES) return;
+    if (c.done || c.tries >= READY_TRIES) { onSettled(); return; }
+    if (!wantsReady(shown, promptOpen, c, now)) {
+      if (!shown || promptOpen || c.tries === 0) return;
       const id = setTimeout(() => setTick((t) => t + 1), Math.max(0, READY_RETRY_MS - (now - c.last)));
       return () => clearTimeout(id);                    // a refused one: try again when its slot opens
     }
-    r.current = { ...c, tries: c.tries + 1, last: now };
-    void send("update.ready").then((x) => {
-      if (x.ok) r.current = { ...r.current, done: true };
-      else setTick((t) => t + 1);
-    });
-  }, [appReceived, promptOpen, tick]);
+    const id = setTimeout(() => {                       // after this render was committed (review M-2)
+      r.current = { ...r.current, tries: r.current.tries + 1, last: Date.now() };
+      void send("update.ready").then((x) => {
+        if (x.ok) r.current = { ...r.current, done: true };
+        setTick((t) => t + 1);                          // accepted: settled; refused: tried again in its slot
+      });
+    }, 0);
+    return () => clearTimeout(id);
+  }, [shown, promptOpen, tick, onSettled]);
   return null;
 }
 
@@ -133,5 +153,7 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
 }
 
 export default function UpdateNotice() {
-  return <><Boundary><ReadySignal /></Boundary><Boundary><UpdateCard /></Boundary></>;
+  const [readied, setReadied] = useState(false);       // readiness accepted or given up: the card may check
+  const settled = useCallback(() => setReadied(true), []);
+  return <><Boundary><ReadySignal onSettled={settled} /></Boundary><Boundary><UpdateCard readied={readied} /></Boundary></>;
 }
