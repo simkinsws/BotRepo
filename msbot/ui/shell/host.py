@@ -43,7 +43,9 @@ ANY_PHASE). ctx is an ExtensionContext:
   (e.g. the keys import drops the picture it holds in RAM).
 The farm start is refused while the account does not allow it, or an extension's screen is open (farm_blocked(): the
 account gate first, then any handler object's farm_start_blocked() - the account's among them - or the calibration /
-Monster Wizard screens of msbot.ui.calibration_commands).
+Monster Wizard screens of msbot.ui.calibration_commands). M3 (C-7 security review): the bridge's farm.start, the facade
+and the farm panel's own start chain all ask it - the panel at the top of the chain (the deferred S1 start after the
+R-B8 wait enters there too) and again after each confirmation.
 
 Release (customer) configuration: the classic controller is created hidden AND marked never to show on screen
 (ShellSession); its developer dialogs refuse to open (MainWindow._developer_only).
@@ -507,6 +509,8 @@ def _classes():
             app = AppFacade(classic)
             app.set_map(map_text, self.session.change_map if self.session is not None else None)
             app.start_blocked = self.farm_blocked             # no farm start while a calibration screen is open
+            classic.farm.start_blocked = self.farm_blocked    # M3: the panel asks it too (the deferred S1 start, and
+            #                                                   after each confirmation)
             self.map = MapContext(classic, app, self)
             self.service = status_service.for_window(self.map)
             self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")

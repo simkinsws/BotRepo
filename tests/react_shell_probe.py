@@ -263,6 +263,16 @@ send(shell, "fixt.block", {"on": True}, 50)
 send(shell, "farm.start", {}, 51)
 out["farm_blocked"] = {"reply": reply(shell, 51), "shell": shell.farm_blocked(),
                        "facade": shell.map.app.blocked(), "facade_start": shell.map.app.start()}
+# M3: the farm panel's own start chain asks the same veto (what the deferred S1 start after the R-B8 wait calls); its
+# refusal is the panel's warning, answered in the page; nothing is built
+n_prompts = len(pushes(shell, "prompt"))
+js(page, "window.__answer = function (p) { return {id: p.id, key: p.buttons[0].key}; }; 1")      # OK on the warning
+classic.farm.start_farm()
+wait(600)
+js(page, "window.__answer = function (p) { return null; }; 1")                              # as before this step
+out["farm_blocked_panel"] = {"same_veto": classic.farm.start_blocked == shell.farm_blocked,
+                             "loop": classic.farm.loop is None, "guard": classic.farm.guard is None,
+                             "warnings": [[p["kind"], p["text"]] for p in pushes(shell, "prompt")[n_prompts:]]}
 send(shell, "fixt.block", {"on": False}, 52)
 out["farm_unblocked"] = shell.farm_blocked()
 send(shell, "fixt.ping", {}, 53)

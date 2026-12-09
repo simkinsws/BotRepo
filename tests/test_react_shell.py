@@ -500,6 +500,10 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual(b["reply"], [[False], [why]])
         self.assertEqual((b["shell"], b["facade"], b["facade_start"]), (why, why, False))
         self.assertIsNone(self.p["farm_unblocked"])
+        # M3: the farm panel's own start chain (the deferred S1 start enters there) asks the same veto; refused with its
+        # text as the panel's warning in the page, nothing built
+        self.assertEqual(self.p["farm_blocked_panel"], {"same_veto": True, "loop": True, "guard": True,
+                                                         "warnings": [["warning", why]]})
 
 
 if __name__ == "__main__":

@@ -21,7 +21,10 @@ monster search off -> SmartPatrolRun.start. Stop order (stop_farm, every stop pa
 disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster search restored.
 0.1.3-perf1 S1 (user decision D-4; on in the React application only, PREPARE_RB8): the run's R-B8 is prepared off the UI
 thread (msbot.ui.rb8_prepare) and handed to the R-B8 step when it matches; a Start while it is still being prepared
-waits BEFORE every gate above (no UI block; Stop / F12 end the wait), then runs the whole chain, unchanged."""
+waits BEFORE every gate above (no UI block; Stop / F12 end the wait), then runs the whole chain, unchanged.
+M3 (C-7 security review, 2026-12-10): in the React shell, every start - the deferred one after that wait included - first
+asks the shell's start veto (start_blocked: the account, an update install, the keys file dialog, a calibration /
+Monster Wizard screen) and asks it again after each confirmation; a refusal is shown and nothing is built or sent."""
 import logging
 import statistics
 import threading
@@ -226,6 +229,8 @@ class FarmPanel(QGroupBox):
         self.warn = self.requests.warn
         self.input_blocked = input_blocked_reason                   # replaceable in tests
         self.input_authorized = authorized_foreground               # S1 per-check gate; replaceable in tests
+        self.start_blocked = None                       # M3: () -> reason or None, the React shell's start veto (None:
+        #                                                 no shell - the developer window, tools: no extra check)
         self.recorder = FarmRecorder(self.main.store.root / "farm_runs")   # evidence for live tests
         self.clock = time.monotonic                                  # replaceable in tests
         self._ld_alerted = None
@@ -797,7 +802,24 @@ class FarmPanel(QGroupBox):
         finally:
             self.starting -= 1
 
+    def _vetoed(self):
+        """M3 (C-7 security review): why the React shell refuses a farm start now (start_blocked = its farm_blocked():
+        the account, an update install, the keys file dialog, a calibration / Monster Wizard screen), or None. Asked
+        where the start actually begins: the top of the chain - which the deferred S1 start after the R-B8 wait also
+        enters - and after each confirmation (the question runs in a nested event loop). It only refuses. Fails
+        closed."""
+        if self.start_blocked is None:
+            return None
+        try:
+            return self.start_blocked() or None
+        except Exception:
+            log.exception("START FARM refused: the start check failed")
+            return "the start check failed"
+
     def _start_farm(self):
+        why = self._vetoed()                             # M3: before anything is stopped, checked or built
+        if why:
+            log.warning("START FARM refused: %s", why); self.warn(why); return
         watch, self._ld_watch = self._ld_watch, None     # D2: the panel's check of the previous loop ends here; a
         if watch is not None:                            # detection it made and the UI has not acted on yet: alert,
             watch.stop(LD_JOIN_S)                        # no start (as the synchronous check never let one through)
@@ -891,6 +913,9 @@ class FarmPanel(QGroupBox):
                 log.warning("START FARM refused: the game window changed during the confirmation")
                 self._disarm_guard(); self.warn("The game window changed - no keys are sent. Press Start again.")
                 return
+            why = self._vetoed()                                      # M3: e.g. the account changed meanwhile
+            if why:
+                log.warning("START FARM refused: %s", why); self._disarm_guard(); self.warn(why); return
             hwnd0 = hwnd_gate
             try:
                 engine = self._input_engine(src, hwnd0)
@@ -1381,6 +1406,9 @@ class FarmPanel(QGroupBox):
             if now_mid != mid:                          # client = Classic while the question was open)
                 log.warning("START FARM refused: Smart Patrol's map changed during the confirmation")
                 raise _NotStarted(now_why or "Smart Patrol's map changed - no keys are sent. Press Start again.")
+            why = self._vetoed()                        # M3: the shell's veto again (e.g. the account changed meanwhile)
+            if why:
+                raise _NotStarted(why)
             step = "the lab verification"
             self._sp = sp
             why = self.lab.begin(hwnd_gate, on_lost=on_lost)        # the ONLY opener of the release S1 gate
