@@ -4,7 +4,7 @@ import { Crosshair, HeartPulse, Info, MapPin, Monitor, MoveHorizontal, UserRound
 import type { Icon } from "@/components/common";
 import type { Area, PyTile, ReceivedSnapshot, Tone } from "@/bridge/types";
 import { EDGE_MODES } from "@/components/controls";
-import { readings } from "./dashboard/honesty";
+import { readings, shownArea } from "./dashboard/honesty";
 
 export { gameFooter, mapText } from "./dashboard/honesty";
 
@@ -28,8 +28,9 @@ export function fromSnapshot(x: ReceivedSnapshot, now: number = Date.now()): Mod
   const r = readings(x, now);
   const tile = (t: PyTile): Tile => ({ key: t.key, icon: ICONS[t.key] ?? Info, title: t.title, value: t.value, sub: t.sub,
                                        tone: t.tone, progress: t.progress ?? undefined, kind: t.kind,
-                                       // the farming-edge bar only for the FarmLoop modes (F-13: Smart Patrol has no edges)
-                                       area: t.key === "area" && EDGE_MODES.includes(x.mode) ? x.area : undefined });
+                                       // the farming-edge bar only for the FarmLoop modes (F-13: Smart Patrol has no edges);
+                                       // its character dot only with a fresh area reading (re-check R1)
+                                       area: t.key === "area" && EDGE_MODES.includes(x.mode) ? shownArea(x.area, t) : undefined });
   return {
     tone: x.view.tone, title: x.view.headline, detail: x.view.detail, kind: x.view.kind ?? "",
     tiles: r.tiles.map(tile), mp: r.mp ? tile(r.mp) : null,

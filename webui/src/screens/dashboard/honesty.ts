@@ -10,20 +10,25 @@
      (PyTile.kind: fresh / stale / unavailable / paused, the Overlay's 0.8 s rule; msbot/ui/shell/status_view.py). The
      status is rebuilt every 100 ms and sent on a change or at least every second (msbot/ui/status_service.py,
      HEARTBEAT_S 1.0), so a fresh-to-stale change normally arrives within about 0.1 s. When the status channel is
-     silent for longer than READING_SILENT_MS (a stalled UI thread sends nothing), a reading shown as fresh becomes "—"
-     (stale) here (WP2 review M3). The bound at display is therefore 0.8 s at build plus at most READING_SILENT_MS of
-     silence; an exact 0.8 s at display would need the status to be sent on a publish-policy change.
+     silent for longer than READING_SILENT_MS while the window still paints (a status build that fails, a delivery
+     backlog), a reading shown as fresh becomes "—" (stale) here (WP2 review M3). The page's bound is therefore 0.8 s
+     at build plus READING_SILENT_MS plus one render tick; an exact 0.8 s would need a publish-policy change. This rule
+     does NOT cover a block of the Qt main thread itself (the :00 / :30 class): StatusService runs on that thread, and
+     Qt WebEngine most likely cannot put a new frame on screen until it runs again, whatever the page decides (not
+     measured). The area bar's character dot follows the area tile's reading (shownArea, re-check R1).
    - The session statistics (the "dash" channel) are cumulative: a silent channel marks them stale with their age and
      keeps every value (G9).
    - The Mini shows every BAD / WARN message in full, FIRST in its scrolling part (G4, WP2 review M2); the sidebar's
      game line is the Game tile (G19); the readiness line comes from dash.readiness, asked when the situation changes
      (G10, WP2 review M1 / m3) and the profile name from the pages channel (G13). */
-import type { PyTile, ReceivedSnapshot, Tone } from "../../bridge/types";
+import type { Area, PyTile, ReceivedSnapshot, Tone } from "../../bridge/types";
 
 export const SILENT_MS = 3000;                // no status snapshot for longer: the page says so (heartbeat 1 s)
 /* No status snapshot for longer: a reading sent as fresh is no longer shown as current (M3). The heartbeat is 1.0 s,
    checked on a 100 ms timer (a sent snapshot is at most about 1.1 s apart while the UI thread runs); 1.5 s leaves
-   0.4 s for the page's delivery, so a working status never blanks a reading, and a stall longer than that does. */
+   0.4 s for the page's delivery, so a working status never blanks a reading, and a longer silence of the status
+   while the window still paints does. (During a block of the Qt main thread the window most likely shows its last
+   frame whatever the page decides; not measured.) */
 export const READING_SILENT_MS = 1500;
 export const UNKNOWN = "—";
 export const STALE_SUB = "Stale — no new reading for over 0.8 s";
@@ -75,6 +80,12 @@ export function readings(x: ReceivedSnapshot, now: number): { tiles: PyTile[]; m
   const silent = isSilent(x, now);
   const mp = x.view.mp ? shownTile(x.view.mp, silent) : null;
   return { tiles: x.view.tiles.map((t) => shownTile(t, silent)), mp };
+}
+
+/** The farm loop's area bar beside its tile (re-check R1): the edges always, the character's x (the dot, green inside
+    / amber outside) only when the tile as shown is a fresh reading. A "— Paused / Stale" tile never has a dot. */
+export function shownArea(a: Area, t: Pick<PyTile, "kind">): Area {
+  return t.kind === "fresh" ? a : { ...a, x: null };
 }
 
 /* ------------------------------------------------------------------------------------------ the map line (G15) */
@@ -139,10 +150,19 @@ export function miniSections(stale: boolean, notes: Note[]): MiniSection[] {
    NOT asked through onboarding.state: that push feeds the setup wizard, whose first-run opening must stay as it was
    (WP2 review m3). It is asked again whenever the situation the line talks about changes (M1; event-driven, at most
    once per READINESS_GAP_MS, never polled), and a line is shown only for the situation it was asked in: after a
-   change the old line is hidden until the new reply arrives, so it never contradicts the live status. */
+   change the old line is hidden until the new reply arrives, so it never contradicts the live status.
+   It answers the Smart Patrol Start only (FarmPanel._start_smart_patrol is its one user), so it is asked and shown only
+   in that mode, never while farming (re-check N5). A refused or unanswered request is asked again ONCE after
+   READINESS_GAP_MS (re-check R2). The request logic is ReadinessAsker below; the hook (use-readiness.ts) only wires
+   it to React, the bridge and the timers. */
 export const READINESS_CMD = "dash.readiness";
 export const READINESS_GAP_MS = 1000;
-interface KeySnap { view: { capturing: boolean; kind?: string; farming: boolean }; map_identity?: { id?: string | null } | null }
+export const READINESS_MODES = ["smart_patrol"];          // the mode whose Start is refused by readiness
+interface KeySnap { mode: string; view: { capturing: boolean; kind?: string; farming: boolean }; map_identity?: { id?: string | null } | null }
+/** Whether the line is asked and shown now: the Smart Patrol (input) mode, not farming. */
+export function readinessAllowed(snap: KeySnap): boolean {
+  return !snap.view.farming && READINESS_MODES.includes(snap.mode);
+}
 /** The setup wizard's own latest verdict (its state while it is open, Settings' Open setup), when it is a full one:
     a change there (a calibration done in the wizard) also asks again. Read only: the Dashboard never asks for it. */
 export interface WizardVerdict { phase: string; reportScope: string | null; error: string | null; startOk: boolean; blocking: string[] }
@@ -150,19 +170,72 @@ export function wizardVerdict(ob: WizardVerdict | null): string | null {
   if (!ob || ob.phase !== "main" || ob.reportScope !== "full" || ob.error) return null;
   return JSON.stringify([ob.startOk, ob.blocking]);
 }
-/** The situation a readiness line belongs to: the capture, the status kind, the map shown, farming, the wizard's
-    verdict. Any change asks again and hides the old line. */
+/** The situation a readiness line belongs to: the capture, the status kind, the map shown, farming, the mode, the
+    wizard's verdict. Any change asks again and hides the old line. */
 export function readinessKey(snap: KeySnap, wizard: string | null = null): string {
-  return JSON.stringify([snap.view.capturing, snap.view.kind ?? "", snap.map_identity?.id ?? null, snap.view.farming, wizard]);
+  return JSON.stringify([snap.view.capturing, snap.view.kind ?? "", snap.map_identity?.id ?? null, snap.view.farming,
+    snap.mode, wizard]);
 }
 export interface ReadinessLine { key: string; line: string }
-/** The line to show now: only for the current situation, never while farming (the run speaks), never empty. */
-export function readinessShown(r: ReadinessLine | null, key: string, farming: boolean): string | null {
-  return !r || farming || r.key !== key || !r.line.trim() ? null : r.line;
+/** The line to show now: only for the current situation, only when allowed (readinessAllowed), never empty. */
+export function readinessShown(r: ReadinessLine | null, key: string, allowed: boolean): string | null {
+  return !r || !allowed || r.key !== key || !r.line.trim() ? null : r.line;
 }
 /** How long to wait before asking: at once, unless the last request was less than READINESS_GAP_MS ago. */
 export function readinessDelay(last: number | null, now: number): number {
   return last === null ? 0 : Math.max(0, Math.min(READINESS_GAP_MS, last + READINESS_GAP_MS - now));
+}
+
+/** What the asker needs from outside: the request, the timers, the clock and where a reply's line goes. */
+export interface AskerIO {
+  send: () => Promise<{ ok: boolean; detail: string }>;
+  set: (f: () => void, ms: number) => unknown;
+  clear: (t: unknown) => void;
+  now: () => number;
+  show: (r: ReadinessLine) => void;
+}
+
+/** The readiness requests of one mounted Dashboard (pure: everything outside comes through AskerIO; re-check R4).
+    - update(key, allowed): the situation is new (or the Dashboard mounted). A pending request is dropped; when
+      allowed, one request for `key` is sent after readinessDelay (at most one per READINESS_GAP_MS).
+    - A reply is kept only for the latest request AND the current situation, with the key it was asked for.
+    - A refused or unanswered reply ("" shown) is asked again ONCE after READINESS_GAP_MS, still for the same situation
+      and only while allowed; the retry's own failure is final until the situation changes (R2).
+    - stop(): the Dashboard unmounted, or the situation is about to change: nothing pending, late replies dropped. */
+export class ReadinessAsker {
+  private key: string | null = null;
+  private allowed = false;
+  private last: number | null = null;          // when the latest request was sent
+  private seq = 0;                              // its number
+  private timer: unknown = null;
+  private readonly io: AskerIO;
+  constructor(io: AskerIO) { this.io = io; }       // (no parameter property: the node tests strip types only)
+
+  update(key: string, allowed: boolean) {
+    this.cancel();
+    this.key = key; this.allowed = allowed;
+    if (allowed) this.schedule(key, readinessDelay(this.last, this.io.now()), true);
+  }
+
+  stop() { this.cancel(); this.key = null; this.allowed = false; }
+
+  private cancel() {
+    if (this.timer !== null) { this.io.clear(this.timer); this.timer = null; }
+  }
+
+  private schedule(key: string, delay: number, retry: boolean) {
+    this.timer = this.io.set(() => { this.timer = null; this.ask(key, retry); }, delay);
+  }
+
+  private ask(key: string, retry: boolean) {
+    this.last = this.io.now();
+    const id = ++this.seq;
+    void this.io.send().then((r) => {
+      if (id !== this.seq || key !== this.key || !this.allowed) return;     // an older request or another situation
+      this.io.show({ key, line: r.ok ? r.detail : "" });                   // refused / no reply: nothing shown
+      if (!r.ok && retry && this.timer === null) this.schedule(key, READINESS_GAP_MS, false);
+    });
+  }
 }
 
 /* ------------------------------------------------------------------------------------------ session statistics (G9) */

@@ -4,9 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READING_SILENT_MS, SILENT_MS, SILENT_SUB, UNKNOWN,
-  dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessDelay, readinessKey, readinessShown,
-  readings, shownTile, updatedText, wizardVerdict } from "../src/screens/dashboard/honesty.ts";
+import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READINESS_MODES, READING_SILENT_MS, ReadinessAsker,
+  SILENT_MS, SILENT_SUB, UNKNOWN, dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessAllowed,
+  readinessDelay, readinessKey, readinessShown, readings, shownArea, shownTile, updatedText, wizardVerdict,
+  type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
 import { miniCells, normalizeDash, statsView, withState, type DashState } from "../src/screens/dashboard/stats.ts";
 import type { PyTile, ReceivedSnapshot } from "../src/bridge/types.ts";
 
@@ -80,7 +81,10 @@ test("readings: a reading sent as fresh is not shown as current through a status
   assert.equal(hp(1000).value, "80%");                                     // one heartbeat: current
   assert.equal(hp(READING_SILENT_MS).value, "80%");                        // exactly 1.5 s: not yet
   assert.equal(hp(READING_SILENT_MS + 1).value, UNKNOWN);                  // a 1.5 s stall: no longer current
-  assert.equal(hp(2400).kind, "stale");                                    // the :00 / :30 stall (1.1-2.4 s)
+  // a 2.4 s silence of the status while the window still paints (a failing build, a delivery backlog). Not the :00 / :30
+  // block of the Qt main thread itself: then the window most likely shows its last frame whatever the page decides
+  // (unmeasured; re-check R3)
+  assert.equal(hp(2400).kind, "stale");
   assert.equal(freshness(snap({ recv: NOW - 2400 }), NOW)!.kind, "live");  // the pill keeps its own 3 s rule
 });
 
@@ -97,6 +101,25 @@ test("shownTile: only a FRESH reading is silenced; paused / stale / unavailable 
   const geometry = tile("area", "Map geometry: ready");                                     // Smart Patrol: no kind
   assert.equal(shownTile(geometry, true), geometry);
   assert.equal(shownTile(tile("game", "Connected", { kind: "fresh" }), true).value, "Connected");   // not a reading
+});
+
+/* re-check R1: the farm loop's area bar never puts a green "inside" dot beside a "— Paused / Stale" tile */
+test("shownArea: the character's dot only with a fresh area reading; the edges always", () => {
+  const a = { left: 40, right: 80, x: 52 };
+  assert.deepEqual(shownArea(a, { kind: "fresh" }), a);
+  for (const kind of ["paused", "stale", "unavailable", "", undefined] as const) {
+    assert.deepEqual(shownArea(a, { kind }), { left: 40, right: 80, x: null }, String(kind));
+  }
+  // through the page's own rule: a fresh tile silenced by a silent status channel loses its dot too
+  const area = tile("area", "Inside", { kind: "fresh" });
+  const shown = readings(snap({ recv: NOW - READING_SILENT_MS - 1 }, { tiles: [area] }), NOW).tiles[0];
+  assert.equal(shownArea(a, shown).x, null);
+  assert.equal(shownArea(a, readings(snap({}, { tiles: [area] }), NOW).tiles[0]).x, 52);
+  assert.deepEqual(a, { left: 40, right: 80, x: 52 });                    // the snapshot's own value is not changed
+  // the view model (not loadable in node: lucide-react, "@/") gives the bar the tile as shown, not the raw snapshot
+  const model = readFileSync(new URL("../src/screens/dashboard-model.ts", import.meta.url), "utf8");
+  assert.match(model, /shownArea\(x\.area, t\)/);
+  assert.doesNotMatch(model, /\? x\.area :/);
 });
 
 /* WP2 review m2: the four states are distinct where only a title and a value fit (the Mini's grid, the MP row / cell) */
@@ -191,19 +214,32 @@ test("readiness: a line is shown only for the situation it was asked in - never 
   const asked = { key: readinessKey(snap({}, { capturing: false, kind: "idle" })),
                   line: "Not ready to start: Game connection — Not connected to the game" };
   assert.notEqual(asked.key, k0);
-  assert.equal(readinessShown(asked, k0, false), null);                    // the old verdict is hidden at once
-  assert.equal(readinessShown({ ...asked, key: k0 }, k0, false), asked.line);   // the new reply is shown
+  assert.equal(readinessShown(asked, k0, true), null);                     // the old verdict is hidden at once
+  assert.equal(readinessShown({ ...asked, key: k0 }, k0, true), asked.line);    // the new reply is shown
   // every situation the line talks about changes the key
   const changed = [snap({}, { capturing: false }), snap({}, { kind: "running" }), snap({}, { farming: true }),
     snap({ map_identity: { client: "cosmic", id: "100040000", label: "FSoE", status: "OK", reason: "", geometry: null,
-                           basis: "live", live: true } })];
+                           basis: "live", live: true } }), snap({ mode: "attack" })];
   for (const c of changed) assert.notEqual(readinessKey(c), k0);
   assert.notEqual(readinessKey(snap(), "[true,[]]"), k0);                  // the wizard's own verdict changed
   assert.equal(readinessKey(snap({ age_ms: 999, recv: 1 })), k0);         // nothing else asks again
-  // farming: hidden (the run speaks); "" (ready) and no reply: nothing
-  assert.equal(readinessShown({ ...asked, key: k0 }, k0, true), null);
-  assert.equal(readinessShown({ key: k0, line: "" }, k0, false), null);
-  assert.equal(readinessShown(null, k0, false), null);
+  // not allowed (farming, a FarmLoop mode): hidden; "" (ready) and no reply: nothing
+  assert.equal(readinessShown({ ...asked, key: k0 }, k0, false), null);
+  assert.equal(readinessShown({ key: k0, line: "" }, k0, true), null);
+  assert.equal(readinessShown(null, k0, true), null);
+});
+
+/* re-check N5: the line answers the Smart Patrol Start only (FarmPanel._start_smart_patrol is its one user) */
+test("readiness: asked and shown only in the Smart Patrol mode, never while farming", () => {
+  assert.deepEqual(READINESS_MODES, ["smart_patrol"]);
+  assert.equal(readinessAllowed(snap()), true);
+  assert.equal(readinessAllowed(snap({}, { farming: true })), false);
+  // the FarmLoop lab modes and the internal no-key Smart Patrol run: their Start never asks readiness
+  for (const mode of ["dry_run", "movement_only", "attack", "smart_patrol_dry", ""]) {
+    assert.equal(readinessAllowed(snap({ mode })), false, mode);
+  }
+  const k = readinessKey(snap({ mode: "attack" }));
+  assert.equal(readinessShown({ key: k, line: "Not ready to start: Keys — not set" }, k, readinessAllowed(snap({ mode: "attack" }))), null);
 });
 
 test("readiness: event-driven, at most once a second, never polled", () => {
@@ -212,6 +248,124 @@ test("readiness: event-driven, at most once a second, never polled", () => {
   assert.equal(readinessDelay(NOW - 300, NOW), READINESS_GAP_MS - 300);    // a burst of changes: one request
   assert.equal(readinessDelay(NOW + 9999, NOW), READINESS_GAP_MS);         // a clock step back: bounded
   assert.equal(READINESS_GAP_MS, 1000);
+});
+
+/* re-check R4 / R2: the hook's behaviour, exercised on ReadinessAsker (the hook only wires it to React, the bridge and
+   the page's timers): a fake clock and timers, and requests answered by the test */
+type Answer = { ok: boolean; detail: string };
+function askerRig() {
+  let now = 0, nextId = 1;
+  const timers: { id: number; at: number; f: () => void }[] = [];
+  const sent: { at: number; answer: (r: Answer) => Promise<void> }[] = [];
+  const shown: ReadinessLine[] = [];
+  const settle = () => new Promise<void>((r) => setImmediate(r));
+  const asker = new ReadinessAsker({
+    send: () => new Promise<Answer>((resolve) => {
+      sent.push({ at: now, answer: async (r) => { resolve(r); await settle(); } });
+    }),
+    set: (f, ms) => { const id = nextId++; timers.push({ id, at: now + ms, f }); return id; },
+    clear: (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); },
+    now: () => now,
+    show: (r) => { shown.push(r); },
+  });
+  const advance = (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at);
+      const next = timers[0];
+      if (!next || next.at > end) break;
+      timers.shift(); now = next.at; next.f();
+    }
+    now = end;
+  };
+  return { asker, timers, sent, shown, advance, at: () => now };
+}
+const READY: Answer = { ok: true, detail: "" };
+const NOT_READY: Answer = { ok: true, detail: "Not ready to start: Keys — not set" };
+const REFUSED: Answer = { ok: false, detail: "refused: answer the open question first" };
+const NO_REPLY: Answer = { ok: false, detail: "no reply from the app" };
+
+test("ReadinessAsker: a reply is kept with the situation it was asked in, and only for the latest request", async () => {
+  const r = askerRig();
+  r.asker.update("A", true); r.advance(0);
+  assert.equal(r.sent.length, 1);                                          // asked at once on mount
+  r.advance(200); r.asker.update("B", true);                               // the situation changes before the reply
+  await r.sent[0].answer(NOT_READY);
+  assert.deepEqual(r.shown, []);                                           // A's verdict is never shown for B
+  r.advance(800);
+  assert.equal(r.sent.length, 2);                                          // B asked, one gap after A
+  await r.sent[1].answer(NOT_READY);
+  assert.deepEqual(r.shown, [{ key: "B", line: NOT_READY.detail }]);       // the key captured with the request
+  r.advance(60_000);
+  assert.equal(r.sent.length, 2);                                          // never polled
+  r.asker.update("C", true); r.advance(0);
+  await r.sent[2].answer(READY);
+  assert.deepEqual(r.shown.at(-1), { key: "C", line: "" });               // ready: nothing to show
+});
+
+test("ReadinessAsker: at most one request per second; a burst of changes asks once, for the last situation", async () => {
+  const r = askerRig();
+  r.asker.update("A", true); r.advance(0);
+  await r.sent[0].answer(READY);
+  r.advance(300); r.asker.update("B", true);
+  r.advance(100); r.asker.update("C", true);
+  r.advance(100); r.asker.update("D", true);
+  r.advance(499);
+  assert.equal(r.sent.length, 1);                                          // the gap holds (last request at 0)
+  assert.equal(r.timers.length, 1);                                        // one pending request, not three
+  r.advance(1);
+  assert.deepEqual(r.sent.map((s) => s.at), [0, READINESS_GAP_MS]);
+  await r.sent[1].answer(NOT_READY);
+  assert.deepEqual(r.shown.at(-1), { key: "D", line: NOT_READY.detail });
+  r.advance(5000); r.asker.update("E", true);
+  assert.equal(r.timers[0].at, r.at());                                    // the gap is long over: at once
+});
+
+test("ReadinessAsker: never asks while not allowed (farming, a FarmLoop mode); a late reply is dropped", async () => {
+  const r = askerRig();
+  r.asker.update("farming", false); r.advance(10_000);
+  assert.equal(r.sent.length, 0);
+  r.asker.update("A", true); r.advance(0);
+  r.asker.update("A-farming", false);                                      // a run starts with the request in flight
+  await r.sent[0].answer(NOT_READY);
+  assert.deepEqual(r.shown, []);
+  r.advance(10_000);
+  assert.equal(r.sent.length, 1);
+  r.asker.update("B", true); r.asker.update("B-farming", false);          // a run starts before the request is sent
+  assert.equal(r.timers.length, 0);                                        // the pending request is dropped at once
+  r.advance(10_000);
+  assert.equal(r.sent.length, 1);
+  r.asker.update("C", true); r.advance(0); r.asker.stop();                 // the Dashboard unmounts mid-request
+  await r.sent[1].answer(REFUSED);
+  assert.deepEqual(r.shown, []);                                           // nothing shown at all
+  assert.equal(r.timers.length, 0);                                        // and no retry after the unmount
+});
+
+test("ReadinessAsker: a refused or unanswered request is asked again ONCE after the gap (re-check R2)", async () => {
+  const r = askerRig();
+  r.asker.update("A", true); r.advance(0);
+  await r.sent[0].answer(REFUSED);
+  assert.deepEqual(r.shown, [{ key: "A", line: "" }]);                     // a refusal's text is never shown as readiness
+  r.advance(READINESS_GAP_MS - 1);
+  assert.equal(r.sent.length, 1);
+  r.advance(1);
+  assert.equal(r.sent.length, 2);                                          // the one retry, one gap later
+  await r.sent[1].answer(NO_REPLY);
+  r.advance(60_000);
+  assert.equal(r.sent.length, 2);                                          // the retry's failure is final: no loop
+  // a new situation gets its own request and its own single retry; a retry that answers is shown
+  r.asker.update("B", true); r.advance(0);
+  await r.sent[2].answer(NO_REPLY);
+  r.advance(READINESS_GAP_MS);
+  await r.sent[3].answer(NOT_READY);
+  assert.deepEqual(r.shown.at(-1), { key: "B", line: NOT_READY.detail });
+  assert.equal(r.sent.length, 4);
+  // a pending retry is dropped when the situation changes or a run starts
+  r.asker.update("C", true); r.advance(READINESS_GAP_MS);
+  await r.sent[4].answer(REFUSED);
+  r.asker.update("C-farming", false);
+  r.advance(60_000);
+  assert.equal(r.sent.length, 5);
 });
 
 test("readiness: the wizard's verdict is read only when it is a full one", () => {
@@ -233,6 +387,12 @@ test("readiness: the Dashboard asks dash.readiness, never onboarding.* (the wiza
   const hook = readFileSync(new URL("../src/screens/dashboard/use-readiness.ts", import.meta.url), "utf8");
   assert.match(hook, /send\(READINESS_CMD\)/);
   assert.doesNotMatch(hook, /setInterval/);                                // never polled
+  // R4: the hook is a thin wrapper; the behaviour above is ReadinessAsker's, with the same gate and line rule
+  assert.match(hook, /new ReadinessAsker\(/);
+  assert.match(hook, /asker\.update\(key, allowed\)/);
+  assert.match(hook, /asker\.stop\(\)/);
+  assert.match(hook, /readinessAllowed\(snap\)/);
+  assert.match(hook, /readinessShown\(got, key, allowed\)/);
 });
 
 /* ---------------------------------------------------------------- G9: a silent "dash" channel */
