@@ -297,7 +297,7 @@ export function ImportDialog() {
   );
   const back = <Button icon={ArrowLeft} className="km-import__back" onClick={() => dispatch({ type: "import/back" })}>Choose another picture</Button>;
   // the emergency stop stays reachable while the dialog is open (owner, 2026-12-09): the app's shared control (the header's
-  // EstopBar: "F12 stops everything" and Emergency stop, or Reset e-stop when latched; the same estop.trigger /
+  // EstopBar: "F12 stops a run" and Emergency stop, or Reset e-stop when latched; the same estop.trigger /
   // estop.reset commands), first in the footer of every step. The dialog never gives it the first focus (a danger
   // action); Tab reaches it. The picker keeps out of it (data-estop-zone).
   const estop = <div className="km-import__estop" data-estop-zone=""><EstopBar latched={latched} /></div>;

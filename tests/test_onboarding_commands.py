@@ -29,6 +29,7 @@ from msbot.smart_patrol import app_config as AC  # noqa: E402
 from msbot.ui import onboarding_commands as OB  # noqa: E402
 from msbot.ui.command_bridge import Rejected  # noqa: E402
 from tests.test_f13_app_wiring import FSOE  # noqa: E402
+from tests.test_map_settings import saved_before_m1  # noqa: E402
 from tests.test_readiness_013 import NOW, development, installed, obs  # noqa: E402
 
 LOADED = SimpleNamespace(cat=SimpleNamespace(references_for_map=lambda mid: ("ok", [{}] * 3)), error=None)
@@ -52,8 +53,8 @@ class _Base(unittest.TestCase):
         self.h = OB.handlers(self.ctx, store=self.store, clock=self.clock)
 
     def resolved(self, **req):
-        MS.save(self.store, FSOE, replace(FarmConfig(), key_attack="ctrl", hp_potion_key="delete", hp_potion_pct=50.0),
-                source="test")
+        saved_before_m1(self.store, FSOE, replace(FarmConfig(), key_attack="ctrl", hp_potion_key="delete",
+                                                  hp_potion_pct=50.0))                   # a configured user's (M-1)
         return AC.resolve(self.store, FSOE, AC.RunRequest(**req), "ctrl", sorted(SCAN))
 
     def report(self, profile, **kw):

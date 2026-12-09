@@ -22,6 +22,13 @@ from .farm.config import FarmConfig, load_farm, save_farm
 log = logging.getLogger("msbot.map_settings")
 MAP_SPECIFIC = ("left_bound", "right_bound", "left_bound_y", "right_bound_y", "screen_px_per_minimap_px",
                 "scale_samples")
+# W1 fix round item 10 (review M-1, owner option A): whether the keys in the map's farm.json were CONFIRMED. save() is
+# the one writer of map settings (Save farm settings and the edges through FarmPanel._save_cfg, the automatic map-scale
+# save through it too, the HP potion setting FarmPanel.save_sp_potion): none of them is a keys confirmation - that is
+# Keyboard Mapping's Save (the character keys file). So a farm.json this version CREATES gets keys_confirmed: false,
+# and a rewrite keeps the field exactly as it was, or keeps it absent: a file an earlier version wrote has no field and
+# stays valid. readiness counts map settings as saved keys only when the field is absent or true (keys_confirmed()).
+KEYS_CONFIRMED = "keys_confirmed"
 
 
 def root(user_store):
@@ -50,11 +57,33 @@ def load(user_store, map_id, legacy_dir=None, legacy_is_shared=False):
     return FarmConfig(), "defaults"
 
 
+def _read(d):
+    """The map's farm.json as a dict, or None when it cannot be read as one."""
+    try:
+        raw = json.loads((Path(d) / "farm.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def keys_confirmed(user_store, map_id):
+    """True when the map's farm.json has no keys_confirmed field (written by an earlier version: its keys stay valid)
+    or has it true; False when it is false or anything else, or when the file cannot be read (fails closed). Only
+    asked for a map whose settings exist (load's source 'map settings')."""
+    raw = _read(folder(user_store, map_id))
+    return raw is not None and raw.get(KEYS_CONFIRMED, True) is True
+
+
 def save(user_store, map_id, cfg, source=None):
-    """Write the map's settings (atomic, existing FarmConfig format); records where the first values came from."""
+    """Write the map's settings (atomic, existing FarmConfig format); records where the first values came from.
+    keys_confirmed (KEYS_CONFIRMED): false on a file created here; a rewrite keeps the field as it was or keeps it
+    absent; an existing file that cannot be read gets false (fails closed)."""
     d = folder(user_store, map_id)
     first = not exists(user_store, map_id)
-    save_farm(d, cfg)
+    old = None if first else _read(d)
+    keep = ({KEYS_CONFIRMED: False} if first or old is None
+            else {KEYS_CONFIRMED: old[KEYS_CONFIRMED]} if KEYS_CONFIRMED in old else {})
+    save_farm(d, cfg, keep)
     if first:
         (d / "source.json").write_text(json.dumps({"created": time.time(), "from": source}, indent=2), encoding="utf-8")
         log.info("map settings for %s created (first values from: %s)", map_id, source)

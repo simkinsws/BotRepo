@@ -5,7 +5,9 @@ import "./window-stub";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DsScope } from "@/components/ui/ds-scope";
+import { CtlCtx, EstopButton, type Ctl } from "@/components/controls";
 import { Wizard } from "@/screens/onboarding/Wizard";
+import { clientText } from "@/screens/onboarding/steps";
 import { FacingView, LiveView, Refusal, TestView } from "@/screens/onboarding/checks";
 import { CLOSED, facingVerdict, normalize, partVerdicts, readLive, readResult, refusalExample, type StepId } from "@/screens/onboarding/model";
 import { livePush, playerRaw, ready, recordedPush, state, testMessage, counts } from "./fixtures";
@@ -27,6 +29,45 @@ export function cases(): Record<string, string> {
     "welcome, map chooser": wizard(state({ phase: "pre_main" }), "welcome"),
     "no state": html(<Wizard nav={{ ...CLOSED, open: true }} onNav={() => undefined} s={null} error={null} compact={false} />),
     ...checkCases(),
+    ...estopCases(),
+    ...w1Cases(),
+  };
+}
+
+/** W1 U-5 / U-1: the Final check's Optional capability rows as readiness reports them (developer labels and reasons),
+    and the client text when the window is not identified. */
+export const W1_CAPS = [
+  { id: "cap_combat", label: "Combat", status: "action_required", fix: "feet", reason: "On - NOT READY: Character feet not calibrated" },
+  { id: "cap_potions", label: "HP potions", status: "ready", fix: null, reason: "On - ready" },
+  { id: "cap_native", label: "Native R-B8 pre-pass", status: "unavailable", fix: null, reason: "Off (not approved for the app)" },
+  { id: "cap_stand_jump_grab", label: "Standing jump-grab (J2)", status: "not_verified", fix: null, reason: "On - not verified yet" },
+  { id: "cap_located_walk", label: "Located walk (occlusion recovery)", status: "unavailable", fix: null, reason: "Off (your setting)" },
+].map((c) => ({ ...c, level: "optional", evidence: "APP_X_APPROVED is False" }));
+function w1Cases(): Record<string, string> {
+  const client = (size: [number, number] | null) => clientText({ client: null, source: null, choice: "auto", size, variant: null, label: null } as never);
+  return {
+    "final, capabilities": wizard(state({ items: [...ready(), ...W1_CAPS] }), "final"),
+    "client, not identified": client([1024, 768]),
+    "client, not measured": client(null),
+  };
+}
+
+/** W1 R-6 / R-7: the wizard header with the app's controls (its EstopBar and Emergency stop), and the shared Emergency
+    stop button inside and outside a DsScope, with a long label. */
+function estopCases(): Record<string, string> {
+  const ctl = (latched: boolean): Ctl => ({ farming: false, connected: true, latched, mode: "patrol", start: none, stop: none, reset: none,
+    setMode: none, setWatching: none, toggleConn: none, setting: none });
+  const header = (latched: boolean, compact: boolean) => html(<CtlCtx.Provider value={ctl(latched)}>
+    <Wizard nav={{ ...CLOSED, open: true, step: "welcome" }} onNav={none} s={normalize(state())} error={null} compact={compact} /></CtlCtx.Provider>);
+  return {
+    "header, e-stop": header(false, false),
+    "header, e-stop compact": header(false, true),
+    "header, latched": header(true, false),
+    "e-stop, legacy": renderToStaticMarkup(<EstopButton />),
+    "e-stop, legacy small": renderToStaticMarkup(<EstopButton small label="Emergency stop (F12)" />),
+    "e-stop, legacy big": renderToStaticMarkup(<EstopButton big label="Emergency stop (F12)" />),
+    "e-stop, DS small": html(<EstopButton small label="Emergency stop (F12)" />),
+    "e-stop, DS big": html(<EstopButton big label="Emergency stop (F12)" />),
   };
 }
 

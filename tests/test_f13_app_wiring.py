@@ -258,10 +258,12 @@ class _Panel(_Base):
         return es._poller is not None and not es._stop_poll.is_set()
 
     def save_map(self, mid, **over):
-        """Complete map settings (the validated configuration's keys): attack = the React key, HP potion delete at 50 %."""
+        """Complete map settings (the validated configuration's keys): attack = the React key, HP potion delete at 50 %.
+        Written as a configured user's (W1 fix round item 10, M-1: a file without keys_confirmed stays valid)."""
+        from tests.test_map_settings import saved_before_m1
         cfg = replace(FarmConfig(), key_attack=self.w.settings_model.attack_key, hp_potion_key="delete",
                       hp_potion_pct=50.0)
-        MS.save(self.store, mid, replace(cfg, **over), source="test")
+        saved_before_m1(self.store, mid, replace(cfg, **over))
 
     def downs(self):
         return [c[5:] for c in self.calls if c.startswith("down ")]

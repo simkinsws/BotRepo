@@ -1,6 +1,6 @@
 /* Farming: where the bot farms (edges) and how it fights. Texts follow the Qt Farming page's own rules. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ArrowLeftToLine, ArrowRightToLine, Eraser, MoveHorizontal, OctagonX, Route, Save, Swords } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -10,7 +10,10 @@ import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
 import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
-import { capabilityText, minutesValue, normalizeSmartPatrol, type SpSettings } from "./farming-model";
+import { capabilityLine, minutesValue, normalizeSmartPatrol, type SpCapability, type SpSettings } from "./farming-model";
+import { CAP_LABELS } from "./onboarding/model";
+import type { CapReadiness } from "./dashboard/honesty";
+import { useCapReadiness } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
 
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. The
@@ -47,7 +50,7 @@ function CombatForm({ d }: { d: any }) {
    character's (Keyboard Mapping, spec 7.6): shown read-only for the map Smart Patrol runs on. */
 const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
 
-function SmartPatrolForm({ s }: { s: SpSettings }) {
+const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSettings; ready: Record<string, CapReadiness> | null }) {
   const [minutes, setMinutes] = useState<string>(String(s.minutes));
   const [msg, setMsg] = useLatestMsg();
   const potion = potionRow(s.potion);
@@ -65,13 +68,13 @@ function SmartPatrolForm({ s }: { s: SpSettings }) {
         <input type="number" min={s.minMinutes} max={s.maxMinutes} disabled={off} className={cn(field, "w-24")} value={minutes}
           onChange={(e) => setMinutes(e.target.value)} />
         <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>
-      {s.capabilities.map((c) => (
+      {s.capabilities.map((c) => { const line = capabilityLine(c, ready), label = capLabel(c); return (
         <div key={c.name} className="flex items-center gap-3">
-          <span className="w-36 text-muted">{c.label[0].toUpperCase() + c.label.slice(1)}</span>
-          <Switch checked={c.on} disabled={off || !c.approved} aria-label={c.label}
+          <span className="w-36 text-muted">{label}</span>
+          <Switch checked={c.on} disabled={off || !c.approved} aria-label={label}
             onCheckedChange={async (v) => setMsg(await send("settings.set", { name: c.name, value: v === true }))} />
-          <span className="text-[12px] text-faint">{capabilityText(c)}</span>
-        </div>))}
+          <span className={cn("text-[12px]", line.warn ? "text-warning" : "text-faint")}>{line.text}</span>
+        </div>); })}
       {s.potion && potion && <div className="flex flex-wrap items-center gap-3">
         <span className="w-36 text-muted">HP potion key</span>
         <span>{potion.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span>
@@ -81,6 +84,21 @@ function SmartPatrolForm({ s }: { s: SpSettings }) {
       <ReplyNote r={msg} />
     </div>
   );
+});
+
+/* W1 fix round, owner item 2: a switch's label in the customer wording the setup wizard's Final check uses
+   (onboarding/model CAP_LABELS, by the readiness id cap_<name>); the others keep the app's name. Labels only. */
+function capLabel(c: SpCapability): string {
+  const l = CAP_LABELS[`cap_${c.name.replace(/^sp_/, "")}`] ?? c.label;
+  return l[0].toUpperCase() + l.slice(1);
+}
+
+/* W1 C.4: the capabilities' REAL readiness next to their switches - the Dashboard's readiness request (dash.readiness,
+   the same report as the Start refusal), asked when the situation or a switch changes (never polled), shown only for
+   the situation it was asked in. Without a snapshot or an answer: the plain lines. */
+function SmartPatrolSection({ s }: { s: SpSettings }) {
+  const ready = useCapReadiness(s.capabilities.map((c) => `${c.name}:${c.on}:${c.approved}`).join(","));
+  return <SmartPatrolForm s={s} ready={ready} />;
 }
 
 export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
@@ -111,14 +129,14 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
       </Section>}
       {sp && <Section title="Smart Patrol" icon={Route}>
         {/* key: a new payload after a save / map change starts the form from the app's values */}
-        <SmartPatrolForm key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
+        <SmartPatrolSection key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
       </Section>}
       <Section title="Combat" icon={Swords}>
         <CombatForm d={d} />
       </Section>
       <Section title="Emergency stop" icon={OctagonX}>
         <div className={cn("mb-1 text-[15px] font-semibold", d.estop.latched ? "text-danger" : "")}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>
-        <div className="mb-3 text-[12.5px] text-muted">Stops farming and sends a release for every held key at once. If the game may have missed one, the status names the key to press. The F12 key does the same while Walk only / Walk + attack runs.</div>
+        <div className="mb-3 text-[12.5px] text-muted">Stops farming and sends a release for every held key at once. If the game may have missed one, the status names the key to press. The F12 key does the same during a run.</div>
         <div className="flex gap-2"><div className="flex-1">{d.estop.latched ? <ResetEstopButton small /> : <EstopButton />}</div></div>
       </Section>
     </div>

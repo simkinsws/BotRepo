@@ -51,7 +51,11 @@ Commands:
   Patrol may start, "Not ready to start: <label> — <reason>; ..." for the Start blockers, or NOT_CHECKED. Read-only
   (FarmPanel.sp_readiness: the same report as the Start refusal and the setup wizard). Nothing is pushed: the setup
   wizard's state, and with it its first-run opening, is untouched. The page asks again when the situation changes
-  (event-driven, never polled). Refused while a farm run is active or its state cannot be read (re-check N1)."""
+  (event-driven, never polled). Refused while a farm run is active or its state cannot be read (re-check N1).
+  W1 (R-8 / C.4): the reply is JSON {"line", "fix", "caps"} (readiness_reply) from the same ONE report: the line as
+  above, the Setup step of the first blocker (the Start refusal's step) and each capability's readiness row. A failed
+  check replies the plain NOT_CHECKED line, as before."""
+import json
 import logging
 import math
 import time
@@ -163,6 +167,39 @@ def readiness_line(report):
         label, reason = str(it.get("label") or iid), str(it.get("reason") or "")
         parts.append(f"{label} — {reason}" if reason else label)
     return f"Not ready to start: {'; '.join(parts)}" if parts else NOT_CHECKED
+
+
+def readiness_fix(report):
+    """W1 R-8: the Setup step that fixes the FIRST Start blocker (the step the Start refusal names: readiness.refusal),
+    or None - no "not ready" verdict, or its first blocker has no step a wizard step can fix."""
+    from .. import readiness as RD
+    if not readiness_line(report).startswith("Not ready to start"):
+        return None
+    items = {i.get("id"): i for i in report.get("items") or () if isinstance(i, dict)}
+    fix = (items.get((report.get("blocking") or [None])[0]) or {}).get("fix")
+    return fix if fix in RD.STEPS else None
+
+
+def readiness_caps(report):
+    """W1 C.4: each Smart Patrol capability's REAL readiness row of the report (readiness._caps: "On - ready",
+    "On - NOT READY: <the item it needs>", "On - not verified yet", "Off (...)"), by its app_config name; {} without a
+    verdict. Copied, never composed: a row missing from the report is missing here."""
+    from .. import readiness as RD
+    if readiness_line(report) == NOT_CHECKED:
+        return {}
+    items = {i.get("id"): i for i in report.get("items") or () if isinstance(i, dict)}
+    out = {}
+    for cap, iid in RD.CAP_IDS.items():
+        it = items.get(iid) or {}
+        if isinstance(it.get("status"), str) and isinstance(it.get("reason"), str):
+            out[cap] = {"status": it["status"], "reason": it["reason"]}
+    return out
+
+
+def readiness_reply(report):
+    """The reply of dash.readiness (W1): {"line": readiness_line, "fix": readiness_fix, "caps": readiness_caps} as JSON
+    (keys.save's precedent of a JSON reply), all three from the ONE report."""
+    return json.dumps({"line": readiness_line(report), "fix": readiness_fix(report), "caps": readiness_caps(report)})
 
 
 def _keys(a):
@@ -343,7 +380,8 @@ class Dashboard:
         return "off"
 
     def dash_readiness(self, a):
-        """G10: the readiness line in the reply (readiness_line). Read-only: no push, no state, no session change.
+        """G10: the readiness line, its Setup step and the capability rows in the reply (readiness_reply). Read-only: no
+        push, no state, no session change.
         Refused while a farm run is active, and when that cannot be read (fail-closed; re-check N1): the line answers
         a Start, and the page never asks while farming."""
         _keys(a)
@@ -358,7 +396,7 @@ class Dashboard:
         if running:
             raise Rejected("readiness is not checked while a farm run is active")
         try:
-            return readiness_line(c.farm.sp_readiness())
+            return readiness_reply(c.farm.sp_readiness())
         except Exception:
             log.exception("dashboard: the readiness check failed")
             return NOT_CHECKED

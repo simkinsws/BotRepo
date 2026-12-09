@@ -63,6 +63,9 @@ const editor = (initial: KeysPageState, backend: KeysBackend, wizard = false) =>
     {wizard ? <KeyboardMappingEditor variant="wizard" tooltips={false} fill /> : <KeyboardMappingPage />}
   </KeysPageProvider>);
 const start = initialKeysState(MOCK_PAGE, MOCK_SAVED, MOCK_RECEIVED);
+/** W1 fix round item 10 (M-1): nothing saved for the character yet (rev 0); the keys in use are the defaults, unchanged */
+const neverSaved = initialKeysState(MOCK_PAGE, { ...MOCK_SAVED, rev: 0, first_from: "defaults", items: {}, attack_key: "ctrl",
+  hp_potion_key: "", hp_potion_pct: 50 }, MOCK_RECEIVED);
 
 /** the screen left with one unsaved change (attack key C), then opened again on `now` (and edited: `then`) */
 function reopened(now: typeof MOCK_SAVED, then?: Parameters<typeof keysReducer>[1]): string {
@@ -87,12 +90,20 @@ export function cases(): Record<string, string> {
     "farming, keys unreadable": html(<FarmingScreen d={farming({ attack_key: null, keys_note: NOTE },
       { ...SP, potion: null, map_refusal: "Your character's keys could not be read (CharacterKeysError); the HP potion setting is not shown. Smart Patrol refuses to start until they can be read." })} release />),
     "farming, no HP potion": html(<FarmingScreen d={farming({ attack_key: "x", keys_note: null }, { ...SP, potion: { ...SP.potion, key: "" } })} release />),
+    // W1 fix round, owner item 2: the five switches as the app sends them (page_data: app_config.CAPABILITIES's names)
+    "farming, five switches": html(<FarmingScreen d={farming({ attack_key: "ctrl", keys_note: null }, { ...SP, capabilities: [
+      { name: "sp_combat", label: "combat", on: true, approved: true }, { name: "sp_hp_potions", label: "HP potions", on: true, approved: true },
+      { name: "sp_native", label: "native R-B8 pre-pass", on: true, approved: true },
+      { name: "sp_stand_jump_grab", label: "standing jump-grab (J2)", on: false, approved: true },
+      { name: "sp_located_walk", label: "located walk (occlusion recovery)", on: true, approved: true }] })} release />),
     "settings, character keys": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} />),
     "settings, keys unreadable": html(<SettingsScreen d={settings({ attack_key: null, keys_note: NOTE })} />),
     "settings, HP potion": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} potion={SP.potion} />),
     "settings, no HP potion key": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} potion={{ ...SP.potion, key: "" }} />),
     "km real backend": editor(start, real),
     "km real backend, wizard": editor(start, real, true),
+    "km never saved, unchanged": editor(neverSaved, real),
+    "km never saved, unchanged, wizard": editor(neverSaved, real, true),
     "km preview backend": editor(start, preview),
     "km backend without import": editor(start, { ...real, importAvailable: false }),
     "km import, source": importing(),

@@ -268,14 +268,33 @@ def _bar(p, obs, now, kind):
 
 
 KEYS_UNREADABLE = "Your saved keys could not be read - save them again on the Keyboard Mapping page"
+# G-K4 (W1): the reason of a Keys item not checked yet. Keys are the character's, used on every map: no per-map wording.
+KEYS_UNCHECKED = "Checked once your map is open"
+# W1 fix round item 7: the reason when the open map has no Smart Patrol data (the Map item names it): the keys are
+# resolved only for a map Smart Patrol can run on, so "once your map is open" would be wrong there.
+KEYS_NO_MAP_DATA = "Checked on a map with Smart Patrol data"
+# R-13 (W1, owner decision 4): the initial key configuration needs an explicit confirmation and Save. Keys are Ready only
+# from SAVED keys: the character's keys file (Keyboard Mapping's keys.save; source "character keys") or, for setups
+# saved before the keys file existed, the map's own saved settings (source "map settings"; existing valid saved
+# configurations stay valid). The defaults alone ("defaults": attack 'ctrl', no potion key) never make Keys Ready.
+KEYS_SAVED_SOURCES = ("map settings", "character keys")      # session_keys.configuration_report's "source"
+# W1 fix round item 10 (M-1, owner option A): map settings count only when their keys were confirmed - the report's
+# keys_confirmed (map_settings.keys_confirmed: no field = an earlier version's file, valid; false = created by this
+# version through Save farm settings, the map-scale save or the HP potion setting, none of which confirms keys).
+KEYS_NOT_SAVED = "Keys not saved yet - check your keys and Save them"
+KEYS_MAP_UNREADABLE = "The saved settings of this map could not be read - check your keys and Save them"
 
 
-def _keys(resolved, unreadable=False):
+def _keys(resolved, unreadable=False, no_data=False):
     """The Keys item. unreadable (review M3): no configuration resolved because the character's keys file cannot be read
-    while a map with Smart Patrol data is chosen - only the reason text says so; the item is the same otherwise."""
+    while a map with Smart Patrol data is chosen - only the reason text says so; the item is the same otherwise.
+    no_data (W1 fix round item 7): a map is chosen or recognised but has no Smart Patrol data - only the reason text.
+    R-13: a resolved configuration whose keys were never saved (resolved.configuration's source, the report app_config
+    already builds for the run's notes) is action_required with the Keys step as its fix; fails closed (no report or an
+    unknown source counts as not saved)."""
     if resolved is None:
-        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED,
-                     KEYS_UNREADABLE if unreadable else "Checked once a map with Smart Patrol data is chosen",
+        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED, KEYS_UNREADABLE if unreadable else
+                     KEYS_NO_MAP_DATA if no_data else KEYS_UNCHECKED,
                      "no map configuration resolved", "keys")
     if resolved.refusal:
         return _item("keys", "Keys", MANDATORY, ACTION, f"Key or potion settings: {resolved.refusal}",
@@ -285,6 +304,17 @@ def _keys(resolved, unreadable=False):
     if reserved:
         return _item("keys", "Keys", MANDATORY, ACTION, "F12 is reserved for the emergency stop",
                      f"session keys {keys}", "keys")
+    conf = getattr(resolved, "configuration", None)
+    src = conf.get("source") if isinstance(conf, dict) else None
+    if src not in KEYS_SAVED_SOURCES:
+        why = (KEYS_UNREADABLE if str(src).startswith("character keys unreadable")
+               else KEYS_MAP_UNREADABLE if str(src).startswith("unreadable") else KEYS_NOT_SAVED)
+        return _item("keys", "Keys", MANDATORY, ACTION, why,
+                     f"no saved keys (configuration source {src!r}): the defaults are never a confirmation", "keys")
+    if src == "map settings" and conf.get("keys_confirmed") is not True:
+        return _item("keys", "Keys", MANDATORY, ACTION, KEYS_NOT_SAVED,
+                     "the map's settings were written without a keys confirmation (keys_confirmed false): saving farm "
+                     "settings or the map scale never confirms the keys", "keys")
     fc = resolved.farm_cfg
     ev = [f"session keys {', '.join(keys)}"]
     if resolved.combat:
@@ -536,7 +566,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
              _map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
              _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
-             _with_advisory(_keys(resolved, unreadable), keys_root),
+             _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
              _monster_data(map_id if map_geometry else None, combat, rb8, index)]
     items += _caps(request, resolved, items, native_fault)
     blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] == ACTION]

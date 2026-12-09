@@ -188,11 +188,35 @@ export function wizardVerdict(ob: WizardVerdict | null): string | null {
 }
 /** The situation a readiness line belongs to: the capture, the status kind, the map shown, farming, the mode, the
     wizard's verdict. Any change asks again and hides the old line. */
-export function readinessKey(snap: KeySnap, wizard: string | null = null): string {
+export function readinessKey(snap: KeySnap, wizard: string | null = null, extra: string | null = null): string {
   return JSON.stringify([snap.view.capturing, snap.view.kind ?? "", snap.map_identity?.id ?? null, snap.view.farming,
-    snap.mode, wizard]);
+    snap.mode, wizard, extra]);
 }
-export interface ReadinessLine { key: string; line: string }
+/** W1 C.4: one Smart Patrol capability's readiness row, as the app's report has it (readiness._caps). */
+export interface CapReadiness { status: string; reason: string }
+/** A reply's line for the situation `key`; W1: with the Setup step of the first Start blocker (fix) and the
+    capability rows (caps), only when the app sent them. */
+export interface ReadinessLine { key: string; line: string; fix?: string; caps?: Record<string, CapReadiness> }
+/** W1 R-8 / C.4: dash.readiness replies JSON {line, fix, caps} (msbot/ui/dashboard_commands.py readiness_reply); a
+    plain string (the app's "Readiness could not be checked", an older app) is the line alone. Fails closed: a field of
+    the wrong type is dropped, never guessed. */
+export function readinessReply(detail: string): Omit<ReadinessLine, "key"> {
+  let v: unknown = null;
+  if (detail.trimStart().startsWith("{")) { try { v = JSON.parse(detail); } catch { v = null; } }
+  if (!v || typeof v !== "object" || typeof (v as { line?: unknown }).line !== "string") return { line: detail };
+  const o = v as { line: string; fix?: unknown; caps?: unknown };
+  const out: Omit<ReadinessLine, "key"> = { line: o.line };
+  if (typeof o.fix === "string" && o.fix) out.fix = o.fix;
+  if (o.caps && typeof o.caps === "object" && !Array.isArray(o.caps)) {
+    const caps: Record<string, CapReadiness> = {};
+    for (const [k, c] of Object.entries(o.caps as Record<string, unknown>)) {
+      const r = c as { status?: unknown; reason?: unknown } | null;
+      if (r && typeof r.status === "string" && typeof r.reason === "string") caps[k] = { status: r.status, reason: r.reason };
+    }
+    if (Object.keys(caps).length) out.caps = caps;
+  }
+  return out;
+}
 /** The line to show now: only for the current situation, only when allowed (readinessAllowed), never empty. */
 export function readinessShown(r: ReadinessLine | null, key: string, allowed: boolean): string | null {
   return !r || !allowed || r.key !== key || !r.line.trim() ? null : r.line;
@@ -252,7 +276,7 @@ export class ReadinessAsker {
     const id = ++this.seq;
     void this.io.send().then((r) => {
       if (id !== this.seq || key !== this.key || !this.allowed) return;     // an older request or another situation
-      this.io.show({ key, line: r.ok ? r.detail : "" });                   // refused / no reply: nothing shown
+      this.io.show({ key, ...(r.ok ? readinessReply(r.detail) : { line: "" }) });   // refused / no reply: nothing shown
       this.io.verdict?.({ key, ok: r.ok });
       if (!r.ok && retry && this.timer === null) this.schedule(key, READINESS_GAP_MS, false);
     });
@@ -278,6 +302,13 @@ export function readinessStatus(farming: boolean, allowed: boolean, key: string,
   if (!line) return { state: "ready", line: null };
   if (line === READINESS_NOT_CHECKED) return { state: "not_checked", line: null };
   return { state: "not_ready", line };
+}
+/** W1: what goes with the row's state - the Setup step that fixes the first blocker (R-8; only for not_ready) and the
+    capability rows (C.4; only for an answered verdict of the current situation, ready or not_ready). */
+export function readinessExtras(state: ReadinessState, key: string, got: ReadinessLine | null):
+  { fix: string | null; caps: Record<string, CapReadiness> | null } {
+  if (!got || got.key !== key || (state !== "ready" && state !== "not_ready")) return { fix: null, caps: null };
+  return { fix: state === "not_ready" ? got.fix ?? null : null, caps: got.caps ?? null };
 }
 
 /* ------------------------------------------------------------------------------------------ session statistics (G9) */

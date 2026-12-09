@@ -74,6 +74,7 @@ class TestFocusStatus(unittest.TestCase):
     "Paused — checking MapleStory before resuming". Everything else is unchanged."""
     AWAY = ("Paused — MapleStory is not in focus", SV.WARN,
             "All keys are released. The bot resumes by itself when MapleStory is in front again.")
+    BEGIN = (AWAY[0], AWAY[1], "Click the MapleStory window to begin. " + AWAY[2])   # W1 F7: before the run acted
     CHECK = ("Paused — checking MapleStory before resuming", SV.WARN, "No key is sent until the game is checked.")
 
     def head(self, *a, **k):
@@ -86,6 +87,20 @@ class TestFocusStatus(unittest.TestCase):
             self.assertEqual(self.head(True, None, farming(state="PAUSED", reason=reason), None, None), self.AWAY)
         self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None, refocus=True), self.AWAY)
         self.assertEqual(self.head(True, obs(foreground=False), farming(mode="dry_run"), None, None), self.AWAY)
+
+    def test_begin_only_before_the_run_acted(self):
+        # W1 fix round item 6: "to begin" while the run has not started acting (SmartPatrolStatus.started False); a
+        # focus pause after it acted, or a snapshot without the fact (the farm loop), keeps the earlier text
+        for mode in ("smart_patrol", "smart_patrol_dry"):
+            reason = "game window not in front: paused, keys released"
+            self.assertEqual(self.head(True, obs(foreground=False), farming(mode=mode, started=False), None, None),
+                             self.BEGIN)
+            self.assertEqual(self.head(True, obs(), farming(mode=mode, state="PAUSED", reason=reason, started=False),
+                                       None, None), self.BEGIN)
+            self.assertEqual(self.head(True, obs(foreground=False), farming(mode=mode, started=True), None, None),
+                             self.AWAY)
+            self.assertEqual(self.head(True, obs(), farming(mode=mode, state="PAUSED", reason=reason, started=True),
+                                       None, None), self.AWAY)
 
     def test_checking_before_resuming(self):
         self.assertEqual(self.head(True, obs(), farming(), None, None, refocus=True), self.CHECK)
@@ -224,6 +239,73 @@ class TestDisplayHonesty(unittest.TestCase):
         self.assertEqual(tiles(self.build(seen(monsters_age_s=0.6, t=NOW - 0.3)))["monsters"].kind, SV.STALE)
         self.assertEqual(tiles(self.build(seen(monsters=(), monsters_status=Status.NOT_CONFIGURED)))["monsters"].value,
                          SV.UNKNOWN)                                            # no monsters set up: never "None nearby"
+
+    def test_w1_f1_feet_hint_from_the_runs_off_level_figure(self):
+        """W1 C.5 (F1): the run's own figure (SmartPatrolStatus.off_level_s, app_run.off_level_stretch over the
+        controller's F0 funnel) >= 20 s on a CURRENT picture with monsters: the Monsters tile says so, as a warning the
+        Dashboard lists (tileNotes). Display only; every other case unchanged."""
+        m = tiles(self.build(snap=patrol_run(off_level_s=20.0)))["monsters"]
+        self.assertEqual((m.value, m.tone, m.kind), (SV.OFF_LEVEL_HINT, SV.WARN, SV.FRESH))
+        self.assertEqual(m.value, "Recognised, none on your level for 20 s - check the feet calibration")
+        self.assertEqual(m.sub, "3 nearby - seen by the run's monster scan")
+        for off in (None, 19.9, "20", float("nan")):
+            m = tiles(self.build(snap=patrol_run(off_level_s=off)))["monsters"]
+            self.assertEqual((m.value, m.tone), ("3 nearby", SV.INFO), off)
+        self.assertEqual(tiles(self.build(snap=patrol_run()))["monsters"].value, "3 nearby")     # no figure at all
+        run = patrol_run(off_level_s=60.0); run.monsters = dict(run.monsters, boxes=())
+        self.assertEqual(tiles(self.build(snap=run))["monsters"].value, "None nearby")           # nobody seen now
+        run = patrol_run(off_level_s=60.0); run.monsters = dict(run.monsters, frame_t=NOW - 0.81)
+        self.assertEqual(tiles(self.build(snap=run))["monsters"].kind, SV.STALE)                 # an old picture
+        self.assertEqual(tiles(self.build(seen(foreground=False), patrol_run(off_level_s=60.0)))["monsters"].kind,
+                         SV.PAUSED)
+        self.assertEqual(tiles(self.build(snap=patrol_run(mode="smart_patrol_dry", off_level_s=60.0)))["monsters"].value,
+                         "2 nearby")                                            # not the run's picture: no figure
+
+    def test_w1_f1_the_off_level_stretch(self):
+        from msbot.smart_patrol.app_run import SmartPatrolStatus, off_level_stretch as ols
+        off = dict(rec=3, own=0, ends=0, level=3)
+        self.assertEqual(ols(None, off, 10.0), (10.0, 10.0))                   # starts
+        self.assertEqual(ols((10.0, 10.0), off, 31.0), (10.0, 31.0))           # extends
+        for neutral in (None, "x", dict(rec=0, own=0, ends=0, level=0), dict(rec=2, own=0, ends=0, level=0)):
+            self.assertEqual(ols((10.0, 31.0), neutral, 40.0), (10.0, 31.0), neutral)   # nothing seen / no FARM tick
+        for ends in (dict(rec=3, own=1, ends=0, level=2), dict(rec=3, own=0, ends=1, level=2), dict(rec=None),
+                     dict(rec=None, movement_only=True)):
+            self.assertIsNone(ols((10.0, 31.0), ends, 40.0), ends)            # one on the level / no monster source
+        self.assertIsNone(ols(None, dict(rec=0, own=0, ends=0, level=0), 5.0))
+        self.assertIsNone(SmartPatrolStatus().off_level_s)
+
+    def test_w1_f1_the_runs_status_carries_the_figure(self):
+        """SmartPatrolRun._show passes the session row's funnel (executor: rec["funnel"]) through, input mode only."""
+        import threading
+        from msbot.smart_patrol import app_run as AR
+        t = [100.0]
+        run = SimpleNamespace(mode=AR.INPUT_MODE, _native_t=0.0, clock=lambda: t[0], _status_lock=threading.Lock(),
+                              status=AR.SmartPatrolStatus(), session=SimpleNamespace(attack_gate=None, potion_gate=None),
+                              _off_level=None, _native_text=lambda: "")
+        show = lambda funnel: AR.SmartPatrolRun._show(run, dict(state="FARM", reason="x", funnel=funnel))   # noqa: E731
+        show(dict(rec=2, own=0, ends=0, level=2)); self.assertEqual(run.status.off_level_s, 0.0)
+        t[0] = 112.0; show(None); self.assertEqual(run.status.off_level_s, 0.0)            # a tick without a FARM decision
+        t[0] = 121.04; show(dict(rec=1, own=0, ends=0, level=1)); self.assertEqual(run.status.off_level_s, 21.0)
+        t[0] = 122.0; show(dict(rec=3, own=1, ends=0, level=2)); self.assertIsNone(run.status.off_level_s)
+        run.mode, run._off_level = "smart_patrol_dry", (0.0, 50.0)                          # a no-key run: not filled
+        AR.SmartPatrolRun._show(run, dict(state="FARM", reason="x", sent="-", funnel=dict(rec=1, own=0, ends=0, level=1)))
+        self.assertIsNone(run.status.off_level_s)
+
+    def test_w1_fix_round_item6_the_run_started_fact(self):
+        """SmartPatrolStatus.started: False until a session row with an intent (the session's guards passed, so the
+        game was in front); a guard's pause (no state: focus, stale, missing) leaves it; it stays True afterwards."""
+        import threading
+        from msbot.smart_patrol import app_run as AR
+        for mode in (AR.INPUT_MODE, "smart_patrol_dry"):
+            run = SimpleNamespace(mode=mode, _native_t=0.0, clock=lambda: 100.0, _status_lock=threading.Lock(),
+                                  status=AR.SmartPatrolStatus(), session=SimpleNamespace(attack_gate=None, potion_gate=None),
+                                  _off_level=None, _native_text=lambda: "")
+            self.assertIs(run.status.started, False)
+            pause = dict(state=None, sent="game window not in front: paused, keys released")
+            AR.SmartPatrolRun._show(run, pause); self.assertIs(run.status.started, False, mode)
+            AR.SmartPatrolRun._show(run, dict(state="SEARCH", reason="x", sent="-")); self.assertIs(run.status.started, True)
+            AR.SmartPatrolRun._show(run, pause); self.assertIs(run.status.started, True, mode)
+            self.assertEqual(run.status.state, "PAUSED")
 
     def test_g8_smart_patrol_states_use_the_overlays_words(self):
         from msbot.ui import run_words

@@ -36,6 +36,7 @@ import { MapPreviewCard, StatChips, type Fresh } from "@/components/status";
 import type { Icon } from "@/components/common";
 import type { MapPayload, ReceivedSnapshot, Tone } from "@/bridge/types";
 import { usePages } from "@/bridge/hooks";
+import { act } from "@/bridge/client";
 import { mapText, type Model, type Tile } from "./dashboard-model";
 import { mergeActivity, type ActivityEvent } from "./dashboard/activity";
 import { useEstopLift } from "./dashboard/estop-lift";
@@ -44,6 +45,7 @@ import { UNKNOWN, characterView, kpiView, remainingView, withState, type KpiKey 
 import { resourcesView } from "./dashboard/resources";
 import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
 import { useReadinessState, type Readiness } from "./dashboard/use-readiness";
+import { STEP_TITLES, isStepId } from "./onboarding/model";
 import { useResources } from "./dashboard/use-resources";
 import "./dashboard/dashboard.css";
 
@@ -211,7 +213,14 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
         <Row label="Readiness" value={rWord} tone={rTone} sub={rSub} />
       </dl>
       {!latched && ready.state === "not_ready" && ready.detail && (
-        <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{ready.detail}</AlertBanner>
+        <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">
+          <span>{ready.detail}{isStepId(ready.fix) && (
+            /* W1 R-8: the Setup step of the first blocker (the one the Start refusal names), opened through the
+               existing onboarding.open; the wizard's own Fix this. Only opens the step: nothing is checked or changed */
+            <Button size="sm" variant="secondary" icon={Wrench} className="mt-2 flex w-fit"
+              onClick={() => void act("Open setup", "onboarding.open", { step: ready.fix })}>Fix this: {STEP_TITLES[ready.fix]}</Button>
+          )}</span>
+        </AlertBanner>
       )}
       {notes.map((n) => (
         <AlertBanner key={n.text} tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{n.text}</AlertBanner>

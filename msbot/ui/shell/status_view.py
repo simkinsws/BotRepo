@@ -133,6 +133,9 @@ def client_text(client):
 
 NOT_IN_FRONT = ("game window is not in front", "game window not in front")   # farm loop / Smart Patrol pause reasons
 FOCUS_PAUSED = "Paused — MapleStory is not in focus"                      # V1 foreground safety (user, 2026-12-07)
+FOCUS_BEGIN = "Click the MapleStory window to begin. "                    # W1 (F7): after Start the run waits for it
+# (fix round item 6: only while the run has not started acting - SmartPatrolStatus.started is False; a focus pause
+# later in the run, or a snapshot without that fact, keeps the earlier pause text)
 FOCUS_CHECK = "Paused — checking MapleStory before resuming"
 # The manual recovery procedure's step 3 (stuck_key_20261208/RESIDUAL_RISK_AFTER_PART_A.md section 3), shown after a
 # stop whose note names a key that may still be down - the React detail only (the stop note and the phone push carry
@@ -211,6 +214,13 @@ MONSTER_WHY = {"NOT_CONFIGURED": "No monsters set up for this map", "SKIPPED": "
                "ERROR": "The monster scan failed"}
 
 
+# W1 C.5, the F1 hint (installed 0.1.2: an uncalibrated feet offset read every monster as "not on your level", so combat
+# never fired). Display only, from the run's own figure (SmartPatrolStatus.off_level_s, app_run.off_level_stretch);
+# nothing here is read by a decision. Shown on a current picture with monsters in it.
+OFF_LEVEL_HINT_S = 20.0
+OFF_LEVEL_HINT = "Recognised, none on your level for 20 s - check the feet calibration"
+
+
 def monster_tile(obs, snap, now):
     """Monsters: during a Smart Patrol input run the run's own monster picture (R-B8: SmartPatrolStatus.monsters,
     monster_source.from_rb8), otherwise the engine's list (monster_source.from_engine); counted only when that picture
@@ -224,6 +234,7 @@ def monster_tile(obs, snap, now):
         mv = from_rb8(SimpleNamespace(frame_t=m.get("frame_t"), status=m.get("status"),
                                       monsters=tuple(m.get("boxes") or ()), frame_id=m.get("frame", -1)))
         sub, why = "Seen by the run's monster scan", "The run's monster scan gave no usable list"
+        off = getattr(snap, "off_level_s", None)
     else:
         if getattr(obs, "t", None) is None:
             return _not_shown("monsters", "Monsters", PAUSED if away else UNAVAILABLE, "Reading time unknown")
@@ -232,11 +243,14 @@ def monster_tile(obs, snap, now):
                                          t=obs.t, monsters_age_s=getattr(obs, "monsters_age_s", 0.0),
                                          monsters_frame_id=getattr(obs, "monsters_frame_id", -1)))
         sub, why = "Visible around your character", MONSTER_WHY.get(st, "No usable monster scan")
+        off = None
     age = _age(mv.picture_t, now) if mv.picture_t is not None and mv.picture_t > NO_PICTURE_T else None
     state = reading_state(away, age, mv.ok)
     if state != FRESH:
         return _not_shown("monsters", "Monsters", state, why if age is not None else "Picture time unknown")
     n = len(mv.monsters)
+    if n and isinstance(off, (int, float)) and off >= OFF_LEVEL_HINT_S:     # W1 C.5: the F1 feet hint (display only)
+        return Tile("monsters", "Monsters", OFF_LEVEL_HINT, WARN, f"{n} nearby - {sub.lower()}", kind=FRESH)
     return Tile("monsters", "Monsters", f"{n} nearby" if n else "None nearby", INFO if n else IDLE, sub, kind=FRESH)
 
 
@@ -293,8 +307,9 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending) + " " + STILL_MOVES
         kind = "key_pending"
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
-        head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
-                                               "front again." if stuck is None else
+        begin = FOCUS_BEGIN if getattr(snap, "started", None) is False else ""
+        head, tone, det = FOCUS_PAUSED, WARN, (begin + "All keys are released. The bot resumes by itself when "
+                                               "MapleStory is in front again." if stuck is None else
                                                f"{stuck[0]} {remedy(stuck[1])} The bot resumes by itself when "
                                                f"MapleStory is in front again.")
         kind = "paused_focus"

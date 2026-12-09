@@ -2,7 +2,7 @@
    Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MP_TEXT, capabilityText, minutesValue, normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
+import { MP_TEXT, capabilityLine, capabilityText, minutesValue, normalizeSmartPatrol, potionPct } from "../src/screens/farming-model.ts";
 
 /* the provider's shape (tests/test_f13_app_wiring.py builds the same) */
 const RAW = {
@@ -57,4 +57,20 @@ test("minutes and potion level are accepted only inside their ranges", () => {
 test("a refusal of the map is shown as the app wrote it", () => {
   const s = normalizeSmartPatrol({ ...RAW, potion: null, map_refusal: "Smart Patrol has no map data for this map yet. No input is sent." })!;
   assert.equal(s.potion, null); assert.match(s.mapRefusal!, /no map data/);
+});
+
+test("W1 C.4: a switched-on capability shows the app's REAL readiness; off, not approved or no answer: the plain line", () => {
+  const s = normalizeSmartPatrol(RAW)!;
+  const ready = { combat: { status: "action_required", reason: "On - NOT READY: Character feet not calibrated" },
+    hp_potions: { status: "ready", reason: "On - ready" }, native: { status: "unavailable", reason: "Off (your setting)" },
+    stand_jump_grab: { status: "unavailable", reason: "Off (not approved for the app)" },
+    located_walk: { status: "not_verified", reason: "On - not verified yet" } };
+  assert.deepEqual(s.capabilities.map((c) => capabilityLine(c, ready)), [
+    { text: "on - NOT READY: Character feet not calibrated", warn: true }, { text: "on - ready", warn: false },
+    { text: "off (your setting)", warn: false }, { text: "off - not approved for this app", warn: false },
+    { text: "on - not verified yet", warn: false }]);
+  assert.deepEqual(s.capabilities.map((c) => capabilityLine(c, null).text), s.capabilities.map(capabilityText));
+  assert.deepEqual(capabilityLine(s.capabilities[0], {}), { text: "on", warn: false });       // no row: nothing composed
+  assert.deepEqual(capabilityLine(s.capabilities[0], { combat: { status: "unavailable", reason: "Off (your setting)" } }),
+    { text: "on", warn: false });                                                            // the switch and the row disagree
 });

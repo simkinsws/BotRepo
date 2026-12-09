@@ -18,6 +18,12 @@ MG, HHG1, HHG2 = "104030001", "104040000", "104040001"
 EDGES = dict(left_bound=90.5, right_bound=110.5, left_bound_y=78.5, right_bound_y=78.5)
 
 
+def saved_before_m1(store, mid, cfg):
+    """W1 fix round item 10 (M-1): a map's settings as a version before keys_confirmed wrote them (no field) - a
+    configured user's saved keys, which stay valid. Fixtures that stand for such a user write them with this."""
+    save_farm(MS.folder(store, mid), cfg)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
@@ -50,6 +56,48 @@ class TestModule(Base):
         MS.save(self.st, MG, replace(FarmConfig(), **EDGES), source="test")
         self.assertEqual(MS.load(self.st, MG)[0].left_bound, 90.5)
         self.assertEqual(json.loads((MS.folder(self.st, MG) / "source.json").read_text())["from"], "test")
+
+
+class TestKeysConfirmed(Base):
+    """W1 fix round item 10 (review M-1, owner option A): map_settings.save, the one writer of map settings, never
+    confirms keys: a file it CREATES says keys_confirmed false; a rewrite keeps the field exactly, or keeps it absent
+    (an earlier version's file stays valid); an unreadable file fails closed. load_farm ignores the field."""
+
+    def raw(self, mid=MG):
+        return json.loads((MS.folder(self.st, mid) / "farm.json").read_text(encoding="utf-8"))
+
+    def test_created_false_and_every_rewrite_keeps_it(self):
+        cfg = replace(FarmConfig(), key_attack="x", **EDGES)
+        MS.save(self.st, MG, cfg, source="test")
+        self.assertIs(self.raw()[MS.KEYS_CONFIRMED], False); self.assertFalse(MS.keys_confirmed(self.st, MG))
+        self.assertEqual(MS.load(self.st, MG), (cfg, "map settings"))                # the values: the field ignored
+        for n in range(2):                                                          # saved again: still false
+            MS.save(self.st, MG, replace(cfg, scale_samples=n + 3))
+            self.assertIs(self.raw()[MS.KEYS_CONFIRMED], False); self.assertFalse(MS.keys_confirmed(self.st, MG))
+        p = MS.folder(self.st, MG) / "farm.json"
+        p.write_text(json.dumps(dict(self.raw(), keys_confirmed=True)), encoding="utf-8")   # a confirmed file
+        MS.save(self.st, MG, cfg)
+        self.assertIs(self.raw()[MS.KEYS_CONFIRMED], True); self.assertTrue(MS.keys_confirmed(self.st, MG))
+        p.write_text(json.dumps(dict(self.raw(), keys_confirmed="yes")), encoding="utf-8")  # kept exactly; not true
+        MS.save(self.st, MG, cfg)
+        self.assertEqual(self.raw()[MS.KEYS_CONFIRMED], "yes"); self.assertFalse(MS.keys_confirmed(self.st, MG))
+
+    def test_an_earlier_versions_file_stays_valid_and_keeps_no_field(self):
+        cfg = replace(FarmConfig(), key_attack="x", hp_potion_key="delete", hp_potion_pct=50.0)
+        saved_before_m1(self.st, MG, cfg)
+        self.assertNotIn(MS.KEYS_CONFIRMED, self.raw()); self.assertTrue(MS.keys_confirmed(self.st, MG))
+        MS.save(self.st, MG, replace(cfg, scale_samples=4))                         # e.g. the map-scale save
+        self.assertNotIn(MS.KEYS_CONFIRMED, self.raw()); self.assertTrue(MS.keys_confirmed(self.st, MG))
+        self.assertEqual(MS.load(self.st, MG)[0].scale_samples, 4)
+
+    def test_unreadable_fails_closed(self):
+        d = MS.folder(self.st, MG); d.mkdir(parents=True)
+        for bad in (b"not json", b"[1, 2]"):
+            (d / "farm.json").write_bytes(bad)
+            self.assertFalse(MS.keys_confirmed(self.st, MG))
+            MS.save(self.st, MG, FarmConfig())
+            self.assertIs(self.raw()[MS.KEYS_CONFIRMED], False)
+        self.assertFalse(MS.keys_confirmed(self.st, HHG2))                          # no file at all
 
 
 class TestWindow(Base):

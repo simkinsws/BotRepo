@@ -23,6 +23,19 @@ test("the row texts: the roles in the page's key words; K-5's note (never a key)
   assert.equal(KS.potionRow(null), null);
 });
 
+test("W1 fix round, owner item 2: the Farming switches use the Final check's customer names (labels only)", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const h = dec(c["farming, five switches"]), t = text(h);
+  for (const l of ["Combat", "HP potions", "Faster monster recognition", "Jump to high ropes and ladders",
+    "Keep walking when your character is hidden"]) {
+    assert.match(t, new RegExp(`${l} `));
+    assert.match(h, new RegExp(`aria-label="${l}"`));
+  }
+  assert.doesNotMatch(h, /R-B8|pre-pass|J2|jump-grab|occlusion recovery|located walk/i);
+  assert.equal((h.match(/role="switch"/g) ?? []).length, 5);
+});
+
 test("render: Farming shows the attack key and the HP potion read-only, with no select and no per-map Save", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
@@ -58,7 +71,7 @@ test("render: Settings shows the keys in the Character card, not in Bot settings
 
 test("Settings route: the HP potion comes from the Farming screen's data (K-5's farming.smart_patrol.potion)", () => {
   const src = fs.readFileSync(new URL("../src/screens/index.tsx", import.meta.url), "utf8");
-  assert.match(src, /<SettingsScreen d=\{d\} potion=\{pages\.farming\?\.smart_patrol\?\.potion \?\? null\} \/>/);
+  assert.match(src, /<SettingsScreen d=\{d\} potion=\{pages\.farming\?\.smart_patrol\?\.potion \?\? null\} release=\{release\} \/>/);   // W1 R-10
 });
 
 test("route: its own sidebar entry 'Keyboard Mapping'; the screen reads its own data, not the pages channel", async () => {
@@ -77,7 +90,9 @@ test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys q
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
   const k = c["wizard keys step"];
   assert.match(k, /<KeysEditorHost\[variant=wizard\]> <KeysLeaveQuestion> {2}<\/KeysLeaveQuestion> <\/KeysEditorHost>/);
-  assert.match(k, /Keys are your character's and are used on every map/);
+  // W1 G-K4: one keys sentence - the editor's own lead line ("Your character's keys - used on every map"); the step's
+  // duplicate note is gone
+  assert.doesNotMatch(k, /Keys are your character's and are used on every map/);
   assert.match(k, /F12 is the emergency stop: it is reserved and never used for anything else\./);
   assert.match(k, /<ItemList>/);
   assert.doesNotMatch(k, /SelectInput|Save attack key|Save HP potion|Keys are saved for/);
@@ -86,6 +101,22 @@ test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys q
 // ------------------------------------------------------------------------------------------------ review fixes
 /** the "Import from game..." button of a rendered editor */
 const importButton = (h: string) => dec(h).match(/<button[^>]*km-import-btn[^>]*>/)?.[0] ?? "";
+
+test("W1 fix round item 10 (M-1): with nothing saved for the character, Save is offered for the UNCHANGED keys, page and wizard", async () => {
+  // the owner's clarification: a new customer on the defaults can confirm them (keysPageStore saveUnchanged: rev 0);
+  // keys.save then writes the character keys file with the shown values (tests/test_keys_commands.py, M-1 test)
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const save = (h: string) => dec(h).match(/<button[^>]*data-ds-variant="primary"[^>]*>(?:(?!<\/button>).)*?Save(?:<span[^>]*>[^<]*<\/span>)?<\/button>/)?.[0] ?? "";
+  for (const k of ["km never saved, unchanged", "km never saved, unchanged, wizard"]) {
+    const b = save(c[k]);
+    assert.ok(b, k);
+    assert.doesNotMatch(b, /aria-disabled|data-ds-tip/, k);                          // enabled, no blocking reason
+    assert.match(text(c[k]), /Not saved for your character yet\./, k);
+  }
+  const saved = save(c["km real backend"]);                                         // saved keys, unchanged: as before
+  assert.match(saved, /aria-disabled="true"/); assert.match(saved, /data-ds-tip="No unsaved changes\."/);
+});
 
 test("C-7: over the app's real backend 'Import from game…' is enabled, page and wizard; a backend without Import still disables it (MAJOR-1's rule)", async () => {
   const { renderCases } = await import("./design-system/render.mjs");

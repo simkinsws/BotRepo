@@ -104,7 +104,10 @@ def configuration_report(store, map_id, attack_key=None):
     if saved.hp_potion_key or saved.mp_potion_key:
         confirm.append(f"potion effect assumptions: a rise of {saved.potion_rise_pct} % within "
                        f"{saved.potion_check_s} s counts as taken (unvalidated on live gameplay)")
-    return dict(map=str(map_id), source=src,
+    # W1 fix round item 10 (M-1): the map's settings confirm the keys only when they say so or predate the field
+    # (map_settings.keys_confirmed); the character's keys file is Keyboard Mapping's Save, a confirmation itself
+    confirmed = src == CK.SOURCE or (src == "map settings" and MS.keys_confirmed(store, map_id))
+    return dict(map=str(map_id), source=src, keys_confirmed=confirmed,
                 attack_key=saved.key_attack if src in ("map settings", CK.SOURCE) else None,
                 hp_potion=(saved.hp_potion_key or None, saved.hp_potion_pct if saved.hp_potion_key else None),
                 mp_potion=(saved.mp_potion_key or None, saved.mp_potion_pct if saved.mp_potion_key else None),

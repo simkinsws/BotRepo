@@ -228,6 +228,23 @@ def evidence_room(root):
         return False, f"The Smart Patrol evidence folder could not be checked ({type(e).__name__}: {e})."
 
 
+def off_level_stretch(stretch, funnel, now):
+    """W1 C.5 (display only; the F1 feet hint): the stretch of the planner's FARM decisions that recognised monsters
+    and found NONE on the character's level, from the controller's existing F0 funnel of the tick (measurement only:
+    rec = recognised, own = kept on the platform, ends = on the level beyond the platform's ends, level = on another
+    level). stretch: (first, latest) decision time, or None. A decision with a monster on the level (own or ends) or
+    without a monster source (movement only) ends it; one with monsters only on other levels starts or extends it; a
+    decision that recognised nothing, and a tick that made no FARM decision (funnel None), leave it as it is. Nothing
+    here is read by a decision."""
+    if not isinstance(funnel, dict):
+        return stretch
+    if funnel.get("rec") is None or (funnel.get("own") or 0) > 0 or (funnel.get("ends") or 0) > 0:
+        return None
+    if (funnel.get("level") or 0) > 0:
+        return (now if stretch is None else stretch[0], now)
+    return stretch
+
+
 @dataclass
 class SmartPatrolStatus(FarmStatus):
     """FarmStatus (what the screens read) + the Smart Patrol facts of the run. Input mode also fills: attempted (the
@@ -247,6 +264,10 @@ class SmartPatrolStatus(FarmStatus):
     gate: dict = None           # the registration start gate: ok, reason, confirmed / need / of
     sent: str = ""              # the executor's text of what it sent on the last tick (real keys in input mode)
     held: tuple = ()            # keys held after the last tick
+    off_level_s: float = None   # W1 C.5 (display only): seconds the planner's FARM decisions have recognised monsters,
+                                # none of them on the character's level (off_level_stretch); None: no such stretch
+    started: bool = False       # W1 fix round item 6 (display only): a decision of this run passed the session's guards
+                                # (the game in front, an intent) at least once; the status says "to begin" only before
 
 
 class SmartPatrolRun:
@@ -282,6 +303,7 @@ class SmartPatrolRun:
         self._rb8_handed = None         # C2 (review m1): the frame id last handed to R-B8 (_rb8_source)
         self._rb8_started = False; self._rb8_err = None; self._rb8_alive = None; self._rb8_rec = None
         self._native_fault = None; self._native_t = None; self._ticks = 0
+        self._off_level = None          # W1 C.5: (first, latest) decision time of the current off-level stretch
         self._wall0 = time.monotonic(); self._cpu0 = time.process_time(); self._ram = None
         self._calibration = None
 
@@ -574,6 +596,7 @@ class SmartPatrolRun:
         with self._status_lock:
             s = self.status
             s.state, s.reason = state, str(reason or "")
+            s.started = s.started or bool(rec.get("state"))
             if inp:
                 held = tuple(rec.get("held") or ())
                 s.sent, s.held = str(rec.get("sent") or "-"), held
@@ -592,6 +615,8 @@ class SmartPatrolRun:
                     s.hp_potions, s.mp_potions, s.potion = p.status.hp_potions, p.status.mp_potions, p.status.potion
                 if native is not None:
                     s.native = native
+                self._off_level = off_level_stretch(self._off_level, rec.get("funnel"), self.clock())
+                s.off_level_s = None if self._off_level is None else round(self._off_level[1] - self._off_level[0], 1)
             else:
                 s.attempted = f"nothing sent (no-key run): {rec.get('sent') or '-'}"
             if lc:

@@ -34,6 +34,7 @@ REMEDY = "Click the game, then press and release Right once."
 HEAD = "KEY MAY STILL BE DOWN: Right. Click the game, then press and release Right once."
 RESUMES = "The bot resumes by itself when MapleStory is in front again."
 AWAY_DET = "All keys are released. " + RESUMES                        # the focus pause with nothing pending (before)
+# (W1: the F7 text first; the stuck-key text below is unchanged)
 LD_MSG = "LIE DETECTOR on screen - bot STOPPED. Pass it yourself in the game, then start again."   # farm_panel.LD_MSG
 # every stop reason that reaches the user (the run's own, the farm loop's latches, the panel's own stops)
 STOPS = ("stopped by user (STOP FARM)",

@@ -16,7 +16,7 @@ import type { AppInfo } from "@/bridge/types";
 import { MapChooser } from "@/screens/chooser";
 import { KeysEditorHost, useLeaveWithoutSaving } from "@/screens/keyboard";
 import { useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
-import { F12_RESERVED, KEYS_NOTE, PART_EXAMPLES, STEP_IDS, STEP_TITLES, itemsOf, type ObState, type StepId } from "./model";
+import { F12_RESERVED, MINIMAP_NOT_FOUND, PART_EXAMPLES, STEP_IDS, STEP_TITLES, customerItem, itemsOf, type ObState, type StepId } from "./model";
 import { Examples, ItemList, Note } from "./parts";
 import { MinimapFallback } from "./character";
 
@@ -24,9 +24,12 @@ export interface StepProps { s: ObState | null; compact: boolean; go: (step: Ste
 
 const CLIENT_SOURCE: Record<string, string> = { automatic: "found automatically", manual: "chosen in Settings", lab: "lab launcher" };
 
-function clientText(c: ObState["client"]): string {
+/** U-1 (W1): what to do when the client is not identified */
+export const CLIENT_HELP = "Leave the game window at its normal size (Cosmic 800 x 600, Classic 1366 x 768), or choose the client in Settings > Game client.";
+
+export function clientText(c: ObState["client"]): string {
   if (!c) return "Shown once the app reports it.";
-  if (!c.client) return c.size ? `Not identified: the game window is ${c.size[0]} x ${c.size[1]}.` : "Not identified yet: the game window has not been measured.";
+  if (!c.client) return (c.size ? `Not identified: the game window is ${c.size[0]} x ${c.size[1]}. ` : "Not identified yet: the game window has not been measured. ") + CLIENT_HELP;
   const how = c.source ? CLIENT_SOURCE[c.source] ?? c.source : "";
   return `${c.label}${how ? ` (${how}` : ""}${c.size ? `${how ? ", " : " ("}window ${c.size[0]} x ${c.size[1]})` : how ? ")" : ""}`;
 }
@@ -62,7 +65,7 @@ export function WelcomeStep({ s }: StepProps) {
           <li>You can stop here and come back later: Settings has "Open setup".</li>
         </ul>
       </Section>
-      <Note icon={ShieldAlert} tone="accent">The setup never presses a key in the game. Press F12 at any time to stop everything (emergency stop).</Note>
+      <Note icon={ShieldAlert} tone="accent">The setup never presses a key in the game. Press F12 during a run to stop it at once (emergency stop).</Note>
     </div>
   );
 }
@@ -77,7 +80,7 @@ export function ConnectionStep({ s }: StepProps) {
   const freshText: Record<string, string> = { live: "Live picture", stale: "Stale picture", silent: "No update", not_connected: "Not connected", no_data: "Waiting for a picture" };
   return (
     <div className="ob-stack">
-      <Section title="Game client" icon={Monitor} description="Identified by the game window's size: 800 x 600 is Cosmic, 1366 x 768 is Classic. It never decides whether keys may be pressed.">
+      <Section title="Game client" icon={Monitor} description="Identified by the game window's size: 800 x 600 is Cosmic, 1366 x 768 is Classic.">
         <p className="ob-fact">{clientText(s?.client ?? null)}</p>
       </Section>
       {main ? (
@@ -111,7 +114,7 @@ export function MapStep({ s, compact }: StepProps) {
   if (s?.phase !== "main") {
     return (
       <div className="ob-stack">
-        <Note icon={MapPin}>Open the minimap in the game so its title is visible, then choose your map and open the bot with it. The next steps need the open map.</Note>
+        <Note icon={MapPin}>Open the minimap in the game so its title is visible, then choose your map and open the bot with it. The next steps need the open map, then Connect to the game.</Note>
         <div className="ob-split" data-compact={compact ? "true" : undefined}>
           <div className="ob-chooser">{app ? <MapChooser app={app as AppInfo} /> : <p className="ob-muted">Loading the maps...</p>}</div>
           <Examples ids={PART_EXAMPLES.map} title="What the game should show" />
@@ -121,14 +124,25 @@ export function MapStep({ s, compact }: StepProps) {
   }
   const ident = snap?.map_identity ?? null;
   const minimap = itemsOf(s, "map").find((i) => i.id === "minimap");
+  const connected = !!snap?.view.capturing;
+  // fix round item 5: the card for a NOT-FOUND minimap only (readiness._minimap's reason on a current picture), never
+  // for another not_verified state such as "Minimap not checked yet" (no current picture)
+  const notFound = minimap?.status === "not_verified" && connected && MINIMAP_NOT_FOUND.test(minimap.reason);
   return (
     <div className="ob-stack">
+      {/* U-3 (W1): the next steps take pictures of the game: Connect is offered here, never done by itself */}
+      {!connected && <Note icon={Plug} tone="warning">
+        <span>Connect to the game next: the following steps take pictures of the game window. Connect sends no key.</span>
+        <span className="ob-actions"><Button size="sm" variant="primary" icon={Plug} onClick={() => void act("Connect", "capture.connect")}>Connect</Button></span>
+      </Note>}
       <Section title="Your map" icon={MapPin} description="The bot reads the map from the minimap's title. The minimap must stay open."
         actions={<Button size="sm" variant="secondary" onClick={() => void act("Change map", "map.change")}>Change map</Button>}>
         {ident && <p className="ob-fact">{ident.label ?? "Not recognised"}{ident.reason ? ` - ${ident.reason}` : ""}</p>}
         <ItemList items={itemsOf(s, "map")} />
       </Section>
-      {minimap?.status === "action_required" && <MinimapFallback compact={compact} />}
+      {/* R-11 (W1): also when the automatic detection did not find it on a picture of the connected game */}
+      {(minimap?.status === "action_required" || notFound) &&
+        <MinimapFallback compact={compact} notFound={notFound} />}
     </div>
   );
 }
@@ -187,7 +201,6 @@ export function KeysStep({ s }: StepProps) {
     <div className="ob-stack">
       <KeysEditorHost variant="wizard" status={keysStatus} onSaved={() => void send("onboarding.state")}><KeysLeaveQuestion /></KeysEditorHost>
       <Note icon={ShieldAlert} tone="accent">{F12_RESERVED}</Note>
-      <Note>{KEYS_NOTE}</Note>
       <ItemList items={itemsOf(s, "keys")} />
     </div>
   );
@@ -206,7 +219,7 @@ export function FinalStep({ s, go }: StepProps) {
         const items = s.items.filter((i) => pick(i.level));
         return items.length ? (
           <Section key={title} title={title} description={title === "Required" ? "Finish is possible when no required part needs action and your character head, feet, HP bar and MP bar are ready. Other parts not checked yet do not block Finish; Smart Patrol checks them again at Start." : undefined}>
-            <ItemList items={items} onFix={go} fixLabel={fixLabel} />
+            <ItemList items={items.map(customerItem)} onFix={go} fixLabel={fixLabel} />
           </Section>
         ) : null;
       })}
