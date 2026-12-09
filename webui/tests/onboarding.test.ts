@@ -253,6 +253,34 @@ test("render: at the map chooser the steps after Map are marked unavailable with
   assert.match(c["welcome, map chooser"], /Press F12 at any time/);
 });
 
+test("W1 R-6 / R-7: the wizard header is an e-stop zone with the app's Emergency stop; an e-stop label is never cut", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const head = (k: string) => c[k].slice(c[k].indexOf("<header"), c[k].indexOf("</header>"));
+  for (const k of ["header, e-stop", "header, e-stop compact", "header, latched"]) {
+    // R-6: the item picker (placement.ts) keeps out of every [data-estop-zone] rect of its layer: the header is one
+    assert.match(head(k), /^<header class="ob-header" data-estop-zone="">/, k);
+    assert.match(head(k), /F12 stops everything/, k);
+  }
+  assert.match(button(head("header, e-stop"), "Emergency stop") ?? "", /data-ds-variant="danger"/);
+  assert.ok(button(head("header, latched"), "Reset e-stop"), "latched: the shared Reset e-stop");
+  assert.equal(button(head("header, latched"), "Emergency stop"), undefined);
+  const fixedHeight = /class="[^"]*(?<![\w-])h-(?:8|9|12)(?![\w-])/;
+  for (const k of ["header, e-stop", "header, e-stop compact", "e-stop, legacy", "e-stop, legacy small", "e-stop, legacy big", "e-stop, DS small", "e-stop, DS big"]) {
+    const b = button(c[k], "Emergency stop");
+    assert.ok(b, k);
+    assert.doesNotMatch(b!, /truncate|text-ellipsis|overflow-hidden/, `${k}: the label is never cut`);
+    assert.match(b!, /<span class="whitespace-normal">Emergency stop(?: \(F12\))?<\/span>$/, `${k}: the label wraps`);
+    if (k !== "e-stop, legacy big") assert.doesNotMatch(b!, fixedHeight, `${k}: no fixed height, the button grows with a wrapped label`);
+  }
+  // the old fixed 36 px is the small / default button's minimum height; the large one keeps its size (the Dashboard's
+  // design-system button unchanged; two lines fit in the legacy 48 px)
+  for (const k of ["e-stop, legacy", "e-stop, legacy small", "header, e-stop"]) assert.match(button(c[k], "Emergency stop")!, /class="[^"]*h-auto min-h-9 py-1/, k);
+  assert.match(button(c["e-stop, DS small"], "Emergency stop")!, /class="ds-btn ds-btn--danger ds-btn--sm h-auto min-h-9 py-1"/);
+  assert.match(button(c["e-stop, DS big"], "Emergency stop")!, /class="ds-btn ds-btn--danger ds-btn--lg"/);
+  assert.match(button(c["e-stop, legacy big"], "Emergency stop")!, /class="[^"]*h-12/);
+});
+
 // ------------------------------------------------------------------------------------------------ W2 part 2b: checks
 test("check result: the 2a Test data is read; older messages without it give null", () => {
   const r = readResult(testMessage());

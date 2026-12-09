@@ -124,7 +124,9 @@ export function Wizard({ nav, onNav, s, error, compact }: { nav: Nav; onNav: (a:
 
   return (
     <div ref={root} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="ob-title" className="ob-shell" data-layout={compact ? "compact" : "desktop"}>
-      <header className="ob-header">
+      {/* data-estop-zone (R-6, W1): a popover of a step (Keyboard Mapping's item picker in the Keys step) never covers the
+          header, so its Emergency stop and F12 notice stay visible and clickable - the app header's rule */}
+      <header className="ob-header" data-estop-zone="">
         <div className="ob-header__text">
           <h1 id="ob-title" className="ob-header__title">Setup</h1>
           <span className="ob-header__sub">Step {n} of {STEP_IDS.length}: {STEP_TITLES[step]}</span>

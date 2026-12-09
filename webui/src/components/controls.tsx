@@ -52,11 +52,15 @@ export function StartStop({ big, small }: { big?: boolean; small?: boolean }) {
   </>;
 }
 
-/* One more trigger of the engine-side emergency stop (the same latch as F12). Works without a status snapshot. */
+/* One more trigger of the engine-side emergency stop (the same latch as F12). Works without a status snapshot.
+   R-7 (W1, owner decision W-D4): the label is never cut. It wraps onto a second line when the room is short; the small
+   and default buttons grow with it (the old fixed 36 px height is now their minimum height). The large one keeps its
+   size (two lines fit in it): the Dashboard's large button looks as before. Same control, same command. No
+   hook here: a test calls it as a plain function to reach its command (the Import dialog cases). */
 export function EstopButton({ big, small, label = "Emergency stop", className }: { big?: boolean; small?: boolean; label?: string; className?: string }) {
-  return <Button variant="danger" size={big ? "lg" : small ? "sm" : undefined} className={cn("min-w-0", small && "h-9", className)}
+  return <Button variant="danger" size={big ? "lg" : small ? "sm" : undefined} className={cn(!big && "h-auto min-h-9 py-1", className)}
     onClick={() => void act("Emergency stop", "estop.trigger")}
-    title="Stops everything at once and sends a release for every held key. F12 does the same at any time."><AlertTriangle /><span className="truncate">{label}</span></Button>;
+    title="Stops everything at once and sends a release for every held key. F12 does the same at any time."><AlertTriangle /><span className="whitespace-normal">{label}</span></Button>;
 }
 
 export function ResetEstopButton({ big, small, label = "Reset emergency stop", className }: { big?: boolean; small?: boolean; label?: string; className?: string }) {

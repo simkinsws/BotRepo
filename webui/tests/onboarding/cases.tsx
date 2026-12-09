@@ -5,6 +5,7 @@ import "./window-stub";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DsScope } from "@/components/ui/ds-scope";
+import { CtlCtx, EstopButton, type Ctl } from "@/components/controls";
 import { Wizard } from "@/screens/onboarding/Wizard";
 import { FacingView, LiveView, Refusal, TestView } from "@/screens/onboarding/checks";
 import { CLOSED, facingVerdict, normalize, partVerdicts, readLive, readResult, refusalExample, type StepId } from "@/screens/onboarding/model";
@@ -27,6 +28,26 @@ export function cases(): Record<string, string> {
     "welcome, map chooser": wizard(state({ phase: "pre_main" }), "welcome"),
     "no state": html(<Wizard nav={{ ...CLOSED, open: true }} onNav={() => undefined} s={null} error={null} compact={false} />),
     ...checkCases(),
+    ...estopCases(),
+  };
+}
+
+/** W1 R-6 / R-7: the wizard header with the app's controls (its EstopBar and Emergency stop), and the shared Emergency
+    stop button inside and outside a DsScope, with a long label. */
+function estopCases(): Record<string, string> {
+  const ctl = (latched: boolean): Ctl => ({ farming: false, connected: true, latched, mode: "patrol", start: none, stop: none, reset: none,
+    setMode: none, setWatching: none, toggleConn: none, setting: none });
+  const header = (latched: boolean, compact: boolean) => html(<CtlCtx.Provider value={ctl(latched)}>
+    <Wizard nav={{ ...CLOSED, open: true, step: "welcome" }} onNav={none} s={normalize(state())} error={null} compact={compact} /></CtlCtx.Provider>);
+  return {
+    "header, e-stop": header(false, false),
+    "header, e-stop compact": header(false, true),
+    "header, latched": header(true, false),
+    "e-stop, legacy": renderToStaticMarkup(<EstopButton />),
+    "e-stop, legacy small": renderToStaticMarkup(<EstopButton small label="Emergency stop (F12)" />),
+    "e-stop, legacy big": renderToStaticMarkup(<EstopButton big label="Emergency stop (F12)" />),
+    "e-stop, DS small": html(<EstopButton small label="Emergency stop (F12)" />),
+    "e-stop, DS big": html(<EstopButton big label="Emergency stop (F12)" />),
   };
 }
 

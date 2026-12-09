@@ -253,8 +253,8 @@ test("Mini controls: no button narrower than its label; a narrow window puts the
   assert.match(css, /\.mini-dashboard__controls \{\s*display: flex;\s*flex: none;\s*flex-wrap: wrap;/);
   assert.match(css, /\.mini-dashboard__controls \.ds-btn \{\s*flex: 1 1 0;\s*min-width: max-content;/);
   assert.match(css, /\.mini-dashboard__controls > \.ds-btn:last-child \{\s*flex-grow: 1\.4;\s*\}/);
-  // the shared button keeps its own label rule (W1 item R-7 owns it)
-  assert.match(code("src/components/controls.tsx"), /<AlertTriangle \/><span className="truncate">\{label\}<\/span>/);
+  // the shared button's own label rule (W1 item R-7): never cut, it wraps (tests/onboarding.test.ts checks the markup)
+  assert.match(code("src/components/controls.tsx"), /<AlertTriangle \/><span className="whitespace-normal">\{label\}<\/span>/);
 });
 
 /* ---------------------------------------------------------------------------------------------- tile problems (m3) */
