@@ -87,6 +87,12 @@ export function cases(): Record<string, string> {
     "farming, keys unreadable": html(<FarmingScreen d={farming({ attack_key: null, keys_note: NOTE },
       { ...SP, potion: null, map_refusal: "Your character's keys could not be read (CharacterKeysError); the HP potion setting is not shown. Smart Patrol refuses to start until they can be read." })} release />),
     "farming, no HP potion": html(<FarmingScreen d={farming({ attack_key: "x", keys_note: null }, { ...SP, potion: { ...SP.potion, key: "" } })} release />),
+    // W1 fix round, owner item 2: the five switches as the app sends them (page_data: app_config.CAPABILITIES's names)
+    "farming, five switches": html(<FarmingScreen d={farming({ attack_key: "ctrl", keys_note: null }, { ...SP, capabilities: [
+      { name: "sp_combat", label: "combat", on: true, approved: true }, { name: "sp_hp_potions", label: "HP potions", on: true, approved: true },
+      { name: "sp_native", label: "native R-B8 pre-pass", on: true, approved: true },
+      { name: "sp_stand_jump_grab", label: "standing jump-grab (J2)", on: false, approved: true },
+      { name: "sp_located_walk", label: "located walk (occlusion recovery)", on: true, approved: true }] })} release />),
     "settings, character keys": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} />),
     "settings, keys unreadable": html(<SettingsScreen d={settings({ attack_key: null, keys_note: NOTE })} />),
     "settings, HP potion": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} potion={SP.potion} />),

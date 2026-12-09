@@ -10,7 +10,8 @@ import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
 import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
-import { capabilityLine, minutesValue, normalizeSmartPatrol, type SpSettings } from "./farming-model";
+import { capabilityLine, minutesValue, normalizeSmartPatrol, type SpCapability, type SpSettings } from "./farming-model";
+import { CAP_LABELS } from "./onboarding/model";
 import type { CapReadiness } from "./dashboard/honesty";
 import { useCapReadiness } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
@@ -67,10 +68,10 @@ const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSetti
         <input type="number" min={s.minMinutes} max={s.maxMinutes} disabled={off} className={cn(field, "w-24")} value={minutes}
           onChange={(e) => setMinutes(e.target.value)} />
         <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>
-      {s.capabilities.map((c) => { const line = capabilityLine(c, ready); return (
+      {s.capabilities.map((c) => { const line = capabilityLine(c, ready), label = capLabel(c); return (
         <div key={c.name} className="flex items-center gap-3">
-          <span className="w-36 text-muted">{c.label[0].toUpperCase() + c.label.slice(1)}</span>
-          <Switch checked={c.on} disabled={off || !c.approved} aria-label={c.label}
+          <span className="w-36 text-muted">{label}</span>
+          <Switch checked={c.on} disabled={off || !c.approved} aria-label={label}
             onCheckedChange={async (v) => setMsg(await send("settings.set", { name: c.name, value: v === true }))} />
           <span className={cn("text-[12px]", line.warn ? "text-warning" : "text-faint")}>{line.text}</span>
         </div>); })}
@@ -84,6 +85,13 @@ const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSetti
     </div>
   );
 });
+
+/* W1 fix round, owner item 2: a switch's label in the customer wording the setup wizard's Final check uses
+   (onboarding/model CAP_LABELS, by the readiness id cap_<name>); the others keep the app's name. Labels only. */
+function capLabel(c: SpCapability): string {
+  const l = CAP_LABELS[`cap_${c.name.replace(/^sp_/, "")}`] ?? c.label;
+  return l[0].toUpperCase() + l.slice(1);
+}
 
 /* W1 C.4: the capabilities' REAL readiness next to their switches - the Dashboard's readiness request (dash.readiness,
    the same report as the Start refusal), asked when the situation or a switch changes (never polled), shown only for

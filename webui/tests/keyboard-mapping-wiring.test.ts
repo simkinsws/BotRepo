@@ -23,6 +23,19 @@ test("the row texts: the roles in the page's key words; K-5's note (never a key)
   assert.equal(KS.potionRow(null), null);
 });
 
+test("W1 fix round, owner item 2: the Farming switches use the Final check's customer names (labels only)", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const h = dec(c["farming, five switches"]), t = text(h);
+  for (const l of ["Combat", "HP potions", "Faster monster recognition", "Jump to high ropes and ladders",
+    "Keep walking when your character is hidden"]) {
+    assert.match(t, new RegExp(`${l} `));
+    assert.match(h, new RegExp(`aria-label="${l}"`));
+  }
+  assert.doesNotMatch(h, /R-B8|pre-pass|J2|jump-grab|occlusion recovery|located walk/i);
+  assert.equal((h.match(/role="switch"/g) ?? []).length, 5);
+});
+
 test("render: Farming shows the attack key and the HP potion read-only, with no select and no per-map Save", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
