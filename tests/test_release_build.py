@@ -623,6 +623,11 @@ class TestLauncher(_Tmp):
         self.data = self.t / "data root"
         patcher = mock.patch.object(US, "app_running", return_value=False)
         patcher.start(); self.addCleanup(patcher.stop)
+        # never a real message box, and never the real watch of a pending version (it polls the started process up to
+        # START_DEADLINE_S; tests/test_update_launcher.py and test_update_recovery.py test it)
+        for name, attr, kw in (("message", "_message", {}), ("watch", "watch_pending", {"return_value": 0})):
+            patcher = mock.patch.object(launcher, attr, **kw)
+            setattr(self, name, patcher.start()); self.addCleanup(patcher.stop)
 
     def install(self, version="1.0.0", state=True):
         root = self.t / "Programs" / release.APP_DIR_NAME
@@ -674,6 +679,9 @@ class TestLauncher(_Tmp):
         self.assertEqual(exe, root / "versions" / "1.0.0" / L.APP_EXE)
         self.assertEqual(L.read_state(root), L.InstallState("1.0.0"))
         self.assertEqual(US.failed_versions(self.data), {"1.0.1"})
+        # each counted launch is watched; the rollback starts the previous version and tells the user
+        self.assertEqual([c.args[3].version for c in self.watch.call_args_list], ["1.0.1"] * US.MAX_START_ATTEMPTS)
+        self.message.assert_called_once_with(launcher.rolled_back_text("1.0.1", "1.0.0"), launcher._MB_ICONWARNING)
 
     def test_a_launch_while_the_application_runs_is_not_counted(self):
         root = self.install("1.0.0")
@@ -736,8 +744,8 @@ class TestLauncher(_Tmp):
         tree = ast.parse((HERE / "launcher.py").read_text(encoding="utf-8"))
         mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
             {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        self.assertTrue(mods <= {"os", "subprocess", "sys", "pathlib", "ctypes", "msbot", "msbot.update.startup"},
-                        mods)
+        self.assertTrue(mods <= {"os", "subprocess", "sys", "time", "pathlib", "ctypes", "msbot",   # time: the watch
+                                 "msbot.update.startup"}, mods)
         code = ("import sys, release_build.launcher; "
                 "print(sorted(m for m in sys.modules if m.split('.')[0] in "
                 "('PySide6', 'cv2', 'numpy', 'PIL', 'qfluentwidgets', 'rb8') or m.startswith('msbot.ui')))")
