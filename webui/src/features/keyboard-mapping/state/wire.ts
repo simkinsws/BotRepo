@@ -18,7 +18,7 @@ import { KEY_BY_ID, KEYS } from "./keyboardLayout";
 import { type AttackLabelRule, type KeyDraft, RESERVED_CODE } from "./characterKeys";
 import { backendTableProblems } from "./backendKeys";
 import {
-  type CatalogItem, type GameClient, type ItemCatalog, type ItemKind, type ItemSuggests, KIND_ORDER, MAX_N, catalogProblems, itemsById, itemsByN,
+  type CatalogItem, type GameClient, type ItemCatalog, type ItemKind, type ItemSuggests, KIND_ORDER, MAX_N, catalogProblems, itemsById, itemsByN, validArt,
 } from "./itemCatalog";
 
 export const SAVE_CMD = "keys.save";
@@ -97,8 +97,14 @@ function decodeItem(x: unknown, i: number): Decoded<CatalogItem> {
   if (!SUGGESTS.includes(suggests as string | null)) return bad(`unknown suggests ${String(x.suggests)}`);
   if (!isStrList(x.clients) || !x.clients.every((c) => CLIENTS.includes(c))) return bad("clients is not a list of game clients");
   if (x.retired !== undefined && typeof x.retired !== "boolean") return bad("retired is not true / false");
+  if (x.confirmed !== undefined && typeof x.confirmed !== "boolean") return bad("confirmed is not true / false");
+  // C-6: art that is not a PNG data URL is no art (the generic glyph); job / source are text or nothing
+  const art = validArt(x.art);
+  const text = (v: unknown) => (typeof v === "string" && v ? v : null);
   return { ok: true, value: { n: x.n, id: x.id, name: x.name, kind: x.kind as ItemKind, icon: x.icon, suggests: suggests as ItemSuggests,
-    clients: x.clients as GameClient[], ...(x.retired ? { retired: true } : {}) } };
+    clients: x.clients as GameClient[], ...(x.retired ? { retired: true } : {}), ...(art ? { art } : {}),
+    ...(text(x.job) ? { job: text(x.job) } : {}), ...(text(x.source) ? { source: text(x.source) } : {}),
+    ...(x.confirmed === false ? { confirmed: false } : {}) } };
 }
 
 /** The `keys_catalog` push (msbot/ui/keys_commands.py keys_catalog): {layout {version, codes}, catalog {version,

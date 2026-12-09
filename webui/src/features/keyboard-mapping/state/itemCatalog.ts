@@ -7,7 +7,12 @@
    Items are LABELS. `suggests` is used only for advisories and the import's "Use as" offers; it never changes what the
    bot presses. Every entry carries a permanent wire index `n` (1..9999), append-only and never reused: a removed entry
    stays in the catalog as `retired` (its name and icon are still shown on a key that holds it). An item of the other
-   client stays a label, shown with "(Cosmic)" / "(Classic)". */
+   client stays a label, shown with "(Cosmic)" / "(Classic)".
+
+   C-6: the real catalog comes from the owner's list with the game's ORIGINAL icons. Each item may carry `art` (its icon
+   as a PNG data URL from the icon pack Python verified), `job` (the in-game skill book title), `source` (an opaque key
+   of the owner's catalog) and `confirmed`. The page names no item, id or icon of its own: it shows what the push
+   contains, and the generic glyphs (`icon`) stay the fallback by kind. */
 export type ItemKind = "function" | "skill" | "buff" | "potion" | "other";
 export type ItemSuggests = "attack" | "hp_potion" | "mp_potion" | null;
 export type GameClient = "cosmic" | "classic";
@@ -24,6 +29,14 @@ export interface CatalogItem {
   clients: readonly GameClient[];
   /** kept for its index; never offered, never encoded */
   retired?: boolean;
+  /** C-6: the item's original game icon, a PNG data URL (validArt); null / absent: the generic glyph of `icon` */
+  art?: string | null;
+  /** C-6: the in-game skill book title (skills and buffs), shown where entries share a name */
+  job?: string | null;
+  /** C-6: the owner's catalog key ("<source>/<number>"): opaque, used only to tell same-named entries apart */
+  source?: string | null;
+  /** C-6: false = an uncertain classification (a label like any other) */
+  confirmed?: boolean;
 }
 
 export interface ItemCatalog { version: string; items: readonly CatalogItem[] }
@@ -42,6 +55,52 @@ export const CLIENT_WORD: Readonly<Record<GameClient, string>> = { cosmic: "Cosm
 export const GENERIC_IDS: readonly string[] = ["other_skill", "other_buff", "other_potion"];
 
 export const itemsById = (c: ItemCatalog): Map<string, CatalogItem> => new Map(c.items.map((x) => [x.id, x]));
+
+/** The one prefix an item's art may have: Python sends the verified PNG bytes as this data URL. */
+export const ART_PREFIX = "data:image/png;base64,";
+/** an icon of the pack is at most 64 KiB; its base64 text is shorter than this */
+export const MAX_ART_CHARS = 90_000;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** The art as received when it is a PNG data URL ("data:image/png;base64," and base64 text, not too long), else null:
+    no art means the item's generic glyph, never an error. */
+export function validArt(s: unknown): string | null {
+  if (typeof s !== "string" || !s.startsWith(ART_PREFIX) || s.length > ART_PREFIX.length + MAX_ART_CHARS) return null;
+  const b = s.slice(ART_PREFIX.length);
+  return b.length % 4 === 0 && BASE64.test(b) ? s : null;
+}
+
+/** What draws an item's icon, in the one order (C-6): its original game art, else its glyph id (components/icons.tsx
+    ActionIcon: an illustration, else a Lucide icon, else nothing). */
+export const iconSource = (x: Pick<CatalogItem, "art" | "icon">): { art: string } | { iconId: string } => {
+  const art = validArt(x.art);
+  return art ? { art } : { iconId: x.icon };
+};
+
+const DISTINCTIONS = new WeakMap<ItemCatalog, ReadonlyMap<string, string>>();
+
+/** {id: text} for the offered entries whose name another offered entry shares: the skill book title when it tells
+    them apart, else the number of the owner's catalog key ("#2000016"), after the book title when both are needed.
+    Text from the catalog's own data; computed once per catalog. */
+export function itemDistinctions(c: ItemCatalog): ReadonlyMap<string, string> {
+  const known = DISTINCTIONS.get(c);
+  if (known) return known;
+  const groups = new Map<string, CatalogItem[]>();
+  for (const x of c.items) if (!x.retired) groups.set(x.name, [...(groups.get(x.name) ?? []), x]);
+  const out = new Map<string, string>();
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    for (const x of g) {
+      const job = x.job ?? null;
+      const num = x.source?.split("/").pop() || null;
+      const uniqueJob = !!job && g.filter((y) => (y.job ?? null) === job).length === 1;
+      const text = uniqueJob ? job : [job, num && `#${num}`].filter(Boolean).join(" ");
+      if (text) out.set(x.id, text);
+    }
+  }
+  DISTINCTIONS.set(c, out);
+  return out;
+}
 export const itemsByN = (c: ItemCatalog): Map<number, CatalogItem> => new Map(c.items.map((x) => [x.n, x]));
 
 /** Everything wrong with a catalog (empty = consistent). The real catalog is checked the same way in Python (C-6). */

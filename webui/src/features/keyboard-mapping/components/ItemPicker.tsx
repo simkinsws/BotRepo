@@ -2,15 +2,16 @@
    groups Game functions / Potions / Skills / Buffs / Other, notes "reference only" and "MP: not used", "No item", and
    the footer that items are labels. It sits under the button that opened it (data-picker-anchor), takes the focus to
    its search field, and gives it back on close (Escape, outside click, a choice). Inside the import dialog it is
-   rendered within the dialog, so the dialog's focus guard keeps it. */
+   rendered within the dialog, so the dialog's focus guard keeps it. C-6: each entry shows its original game icon when
+   the catalog carries one, and entries that share a name carry their skill book (or catalog number) in the note. */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Ban, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
 import { ITEM_CAT, codeText } from "../state/characterKeys";
-import { type CatalogItem, itemNote, searchItems } from "../state/itemCatalog";
+import { type CatalogItem, itemDistinctions, itemNote, searchItems } from "../state/itemCatalog";
 import { useKeys } from "../state/keysPageStore";
-import { ActionIcon } from "./icons";
+import { ItemIcon } from "./icons";
 
 const GAP = 6;
 const MARGIN = 8;
@@ -59,6 +60,7 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
   const current = p.target === "draft" ? state.draft.items[p.code] ?? null
     : im?.review ? im.review.rows.find((r) => r.code === p.code)?.item ?? null : im?.items[p.code] ?? null;
   const groups = searchItems(state.received.catalog, p.query, state.page.client);
+  const distinct = itemDistinctions(state.received.catalog);
   const choose = (id: string | null) => dispatch({ type: "item", target: p.target, code: p.code, id });
   const k = codeText(p.code);
   return (
@@ -76,11 +78,11 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
             <div className="km-picker__title">{g.title}</div>
             <div className="km-picker__items">
               {g.items.map((x) => {
-                const note = itemNote(x, state.page.client);
+                const note = [distinct.get(x.id), itemNote(x, state.page.client)].filter(Boolean).join(" · ") || null;
                 const on = x.id === current;
                 return (
                   <button key={x.id} type="button" className="km-picker__item" aria-pressed={on} onClick={() => choose(x.id)}>
-                    <span className="km-picker__icon" aria-hidden="true" data-cat={ITEM_CAT[x.kind]}><ActionIcon iconId={x.icon} /></span>
+                    <span className="km-picker__icon" aria-hidden="true" data-cat={ITEM_CAT[x.kind]}><ItemIcon item={x} size={20} /></span>
                     <span className="km-picker__name">{x.name}</span>
                     {note && <span className="km-picker__note">{note}</span>}
                     {on && <Check className="km-picker__on" aria-hidden="true" />}

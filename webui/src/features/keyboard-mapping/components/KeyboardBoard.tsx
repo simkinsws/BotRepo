@@ -8,7 +8,7 @@ import { memo, useState, type MouseEvent } from "react";
 import { Bot, ChevronDown, Lock, TriangleAlert } from "lucide-react";
 import type { KeyDef, KeySection } from "../keyboardMapping.types";
 import { keysIn } from "../state/keyboardLayout";
-import { ActionIcon } from "./icons";
+import { ActionIcon, ItemIcon } from "./icons";
 import { Button } from "@/components/ui/button";
 import { cx, tip } from "@/components/ui/ds-context";
 
@@ -21,6 +21,9 @@ export interface BoardKey {
   conflict: boolean;
   tip: string;
   iconId?: string | null;
+  /** C-6: the item's original game art (a PNG data URL) and its name; drawn instead of the glyph when valid */
+  art?: string | null;
+  artName?: string;
   /** default: the visual is neither "unassigned" nor "reserved" */
   assigned?: boolean;
   bindings?: readonly { iconId: string | null }[];
@@ -41,6 +44,8 @@ interface KeyProps {
   cat: string;
   conflict: boolean;
   iconId: string | null;
+  art: string | null;
+  artName: string;
   assigned: boolean;
   bot: boolean;
   lock: boolean;
@@ -54,14 +59,15 @@ interface KeyProps {
   onMenu?: (id: string, x: number, y: number) => void;
 }
 
-const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, cat, conflict, iconId, assigned, bot, lock, dim, advisory, changed, tipText,
+const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, cat, conflict, iconId, art, artName, assigned, bot, lock, dim, advisory, changed, tipText,
   selected, interactive, onSelect, onMenu }: KeyProps) {
   const style = { gridColumn: `${k.x * 4 + 1} / span ${k.w * 4}`, gridRow: `${k.y === 0 ? 1 : k.y + 2} / span ${k.h}` };
   const content = (
     <>
       <span className="km-key__label">{(mini && MINI_LABEL[k.id]) || k.label}</span>
       {visual === "reserved" ? <span className="km-key__icon"><Lock aria-hidden="true" /></span>
-        : assigned ? <span className="km-key__icon">{iconId && <ActionIcon iconId={iconId} />}</span>
+        : assigned ? <span className="km-key__icon">{art ? <ItemIcon item={{ art, icon: iconId ?? "", name: artName }} size={24} />
+          : iconId && <ActionIcon iconId={iconId} />}</span>
           : k.sub ? <span className="km-key__sub">{k.sub}</span> : null}
       {bot && <span className="km-key__bot" aria-hidden="true"><Bot /></span>}
       {lock && visual !== "reserved" && <span className="km-key__lock" aria-hidden="true"><Lock /></span>}
@@ -107,7 +113,8 @@ function Section({ section, keys, selected, interactive, mini, onSelect, onMenu 
         const s = keys.get(k.id)!;
         const iconId = s.iconId !== undefined ? s.iconId : s.bindings?.[0]?.iconId ?? null;
         const assigned = s.assigned ?? (s.visual !== "unassigned" && s.visual !== "reserved");
-        return <KeyboardKey key={k.id} k={k} mini={mini} visual={s.visual} cat={s.cat ?? s.visual} conflict={s.conflict} iconId={iconId} assigned={assigned}
+        return <KeyboardKey key={k.id} k={k} mini={mini} visual={s.visual} cat={s.cat ?? s.visual} conflict={s.conflict} iconId={iconId}
+          art={s.art ?? null} artName={s.artName ?? ""} assigned={assigned}
           bot={!!s.bot} lock={!!s.lock} dim={!!s.dim} advisory={!!s.advisory} changed={!!s.changed}
           tipText={s.tip} selected={selected === k.id} interactive={interactive} onSelect={onSelect} onMenu={onMenu} />;
       })}

@@ -5,7 +5,7 @@ import { CircleAlert, TriangleAlert } from "lucide-react";
 import { cx, tip } from "@/components/ui/ds-context";
 import { type CatalogItem, type GameClient, KIND_WORD, clientLabel } from "../state/itemCatalog";
 import { ITEM_CAT, UNAVAILABLE_ICON, codeText, keyText } from "../state/characterKeys";
-import { ActionIcon } from "./icons";
+import { ActionIcon, ItemIcon } from "./icons";
 
 /** "[icon] Lucky Seven (skill)", "[icon] Power Guard (buff) (Classic)"; `kind` false drops the kind word. The icon is
     drawn in its kind's colour, as on the key. An item of the other client carries its client label (spec 7.4). */
@@ -13,7 +13,7 @@ export function ItemName({ item, kind = true, client, className }: { item: Catal
   const other = client ? clientLabel(item, client) : null;
   return (
     <span className={cx("km-iname", className)}>
-      <span className="km-iname__icon" data-cat={ITEM_CAT[item.kind]} aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
+      <span className="km-iname__icon" data-cat={ITEM_CAT[item.kind]} aria-hidden="true"><ItemIcon item={item} size={20} /></span>
       <span className="km-iname__name">{item.name}{kind && <span className="km-iname__kind"> ({KIND_WORD[item.kind]})</span>}
         {other && <span className="km-iname__kind"> {other}</span>}</span>
     </span>

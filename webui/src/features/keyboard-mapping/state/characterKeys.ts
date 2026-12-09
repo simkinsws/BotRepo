@@ -267,6 +267,9 @@ export interface BoardKeyView {
   conflict: boolean;
   tip: string;
   iconId?: string | null;
+  /** C-6: the item's original game art (CatalogItem.art) and its name, for the key's icon */
+  art?: string | null;
+  artName?: string;
   assigned?: boolean;
   /** the bot presses this key (a role) */
   bot?: boolean;
@@ -380,6 +383,7 @@ export function keyViews(d: KeyDraft, saved: KeyDraft, r: KeyRules, catalog: Ite
       view = { visual: "unassigned", cat: "unassigned", conflict: false, assigned: false, dim: !canPress,
         tip: `${k.name}: free${canPress ? "" : " · the bot never presses this key"}` };
     }
+    if (x?.art && view.iconId === x.icon) { view.art = x.art; view.artName = x.name; }      // C-6: the item's own icon
     if (advice.has(k.id)) view.advisory = true;
     if (changed.has(k.id)) view.changed = true;
     out.set(k.id, view);

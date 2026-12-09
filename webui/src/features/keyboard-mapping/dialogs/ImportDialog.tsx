@@ -119,7 +119,7 @@ function pictureKeys(review: ImportReview | null, ids: Map<string, CatalogItem>)
     const r = rows.get(k.id);
     const x = r?.item ? ids.get(r.item) : undefined;
     const visual = !r || r.status === "empty" ? "unassigned" : r.status === "found" ? "import-found" : r.status === "check" ? "import-check" : "import-na";
-    return [k.id, { visual, conflict: false, iconId: x?.icon ?? null, assigned: !!x,
+    return [k.id, { visual, conflict: false, iconId: x?.icon ?? null, art: x?.art ?? null, artName: x?.name, assigned: !!x,
       tip: r ? `${k.name}: ${STATUS_WORD[r.status]}${x ? ` · ${x.name}` : ""}` : k.name }];
   }));
 }

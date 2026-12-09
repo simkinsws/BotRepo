@@ -7,6 +7,7 @@ import {
   Pause, Play, Settings, Sparkles, Sword, Swords, Zap, type LucideIcon,
 } from "lucide-react";
 import type { KeyboardCategory } from "../keyboardMapping.types";
+import { type CatalogItem, iconSource } from "../state/itemCatalog";
 
 const LUCIDE: Record<string, LucideIcon> = {
   "arrow-up": ArrowUp, "arrow-down": ArrowDown, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, jump: ChevronsUp,
@@ -130,6 +131,15 @@ export const ActionIcon = memo(function ActionIcon({ iconId }: { iconId: string 
   if (Skill) return <Skill />;
   const L = LUCIDE[iconId];
   return L ? <L aria-hidden="true" strokeWidth={2.2} /> : null;
+});
+
+/** An item's icon (C-6), in the one order of itemCatalog.iconSource: its original game art - an <img> sized by its HTML
+    attributes to the slot (`size` px; the stylesheet is unchanged), never dragged, named by the item - else the
+    illustration or Lucide glyph of its icon id. */
+export const ItemIcon = memo(function ItemIcon({ item, size }: { item: Pick<CatalogItem, "art" | "icon" | "name">; size: number }) {
+  const s = iconSource(item);
+  return "art" in s ? <img src={s.art} width={size} height={size} alt={item.name} draggable={false} />
+    : <ActionIcon iconId={s.iconId} />;
 });
 
 /** Whether an icon id is a full-colour illustration (no category tint needed). */
