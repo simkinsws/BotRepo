@@ -23,8 +23,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from msbot import character_keys as CK  # noqa: E402
 from msbot import map_settings as MS  # noqa: E402
 from msbot import readiness as RD  # noqa: E402
+from msbot import release  # noqa: E402
 from msbot.calibration_flow import CalibrationFlow  # noqa: E402
 from msbot.config import ConfigStore, character_key  # noqa: E402
+from msbot.farm import input as inp  # noqa: E402
+from msbot.farm import lab_verification as LV  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
 from msbot.farm.input import SCAN  # noqa: E402
 from msbot.farm.loop import FarmLoop  # noqa: E402
@@ -33,11 +36,14 @@ from msbot.smart_patrol import app_config as AC  # noqa: E402
 from msbot.smart_patrol import app_run as AR  # noqa: E402
 from msbot.ui.farm_panel import FarmPanel  # noqa: E402
 from tests import synthetic as S  # noqa: E402
-from tests.test_f13_app_wiring import FSOE, HHG1, HHG2, _Panel  # noqa: E402
+from tests.test_f13_app_wiring import FSOE, HHG1, HHG2, InjectedLab, _Panel  # noqa: E402
+from tests.test_lab_verification import good, trial  # noqa: E402
 from tests.test_map_settings import saved_before_m1  # noqa: E402
 from tests.test_name_tag import name_template, scene as name_scene  # noqa: E402
+from tests.test_recording_consent import R, configuration  # noqa: E402
 
 NOW = 1000.0
+ACTIVE = {"state": "active", "reason": "loaded"}         # the native self-test passed (NativeNorm.status shape)
 ITEM_KEYS = {"id", "label", "level", "status", "reason", "evidence", "fix"}
 IDS = ["connection", "map", "minimap", "character_head", "character_feet", "character_name", "hp_bar", "mp_bar", "keys",
        "monster_data", "cap_combat", "cap_potions", "cap_native", "cap_stand_jump_grab", "cap_located_walk"]
@@ -283,11 +289,13 @@ class TestCapabilities(_Store):
         self.assertEqual(item(rep, "cap_potions")["status"], RD.READY)    # potions need HP and keys only
 
     def test_rows_requested_approved_effective(self):
-        rep = self.report(development())
+        rep = self.report(development(), native_test=ACTIVE)             # review M-3: native after its self-test
         for iid in ("cap_potions", "cap_native", "cap_stand_jump_grab", "cap_located_walk"):
             r = item(rep, iid)
             self.assertEqual((r["status"], r["requested"], r["approved"], r["effective"]), (RD.READY, True, True, True),
                              r)
+        r = item(self.report(development()), "cap_native")                # before it: checked at Start, never ready
+        self.assertEqual((r["status"], r["reason"], r["effective"]), (RD.NOT_VERIFIED, "On - checked at Start", None))
         c = item(rep, "cap_combat")                                       # R-B8 not loaded here: not verified
         self.assertEqual((c["status"], c["effective"]), (RD.NOT_VERIFIED, None))
         self.assertIn("Monster data", c["evidence"])
@@ -1052,6 +1060,198 @@ class TestKeysAdvisoryOnThePanel(_Panel):
         self.assertEqual((item(rep, "keys")["status"], item(rep, "keys")["advisory"]), (RD.NOT_VERIFIED, None))
         self.assertEqual(item(rep, "keys")["reason"], RD.KEYS_UNREADABLE)  # review M3: the reason names the file
         self.assertEqual(rep["blocking"], before["blocking"])
+
+
+# ------------------------------------------------------------------------------ review M-3 (release blocker, 2026-12-10)
+# "Customer-facing availability and readiness must be truthful before release. Do not change or bypass any authorization
+# or input restrictions." (owner). Texts the Start chain itself shows (FarmPanel._lab_precheck around the REAL
+# lab_verification.verify): a customer / trial account, and no game window yet for the administrator.
+CUSTOMER = ("Smart Patrol cannot send game input here: the signed-in account is not an administrator: lab input needs "
+            "the administrator account. No input is sent.")
+NO_WINDOW = "Smart Patrol cannot send game input here: no game window is selected: no input is sent. No input is sent."
+OFF = "Not available in this version: Smart Patrol presses game keys only in authorized testing"
+LOADED = SimpleNamespace(cat=SimpleNamespace(references_for_map=lambda mid: ("ok", [{}] * 3)), error=None)
+
+
+def ids(rep):
+    return [i["id"] for i in rep["items"]]
+
+
+class TestGameInput(_Store):
+    """The readiness core: game_input (evaluate's argument, FarmPanel.sp_game_input's answer) and the native row."""
+
+    def test_the_lab_reads_exactly_as_before(self):
+        """Game input available (the lab verification passes): NO item, every row and the verdict exactly as the report
+        without the check - ready, not ready and not verified alike."""
+        for prof, rb8 in ((development(), LOADED), (development(), None), (installed(), LOADED)):
+            with self.subTest(feet=prof.character.feet_offset, rb8=rb8 is not None):
+                base = self.report(prof, rb8=rb8, native_test=ACTIVE)
+                self.assertEqual(self.report(prof, rb8=rb8, native_test=ACTIVE, game_input=(True, None)), base)
+                self.assertEqual(ids(base), IDS)
+        rep = self.report(development(), rb8=LOADED, native_test=ACTIVE, game_input=(True, None))
+        self.assertEqual((rep["start_ok"], rep["blocking"]), (True, []))
+        for iid in RD.CAP_IDS.values():
+            r = item(rep, iid)
+            self.assertEqual((r["status"], r["reason"], r["effective"], r["fix"]), (RD.READY, "On - ready", True, None))
+
+    def test_not_available_one_blocking_item_without_a_fix_and_no_capability_reads_ready(self):
+        rep = self.report(development(), rb8=LOADED, native_test=ACTIVE, game_input=(False, CUSTOMER))
+        json.loads(json.dumps(rep))
+        self.assertEqual(ids(rep), IDS[:1] + ["game_input"] + IDS[1:])         # after the capture, as the Start chain
+        self.assertEqual(item(rep, "game_input"), {"id": "game_input", "label": "Game input", "level": RD.MANDATORY,
+                                                   "status": RD.UNAVAILABLE, "reason": OFF, "evidence": CUSTOMER,
+                                                   "fix": None})
+        self.assertEqual((rep["start_ok"], rep["blocking"]), (False, ["game_input"]))
+        for iid in RD.CAP_IDS.values():
+            r = item(rep, iid)
+            self.assertEqual((r["status"], r["reason"], r["effective"], r["fix"], r["requested"], r["approved"]),
+                             (RD.UNAVAILABLE, "On - not available in this version", False, None, True, True), iid)
+            self.assertIn(CUSTOMER, r["evidence"])
+        self.assertEqual(RD.refusal(rep), (f"Smart Patrol cannot start: {OFF}. No input is sent.", None))
+        from msbot.ui import dashboard_commands as DC
+        got = json.loads(DC.readiness_reply(rep))                             # the Dashboard and the Farming switches
+        self.assertEqual(got["line"], f"Not ready to start: Game input — {OFF}")
+        self.assertIsNone(got["fix"])                                         # no Fix this
+        self.assertEqual(got["caps"], {c: {"status": RD.UNAVAILABLE, "reason": "On - not available in this version"}
+                                       for c in RD.CAP_IDS})
+        # the user's own Off and a latched native fault keep their words; the setup items keep theirs (feet first fix)
+        rep = self.report(installed(), resolved=self.resolved(located_walk=False), rb8=LOADED,
+                          native_fault="fault inside native code: test", game_input=(False, CUSTOMER))
+        self.assertEqual(rep["blocking"], ["game_input", "character_feet"])
+        self.assertEqual(item(rep, "cap_located_walk")["reason"], "Off (your setting)")
+        self.assertEqual(item(rep, "cap_native")["reason"], RD.NATIVE_FAULT)
+        self.assertEqual(item(rep, "cap_combat")["reason"], "On - not available in this version")
+        self.assertEqual(item(rep, "character_feet")["fix"], "feet")
+
+    def test_before_connect_only_the_window_checks_are_left(self):
+        rep = self.report(development(), rb8=LOADED, native_test=ACTIVE, game_input=(None, NO_WINDOW))
+        g = item(rep, "game_input")
+        self.assertEqual((g["status"], g["reason"], g["fix"], g["level"]),
+                         (RD.NOT_VERIFIED, "Checked once you connect to the game", None, RD.MANDATORY))
+        self.assertIn(NO_WINDOW, g["evidence"])
+        self.assertEqual((rep["start_ok"], rep["blocking"]), (True, []))     # not_verified never blocks (module rule)
+        for iid in RD.CAP_IDS.values():
+            r = item(rep, iid)
+            self.assertEqual((r["status"], r["reason"], r["effective"]), (RD.NOT_VERIFIED, "On - not verified yet", None))
+            self.assertIn("needs Game input: Checked once you connect to the game", r["evidence"])
+
+    def test_the_native_row_reads_ready_only_after_its_self_test(self):
+        base = self.report(development(), rb8=LOADED, native_test=ACTIVE)
+        cases = ((None, RD.NOT_VERIFIED, "On - checked at Start", None),
+                 ({"state": "active", "reason": "loaded"}, RD.READY, "On - ready", True),
+                 ({"state": "disabled", "reason": "x"}, RD.UNAVAILABLE, RD.NATIVE_NOT_USED, False),
+                 ({"state": "unavailable", "reason": "binary not readable"}, RD.UNAVAILABLE, RD.NATIVE_NOT_USED, False),
+                 ({"state": "fault", "reason": "y"}, RD.UNAVAILABLE, RD.NATIVE_FAULT, False),
+                 ({"no": "state"}, RD.NOT_VERIFIED, "On - checked at Start", None))
+        for test, status, reason, effective in cases:
+            with self.subTest(test=test):
+                rep = self.report(development(), rb8=LOADED, native_test=test)
+                r = item(rep, "cap_native")
+                self.assertEqual((r["status"], r["reason"], r["effective"], r["fix"]), (status, reason, effective, None))
+                self.assertEqual([i for i in rep["items"] if i["id"] != "cap_native"],
+                                 [i for i in base["items"] if i["id"] != "cap_native"])   # an optional row only
+                self.assertEqual((rep["start_ok"], rep["blocking"]), (True, []))
+        self.assertIn("self-test runs at Start", item(self.report(development()), "cap_native")["evidence"])
+
+    def test_the_self_test_result_is_read_never_created(self):
+        import sys
+        from msbot.perception import native_match as NM
+        with mock.patch.object(NM, "_instance", None), \
+                mock.patch.object(NM, "get", side_effect=AssertionError("readiness never creates the matcher")):
+            self.assertIsNone(RD.native_selftest())
+        with mock.patch.object(NM, "_instance", SimpleNamespace(status=lambda: {"state": "active", "reason": "loaded"})):
+            self.assertEqual(RD.native_selftest(), {"state": "active", "reason": "loaded"})
+        with mock.patch.object(NM, "_instance", SimpleNamespace(status=lambda: 1 / 0)), \
+                self.assertLogs("msbot.readiness", "ERROR"):
+            self.assertIsNone(RD.native_selftest())
+        with mock.patch.dict(sys.modules, {"msbot.perception.native_match": None}):    # never imported: never tested
+            self.assertIsNone(RD.native_selftest())
+
+
+class TestGameInputOnThePanel(_Panel):
+    """The REAL MainWindow / FarmPanel (development configuration): the UI's report (sp_readiness(check_input=True))
+    reads game input from the Start chain's OWN pre-checks - the REAL lab verification with its Windows values and the
+    account injected (tests.test_lab_verification.good), S1 the fixture's - and the Start chain is unchanged."""
+
+    def test_the_lab_reads_exactly_as_the_start_chains_report_and_starts(self):
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        self.calls.clear()
+        self.assertEqual(f.sp_game_input(), (True, None))
+        self.assertEqual(self.calls, ["lab.verify", "S1"])               # the Start chain's pre-checks, in its order
+        shown, own = f.sp_readiness(check_input=True), f.sp_readiness()
+        self.assertNotIn("game_input", ids(shown))
+        self.assertEqual([(i["id"], i["status"], i["reason"]) for i in shown["items"]],
+                         [(i["id"], i["status"], i["reason"]) for i in own["items"]])
+        self.assertEqual((shown["start_ok"], shown["blocking"]), (own["start_ok"], own["blocking"]))
+        run = self.started()                                              # the Start: as before
+        self.assertEqual(run.map_id, FSOE); f.stop_farm()
+
+    def test_a_customer_is_told_and_the_start_refusal_is_unchanged(self):
+        w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: trial()))); f = w.farm
+        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
+        rep = f.sp_readiness(check_input=True)
+        g = item(rep, "game_input")
+        self.assertEqual((g["status"], g["reason"], g["evidence"], g["fix"]), (RD.UNAVAILABLE, OFF, CUSTOMER, None))
+        self.assertEqual((rep["start_ok"], rep["blocking"][0]), (False, "game_input"))
+        for iid in RD.CAP_IDS.values():
+            r = item(rep, iid)
+            if r["requested"]:
+                self.assertEqual((r["status"], r["reason"]), (RD.UNAVAILABLE, "On - not available in this version"))
+        self.assertNotIn("game_input", ids(f.sp_readiness()))            # the Start chain's own report: unchanged
+        self.calls.clear()
+        f.start_farm()                                                   # the Start refuses at its pre-check, as before
+        self.assertEqual(self.warned.call_args[0][0], CUSTOMER)         # - the text readiness shows as evidence
+        self.assertEqual(self.calls, ["lab.verify"])
+        self.nothing_built()
+
+    def test_before_connect_what_needs_no_window_is_decided(self):
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        w.stop()                                                         # no capture: no game window
+        self.assertEqual(f.sp_game_input(), (None, NO_WINDOW))          # the administrator: the window checks wait
+        g = item(f.sp_readiness(check_input=True), "game_input")
+        self.assertEqual((g["status"], g["reason"]), (RD.NOT_VERIFIED, "Checked once you connect to the game"))
+        f.lab = InjectedLab(self.calls, **good(account=lambda: trial()))
+        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))          # a customer account: known before Connect
+        f.lab = InjectedLab(self.calls, **good())
+        f.input_blocked = inp.input_blocked_reason                       # the REAL S1 (development: the lab launcher)
+        with mock.patch("msbot.maplib.lab_mode", return_value=False):
+            avail, why = f.sp_game_input()
+        self.assertIs(avail, False)                                      # development outside the lab launcher
+        self.assertIn("only the Cosmic lab launcher", why)
+        with mock.patch("msbot.maplib.lab_mode", return_value=True):
+            self.assertEqual(f.sp_game_input(), (None, NO_WINDOW))
+
+    def test_the_no_window_refusal_is_the_gates_own_text(self):
+        """FarmPanel.NO_GAME_WINDOW is how sp_game_input tells 'only the window checks are left': both gates' own text
+        for no window (lab_verification V3, S1)."""
+        self.assertIn(FarmPanel.NO_GAME_WINDOW, LV.verify(None, **good()))
+        self.assertNotIn(FarmPanel.NO_GAME_WINDOW, LV.verify(None, **good(account=lambda: trial())))
+        with mock.patch("msbot.maplib.lab_mode", return_value=True), mock.patch.object(inp.sys, "platform", "win32"):
+            self.assertIn(FarmPanel.NO_GAME_WINDOW, inp.input_blocked_reason(None))
+
+
+class TestGameInputInRelease(_Panel):
+    """The release configuration (the release switch from source, as tests.test_f13_app_wiring.TestReleaseStart): S1
+    opens only after lab_verification.begin, so readiness asks the pre-check only - exactly the Start chain's early
+    checks there."""
+
+    def setUp(self):
+        super().setUp()
+        c = configuration(**{R: "1"}); c.start(); self.addCleanup(c.stop)
+        self.assertTrue(release.is_release())
+
+    def test_the_pre_check_only(self):
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        self.calls.clear()
+        self.assertEqual(f.sp_game_input(), (True, None))
+        self.assertEqual(self.calls, ["lab.verify"])                     # no S1 here (the Start's S1 runs after begin)
+        self.assertNotIn("game_input", ids(f.sp_readiness(check_input=True)))
+        f.lab = InjectedLab(self.calls, **good(account=lambda: trial()))
+        rep = f.sp_readiness(check_input=True)
+        self.assertEqual((item(rep, "game_input")["status"], rep["blocking"][0]), (RD.UNAVAILABLE, "game_input"))
+        self.calls.clear(); f.start_farm()
+        self.assertEqual((self.warned.call_args[0][0], self.calls), (CUSTOMER, ["lab.verify"]))
+        self.nothing_built()
 
 
 if __name__ == "__main__":
