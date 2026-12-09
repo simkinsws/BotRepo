@@ -132,7 +132,7 @@ test("the one-page editor has no file input, no drop zone and no bridge call", (
   const root = "src/features/keyboard-mapping";
   const files = ["KeyboardMappingPage.tsx", ...["components", "dialogs", "state", "preview"].flatMap((d) =>
     fs.readdirSync(path.join(root, d)).map((f) => path.join(d, f)))];
-  // what the page imports, transitively, from the module (old four-tab files stay on disk until removal)
+  // what the page imports, transitively, from the module
   const seen = new Set<string>();
   const visit = (rel: string) => {
     if (seen.has(rel)) return;
@@ -153,5 +153,18 @@ test("the one-page editor has no file input, no drop zone and no bridge call", (
     assert.ok(!/onDrop|onPaste|DataTransfer|FileReader/.test(text), `${f}: drop / paste / file reading`);
     assert.ok(!/from\s+"[^"]*bridge[^"]*"|sendCommand|createCommands|window\.qt|QWebChannel/.test(text), `${f}: a bridge call`);
     assert.ok(!/KeyboardMappingTabs|tabs\/|ProfileDialogs|ImportScanTab|keyboardMappingStore/.test(text), `${f}: an old four-tab part`);
+  }
+});
+
+test("C-4: the revision-2 four-tab files are gone from the module (spec section 8); only the one page remains", () => {
+  const root = "src/features/keyboard-mapping";
+  assert.equal(fs.existsSync(path.join(root, "tabs")), false, "no tabs folder");
+  for (const f of ["KeyboardMappingTabs.tsx", "ui.tsx", "state/keyboardMappingStore.tsx", "state/keyboardMappingReducer.ts",
+    "state/keyboardMappingSelectors.ts", "state/keyboardMappingValidation.ts", "state/keyboardMappingFixtures.ts", "state/actionCatalog.ts",
+    "state/imageValidation.ts", "preview/fixtureState.ts", "dialogs/ProfileDialogs.tsx", "dialogs/AssignKeyDialog.tsx",
+    "dialogs/EditItemDialog.tsx", "dialogs/RebindDialog.tsx", "dialogs/UnsavedChangesDialog.tsx", "components/ProfileToolbar.tsx",
+    "components/HeaderControls.tsx", "components/ActionBindingsPanel.tsx", "components/BindingSummary.tsx", "components/HotbarPreview.tsx",
+    "components/KeyboardLegend.tsx", "components/overlays.tsx", "components/primitives.tsx", "components/useLocalImage.ts"]) {
+    assert.equal(fs.existsSync(path.join(root, f)), false, `${f} is removed`);
   }
 });
