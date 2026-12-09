@@ -23,7 +23,10 @@ How (Windows only; elsewhere every reading is "not available"):
 When: a ResourceSampler runs ONE background thread ("dashboard-resources"), and only while it is switched on (the
 Dashboard's resource card is mounted and the page visible: dash.resources, msbot/ui/dashboard_commands.py). It samples
 at once, then every INTERVAL_S (5 s, never more often), keeps the latest reading in RAM (latest()), and stops when it
-is switched off. The UI thread only reads the cached reading; it never samples."""
+is switched off. The 5 s also hold across switching off and on (review m4): the time the last sample began is kept, and
+a session that starts within INTERVAL_S of it waits for the rest of that interval before its first sample, so leaving
+and opening the Dashboard (or hiding and showing the window) never samples more often. The UI thread only reads the
+cached reading; it never samples."""
 import ctypes
 import os
 import threading
@@ -154,11 +157,14 @@ class ResourceSampler:
     (version, reading or None); the version increases with every new reading and with every start (a new session's
     first reading never repeats an old one)."""
 
-    def __init__(self, meter_factory=ResourceMeter, interval_s=INTERVAL_S, thread_factory=threading.Thread):
+    def __init__(self, meter_factory=ResourceMeter, interval_s=INTERVAL_S, thread_factory=threading.Thread,
+                 clock=time.monotonic):
         self.meter_factory, self.interval_s, self.thread_factory = meter_factory, max(INTERVAL_S, interval_s), \
             thread_factory
+        self.clock = clock
         self._lock = threading.Lock()
         self._latest, self._version = None, 0
+        self._last_t = None                                # clock() when the last sample began (any session)
         self._stop = None                                  # the running session's stop event (None: off)
         self.samples = 0                                   # readings taken (all sessions): for the tests and the log
 
@@ -191,8 +197,20 @@ class ResourceSampler:
         with self._lock:
             return self._version, self._latest
 
+    def first_wait(self):
+        """Seconds a session starting now waits before its first sample: the rest of the interval since the last
+        sample of ANY session (0 when there was none, or it began at least interval_s ago)."""
+        with self._lock:
+            last = self._last_t
+        return 0.0 if last is None else max(0.0, last + self.interval_s - self.clock())
+
     def _run(self, stop, meter):
+        wait = self.first_wait()
+        if wait > 0 and stop.wait(wait):                   # switched off while waiting: no sample
+            return
         while not stop.is_set():
+            with self._lock:
+                self._last_t = self.clock()                # when it begins: an abandoned reading counts too
             try:
                 r = meter.sample()
             except Exception:                              # never raised into anything: the card says not available

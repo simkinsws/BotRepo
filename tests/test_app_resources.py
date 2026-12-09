@@ -157,6 +157,43 @@ class TestSampler(unittest.TestCase):
         s.start()
         self.assertIsNone(s.latest()[1])
 
+    def test_the_5_s_hold_survives_switching_off_and_on(self):
+        """Review m4: a start within 5 s of the last sample waits for the rest of the interval (no thread here: the
+        session's body runs in the test with a stop event that ends it at its first wait)."""
+        now = [100.0]
+        s = AR.ResourceSampler(meter_factory=FakeMeter, clock=lambda: now[0],
+                               thread_factory=lambda **k: SimpleNamespace(start=lambda: None))
+
+        class OneWait:
+            def __init__(self):
+                self.waits, self.ended = [], False
+
+            def is_set(self):
+                return self.ended
+
+            def wait(self, t):
+                self.waits.append(t)
+                self.ended = True
+                return True
+
+        self.assertEqual(s.first_wait(), 0.0)                # never sampled: the first session samples at once
+        s.start()
+        first = OneWait()
+        s._run(first, FakeMeter())
+        self.assertEqual((s.samples, first.waits), (1, [AR.INTERVAL_S]))
+        s.stop()
+        now[0] = 101.5                                       # off and on again 1.5 s later
+        self.assertAlmostEqual(s.first_wait(), AR.INTERVAL_S - 1.5)
+        s.start()
+        second = OneWait()
+        s._run(second, FakeMeter())                          # switched off during the hold: no sample at all
+        self.assertEqual(len(second.waits), 1)
+        self.assertAlmostEqual(second.waits[0], AR.INTERVAL_S - 1.5)
+        self.assertEqual(s.samples, 1)
+        s.stop()
+        now[0] = 105.0                                       # the interval has passed: at once again
+        self.assertEqual(s.first_wait(), 0.0)
+
 
 class FakeSampler:
     """A ResourceSampler stand-in driven by the test (no thread)."""
