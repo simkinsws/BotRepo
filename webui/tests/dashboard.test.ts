@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MESOS_TEXT, UNKNOWN, duration, figure, grouped, miniCells, normalizeDash, normalizeRange, statsView, vitalWhy,
-  type DashState } from "../src/screens/dashboard/stats.ts";
+  type DashState, type MpReading } from "../src/screens/dashboard/stats.ts";
 
 /* the payload msbot/ui/dashboard_commands.py pushes for an idle session (every figure unknown) */
 const IDLE = {
@@ -19,8 +19,10 @@ const EXACT = { ...IDLE, state: "running", session_s: 1800, hp_pct: 60, mp_pct: 
   exp_per_hour_range: [140000, 140000], levels_gained: 1, levels_gained_min: 1, unknown: false, exp_reads: 40, exp_reads_ok: 38 };
 
 const dash = (x: unknown) => normalizeDash(x) as DashState;
-const row = (d: DashState | null, k: string) => statsView(d).rows.find((r) => r.key === k)!;
-const cell = (d: DashState | null, k: string) => miniCells(d).find((c) => c.key === k)!;
+/* the status snapshot's MP reading (view.mp, msbot/ui/shell/status_view.py): MP comes from it, never from dash (G2) */
+const MP_FRESH: MpReading = { value: "100%", sub: "", kind: "fresh" };
+const row = (d: DashState | null, k: string, mp: MpReading | null = MP_FRESH) => statsView(d, mp).rows.find((r) => r.key === k)!;
+const cell = (d: DashState | null, k: string, mp: MpReading | null = MP_FRESH) => miniCells(d, mp).find((c) => c.key === k)!;
 
 test("normalizeDash: an idle payload keeps every figure unknown (null), never 0", () => {
   const d = dash(IDLE);
@@ -65,7 +67,7 @@ test("exact figures: grouped, as reported", () => {
   assert.equal(statsView(d).progress, 0.062);
   assert.equal(statsView(d).header, "running · 30 min");
   assert.equal(statsView(d).note, null);
-  assert.deepEqual(miniCells(d).map((c) => [c.key, c.value]),
+  assert.deepEqual(miniCells(d, MP_FRESH).map((c) => [c.key, c.value]),
     [["exp", "70,000"], ["exp_h", "140,000"], ["levels", "1"], ["level", "9"], ["pct", "6.20%"], ["mp", "100%"]]);
 });
 
@@ -126,11 +128,22 @@ test("no data yet: every value unknown, the header says so", () => {
   for (const r of v.rows.filter((r) => r.key !== "mesos")) assert.equal(r.value, UNKNOWN, r.key);
 });
 
-test("MP unknown: the reason, from the provider's status", () => {
-  const d = dash({ ...EXACT, mp_pct: null, mp_status: "NOT_CONFIGURED" });
-  assert.equal(row(d, "mp").value, UNKNOWN);
-  assert.equal(row(d, "mp").why, "Bar not calibrated");
-  assert.equal(cell(d, "mp").title, "MP: — (Bar not calibrated)");
+/* DELIBERATE CHANGE (display honesty G2, owner-approved 2026-12-09): MP no longer comes from dash.mp_pct / mp_status
+   (the latest push only, kept after Stop and through stalls) but from the status snapshot's MP reading, with its own
+   reason. This test pinned the dash reason; it now pins that the dash MP is ignored and the reading's reason is shown. */
+test("MP: the status snapshot's reading and its reason, never the dash channel's mp_pct", () => {
+  const d = dash({ ...EXACT, mp_pct: 100, mp_status: "OK" });                // the dash still says 100 %
+  const mp: MpReading = { value: UNKNOWN, sub: "Stale — no new reading for over 0.8 s", kind: "stale" };
+  assert.equal(row(d, "mp", mp).value, UNKNOWN);
+  assert.equal(row(d, "mp", mp).why, "Stale — no new reading for over 0.8 s");
+  assert.equal(cell(d, "mp", mp).value, UNKNOWN);
+  assert.equal(cell(d, "mp", mp).title, "MP: — (Stale — no new reading for over 0.8 s)");
+  assert.equal(row(d, "mp", null).value, UNKNOWN);                         // no reading from the app: unknown
+  assert.equal(row(d, "mp", null).why, "Not reported by the app");
+  assert.equal(row(d, "mp", { value: "40%", sub: "", kind: "fresh" }).value, "40%");
+  assert.equal(row(d, "mp", { value: "40%", sub: "", kind: "fresh" }).why, undefined);
+  assert.equal(row(null, "mp", { value: "Waiting", sub: "Shown after Connect or Start", kind: "unavailable" }).why,
+    "Shown after Connect or Start");
   assert.equal(vitalWhy("running", "SKIPPED"), "No game picture");
   assert.equal(vitalWhy("running", "EMPTY_OR_MISALIGNED"), "Bar not readable now");
   assert.equal(vitalWhy("idle", "OK"), "Shown while farming");

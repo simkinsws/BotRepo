@@ -71,7 +71,7 @@ export function F12Notice({ small }: { small?: boolean }) {
   return (
     <div className={cn("flex items-center gap-2 rounded-md border border-warning/35 bg-warning/8 font-medium text-warning",
       small ? "px-2.5 py-1 text-[12px]" : "rounded-lg px-3 py-2 text-[13px]")}>
-      <Info className={cn("shrink-0", small ? "size-3.5" : "size-4")} /><span className="truncate">{F12_TEXT}</span>
+      <Info className={cn("shrink-0", small ? "size-3.5" : "size-4")} /><span>{F12_TEXT}</span>
     </div>
   );
 }

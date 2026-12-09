@@ -1,15 +1,20 @@
 /* Mini: a small always-visible monitor window next to the game (width < 520 or height < 360), as in the prototype.
    Status headline, 2x2 Game / HP / Monsters / Map, the session statistics strip (F-15: EXP, EXP/h, levels gained,
    level, EXP %, MP from the app's "dash" channel; unknown "—", a lower bound "≥n"), one-line warning, Start / Stop,
-   Emergency stop (F12) full width. */
+   Emergency stop (F12) full width.
+   Display honesty (WP2, 2026-12-09): every BAD / WARN message is shown in full (G4: no line clamp, nothing only in a
+   tooltip), also while the status is stale; the middle part scrolls, so Start / Stop and Emergency stop / Reset stay
+   visible in every state (G21). MP is the status snapshot's MP reading (G2); a silent "dash" channel dims the session
+   figures and keeps them (G9). The look is unchanged (existing components and classes only). */
 import { AlertTriangle, OctagonX } from "lucide-react";
 import { Dot, TONE_BG, TONE_TEXT, headText } from "@/components/common";
 import { EstopButton, MODE_NAME, ResetEstopButton, StartStop, useCtl } from "@/components/controls";
 import { FreshPill, StaleBanner, type Fresh } from "@/components/status";
 import { cn } from "@/lib/utils";
 import type { Model, Tile } from "./dashboard-model";
+import { MINI_GRID, miniNotes } from "./dashboard/honesty";
 import { UNKNOWN, miniCells } from "./dashboard/stats";
-import { useDash } from "./dashboard/use-dash";
+import { useDash, useDashSilence } from "./dashboard/use-dash";
 
 function MiniStat({ t }: { t: Tile | undefined }) {
   if (!t) return <div className="rounded-lg border border-dashed border-border bg-card px-2 py-1 text-[11px] text-faint">-</div>;
@@ -27,13 +32,12 @@ function MiniStat({ t }: { t: Tile | undefined }) {
   );
 }
 
-const MINI_GRID = ["game", "hp", "monsters", "map"];
-
 /* the session statistics: 3 x 2 compact cells; the full text (a range, why a value is unknown) is the tooltip */
-function MiniSession() {
-  const cells = miniCells(useDash());
+function MiniSession({ mp }: { mp: Tile | null }) {
+  const silence = useDashSilence(); const cells = miniCells(useDash(), mp, silence);
   return (
-    <div className="grid grid-cols-3 gap-x-2 gap-y-0.5 rounded-lg border border-border bg-card px-2 py-1">
+    <div className={cn("grid grid-cols-3 gap-x-2 gap-y-0.5 rounded-lg border border-border bg-card px-2 py-1",
+      silence.silent && "opacity-45 grayscale")}>
       {cells.map((c) => (
         <div key={c.key} className="min-w-0" title={c.title}>
           <div className="text-[10px] leading-none text-faint">{c.label}</div>
@@ -46,9 +50,8 @@ function MiniSession() {
 
 export function MiniView({ s, mapShort, stale, fresh }: { s: Model; mapShort: string; stale: string | null; fresh: Fresh | null }) {
   const c = useCtl(); const latched = !!c?.latched;
-  // the grid already colours Game / HP / Monsters / Map; the strip names the problems the grid cannot show
-  const warnings = s.tiles.filter((t) => (t.tone === "warn" || t.tone === "bad") && !MINI_GRID.includes(t.key));
-  const text = warnings.map((t) => `${t.title}: ${t.value}`).join(" · ");
+  // the status detail when BAD / WARN, then the problems the grid cannot show: in full, also while stale (G4)
+  const notes = miniNotes(s, latched);
   const modeName = c ? MODE_NAME[c.mode] ?? c.mode : "";
   return (
     <div className={cn("flex h-full flex-col gap-1.5 p-2.5", s.tone === "bad" && "bg-[linear-gradient(180deg,rgba(239,68,68,0.10),transparent_45%)]",
@@ -56,23 +59,26 @@ export function MiniView({ s, mapShort, stale, fresh }: { s: Model; mapShort: st
       <div className="flex items-center gap-2">
         <Dot tone={s.tone} className="size-3 shrink-0" />
         <div className="min-w-0 flex-1">
-          <div className={cn("truncate text-[15px] font-bold leading-tight", headText(s.tone))} title={s.detail}>{s.title}</div>
+          <div className={cn("text-[15px] font-bold leading-tight", headText(s.tone))} title={s.detail}>{s.title}</div>
           <div className="flex items-center gap-1 text-[11px] text-muted">{fresh && <FreshPill f={fresh} small />}<span className="truncate">{mapShort} · {modeName}</span></div>
         </div>
       </div>
-      <div className={cn("grid grid-cols-2 gap-1.5", stale && "opacity-45 grayscale")}>
-        {MINI_GRID.map((k) => <MiniStat key={k} t={s.tiles.find((t) => t.key === k)} />)}
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+        <div className={cn("grid grid-cols-2 gap-1.5", stale && "opacity-45 grayscale")}>
+          {MINI_GRID.map((k) => <MiniStat key={k} t={s.tiles.find((t) => t.key === k)} />)}
+        </div>
+        <div className={cn(stale && "opacity-45 grayscale")}><MiniSession mp={s.mp} /></div>
+        {stale && <StaleBanner text={stale} small />}
+        {notes.map((n, i) => n.tone === "bad" ? (
+          <div key={i} className="flex items-start gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-danger">
+            <OctagonX className="mt-px size-3.5 shrink-0" /><span>{n.text}</span>
+          </div>
+        ) : (
+          <div key={i} className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-warning">
+            <AlertTriangle className="mt-px size-3.5 shrink-0" /><span>{n.text}</span>
+          </div>
+        ))}
       </div>
-      <div className={cn(stale && "opacity-45 grayscale")}><MiniSession /></div>
-      {stale ? <StaleBanner text={stale} small /> : latched ? (
-        <div className="flex items-start gap-1.5 rounded-md border border-danger/40 bg-danger/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-danger" title={s.detail}>
-          <OctagonX className="mt-px size-3.5 shrink-0" /><span className="line-clamp-2">{s.detail}</span>
-        </div>
-      ) : warnings.length > 0 && (
-        <div className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-[11.5px] font-medium leading-snug text-warning" title={text}>
-          <AlertTriangle className="mt-px size-3.5 shrink-0" /><span className="line-clamp-2">{text}</span>
-        </div>
-      )}
       <div className="mt-auto grid grid-cols-2 gap-1.5">
         <StartStop small />
       </div>

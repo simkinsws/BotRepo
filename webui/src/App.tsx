@@ -4,7 +4,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { Info, PanelLeftClose, PanelLeftOpen, Swords } from "lucide-react";
 import { CtlCtx, EstopBar, EstopButton, F12_TEXT, ResetEstopButton, makeCtl } from "@/components/controls";
-import { Dot } from "@/components/common";
+import { Dot, TONE_TEXT } from "@/components/common";
 import { PromptHost } from "@/components/PromptHost";
 import { Toaster } from "@/components/Toaster";
 import { FreshPill, MapPreviewCard, StaleBanner, freshness } from "@/components/status";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import AccountScreens, { AccountPanel } from "./screens/account";
 import { MapChooser } from "./screens/chooser";
 import { CompactDashboard, FullDashboard } from "./screens/dashboard";
-import { fromSnapshot, mapText } from "./screens/dashboard-model";
+import { fromSnapshot, gameFooter, mapText } from "./screens/dashboard-model";
 import { MiniView } from "./screens/mini";
 import { NAV, SCREENS, SETTINGS_NAV, Screen, isScreen, type PageKey } from "./screens";
 import Onboarding from "./screens/onboarding";
@@ -109,11 +109,11 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
           {/* the account (email, status, trial time left, Log out); mounted always, shown in the expanded sidebar */}
           <AccountPanel className={cn("mt-1", !expanded && "hidden")} />
           <div className={cn("mt-1 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5", expanded ? "flex" : "hidden")}>
-            <Dot tone={snap.view.capturing ? "ok" : "idle"} />
+            <Dot tone={gameFooter(snap).tone} />
             <div>
-              <div className={cn("text-[12.5px] font-semibold", snap.view.capturing ? "text-success" : "text-muted")}>
-                Game: {snap.view.capturing ? "Connected" : "Not connected"}</div>
-              <div className="text-[11px] text-faint">{app?.version ? `Version ${app.version}` : "Live from the bot"}</div>
+              <div className={cn("text-[12.5px] font-semibold", gameFooter(snap).tone === "idle" ? "text-muted" : TONE_TEXT[gameFooter(snap).tone])}>
+                {gameFooter(snap).text}</div>
+              <div className="text-[11px] text-faint">{app?.version ? `Version ${app.version}` : "Status from the bot"}</div>
             </div>
           </div>
         </div>
