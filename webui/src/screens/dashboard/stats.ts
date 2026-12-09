@@ -150,6 +150,17 @@ export interface MpReading { value: string; sub: string; kind?: string }
 const mpValue = (mp: MpReading | null) => (mp ? mp.value : UNKNOWN);
 const mpWhy = (mp: MpReading | null) => (!mp ? "Not reported by the app" : mp.kind !== "fresh" ? mp.sub || undefined : undefined);
 
+/* A reading's state in one short word beside its label where only a label and a value fit (the Mini's grid, the MP
+   row and cell; WP2 review m2): "HP · Stale", "MP · Paused", "Monsters · Unavailable". Only when the value is "—"; a
+   fresh reading and the other tiles keep their plain title. (Here rather than in honesty.ts: this module stays
+   import-free for the node tests, and the Mini imports it.) */
+export const READING_WORD: Record<string, string> = { stale: "Stale", paused: "Paused", unavailable: "Unavailable" };
+export function withState(title: string, kind: string | undefined, value: string): string {
+  const w = kind ? READING_WORD[kind] : undefined;
+  return w && value === UNKNOWN ? `${title} · ${w}` : title;
+}
+const mpLabel = (label: string, mp: MpReading | null) => (mp ? withState(label, mp.kind, mp.value) : label);
+
 /** The channel's silence (G9, honesty.dashSilence): silent = no push for more than 3 s; ageMs = since the last push. */
 export interface Silence { silent: boolean; ageMs: number | null }
 
@@ -169,7 +180,7 @@ export function statsView(d: DashState | null, mp: MpReading | null = null, sile
     { key: "levels", label: "Levels gained", value: levelsText(d, false) },
     { key: "level", label: "Level", value: levelText(d) },
     { key: "progress", label: "EXP progress", value: progress, title: "Current EXP and EXP % of this level, as the game shows them" },
-    { key: "mp", label: "MP", value: mpValue(mp), why: mpWhy(mp) },
+    { key: "mp", label: mpLabel("MP", mp), value: mpValue(mp), why: mpWhy(mp) },
     { key: "mesos", label: "Mesos", value: MESOS_TEXT, faint: true, title: "Mesos are not read by the app" },
   ];
   let note: string | null = null;
@@ -197,6 +208,6 @@ export function miniCells(d: DashState | null, mp: MpReading | null = null, sile
     { key: "levels", label: "Lv gained", value: levelsText(d, true), title: t("levels") },
     { key: "level", label: "Level", value: levelText(d), title: t("level") },
     { key: "pct", label: "EXP %", value: pctText(d), title: t("progress") },
-    { key: "mp", label: "MP", value: mpValue(mp), title: t("mp") },
+    { key: "mp", label: mpLabel("MP", mp), value: mpValue(mp), title: t("mp") },
   ];
 }

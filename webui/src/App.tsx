@@ -40,7 +40,7 @@ function Waiting() {
 function ModalFooter({ latched }: { latched: boolean }) {
   return (
     <div className="flex items-center justify-end gap-2">
-      <span className="flex min-w-0 items-center gap-1.5 truncate text-[12px] font-medium text-warning"><Info className="size-3.5 shrink-0" /><span className="truncate">{F12_TEXT}</span></span>
+      <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-warning"><Info className="size-3.5 shrink-0" /><span>{F12_TEXT}</span></span>
       {latched ? <ResetEstopButton small label="Reset e-stop" className="shrink-0" /> : <EstopButton small className="shrink-0" />}
     </div>
   );

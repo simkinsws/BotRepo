@@ -80,8 +80,8 @@ export function F12Notice({ small }: { small?: boolean }) {
 export function EstopBar({ latched }: { latched: boolean }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <span className="flex min-w-0 items-center gap-1 truncate text-[12px] font-medium text-warning" title={F12_TEXT}>
-        <Info className="size-3.5 shrink-0" /><span className="truncate">F12 stops everything</span></span>
+      <span className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-warning" title={F12_TEXT}>
+        <Info className="size-3.5 shrink-0" /><span>F12 stops everything</span></span>
       {latched ? <ResetEstopButton small label="Reset e-stop" className="shrink-0" /> : <EstopButton small className="shrink-0" />}
     </div>
   );

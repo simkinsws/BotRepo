@@ -137,7 +137,10 @@ test("MP: the status snapshot's reading and its reason, never the dash channel's
   assert.equal(row(d, "mp", mp).value, UNKNOWN);
   assert.equal(row(d, "mp", mp).why, "Stale — no new reading for over 0.8 s");
   assert.equal(cell(d, "mp", mp).value, UNKNOWN);
-  assert.equal(cell(d, "mp", mp).title, "MP: — (Stale — no new reading for over 0.8 s)");
+  // DELIBERATE CHANGE (WP2 review m2): the state word now stands beside the label (was "MP: — (...)")
+  assert.equal(cell(d, "mp", mp).title, "MP · Stale: — (Stale — no new reading for over 0.8 s)");
+  assert.equal(row(d, "mp", mp).label, "MP · Stale"); assert.equal(cell(d, "mp", mp).label, "MP · Stale");
+  assert.equal(row(d, "mp", MP_FRESH).label, "MP");
   assert.equal(row(d, "mp", null).value, UNKNOWN);                         // no reading from the app: unknown
   assert.equal(row(d, "mp", null).why, "Not reported by the app");
   assert.equal(row(d, "mp", { value: "40%", sub: "", kind: "fresh" }).value, "40%");

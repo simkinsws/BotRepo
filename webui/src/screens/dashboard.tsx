@@ -15,10 +15,9 @@ import { cn } from "@/lib/utils";
 import type { MapPayload, ReceivedSnapshot, Tone } from "@/bridge/types";
 import { usePages } from "@/bridge/hooks";
 import { LEVEL_TONE, mapText, type Model, type Tile } from "./dashboard-model";
-import { readinessNote } from "./dashboard/honesty";
 import { UNKNOWN, statsView } from "./dashboard/stats";
 import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
-import { useOnboarding, usePollState } from "./onboarding/session";
+import { useReadiness } from "./dashboard/use-readiness";
 
 const HERO: Record<Tone, string> = {
   ok: "border-success/35 bg-[linear-gradient(135deg,rgba(34,197,94,0.14),rgba(17,23,35,0.0)_55%)]",
@@ -201,7 +200,7 @@ function HeaderActions({ lab, changeMap }: { lab: boolean; changeMap: boolean })
 export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
   const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
   const { mapName, setupNote } = mapText(snap, usePages()?.settings?.profile); const latched = !!ctl?.latched;
-  usePollState(false, 0); const ready = readinessNote(useOnboarding(), snap.view.farming);   // G10: once per mount, no poll
+  const ready = useReadiness(snap);                // G10: asked when the situation changes (M1), not via the wizard (m3)
   return (
     <div className="flex flex-col gap-2.5 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -276,7 +275,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
 export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
   const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
   const { mapName, setupNote } = mapText(snap, usePages()?.settings?.profile); const latched = !!ctl?.latched;
-  usePollState(false, 0); const ready = readinessNote(useOnboarding(), snap.view.farming);   // G10: once per mount, no poll
+  const ready = useReadiness(snap);                // G10: asked when the situation changes (M1), not via the wizard (m3)
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4 min-[1100px]:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
