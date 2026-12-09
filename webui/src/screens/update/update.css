@@ -97,7 +97,10 @@
 
 /* ------------------------------------------------------------------------------------------------ what's new */
 .up-notes { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1 1 auto; }
+.up-notes__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
 .up-notes__title { margin: 0; font-size: var(--ds-fs-md); font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); }
+.up-notes__date { display: flex; align-items: center; gap: 5px; margin: 0; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.up-notes__date > svg { flex: none; width: var(--ds-icon-sm); height: var(--ds-icon-sm); color: var(--ds-text-muted); }
 .up-notes__body {
   flex: 1 1 auto;
   display: flex;
@@ -135,6 +138,15 @@
 .up-notes__section[data-section="features"] { --up-section: var(--ds-accent-text); }
 .up-notes__section[data-section="improvements"] { --up-section: var(--ds-info-text); }
 .up-notes__section[data-section="fixes"] { --up-section: var(--ds-success-text); }
+.up-notes__section[data-section="performance"] { --up-section: var(--ds-accent-text-soft); }
+.up-notes__section[data-section="notices"] {
+  --up-section: var(--ds-warning-text);
+  padding: 8px 10px;
+  border: 1px solid rgba(var(--ds-warning-rgb), 0.45);
+  border-radius: var(--ds-radius-md);
+  background: rgba(var(--ds-warning-rgb), 0.08);
+  color: var(--ds-text-primary);
+}
 
 /* ------------------------------------------------------------------------------------------------ failures */
 .up-next {

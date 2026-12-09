@@ -5,7 +5,7 @@
    and sends commands. */
 
 export const UPDATE_STATES = ["idle", "checking", "available", "downloading", "verifying", "ready", "installing", "failed",
-  "up_to_date"] as const;
+  "up_to_date", "updated"] as const;
 export type UpdateStateName = (typeof UPDATE_STATES)[number];
 
 /** error.code values Python sends; an unknown code is still shown with its message. */
@@ -21,6 +21,9 @@ export interface UpdateInfo {
   notes: string | null;                 // the offer's release notes, plain text
   size: number | null;                  // the offer's exact package size in bytes (the VERIFIED manifest's signed size)
   progress: number | null;              // 0..1 while downloading
+  /** "updated" only: the version this start replaced. Python sends it once the new version is READY (the page's
+      update.ready came back and the start was recorded), never because the process merely started. */
+  updated_from: string | null;
   error: UpdateError | null;
 }
 
@@ -43,10 +46,14 @@ export const notesFit = (x: unknown, max = MAX_NOTES_CHARS): x is string => {
 const validSize = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 1 && x <= MAX_PACKAGE_BYTES;
 
 /** The payload as the page uses it, or null when it is not one (the page then ignores it). A size comes only with an
-    offered version (Python sends it only then); an invalid one refuses the whole payload. */
+    offered version (Python sends it only then); an invalid one refuses the whole payload. updated_from is a version
+    exactly with state "updated" (absent counts as null). */
 export function normalizeUpdate(raw: unknown): UpdateInfo | null {
   if (!isObj(raw)) return null;
   const { state, current_version: cur, available_version: av, notes, size, progress: p, error: e } = raw;
+  const from = raw.updated_from === undefined ? null : raw.updated_from;
+  if ((state === "updated") !== (typeof from === "string" && VERSION.test(from))) return null;
+  if (from !== null && state !== "updated") return null;
   if (!(UPDATE_STATES as readonly unknown[]).includes(state)) return null;
   if (!shortText(cur, 32) || !cur) return null;
   if (av !== null && !(typeof av === "string" && VERSION.test(av))) return null;
@@ -60,7 +67,7 @@ export function normalizeUpdate(raw: unknown): UpdateInfo | null {
   }
   return { state: state as UpdateStateName, current_version: cur, available_version: av as string | null,
            notes: notes as string | null, size: size as number | null,
-           progress: p === null ? null : Math.min(1, Math.max(0, p as number)), error };
+           progress: p === null ? null : Math.min(1, Math.max(0, p as number)), updated_from: from as string | null, error };
 }
 
 /* ------------------------------------------------------------------ the download size (UP-1 / U-1) */
@@ -124,8 +131,9 @@ export const stepState = (step: StageId, current: StageId): StepState => {
 export interface Step { id: StageId; label: string; state: StepState }
 /** The steps the card shows, or null outside them. Installed, but the app could not start its own restart ("ready"
     with the "relaunch" error): no restart is under way, so the last step is the user's "Start again", shown as next
-    (never "in progress"). */
+    (never "in progress"). "updated" (the new version is running and ready): every step done. */
 export function installSteps(u: UpdateInfo | null): Step[] | null {
+  if (u?.state === "updated") return STAGES.map((s): Step => ({ id: s, label: STAGE_LABEL[s], state: "done" }));
   const cur = stageOf(u);
   if (!u || !cur) return null;
   const userStarts = u.state === "ready" && !restarts(u);
@@ -164,12 +172,13 @@ export const FAILURES: Record<string, FailureCopy> = {
     next: "Wait a while, then choose Try again." },
   manual_required: { title: "Update needs the installer", tone: "warn", final: true, own: true, text: "",
     next: "Install the new version with the full installer." },
-  rolled_back: { title: "Update undone", tone: "warn", final: true, own: true, text: "",
-    next: "Nothing to do: keep using this version. The version that could not start is not offered again." },
+  rolled_back: { title: "Previous version restored", tone: "warn", final: true, own: true, text: "",
+    next: "Nothing to do: keep using this version. The version that could not start is not offered again; a newer version will be." },
 };
 
-/** What the notice shows; null = nothing (idle, a quiet check, up to date, or not available in this build). */
-export function notice(u: UpdateInfo | null): Notice | null {
+/** What the notice shows; null = nothing (idle, a quiet check, up to date, or not available in this build).
+    `manual`: the user asked for this check (Try again): then the check and its "up to date" result are shown too. */
+export function notice(u: UpdateInfo | null, manual = false): Notice | null {
   if (!u) return null;
   const v = u.available_version ?? "?";
   const n = (tone: Notice["tone"], title: string, text: string, o: Partial<Notice> = {}): Notice =>
@@ -194,6 +203,15 @@ export function notice(u: UpdateInfo | null): Notice | null {
                             : u.error?.message ?? "MS Farm Bot closes now. Start it again from the Start menu.") +
                " If the new version cannot start, the previous version comes back by itself.",
                { actions: ["close_now"] });
+    case "updated":
+      return n("ok", `Updated to version ${u.current_version}`,
+               `MS Farm Bot was updated from version ${u.updated_from ?? "?"} and has started correctly. Your ` +
+               "settings, profiles and calibration are kept.", { actions: ["dismiss"] });
+    case "checking":
+      return manual ? n("info", "Checking for updates", "Looking for a new version of MS Farm Bot.", { busy: true }) : null;
+    case "up_to_date":
+      return manual ? n("ok", "MS Farm Bot is up to date", `You have the latest version, ${u.current_version}.`,
+                        { actions: ["dismiss"] }) : null;
     case "failed": {
       const code = u.error?.code ?? "error";
       const message = u.error?.message ?? "The update failed.";
@@ -204,7 +222,7 @@ export function notice(u: UpdateInfo | null): Notice | null {
       });
     }
     default:
-      return null;                         // idle, checking (quiet), up_to_date
+      return null;                         // idle (and a quiet check, up to date: above)
   }
 }
 
@@ -217,8 +235,9 @@ export function confirmDialog(u: UpdateInfo | null): { title: string; text: stri
     title: `Install version ${u.available_version}?`,
     text: [`You have version ${u.current_version}.\n${sizeLine(u)}`, notes,
            "The update is downloaded and its signature and contents are checked before anything is installed. " +
-           "Farming must be stopped. MS Farm Bot then restarts by itself. Your settings, profiles and calibration " +
-           "are kept."].join("\n\n"),
+           "Farming must be stopped. MS Farm Bot then restarts by itself. The previous version is kept until the new " +
+           "one has started correctly, and comes back by itself if it cannot start. Your settings, profiles and " +
+           "calibration are kept."].join("\n\n"),
     confirm: `Install ${u.available_version}`,
   };
 }
@@ -251,6 +270,19 @@ export function shouldAutoCheck(u: UpdateInfo | null, phase: string | undefined,
   if (u.state !== "idle" || u.error) return false;
   return a.tries === 0 || now - a.last >= AUTO_RETRY_MS;
 }
+
+/* ------------------------------------------------------------------ readiness (update.ready) */
+export const READY_RETRY_MS = 3000;      // a refused update.ready (e.g. the rate limit) is sent again after this
+export const READY_TRIES = 20;           // then stop: the launcher's count decides at the next start
+export interface ReadyTries extends Tries { done: boolean }
+export const READY_START: ReadyTries = { tries: 0, last: 0, done: false };
+
+/** Send update.ready: the page has loaded and received the app state from Python (any phase: the account screens
+    and the map chooser count, the commands work there), no question is open (the app refuses commands then), it was
+    not yet accepted and not tried READY_TRIES times. This, answered through the bridge, is the application's
+    READINESS: only then does Python record that a newly installed version starts (msbot/update/startup.py). */
+export const wantsReady = (appReceived: boolean, promptOpen: boolean, r: ReadyTries, now: number) =>
+  appReceived && !promptOpen && !r.done && r.tries < READY_TRIES && (r.tries === 0 || now - r.last >= READY_RETRY_MS);
 
 /** Seconds left before the page closes the app after "ready" (0 = close now). */
 export const closeIn = (readySince: number, now: number) =>

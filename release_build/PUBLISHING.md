@@ -66,25 +66,41 @@ uploads, publishes, tags or pushes anything.
 
 ## Release notes
 
-The notes are signed with the manifest as plain text. From the version with the formatted update card (0.1.4 update
-page) the card shows them in sections; the confirmation keeps them as plain text. Only these rules are interpreted:
+The notes are signed with the manifest as plain text. From 0.1.4 (the formatted update card) the card shows them in
+sections, with the version and the release date; the confirmation keeps them as plain text. Only these rules are
+interpreted:
 
-- A line that is exactly `New Features`, `Improvements` or `Bug Fixes` starts a section. Any case; an optional `:` at
-  the end. The sections are shown in the order you write them, each with its heading and an icon.
+- The FIRST non-blank line may be `Release date: YYYY-MM-DD` (for example `Release date: 2026-12-15`). The card then
+  shows "Released 15 December 2026" next to the version and leaves this line out of the notes. Any other form, or the
+  line anywhere else, is shown as ordinary text.
+- A line that is exactly one of these headings starts a section: `Important Notices`, `New Features`, `Improvements`,
+  `Performance Improvements`, `Bug Fixes`. Any case; an optional `:` at the end.
+  - The sections are shown in the order you write them, each with its heading and an icon. Put Important Notices
+    first; the card frames them.
+  - A heading without any content under it is not shown, so leave out the categories this version has nothing for.
 - A line that starts with `- `, `* ` or `• ` is a list item. A following line that starts with a space or a tab
   continues the same item.
 - A blank line separates paragraphs. Every other line is shown exactly as written.
 - Text before the first heading is an introduction.
-- Without any of the three headings, the notes are shown as one plain block, as in earlier versions.
+- Without any of the headings, the notes are shown as one plain block, as in earlier versions.
 
 Nothing else is interpreted: no HTML, no Markdown (`**bold**`, `## heading`, `[text](address)` stay as typed), no
 links. An address is shown as text and the app never opens it. Every character is shown as text, so a `<` or a tag
 appears exactly as typed.
 
-Example `notes.txt` (the layout only: every line is a placeholder; write the version's real changes):
+Backward compatibility: the manifest field and its limit are unchanged. Builds before 0.1.4 (0.1.2, 0.1.3) show the
+whole notes as plain text in their confirmation, so every line above reads as written there. Those builds' page
+counts the 20,000-character limit in UTF-16 units: keep notes that they may read within 20,000 UTF-16 units (an emoji
+counts twice). Write only what the version really contains; never name unfinished work.
+
+Example `notes.txt` (the layout only: every item is a placeholder; write the version's real changes and date):
 
 ```text
+Release date: 2026-12-15
 <One or two sentences about this version.>
+
+Important Notices
+- <Something every user must know before or after updating.>
 
 New Features
 - <A new feature, in one sentence.>
@@ -94,12 +110,23 @@ New Features
 Improvements
 - <An improvement to something that already exists.>
 
+Performance Improvements
+- <Something that is now faster or uses less of the computer.>
+
 Bug Fixes
 - <A fixed problem, as the user saw it.>
 ```
 
 The card also shows the download size, taken from the signed manifest (the package's exact byte count), for example
 "231.4 MB (231,412,345 bytes)" (1 MB = 1,000,000 bytes).
+
+## Versions 0.1.4 and 0.1.5 (owner decision, 2026-12-09)
+
+- 0.1.4 is the internal baseline: perf1 (0.1.3) plus the Auto Update improvements only. It is installed MANUALLY with
+  the full installer over 0.1.3; it is not delivered by Auto Update.
+- 0.1.5 is the integrated version. It is delivered by Auto Update from 0.1.4: package it with `--min-version 0.1.4`,
+  so an older installed version is told to use the full installer.
+- The version format, the manifest and the version folders are unchanged.
 
 ## What customers get
 
@@ -109,4 +136,10 @@ The card also shows the download size, taken from the signed manifest (the packa
   the install and the restart.
 - Nothing is downloaded until the user confirms.
 - Install is refused while farming. After the install the app restarts by itself.
-- If the new version fails to start, the launcher returns to the previous version and does not offer that update again.
+- The new version counts as started only once it is READY: its window has loaded and its controls answer (the page's
+  first command reached the app). Until then the previous version stays installed.
+- If the new version crashes or closes with an error before it is ready, the launcher starts it again, at most three
+  times in all; then it goes back to the previous version and says so in a message. A version that never gets ready
+  within ten minutes is rolled back at the next start. Settings, profiles and calibration are kept either way, and the
+  failed version is not offered again (a newer one will be).
+- After a successful update the card confirms it once: "Updated to version X", with the version it replaced.

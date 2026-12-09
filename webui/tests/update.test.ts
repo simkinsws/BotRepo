@@ -6,17 +6,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, FAILURES,
-  MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, STAGES, UPDATE_STATES, closeIn, closing, confirmDialog, formatSize, installSteps,
-  normalizeUpdate, notesFit, notice, percent, restarts, shouldAutoCheck, stageOf, stepState, unavailable, wantsState,
-  type UpdateInfo } from "../src/screens/update/model.ts";
+  MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, READY_RETRY_MS, READY_START, READY_TRIES, STAGES, UPDATE_STATES, closeIn, closing,
+  confirmDialog, formatSize, installSteps, normalizeUpdate, notesFit, notice, percent, restarts, shouldAutoCheck, stageOf,
+  stepState, unavailable, wantsReady, wantsState, type UpdateInfo } from "../src/screens/update/model.ts";
 
 const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, size: null,
-                           progress: null, error: null };
+                           progress: null, updated_from: null, error: null };
 const at = (o: Partial<UpdateInfo>): UpdateInfo => ({ ...base, ...o });
 const offer = at({ state: "available", available_version: "1.0.1", notes: "What's new:\n- faster", size: 231412345 });
 
 test("normalizeUpdate: every state of the contract, exactly the fields Python sends", () => {
-  for (const state of UPDATE_STATES) assert.equal(normalizeUpdate({ ...base, state })?.state, state);
+  for (const state of UPDATE_STATES.filter((x) => x !== "updated")) assert.equal(normalizeUpdate({ ...base, state })?.state, state);
+  assert.deepEqual(normalizeUpdate({ ...base, state: "updated", current_version: "1.0.1", updated_from: "1.0.0" }),
+                   { ...base, state: "updated", current_version: "1.0.1", updated_from: "1.0.0" });
+  // updated_from: a version exactly with "updated"; absent counts as null (nothing else is accepted)
+  for (const bad of [{ ...base, state: "updated" }, { ...base, state: "updated", updated_from: "1.0" },
+    { ...base, state: "updated", updated_from: 1 }, { ...base, updated_from: "1.0.0" }, { ...base, updated_from: "x" }]) {
+    assert.equal(normalizeUpdate(bad), null, JSON.stringify(bad));
+  }
+  const { updated_from: _u, ...old } = base;
+  assert.deepEqual(normalizeUpdate(old), base);
   assert.deepEqual(normalizeUpdate(offer), offer);
   const e = normalizeUpdate({ ...base, state: "failed", error: { code: "signature", message: "refused" } });
   assert.deepEqual(e?.error, { code: "signature", message: "refused" });
@@ -89,6 +98,13 @@ test("normalizeUpdate: anything else is not a payload (the page ignores it)", ()
 
 test("notice: quiet states show nothing; not available in this build shows nothing", () => {
   for (const state of ["idle", "checking", "up_to_date"] as const) assert.equal(notice(at({ state })), null);
+  // a check the user asked for (Try again): its progress and its "up to date" are shown
+  const c = notice(at({ state: "checking" }), true)!;
+  assert.equal(c.busy, true); assert.deepEqual(c.actions, []); assert.equal(c.steps, null); assert.equal(c.progress, null);
+  const ok = notice(at({ state: "up_to_date" }), true)!;
+  assert.equal(ok.tone, "ok"); assert.match(ok.title, /up to date/); assert.match(ok.text, /latest version, 1\.0\.0/);
+  assert.deepEqual(ok.actions, ["dismiss"]);
+  assert.equal(notice(at({ state: "idle" }), true), null);
   const na = at({ error: { code: "unavailable", message: "Updates are not available in this build (x)." } });
   assert.equal(notice(na), null);
   assert.equal(unavailable(na), true);
@@ -117,7 +133,7 @@ test("the install steps: only the ones the updater reports, in order; installed 
   const of = (state: UpdateInfo["state"]) => stageOf(at({ state, available_version: "1.0.1" }));
   assert.deepEqual(["downloading", "verifying", "installing", "ready"].map((s) => of(s as UpdateInfo["state"])),
                    ["download", "verify", "install", "restart"]);
-  for (const s of ["idle", "checking", "available", "failed", "up_to_date"] as const) assert.equal(of(s), null);
+  for (const s of ["idle", "checking", "available", "failed", "up_to_date", "updated"] as const) assert.equal(of(s), null);
   assert.equal(stageOf(null), null);
   assert.deepEqual(STAGES.map((s) => stepState(s, "install")), ["done", "done", "current", "todo"]);
   assert.deepEqual(STAGES.map((s) => stepState(s, "download")), ["current", "todo", "todo", "todo"]);
@@ -149,8 +165,17 @@ test("notice: the outcome - installed and closing, failed (retry), rolled back a
   assert.equal(f.tone, "bad"); assert.equal(f.text, FAILURES.package.text); assert.deepEqual(f.actions, ["retry", "dismiss"]);
   assert.equal(f.details, "The update package was refused."); assert.equal(f.next, FAILURES.package.next);
   const rb = notice(at({ state: "failed", error: { code: "rolled_back", message: "Version 1.0.1 could not start." } }))!;
-  assert.equal(rb.title, "Update undone"); assert.equal(rb.tone, "warn"); assert.deepEqual(rb.actions, ["dismiss"]);
+  assert.equal(rb.title, "Previous version restored"); assert.equal(rb.tone, "warn"); assert.deepEqual(rb.actions, ["dismiss"]);
   assert.equal(rb.text, "Version 1.0.1 could not start."); assert.equal(rb.details, null);         // the app's own text
+  assert.match(rb.next!, /not offered again; a newer version will be/);
+  // success: the new version reported its readiness (Python's "updated"): every step done, one Dismiss
+  const up = notice(at({ state: "updated", current_version: "1.0.1", updated_from: "1.0.0" }))!;
+  assert.equal(up.tone, "ok"); assert.equal(up.title, "Updated to version 1.0.1");
+  assert.match(up.text, /from version 1\.0\.0 and has started correctly/);
+  assert.match(up.text, /settings, profiles and calibration are kept/);
+  assert.deepEqual(up.actions, ["dismiss"]); assert.equal(up.busy, false); assert.equal(up.progress, null);
+  assert.deepEqual(up.steps?.map((s) => `${s.label}:${s.state}`), ["Download:done", "Check:done", "Install:done", "Restart:done"]);
+  assert.equal(closing(at({ state: "updated", updated_from: "0.9.0" })), false);
   const m = notice(at({ state: "failed", available_version: "2.0.0", error: { code: "manual_required", message: "m" } }))!;
   assert.deepEqual(m.actions, ["dismiss"]);
   const fa = notice(at({ state: "failed", error: { code: "farming", message: "Stop farming." } }))!;
@@ -175,6 +200,7 @@ test("confirmDialog: only for an offer; the version, the signed size and the not
   assert.match(d.text, /What's new in 1\.0\.1:\nWhat's new:\n- faster/);
   assert.match(d.text, /signature/); assert.match(d.text, /settings, profiles and calibration are kept/);
   assert.match(d.text, /restarts by itself/);
+  assert.match(d.text, /previous version is kept until the new one has started correctly/);
   assert.match(confirmDialog({ ...offer, notes: "  " })!.text, /No release notes\./);
   assert.match(confirmDialog({ ...offer, notes: "<b>x</b>" })!.text, /<b>x<\/b>/);       // text, never HTML
   for (const u of [null, base, at({ state: "available" }), at({ state: "downloading", available_version: "1.0.1" })])
@@ -204,6 +230,27 @@ test("shouldAutoCheck: once per page session, only from a quiet idle with update
   assert.equal(shouldAutoCheck(base, "main", false, { tries: 1, last: 0, done: false }, AUTO_RETRY_MS - 1), false);
   assert.equal(shouldAutoCheck(base, "main", false, { tries: 1, last: 0, done: false }, AUTO_RETRY_MS), true);
   assert.equal(shouldAutoCheck(base, "main", false, { tries: AUTO_TRIES, last: 0, done: false }, 1e9), false);
+});
+
+test("wantsReady: once the app state arrived, in any phase, not during a question, retried, bounded", () => {
+  assert.equal(wantsReady(true, false, READY_START, 5), true);
+  assert.equal(wantsReady(false, false, READY_START, 5), false);                         // the page has no app state yet
+  assert.equal(wantsReady(true, true, READY_START, 5), false);                           // a question is open
+  assert.equal(wantsReady(true, false, { ...READY_START, done: true }, 5), false);       // accepted: once per session
+  assert.equal(wantsReady(true, false, { tries: 1, last: 1000, done: false }, 1000 + READY_RETRY_MS - 1), false);
+  assert.equal(wantsReady(true, false, { tries: 1, last: 1000, done: false }, 1000 + READY_RETRY_MS), true);
+  assert.equal(wantsReady(true, false, { tries: READY_TRIES, last: 0, done: false }, 1e9), false);
+  assert.ok(READY_TRIES * READY_RETRY_MS >= 30000, "a refusal for half a minute does not lose readiness");
+});
+
+test("the readiness signal: sent from the root plugin, outside the card's boundary, any phase (update.ready)", () => {
+  const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/screens/update/index.tsx"), "utf8");
+  assert.match(src, /send\("update\.ready"\)/);
+  assert.match(src, /<Boundary><ReadySignal \/><\/Boundary><Boundary><UpdateCard \/><\/Boundary>/);
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
+  assert.match(py, /COMMANDS = \([^)]*"ready"[^)]*\)/);
+  const host = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/shell/host.py"), "utf8");
+  assert.match(host, /\("msbot\.ui\.update_commands", True\)/);                    // any phase: the account and chooser too
 });
 
 test("closeIn and percent", () => {

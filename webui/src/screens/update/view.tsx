@@ -6,7 +6,7 @@
      (update.css, every rule an .up-* class; tests/design-system.test.ts).
    - Only measured progress is shown as a number: the download's share of the signed size. The check and the install
      are named steps without a percentage; "installed" only once Python reports "ready" (after the update core switched
-     to the new version). */
+     to the new version); "updated" (every step done) only once the new version reported its readiness. */
 import type { Ref } from "react";
 import { ArrowRight, Circle, CircleAlert, CircleCheck, Download, HardDriveDownload, Loader2, PackageCheck, RefreshCw,
   RotateCw, ShieldCheck, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
@@ -21,6 +21,8 @@ const ICON_TONE: Record<Notice["tone"], CardIconTone> = { info: "accent", ok: "s
 
 function headerIcon(u: UpdateInfo, n: Notice): LucideIcon {
   if (u.state === "failed") return u.error?.code === "rolled_back" ? Undo2 : n.tone === "bad" ? CircleAlert : TriangleAlert;
+  if (u.state === "updated" || u.state === "up_to_date") return CircleCheck;
+  if (u.state === "checking") return RefreshCw;
   if (u.state === "verifying") return ShieldCheck;
   if (u.state === "installing") return PackageCheck;
   if (u.state === "ready") return CircleCheck;

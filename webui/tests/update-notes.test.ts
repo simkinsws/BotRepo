@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { headingOf, parseNotes, SECTION_TITLE } from "../src/screens/update/notes.ts";
+import { headingOf, parseNotes, releaseDateOf, SECTION_TITLE } from "../src/screens/update/notes.ts";
 
 const WEBUI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCREEN = "src/screens/update";
@@ -32,13 +32,49 @@ const REFERENCE = [
   "Thanks for testing!",
 ].join("\n");
 
-test("headingOf: exactly the three headings, any case, an optional colon", () => {
+test("headingOf: exactly the five headings, any case, an optional colon", () => {
   for (const [line, id] of [["New Features", "features"], ["new features", "features"], ["NEW FEATURES:", "features"],
-    ["  Improvements :  ", "improvements"], ["Bug Fixes", "fixes"], ["bug fixes:", "fixes"]] as const) {
+    ["  Improvements :  ", "improvements"], ["Bug Fixes", "fixes"], ["bug fixes:", "fixes"],
+    ["Performance Improvements", "performance"], ["performance improvements:", "performance"],
+    ["Important Notices", "notices"], ["IMPORTANT NOTICES :", "notices"]] as const) {
     assert.equal(headingOf(line), id, line);
   }
   for (const line of ["## New Features", "New  Features", "New Features!", "Features", "Bug fixes and more", "- Bug Fixes",
-    "Improvements: faster", "**Improvements**", ""]) assert.equal(headingOf(line), null, line);
+    "Improvements: faster", "**Improvements**", "", "Performance", "Important", "Notices", "Important Notice",
+    "Performance Improvement"]) assert.equal(headingOf(line), null, line);
+});
+
+test("the release date: only a real date on the first non-blank line; removed from the text", () => {
+  assert.equal(releaseDateOf("Release date: 2026-12-15"), "15 December 2026");
+  assert.equal(releaseDateOf("  release DATE :2027-01-01  "), "1 January 2027");
+  assert.equal(releaseDateOf("Release date: 2028-02-29"), "29 February 2028");                 // a leap day
+  for (const bad of ["Release date: 2026-02-29", "Release date: 2026-13-01", "Release date: 2026-12-32",
+    "Release date: 2026-1-5", "Release date: 15 December 2026", "Release date: 1999-12-31", "Released: 2026-12-15",
+    "Release date: 2026-12-15 (beta)", "- Release date: 2026-12-15", ""]) assert.equal(releaseDateOf(bad), null, bad);
+  const p = parseNotes("\n  \nRelease date: 2026-12-15\nBug Fixes\n- one");
+  assert.ok(p.kind === "sections");
+  if (p.kind === "sections") {
+    assert.equal(p.date, "15 December 2026");
+    assert.deepEqual(p.intro, []);
+    assert.deepEqual(p.sections, [{ id: "fixes", title: "Bug Fixes", blocks: [{ kind: "list", items: ["one"] }] }]);
+  }
+  // not the first non-blank line, or not a real date: ordinary text, kept
+  assert.deepEqual(parseNotes("Intro\nRelease date: 2026-12-15"),
+                   { kind: "plain", text: "Intro\nRelease date: 2026-12-15", date: null });
+  assert.deepEqual(parseNotes("Release date: 2026-02-30\nText"),
+                   { kind: "plain", text: "Release date: 2026-02-30\nText", date: null });
+  assert.deepEqual(parseNotes("Release date: 2026-12-15"), { kind: "empty", date: "15 December 2026" });
+  assert.deepEqual(parseNotes("Release date: 2026-12-15\n\nJust text"), { kind: "plain", text: "Just text", date: "15 December 2026" });
+});
+
+test("a section without content is not shown; nothing left is no release notes", () => {
+  const p = parseNotes("Important Notices\n\nNew Features\n- one\nPerformance Improvements\nBug Fixes\n");
+  assert.ok(p.kind === "sections");
+  if (p.kind === "sections") assert.deepEqual(p.sections.map((s) => s.id), ["features"]);
+  assert.deepEqual(parseNotes("New Features\nImprovements\n\nBug Fixes:"), { kind: "empty", date: null });
+  const intro = parseNotes("Only an intro\nImprovements");
+  assert.ok(intro.kind === "sections");
+  if (intro.kind === "sections") { assert.equal(intro.sections.length, 0); assert.equal(intro.intro.length, 1); }
 });
 
 test("U-2: the reference notes become the three sections in authored order; other text verbatim", () => {
@@ -74,31 +110,46 @@ test("U-2: paragraphs and anything outside the convention stay verbatim", () => 
     { kind: "text", text: "not indented: a new paragraph" },
     { kind: "text", text: "  indented after a blank line: text" },
   ]);
-  // an empty heading, CRLF line ends, an empty item ("- ") is text
+  // an empty heading (not shown), CRLF line ends, an empty item ("- ") is text
   const q = parseNotes("Improvements\r\n\r\nBug Fixes\r\n- \r\n- real");
   assert.ok(q.kind === "sections");
   if (q.kind === "sections") {
-    assert.deepEqual(q.sections[0].blocks, []);
-    assert.deepEqual(q.sections[1].blocks, [{ kind: "text", text: "- " }, { kind: "list", items: ["real"] }]);
+    assert.deepEqual(q.sections.map((x) => x.id), ["fixes"]);
+    assert.deepEqual(q.sections[0].blocks, [{ kind: "text", text: "- " }, { kind: "list", items: ["real"] }]);
   }
 });
 
-test("the authoring example in release_build/PUBLISHING.md gives the three sections", () => {
+test("the authoring example in release_build/PUBLISHING.md gives the date and the five sections", () => {
   const doc = fs.readFileSync(path.join(WEBUI, "../release_build/PUBLISHING.md"), "utf8");
   const example = /```text\r?\n([\s\S]*?)```/.exec(doc)?.[1];
   assert.ok(example, "PUBLISHING.md has the example notes");
   const p = parseNotes(example);
   assert.ok(p.kind === "sections");
   if (p.kind !== "sections") return;
-  assert.deepEqual(p.sections.map((x) => x.id), ["features", "improvements", "fixes"]);
+  assert.equal(p.date, "15 December 2026");
+  assert.deepEqual(p.sections.map((x) => x.id), ["notices", "features", "improvements", "performance", "fixes"]);
   assert.equal(p.intro.length, 1);
   assert.ok(p.sections.every((x) => x.blocks.length === 1 && x.blocks[0].kind === "list"));
 });
 
+test("the preview's release-notes fixtures: labelled fixture text; 0.1.4 names only the Auto Update improvements", () => {
+  const src = fs.readFileSync(path.join(WEBUI, `${SCREEN}/preview/fixtures.ts`), "utf8");
+  assert.match(src, /FIXTURE TEXT: 0\.1\.4's notes, the Auto Update improvements only/);
+  assert.match(src, /FIXTURE TEXT: 0\.1\.5's notes, only owner-accepted completed changes/);
+  const shell = fs.readFileSync(path.join(WEBUI, `${SCREEN}/preview/PreviewShell.tsx`), "utf8");
+  assert.match(shell, /FIXTURE DATA: versions, size, dates and release-notes text are examples/);
+  const notes014 = /export const NOTES_014 = \[([\s\S]*?)\]\.join/.exec(src)?.[1] ?? "";
+  assert.ok(notes014.length > 100);
+  for (const word of [/dashboard/i, /keyboard/i, /wizard/i, /calibration/i, /overlay/i, /combat/i, /patrol/i])
+    assert.doesNotMatch(notes014, word, `0.1.4's fixture notes name ${word}`);
+});
+
 test("no recognised heading: one plain block, as before; nothing: no release notes", () => {
-  assert.deepEqual(parseNotes("What's new:\n- faster\n\n<b>x</b>  "), { kind: "plain", text: "What's new:\n- faster\n\n<b>x</b>" });
-  for (const x of [null, undefined, "", "  \n \r\n "]) assert.deepEqual(parseNotes(x), { kind: "empty" });
-  assert.deepEqual(Object.values(SECTION_TITLE), ["New Features", "Improvements", "Bug Fixes"]);
+  assert.deepEqual(parseNotes("What's new:\n- faster\n\n<b>x</b>  "),
+                   { kind: "plain", text: "What's new:\n- faster\n\n<b>x</b>", date: null });
+  for (const x of [null, undefined, "", "  \n \r\n "]) assert.deepEqual(parseNotes(x), { kind: "empty", date: null });
+  assert.deepEqual(Object.values(SECTION_TITLE),
+                   ["New Features", "Improvements", "Bug Fixes", "Performance Improvements", "Important Notices"]);
 });
 
 test("the parser is linear on the largest notes (20,000 characters)", () => {
@@ -141,6 +192,38 @@ test("U-3: HTML, script and javascript: in the notes render as literal text (no 
   assert.match(c["card failed signature"], /&lt;script&gt;alert\(8\)&lt;\/script&gt;/);
   // the sections carry their words and an icon, never colour alone
   for (const t of ["New Features", "Bug Fixes"]) assert.match(c["notes hostile"], new RegExp(`<svg[^>]*>.*?</svg>${t}</h4>`));
+  for (const t of ["Important Notices", "Performance Improvements"]) assert.match(c["notes all"], new RegExp(`<svg[^>]*>.*?</svg>${t}</h4>`));
+});
+
+test("the notes on the card: the version and the release date; only sections with content; notices framed", async () => {
+  const c = await render();
+  const h = c["notes all"];
+  assert.match(h, /What&#x27;s new in 0\.1\.5<\/h3>/);
+  assert.match(h, /<svg[^>]*>.*?<\/svg><span>Released 15 December 2026<\/span>/);
+  assert.doesNotMatch(h, /Release date:/);
+  assert.deepEqual([...h.matchAll(/data-section="([a-z]+)"/g)].map((m) => m[1]),
+                   ["notices", "features", "improvements", "performance", "fixes"]);
+  assert.doesNotMatch(c["notes empty sections"], /data-section="(?!fixes)/);
+  assert.match(c["notes empty sections"], /data-section="fixes"/);
+  assert.doesNotMatch(c["notes hostile"], /Released/);                                   // no date line: no date
+});
+
+test("the outcome cards: success (updated) and rollback, with their words", async () => {
+  const c = await render();
+  const u = c["card updated"];
+  assert.match(u, /Updated to version 0\.1\.5/);
+  assert.match(u, /updated from version 0\.1\.4 and has started correctly/);
+  assert.equal((u.match(/data-state="done"/g) ?? []).length, 4);
+  assert.doesNotMatch(u, /up-spin|aria-current|progressbar/);
+  assert.match(u, />Dismiss</);
+  const r = c["card rolled back"];
+  assert.match(r, /Previous version restored/);
+  assert.match(r, /went back to version 0\.1\.4/);
+  assert.match(r, /not offered again; a newer version will be/);
+  assert.doesNotMatch(r, />Try again</);
+  const ok = c["card up to date"];
+  assert.match(ok, /MS Farm Bot is up to date/);
+  assert.match(ok, /latest version, 0\.1\.4/);
 });
 
 test("U-1: the card shows the signed size exactly; only the download has a percentage", async () => {
