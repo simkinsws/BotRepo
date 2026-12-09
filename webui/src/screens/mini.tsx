@@ -8,7 +8,8 @@
      window header has no other emergency stop button on the Mini (App.tsx). Its labels are never cut (review m2): each
      button is at least as wide as its label, and a window too narrow for the row puts the Emergency stop on its own
      full-width line (dashboard.css). The update notice and the toasts stay above the row (review B1,
-     ./dashboard/estop-lift.ts); a render error in the middle part leaves the row in place (review m1, PartBoundary).
+     ./dashboard/estop-lift.ts). A render error in the vitals or the session figures replaces only that part (review m1,
+     PartBoundary): the stale banner, the messages and the row stay (re-check m1).
    Not on the Mini: CPU / RAM, map art, the activity list, developer items.
    Data and honesty rules as on the Desktop Dashboard (./dashboard.tsx): unknown is "—", a reading that is not current
    names its state and has no bar fill, a silent "dash" channel keeps the figures dimmed. */
@@ -88,17 +89,15 @@ export function MiniView({ s, snap, stale, fresh }: { s: Model; snap: ReceivedSn
             </span>
           </div>
         </header>
-        <PartBoundary label="The Mini Dashboard's readings">
-          <div className="mini-dashboard__scroll">
-            {miniSections(!!stale, notes).map((x, i) => x.kind === "stale"
-              ? <AlertBanner key="stale" tone="warning" icon={TriangleAlert} role="alert">{stale}</AlertBanner>
-              : x.kind === "grid" ? <MiniVitals key="grid" s={s} stale={!!stale} />
-              : x.kind === "session" ? <MiniSession key="session" stale={!!stale} />
-              : x.note.tone === "bad"
-                ? <AlertBanner key={i} tone="danger" icon={OctagonX} role="alert">{x.note.text}</AlertBanner>
-                : <AlertBanner key={i} tone="warning" icon={TriangleAlert} role="status">{x.note.text}</AlertBanner>)}
-          </div>
-        </PartBoundary>
+        <div className="mini-dashboard__scroll">
+          {miniSections(!!stale, notes).map((x, i) => x.kind === "stale"
+            ? <AlertBanner key="stale" tone="warning" icon={TriangleAlert} role="alert">{stale}</AlertBanner>
+            : x.kind === "grid" ? <PartBoundary key="grid" label="Level, HP, MP and EXP"><MiniVitals s={s} stale={!!stale} /></PartBoundary>
+            : x.kind === "session" ? <PartBoundary key="session" label="The session figures"><MiniSession stale={!!stale} /></PartBoundary>
+            : x.note.tone === "bad"
+              ? <AlertBanner key={i} tone="danger" icon={OctagonX} role="alert">{x.note.text}</AlertBanner>
+              : <AlertBanner key={i} tone="warning" icon={TriangleAlert} role="status">{x.note.text}</AlertBanner>)}
+        </div>
         <div className="mini-dashboard__controls" role="region" aria-label="Controls" data-estop-zone="" ref={controls}>
           <StartStop small />
           {latched ? <ResetEstopButton small label="Reset emergency stop" /> : <EstopButton small label="Emergency stop (F12)" />}

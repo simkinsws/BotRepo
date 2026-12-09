@@ -216,7 +216,9 @@ test("System Resources: a refused or unanswered request to measure is said, with
   // a later reading replaces it (the push is normalised as before)
   assert.equal(resourcesView(normalizeResources({ on: true, available: true, cpu_pct: 1, ram_mb: 10, processes: 2, cpus: 4 })).cpu, "1.0%");
   const hook = code("src/screens/dashboard/use-resources.ts");
-  assert.match(hook, /send\(RESOURCES_CMD, \{ on \}\)\.then\(\(reply\) => \{ if \(on && alive && !reply\.ok\) setR\(refusedResources\(reply\.detail\)\); \}\)/);
+  assert.match(hook, /if \(!on \|\| !alive\) return;\s*if \(!reply\.ok\) setR\(refusedResources\(reply\.detail\)\);/);
+  // re-check m5: a later accepted "on" clears the refusal (back to "Measuring..."), never a reading that already arrived
+  assert.match(hook, /else setR\(\(cur\) => \(cur\?\.refused \? null : cur\)\);/);
 });
 
 /* ---------------------------------------------------------------------------------------------- floating layers (B1) */
@@ -226,6 +228,9 @@ test("floating layers: the update notice and the toasts are kept above the Dashb
   const lift = code("src/screens/dashboard/estop-lift.ts");
   assert.match(lift, /closest<HTMLElement>\("\[data-estop-zone\]"\)/);                 // it measures the e-stop row itself
   assert.match(lift, /root\.classList\.remove\(LIFT_CLASS\);\s*root\.style\.removeProperty\(LIFT_VAR\);/);  // gone on unmount
+  // re-check N1: also measured again when the scroll region changes size (the header above it changed)
+  assert.match(lift, /ro\.observe\(el\.closest<HTMLElement>\("\.app-shell__content"\) \?\? document\.body\);/);
+  assert.match(lift, /return \(\) => \{\s*ro\.disconnect\(\);/);                     // every observed element released
   // both control rows publish it, from inside their [data-estop-zone]
   const dash = code("src/screens/dashboard.tsx");
   assert.match(dash, /useEstopLift\(row\);/); assert.match(dash, /<div className="dashboard-controls" ref=\{row\}>/);
@@ -238,7 +243,8 @@ test("floating layers: the update notice and the toasts are kept above the Dashb
   assert.match(app, /<div id="app-toasts"><Toaster \/><\/div>/);
   const css = read("src/screens/dashboard/dashboard.css");
   assert.match(css, /\.dashboard-estop-lift #app-update > div \{\s*bottom: calc\(var\(--dashboard-estop-lift\) \+ var\(--ds-space-2\)\);\s*\}/);
-  assert.match(css, /\.dashboard-estop-lift #app-toasts > div \{\s*max-height: calc\(100% - var\(--dashboard-estop-lift\) - var\(--ds-space-4\)\);\s*overflow: hidden;\s*\}/);
+  // re-check N2: when the stack does not fit, the OLDEST toasts are cut (the newest is listed last, bridge/toasts.ts)
+  assert.match(css, /\.dashboard-estop-lift #app-toasts > div \{\s*max-height: calc\(100% - var\(--dashboard-estop-lift\) - var\(--ds-space-4\)\);\s*overflow: hidden;\s*justify-content: flex-end;\s*\}/);
 });
 
 /* ---------------------------------------------------------------------------------------------- the Mini's labels (m2) */
@@ -315,17 +321,31 @@ test("scope: no Mesos, no kill count, no mock values; no animation, transition, 
   assert.match(css, /\.dashboard-kpis \{\s*display: grid;\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);\s*gap: 16px;\s*\}/);
   assert.match(css, /\.dashboard-controls \{\s*display: grid;\s*grid-template-columns:\s*minmax\(0, 1fr\)\s*minmax\(0, 1fr\)\s*minmax\(0, 1\.4fr\);\s*gap: 12px;\s*\}/);
   // developer items only in a development build, BEFORE the controls (review B2: the control area is the last row, so
-  // an expanded developer section can never push the sticky bar's e-stop off screen); every card row inside a
-  // PartBoundary (review m1), the control area outside all of them
+  // an expanded developer section can never push the sticky bar's e-stop off screen); every part inside a
+  // PartBoundary (review m1; re-check m1: each card of the third row on its own, so a fault in System resources or Recent
+  // activity never hides Session information's readiness line), the control area outside all of them
   const dash = code("src/screens/dashboard.tsx");
   assert.match(dash, /\{!release && <PartBoundary label="The developer section"><DeveloperSection snap=\{snap\} lab=\{lab\} \/><\/PartBoundary>\}\s*<ControlArea snap=\{snap\} \/>\s*<\/div>\s*<\/DsScope>/);
   const body = dash.slice(dash.indexOf('<div className="dashboard-content"'), dash.indexOf("<ControlArea snap={snap} />"));
-  assert.equal(body.match(/<PartBoundary /g)?.length, 4);
-  assert.equal(body.match(/<\/PartBoundary>/g)?.length, 4);
-  for (const part of ["<KpiRow />", '<div className="dashboard-primary">', '<div className="dashboard-secondary">']) {
+  assert.equal(body.match(/<PartBoundary /g)?.length, 6);
+  assert.equal(body.match(/<\/PartBoundary>/g)?.length, 6);
+  assert.match(body, /<div className="dashboard-secondary">\s*<PartBoundary label="Session information"><SessionCard snap=\{snap\} model=\{model\} \/><\/PartBoundary>\s*<PartBoundary label="System resources"><ResourcesCard \/><\/PartBoundary>\s*<PartBoundary label="Recent activity"><ActivityCard log=\{snap\.log\} \/><\/PartBoundary>\s*<\/div>/);
+  for (const part of ["<KpiRow />", '<div className="dashboard-primary">', "<SessionCard ", "<ResourcesCard />", "<ActivityCard "]) {
     const at = body.indexOf(part); assert.ok(at > 0, part);
     assert.ok(body.lastIndexOf("<PartBoundary ", at) > body.lastIndexOf("</PartBoundary>", at), `${part} is inside a boundary`);
   }
   assert.match(dash, /export class PartBoundary extends Component/);
+  // re-check m1, the Mini: only the vitals and the session figures are inside a boundary; the stale banner and every
+  // safety message render outside, so a fault in either reading leaves them (and the control row) on screen
+  const mini = code("src/screens/mini.tsx");
+  const scroll = mini.slice(mini.indexOf('<div className="mini-dashboard__scroll">'), mini.indexOf('<div className="mini-dashboard__controls"'));
+  assert.equal(scroll.match(/<PartBoundary /g)?.length, 2);
+  assert.match(scroll, /<PartBoundary key="grid" label="Level, HP, MP and EXP"><MiniVitals s=\{s\} stale=\{!!stale\} \/><\/PartBoundary>/);
+  assert.match(scroll, /<PartBoundary key="session" label="The session figures"><MiniSession stale=\{!!stale\} \/><\/PartBoundary>/);
+  for (const banner of ['<AlertBanner key="stale"', '<AlertBanner key={i} tone="danger"', '<AlertBanner key={i} tone="warning"']) {
+    const at = scroll.indexOf(banner); assert.ok(at > 0, banner);
+    assert.ok(scroll.lastIndexOf("<PartBoundary ", at) <= scroll.lastIndexOf("</PartBoundary>", at), `${banner} is outside every boundary`);
+  }
+  assert.ok(mini.indexOf("<PartBoundary") > mini.indexOf('<div className="mini-dashboard__scroll">'));   // none around the scroll part
   assert.match(dash, /static getDerivedStateFromError\(\) \{ return \{ failed: true \}; \}/);
 });

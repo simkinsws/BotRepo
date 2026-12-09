@@ -11,8 +11,10 @@
    (the toasts that do not fit are cut off until older ones expire: toasts are information only). Removed on unmount:
    with no Dashboard and no Mini the layers sit where they always did. The row is sticky (at the end of the scroll
    region it rests a padding above the bottom) and follows the cards above it on a tall window, so the distance is
-   measured again when the row, the content above it or the window changes size and on a scroll; the variable is
-   written only when the value changes. Presentation only: nothing here touches a control, a command or the e-stop. */
+   measured again when the row, the content above it, the scroll region or the window changes size and on a scroll; the
+   variable is written only when the value changes. The scroll region (App.tsx .app-shell__content; the Mini has none,
+   so the body) changes size whenever the header above it does (re-check N1: the header's stale banner moved the row by
+   ~44 px with no other observed event). Presentation only: nothing here touches a control, a command or the e-stop. */
 import { useLayoutEffect, type RefObject } from "react";
 
 export const LIFT_VAR = "--dashboard-estop-lift";
@@ -39,6 +41,7 @@ export function useEstopLift(ref: RefObject<HTMLElement | null>): void {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     if (el.parentElement) ro.observe(el.parentElement);
+    ro.observe(el.closest<HTMLElement>(".app-shell__content") ?? document.body);   // N1: the header above it changed
     window.addEventListener("resize", measure);
     document.addEventListener("scroll", measure, true);
     return () => {

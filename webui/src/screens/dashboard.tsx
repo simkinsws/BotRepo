@@ -15,9 +15,10 @@
    "Developer" section BEFORE the controls (review B2: the control area is always the last row, so the sticky bar can
    never scroll away with an expanded section under it; mode, lab switches, run counters, recognition rows).
 
-   The control area is never removed by a card: the card rows render inside a PartBoundary (review m1), which shows a
-   short message in place of a row whose render failed. The update notice and the toast stack are kept above the
-   control area (review B1; ./dashboard/estop-lift.ts). */
+   The control area is never removed by a card: the KPI row, the Character / Map row and each card of the third row
+   (Session information on its own, so its readiness line survives a fault in a neighbour: re-check m1) render inside a
+   PartBoundary (review m1), which shows a short message in place of the part whose render failed. The update notice
+   and the toast stack are kept above the control area (review B1; ./dashboard/estop-lift.ts). */
 import { Component, memo, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Clock, Gauge, Gamepad2, History, Layers, ListChecks, Map, Plug, RotateCcw, ScanSearch,
   Sparkles, Timer, TrendingUp, TriangleAlert, Trophy, Unplug, UserRound, Wrench } from "lucide-react";
@@ -347,7 +348,7 @@ function DeveloperSection({ snap, lab }: { snap: ReceivedSnapshot; lab: boolean 
 }
 
 /* ------------------------------------------------------------------------------------------------ part boundary */
-/* Review m1: a render error inside a card row shows this short message in place of that row; the other rows and the
+/* Review m1: a render error inside a part shows this short message in place of that part; the other parts and the
    control area (outside every boundary) stay. It stays until the screen is opened again (no automatic retry: a fault
    that repeats would repeat on every update). The error goes to the page's console. */
 export class PartBoundary extends Component<{ label: string; children: ReactNode }, { failed: boolean }> {
@@ -385,13 +386,11 @@ export function Dashboard({ snap, model, mapData, lab, changeMap, release, stale
             <MapCard snap={snap} model={model} mapData={mapData} changeMap={changeMap} compact={compact} />
           </div>
         </PartBoundary>
-        <PartBoundary label="Session information, System resources and Recent activity">
-          <div className="dashboard-secondary">
-            <SessionCard snap={snap} model={model} />
-            <ResourcesCard />
-            <ActivityCard log={snap.log} />
-          </div>
-        </PartBoundary>
+        <div className="dashboard-secondary">
+          <PartBoundary label="Session information"><SessionCard snap={snap} model={model} /></PartBoundary>
+          <PartBoundary label="System resources"><ResourcesCard /></PartBoundary>
+          <PartBoundary label="Recent activity"><ActivityCard log={snap.log} /></PartBoundary>
+        </div>
         {!release && <PartBoundary label="The developer section"><DeveloperSection snap={snap} lab={lab} /></PartBoundary>}
         <ControlArea snap={snap} />
       </div>
