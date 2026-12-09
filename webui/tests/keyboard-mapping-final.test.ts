@@ -35,7 +35,7 @@ const scopeContent = (h: string) => dec(h).replace(/^<div[^>]*class="ds-root[^"]
 test("Import: every step's footer carries the app's shared EstopBar first (F12 notice + Emergency stop), the same markup as the header's", async () => {
   const c = await cases();
   const bar = scopeContent(c["estop bar"]);
-  assert.match(bar, /F12 stops everything/);
+  assert.match(bar, /F12 stops a run/);
   assert.match(bar, /<button[^>]*data-ds-variant="danger"[^>]*>.*Emergency stop<\/span><\/button>/);
   for (const k of ["import, source", "import, level 1", "import, review"]) {
     const foot = dec(footOf(c[k]));
@@ -43,8 +43,8 @@ test("Import: every step's footer carries the app's shared EstopBar first (F12 n
     assert.equal(estopIn(c[k]), bar, `${k}: the shared control, unchanged`);
     assert.match(text(foot), /Cancel/, k);
   }
-  assert.match(text(footOf(c["import, level 1"])), /F12 stops everything Emergency stop Choose another picture Cancel Apply to keys/);
-  assert.match(text(footOf(c["import, review"])), /F12 stops everything Emergency stop Choose another picture Cancel Apply to keys/);
+  assert.match(text(footOf(c["import, level 1"])), /F12 stops a run Emergency stop Choose another picture Cancel Apply to keys/);
+  assert.match(text(footOf(c["import, review"])), /F12 stops a run Emergency stop Choose another picture Cancel Apply to keys/);
   // latched: the shared Reset e-stop instead (the header's rule), never a second Emergency stop
   const latched = scopeContent(c["estop bar, latched"]);
   assert.match(latched, /Reset e-stop/);

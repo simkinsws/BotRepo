@@ -65,7 +65,7 @@ export function WelcomeStep({ s }: StepProps) {
           <li>You can stop here and come back later: Settings has "Open setup".</li>
         </ul>
       </Section>
-      <Note icon={ShieldAlert} tone="accent">The setup never presses a key in the game. Press F12 at any time to stop everything (emergency stop).</Note>
+      <Note icon={ShieldAlert} tone="accent">The setup never presses a key in the game. Press F12 during a run to stop it at once (emergency stop).</Note>
     </div>
   );
 }

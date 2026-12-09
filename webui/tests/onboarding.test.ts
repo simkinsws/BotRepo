@@ -12,7 +12,7 @@ import {
   livePass, liveState, overlayOf, partVerdicts, readLive, readResult, refusalExample, templateSizes,
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
@@ -252,7 +252,7 @@ test("render: at the map chooser the steps after Map are marked unavailable with
   steps.slice(3).forEach((b) => { assert.match(b, /aria-disabled="true"/); assert.match(b, /needs your map open/); });
   assert.match(c["no state"], /Loading the setup/);
   assert.doesNotMatch(c["welcome, map chooser"], /Emergency stop/, "no e-stop button where no bot runs (the F12 text is shown)");
-  assert.match(c["welcome, map chooser"], /Press F12 at any time/);
+  assert.match(c["welcome, map chooser"], /Press F12 during a run to stop it at once \(emergency stop\)/);
 });
 
 test("W1 R-6 / R-7: the wizard header is an e-stop zone with the app's Emergency stop; an e-stop label is never cut", async () => {
@@ -262,7 +262,7 @@ test("W1 R-6 / R-7: the wizard header is an e-stop zone with the app's Emergency
   for (const k of ["header, e-stop", "header, e-stop compact", "header, latched"]) {
     // R-6: the item picker (placement.ts) keeps out of every [data-estop-zone] rect of its layer: the header is one
     assert.match(head(k), /^<header class="ob-header" data-estop-zone="">/, k);
-    assert.match(head(k), /F12 stops everything/, k);
+    assert.match(head(k), /F12 stops a run/, k);
   }
   assert.match(button(head("header, e-stop"), "Emergency stop") ?? "", /data-ds-variant="danger"/);
   assert.ok(button(head("header, latched"), "Reset e-stop"), "latched: the shared Reset e-stop");
@@ -492,6 +492,22 @@ test("W1 U-3 / R-11: the Map step offers Connect and the manual minimap card whe
   assert.equal(`${reason.replace(/[.\s]+$/, "")}. Connect`, "Connect to the game first (Connect on the Dashboard) so there is a frame to calibrate on. Connect");
   assert.match(ch, /If your minimap is open in the game but the bot does not find it, show the bot where it is\./);
   assert.match(ch, /The minimap was not found automatically\. Show the bot where it is\./);
+});
+
+test("W1 fix round item 9 (B-1): no customer text promises F12 at any time; it stops a run", () => {
+  const root = new URL("../src/", import.meta.url);
+  const walk = (d: URL): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? (e.name === "preview" ? [] : walk(new URL(`${e.name}/`, d)))   // the KM preview is not in the app bundle
+      : /\.tsx?$/.test(e.name) ? [readFileSync(new URL(e.name, d), "utf8")] : []);
+  const all = walk(root).join("\n");
+  for (const bad of [/F12[^"\n]*at any time/i, /F12 stops everything/, /stop everything \(emergency stop\)/,
+    /while Walk only \/ Walk \+ attack runs/, /F12[^"\n]*from anywhere/i]) assert.doesNotMatch(all, bad);
+  const c = src("components/controls.tsx");
+  assert.match(c, /export const F12_TEXT = "Press F12 during a run to stop it at once \(emergency stop\)";/);
+  assert.match(c, /<span>F12 stops a run<\/span>/);
+  assert.match(c, /title="Stops everything at once and sends a release for every held key\. F12 does the same during a run\."/);
+  assert.match(src("screens/onboarding/steps.tsx"), /The setup never presses a key in the game\. Press F12 during a run to stop it at once \(emergency stop\)\./);
+  assert.match(src("screens/farming.tsx"), /The F12 key does the same during a run\./);
 });
 
 test("W1 R-10: Settings 'Calibrate character...' opens the setup at the head step in a customer build; the panel in development", () => {
