@@ -26,13 +26,19 @@ Channel "dash" (schema 1), JSON-safe (None for unknown or a non-finite number, l
 Every figure is the provider's DashboardSnapshot field unchanged (None = unknown, never 0; a range's hi None = partial).
 Mesos are not read (optional F-15 item, not implemented): always null.
 seq / wall_ms (Dashboard display honesty G9, 2026-12-09; additive): the push's number (1, 2, ... per Dashboard) and
-its wall-clock time in ms, so that the page can tell a silent channel (no push for more than 3 s: the figures are
-marked stale with their age, never blanked) from a quiet session. payload(s) alone gives seq 0 and wall_ms null.
+its wall-clock time in ms, for the log and for diagnostics. The page does NOT use them today: it judges a silent
+channel by its own receive time (webui/src/screens/dashboard/use-dash.ts: no push for more than 3 s marks the figures
+stale with their age, never blanked). payload(s) alone gives seq 0 and wall_ms null.
 
 Commands:
 - dash.state {}: push the full state now;
 - dash.reset {}: new session figures, the provider's rule (start() = a new session; reset() = back to idle): while the
-  farm runs a new session starts now, otherwise the figures go back to unknown until the next farm start."""
+  farm runs a new session starts now, otherwise the figures go back to unknown until the next farm start;
+- dash.readiness {}: the Dashboard's readiness line (G10; WP2 review M1 / m1 / m3), in the REPLY only: "" when Smart
+  Patrol may start, "Not ready to start: <label> — <reason>; ..." for the Start blockers, or NOT_CHECKED. Read-only
+  (FarmPanel.sp_readiness: the same report as the Start refusal and the setup wizard). Nothing is pushed: the setup
+  wizard's state, and with it its first-run opening, is untouched. The page asks again when the situation changes
+  (event-driven, never polled)."""
 import logging
 import math
 import time
@@ -86,6 +92,28 @@ def payload(s, seq=0, wall_ms=None):
         "unresolved": None if s.unresolved is None else str(s.unresolved), "exp_reads": int(s.exp_reads),
         "exp_reads_ok": int(s.exp_reads_ok), "read_errors": int(s.read_errors), "mesos": None,
     }
+
+
+NOT_CHECKED = "Readiness could not be checked"
+
+
+def readiness_line(report):
+    """The Dashboard's readiness line (G10) of a msbot.readiness.evaluate report: "" when start_ok is True; the Start
+    blockers in order, "<label> — <reason>" each, when it is False; NOT_CHECKED for anything that is not a verdict (a
+    malformed report, start_ok missing or not a bool, a "not ready" without a named blocker). Never "see Setup": an
+    unknown verdict is never shown as a known one (WP2 review m1)."""
+    ok = report.get("start_ok") if isinstance(report, dict) else None
+    if ok is True:
+        return ""
+    if ok is not False:
+        return NOT_CHECKED
+    items = {i.get("id"): i for i in report.get("items") or () if isinstance(i, dict)}
+    parts = []
+    for iid in report.get("blocking") or ():
+        it = items.get(iid) or {}
+        label, reason = str(it.get("label") or iid), str(it.get("reason") or "")
+        parts.append(f"{label} — {reason}" if reason else label)
+    return f"Not ready to start: {'; '.join(parts)}" if parts else NOT_CHECKED
 
 
 def _keys(a):
@@ -225,6 +253,18 @@ class Dashboard:
         self._push(now)
         return detail
 
+    def dash_readiness(self, a):
+        """G10: the readiness line in the reply (readiness_line). Read-only: no push, no state, no session change."""
+        _keys(a)
+        c = self.ctx.controller
+        if c is None:
+            raise Rejected("open a map first")
+        try:
+            return readiness_line(c.farm.sp_readiness())
+        except Exception:
+            log.exception("dashboard: the readiness check failed")
+            return NOT_CHECKED
+
 
 def _qt_ticker(callback):
     from PySide6.QtCore import QTimer
@@ -233,7 +273,7 @@ def _qt_ticker(callback):
     return t
 
 
-COMMANDS = ("state", "reset")
+COMMANDS = ("state", "reset", "readiness")
 
 
 def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time):

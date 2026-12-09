@@ -6,6 +6,8 @@
 - Channel "dash": the provider's figures unchanged and JSON-safe (unknown = null, never 0; ranges as lists), at most
   once per second, only while a map is open; a snapshot that cannot be taken or sent is skipped, never raised.
 - dash.state / dash.reset: strict arguments (Rejected, nothing done), reset by the provider's rule.
+- dash.readiness (WP2 review M1 / m1 / m3): the readiness line in the reply only, never pushed; an unknown verdict reads
+  "could not be checked".
 - Privacy and input: no frame kept, no disk write, the controller is only read (worker, farm loop state, profile).
 No game, no input: a fake controller and worker, the provider's own test fixtures (painted HP / MP bars) and its
 stand-in status-bar reader."""
@@ -147,12 +149,14 @@ class Rig:
 class TestHandlers(unittest.TestCase):
     def test_names_one_dashboard_and_the_timer(self):
         r = Rig()
-        self.assertEqual(set(r.h), {"dash.state", "dash.reset"})
+        # dash.readiness: DELIBERATE addition (WP2 review M1 / m3, 2026-12-09)
+        self.assertEqual(set(r.h), {"dash.state", "dash.reset", "dash.readiness"})
         self.assertIs(r.h["dash.reset"].__self__, r.d)
+        self.assertIs(r.h["dash.readiness"].__self__, r.d)
         self.assertEqual(r.d.ticker.ms, DC.FEED_MS)
         self.assertLessEqual(DC.FEED_MS, 1000 * ds.EXP_READ_INTERVAL_S)    # the provider's read rate is reachable
         bridge = CommandBridge(None, None, reply=lambda d: None)
-        self.assertEqual(bridge.extend("dash", r.h), ("dash.reset", "dash.state"))
+        self.assertEqual(bridge.extend("dash", r.h), ("dash.readiness", "dash.reset", "dash.state"))
         r.d.close()
         self.assertIsNone(r.d.ticker)
 
@@ -160,7 +164,7 @@ class TestHandlers(unittest.TestCase):
         r = Rig(farming=True)
         r.step(value=(1000, 1000, 50)); r.step()
         before, pushes = r.snap(), len(r.ctx.pushes)
-        for name in ("dash.state", "dash.reset"):
+        for name in ("dash.state", "dash.reset", "dash.readiness"):
             for bad in (None, [], "x", 1, {"a": 1}, {"x": None}, {"": ""}):
                 with self.assertRaises(Rejected, msg=f"{name} {bad!r}"):
                     r.h[name](bad)
@@ -173,9 +177,59 @@ class TestHandlers(unittest.TestCase):
             r.clock.t += 0.5; r.d.tick()
         self.assertEqual(r.ctx.pushes, [])
         self.assertEqual(r.made, [])
-        for name in ("dash.state", "dash.reset"):
+        for name in ("dash.state", "dash.reset", "dash.readiness"):
             with self.assertRaisesRegex(Rejected, "open a map first"):
                 r.h[name]({})
+
+
+REPORT = {"items": [{"id": "connection", "label": "Game connection", "reason": "Not connected to the game"},
+                    {"id": "character_feet", "label": "Character feet", "reason": ""},
+                    {"id": "keys", "label": "Keys", "reason": "Keys set"}],
+          "start_ok": False, "blocking": ["connection", "character_feet"]}
+
+
+class TestReadiness(unittest.TestCase):
+    """G10 with the WP2 review's M1 / m1 / m3 (2026-12-09): the Dashboard's readiness line comes in the reply of
+    dash.readiness, read-only, from the same report as the Start refusal and the setup wizard; nothing is pushed."""
+
+    def test_the_line_of_a_report(self):
+        self.assertEqual(DC.readiness_line(REPORT),
+                         "Not ready to start: Game connection — Not connected to the game; Character feet")
+        self.assertEqual(DC.readiness_line({**REPORT, "start_ok": True, "blocking": []}), "")
+        self.assertEqual(DC.readiness_line({**REPORT, "blocking": ["gone"]}), "Not ready to start: gone")
+
+    def test_an_unknown_verdict_is_never_shown_as_a_known_one(self):
+        """m1: the onboarding error report (start_ok None, blocking []), a missing or non-bool start_ok, a "not ready"
+        without a blocker, or no report at all read "could not be checked" - never "see Setup"."""
+        for rep in ({"items": [], "start_ok": None, "blocking": [], "scope": "error", "error": "x"},
+                    {"items": [], "blocking": []}, {**REPORT, "start_ok": 0}, {**REPORT, "start_ok": "false"},
+                    {**REPORT, "blocking": []}, None, [], "report"):
+            line = DC.readiness_line(rep)
+            self.assertEqual(line, DC.NOT_CHECKED, rep); self.assertNotIn("see Setup", line)
+
+    def test_dash_readiness_replies_and_pushes_nothing(self):
+        """m3: the reply carries the line; no push on any channel (the wizard's "onboarding" state and its first-run
+        opening are untouched), no statistics session started or changed, the controller only read."""
+        r = Rig()
+        r.step(frame=False)                                              # the map's session object exists
+        r.c.farm.sp_readiness = lambda: REPORT
+        before, pushes = r.snap(), list(r.ctx.pushes)
+        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_line(REPORT))
+        r.c.farm.sp_readiness = lambda: {**REPORT, "start_ok": True, "blocking": []}
+        self.assertEqual(r.h["dash.readiness"]({}), "")
+        self.assertEqual(r.ctx.pushes, pushes)
+        self.assertEqual(r.snap(), before)
+        self.assertEqual(r.c.touched, [])
+
+    def test_a_failed_check_reads_could_not_be_checked(self):
+        r = Rig()
+
+        def boom():
+            raise RuntimeError("catalog unreadable")
+        r.c.farm.sp_readiness = boom
+        with self.assertLogs("msbot.ui.dashboard_commands", "ERROR"):
+            self.assertEqual(r.h["dash.readiness"]({}), DC.NOT_CHECKED)
+        self.assertEqual(r.ctx.pushes, [])
 
 
 class TestPayload(unittest.TestCase):
