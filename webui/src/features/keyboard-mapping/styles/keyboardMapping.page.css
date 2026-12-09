@@ -11,6 +11,8 @@
 .km-editor [data-cat="functions"] { --ds-cat: var(--ds-cat-combat); --ds-cat-rgb: var(--ds-cat-combat-rgb); }
 .km-editor [data-cat="buffs"] { --ds-cat: var(--ds-cat-app); --ds-cat-rgb: var(--ds-cat-app-rgb); }
 .km-editor [data-cat="other"] { --ds-cat: var(--ds-cat-potions); --ds-cat-rgb: var(--ds-cat-potions-rgb); }
+/* a stored item that is no longer available (spec 7.4): neutral */
+.km-editor [data-cat="unavailable"] { --ds-cat: var(--ds-cat-reserved); --ds-cat-rgb: var(--ds-cat-reserved-rgb); }
 .ds-root .km-key[data-cat="import-found"] { --ds-cat: var(--ds-success); --ds-cat-rgb: var(--ds-success-rgb); }
 .ds-root .km-key[data-cat="import-check"] { --ds-cat: var(--ds-warning); --ds-cat-rgb: var(--ds-warning-rgb); }
 .ds-root .km-key[data-cat="import-na"] { --ds-cat: var(--ds-cat-reserved); --ds-cat-rgb: var(--ds-cat-reserved-rgb); }

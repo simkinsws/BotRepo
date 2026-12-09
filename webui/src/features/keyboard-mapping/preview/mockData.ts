@@ -37,13 +37,14 @@ export const MOCK_PAGE: KeysPageData = {
   status: { attack: "on", hp_potion: "on", mp_potion: "not_authorized" },
   rules: MOCK_RULES,
   calibrated: true,
+  profile: true,
   differing: [],
   suggestions: true,
 };
 
 /** the stored set (spec 4.1's example, plus a few reference items) */
 export const MOCK_SAVED: StoredKeys = {
-  rev: 7, layout: "ansi104.1", catalog: "cosmic.3", first_from: "map settings 100040000", session_attack_key: "ctrl",
+  rev: 7, layout: "ansi104.1", catalog: "items.3", first_from: "map settings 100040000",
   calibration_changed: null,
   attack_key: "ctrl", hp_potion_key: "delete", hp_potion_pct: 50,
   items: {
@@ -61,6 +62,12 @@ export const MOCK_UNREADABLE: StoredKeys = { ...MOCK_SAVED, rev: -1, ...MOCK_RUL
 export const MOCK_RECALIBRATED: StoredKeys = { ...MOCK_SAVED, calibration_changed: "9 Dec, 21:40" };
 /** the stored set as changed in another place (the wizard), revision 9 */
 export const MOCK_ELSEWHERE: StoredKeys = { ...MOCK_SAVED, rev: 9, items: { ...MOCK_SAVED.items, Digit2: "white_potion" } };
+/** a page-only field of the file is malformed (4.1): the roles and rev as stored, no items */
+export const MOCK_ITEMS_UNREADABLE: StoredKeys = { ...MOCK_SAVED, items: {}, items_unreadable: true };
+/** after an update: X's label is an item the catalog retired, and the file names a key this keyboard does not have */
+export const MOCK_GONE: StoredKeys = { ...MOCK_SAVED, items: { ...MOCK_SAVED.items, KeyX: "double_stab", IntlBackslash: "haste" } };
+/** S is labelled with an item of the other client (a label like any other, shown "(Classic)") */
+export const MOCK_OTHER_CLIENT: StoredKeys = { ...MOCK_SAVED, items: { ...MOCK_SAVED.items, KeyS: "power_guard" } };
 
 /** the "unsaved" example: two items and the HP level changed */
 export function unsavedDraft(): KeyDraft {
@@ -91,26 +98,26 @@ export const MOCK_SCAN: ScanCell[] = [
 ];
 
 // ------------------------------------------------------------------------------------------------ mock save replies
-export type MockSave = "verified" | "step-failed" | "unverified" | "refused" | "not-saved" | "no-answer" | "no-answer-saved"
-  | "no-answer-silent" | "changed-elsewhere";
+export type MockSave = "verified" | "unverified" | "refused" | "not-saved" | "unknown" | "no-answer" | "no-answer-saved"
+  | "no-answer-silent" | "changed-elsewhere" | "earlier-landed";
 export const MOCK_SAVES: { value: MockSave; label: string }[] = [
   { value: "verified", label: "Saved and confirmed" },
-  { value: "step-failed", label: "Saved, a step failed" },
   { value: "unverified", label: "Not confirmed" },
   { value: "refused", label: "Refused (nothing written)" },
   { value: "not-saved", label: "Not saved (file not written)" },
+  { value: "unknown", label: "Unknown reply, not saved" },
   { value: "no-answer", label: "No answer, not saved" },
   { value: "no-answer-saved", label: "No answer, saved" },
   { value: "no-answer-silent", label: "No answer at all" },
   { value: "changed-elsewhere", label: "Changed elsewhere" },
+  { value: "earlier-landed", label: "Revision refused, earlier save landed" },
 ];
 
-const readBack = (set: StoredKeys, outcome: ReadBack["outcome"], r: Received): ReadBack => {
+const readBack = (set: StoredKeys, r: Received): ReadBack => {
   const items = encodeItems(set.items, r);
   if (!items.ok) throw new Error(items.error);
-  return { outcome, rev: set.rev, layout: set.layout, catalog: set.catalog, attack_key: set.attack_key, hp_potion_key: set.hp_potion_key,
-    hp_potion_pct: set.hp_potion_pct, items: items.value, session_attack_key: set.session_attack_key,
-    calibration_changed: set.calibration_changed, ...(outcome === "saved_step_failed" ? { step: "session_attack_key" } : {}) };
+  return { outcome: "verified", rev: set.rev, layout: set.layout, catalog: set.catalog, attack_key: set.attack_key,
+    hp_potion_key: set.hp_potion_key, hp_potion_pct: set.hp_potion_pct, items: items.value, calibration_changed: set.calibration_changed };
 };
 
 /** The mock bot's reply to one keys.save, and what `keys.state` returns afterwards (null = no answer). Synchronous, so
@@ -120,23 +127,23 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
   if (!p.ok) return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: p.error }) }, after: stored };
   const written: StoredKeys = { ...stored, attack_key: p.value.attack_key, hp_potion_key: p.value.hp_potion_key,
     hp_potion_pct: p.value.hp_potion_pct, items: p.value.items, rev: nextRev(args.base_rev), layout: r.layout.version,
-    catalog: r.catalog.version, session_attack_key: p.value.attack_key, calibration_changed: null };
+    catalog: r.catalog.version, calibration_changed: null, items_unreadable: undefined };
   switch (mode) {
-    case "verified": return { reply: { ok: true, detail: JSON.stringify(readBack(written, "verified", r)) }, after: written };
-    case "step-failed": {
-      const set = { ...written, session_attack_key: stored.session_attack_key === written.attack_key ? "space" : stored.session_attack_key };
-      return { reply: { ok: true, detail: JSON.stringify(readBack(set, "saved_step_failed", r)) }, after: set };
-    }
+    case "verified": return { reply: { ok: true, detail: JSON.stringify(readBack(written, r)) }, after: written };
     case "unverified": {
       const odd = { ...written, hp_potion_pct: stored.hp_potion_pct };
       return { reply: { ok: false, detail: JSON.stringify({ outcome: "unverified", reason: "the HP potion level read back differs" }) }, after: odd };
     }
     case "refused": return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: "farming started while you were saving" }) }, after: stored };
     case "not-saved": return { reply: { ok: false, detail: JSON.stringify({ outcome: "not_saved", reason: "the disk is full" }) }, after: stored };
+    // the bridge's own plain-text failure (command_bridge.py:204-206): not on the "nothing written" list, so checked
+    case "unknown": return { reply: { ok: false, detail: "failed: OSError" }, after: stored };
     case "no-answer": return { reply: null, after: stored };
     case "no-answer-saved": return { reply: null, after: written };
     case "no-answer-silent": return { reply: null, after: null };
     case "changed-elsewhere": return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: "the keys were changed in another place", stored_rev: MOCK_ELSEWHERE.rev }) }, after: MOCK_ELSEWHERE };
+    // the page's own earlier, unanswered Save landed: this one (same base) is refused on the revision
+    case "earlier-landed": return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: "the keys were changed in another place", stored_rev: written.rev }) }, after: written };
   }
 }
 
@@ -158,20 +165,20 @@ export function mockPicture(source: "game" | "file", page: KeysPageData, file: M
 
 const wait = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
 
-/** The interactive mock: Save answers after a short wait (no answer: after the bridge's 3 s); the outcomes are chosen in
-    the preview header. No file dialog opens: "Open a screenshot file..." returns a mock picture. */
+/** The interactive mock: Save answers after a short wait (no answer: after the page's whole timeout, 10 s); the outcomes
+    are chosen in the preview header. No file dialog opens: "Open a screenshot file..." returns a mock picture. */
 export function createMockBackend(opts: { save: () => MockSave; file: () => MockPicture; page: () => KeysPageData }, initial: StoredKeys): KeysBackend {
   let stored: StoredKeys | null = initial;
   let next: StoredKeys | null = initial;
   return {
-    async save(args) {
+    async save(args, timeoutMs) {
       const r = mockReply(args, opts.save(), stored ?? initial);
-      await wait(r.reply === null ? 3000 : 700);
+      await wait(r.reply === null ? timeoutMs : 700);
       next = r.after;
       if (r.after) stored = r.after;
       return r.reply;
     },
-    async state() { await wait(400); const r = next; next = stored; return r; },
+    async state(timeoutMs) { const r = next; await wait(r === null ? timeoutMs : 400); next = stored; return r; },
     async capture() { await wait(500); return mockPicture("game", opts.page(), opts.file()); },
     async importFile() { await wait(500); return mockPicture("file", opts.page(), opts.file()); },
     drop() { /* the mock holds no picture */ },

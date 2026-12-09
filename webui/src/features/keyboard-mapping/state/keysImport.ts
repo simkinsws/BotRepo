@@ -63,7 +63,7 @@ export function buildReview(scan: readonly ScanCell[], d: KeyDraft, r: KeyRules,
       const k = codeText(cell.code);
       const gameName = game ? names.get(game)?.name ?? game : null;
       const note = cell.code === RESERVED_CODE ? "F12 is the bot's emergency stop."
-        : role === "jump" ? (gameName && game !== "jump" ? `The bot jumps with ${k}; in your game it holds ${gameName}.` : `Fixed: the bot jumps with ${k}.`)
+        : role === "jump" ? (gameName && game !== "jump" ? `The bot jumps with ${k}; the picture shows ${gameName} on it.` : `Fixed: the bot jumps with ${k}.`)
           : "Fixed: the bot moves with this key.";
       rows.push({ code: cell.code, status: "not_applied", item: game, candidates: [], ticked: false, current, note });
       continue;

@@ -3,16 +3,30 @@
 import type { ReactNode } from "react";
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { cx, tip } from "@/components/ui/ds-context";
-import { type CatalogItem, KIND_WORD } from "../state/itemCatalog";
-import { ITEM_CAT, codeText, keyText } from "../state/characterKeys";
+import { type CatalogItem, type GameClient, KIND_WORD, clientLabel } from "../state/itemCatalog";
+import { ITEM_CAT, UNAVAILABLE_ICON, codeText, keyText } from "../state/characterKeys";
 import { ActionIcon } from "./icons";
 
-/** "[icon] Lucky Seven (skill)"; `kind` false drops the kind word. The icon is drawn in its kind's colour, as on the key. */
-export function ItemName({ item, kind = true, className }: { item: CatalogItem; kind?: boolean; className?: string }) {
+/** "[icon] Lucky Seven (skill)", "[icon] Power Guard (buff) (Classic)"; `kind` false drops the kind word. The icon is
+    drawn in its kind's colour, as on the key. An item of the other client carries its client label (spec 7.4). */
+export function ItemName({ item, kind = true, client, className }: { item: CatalogItem; kind?: boolean; client?: GameClient; className?: string }) {
+  const other = client ? clientLabel(item, client) : null;
   return (
     <span className={cx("km-iname", className)}>
       <span className="km-iname__icon" data-cat={ITEM_CAT[item.kind]} aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
-      <span className="km-iname__name">{item.name}{kind && <span className="km-iname__kind"> ({KIND_WORD[item.kind]})</span>}</span>
+      <span className="km-iname__name">{item.name}{kind && <span className="km-iname__kind"> ({KIND_WORD[item.kind]})</span>}
+        {other && <span className="km-iname__kind"> {other}</span>}</span>
+    </span>
+  );
+}
+
+/** "[neutral icon] Double Stab - no longer available" (spec 7.4): a stored item the catalog no longer offers or does
+    not know (its bare id then) */
+export function GoneItemName({ name }: { name: string }) {
+  return (
+    <span className="km-iname" data-gone="true">
+      <span className="km-iname__icon" data-cat="unavailable" aria-hidden="true"><ActionIcon iconId={UNAVAILABLE_ICON} /></span>
+      <span className="km-iname__name">{name}<span className="km-iname__kind"> - no longer available</span></span>
     </span>
   );
 }

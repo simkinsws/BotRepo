@@ -1,14 +1,16 @@
-/* The page-state messages of spec revision 3, 7.5 (loading, no map, running, keys unreadable, per-map keys,
-   calibration changed, out of date) and the save messages of 5.4 / 5.5, above the keyboard. Each is one short line
+/* The page-state messages of spec revision 3.3, 7.5 (loading, no map, running, no character profile, keys unreadable,
+   items unreadable, items no longer available, per-map keys, calibration changed, out of date) and the save messages of
+   5.4 / 5.5, above the keyboard. Each is one short line
    with the action it needs (the spec's meaning, shortened for the page); longer details open on request. The save
    texts come from saveFlow.outcomeText so the page and the tests agree. */
 import { useState, type ReactNode } from "react";
 import {
-  ChevronDown, ChevronUp, CircleAlert, CircleCheck, Hourglass, Info, MapPinOff, Play, RefreshCw, TriangleAlert, UserRound, type LucideIcon,
+  Ban, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Hourglass, Info, MapPinOff, Play, RefreshCw, TriangleAlert, UserRound, type LucideIcon,
 } from "lucide-react";
 import { AlertBanner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/ds-context";
+import { codeText } from "../state/characterKeys";
 import { useKeys } from "../state/keysPageStore";
 import { type Tone, outcomeText } from "../state/saveFlow";
 
@@ -47,19 +49,33 @@ export function PageBanners() {
   }
   if (d.outOfDate) out.push(<Banner key="old" tone="danger" title="Out of date">This page is out of date: close and reopen it.</Banner>);
   if (save.phase === "checking") {
-    const t = outcomeText({ kind: "no_answer" });
-    out.push(<Banner key="save" tone={t.tone} icon={RefreshCw} title={t.title}>{t.text}</Banner>);
+    const t = outcomeText({ kind: "check", why: "unknown" });
+    out.push(<Banner key="save" tone={t.tone} icon={RefreshCw}>{t.text}</Banner>);
   } else if (save.phase === "done") {
     const t = outcomeText(save.outcome);
-    out.push(<Banner key="save" tone={t.tone} title={t.title}
+    out.push(<Banner key="save" tone={t.tone}
       action={t.action === "load" ? <Button size="sm" icon={RefreshCw} onClick={loadSaved}>Load the saved keys</Button> : undefined}>
       {t.text}</Banner>);
+  }
+  if (!page.profile) {
+    out.push(<Banner key="profile" tone="warning" icon={UserRound}>
+      This data folder has no character profile yet. Until it has one, each map keeps its own keys.</Banner>);
   }
   if (saved.rev === -1) {
     out.push(<Banner key="bad" tone="danger" title="Saved keys unreadable">
       Your saved keys could not be read; farming will not start. Reset to defaults or correct the keys, then Save.</Banner>);
   }
-  if (saved.rev === 0) {
+  if (saved.items_unreadable) {
+    out.push(<Banner key="items" tone="warning">Your labels could not be read; the next Save replaces them.</Banner>);
+  }
+  if (d.unavailable.length) {
+    const n = d.unavailable.length;
+    const where = d.unavailable.map((g) => (g.why === "key" ? `${g.code} (not on this keyboard)` : codeText(g.code))).join(", ");
+    out.push(<Banner key="gone" tone="info" icon={Ban}>
+      {n === 1 ? `Your label on ${where} is no longer available` : `${n} of your labels are no longer available (${where})`}:
+      the next Save drops {n === 1 ? "it" : "them"}.</Banner>);
+  }
+  if (saved.rev === 0 && page.profile) {
     const n = page.differing.length;
     out.push(<Banner key="permap" tone="info" title="Not saved for your character yet"
       action={n > 0 ? <Button size="sm" variant="ghost" icon={maps ? ChevronUp : ChevronDown} aria-expanded={maps}

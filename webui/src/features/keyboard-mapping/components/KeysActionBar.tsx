@@ -18,8 +18,8 @@ const where = (c: Change) => (c.kind === "role" ? ROLE_WORD[c.field] : codeText(
 /** the blocking problem in a few words (its full text shows once, beside the role or key it concerns) */
 const PROBLEM_WORD: Record<string, string> = {
   "role-conflict": "Attack and HP potion share one key", "attack-key": "This attack key cannot be used",
-  "hp-key": "This HP potion key cannot be used", "hp-level": "The HP potion level is out of range",
-  "unknown-item": "A key holds an unknown item", "retired-item": "A key holds an item no longer offered", reserved: "F12 holds an item",
+  "attack-label": "The attack key's label is not an attack", "hp-key": "This HP potion key cannot be used",
+  "hp-level": "The HP potion level is out of range", reserved: "F12 has a label",
 };
 
 function Status() {
@@ -38,7 +38,9 @@ function Status() {
     const n = d.changes.length, names = [...new Set(d.changes.map(where))];
     text = `${n} unsaved change${n === 1 ? "" : "s"}: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ", …" : ""}`;
     detail = d.changes.map((c) => describeChange(c, state.received.catalog)).join("; ");
-  } else if (state.saved.rev <= 0) { tone = "warning"; Icon = TriangleAlert; text = "Not saved for your character yet."; }
+  } else if (!state.page.profile) { tone = "warning"; Icon = TriangleAlert; text = "No character profile yet: each map keeps its own keys."; }
+  else if (state.saved.rev <= 0) { tone = "warning"; Icon = TriangleAlert; text = "Not saved for your character yet."; }
+  else if (state.saved.items_unreadable) { tone = "warning"; Icon = TriangleAlert; text = "Save to write your labels anew."; }
   else if (state.saved.calibration_changed) { tone = "warning"; Icon = TriangleAlert; text = "Check the keys, then Save to confirm them."; }
   else { tone = "success"; Icon = CircleCheck; text = "No unsaved changes."; }
   return (
@@ -56,7 +58,7 @@ export function KeysActionBar() {
   return (
     <StickyActionBar className="km-actionbar">
       <Status />
-      <Button icon={Undo2} disabled={!!block || !d.dirty} tip={block ?? (d.dirty ? "Go back to your saved keys." : "No unsaved changes.")}
+      <Button icon={Undo2} disabled={!!block || !d.edited} tip={block ?? (d.edited ? "Go back to your saved keys." : "No unsaved changes.")}
         onClick={() => dispatch({ type: "discard" })}>Discard</Button>
       <Button icon={RotateCcw} aria-label="Reset to defaults" disabled={!!block || isDefault}
         tip={block ?? (isDefault ? "The keys are the defaults already." : defaultsText(state.page.rules.defaults))}

@@ -1,4 +1,4 @@
-/* The one-page Keyboard Mapping state (spec revision 3, sections 1, 5.5, 7.5): one draft of the character's key set,
+/* The one-page Keyboard Mapping state (spec revision 3.3, sections 1, 5.5, 7.5): one draft of the character's key set,
    one baseline (the stored set), the selected key, the item picker, the import session and the save state. A pure
    reducer. PREVIEW: mock data only; the page's commands go through an injected backend (KeysBackend), which the
    preview implements with mock replies. */
@@ -26,6 +26,9 @@ export interface KeysPageData {
   rules: KeyRules;
   /** the character calibration is complete (header chip) */
   calibrated: boolean;
+  /** the data folder has a character profile (`CP.enabled`); without one each map keeps its own keys and Save is
+      disabled (spec 7.5; P0 refuses it anyway) */
+  profile: boolean;
   /** rev 0: the maps whose saved keys differ (spec 6.2) */
   differing: { map: string; keys: string }[];
   /** Level 2 suggestions are available (the coverage gate passed, 9.3) */
@@ -35,9 +38,10 @@ export interface KeysPageData {
 /** what the page needs from the bot (the design's keys.save / keys.state / keys.capture / keys.import_file / keys.scan /
     keys.import_drop); the preview passes a mock */
 export interface KeysBackend {
-  save(args: SaveArgs): Promise<SaveReply>;
-  /** the stored set now (a re-read), or null when the bot does not answer */
-  state(): Promise<StoredKeys | null>;
+  /** keys.save, answered within `timeoutMs` (saveFlow.SAVE_TIMEOUT_MS) or null */
+  save(args: SaveArgs, timeoutMs: number): Promise<SaveReply>;
+  /** the stored set now (a re-read), or null when the bot does not answer within `timeoutMs` */
+  state(timeoutMs: number): Promise<StoredKeys | null>;
   /** "Use the game window now": the picture the bot holds */
   capture(): Promise<PictureResult>;
   /** "Open a screenshot file...": Python opens the Windows Open dialog (the page has no file input) */

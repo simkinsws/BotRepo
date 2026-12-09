@@ -65,7 +65,7 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
     <div ref={ref} className="km-picker" data-in-dialog={inDialog ? "true" : undefined} role="dialog" aria-label={`Choose the item on ${k}`}
       style={pos ?? { left: 0, top: 0, visibility: "hidden" }} onKeyDown={onKeyDown}>
       <div className="km-picker__head">
-        <p className="km-picker__q">What does <span className="km-cap">{k}</span> hold in your game?</p>
+        <p className="km-picker__q">Your label for <span className="km-cap">{k}</span>: what you use it for in your game</p>
         <SearchInput ref={search} placeholder="Search items by name…" aria-label="Search items by name" value={p.query}
           onChange={(e) => dispatch({ type: "picker/query", query: e.target.value })} />
       </div>
@@ -76,7 +76,7 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
             <div className="km-picker__title">{g.title}</div>
             <div className="km-picker__items">
               {g.items.map((x) => {
-                const note = itemNote(x);
+                const note = itemNote(x, state.page.client);
                 const on = x.id === current;
                 return (
                   <button key={x.id} type="button" className="km-picker__item" aria-pressed={on} onClick={() => choose(x.id)}>
@@ -91,13 +91,14 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
           </div>
         ))}
         {!groups.length && (
-          <p className="km-picker__none">No item matches "{p.query}". Choose Other skill, Other buff or Other potion when your game's
+          <p className="km-picker__none">No item matches "{p.query}". Choose Other skill, Other buff or Other potion when your
             item is not in the list.</p>
         )}
       </div>
       <div className="km-picker__foot">
         <Button size="sm" icon={Ban} onClick={() => choose(null)} aria-pressed={current === null}>No item</Button>
-        <p>Items are labels. The bot presses only the keys under "The bot presses".</p>
+        <p>Items are your labels. The bot presses only its attack key, its HP potion key and the fixed movement keys. It does not
+          cast skills or buffs on its own, or manage cooldowns or MP.</p>
       </div>
     </div>
   );

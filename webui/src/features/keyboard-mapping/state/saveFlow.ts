@@ -1,53 +1,70 @@
-/* The page side of ONE complete Save (spec revision 3, 5.4 and 5.5). PREVIEW: pure functions; the preview feeds them
+/* The page side of ONE complete Save (spec revision 3.3, 5.4 and 5.5). PREVIEW: pure functions; the preview feeds them
    mock replies (preview/mockData.ts). No bridge call is made anywhere in this module.
 
-   - A reply's `detail` is compact JSON from the keys.save handler: {"outcome", ...}. A plain-text detail is a bridge
-     refusal (size, rate, phase, open prompt), which always happens before the handler: nothing was written.
-   - `verified` / `saved_step_failed` carry the values RE-READ from the file. The page compares EVERY value with its draft:
-     rev == base_rev + 1, attack key, HP potion key, HP level, the full items string (= the full item map), layout,
-     catalog, and (for `verified`) session_attack_key == attack_key. Never a count. Any difference = not confirmed.
-   - No answer within the bridge's time (null here): "No answer - checking what is saved..." and the stored set decides. */
-import { type KeyDraft, type StoredKeys, keyText, sameKeys } from "./characterKeys";
+   - A reply's `detail` is compact JSON from the keys.save handler: {"outcome", ...}. `verified` arrives as `ok: true`;
+     `refused`, `not_saved` and `unverified` arrive as `ok: false` with their JSON (5.4).
+   - "Nothing was written" is shown ONLY for a JSON `refused` / `not_saved`, the bridge's id-carrying pre-handler refusals
+     (PRE_HANDLER_REFUSALS) and the page's own `too long` / `could not send` (never sent). Everything else (`failed: ...`,
+     "no reply from the app", no reply at all, a reply that is not JSON or has another outcome) is UNKNOWN: the page says
+     "Checking what is saved..." and the stored set (`keys.state`) decides (classifyRecheck).
+   - `verified` carries the values RE-READ from the file. The page compares EVERY value with what it sent: rev ==
+     next_rev(base_rev), attack key, HP potion key, HP level, all 103 items, layout, catalog. Never a count. Any
+     difference = not confirmed.
+   - A revision refusal (`refused` with a `stored_rev` other than the draft's `base_rev`) is checked first too: the page's
+     own earlier save may have landed after an unanswered Save (5.5, MINOR-C). */
+import { type KeyDraft, type StoredKeys, sameKeys } from "./characterKeys";
 import { type Received, decodeItems, encodeItems } from "./saveEncoding";
+
+/** `keys.save` and the follow-up `keys.state` wait at most this long (5.5: UI stalls of 1.1-2.4 s are a known open P0) */
+export const SAVE_TIMEOUT_MS = 10_000;
 
 /** the bridge reply (bridge/types.ts Reply), or null when none came within its time */
 export type SaveReply = { ok: boolean; detail: string } | null;
 
-/** the handler's detail for `verified` / `saved_step_failed` (5.4) */
+/** The plain-text refusals that prove nothing was written (5.5): the bridge's pre-handler refusals that carry the
+    command's id (command_bridge.py:196-213) and the page's own (bridge/core.ts:83, 91). C-2 pins this list against the
+    bridge's texts. */
+export const PRE_HANDLER_REFUSALS: readonly string[] = ["open a map first", "a question is open - answer it first", "too long", "could not send"];
+export const PRE_HANDLER_PREFIX = "command not allowed: ";
+export const isPreHandlerRefusal = (detail: string): boolean =>
+  detail.startsWith(PRE_HANDLER_PREFIX) || PRE_HANDLER_REFUSALS.includes(detail);
+
+/** the handler's detail for `verified` (5.4): the values re-read from the file */
 export interface ReadBack {
-  outcome: "verified" | "saved_step_failed";
+  outcome: "verified";
   rev: number;
   layout: string;
   catalog: string;
   attack_key: string;
   hp_potion_key: string;
   hp_potion_pct: number;
-  items: string;
-  session_attack_key: string;
+  /** one catalog index per layout code, 0 = no item */
+  items: number[];
   calibration_changed: string | null;
-  step?: string;
 }
 
+/** why the page checks what is saved: no reply, an unknown reply, or a revision refusal */
+export type CheckWhy = "no_answer" | "unknown" | "revision";
+
 export type SaveOutcome =
-  | { kind: "verified"; rev: number; afterCheck?: boolean }
-  | { kind: "step_failed"; rev: number; sessionKey: string; afterCheck?: boolean }
+  | { kind: "verified"; rev: number; afterCheck?: boolean; earlier?: boolean }
   | { kind: "refused"; reason: string }
   | { kind: "changed_elsewhere"; rev: number | null }
   | { kind: "not_saved"; reason: string }
   | { kind: "unverified"; reason: string }
-  | { kind: "no_answer" }
+  | { kind: "check"; why: CheckWhy; storedRev?: number }
   | { kind: "unchanged" }
   | { kind: "changed" }
   | { kind: "silent" };
 
+/** what the page sent: the draft as saved (without the items the next Save drops), its base revision, the received tables */
 export interface SaveCtx { draft: KeyDraft; baseRev: number; received: Received }
 
-/** The revision a save writes. [I] Spec 5.4 says rev = base_rev + 1; for base_rev -1 (replacing an unreadable file)
-    that would be 0, which `keys.state` uses for "no keys file", so this preview expects 1 there (open point for D-2). */
-export const nextRev = (baseRev: number): number => (baseRev < 0 ? 1 : baseRev + 1);
+/** The revision a save writes (5.3): after an unreadable file (-1) the new file is rev 1, never 0 ("none"). */
+export const nextRev = (baseRev: number): number => Math.max(baseRev, 0) + 1;
 
-/** A read-back reply's values compared with the draft; returns the differing fields (empty = all equal). */
-export function readBackMismatches(v: ReadBack, ctx: SaveCtx, withSession: boolean): string[] {
+/** A read-back reply's values compared with what was sent; returns the differing fields (empty = all equal). */
+export function readBackMismatches(v: ReadBack, ctx: SaveCtx): string[] {
   const out: string[] = [];
   if (v.rev !== nextRev(ctx.baseRev)) out.push("revision");
   if (v.layout !== ctx.received.layout.version) out.push("layout");
@@ -56,8 +73,7 @@ export function readBackMismatches(v: ReadBack, ctx: SaveCtx, withSession: boole
   if (v.hp_potion_key !== ctx.draft.hp_potion_key) out.push("HP potion key");
   if (v.hp_potion_pct !== ctx.draft.hp_potion_pct) out.push("HP potion level");
   const mine = encodeItems(ctx.draft.items, ctx.received);
-  if (!mine.ok || v.items !== mine.value) out.push("items");
-  if (withSession && v.session_attack_key !== v.attack_key) out.push("session attack key");
+  if (!mine.ok || !Array.isArray(v.items) || v.items.length !== mine.value.length || v.items.some((n, i) => n !== mine.value[i])) out.push("items");
   return out;
 }
 
@@ -68,50 +84,49 @@ function parseDetail(detail: string): Record<string, unknown> | null {
   } catch { return null; }
 }
 
-/** The outcome of a keys.save reply. */
+/** The outcome of a keys.save reply; `check` = the stored set decides (classifyRecheck). */
 export function classifyReply(reply: SaveReply, ctx: SaveCtx): SaveOutcome {
-  if (reply === null) return { kind: "no_answer" };
+  if (reply === null) return { kind: "check", why: "no_answer" };
   const d = parseDetail(reply.detail);
-  if (!d || typeof d.outcome !== "string") {
-    // a bridge-level refusal (plain text, before the handler): nothing was written
-    return reply.ok ? { kind: "unverified", reason: "the reply could not be read" } : { kind: "refused", reason: reply.detail || "refused" };
-  }
+  const unknown: SaveOutcome = { kind: "check", why: "unknown" };
+  if (!d || typeof d.outcome !== "string") return !reply.ok && isPreHandlerRefusal(reply.detail) ? { kind: "refused", reason: reply.detail } : unknown;
   const reason = typeof d.reason === "string" ? d.reason : "no reason given";
   switch (d.outcome) {
     case "refused":
-      if (typeof d.stored_rev === "number" && d.stored_rev !== ctx.baseRev) return { kind: "changed_elsewhere", rev: d.stored_rev };
+      if (reply.ok) return unknown;
+      if (typeof d.stored_rev === "number" && d.stored_rev !== ctx.baseRev) return { kind: "check", why: "revision", storedRev: d.stored_rev };
       return { kind: "refused", reason };
-    case "not_saved": return { kind: "not_saved", reason };
-    case "unverified": return { kind: "unverified", reason };
-    case "verified":
-    case "saved_step_failed": {
-      if (!reply.ok) return { kind: "unverified", reason: "the reply contradicts itself" };
+    case "not_saved": return reply.ok ? unknown : { kind: "not_saved", reason };
+    case "unverified": return reply.ok ? unknown : { kind: "unverified", reason };
+    case "verified": {
+      if (!reply.ok) return unknown;
       const v = d as unknown as ReadBack;
-      const step = d.outcome === "saved_step_failed";
-      const diff = readBackMismatches(v, ctx, !step);
+      const diff = readBackMismatches(v, ctx);
       if (diff.length) return { kind: "unverified", reason: `the saved ${diff.join(", ")} differ from your keys` };
-      return step ? { kind: "step_failed", rev: v.rev, sessionKey: v.session_attack_key } : { kind: "verified", rev: v.rev };
+      return { kind: "verified", rev: v.rev };
     }
-    default: return { kind: "unverified", reason: `unknown outcome ${String(d.outcome)}` };
+    default: return unknown;
   }
 }
 
-/** The stored set a read-back reply describes (the new baseline after `verified` / `saved_step_failed`). */
+/** The stored set a `verified` read-back describes (the new baseline). */
 export function storedOf(v: ReadBack, received: Received, firstFrom: string | null): StoredKeys | null {
   const items = decodeItems(v.items, received);
   if (!items.ok) return null;
   return { rev: v.rev, layout: v.layout, catalog: v.catalog, attack_key: v.attack_key, hp_potion_key: v.hp_potion_key,
-    hp_potion_pct: v.hp_potion_pct, items: items.value, first_from: firstFrom, session_attack_key: v.session_attack_key,
-    calibration_changed: v.calibration_changed };
+    hp_potion_pct: v.hp_potion_pct, items: items.value, first_from: firstFrom, calibration_changed: v.calibration_changed };
 }
 
-/** After no answer: the stored set (`keys.state`) decides (null = no answer to that either). */
-export function classifyRecheck(state: StoredKeys | null, ctx: SaveCtx & { baseline: KeyDraft }): SaveOutcome {
+/** The `keys.state` check (5.5): the stored set now decides an unknown reply, no reply or a revision refusal (null =
+    no answer to the check either). */
+export function classifyRecheck(state: StoredKeys | null, ctx: SaveCtx & { baseline: KeyDraft }, o: { why: CheckWhy; storedRev?: number }): SaveOutcome {
   if (!state) return { kind: "silent" };
-  if (state.rev === nextRev(ctx.baseRev) && sameKeys(state, ctx.draft)) {
-    return state.session_attack_key === state.attack_key ? { kind: "verified", rev: state.rev, afterCheck: true }
-      : { kind: "step_failed", rev: state.rev, sessionKey: state.session_attack_key, afterCheck: true };
+  const landed = state.rev === nextRev(ctx.baseRev) && sameKeys(state, ctx.draft);
+  if (o.why === "revision") {
+    return landed && o.storedRev === nextRev(ctx.baseRev) ? { kind: "verified", rev: state.rev, afterCheck: true, earlier: true }
+      : { kind: "changed_elsewhere", rev: state.rev };
   }
+  if (landed) return { kind: "verified", rev: state.rev, afterCheck: true };
   if (state.rev === ctx.baseRev && sameKeys(state, ctx.baseline)) return { kind: "unchanged" };
   return { kind: "changed" };
 }
@@ -120,7 +135,6 @@ export type Tone = "success" | "warning" | "danger" | "info";
 
 export interface OutcomeText {
   tone: Tone;
-  title: string;
   text: string;
   /** the one follow-up the page offers */
   action?: "load";
@@ -133,32 +147,20 @@ export interface OutcomeText {
 export function outcomeText(o: SaveOutcome): OutcomeText {
   switch (o.kind) {
     case "verified":
-      return o.afterCheck
-        ? { tone: "success", baseline: "draft", title: "Saved", text: "Saved (confirmed by reading it back)." }
-        : { tone: "success", baseline: "draft", title: "Saved and confirmed", text: "Saved and confirmed for your character - used on every map." };
-    case "step_failed":
-      return { tone: "warning", baseline: "draft", title: "Saved, one step failed",
-        text: `Saved and confirmed. The bot's current attack key is still ${keyText(o.sessionKey)}, so Start will refuse until it matches: reopen the map or restart MS Farm Bot.` };
-    case "refused":
-      return { tone: "danger", baseline: "keep", title: "Not saved", text: `Not saved: ${o.reason}. Nothing was written.` };
+      return { tone: "success", baseline: "draft", text: o.earlier ? "Your earlier save did land (confirmed by reading it back)."
+        : o.afterCheck ? "Saved (confirmed by reading it back)." : "Saved and confirmed for your character - used on every map." };
+    case "refused": return { tone: "danger", baseline: "keep", text: `Not saved: ${o.reason}. Nothing was written.` };
     case "changed_elsewhere":
-      return { tone: "warning", baseline: "keep", action: "load", title: "Changed elsewhere",
-        text: "The keys were changed in another place. Nothing was written. Load the saved keys, then make your changes again." };
-    case "not_saved":
-      return { tone: "danger", baseline: "keep", title: "Not saved",
-        text: `Not saved: the file could not be written (${o.reason}). Your saved keys are unchanged.` };
+      return { tone: "warning", baseline: "keep", action: "load", text: "The keys were changed in another place. Nothing was written by this Save." };
+    case "not_saved": return { tone: "danger", baseline: "keep", text: `Not saved: ${o.reason}. Your saved keys are unchanged.` };
     case "unverified":
-      return { tone: "warning", baseline: "stored", title: "Not confirmed",
+      return { tone: "warning", baseline: "stored",
         text: `The keys file was changed but could not be confirmed (${o.reason}). Showing what is saved now - check it before you start farming.` };
-    case "no_answer":
-      return { tone: "info", baseline: "keep", title: "No answer", text: "No answer - checking what is saved..." };
-    case "unchanged":
-      return { tone: "danger", baseline: "keep", title: "Not saved", text: "Not saved. Your saved keys are unchanged." };
+    case "check": return { tone: "info", baseline: "keep", text: "Checking what is saved..." };
+    case "unchanged": return { tone: "danger", baseline: "keep", text: "Not saved. Your saved keys are unchanged." };
     case "changed":
-      return { tone: "warning", baseline: "stored", title: "Saved keys changed",
-        text: "The saved keys changed - showing what is saved. Your other changes are kept as unsaved changes." };
+      return { tone: "warning", baseline: "stored", text: "The saved keys changed - showing what is saved. Your other changes are kept as unsaved changes." };
     case "silent":
-      return { tone: "danger", baseline: "keep", title: "No answer",
-        text: "The bot does not answer. Nothing is confirmed; your changes are kept on this page." };
+      return { tone: "danger", baseline: "keep", text: "The bot does not answer. Nothing is confirmed; your changes are kept on this page." };
   }
 }

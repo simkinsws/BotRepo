@@ -1,12 +1,14 @@
-/* The named item catalog (spec revision 3, 4.1): what a key of the user's game holds, by NAME, with an icon. PREVIEW:
+/* The named item catalog (spec revision 3.3, 4.1): the labels the user gives a key (what they use it for in their game;
+   never a verification of the game's binding), by NAME, with an icon. PREVIEW:
    the real catalog is one JSON in the Python package, pushed to the page once per session (`keys.catalog`); the page
    uses the catalog it RECEIVES, never its own constant. MOCK_CATALOG below stands for such a received catalog: its
    names are placeholders pending the owner's list (A-5) and its icons are the original placeholder glyphs of
-   components/icons.tsx (no game image).
+   components/icons.tsx (no game image). One catalog serves both clients; its version is client-neutral (`items.N`).
 
    Items are LABELS. `suggests` is used only for advisories and the import's "Use as" offers; it never changes what the
-   bot presses. Every entry carries a permanent wire index `n` (1..1295), append-only and never reused: a removed entry
-   stays in the catalog as `retired`. */
+   bot presses. Every entry carries a permanent wire index `n` (1..9999), append-only and never reused: a removed entry
+   stays in the catalog as `retired` (its name and icon are still shown on a key that holds it). An item of the other
+   client stays a label, shown with "(Cosmic)" / "(Classic)". */
 export type ItemKind = "function" | "skill" | "buff" | "potion" | "other";
 export type ItemSuggests = "attack" | "hp_potion" | "mp_potion" | null;
 export type GameClient = "cosmic" | "classic";
@@ -35,7 +37,8 @@ export const KIND_WORD: Readonly<Record<ItemKind, string>> = {
   function: "game function", potion: "potion", skill: "skill", buff: "buff", other: "item",
 };
 export const ID_RULE = /^[a-z][a-z0-9_]{0,23}$/;
-export const MAX_N = 1295;
+export const MAX_N = 9999;
+export const CLIENT_WORD: Readonly<Record<GameClient, string>> = { cosmic: "Cosmic", classic: "Classic" };
 /** the generic entries (no free-text names): shown in the picker's "Other" group */
 export const GENERIC_IDS: readonly string[] = ["other_skill", "other_buff", "other_potion"];
 
@@ -45,7 +48,7 @@ const item = (n: number, id: string, name: string, kind: ItemKind, icon: string,
 
 /** MOCK (preview): stands for the catalog `keys.catalog` would push. Names are placeholders (A-5). */
 export const MOCK_CATALOG: ItemCatalog = {
-  version: "cosmic.3",
+  version: "items.3",
   items: [
     item(1, "attack", "Attack", "function", "sword", "attack"),
     item(2, "jump", "Jump", "function", "jump"),
@@ -67,6 +70,8 @@ export const MOCK_CATALOG: ItemCatalog = {
     item(18, "other_buff", "Other buff", "buff", "sparkles"),
     item(19, "other_potion", "Other potion", "potion", "flask"),
     item(20, "elixir", "Elixir", "other", "potion-gold"),
+    // an item of the other client (a label like any other; listed last in the picker)
+    { ...item(21, "power_guard", "Power Guard", "buff", "skill-shield"), clients: ["classic"] },
   ],
 };
 
@@ -97,8 +102,14 @@ export function catalogProblems(c: ItemCatalog): string[] {
   return out;
 }
 
-/** a catalog item's note in the picker ("reference only", "MP: not used") */
-export function itemNote(x: CatalogItem): string | null {
+/** "(Classic)" for an item of the other client, else null (spec 4.1, 7.4) */
+export const clientLabel = (x: CatalogItem, client: GameClient): string | null =>
+  (x.clients.includes(client) ? null : `(${x.clients.map((c) => CLIENT_WORD[c]).join(" / ")})`);
+
+/** a catalog item's note in the picker ("(Classic)", "reference only", "MP: not used") */
+export function itemNote(x: CatalogItem, client: GameClient = "cosmic"): string | null {
+  const other = clientLabel(x, client);
+  if (other) return other;
   if (x.kind === "skill" || x.kind === "buff") return "reference only";
   if (x.suggests === "mp_potion") return "MP: not used";
   return null;
@@ -106,18 +117,21 @@ export function itemNote(x: CatalogItem): string | null {
 
 export interface ItemGroup { key: string; title: string; items: CatalogItem[] }
 
-/** The picker's groups: game functions, potions, skills, buffs, then "Other" (the generic entries and other items).
-    Retired entries and other clients are never offered. Search by name (or a group title). */
+/** The picker's groups: game functions, potions, skills, buffs, "Other" (the generic entries and other items), then
+    "Other client" (the other client's items, labels like any other; spec 7.3). Retired entries are never offered. Search
+    by name (or a group title). */
 export function searchItems(c: ItemCatalog, query: string, client: GameClient = "cosmic"): ItemGroup[] {
   const q = query.trim().toLowerCase();
   const out: ItemGroup[] = [];
-  const live = c.items.filter((x) => !x.retired && x.clients.includes(client));
+  const offered = c.items.filter((x) => !x.retired);
+  const mine = (x: CatalogItem) => x.clients.includes(client);
   const groups: { key: string; title: string; of: (x: CatalogItem) => boolean }[] = [
-    ...KIND_ORDER.filter((k) => k !== "other").map((k) => ({ key: k, title: KIND_TITLE[k], of: (x: CatalogItem) => x.kind === k && !GENERIC_IDS.includes(x.id) })),
-    { key: "other", title: KIND_TITLE.other, of: (x: CatalogItem) => x.kind === "other" || GENERIC_IDS.includes(x.id) },
+    ...KIND_ORDER.filter((k) => k !== "other").map((k) => ({ key: k, title: KIND_TITLE[k], of: (x: CatalogItem) => mine(x) && x.kind === k && !GENERIC_IDS.includes(x.id) })),
+    { key: "other", title: KIND_TITLE.other, of: (x: CatalogItem) => mine(x) && (x.kind === "other" || GENERIC_IDS.includes(x.id)) },
+    { key: "other-client", title: "Other client", of: (x: CatalogItem) => !mine(x) },
   ];
   for (const g of groups) {
-    const all = live.filter(g.of);
+    const all = offered.filter(g.of);
     const items = !q || g.title.toLowerCase().includes(q) ? all : all.filter((x) => x.name.toLowerCase().includes(q));
     if (items.length) out.push({ key: g.key, title: g.title, items });
   }

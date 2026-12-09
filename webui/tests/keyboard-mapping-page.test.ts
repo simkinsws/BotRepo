@@ -14,11 +14,22 @@ const F = await import("../src/features/keyboard-mapping/state/saveFlow.ts");
 
 const fx = (name: string) => X.previewFixture(`?state=${name}`);
 
-test("every state named in spec 7.7 exists in the preview, plus the picker, the role-key dialog and the wizard", () => {
-  assert.deepEqual([...X.PAGE_STATES], ["loading", "per-map-keys", "saved-character", "calibration-changed", "keys-unreadable", "running",
-    "unsaved", "role-conflict", "advisory-skill-on-attack", "capability-off", "no-map"]);
-  assert.deepEqual([...X.SAVE_STATES], ["saving", "save-verified", "save-step-failed", "save-unverified", "save-refused", "save-not-saved",
-    "save-no-answer", "changed-elsewhere"]);
+test("every state named in spec 7.7 (3.3) exists in the preview, plus the picker, the role-key dialog and the wizard", () => {
+  assert.deepEqual([...X.PAGE_STATES], ["loading", "no-character-profile", "per-map-keys", "saved-character", "calibration-changed",
+    "keys-unreadable", "items-unreadable", "running", "unsaved", "role-conflict", "advisory-skill-on-attack", "item-no-longer-available",
+    "other-client-item", "capability-off", "no-map"]);
+  // 7.7's save states, plus save-earlier-landed (5.5's revision refusal whose check finds the page's own earlier save);
+  // revision 3's save-step-failed no longer exists
+  assert.deepEqual([...X.SAVE_STATES], ["saving", "save-verified", "save-unverified", "save-refused", "save-not-saved", "save-checking",
+    "save-no-answer", "changed-elsewhere", "save-earlier-landed"]);
+  assert.ok(!(X.PREVIEW_STATES as readonly string[]).includes("save-step-failed"));
+  // D-7 decided (c): the skill on the attack key is an advisory, not pending; the refused label shows in the existing
+  // error state (role-conflict: Ctrl labelled Red Potion)
+  const adv = fx("advisory-skill-on-attack").state;
+  const c = K.checkDraft(adv.draft, adv.page.rules, adv.received.catalog);
+  assert.deepEqual([c.errors, c.advisories.map((p) => p.code)], [[], ["attack-on-skill"]]);
+  const rc = fx("role-conflict").state;
+  assert.deepEqual(K.checkDraft(rc.draft, rc.page.rules, rc.received.catalog).errors.map((p) => p.code).sort(), ["attack-label", "role-conflict"]);
   assert.deepEqual([...X.IMPORT_STATES], ["import-source", "import-game-not-connected", "import-file-refused", "import-level1", "import-review",
     "import-suggestions-unavailable"]);
   for (const n of X.PREVIEW_STATES) assert.equal(fx(n).name, n);
@@ -44,14 +55,29 @@ test("page states: each shows what its name says", () => {
   const a = fx("advisory-skill-on-attack").state;
   assert.ok(K.checkDraft(a.draft, a.page.rules, a.received.catalog).advisories.some((x) => x.code.startsWith("attack-on-")));
   assert.equal(fx("capability-off").state.page.status.attack, "off");
+  // A16: no character profile: the page says so and Save is disabled (P0 refuses it anyway)
+  assert.equal(fx("no-character-profile").state.page.profile, false);
+  assert.ok(fx("saved-character").state.page.profile);
+  // A9: items unreadable: the roles and rev as stored, no items; Save writes them anew
+  const iu = fx("items-unreadable").state;
+  assert.deepEqual([iu.saved.items_unreadable, iu.saved.rev, Object.keys(iu.saved.items).length], [true, 7, 0]);
+  // A15: an item no longer available is a notice, never an error; the next Save drops it
+  const g = fx("item-no-longer-available").state;
+  assert.deepEqual(K.checkDraft(g.draft, g.page.rules, g.received.catalog).errors, []);
+  assert.deepEqual(K.unavailableItems(g.draft.items, g.received.catalog).map((x) => x.code), ["KeyX", "IntlBackslash"]);
+  assert.equal(g.selected, "KeyX");
+  // A11 / A18: the other client's item on a key, as a label
+  const o = fx("other-client-item").state;
+  assert.equal(o.draft.items.KeyS, "power_guard");
+  assert.equal(o.selected, "KeyS");
 });
 
 test("save states: each is the page's own classification of one mock reply", () => {
   assert.equal(fx("saving").state.save.phase, "saving");
-  assert.equal(fx("save-no-answer").state.save.phase, "checking");
+  assert.equal(fx("save-checking").state.save.phase, "checking");
   const kinds: Record<string, string> = {
-    "save-verified": "verified", "save-step-failed": "step_failed", "save-unverified": "unverified", "save-refused": "refused",
-    "save-not-saved": "not_saved", "changed-elsewhere": "changed_elsewhere",
+    "save-verified": "verified", "save-unverified": "unverified", "save-refused": "refused", "save-not-saved": "not_saved",
+    "save-no-answer": "silent", "changed-elsewhere": "changed_elsewhere", "save-earlier-landed": "verified",
   };
   for (const [n, kind] of Object.entries(kinds)) {
     const s = fx(n).state.save;
@@ -65,6 +91,14 @@ test("save states: each is the page's own classification of one mock reply", () 
   // refused / not saved: the draft is kept for another Save
   const r = fx("save-refused").state;
   assert.ok(K.diffKeys(r.saved, r.draft).length > 0);
+  // a revision refusal whose check finds the page's own earlier save: confirmed, the draft is the baseline (A5)
+  const e = fx("save-earlier-landed").state;
+  assert.equal(e.save.phase === "done" && F.outcomeText(e.save.outcome).text, "Your earlier save did land (confirmed by reading it back).");
+  assert.equal(K.diffKeys(e.saved, e.draft).length, 0);
+  // changed in another place: nothing written by this Save, the user's draft kept, a load action
+  const c = fx("changed-elsewhere").state;
+  assert.ok(c.save.phase === "done" && F.outcomeText(c.save.outcome).action === "load");
+  assert.ok(K.diffKeys(c.saved, c.draft).length > 0);
 });
 
 test("import states: the source step, its errors, Level 1 and the review", () => {

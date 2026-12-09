@@ -1,5 +1,5 @@
 /* "The bot presses" (spec revision 3, 7.1): the only keys the bot ever presses. Attack and HP potion are KEYS (the
-   item a key holds in the game is a reference label); WHEN each is used comes from page data (Farming switches,
+   user's label on a key is a reference only, never a verification of the game's binding); WHEN each is used comes from page data (Farming switches,
    approvals). Fixed movement and jump keys, the reserved F12 and the unauthorized MP potion are shown, never edited. */
 import { type ChangeEvent } from "react";
 import { Lock, Pencil, PowerOff } from "lucide-react";
@@ -27,7 +27,7 @@ export function BotPressesCard() {
   const hp = whenUsed("hp_potion", page.status);
   const mp = whenUsed("mp_potion", page.status);
   const { errors, advisories } = d.check;
-  const atkErrors = pick(errors, (c) => c === "attack-key");
+  const atkErrors = pick(errors, (c) => c === "attack-key" || c === "attack-label");
   const hpErrors = pick(errors, (c) => c === "hp-key" || c === "hp-level" || c === "role-conflict");
   const conflict = errors.some((p) => p.code === "role-conflict");
   const select = (code: string | null) => code && dispatch({ type: "select", code });
@@ -70,7 +70,7 @@ export function BotPressesCard() {
             <Button size="sm" icon={Pencil} disabled={!!block} tip={block} onClick={() => roleKey("attack")}>Change</Button>
           </span>
           <div className="km-role__notes">
-            <p className="km-role__line">in your game: {attackItem ? <ItemName item={attackItem} kind={false} /> : <span className="km-muted">no item set</span>}</p>
+            <p className="km-role__line">your label: {attackItem ? <ItemName item={attackItem} kind={false} client={page.client} /> : <span className="km-muted">none</span>}</p>
             <p className="km-role__when" data-used={atk.used}>{atk.text}</p>
             {atkErrors.map((p) => <Note key={p.code} tone="danger">{p.text}</Note>)}
             {pick(advisories, (c) => c.startsWith("attack-on-")).map((p) => <Note key={p.code} tone="warning">{p.text}</Note>)}
@@ -90,7 +90,7 @@ export function BotPressesCard() {
           </span>
           <div className="km-role__notes">
             {hpCode ? <>
-              <p className="km-role__line">in your game: {hpItem ? <ItemName item={hpItem} kind={false} /> : <span className="km-muted">no item set</span>}</p>
+              <p className="km-role__line">your label: {hpItem ? <ItemName item={hpItem} kind={false} client={page.client} /> : <span className="km-muted">none</span>}</p>
               <label className="km-role__line km-role__pct">
                 drink below
                 <Input type="number" inputMode="numeric" min={page.rules.minHpPct + 1} max={page.rules.maxHpPct} step={1}

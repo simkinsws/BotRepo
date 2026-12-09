@@ -18,9 +18,9 @@ import { ItemName } from "../components/itemParts";
 
 const WORDS = {
   attack: { title: "Change the attack key", role: "the attack key",
-    what: "The bot presses this key in bursts to attack. Choose the key that holds Attack in your game." },
+    what: "The bot presses this key in bursts to attack. Choose the key you use for Attack in your game." },
   hp_potion: { title: "Change the HP potion key", role: "the HP potion key",
-    what: "The bot presses this key once when HP falls below your level. Choose the key that holds an HP potion in your game." },
+    what: "The bot presses this key once when HP falls below your level. Choose the key you use for an HP potion in your game." },
 } as const;
 
 export function RoleKeyDialog({ role }: { role: "attack" | "hp_potion" }) {
@@ -68,7 +68,7 @@ export function RoleKeyDialog({ role }: { role: "attack" | "hp_potion" }) {
         <Keyboard aria-hidden="true" className="km-rolekey__icon" />
         <span className="km-capture__key">{shown ? keyText(shown) : "Press a key"}</span>
         <span className="km-capture__hint" id="km-rolekey-hint">
-          {shownItem ? <>In your game: <ItemName item={shownItem} kind={false} /></> : "Press a key while this area has the focus, or choose one below."}
+          {shownItem ? <>Your label: <ItemName item={shownItem} kind={false} /></> : "Press a key while this area has the focus, or choose one below."}
         </span>
       </div>
       <div className="km-rolekey__list" role="group" aria-label={`Keys allowed for ${w.role}`}>
@@ -77,14 +77,14 @@ export function RoleKeyDialog({ role }: { role: "attack" | "hp_potion" }) {
           return (
             <button key={name} type="button" className="km-rolekey__key" aria-pressed={name === shown}
               data-current={name === current ? "true" : undefined}
-              {...tip(x ? `In your game: ${x.name}` : "No item set on this key")} onClick={() => { setNote(null); setPicked(name); }}>
+              {...tip(x ? `Your label: ${x.name}` : "No label on this key")} onClick={() => { setNote(null); setPicked(name); }}>
               {keyText(name)}
               {x && <span className="km-rolekey__dot" aria-hidden="true" />}
             </button>
           );
         })}
       </div>
-      <p className="km-meta">Keys with a dot hold an item in your game (as set on this page). The bot cannot use other keys for {w.role}.</p>
+      <p className="km-meta">Keys with a dot have your label on this page. The bot cannot use other keys for {w.role}.</p>
       {note && <AlertBanner tone="warning" icon={TriangleAlert} role="alert"><span>{note}</span></AlertBanner>}
       {clash && (
         <AlertBanner icon={TriangleAlert} role="alert">

@@ -1,10 +1,12 @@
-/* Keyboard Mapping, one-page model (spec revision 3): the item catalog, the character key set (diff, validation,
-   advisories, board states, the bot-use wording), the CANDIDATE wire format (round trip, refusals, worst case under the
-   bridge limit), the save outcomes and their value-by-value verification, the import review and the page reducer.
+/* Keyboard Mapping, one-page model (spec revision 3.3): the item catalog, the character key set (diff, validation,
+   advisories, items no longer available, board states, the bot-use wording), the CANDIDATE wire format (round trip,
+   refusals, worst case under the bridge limit), the save outcomes, the "nothing written" list, the keys.state check and
+   the value-by-value verification, the import review and the page reducer.
    PREVIEW model only: nothing here calls the bridge. Run: npm test. */
 import "./keyboard-mapping.resolve.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 const B = await import("../src/features/keyboard-mapping/state/backendKeys.ts");
 const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
@@ -41,7 +43,8 @@ test("backend key names: the 38 pressable names map one to one onto layout keys"
 // ------------------------------------------------------------------------------------------------ catalog
 test("catalog: consistent, with permanent indices, the generic entries, kind function apart from skill", () => {
   assert.deepEqual(C.catalogProblems(cat), []);
-  assert.equal(cat.version, "cosmic.3");
+  assert.equal(cat.version, "items.3");                                      // client-neutral (4.1)
+  assert.equal(C.MAX_N, 9999);
   for (const id of ["other_skill", "other_buff", "other_potion"]) assert.ok(C.itemsById(cat).has(id), id);
   const byId = C.itemsById(cat);
   assert.deepEqual(["attack", "jump", "pick_up"].map((id) => byId.get(id)!.kind), ["function", "function", "function"]);
@@ -65,18 +68,28 @@ test("catalog: problems are found (duplicate id or n, long id, suggests on the w
   assert.match(C.catalogProblems(noGeneric).join(" "), /other_buff/);
 });
 
-test("catalog search: by name, in the picker's groups, retired entries never offered", () => {
+test("catalog search: by name, in the picker's groups, the other client's items last, retired entries never offered", () => {
   const all = C.searchItems(cat, "");
-  assert.deepEqual(all.map((g) => g.key), ["function", "potion", "skill", "buff", "other"]);
+  assert.deepEqual(all.map((g) => g.key), ["function", "potion", "skill", "buff", "other", "other-client"]);
   assert.deepEqual(all.find((g) => g.key === "other")!.items.map((x) => x.id), ["other_skill", "other_buff", "other_potion", "elixir"]);
+  assert.deepEqual(all.find((g) => g.key === "other-client")!.items.map((x) => x.id), ["power_guard"]);
+  assert.equal(all.find((g) => g.key === "other-client")!.title, "Other client");
   assert.ok(!all.some((g) => g.items.some((x) => x.retired)));
   assert.deepEqual(C.searchItems(cat, "LUCKY").flatMap((g) => g.items.map((x) => x.id)), ["lucky_seven"]);
   assert.deepEqual(C.searchItems(cat, "double").length, 0);                    // retired
   assert.ok(C.searchItems(cat, "potions").every((g) => g.key === "potion"));   // a group title
   assert.deepEqual(C.searchItems(cat, "no such item"), []);
-  assert.equal(C.itemNote(C.itemsById(cat).get("haste")!), "reference only");
-  assert.equal(C.itemNote(C.itemsById(cat).get("blue_potion")!), "MP: not used");
-  assert.equal(C.itemNote(C.itemsById(cat).get("red_potion")!), null);
+  const x = (id: string) => C.itemsById(cat).get(id)!;
+  assert.equal(C.itemNote(x("haste")), "reference only");
+  assert.equal(C.itemNote(x("blue_potion")), "MP: not used");
+  assert.equal(C.itemNote(x("red_potion")), null);
+  // an item of the other client is a label like any other, shown with its client (4.1, 7.3, 7.4)
+  assert.equal(C.itemNote(x("power_guard"), "cosmic"), "(Classic)");
+  assert.equal(C.clientLabel(x("power_guard"), "classic"), null);
+  assert.equal(C.clientLabel(x("haste"), "classic"), "(Cosmic)");
+  const classic = C.searchItems(cat, "", "classic");
+  assert.deepEqual(classic.find((g) => g.key === "buff")!.items.map((i) => i.id), ["power_guard"]);
+  assert.ok(classic.find((g) => g.key === "other-client")!.items.some((i) => i.id === "haste"));
 });
 
 // ------------------------------------------------------------------------------------------------ diff
@@ -89,13 +102,16 @@ test("diff: roles first, then items in layout order; describeChange words", () =
 });
 
 // ------------------------------------------------------------------------------------------------ validation
-test("validation: the stored mock is valid; F12, unknown or retired items and role keys outside page data are errors", () => {
+test("validation: the stored mock is valid; F12 and role keys outside page data are errors; unavailable items are not", () => {
   assert.deepEqual(K.checkDraft(draft0(), rules, cat), { errors: [], advisories: [] });
   const codes = (d: Draft) => K.checkDraft(d, rules, cat).errors.map((p) => p.code);
   assert.deepEqual(codes(K.withItem(draft0(), "F12", "haste")), ["reserved"]);
-  assert.deepEqual(codes(K.withItem(draft0(), "KeyQ", "no_such_item")), ["unknown-item"]);
-  assert.deepEqual(codes(K.withItem(draft0(), "KeyQ", "double_stab")), ["retired-item"]);
-  assert.deepEqual(codes({ ...draft0(), attack_key: "alt" }), ["attack-key"]);          // alt is refused for combat
+  // an unknown or retired item, or a code not on this keyboard, never blocks Save (A15): the next Save drops it
+  assert.deepEqual(codes(K.withItem(draft0(), "KeyQ", "no_such_item")), []);
+  assert.deepEqual(codes(K.withItem(draft0(), "KeyQ", "double_stab")), []);
+  assert.deepEqual(codes(K.withItem(draft0(), "IntlBackslash", "haste")), []);
+  // alt is refused for combat; L Alt is also labelled Jump, which is not an attack label (D-7 (c))
+  assert.deepEqual(codes({ ...draft0(), attack_key: "alt" }), ["attack-key", "attack-label"]);
   assert.deepEqual(codes({ ...draft0(), hp_potion_key: "ctrl" }), ["role-conflict"]);   // one reason naming both roles
   assert.deepEqual(codes({ ...draft0(), hp_potion_key: "alt" }), ["hp-key"]);
   assert.deepEqual(codes({ ...draft0(), hp_potion_pct: 30 }), ["hp-level"]);            // must be ABOVE the 30 % stop
@@ -105,16 +121,64 @@ test("validation: the stored mock is valid; F12, unknown or retired items and ro
   assert.deepEqual(K.checkDraft(draft0(), narrow, cat).errors.map((p) => p.code), ["attack-key"]);
 });
 
-test("advisories (spec 3): worded from the game's side, never blocking", () => {
+test("the attack key's label (D-7 (c), the same rule as P0): none, Attack or a skill; anything else blocks Save", () => {
   const on = (d: Draft) => K.checkDraft(d, rules, cat);
+  // allowed: no label, the function Attack, a skill (with the advisory), Other skill; a retired skill is dropped by the
+  // next Save (A15), so it is neither an advisory nor an error
+  assert.deepEqual(on(K.withItem(draft0(), "ControlLeft", null)), { errors: [], advisories: [] });
+  assert.deepEqual(on(K.withItem(draft0(), "ControlLeft", "attack")), { errors: [], advisories: [] });
   const skill = on(K.withItem(draft0(), "ControlLeft", "lucky_seven"));
   assert.deepEqual(skill.errors, []);
-  assert.deepEqual(skill.advisories.map((p) => p.text),
-    ["In your game L Ctrl holds Lucky Seven. The bot presses L Ctrl in bursts like a basic attack; it does not manage skills, cooldowns or MP."]);
-  assert.match(on(K.withItem(draft0(), "ControlLeft", "haste")).advisories[0].text, /holds Haste: each attack press would cast it\./);
-  assert.match(on({ ...draft0(), hp_potion_key: "insert" }).advisories[0].text, /Insert holds Blue Potion, not an HP potion/);
-  assert.match(on(K.withItem(draft0(), "AltLeft", "pick_up")).advisories[0].text, /L Alt holds Pick up\. The bot jumps with L Alt\./);
-  assert.deepEqual(on(K.withItem(draft0(), "ControlLeft", null)).advisories, []);       // no item: nothing to compare
+  assert.deepEqual(skill.advisories.map((p) => [p.code, p.text]), [["attack-on-skill",
+    "You labelled L Ctrl as Lucky Seven (skill). The bot presses L Ctrl in bursts as its basic attack. It does not manage skill cooldowns, MP or other skill behaviour."]]);
+  assert.deepEqual(on(K.withItem(draft0(), "ControlLeft", "other_skill")).errors, []);
+  assert.deepEqual(on(K.withItem(draft0(), "ControlLeft", "double_stab")), { errors: [], advisories: [] });
+  // refused: a potion, a buff, another function, kind "other"; each names the label, its kind and what a press would do
+  const err = (id: string) => on(K.withItem(draft0(), "ControlLeft", id)).errors;
+  assert.deepEqual(err("red_potion").map((p) => [p.code, p.keys, p.text]), [["attack-label", ["ControlLeft"],
+    "The attack key is labelled Red Potion (potion): each attack press would drink one instead of attacking. Label it Attack or a skill, or clear the label."]]);
+  assert.match(err("haste")[0].text, /^The attack key is labelled Haste \(buff\): each attack press would cast it instead of attacking\./);
+  assert.match(err("other_buff")[0].text, /labelled Other buff \(buff\)/);
+  assert.match(err("pick_up")[0].text, /^The attack key is labelled Pick up \(game function\): each attack press would use it instead/);
+  assert.match(err("elixir")[0].text, /labelled Elixir \(item\): each attack press would use it/);
+  assert.match(err("power_guard")[0].text, /labelled Power Guard \(buff\)/);                // the other client's item too
+  assert.ok(!K.checkDraft(K.withItem(draft0(), "ControlLeft", "red_potion"), rules, cat).advisories.length);
+});
+
+test("advisories (spec 3, owner wording rule): worded as the user's label, never blocking", () => {
+  const on = (d: Draft) => K.checkDraft(d, rules, cat);
+  const hp = on({ ...draft0(), hp_potion_key: "insert" });
+  assert.deepEqual(hp.errors, []);
+  assert.match(hp.advisories[0].text, /^You labelled Insert as Blue Potion, not an HP potion\./);
+  assert.equal(on(K.withItem(draft0(), "AltLeft", "pick_up")).advisories[0].text, "You labelled L Alt as Pick up. The bot jumps with L Alt.");
+});
+
+test("items no longer available (A15): shown, listed in the diff first, dropped by the next Save, never blocking", () => {
+  const gone = M.MOCK_GONE;                                                  // X: retired Double Stab; a key not on this keyboard
+  assert.deepEqual(K.unavailableItems(gone.items, cat), [
+    { code: "KeyX", id: "double_stab", why: "item" }, { code: "IntlBackslash", id: "haste", why: "key" }]);
+  assert.deepEqual(K.unavailableItems({ KeyQ: "no_such_item", F12: "haste" }, cat), [{ code: "KeyQ", id: "no_such_item", why: "item" }]);
+  const d = K.draftOf(gone);
+  const kept = K.keptDraft(d, cat);
+  assert.equal(kept.items.KeyX, undefined);
+  assert.equal(kept.items.IntlBackslash, undefined);
+  assert.equal(kept.items.KeyA, "lucky_seven");
+  const clean = draft0();
+  assert.equal(K.keptDraft(clean, cat), clean);                              // nothing to drop: the same object
+  // the next Save's changes, against the stored set: both drops, in the unsaved diff, with their reason
+  const ch = K.diffKeys(gone, kept);
+  assert.deepEqual(ch.map((c) => K.describeChange(c, cat)),
+    ["X: Double Stab (no longer available) → none", "IntlBackslash (not on this keyboard): Haste → none"]);
+  assert.equal(K.describeChange({ kind: "item", code: "KeyQ", from: "no_such_item", to: null }, cat), "Q: no_such_item (no longer available) → none");
+  // the board: a neutral icon and the item's name, marked as changed (the next Save drops it)
+  const v = K.keyViews(d, gone, rules, cat, K.checkDraft(d, rules, cat));
+  assert.deepEqual([v.get("KeyX")!.cat, v.get("KeyX")!.iconId, v.get("KeyX")!.changed], ["unavailable", K.UNAVAILABLE_ICON, true]);
+  assert.match(v.get("KeyX")!.tip, /your label Double Stab is no longer available · the next Save drops it/);
+  // the wire: what is sent has no unavailable item; a retired item alone would be encoded as 0
+  const a = E.buildSaveArgs(kept, gone.rev, R);
+  assert.ok(a.ok && a.value.items[R.layout.codes.indexOf("KeyX")] === 0);
+  const raw = E.encodeItems(d.items, R);
+  assert.ok(raw.ok && raw.value[R.layout.codes.indexOf("KeyX")] === 0);
 });
 
 // ------------------------------------------------------------------------------------------------ board and words
@@ -143,6 +207,11 @@ test("board states: roles, fixed keys, F12, reference items, free keys and keys 
   assert.deepEqual(["Digit1", "KeyX"].map((c) => w.get(c)!.changed), [true, true]);
   const bad = { ...draft0(), hp_potion_key: "ctrl" };
   assert.equal(K.keyViews(bad, saved, rules, cat, K.checkDraft(bad, rules, cat)).get("ControlLeft")!.conflict, true);
+  // an item of the other client: its icon and colour, and its client in the words
+  const o = K.draftOf(M.MOCK_OTHER_CLIENT);
+  const ov = K.keyViews(o, M.MOCK_OTHER_CLIENT, rules, cat, K.checkDraft(o, rules, cat), "cosmic");
+  assert.deepEqual([ov.get("KeyS")!.visual, ov.get("KeyS")!.cat, ov.get("KeyS")!.iconId], ["item", "buffs", "skill-shield"]);
+  assert.match(ov.get("KeyS")!.tip, /Power Guard \(Classic\) · reference only/);
 });
 
 test("bot-use words: the attack key is a KEY, items never claim a use, WHEN comes from page data", () => {
@@ -156,7 +225,7 @@ test("bot-use words: the attack key is a KEY, items never claim a use, WHEN come
   assert.equal(K.botUseText("ControlLeft", d, rules, { ...s, attack: "off" }, cat, false),
     "The bot presses L Ctrl in bursts to attack. What L Ctrl does is set in your game.");
   assert.equal(K.botUseText("Delete", d, rules, s, cat, false), `The bot presses Delete once when HP falls below ${d.hp_potion_pct} %.`);
-  assert.equal(t("KeyA"), "Reference only: the bot does not press A. The bot never uses skills or buffs.");
+  assert.equal(t("KeyA"), "Reference only: the bot does not press A.");          // "never uses skills" is withdrawn (owner)
   assert.equal(t("KeyZ"), "Reference only: the bot does not press Z.");
   assert.equal(t("KeyI"), "The bot never presses this key.");
   assert.match(t("F12"), /Emergency stop; never assignable/);
@@ -165,7 +234,7 @@ test("bot-use words: the attack key is a KEY, items never claim a use, WHEN come
 });
 
 // ------------------------------------------------------------------------------------------------ candidate wire format
-test("wire format: 206 characters over ansi104.1, catalog index n, round trip with the RECEIVED table", () => {
+test("wire format: a JSON list of 103 whole numbers over ansi104.1, catalog index n, round trip with the RECEIVED table", () => {
   assert.equal(R.layout.version, "ansi104.1");
   assert.equal(R.layout.codes.length, 103);
   assert.ok(!R.layout.codes.includes("F12"));
@@ -175,38 +244,53 @@ test("wire format: 206 characters over ansi104.1, catalog index n, round trip wi
   assert.ok(args.ok);
   if (!args.ok) return;
   assert.deepEqual(Object.keys(args.value), E.SAVE_ARG_KEYS);
-  assert.equal(args.value.items.length, 206);
-  const ctrl = R.layout.codes.indexOf("ControlLeft");
-  assert.equal(args.value.items.slice(ctrl * 2, ctrl * 2 + 2), "01");          // Attack is n 1
-  const n9 = R.layout.codes.indexOf("Numpad9");
-  assert.equal(args.value.items.slice(n9 * 2, n9 * 2 + 2), (19).toString(36).padStart(2, "0"));
+  assert.ok(Array.isArray(args.value.items));
+  assert.equal(args.value.items.length, 103);
+  assert.ok(args.value.items.every((n) => Number.isInteger(n) && n >= 0 && n <= C.MAX_N));
+  assert.equal(args.value.items[R.layout.codes.indexOf("ControlLeft")], 1);    // Attack is n 1
+  assert.equal(args.value.items[R.layout.codes.indexOf("Numpad9")], 19);
   const back = E.parseSaveArgs(args.value, R);
   assert.ok(back.ok);
   if (back.ok) { assert.ok(K.sameKeys(back.value, d)); assert.equal(back.value.base_rev, 7); }
+  // it survives the bridge's JSON text unchanged
+  const parsed = E.parseSaveArgs(JSON.parse(JSON.stringify(args.value)), R);
+  assert.ok(parsed.ok && K.sameKeys(parsed.value, d));
   const none = E.encodeItems({}, R);
-  assert.ok(none.ok && none.value === "0".repeat(206));
-  // another received order gives another string for the same keys, and decodes back to the same keys
+  assert.ok(none.ok && none.value.length === 103 && none.value.every((n) => n === 0));
+  // another received order gives another list for the same keys, and decodes back to the same keys
   const rev = { ...R, layout: { ...R.layout, codes: [...R.layout.codes].reverse() } };
   const other = E.encodeItems(d.items, rev);
-  assert.ok(other.ok && args.value.items !== other.value);
+  assert.ok(other.ok && JSON.stringify(args.value.items) !== JSON.stringify(other.value));
   const again = other.ok ? E.decodeItems(other.value, rev) : null;
   assert.ok(again?.ok && K.sameKeys({ ...d, items: again.value }, d));
 });
 
-test("wire format refusals: length, alphabet, unknown or retired index, versions, F12, exact fields", () => {
+test("wire format refusals: length, types, range, unknown or retired index, versions, F12, exact fields", () => {
   assert.equal(E.encodeItems({ F12: "haste" }, R).ok, false);
-  assert.equal(E.encodeItems({ KeyQ: "nope" }, R).ok, false);
-  assert.equal(E.encodeItems({ KeyQ: "double_stab" }, R).ok, false);             // retired
-  assert.equal(E.encodeItems({ NotAKey: "haste" }, R).ok, false);
-  assert.match((E.decodeItems("00", R) as { error: string }).error, /exactly 206/);
-  assert.match((E.decodeItems("Z".repeat(206), R) as { error: string }).error, /0-9 and a-z/);
-  assert.match((E.decodeItems("zz" + "0".repeat(204), R) as { error: string }).error, /index 1295 is not in catalog/);
-  assert.match((E.decodeItems("0d" + "0".repeat(204), R) as { error: string }).error, /index 13 is retired/);
+  // a retired or unknown item and a code not in the layout are not refused: they become 0 / are left out (5.3)
+  for (const items of [{ KeyQ: "nope" }, { KeyQ: "double_stab" }, { NotAKey: "haste" }]) {
+    const e = E.encodeItems(items, R);
+    assert.ok(e.ok && e.value.every((n) => n === 0), JSON.stringify(items));
+  }
+  const zeros = (): unknown[] => Array(103).fill(0);
+  const err = (a: unknown) => (E.decodeItems(a, R) as { error: string }).error;
+  const at0 = (x: unknown) => { const a = zeros(); a[0] = x; return a; };
+  assert.match(err([0, 0]), /exactly 103 entries/);
+  assert.match(err("0".repeat(206)), /exactly 103 entries/);                   // revision 3's string is refused
+  assert.match(err(at0(true)), /entry 0 is not a whole number/);              // no boolean
+  assert.match(err(at0(1.5)), /entry 0 is not a whole number/);               // no float
+  assert.match(err(at0("1")), /entry 0 is not a whole number/);
+  assert.match(err(at0(-1)), /entry 0 is not a whole number/);
+  assert.match(err(at0(10000)), /entry 0 is not a whole number 0-9999/);
+  assert.match(err(at0(9999)), /index 9999 is not in catalog/);
+  assert.match(err(at0(13)), /index 13 is retired/);
+  assert.ok(E.decodeItems(at0(21), R).ok);                                   // the other client's item is a label like any other
   const args = E.buildSaveArgs(draft0(), 7, R);
   assert.ok(args.ok);
   if (!args.ok) return;
   assert.equal(E.parseSaveArgs({ ...args.value, layout: "iso105.1" }, R).ok, false);
-  assert.equal(E.parseSaveArgs({ ...args.value, catalog: "cosmic.2" }, R).ok, false);
+  assert.equal(E.parseSaveArgs({ ...args.value, catalog: "items.2" }, R).ok, false);
+  assert.equal(E.parseSaveArgs({ ...args.value, base_rev: true }, R).ok, false);
   assert.equal(E.parseSaveArgs({ ...args.value, extra: 1 }, R).ok, false);
   assert.equal(E.parseSaveArgs({ ...args.value, target: "map" }, R).ok, false);
   // a received table the board does not match: Save is disabled (the page is out of date)
@@ -214,23 +298,21 @@ test("wire format refusals: length, alphabet, unknown or retired index, versions
   assert.match(E.layoutProblems({ version: "ansi104.2", codes: R.layout.codes.slice(1) }).join(" "), /missing from the layout table/);
 });
 
-test("wire format: the spec's worst case stays within its 427 characters, far under the bridge's 2000", () => {
-  // spec 5.3: id 9007199254740991, base_rev 999999999, both keys pagedown, catalog cosmic.9999, every cell at the
-  // highest index (zz = 1295)
-  const big = { version: "cosmic.9999", items: Array.from({ length: C.MAX_N }, (_, i) =>
+test("wire format: the spec's worst case is 733 characters, far under the bridge's 2000", () => {
+  // spec 5.3 [M]: id 9007199254740991, base_rev 999999999, every entry 9999, both keys pagedown, catalog items.9999
+  const big = { version: "items.9999", items: Array.from({ length: C.MAX_N }, (_, i) =>
     ({ n: i + 1, id: `item_${i + 1}`, name: `Item ${i + 1}`, kind: "skill" as const, icon: "zap", suggests: null, clients: ["cosmic" as const] })) };
   const r = { layout: R.layout, catalog: big };
   const items = Object.fromEntries(R.layout.codes.map((c) => [c, `item_${C.MAX_N}`]));
   const args = E.buildSaveArgs({ attack_key: "pagedown", hp_potion_key: "pagedown", hp_potion_pct: 50, items }, 999999999, r);
   assert.ok(args.ok);
   if (!args.ok) return;
-  assert.equal(args.value.items, "zz".repeat(103));
+  assert.deepEqual(args.value.items, Array(103).fill(9999));
   const body = E.commandBody(Number.MAX_SAFE_INTEGER, args.value);
-  // 424 as the page's JSON.stringify sends it with a whole-number level; the spec's 427 (wc -c) presumably adds a
-  // newline and a decimal level ("50.0"); a level like 94.5 adds 2: still within 427
-  assert.equal(body.length, 424);
+  // 731 as the page's JSON.stringify sends it with a whole-number level ("50"); a level like 94.5 gives the spec's 733
+  assert.equal(body.length, 731);
   const decimal = E.commandBody(Number.MAX_SAFE_INTEGER, { ...args.value, hp_potion_pct: 94.5 });
-  assert.ok(decimal.length <= 427, `${decimal.length}`);
+  assert.equal(decimal.length, 733);
   assert.equal(CMD_MAX_LEN, 2000);
   // the bridge's own sender accepts it (a recording writer: nothing leaves the test)
   const lines: string[] = [];
@@ -250,38 +332,63 @@ const argsFor = (d: Draft, base = saved) => {
 };
 const run = (mode: Parameters<typeof M.mockReply>[1], d = M.unsavedDraft()) => {
   const r = M.mockReply(argsFor(d), mode, saved);
-  let out = F.classifyReply(r.reply, ctxFor(d));
-  if (out.kind === "no_answer") out = F.classifyRecheck(r.after, ctxFor(d));
-  return out;
+  const out = F.classifyReply(r.reply, ctxFor(d));
+  return out.kind === "check" ? F.classifyRecheck(r.after, ctxFor(d), out) : out;
 };
 
 test("save outcomes: every mock reply is classified, with the words of spec 5.4 / 5.5", () => {
   const kinds = M.MOCK_SAVES.map((o) => [o.value, run(o.value).kind]);
-  assert.deepEqual(kinds, [["verified", "verified"], ["step-failed", "step_failed"], ["unverified", "unverified"],
-    ["refused", "refused"], ["not-saved", "not_saved"], ["no-answer", "unchanged"], ["no-answer-saved", "verified"],
-    ["no-answer-silent", "silent"], ["changed-elsewhere", "changed_elsewhere"]]);
+  assert.deepEqual(kinds, [["verified", "verified"], ["unverified", "unverified"], ["refused", "refused"], ["not-saved", "not_saved"],
+    ["unknown", "unchanged"], ["no-answer", "unchanged"], ["no-answer-saved", "verified"], ["no-answer-silent", "silent"],
+    ["changed-elsewhere", "changed_elsewhere"], ["earlier-landed", "verified"]]);
+  assert.deepEqual(run("earlier-landed"), { kind: "verified", rev: 8, afterCheck: true, earlier: true });
   const w = (o: Parameters<typeof F.outcomeText>[0]) => F.outcomeText(o);
   assert.equal(w({ kind: "verified", rev: 8 }).text, "Saved and confirmed for your character - used on every map.");
   assert.equal(w({ kind: "verified", rev: 8, afterCheck: true }).text, "Saved (confirmed by reading it back).");
+  assert.equal(w({ kind: "verified", rev: 8, afterCheck: true, earlier: true }).text, "Your earlier save did land (confirmed by reading it back).");
   assert.equal(w({ kind: "refused", reason: "x" }).text, "Not saved: x. Nothing was written.");
-  assert.equal(w({ kind: "not_saved", reason: "the disk is full" }).text,
-    "Not saved: the file could not be written (the disk is full). Your saved keys are unchanged.");
+  assert.equal(w({ kind: "not_saved", reason: "the disk is full" }).text, "Not saved: the disk is full. Your saved keys are unchanged.");
   assert.equal(w({ kind: "unverified", reason: "r" }).text,
     "The keys file was changed but could not be confirmed (r). Showing what is saved now - check it before you start farming.");
-  assert.equal(w({ kind: "step_failed", rev: 8, sessionKey: "z" }).text,
-    "Saved and confirmed. The bot's current attack key is still Z, so Start will refuse until it matches: reopen the map or restart MS Farm Bot.");
-  assert.equal(w({ kind: "no_answer" }).text, "No answer - checking what is saved...");
+  assert.equal(w({ kind: "check", why: "unknown" }).text, "Checking what is saved...");
   assert.equal(w({ kind: "unchanged" }).text, "Not saved. Your saved keys are unchanged.");
   assert.equal(w({ kind: "silent" }).text, "The bot does not answer. Nothing is confirmed; your changes are kept on this page.");
-  assert.match(w({ kind: "changed_elsewhere", rev: 9 }).text, /^The keys were changed in another place\./);
+  assert.equal(w({ kind: "changed_elsewhere", rev: 9 }).text, "The keys were changed in another place. Nothing was written by this Save.");
   assert.equal(w({ kind: "changed_elsewhere", rev: 9 }).action, "load");
-  // "nothing written" only before the commit; never "save part of them first"
-  for (const o of [{ kind: "step_failed", rev: 8, sessionKey: "z" }, { kind: "unverified", reason: "r" }, { kind: "verified", rev: 8 }] as const) {
+  // "nothing written" only for a refusal before the commit; never "save part of them first"
+  for (const o of [{ kind: "unverified", reason: "r" }, { kind: "verified", rev: 8 }, { kind: "check", why: "unknown" }, { kind: "changed" }] as const) {
     assert.doesNotMatch(w(o).text, /nothing (was )?written/i);
   }
   for (const m of M.MOCK_SAVES) assert.doesNotMatch(F.outcomeText(run(m.value)).text, /part of them|first/i);
-  assert.deepEqual(["verified", "step_failed", "unverified", "refused", "changed"].map((k) => w({ kind: k, rev: 1, reason: "r", sessionKey: "z" } as never).baseline),
-    ["draft", "draft", "stored", "keep", "stored"]);
+  assert.deepEqual(["verified", "unverified", "refused", "changed", "check"].map((k) => w({ kind: k, rev: 1, reason: "r", why: "unknown" } as never).baseline),
+    ["draft", "stored", "keep", "stored", "keep"]);
+});
+
+test("save replies: 'nothing written' only for the pinned refusals; everything else is checked (5.5, A3 / A17)", () => {
+  const d = M.unsavedDraft();
+  const c = (reply: F.SaveReply) => F.classifyReply(reply, ctxFor(d));
+  // the bridge's id-carrying pre-handler refusals and the page's own: refused, nothing written
+  for (const t of ["command not allowed: keys.save", "open a map first", "a question is open - answer it first", "too long", "could not send"]) {
+    assert.deepEqual(c({ ok: false, detail: t }), { kind: "refused", reason: t }, t);
+  }
+  // anything else is unknown: "Checking what is saved..." and the stored set decides
+  for (const reply of [{ ok: false, detail: "failed: OSError" }, { ok: false, detail: "no reply from the app" }, { ok: false, detail: "something new" },
+    { ok: true, detail: "not JSON" }, { ok: true, detail: JSON.stringify({ outcome: "saved_step_failed" }) },
+    { ok: false, detail: JSON.stringify({ outcome: "verified" }) }, { ok: true, detail: JSON.stringify({ outcome: "refused", reason: "r" }) }]) {
+    assert.deepEqual(c(reply), { kind: "check", why: "unknown" }, JSON.stringify(reply));
+  }
+  assert.deepEqual(c(null), { kind: "check", why: "no_answer" });
+  // a revision refusal is checked first too (A5): the page's own earlier save may have landed
+  assert.deepEqual(c({ ok: false, detail: JSON.stringify({ outcome: "refused", reason: "r", stored_rev: 9 }) }), { kind: "check", why: "revision", storedRev: 9 });
+  assert.deepEqual(c({ ok: false, detail: JSON.stringify({ outcome: "refused", reason: "r", stored_rev: 7 }) }), { kind: "refused", reason: "r" });
+  assert.equal(F.PRE_HANDLER_REFUSALS.length, 4);
+  assert.equal(F.SAVE_TIMEOUT_MS, 10000);
+  // the list against the texts as they are written today (read only): the bridge's id-carrying refusals and the page's own
+  const bridge = fs.readFileSync("../msbot/ui/command_bridge.py", "utf8");
+  for (const t of ["open a map first", "a question is open - answer it first"]) assert.ok(bridge.includes(`Rejected("${t}")`), t);
+  assert.ok(bridge.includes(`Rejected(f"${F.PRE_HANDLER_PREFIX}`));
+  const core = fs.readFileSync("src/bridge/core.ts", "utf8");
+  for (const t of ["too long", "could not send"]) assert.ok(core.includes(`detail: "${t}"`), t);
 });
 
 test("save verification: one differing value in a verified reply is NOT saved (never a count)", () => {
@@ -293,34 +400,38 @@ test("save verification: one differing value in a verified reply is NOT saved (n
   assert.deepEqual(send({}), { kind: "verified", rev: 8 });
   // the same number of items, one of them another item (Digit1: White -> Orange Potion, n 9 -> 8)
   const i = R.layout.codes.indexOf("Digit1");
-  const swapped = v.items.slice(0, i * 2) + "08" + v.items.slice(i * 2 + 2);
-  assert.equal(swapped.replace(/00/g, "").length, v.items.replace(/00/g, "").length);
+  const swapped = [...v.items];
+  swapped[i] = 8;
+  assert.equal(swapped.filter((n: number) => n).length, v.items.filter((n: number) => n).length);
   assert.deepEqual(send({ items: swapped }), { kind: "unverified", reason: "the saved items differ from your keys" });
+  assert.equal(send({ items: v.items.slice(1) }).kind, "unverified");
   assert.equal(send({ rev: 9 }).kind, "unverified");
   assert.equal(send({ hp_potion_pct: 50 }).kind, "unverified");
-  assert.equal(send({ catalog: "cosmic.2" }).kind, "unverified");
+  assert.equal(send({ catalog: "items.2" }).kind, "unverified");
   assert.equal(send({ layout: "ansi104.0" }).kind, "unverified");
-  assert.equal(send({ session_attack_key: "z" }).kind, "unverified");          // verified needs the session key in step
-  assert.equal(F.classifyReply({ ok: true, detail: JSON.stringify({ ...v, outcome: "saved_step_failed", session_attack_key: "z" }) }, ctxFor(d)).kind, "step_failed");
-  // a plain-text bridge refusal: before the handler, nothing written
-  assert.deepEqual(F.classifyReply({ ok: false, detail: "too long" }, ctxFor(d)), { kind: "refused", reason: "too long" });
   // the new baseline is the re-read set
   const stored = F.storedOf(v, R, saved.first_from)!;
   assert.ok(K.sameKeys(stored, d));
   assert.equal(stored.rev, 8);
 });
 
-test("save after no answer: the stored set decides", () => {
+test("the keys.state check: the stored set decides an unknown reply, no reply and a revision refusal (5.5, A5)", () => {
   const d = M.unsavedDraft();
   const written = { ...saved, ...d, rev: 8 };
-  assert.deepEqual(F.classifyRecheck(written, ctxFor(d)), { kind: "verified", rev: 8, afterCheck: true });
-  assert.deepEqual(F.classifyRecheck({ ...written, session_attack_key: "z" }, ctxFor(d)),
-    { kind: "step_failed", rev: 8, sessionKey: "z", afterCheck: true });
-  assert.equal(F.classifyRecheck(saved, ctxFor(d)).kind, "unchanged");
-  assert.equal(F.classifyRecheck(null, ctxFor(d)).kind, "silent");
-  assert.equal(F.classifyRecheck({ ...written, items: {} }, ctxFor(d)).kind, "changed");
-  assert.equal(F.classifyRecheck(M.MOCK_ELSEWHERE, ctxFor(d)).kind, "changed");
-  // replacing an unreadable file (base_rev -1) writes revision 1 [I, open point]
+  const why = { why: "no_answer" } as const;
+  assert.deepEqual(F.classifyRecheck(written, ctxFor(d), why), { kind: "verified", rev: 8, afterCheck: true });
+  assert.equal(F.classifyRecheck(saved, ctxFor(d), why).kind, "unchanged");
+  assert.equal(F.classifyRecheck(null, ctxFor(d), why).kind, "silent");
+  assert.equal(F.classifyRecheck({ ...written, items: {} }, ctxFor(d), why).kind, "changed");
+  assert.equal(F.classifyRecheck(M.MOCK_ELSEWHERE, ctxFor(d), why).kind, "changed");
+  // a revision refusal: the page's own earlier save landed only if the stored set is the draft at next_rev(base)
+  const rv = (state: typeof saved | null, storedRev: number) => F.classifyRecheck(state, ctxFor(d), { why: "revision", storedRev });
+  assert.deepEqual(rv(written, 8), { kind: "verified", rev: 8, afterCheck: true, earlier: true });
+  assert.deepEqual(rv(M.MOCK_ELSEWHERE, 9), { kind: "changed_elsewhere", rev: 9 });
+  assert.equal(rv({ ...written, rev: 9 }, 9).kind, "changed_elsewhere");          // the draft, but written twice: not this one
+  assert.equal(rv({ ...written, hp_potion_pct: 45 }, 8).kind, "changed_elsewhere");
+  assert.equal(rv(null, 9).kind, "silent");
+  // next_rev(base) = max(base, 0) + 1: after an unreadable file (-1) the new file is rev 1, never 0 (5.3)
   assert.equal(F.nextRev(-1), 1);
   assert.equal(F.nextRev(0), 1);
   assert.equal(F.nextRev(7), 8);
@@ -416,8 +527,10 @@ test("page: a confirmed save becomes the baseline; not confirmed shows the store
   const ok = P.keysReducer(s, { type: "save/done", outcome: { kind: "verified", rev: 8 }, stored: written });
   assert.equal(ok.saved.rev, 8);
   assert.ok(K.sameKeys(ok.saved, ok.draft));
-  const step = P.keysReducer(s, { type: "save/done", outcome: { kind: "step_failed", rev: 8, sessionKey: "z" }, stored: written });
-  assert.equal(step.saved.rev, 8);
+  const earlier = P.keysReducer(s, { type: "save/done", outcome: { kind: "verified", rev: 8, afterCheck: true, earlier: true }, stored: written });
+  assert.ok(K.sameKeys(earlier.saved, earlier.draft));                       // the earlier save becomes the baseline (A5)
+  const elsewhere = P.keysReducer(s, { type: "save/done", outcome: { kind: "changed_elsewhere", rev: 9 } });
+  assert.deepEqual([elsewhere.draft, elsewhere.saved], [d, saved]);           // nothing loaded until the user asks
   const odd = { ...written, hp_potion_pct: 45 };
   const unv = P.keysReducer(s, { type: "save/done", outcome: { kind: "unverified", reason: "r" }, stored: odd });
   assert.equal(unv.saved, odd);

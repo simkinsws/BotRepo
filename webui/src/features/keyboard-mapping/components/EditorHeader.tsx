@@ -33,8 +33,8 @@ export function EditorHeader({ variant }: { variant: "page" | "wizard" }) {
     return (
       <div className="km-editor__head" data-variant="wizard">
         <p className="km-editor__lead">
-          Your character's keys - used on every map. Pick what your game has on each key; the bot presses only the keys
-          under "The bot presses".
+          Your character's keys - used on every map. Label each key with what you use it for in your game; the bot presses
+          only the keys under "The bot presses".
         </p>
         {importButton}
       </div>

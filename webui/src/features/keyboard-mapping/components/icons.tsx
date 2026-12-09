@@ -3,8 +3,8 @@
    <IconDefs/> (mounted at the module root), so every illustration references the same definitions. */
 import { memo } from "react";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronsUp, FlaskConical, Hand, Lock, MessageCircle, Monitor, Move, Package, Pause,
-  Play, Settings, Sparkles, Sword, Swords, Zap, type LucideIcon,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, BookOpen, ChevronsUp, FlaskConical, Hand, Lock, MessageCircle, Monitor, Move, Package,
+  Pause, Play, Settings, Sparkles, Sword, Swords, Zap, type LucideIcon,
 } from "lucide-react";
 import type { KeyboardCategory } from "../keyboardMapping.types";
 
@@ -13,6 +13,8 @@ const LUCIDE: Record<string, LucideIcon> = {
   sword: Sword, swords: Swords, hand: Hand, play: Play, pause: Pause, settings: Settings, monitor: Monitor, lock: Lock,
   // the item catalog's generic and game-shortcut placeholders (revision 2)
   zap: Zap, sparkles: Sparkles, flask: FlaskConical, backpack: Package, book: BookOpen, chat: MessageCircle,
+  // a stored item the catalog no longer offers (characterKeys.UNAVAILABLE_ICON): neutral
+  "no-longer-available": Ban,
 };
 
 export const CATEGORY_ICON: Record<KeyboardCategory, LucideIcon> = {
