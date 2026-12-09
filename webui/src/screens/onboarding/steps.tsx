@@ -16,7 +16,7 @@ import type { AppInfo } from "@/bridge/types";
 import { MapChooser } from "@/screens/chooser";
 import { KeysEditorHost, useLeaveWithoutSaving } from "@/screens/keyboard";
 import { useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
-import { F12_RESERVED, PART_EXAMPLES, STEP_IDS, STEP_TITLES, customerItem, itemsOf, type ObState, type StepId } from "./model";
+import { F12_RESERVED, MINIMAP_NOT_FOUND, PART_EXAMPLES, STEP_IDS, STEP_TITLES, customerItem, itemsOf, type ObState, type StepId } from "./model";
 import { Examples, ItemList, Note } from "./parts";
 import { MinimapFallback } from "./character";
 
@@ -125,6 +125,9 @@ export function MapStep({ s, compact }: StepProps) {
   const ident = snap?.map_identity ?? null;
   const minimap = itemsOf(s, "map").find((i) => i.id === "minimap");
   const connected = !!snap?.view.capturing;
+  // fix round item 5: the card for a NOT-FOUND minimap only (readiness._minimap's reason on a current picture), never
+  // for another not_verified state such as "Minimap not checked yet" (no current picture)
+  const notFound = minimap?.status === "not_verified" && connected && MINIMAP_NOT_FOUND.test(minimap.reason);
   return (
     <div className="ob-stack">
       {/* U-3 (W1): the next steps take pictures of the game: Connect is offered here, never done by itself */}
@@ -138,8 +141,8 @@ export function MapStep({ s, compact }: StepProps) {
         <ItemList items={itemsOf(s, "map")} />
       </Section>
       {/* R-11 (W1): also when the automatic detection did not find it on a picture of the connected game */}
-      {(minimap?.status === "action_required" || (minimap?.status === "not_verified" && connected)) &&
-        <MinimapFallback compact={compact} notFound={minimap.status === "not_verified"} />}
+      {(minimap?.status === "action_required" || notFound) &&
+        <MinimapFallback compact={compact} notFound={notFound} />}
     </div>
   );
 }

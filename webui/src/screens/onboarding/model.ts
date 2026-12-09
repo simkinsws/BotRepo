@@ -505,6 +505,10 @@ export const F12_RESERVED = "F12 is the emergency stop: it is reserved and never
    Mapping editor's lead line says it (one keys sentence). */
 
 // ------------------------------------------------------------------------------------------------ final check wording
+/* W1 fix round item 5: the minimap item's reason when the minimap or the marker was NOT FOUND on a current picture
+   (msbot/readiness.py _minimap); the Map step offers the manual minimap card for this reason only. */
+export const MINIMAP_NOT_FOUND = /^Minimap or marker not found on the latest picture/;
+
 /* U-5 (W1): the Final check's Optional rows in customer words, never a developer term. Only the label and the "not
    approved" / fault reasons are reworded: every status, level, fix and Finish rule stays the app's, so nothing claims
    a capability that is not in effect. */

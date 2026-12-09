@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync } from "node:fs";
-import { CAP_LABELS, customerItem } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -474,7 +474,12 @@ test("W1 U-3 / R-11: the Map step offers Connect and the manual minimap card whe
   assert.match(map, /const connected = !!snap\?\.view\.capturing;/);
   assert.match(map, /\{!connected && <Note icon=\{Plug\} tone="warning">/);
   assert.match(map, /onClick=\{\(\) => void act\("Connect", "capture\.connect"\)\}>Connect<\/Button>/);
-  assert.match(map, /\(minimap\?\.status === "action_required" \|\| \(minimap\?\.status === "not_verified" && connected\)\) &&\s*<MinimapFallback compact=\{compact\} notFound=\{minimap\.status === "not_verified"\} \/>/);
+  // fix round item 5: the card for the NOT-FOUND reason only (and the base's action_required), never "not checked yet"
+  assert.match(map, /const notFound = minimap\?\.status === "not_verified" && connected && MINIMAP_NOT_FOUND\.test\(minimap\.reason\);/);
+  assert.match(map, /\(minimap\?\.status === "action_required" \|\| notFound\) &&\s*<MinimapFallback compact=\{compact\} notFound=\{notFound\} \/>/);
+  assert.ok(MINIMAP_NOT_FOUND.test("Minimap or marker not found on the latest picture - keep the minimap open in the game (M)"));
+  for (const r of ["Minimap not checked yet", "Minimap set to manual, but its area is not calibrated",
+    "The calibrated minimap area does not fit the game picture", "Minimap and your marker found"]) assert.ok(!MINIMAP_NOT_FOUND.test(r), r);
   assert.doesNotMatch(map, /useEffect|capture\.connect"\)\s*;/, "no auto-connect");
   const ch = src("screens/onboarding/character.tsx");
   const gate = ch.slice(ch.indexOf("function SessionGate"), ch.indexOf("function Saved"));
