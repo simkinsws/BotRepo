@@ -1,55 +1,69 @@
-/* The one-page Keyboard Mapping state (spec revision 2, sections 1, 7; owner corrections 2026-12-09): one draft of the
-   character's key set, one baseline (the saved set), the selected key, the item picker, the import session and the save
-   state. A pure reducer. PREVIEW: mock data only; the page's save goes through an injected backend (KeysBackend), which
-   the preview implements with mock replies. */
+/* The one-page Keyboard Mapping state (spec revision 3, sections 1, 5.5, 7.5): one draft of the character's key set,
+   one baseline (the stored set), the selected key, the item picker, the import session and the save state. A pure
+   reducer. PREVIEW: mock data only; the page's commands go through an injected backend (KeysBackend), which the
+   preview implements with mock replies. */
 import {
-  type CharacterKeySet, type CharacterRef, type ItemMap, type KeyDraft, type KeyRules, type RoleStatus,
+  type ItemMap, type KeyDraft, type KeyRules, type RoleStatus, type StoredKeys,
   RESERVED_CODE, defaultDraft, draftOf, withItem,
 } from "./characterKeys";
-import type { GameClient, ItemCatalog } from "./itemCatalog";
+import type { GameClient } from "./itemCatalog";
 import { type ImportReview, type ScanCell, applyReview, buildReview, chooseRow, setRoleUse, tickRow } from "./keysImport";
 import { type SaveOutcome, type SaveReply, outcomeText } from "./saveFlow";
-import type { SaveArgs } from "./saveEncoding";
+import type { Received, SaveArgs } from "./saveEncoding";
 
-/** page data (keys.state in the proposal): everything the page shows that it does not decide itself */
+/** page data (`keys.state` in the design): everything the page shows that it does not decide itself */
 export interface KeysPageData {
-  character: CharacterRef;
-  client: GameClient;
+  /** the bot's data has arrived (`keys.state` and `keys.catalog`) */
+  loaded: boolean;
+  /** a map is open (every keys.* command needs one) */
+  mapOpen: boolean;
   /** a run is active: every control is disabled (the backend refusal stays authoritative) */
   running: boolean;
-  /** the bot holds a recent game picture (the import's game source) */
+  /** the bot holds a current game picture */
   connected: boolean;
+  client: GameClient;
   status: RoleStatus;
   rules: KeyRules;
-  /** rev 0 only: the map the draft was taken from, and the maps whose saved keys differ (spec 6) */
-  firstFrom: string | null;
+  /** the character calibration is complete (header chip) */
+  calibrated: boolean;
+  /** rev 0: the maps whose saved keys differ (spec 6.2) */
   differing: { map: string; keys: string }[];
+  /** Level 2 suggestions are available (the coverage gate passed, 9.3) */
+  suggestions: boolean;
 }
 
-/** what the page needs from the bot (the proposal's keys.save / keys.state); the preview passes a mock */
+/** what the page needs from the bot (the design's keys.save / keys.state / keys.capture / keys.import_file / keys.scan /
+    keys.import_drop); the preview passes a mock */
 export interface KeysBackend {
   save(args: SaveArgs): Promise<SaveReply>;
-  /** the saved key set now (a re-read), or null when it cannot be read */
-  state(): Promise<CharacterKeySet | null>;
-  /** one picture for the import (mock): the scan cells, or an error to show */
-  scan(source: "game" | "file", level: 1 | 2): Promise<{ ok: true; cells: ScanCell[]; picture: string } | { ok: false; error: string }>;
+  /** the stored set now (a re-read), or null when the bot does not answer */
+  state(): Promise<StoredKeys | null>;
+  /** "Use the game window now": the picture the bot holds */
+  capture(): Promise<PictureResult>;
+  /** "Open a screenshot file...": Python opens the Windows Open dialog (the page has no file input) */
+  importFile(): Promise<PictureResult>;
+  /** drop the held picture (Cancel, Apply, leaving the page) */
+  drop(): void;
 }
 
-export type ImportStep = "source" | "review" | "level1";
+export type PictureResult =
+  | { ok: true; label: string; cells: ScanCell[] | null; notice: string | null }
+  | { ok: false; error: string }
+  | { ok: false; cancelled: true };
+
+export type ImportSource = "game" | "file";
 
 export interface ImportState {
-  step: ImportStep;
-  source: "game" | "file";
-  /** the chosen screenshot file's name (mock: no file is read) */
-  file: string | null;
-  level: 1 | 2;
-  picture: string | null;
+  step: "source" | "level1" | "review";
+  busy: ImportSource | null;
+  error: { source: ImportSource; text: string } | null;
+  picture: { source: ImportSource; label: string } | null;
   review: ImportReview | null;
+  /** Level 1: why there are no suggestions (null = Level 1 by the user's choice of the fallback) */
+  notice: string | null;
   /** Level 1: the user's own picks, key by key, applied together */
   items: ItemMap;
   selected: string | null;
-  error: string | null;
-  busy: boolean;
 }
 
 export type SaveState =
@@ -60,14 +74,14 @@ export type SaveState =
 
 export interface PickerState { target: "draft" | "import"; code: string; query: string }
 
-export type DialogState = null | { kind: "roleKey"; role: "attack" | "hp_potion" };
+export type DialogState = null | { kind: "roleKey"; role: "attack" | "hp_potion" } | { kind: "leave" };
 
 export interface Toast { id: number; kind: "success" | "warning" | "error" | "info"; text: string }
 
 export interface KeysPageState {
   page: KeysPageData;
-  catalog: ItemCatalog;
-  saved: CharacterKeySet;
+  received: Received;
+  saved: StoredKeys;
   draft: KeyDraft;
   selected: string | null;
   picker: PickerState | null;
@@ -91,17 +105,15 @@ export type KeysAction =
   | { type: "dialog"; dialog: DialogState }
   | { type: "save/start" }
   | { type: "save/checking" }
-  | { type: "save/done"; outcome: SaveOutcome; saved?: CharacterKeySet }
-  | { type: "load"; saved: CharacterKeySet }
+  | { type: "save/done"; outcome: SaveOutcome; stored?: StoredKeys | null }
+  | { type: "load"; saved: StoredKeys }
   | { type: "import/open" }
-  | { type: "import/source"; source: "game" | "file" }
-  | { type: "import/file"; name: string | null }
-  | { type: "import/busy" }
-  | { type: "import/scanned"; level: 1 | 2; cells: ScanCell[]; picture: string }
-  | { type: "import/error"; error: string }
+  | { type: "import/busy"; source: ImportSource }
+  | { type: "import/error"; source: ImportSource; error: string }
+  | { type: "import/idle" }
+  | { type: "import/picture"; source: ImportSource; label: string; cells: ScanCell[] | null; notice: string | null }
   | { type: "import/back" }
   | { type: "import/tick"; code: string; on: boolean }
-  | { type: "import/choose"; code: string; id: string | null }
   | { type: "import/role"; index: number; on: boolean }
   | { type: "import/select"; code: string | null }
   | { type: "import/apply" }
@@ -110,23 +122,30 @@ export type KeysAction =
   | { type: "toast"; kind: Toast["kind"]; text: string }
   | { type: "toast/dismiss"; id: number };
 
-export function initialKeysState(page: KeysPageData, saved: CharacterKeySet, catalog: ItemCatalog): KeysPageState {
-  return { page, catalog, saved, draft: draftOf(saved), selected: null, picker: null, dialog: null, importing: null,
+export function initialKeysState(page: KeysPageData, saved: StoredKeys, received: Received): KeysPageState {
+  return { page, received, saved, draft: draftOf(saved), selected: null, picker: null, dialog: null, importing: null,
     save: { phase: "idle" }, toasts: [], seq: 1 };
 }
 
 const toast = (s: KeysPageState, kind: Toast["kind"], text: string): KeysPageState =>
   ({ ...s, toasts: [...s.toasts, { id: s.seq, kind, text }].slice(-3), seq: s.seq + 1 });
 
-/** editing is possible: no run, no save in flight */
-export const canEdit = (s: KeysPageState): boolean => !s.page.running && s.save.phase !== "saving" && s.save.phase !== "checking";
+/** why nothing can be edited now (null = editing is possible) */
+export function editBlock(s: KeysPageState): string | null {
+  if (!s.page.loaded) return "Waiting for the bot's data.";
+  if (!s.page.mapOpen) return "Open your map first.";
+  if (s.page.running) return "Stop farming to change keys.";
+  if (s.save.phase === "saving" || s.save.phase === "checking") return "Saving…";
+  return null;
+}
+export const canEdit = (s: KeysPageState): boolean => editBlock(s) === null;
 
 /** a changed draft clears a finished save's message (the message describes the previous draft) */
 const edited = (s: KeysPageState, draft: KeyDraft): KeysPageState =>
   ({ ...s, draft, save: s.save.phase === "done" ? { phase: "idle" } : s.save });
 
-const newImport = (connected: boolean): ImportState => ({ step: "source", source: connected ? "game" : "file", file: null, level: 2,
-  picture: null, review: null, items: {}, selected: null, error: null, busy: false });
+const newImport = (): ImportState => ({ step: "source", busy: null, error: null, picture: null, review: null, notice: null,
+  items: {}, selected: null });
 
 export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
   switch (a.type) {
@@ -161,32 +180,28 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
     case "save/done": {
       const t = outcomeText(a.outcome);
       const next: KeysPageState = { ...s, save: { phase: "done", outcome: a.outcome } };
-      if (t.commit && a.saved) {
-        const committed = { ...next, saved: a.saved, draft: draftOf(a.saved) };
-        return t.tone === "success" ? toast(committed, "success", "Saved for your character, used on every map.") : committed;
+      if (t.baseline === "draft" && a.stored) {
+        const done = { ...next, saved: a.stored, draft: draftOf(a.stored) };
+        return a.outcome.kind === "verified" ? toast(done, "success", "Saved and confirmed for your character.") : done;
       }
+      if (t.baseline === "stored" && a.stored) return { ...next, saved: a.stored };
       return next;
     }
-    case "load": return { ...s, saved: a.saved, draft: draftOf(a.saved), save: { phase: "idle" }, picker: null, selected: s.selected };
-    case "import/open": return canEdit(s) ? { ...s, importing: newImport(s.page.connected), picker: null } : s;
-    case "import/source": return s.importing ? { ...s, importing: { ...s.importing, source: a.source, error: null } } : s;
-    case "import/file": return s.importing ? { ...s, importing: { ...s.importing, file: a.name, error: null } } : s;
-    case "import/busy": return s.importing ? { ...s, importing: { ...s.importing, busy: true, error: null } } : s;
-    case "import/error": return s.importing ? { ...s, importing: { ...s.importing, busy: false, error: a.error } } : s;
-    case "import/scanned": {
+    case "load": return { ...s, saved: a.saved, draft: draftOf(a.saved), save: { phase: "idle" }, picker: null };
+    case "import/open": return canEdit(s) ? { ...s, importing: newImport(), picker: null } : s;
+    case "import/busy": return s.importing ? { ...s, importing: { ...s.importing, busy: a.source, error: null } } : s;
+    case "import/idle": return s.importing ? { ...s, importing: { ...s.importing, busy: null } } : s;
+    case "import/error": return s.importing ? { ...s, importing: { ...s.importing, busy: null, error: { source: a.source, text: a.error } } } : s;
+    case "import/picture": {
       if (!s.importing) return s;
-      const review = a.level === 2 ? buildReview(a.cells, s.draft, s.page.rules, s.catalog) : null;
-      return { ...s, importing: { ...s.importing, busy: false, level: a.level, picture: a.picture, review,
-        step: a.level === 2 ? "review" : "level1", items: { ...s.draft.items }, selected: null, error: null } };
+      const review = a.cells ? buildReview(a.cells, s.draft, s.page.rules, s.received.catalog) : null;
+      return { ...s, importing: { ...s.importing, busy: null, error: null, picture: { source: a.source, label: a.label }, review,
+        notice: review ? null : a.notice, step: review ? "review" : "level1", items: { ...s.draft.items }, selected: null } };
     }
-    case "import/back": return s.importing ? { ...s, picker: null, importing: { ...newImport(s.page.connected), source: s.importing.source, file: s.importing.file } } : s;
+    case "import/back": return s.importing ? { ...s, picker: null, importing: newImport() } : s;
     case "import/tick": {
       const im = s.importing;
       return im?.review ? { ...s, importing: { ...im, review: tickRow(im.review, a.code, a.on) } } : s;
-    }
-    case "import/choose": {
-      const im = s.importing;
-      return im?.review ? { ...s, importing: { ...im, review: chooseRow(im.review, a.code, a.id) } } : s;
     }
     case "import/role": {
       const im = s.importing;
@@ -198,7 +213,7 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
       if (!im || !canEdit(s)) return s;
       const draft = im.step === "review" && im.review ? applyReview(s.draft, im.review)
         : im.step === "level1" ? { ...s.draft, items: { ...im.items } } : s.draft;
-      return toast({ ...edited(s, draft), importing: null, picker: null }, "info", "Import applied to your unsaved keys. Review them, then Save.");
+      return toast({ ...edited(s, draft), importing: null, picker: null }, "info", "Import applied to your unsaved keys. Check them, then Save.");
     }
     case "import/cancel": return { ...s, importing: null, picker: null };
     case "page": return { ...s, page: { ...s.page, ...a.page } };

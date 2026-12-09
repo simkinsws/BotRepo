@@ -1,110 +1,126 @@
-/* CANDIDATE complete-keyboard save encoding. PENDING spec revision 3 and the independent review (D-2); NOT wired to the
-   bridge or to any Python code.
+/* CANDIDATE wire format of one complete save (spec revision 3, 5.3). PENDING the independent review of D-2; NOT wired to
+   the bridge or to any Python code (preview only).
 
-   Why: one Save must send the COMPLETE keyboard in one command, and a page -> Python command is at most 2000 characters
-   (command_bridge.MAX_LEN; bridge/core.ts CMD_MAX_LEN, measured on JSON.stringify({id, cmd, args})). Item ids by key
-   name would need about 4,500 characters for a full keyboard. So the items travel as a POSITIONAL string over a
-   versioned layout: two base-36 characters per layout key, in the layout's fixed key order, each the catalog position
-   + 1 ("00" = no item). The size is fixed (2 x 104 = 208 characters) whatever the keyboard holds, and a catalog of up
-   to 1,295 entries fits. The roles travel as backend names, as FarmConfig stores them.
+   Every save sends the COMPLETE key set in one `keys.save` command; a page -> Python command is at most 2000 characters
+   (command_bridge.MAX_LEN; bridge/core.ts CMD_MAX_LEN), so the items travel as ONE string over the layout table:
+   - layout `ansi104.1`: the 103 key codes in wire order (F12 is not a cell);
+   - cell i = two base-36 digits [0-9a-z]; `00` = no item, otherwise the catalog entry with that permanent index `n`;
+   - 103 x 2 = 206 characters, whatever the keyboard holds.
+   The page encodes with the layout table and the catalog it RECEIVES from Python (`keys.catalog`), never its own
+   constants; if a received code is missing from its board (or a board key from the table), Save is disabled. Decoding
+   refuses a wrong length or alphabet, an unknown or retired index, and another layout or catalog version. */
+import { KEY_BY_ID, KEYS } from "./keyboardLayout";
+import { type KeyDraft, RESERVED_CODE } from "./characterKeys";
+import { type ItemCatalog, MAX_N, itemsById, itemsByN } from "./itemCatalog";
 
-   Both sides must agree on the layout id and the catalog version: a decode refuses either mismatch, an unknown catalog
-   position and an item on F12. The catalog is append-only within one version, so positions never move. */
-import { KEYS } from "./keyboardLayout";
-import { type CharacterKeySet, type CharacterRef, type KeyDraft, KEYS_SCHEMA, RESERVED_CODE } from "./characterKeys";
-import { type ItemCatalog, placeable } from "./itemCatalog";
-
-export const LAYOUT_ID = "ansi104-1";
 export const SAVE_CMD = "keys.save";
 export const CELL = 2;
 export const RADIX = 36;
-export const MAX_CATALOG = RADIX ** CELL - 1;          // 1,295 entries
-export const ITEMS_LEN = KEYS.length * CELL;           // 208 characters
+export const EMPTY_CELL = "00";
 
+/** the layout table `keys.catalog` pushes: its version and the key codes in wire order */
+export interface WireLayout { version: string; codes: readonly string[] }
+
+/** what the page received from Python once per session (`keys.catalog`) */
+export interface Received { layout: WireLayout; catalog: ItemCatalog }
+
+/** `keys.save` arguments, exactly these keys, in this order (5.3) */
 export interface SaveArgs {
   target: "character";
-  /** the character the page edits (its calibration fingerprint) */
-  character: string;
-  /** the revision the draft started from (the backend refuses another: "changed elsewhere") */
-  base_rev: number;
   layout: string;
   catalog: string;
+  /** the stored revision the draft started from (-1 only to replace an unreadable file) */
+  base_rev: number;
   attack_key: string;
   hp_potion_key: string;
   hp_potion_pct: number;
   items: string;
 }
+export const SAVE_ARG_KEYS: readonly (keyof SaveArgs)[] =
+  ["target", "layout", "catalog", "base_rev", "attack_key", "hp_potion_key", "hp_potion_pct", "items"];
 
 export type Decoded<T> = { ok: true; value: T } | { ok: false; error: string };
 
-export function encodeItems(items: Readonly<Record<string, string>>, catalog: ItemCatalog): Decoded<string> {
-  if (catalog.items.length > MAX_CATALOG) return { ok: false, error: `the catalog has more than ${MAX_CATALOG} entries` };
-  const pos = new Map(catalog.items.map((x, i) => [x.id, i + 1]));
-  const known = new Set(KEYS.map((k) => k.id));
-  for (const code of Object.keys(items)) if (!known.has(code)) return { ok: false, error: `${code} is not a layout key` };
+/** The received layout against this page's board: every received code is a board key (not F12, no duplicate) and every
+    board key except F12 is in the table. Empty = the page is current. */
+export function layoutProblems(layout: WireLayout): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const c of layout.codes) {
+    if (c === RESERVED_CODE) out.push("F12 is in the layout table");
+    else if (!KEY_BY_ID.has(c)) out.push(`${c} is not a key of this page's keyboard`);
+    if (seen.has(c)) out.push(`${c} appears twice`);
+    seen.add(c);
+  }
+  for (const k of KEYS) if (k.id !== RESERVED_CODE && !seen.has(k.id)) out.push(`${k.id} is missing from the layout table`);
+  return out;
+}
+
+export const itemsLength = (layout: WireLayout): number => layout.codes.length * CELL;
+
+export function encodeItems(items: Readonly<Record<string, string>>, r: Received): Decoded<string> {
+  const ids = itemsById(r.catalog);
+  const cells = new Set(r.layout.codes);
+  for (const code of Object.keys(items)) {
+    if (code === RESERVED_CODE) return { ok: false, error: "F12 never holds an item" };
+    if (!cells.has(code)) return { ok: false, error: `${code} is not in layout ${r.layout.version}` };
+  }
   let out = "";
-  for (const k of KEYS) {
-    const id = items[k.id];
-    if (!id) { out += "0".repeat(CELL); continue; }
-    if (k.id === RESERVED_CODE) return { ok: false, error: "F12 never holds an item" };
-    const n = pos.get(id);
-    if (!n) return { ok: false, error: `${id} is not in catalog ${catalog.version}` };
-    if (!placeable(catalog.items[n - 1])) return { ok: false, error: `${id} cannot be placed on a key` };
-    out += n.toString(RADIX).padStart(CELL, "0");
+  for (const code of r.layout.codes) {
+    const id = items[code];
+    if (!id) { out += EMPTY_CELL; continue; }
+    const x = ids.get(id);
+    if (!x) return { ok: false, error: `${id} is not in catalog ${r.catalog.version}` };
+    if (x.retired) return { ok: false, error: `${id} is retired in catalog ${r.catalog.version}` };
+    if (!Number.isInteger(x.n) || x.n < 1 || x.n > MAX_N) return { ok: false, error: `${id} has no valid index` };
+    out += x.n.toString(RADIX).padStart(CELL, "0");
   }
   return { ok: true, value: out };
 }
 
-export function decodeItems(s: string, catalog: ItemCatalog): Decoded<Record<string, string>> {
-  if (typeof s !== "string" || s.length !== ITEMS_LEN || !/^[0-9a-z]*$/.test(s)) return { ok: false, error: `items must be ${ITEMS_LEN} base-36 characters` };
+export function decodeItems(s: string, r: Received): Decoded<Record<string, string>> {
+  const len = itemsLength(r.layout);
+  if (typeof s !== "string" || s.length !== len) return { ok: false, error: `items must be exactly ${len} characters` };
+  if (!/^[0-9a-z]*$/.test(s)) return { ok: false, error: "items may contain only 0-9 and a-z" };
+  const byN = itemsByN(r.catalog);
   const items: Record<string, string> = {};
-  for (let i = 0; i < KEYS.length; i++) {
-    const n = parseInt(s.slice(i * CELL, i * CELL + CELL), RADIX);
-    if (n === 0) continue;
-    if (KEYS[i].id === RESERVED_CODE) return { ok: false, error: "F12 never holds an item" };
-    const x = catalog.items[n - 1];
-    if (!x) return { ok: false, error: `catalog position ${n} is not in catalog ${catalog.version}` };
-    if (!placeable(x)) return { ok: false, error: `${x.id} cannot be placed on a key` };
-    items[KEYS[i].id] = x.id;
+  for (let i = 0; i < r.layout.codes.length; i++) {
+    const cell = s.slice(i * CELL, i * CELL + CELL);
+    if (cell === EMPTY_CELL) continue;
+    const n = parseInt(cell, RADIX);
+    const x = byN.get(n);
+    if (!x) return { ok: false, error: `index ${n} is not in catalog ${r.catalog.version}` };
+    if (x.retired) return { ok: false, error: `index ${n} is retired in catalog ${r.catalog.version}` };
+    items[r.layout.codes[i]] = x.id;
   }
   return { ok: true, value: items };
 }
 
-/** The complete keyboard as keys.save arguments. */
-export function buildSaveArgs(d: KeyDraft, ctx: { character: CharacterRef; baseRev: number; catalog: ItemCatalog }): Decoded<SaveArgs> {
-  const items = encodeItems(d.items, ctx.catalog);
+/** The complete key set as `keys.save` arguments. */
+export function buildSaveArgs(d: KeyDraft, baseRev: number, r: Received): Decoded<SaveArgs> {
+  const items = encodeItems(d.items, r);
   if (!items.ok) return items;
-  return { ok: true, value: { target: "character", character: ctx.character.fp, base_rev: ctx.baseRev, layout: LAYOUT_ID,
-    catalog: ctx.catalog.version, attack_key: d.attack_key, hp_potion_key: d.hp_potion_key, hp_potion_pct: d.hp_potion_pct,
-    items: items.value } };
+  return { ok: true, value: { target: "character", layout: r.layout.version, catalog: r.catalog.version, base_rev: baseRev,
+    attack_key: d.attack_key, hp_potion_key: d.hp_potion_key, hp_potion_pct: d.hp_potion_pct, items: items.value } };
 }
 
-/** The other direction (what the backend would do, and the reply echo read by the page). */
-export function parseSaveArgs(a: SaveArgs, catalog: ItemCatalog): Decoded<KeyDraft> {
-  if (a.layout !== LAYOUT_ID) return { ok: false, error: `layout ${a.layout} is not ${LAYOUT_ID}` };
-  if (a.catalog !== catalog.version) return { ok: false, error: `catalog ${a.catalog} is not ${catalog.version}` };
-  const items = decodeItems(a.items, catalog);
+/** The other direction (what Python's P0 check does; also used by the preview's mock bot). */
+export function parseSaveArgs(a: unknown, r: Received): Decoded<KeyDraft & { base_rev: number }> {
+  if (!a || typeof a !== "object") return { ok: false, error: "the arguments are not an object" };
+  const o = a as Record<string, unknown>;
+  const keys = Object.keys(o);
+  if (keys.length !== SAVE_ARG_KEYS.length || SAVE_ARG_KEYS.some((k) => !(k in o))) return { ok: false, error: "the arguments are not exactly the save fields" };
+  if (o.target !== "character") return { ok: false, error: "the target is not the character" };
+  if (o.layout !== r.layout.version) return { ok: false, error: `layout ${String(o.layout)} is not ${r.layout.version}` };
+  if (o.catalog !== r.catalog.version) return { ok: false, error: `catalog ${String(o.catalog)} is not ${r.catalog.version}` };
+  if (!Number.isInteger(o.base_rev) || (o.base_rev as number) < -1) return { ok: false, error: "base_rev is not a revision" };
+  if (typeof o.attack_key !== "string" || typeof o.hp_potion_key !== "string") return { ok: false, error: "a key is not a name" };
+  if (typeof o.hp_potion_pct !== "number" || !Number.isFinite(o.hp_potion_pct)) return { ok: false, error: "the HP level is not a number" };
+  const items = decodeItems(o.items as string, r);
   if (!items.ok) return items;
-  return { ok: true, value: { attack_key: a.attack_key, hp_potion_key: a.hp_potion_key, hp_potion_pct: a.hp_potion_pct, items: items.value } };
+  return { ok: true, value: { base_rev: o.base_rev as number, attack_key: o.attack_key, hp_potion_key: o.hp_potion_key,
+    hp_potion_pct: o.hp_potion_pct, items: items.value } };
 }
 
-/** The command line body the bridge measures: JSON.stringify({ id, cmd, args }). */
+/** The command body the bridge measures: JSON.stringify({ id, cmd, args }). */
 export const commandBody = (id: number, args: SaveArgs): string => JSON.stringify({ id, cmd: SAVE_CMD, args });
-
-/** A reply echo (candidate): the saved values in the same encoding, plus the new revision and the character. */
-export interface SaveEcho extends Omit<SaveArgs, "base_rev" | "target"> { rev: number; label: string }
-
-export function echoOf(set: CharacterKeySet, catalog: ItemCatalog): Decoded<SaveEcho> {
-  const items = encodeItems(set.items, catalog);
-  if (!items.ok) return items;
-  return { ok: true, value: { character: set.character.fp, label: set.character.label, rev: set.rev, layout: LAYOUT_ID,
-    catalog: catalog.version, attack_key: set.attack_key, hp_potion_key: set.hp_potion_key, hp_potion_pct: set.hp_potion_pct,
-    items: items.value } };
-}
-
-export function setOfEcho(e: SaveEcho, catalog: ItemCatalog): Decoded<CharacterKeySet> {
-  const d = parseSaveArgs({ ...e, target: "character", base_rev: 0 }, catalog);
-  if (!d.ok) return d;
-  return { ok: true, value: { ...d.value, schema: KEYS_SCHEMA, rev: e.rev, saved_at: null, first_from: null,
-    character: { fp: e.character, label: e.label } } };
-}

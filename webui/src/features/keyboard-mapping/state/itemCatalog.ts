@@ -1,109 +1,125 @@
-/* The named item catalog (spec revision 2, 4.1 "Item catalog"). PREVIEW: the structure is the proposal; the ENTRIES are
-   MOCK data until the owner supplies the item names (A-5) and decides on icons (D-5). Every icon is an original
-   placeholder glyph from components/icons.tsx: no game image is used.
+/* The named item catalog (spec revision 3, 4.1): what a key of the user's game holds, by NAME, with an icon. PREVIEW:
+   the real catalog is one JSON in the Python package, pushed to the page once per session (`keys.catalog`); the page
+   uses the catalog it RECEIVES, never its own constant. MOCK_CATALOG below stands for such a received catalog: its
+   names are placeholders pending the owner's list (A-5) and its icons are the original placeholder glyphs of
+   components/icons.tsx (no game image).
 
-   An item is a LABEL on a key. The bot never presses a key because of an item: its behaviour is defined only by the
-   roles (characterKeys.ts). `role` says which bot role the item may fill (the page uses it for advisories and import
-   suggestions, never to set a role by itself). The catalog is append-only within one version: the candidate save
-   encoding (saveEncoding.ts) refers to entries by their position. */
-
-export type ItemKind = "attack" | "skill" | "buff" | "potion" | "movement" | "other" | "app";
-export type ItemRole = "attack" | "hp_potion" | "mp_potion" | "none";
+   Items are LABELS. `suggests` is used only for advisories and the import's "Use as" offers; it never changes what the
+   bot presses. Every entry carries a permanent wire index `n` (1..1295), append-only and never reused: a removed entry
+   stays in the catalog as `retired`. */
+export type ItemKind = "function" | "skill" | "buff" | "potion" | "other";
+export type ItemSuggests = "attack" | "hp_potion" | "mp_potion" | null;
 export type GameClient = "cosmic" | "classic";
 
 export interface CatalogItem {
-  /** short slug, at most 24 characters */
+  /** permanent wire index, append-only, never reused */
+  n: number;
   id: string;
-  /** the game's name, as the owner supplies it */
   name: string;
   kind: ItemKind;
-  /** a placeholder glyph id (icons.tsx) until the owner's icons are approved */
+  /** an icon id of components/icons.tsx (placeholder glyphs) */
   icon: string;
-  role: ItemRole;
+  suggests: ItemSuggests;
   clients: readonly GameClient[];
+  /** kept for its index; never offered, never encoded */
+  retired?: boolean;
 }
 
-export interface ItemCatalog {
-  version: string;
-  items: readonly CatalogItem[];
-}
+export interface ItemCatalog { version: string; items: readonly CatalogItem[] }
 
-export const KIND_ORDER: readonly ItemKind[] = ["attack", "potion", "buff", "skill", "movement", "other", "app"];
+export const KIND_ORDER: readonly ItemKind[] = ["function", "potion", "skill", "buff", "other"];
 export const KIND_TITLE: Readonly<Record<ItemKind, string>> = {
-  attack: "Attack", skill: "Skill", buff: "Buff", potion: "Potion", movement: "Movement", other: "Other", app: "Bot",
+  function: "Game functions", potion: "Potions", skill: "Skills", buff: "Buffs", other: "Other",
 };
-
-/** id rule: lower-case slug, at most 24 characters */
+export const KIND_WORD: Readonly<Record<ItemKind, string>> = {
+  function: "game function", potion: "potion", skill: "skill", buff: "buff", other: "item",
+};
 export const ID_RULE = /^[a-z][a-z0-9_]{0,23}$/;
+export const MAX_N = 1295;
+/** the generic entries (no free-text names): shown in the picker's "Other" group */
+export const GENERIC_IDS: readonly string[] = ["other_skill", "other_buff", "other_potion"];
 
-const item = (id: string, name: string, kind: ItemKind, icon: string, role: ItemRole = "none",
-  clients: readonly GameClient[] = ["cosmic"]): CatalogItem => ({ id, name, kind, icon, role, clients });
+const C: readonly GameClient[] = ["cosmic"];
+const item = (n: number, id: string, name: string, kind: ItemKind, icon: string, suggests: ItemSuggests = null): CatalogItem =>
+  ({ n, id, name, kind, icon, suggests, clients: C });
 
-/** MOCK entries (names to be replaced by the owner's list, A-5). The three generic entries let any key be labelled
-    without a complete catalog; there are no free-text names. */
+/** MOCK (preview): stands for the catalog `keys.catalog` would push. Names are placeholders (A-5). */
 export const MOCK_CATALOG: ItemCatalog = {
-  version: "mock-1",
+  version: "cosmic.3",
   items: [
-    item("basic_attack", "Attack", "attack", "sword", "attack"),
-    item("lucky_seven", "Lucky Seven", "attack", "skill-burst", "attack"),
-    item("dark_sight", "Dark Sight", "skill", "skill-swirl"),
-    item("other_skill", "Other skill", "skill", "zap"),
-    item("haste", "Haste", "buff", "skill-flame"),
-    item("claw_booster", "Claw Booster", "buff", "skill-shield"),
-    item("other_buff", "Other buff", "buff", "sparkles"),
-    item("red_potion", "Red Potion", "potion", "potion-red", "hp_potion"),
-    item("orange_potion", "Orange Potion", "potion", "potion-orange", "hp_potion"),
-    item("white_potion", "White Potion", "potion", "potion-white", "hp_potion"),
-    item("blue_potion", "Blue Potion", "potion", "potion-blue", "mp_potion"),
-    item("mana_elixir", "Mana Elixir", "potion", "potion-purple", "mp_potion"),
-    item("other_potion", "Other potion", "potion", "flask"),
-    item("jump", "Jump", "movement", "jump"),
-    item("pick_up", "Pick up", "other", "hand"),
-    item("inventory", "Item inventory", "other", "backpack"),
-    item("skill_window", "Skill window", "other", "book"),
-    // the bot's own reserved key (F12): shown on the board, never placeable on a key
-    item("emergency_stop", "Emergency stop", "app", "lock", "none", ["cosmic", "classic"]),
+    item(1, "attack", "Attack", "function", "sword", "attack"),
+    item(2, "jump", "Jump", "function", "jump"),
+    item(3, "pick_up", "Pick up", "function", "hand"),
+    item(4, "npc_chat", "NPC / Chat", "function", "chat"),
+    item(5, "item_inventory", "Item inventory", "function", "backpack"),
+    item(6, "skill_window", "Skill window", "function", "book"),
+    item(7, "red_potion", "Red Potion", "potion", "potion-red", "hp_potion"),
+    item(8, "orange_potion", "Orange Potion", "potion", "potion-orange", "hp_potion"),
+    item(9, "white_potion", "White Potion", "potion", "potion-white", "hp_potion"),
+    item(10, "blue_potion", "Blue Potion", "potion", "potion-blue", "mp_potion"),
+    item(11, "mana_elixir", "Mana Elixir", "potion", "potion-purple", "mp_potion"),
+    item(12, "lucky_seven", "Lucky Seven", "skill", "skill-burst"),
+    { ...item(13, "double_stab", "Double Stab", "skill", "skill-ice"), retired: true },
+    item(14, "dark_sight", "Dark Sight", "skill", "skill-swirl"),
+    item(15, "haste", "Haste", "buff", "skill-flame"),
+    item(16, "claw_booster", "Claw Booster", "buff", "skill-shield"),
+    item(17, "other_skill", "Other skill", "skill", "zap"),
+    item(18, "other_buff", "Other buff", "buff", "sparkles"),
+    item(19, "other_potion", "Other potion", "potion", "flask"),
+    item(20, "elixir", "Elixir", "other", "potion-gold"),
   ],
 };
 
-/** the generic entries every catalog must keep */
-export const GENERIC_IDS: readonly string[] = ["other_skill", "other_buff", "other_potion"];
+export const itemsById = (c: ItemCatalog): Map<string, CatalogItem> => new Map(c.items.map((x) => [x.id, x]));
+export const itemsByN = (c: ItemCatalog): Map<number, CatalogItem> => new Map(c.items.map((x) => [x.n, x]));
 
-export const itemsById = (c: ItemCatalog): ReadonlyMap<string, CatalogItem> => new Map(c.items.map((x) => [x.id, x]));
-
-/** an item may be placed on a key (the bot's own app entry may not) */
-export const placeable = (x: CatalogItem): boolean => x.kind !== "app";
-
-/** Catalog integrity: ids, kinds, roles, the generic entries, one app entry. Returns the problems (empty = valid). */
+/** Everything wrong with a catalog (empty = consistent). The real catalog is checked the same way in Python (C-6). */
 export function catalogProblems(c: ItemCatalog): string[] {
   const out: string[] = [];
-  const seen = new Set<string>();
-  if (!c.version) out.push("no catalog version");
+  if (!c.version) out.push("the catalog has no version");
+  const ids = new Set<string>(), ns = new Set<number>();
   for (const x of c.items) {
-    if (!ID_RULE.test(x.id)) out.push(`${x.id}: id is not a slug of at most 24 characters`);
-    if (seen.has(x.id)) out.push(`${x.id}: duplicate id`);
-    seen.add(x.id);
-    if (!x.name.trim()) out.push(`${x.id}: no name`);
-    if (!KIND_ORDER.includes(x.kind)) out.push(`${x.id}: unknown kind`);
-    if (!["attack", "hp_potion", "mp_potion", "none"].includes(x.role)) out.push(`${x.id}: unknown role`);
-    if ((x.role === "hp_potion" || x.role === "mp_potion") && x.kind !== "potion") out.push(`${x.id}: a potion role needs the potion kind`);
-    if (x.role === "attack" && x.kind !== "attack") out.push(`${x.id}: the attack role needs the attack kind`);
-    if (!x.clients.length) out.push(`${x.id}: no client`);
-    if (!x.icon) out.push(`${x.id}: no icon`);
+    const where = `${x.id || "(no id)"}`;
+    if (!ID_RULE.test(x.id)) out.push(`${where}: the id must be a slug of at most 24 characters`);
+    if (ids.has(x.id)) out.push(`${where}: duplicate id`);
+    ids.add(x.id);
+    if (!Number.isInteger(x.n) || x.n < 1 || x.n > MAX_N) out.push(`${where}: n must be 1..${MAX_N}`);
+    if (ns.has(x.n)) out.push(`${where}: duplicate n ${x.n} (an index is never reused)`);
+    ns.add(x.n);
+    if (!x.name?.trim()) out.push(`${where}: no name`);
+    if (!KIND_ORDER.includes(x.kind)) out.push(`${where}: unknown kind ${x.kind}`);
+    if (!x.icon) out.push(`${where}: no icon`);
+    if (!x.clients.length) out.push(`${where}: no client`);
+    if (x.suggests === "attack" && x.id !== "attack") out.push(`${where}: only the function Attack suggests the attack key`);
+    if ((x.suggests === "hp_potion" || x.suggests === "mp_potion") && x.kind !== "potion") out.push(`${where}: only a potion suggests a potion key`);
   }
-  for (const g of GENERIC_IDS) if (!seen.has(g)) out.push(`${g}: generic entry missing`);
-  if (c.items.filter((x) => x.kind === "app").length !== 1) out.push("exactly one app entry (the emergency stop)");
+  for (const g of GENERIC_IDS) if (!ids.has(g)) out.push(`the generic entry ${g} is missing`);
   return out;
 }
 
-export interface ItemGroup { kind: ItemKind; title: string; items: CatalogItem[] }
+/** a catalog item's note in the picker ("reference only", "MP: not used") */
+export function itemNote(x: CatalogItem): string | null {
+  if (x.kind === "skill" || x.kind === "buff") return "reference only";
+  if (x.suggests === "mp_potion") return "MP: not used";
+  return null;
+}
 
-/** The item picker's list: placeable items of one client whose name (or kind) contains the query, grouped by kind in
-    KIND_ORDER. Case and surrounding spaces are ignored. */
+export interface ItemGroup { key: string; title: string; items: CatalogItem[] }
+
+/** The picker's groups: game functions, potions, skills, buffs, then "Other" (the generic entries and other items).
+    Retired entries and other clients are never offered. Search by name (or a group title). */
 export function searchItems(c: ItemCatalog, query: string, client: GameClient = "cosmic"): ItemGroup[] {
-  const q = query.trim().toLocaleLowerCase();
-  const hit = (x: CatalogItem) => !q || x.name.toLocaleLowerCase().includes(q) || KIND_TITLE[x.kind].toLocaleLowerCase().includes(q);
-  return KIND_ORDER.map((kind) => ({ kind, title: KIND_TITLE[kind],
-    items: c.items.filter((x) => x.kind === kind && placeable(x) && x.clients.includes(client) && hit(x)) }))
-    .filter((g) => g.items.length > 0);
+  const q = query.trim().toLowerCase();
+  const out: ItemGroup[] = [];
+  const live = c.items.filter((x) => !x.retired && x.clients.includes(client));
+  const groups: { key: string; title: string; of: (x: CatalogItem) => boolean }[] = [
+    ...KIND_ORDER.filter((k) => k !== "other").map((k) => ({ key: k, title: KIND_TITLE[k], of: (x: CatalogItem) => x.kind === k && !GENERIC_IDS.includes(x.id) })),
+    { key: "other", title: KIND_TITLE.other, of: (x: CatalogItem) => x.kind === "other" || GENERIC_IDS.includes(x.id) },
+  ];
+  for (const g of groups) {
+    const all = live.filter(g.of);
+    const items = !q || g.title.toLowerCase().includes(q) ? all : all.filter((x) => x.name.toLowerCase().includes(q));
+    if (items.length) out.push({ key: g.key, title: g.title, items });
+  }
+  return out;
 }

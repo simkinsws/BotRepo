@@ -1,17 +1,20 @@
-/* PREVIEW ONLY: mock page data, a mock saved key set, mock scan results and a mock backend for the one-page Keyboard
-   Mapping preview. Nothing here reaches the bridge, Python, a file, the game or the input layer. The allowed role keys
-   mirror the backend's own lists at 6c2a34f (farm/config.py KEY_NAMES / POTION_KEY_NAMES); in the product they arrive as
-   page data. The character labels are calibration times, never a character's name or appearance. */
+/* PREVIEW ONLY: mock page data, a mock stored key set, mock received catalog and layout table, mock scan results and a
+   mock backend for the one-page Keyboard Mapping preview. Nothing here reaches the bridge, Python, a file, the game or
+   the input layer. The allowed role keys mirror the backend's own lists at 6c2a34f (farm/config.py KEY_NAMES /
+   POTION_KEY_NAMES); in the product they arrive as page data (`keys.state`), and the layout table and catalog arrive
+   once per session (`keys.catalog`). The stored set follows the example of spec revision 3, 4.1. */
 import { PRESSABLE_NAMES } from "../state/backendKeys";
-import { type CharacterKeySet, type CharacterRef, type KeyRules, KEYS_SCHEMA } from "../state/characterKeys";
+import { type KeyDraft, type KeyRules, type StoredKeys, draftOf } from "../state/characterKeys";
 import { MOCK_CATALOG } from "../state/itemCatalog";
+import { KEYS } from "../state/keyboardLayout";
 import type { ScanCell } from "../state/keysImport";
-import type { KeysBackend, KeysPageData } from "../state/keysPage";
-import { type SaveArgs, echoOf, parseSaveArgs } from "../state/saveEncoding";
-import type { SaveReply } from "../state/saveFlow";
+import type { KeysBackend, KeysPageData, PictureResult } from "../state/keysPage";
+import { type Received, type SaveArgs, type WireLayout, encodeItems, parseSaveArgs } from "../state/saveEncoding";
+import { type ReadBack, type SaveReply, nextRev } from "../state/saveFlow";
 
-export const MOCK_CHARACTER: CharacterRef = { fp: "c41f2a9e07d3b5c1", label: "calibrated 8 Dec, 18:05" };
-export const OTHER_CHARACTER: CharacterRef = { fp: "9b0e77d41c2af368", label: "calibrated 9 Dec, 21:40" };
+/** MOCK of the layout table `keys.catalog` pushes: the 103 codes in wire order (F12 is not a cell) */
+export const MOCK_LAYOUT: WireLayout = { version: "ansi104.1", codes: Object.freeze(KEYS.filter((k) => k.id !== "F12").map((k) => k.id)) };
+export const MOCK_RECEIVED: Received = { layout: MOCK_LAYOUT, catalog: MOCK_CATALOG };
 
 export const MOCK_RULES: KeyRules = {
   allowedAttack: ["ctrl", "shift", "space", "z", "x", "c", "a", "s", "d"],
@@ -26,107 +29,151 @@ export const MOCK_RULES: KeyRules = {
 };
 
 export const MOCK_PAGE: KeysPageData = {
-  character: MOCK_CHARACTER,
-  client: "cosmic",
+  loaded: true,
+  mapOpen: true,
   running: false,
   connected: true,
-  status: { attack: "on", hp_potion: "off", mp_potion: "not_authorized" },
+  client: "cosmic",
+  status: { attack: "on", hp_potion: "on", mp_potion: "not_authorized" },
   rules: MOCK_RULES,
-  firstFrom: null,
+  calibrated: true,
   differing: [],
+  suggestions: true,
 };
 
-export const MOCK_SAVED: CharacterKeySet = {
-  schema: KEYS_SCHEMA, rev: 7, saved_at: 1765300000, first_from: "map settings 100040000", character: MOCK_CHARACTER,
-  attack_key: "z", hp_potion_key: "delete", hp_potion_pct: 50,
+/** the stored set (spec 4.1's example, plus a few reference items) */
+export const MOCK_SAVED: StoredKeys = {
+  rev: 7, layout: "ansi104.1", catalog: "cosmic.3", first_from: "map settings 100040000", session_attack_key: "ctrl",
+  calibration_changed: null,
+  attack_key: "ctrl", hp_potion_key: "delete", hp_potion_pct: 50,
   items: {
-    KeyZ: "lucky_seven", ControlLeft: "basic_attack", ShiftLeft: "haste", AltLeft: "jump", KeyX: "dark_sight",
-    KeyC: "claw_booster", KeyA: "pick_up", Delete: "red_potion", Insert: "blue_potion", End: "orange_potion",
-    KeyI: "inventory", KeyK: "skill_window",
+    ControlLeft: "attack", AltLeft: "jump", KeyZ: "pick_up", Delete: "red_potion", ShiftLeft: "haste", KeyA: "lucky_seven",
+    Insert: "blue_potion", KeyX: "dark_sight", KeyI: "item_inventory",
   },
 };
 
-/** the same character's keys as changed in another place (the "changed elsewhere" mock) */
-export const MOCK_ELSEWHERE: CharacterKeySet = { ...MOCK_SAVED, rev: 9, attack_key: "x", items: { ...MOCK_SAVED.items, Digit2: "white_potion" } };
-/** the keys file of another character (the "different character" mock) */
-export const MOCK_OTHER_SET: CharacterKeySet = { ...MOCK_SAVED, rev: 3, character: OTHER_CHARACTER, attack_key: "ctrl", items: { ControlLeft: "basic_attack" } };
+/** rev 0: no keys file yet; the keys the run uses today, taken from the Smart Patrol map (spec 6) */
+export const MOCK_PER_MAP: StoredKeys = { ...MOCK_SAVED, rev: 0, first_from: "The Forest South of Ellinia", items: {} };
+export const MOCK_DIFFERING = [{ map: "Henesys Hunting Ground II", keys: "attack X" }, { map: "Ant Tunnel I", keys: "HP potion End, below 60 %" }];
+/** rev -1: the keys file could not be read; the draft starts from the backend defaults */
+export const MOCK_UNREADABLE: StoredKeys = { ...MOCK_SAVED, rev: -1, ...MOCK_RULES.defaults, items: {}, first_from: null };
+/** the same set after the character was calibrated again */
+export const MOCK_RECALIBRATED: StoredKeys = { ...MOCK_SAVED, calibration_changed: "9 Dec, 21:40" };
+/** the stored set as changed in another place (the wizard), revision 9 */
+export const MOCK_ELSEWHERE: StoredKeys = { ...MOCK_SAVED, rev: 9, items: { ...MOCK_SAVED.items, Digit2: "white_potion" } };
 
-/** a first open before any character save: the draft comes from a map's keys (spec 6) */
-export const MOCK_PER_MAP: CharacterKeySet = { ...MOCK_SAVED, rev: 0, saved_at: null, first_from: null, attack_key: "ctrl", hp_potion_key: "delete", items: {} };
+/** the "unsaved" example: two items and the HP level changed */
+export function unsavedDraft(): KeyDraft {
+  const d = draftOf(MOCK_SAVED);
+  const items = { ...d.items, Digit1: "white_potion" } as Record<string, string>;
+  delete items.KeyX;
+  return { ...d, hp_potion_pct: 40, items };
+}
 
-const empty = (codes: string[]): ScanCell[] => codes.map((code) => ({ code, status: "empty" as const }));
-
-/** MOCK Level 2 scan of the game's keyboard settings window (no recognition runs; no picture exists) */
+/** MOCK Level 2 result of one picture of the game's key settings window (no recognition runs; no picture exists) */
 export const MOCK_SCAN: ScanCell[] = [
-  { code: "KeyZ", status: "found", item: "lucky_seven" },
-  { code: "ControlLeft", status: "found", item: "basic_attack" },
+  { code: "ControlLeft", status: "found", item: "attack" },
+  { code: "KeyZ", status: "found", item: "pick_up" },
   { code: "ShiftLeft", status: "found", item: "haste" },
-  { code: "KeyA", status: "found", item: "pick_up" },
+  { code: "KeyA", status: "found", item: "lucky_seven" },
   { code: "Delete", status: "found", item: "red_potion" },
   { code: "Insert", status: "found", item: "blue_potion" },
   { code: "End", status: "found", item: "orange_potion" },
-  { code: "PageDown", status: "found", item: "white_potion" },
-  { code: "Digit1", status: "found", item: "orange_potion" },
+  { code: "Digit1", status: "found", item: "white_potion" },
+  { code: "KeyS", status: "found", item: "claw_booster" },
   { code: "KeyX", status: "check", candidates: ["dark_sight", "other_skill"] },
   { code: "KeyC", status: "check", candidates: [] },
-  { code: "Home", status: "check", candidates: ["mana_elixir", "blue_potion"] },
+  { code: "PageDown", status: "check", candidates: ["white_potion", "red_potion"] },
   { code: "F12", status: "found", item: "skill_window" },
-  { code: "AltLeft", status: "found", item: "other_skill" },
-  ...empty(["Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "KeyQ", "KeyW", "KeyE", "KeyR", "KeyF", "KeyG", "KeyV",
-    "KeyB", "KeyS", "KeyD", "Space", "PageUp", "KeyI", "KeyK", "KeyJ", "KeyL"]),
+  { code: "AltLeft", status: "found", item: "jump" },
+  ...(["Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "KeyQ", "KeyW", "KeyE", "KeyR", "KeyF", "KeyG", "KeyV", "KeyB",
+    "KeyD", "Space", "PageUp", "Home", "KeyI", "KeyK", "KeyJ", "KeyL"] as const).map((code) => ({ code, status: "empty" as const })),
 ];
 
-export type MockOutcome = "saved" | "refused" | "warning" | "noanswer" | "noanswer-saved" | "stale" | "character";
-export const MOCK_OUTCOMES: { value: MockOutcome; label: string }[] = [
-  { value: "saved", label: "Saved" },
-  { value: "refused", label: "Refused before commit" },
-  { value: "warning", label: "Saved with a warning" },
-  { value: "noanswer", label: "No answer (not saved)" },
-  { value: "noanswer-saved", label: "No answer (saved)" },
-  { value: "stale", label: "Changed elsewhere" },
-  { value: "character", label: "Different character" },
+// ------------------------------------------------------------------------------------------------ mock save replies
+export type MockSave = "verified" | "step-failed" | "unverified" | "refused" | "not-saved" | "no-answer" | "no-answer-saved"
+  | "no-answer-silent" | "changed-elsewhere";
+export const MOCK_SAVES: { value: MockSave; label: string }[] = [
+  { value: "verified", label: "Saved and confirmed" },
+  { value: "step-failed", label: "Saved, a step failed" },
+  { value: "unverified", label: "Not confirmed" },
+  { value: "refused", label: "Refused (nothing written)" },
+  { value: "not-saved", label: "Not saved (file not written)" },
+  { value: "no-answer", label: "No answer, not saved" },
+  { value: "no-answer-saved", label: "No answer, saved" },
+  { value: "no-answer-silent", label: "No answer at all" },
+  { value: "changed-elsewhere", label: "Changed elsewhere" },
 ];
 
-/** The mock bot's answer to one keys.save, and what a re-read returns afterwards. Synchronous, so the preview fixtures
-    can build each outcome directly; the interactive backend below adds the waits. */
-export function mockReply(args: SaveArgs, outcome: MockOutcome, saved: CharacterKeySet): { reply: SaveReply; after: CharacterKeySet | null } {
-  const parsed = parseSaveArgs(args, MOCK_CATALOG);
-  if (!parsed.ok) return { reply: { ok: false, code: "refused", reason: parsed.error }, after: saved };
-  const written: CharacterKeySet = { ...saved, ...parsed.value, rev: args.base_rev + 1, saved_at: 1765390000 };
-  const echo = (set: CharacterKeySet) => { const e = echoOf(set, MOCK_CATALOG); if (!e.ok) throw new Error(e.error); return e.value; };
-  switch (outcome) {
-    case "saved": return { reply: { ok: true, echo: echo(written) }, after: written };
-    case "warning": return { reply: { ok: true, echo: echo(written), warning: { step: "the open map's attack key for this session was not updated",
-      todo: "Close the map and open it again before you start farming." } }, after: written };
-    case "refused": return { reply: { ok: false, code: "refused", reason: "the key file could not be written (the disk is full). Free some disk space, then save again." }, after: saved };
-    case "noanswer": return { reply: null, after: saved };
-    case "noanswer-saved": return { reply: null, after: written };
-    case "stale": return { reply: { ok: false, code: "stale", reason: "changed elsewhere", rev: MOCK_ELSEWHERE.rev }, after: MOCK_ELSEWHERE };
-    case "character": {
-      const other = { ...written, character: OTHER_CHARACTER, rev: MOCK_OTHER_SET.rev + 1 };
-      return { reply: { ok: true, echo: echo(other) }, after: other };
+const readBack = (set: StoredKeys, outcome: ReadBack["outcome"], r: Received): ReadBack => {
+  const items = encodeItems(set.items, r);
+  if (!items.ok) throw new Error(items.error);
+  return { outcome, rev: set.rev, layout: set.layout, catalog: set.catalog, attack_key: set.attack_key, hp_potion_key: set.hp_potion_key,
+    hp_potion_pct: set.hp_potion_pct, items: items.value, session_attack_key: set.session_attack_key,
+    calibration_changed: set.calibration_changed, ...(outcome === "saved_step_failed" ? { step: "session_attack_key" } : {}) };
+};
+
+/** The mock bot's reply to one keys.save, and what `keys.state` returns afterwards (null = no answer). Synchronous, so
+    the preview fixtures can build each outcome directly; the interactive backend adds the waits. */
+export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r: Received = MOCK_RECEIVED): { reply: SaveReply; after: StoredKeys | null } {
+  const p = parseSaveArgs(args, r);
+  if (!p.ok) return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: p.error }) }, after: stored };
+  const written: StoredKeys = { ...stored, attack_key: p.value.attack_key, hp_potion_key: p.value.hp_potion_key,
+    hp_potion_pct: p.value.hp_potion_pct, items: p.value.items, rev: nextRev(args.base_rev), layout: r.layout.version,
+    catalog: r.catalog.version, session_attack_key: p.value.attack_key, calibration_changed: null };
+  switch (mode) {
+    case "verified": return { reply: { ok: true, detail: JSON.stringify(readBack(written, "verified", r)) }, after: written };
+    case "step-failed": {
+      const set = { ...written, session_attack_key: stored.session_attack_key === written.attack_key ? "z" : stored.session_attack_key };
+      return { reply: { ok: true, detail: JSON.stringify(readBack(set, "saved_step_failed", r)) }, after: set };
     }
+    case "unverified": {
+      const odd = { ...written, hp_potion_pct: stored.hp_potion_pct };
+      return { reply: { ok: false, detail: JSON.stringify({ outcome: "unverified", reason: "the HP potion level read back differs" }) }, after: odd };
+    }
+    case "refused": return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: "farming started while you were saving" }) }, after: stored };
+    case "not-saved": return { reply: { ok: false, detail: JSON.stringify({ outcome: "not_saved", reason: "the disk is full" }) }, after: stored };
+    case "no-answer": return { reply: null, after: stored };
+    case "no-answer-saved": return { reply: null, after: written };
+    case "no-answer-silent": return { reply: null, after: null };
+    case "changed-elsewhere": return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: "the keys were changed in another place", stored_rev: MOCK_ELSEWHERE.rev }) }, after: MOCK_ELSEWHERE };
   }
 }
 
-const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+// ------------------------------------------------------------------------------------------------ mock pictures
+export type MockPicture = "ok" | "other-scale" | "refused";
+export const GAME_NOT_CONNECTED = "The bot is not connected to the game. Open the game and your map in MS Farm Bot, then try again.";
+export const FILE_REFUSED = "This file is not a PNG, JPEG or BMP picture. Choose a screenshot of the game's key settings window.";
+export const OTHER_SCALE = "Suggestions need a screenshot at the game's normal size. Choose the items key by key.";
 
-/** The interactive mock: Save answers after a short wait (no answer: after the bridge's 3 s), the outcome chosen in the
-    preview header. */
-export function createMockBackend(outcome: () => MockOutcome, initial: CharacterKeySet = MOCK_SAVED): KeysBackend {
-  let saved = initial;
+export function mockPicture(source: "game" | "file", page: KeysPageData, file: MockPicture): PictureResult {
+  if (source === "game") {
+    return page.connected ? { ok: true, label: "Game window, 800 × 600 (mock picture)", cells: MOCK_SCAN, notice: null }
+      : { ok: false, error: GAME_NOT_CONNECTED };
+  }
+  if (file === "refused") return { ok: false, error: FILE_REFUSED };
+  if (file === "other-scale") return { ok: true, label: "key_settings.png, 1600 × 1200 (mock picture)", cells: null, notice: OTHER_SCALE };
+  return { ok: true, label: "key_settings.png, 800 × 600 (mock picture)", cells: MOCK_SCAN, notice: null };
+}
+
+const wait = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
+
+/** The interactive mock: Save answers after a short wait (no answer: after the bridge's 3 s); the outcomes are chosen in
+    the preview header. No file dialog opens: "Open a screenshot file..." returns a mock picture. */
+export function createMockBackend(opts: { save: () => MockSave; file: () => MockPicture; page: () => KeysPageData }, initial: StoredKeys): KeysBackend {
+  let stored: StoredKeys | null = initial;
+  let next: StoredKeys | null = initial;
   return {
     async save(args) {
-      const r = mockReply(args, outcome(), saved);
+      const r = mockReply(args, opts.save(), stored ?? initial);
       await wait(r.reply === null ? 3000 : 700);
-      if (r.after) saved = r.after;
+      next = r.after;
+      if (r.after) stored = r.after;
       return r.reply;
     },
-    async state() { await wait(400); return saved; },
-    async scan(source, level) {
-      await wait(600);
-      if (source === "game" && outcome() === "refused") return { ok: false, error: "The game picture is older than 1 second. Bring the game to the front, then scan again." };
-      return { ok: true, cells: MOCK_SCAN, picture: source === "game" ? "Game window, 800 × 600 (mock)" : "keyboard_settings.png, 800 × 600 (mock)" };
-    },
+    async state() { await wait(400); const r = next; next = stored; return r; },
+    async capture() { await wait(500); return mockPicture("game", opts.page(), opts.file()); },
+    async importFile() { await wait(500); return mockPicture("file", opts.page(), opts.file()); },
+    drop() { /* the mock holds no picture */ },
   };
 }
