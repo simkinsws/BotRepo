@@ -75,6 +75,7 @@ class TestHostHelpers(unittest.TestCase):
         shell = SimpleNamespace(map=None, push=lambda c, p: sent.append((c, p)))
         ctx = H.ExtensionContext(shell)
         self.assertIsNone(ctx.controller); self.assertIs(ctx.prompts, P)
+        self.assertIs(ctx.window, shell)                                      # a dialog's owner (C-7)
         shell.map = SimpleNamespace(classic="controller")
         self.assertEqual(ctx.controller, "controller")                        # read on every call (Change map)
         ctx.push("calib", {"step": 1})
@@ -457,6 +458,41 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual((e["phase"], e["logs"], e["farm"], e["stops"]),
                          ("account", [[False], ["open a map first"]], "sign in first", 2))
         self.assertEqual(p["expired_then_allowed"], "main")
+
+    def test_no_file_reaches_the_page(self):
+        """Keyboard Mapping C-7 (spec 9.4, MINOR-9): a page file input and each File System Access picker, after a real
+        user activation (a Qt mouse event on the view), reach HardenedPage.chooseFiles - which gives nothing - and no
+        window opens; the page gets no file; the File System Access requests are wired to a rejection."""
+        f = self.p["file_pickers"]
+        self.assertEqual(f["requests"], ["FileSelectOpen", "FileSelectOpen", "FileSelectSave", "FileSelectUploadFolder",
+                                         "FileSelectOpen"])                     # 4 clicks + the script's click()
+        self.assertEqual((f["opened"], f["modal"]), ([0, 0, 0, 0], [False] * 4))
+        self.assertEqual(f["files"], 0)
+        log = f["log"]
+        self.assertEqual([x for x in log if x[0] == "click"],
+                         [["click", n, True] for n in ("input", "showOpenFilePicker", "showSaveFilePicker",
+                                                       "showDirectoryPicker")])  # each a real user activation
+        self.assertNotIn("change", [x[0] for x in log])
+        self.assertEqual([x for x in log if x[0] == "cancel"], [["cancel", 0], ["cancel", 0]])
+        for name in ("showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"):
+            self.assertEqual([x for x in log if x[0] == name], [[name, "rejected", "AbortError"]], name)
+        self.assertEqual(f["fsa_connected"], 1)
+
+    def test_the_keys_import_in_the_shell(self):
+        """C-7: keys.capture takes the bot's current picture (the probe's synthetic scene) and pushes its display copy;
+        Change map clears it ("cleared", reason "map"); closing the shell drops it; ctx.window is the shell window."""
+        k = self.p["keys_capture"]
+        self.assertEqual(k["replies"], [[[False], ["expected no arguments"]], [[True], ["picture taken"]]])
+        (kind, source, _, w, h, image), = k["pushes"]
+        self.assertEqual((kind, source, image), ("picture", "game", "data:image/png;base64,"))
+        self.assertGreater(w * h, 0)
+        self.assertTrue(k["held"]); self.assertIsNone(k["farm"]); self.assertTrue(k["window_is_shell"])
+        d = self.p["keys_after_detach"]
+        self.assertFalse(d["held"])
+        self.assertEqual([x[:3] for x in d["pushes"]][-1], ["cleared", None, "map"])
+        c = self.p["keys_close"]
+        self.assertEqual(c["reply"], [[True], ["picture taken"]])
+        self.assertEqual((c["held_before"], c["held_after"]), (True, False))
 
     def test_the_farm_start_is_refused_while_an_extension_screen_is_open(self):
         b = self.p["farm_blocked"]

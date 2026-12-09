@@ -3,7 +3,9 @@ page in place of the React build. Qt WebEngine must be imported before the QAppl
 process. Offscreen platform, synthetic scene; no game, no input, no real web build. Prints one JSON line "PROBE {...}".
 
 The page records every push (window.__msbotPush), status snapshot, page data and command reply, and answers each
-prompt with what window.__answer(prompt) returns (null: no answer)."""
+prompt with what window.__answer(prompt) returns (null: no answer). It also holds a file input and a full-page button
+whose click (a Qt mouse event on the view: a real user activation, never OS input) tries the file input or one File
+System Access picker (Keyboard Mapping C-7: no file reaches the page, nothing opens)."""
 import json
 import os
 import shutil
@@ -16,7 +18,26 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.pop("MSBOT_RELEASE", None)                  # development: build_dir() honours the preview folder
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
 WEB = Path(tempfile.mkdtemp(prefix="msbot_shell_page_"))
-PAGE = r"""<!doctype html><html><body><script>
+PAGE = r"""<!doctype html><html><body>
+<input type="file" id="f" style="position:fixed;left:0;top:0;width:8px;height:8px">
+<button id="go" style="position:fixed;left:0;top:0;width:100%;height:100%;opacity:0.01;border:0"></button>
+<script>
+window.__files = []; window.__next = null;
+(function () {
+  var f = document.getElementById('f');
+  f.addEventListener('change', function () { window.__files.push(['change', f.files.length]); });
+  f.addEventListener('cancel', function () { window.__files.push(['cancel', f.files.length]); });
+  function picker(name) {
+    if (typeof window[name] !== 'function') { window.__files.push([name, 'missing']); return; }
+    window[name]().then(function (h) { window.__files.push([name, 'resolved']); },
+                        function (e) { window.__files.push([name, 'rejected', e && e.name]); });
+  }
+  document.getElementById('go').addEventListener('click', function () {
+    var n = window.__next;
+    window.__files.push(['click', n, !!(navigator.userActivation && navigator.userActivation.isActive)]);
+    if (n === 'input') { f.click(); } else if (n) { picker(n); }
+  });
+})();
 window.__push = []; window.__got = []; window.__pages = []; window.__maps = []; window.__replies = [];
 window.__send = function (o) { console.log('MSBOT_CMD ' + (typeof o === 'string' ? o : JSON.stringify(o))); };
 window.__answer = function (p) { return {id: p.id, key: p.buttons[0].key}; };
@@ -119,7 +140,8 @@ out["real_extensions"] = [m for m, _ in host.EXTENSIONS]
 from tests.shell_ext_fixture import install_fake_account  # noqa: E402
 acct = install_fake_account()
 host.EXTENSIONS = (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
-                   ("tests.shell_ext_fixture", False), ("msbot.no_such_extension", False))
+                   ("tests.shell_ext_fixture", False), ("msbot.ui.keys_commands", False),
+                   ("msbot.no_such_extension", False))
 shell = host.ReactShell(WEB, lab=False, version="9.9.9")
 for _ in range(80):
     if shell.loaded:
@@ -141,6 +163,26 @@ wait(500)
 out["url_unchanged"] = page.url().toString() == before
 out["refused"] = list(page.refused)
 out["loaded_after_refused_navigation"] = shell.loaded
+
+# ---------------------------------------------------------------- no file reaches the page (Keyboard Mapping C-7)
+from PySide6.QtCore import SIGNAL, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+shell.show(); wait(300)                                            # the customer window is on screen (offscreen)
+target = shell.view.focusProxy()
+shown = lambda: len([w for w in app.topLevelWidgets() if w.isVisible()])   # noqa: E731
+n_shown, opened, modal = shown(), [], []
+for what in ("input", "showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"):
+    js(page, "window.__next = %s; 1" % json.dumps(what))
+    QTest.mouseClick(target, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, target.rect().center())
+    wait(600)
+    opened.append(shown() - n_shown); modal.append(app.activeModalWidget() is not None)
+js(page, "window.__next = null; document.getElementById('f').click(); 1")   # from a script
+wait(400)
+out["file_pickers"] = {"log": json.loads(js(page, "JSON.stringify(window.__files)") or "[]"),
+                       "files": js(page, "document.getElementById('f').files.length"),
+                       "requests": list(page.file_requests), "opened": opened, "modal": modal,
+                       "fsa_connected": page.receivers(
+                           SIGNAL("fileSystemAccessRequested(QWebEngineFileSystemAccessRequest)"))}
 
 # ---------------------------------------------------------------- phase "account": extensions before a map
 send(shell, "fixt.ping", {}, 40)                                  # ANY_PHASE module: works without a map
@@ -293,11 +335,28 @@ svc = shell.service
 out["subscribed"] = len(shell.tokens)
 out["timer_running"] = shell.timer.isActive()
 
+# the keys import (C-7): the bot's current picture, held in RAM; its display copy on "keys_import"
+keys = shell.extension_by_prefix.get("keys")
+
+
+def keys_pushes():
+    return [[p["kind"], p.get("source"), p.get("reason"), p.get("width"), p.get("height"),
+             str(p.get("image", ""))[:22]] for p in pushes(shell, "keys_import")]
+
+
+send(shell, "keys.capture", {"x": 1}, 70)
+send(shell, "keys.capture", {}, 71)
+wait(300)
+out["keys_capture"] = {"replies": [reply(shell, 70), reply(shell, 71)], "pushes": keys_pushes(),
+                       "held": keys is not None and keys.picture is not None, "farm": shell.farm_blocked(),
+                       "window_is_shell": shell.ctx.window is shell}
+
 # Change map: the session detaches the shell before the controller closes (ShellSession._closing)
 shell.detach()
 wait(300)
 out["after_detach"] = {"service_closed": svc.closed, "tokens": len(shell.tokens), "timer": shell.timer.isActive(),
                        "map": shell.map is None}
+out["keys_after_detach"] = {"held": keys is not None and keys.picture is not None, "pushes": keys_pushes()}
 send(shell, "farm.stop", {}, 30)
 out["after_detach_reply"] = reply(shell, 30)
 classic.close(); classic.deleteLater(); wait(200)
@@ -314,7 +373,12 @@ while classic2.worker.latest() is None and time.time() - t < 5:
 wait(500)
 svc2 = shell.service
 running_before = classic2.worker is not None and classic2.worker.running
+send(shell, "keys.capture", {}, 72)
+wait(300)
+held_before_close = keys is not None and keys.picture is not None
 shell.close(); wait(500)
+out["keys_close"] = {"reply": reply(shell, 72), "held_before": held_before_close,
+                     "held_after": keys is not None and keys.picture is not None}
 out["close"] = {"running_before": running_before,
                 "capture_stopped": classic2.worker is None or not classic2.worker.running,
                 "service_closed": svc2.closed, "presenter_closed": shell.presenter.closed,

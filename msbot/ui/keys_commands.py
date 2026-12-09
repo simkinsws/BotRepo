@@ -3,8 +3,8 @@ C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KEYBOARD_MAPPING_FUNCTIONAL_SPEC.md revis
 decisions D-2, D-6 (a), D-7 (c)).
 
 handlers(ctx) -> {"keys.<name>": fn}. Every command needs an open map (the bridge's phase rule) and obeys the open-prompt
-rule; then each checks its own arguments. Nothing here presses a key, reads the screen or opens a file dialog; the
-import commands (keys.capture / import_file / scan / import_drop) are NOT part of this package (D-3, D-4, C-7, C-9).
+rule; then each checks its own arguments. Nothing here presses a key. The import picture sources (C-7, below) are the
+only commands that take a picture or open a dialog; keys.scan (C-9, D-4) is NOT part of this package.
 
 - keys.catalog {}: pushes (channel "keys_catalog") the layout table (ansi104.1: the 103 codes in wire order, F12 never
   a cell), the item catalog, both versions, the backend-name -> code table and the D-7 label rule. Both are PROVISIONAL
@@ -22,9 +22,35 @@ import commands (keys.capture / import_file / scan / import_drop) are NOT part o
 P0 here (before character_keys.save): the data folder has a character profile (character_profile.enabled), no run is
 active (the RUN_LOCKED rule), the exact arguments and versions, the D-7 label rule. The backend's rules on the open map's
 configuration as the Start builds it (FarmPanel.window_cfg + the new roles: FarmConfig.validate, session_keys.problems
-for combat and HP potions with MP stripped, the session's HP stop) run inside the save, after the stored revision."""
+for combat and HP potions with MP stripped, the session's HP stop) run inside the save, after the stored revision.
+
+Import picture sources, Level 1 (C-7; owner Option A, D-3 (b); contract
+C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KM_IMPORT_C7_CONTRACT.md; spec 9.1, 9.2, 9.4). Args exactly {}; the results travel
+on ONE push channel "keys_import" (kind + an increasing seq), never in the logged reply:
+- keys.capture {}: a COPY of the latest frame the bot holds (worker.latest()), refused while a run is active, without a
+  frame or when it is older than MAX_AGE_S. ok: true once the picture is held and pushed (kind "picture", source "game").
+- keys.import_file {}: ok: true = ONE Qt (non-native) Open dialog will open AFTER the reply (ctx.later), owned by the
+  React shell window, modal, read-only; refused while a run is active, a prompt is open or this dialog is already asked
+  for. The state is checked again when the dialog opens and when it returns. While it is asked for or open,
+  farm_start_blocked() refuses a farm start ("close the file dialog first", the shell's existing hook). The outcome is
+  pushed: "picture" (source "file"), "cancelled" or "refused" (+ the reason).
+- keys.import_drop {}: drops the held picture; ok: true always; pushes "cleared" (reason "dropped"). A file dialog still
+  open is abandoned: its result is never read ("cancelled"). The ONE keys command the bridge accepts with no map open
+  and while a prompt is open (command_bridge.DROP_ANY_STATE, args exactly {}; lead decision): the page sends it when
+  its dialog closes or unmounts and never retries. It reads no controller and can only drop.
+ONE picture at a time, in RAM only, in every build (release included; no recorder, never may_write_screen_images()):
+never written or copied to disk. The page gets a display copy (fit within SHOW_W x SHOW_H, never upscaled; PNG, or JPEG
+90 above B64_MAX characters). It is cleared ("cleared") 10 minutes after it was taken (HOLD_MS), on keys.import_drop,
+and when the map closes (Change map) or the shell closes (map_closed(), called by the shell). A log line holds the
+source, the size, the dimensions and the outcome only: never a path, a file name, pixels or base64.
+A file is read at most MAX_FILE_BYTES + 1 bytes; its magic bytes (PNG / JPEG / BMP), then the width and height from its
+header (PNG IHDR; JPEG SOF0-SOF15 except DHT / JPG / DAC, by walking the segments; BMP, abs(height) for top-down), are
+checked BEFORE decoding (MIN_W x MIN_H .. MAX_W x MAX_H); then cv2.imdecode from the bytes in RAM, whose size must equal
+the header's."""
+import base64
 import json
 import logging
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,8 +62,233 @@ log = logging.getLogger("msbot.ui.keys")
 ANY_PHASE = False
 CATALOG_CHANNEL = "keys_catalog"
 STATE_CHANNEL = "keys_state"
+IMPORT_CHANNEL = "keys_import"
 RESERVED_KEYS = ("F12",)                 # the emergency stop: never assignable (estop_vk, S4 untouched)
-COMMANDS = ("catalog", "state", "save")
+COMMANDS = ("catalog", "state", "save", "capture", "import_file", "import_drop")
+
+# ------------------------------------------------------------------ C-7 import (contract KM_IMPORT_C7_CONTRACT.md)
+MAX_AGE_S = 1.0                          # keys.capture: the bot's picture may be at most this old
+MAX_FILE_BYTES = 20 * 1024 * 1024        # "20 MB": at most this many bytes are read (+ 1 to detect a larger file)
+MIN_W, MIN_H, MAX_W, MAX_H = 400, 300, 4096, 4096
+SHOW_W, SHOW_H = 1280, 960               # the display copy fits within this, never upscaled
+B64_MAX = 3_000_000                      # above this many base64 characters the display copy is a JPEG
+JPEG_QUALITY = 90
+HOLD_MS = 10 * 60 * 1000                 # the held picture is cleared 10 minutes after it was taken
+DIALOG_TITLE = "Choose a screenshot of the game's key settings"
+DIALOG_FILTER = "Pictures (*.png *.jpg *.jpeg *.bmp)"
+NOTICE = ("Automatic suggestions are not available yet. Choose each key's item yourself while you look at the "
+          "picture.")
+# the page texts (exact, short, no path, no file name)
+RUNNING = "stop farming first"
+NO_PICTURE = "the bot has no current game picture"
+DIALOG_OPEN = "another file dialog is open"
+PROMPT_OPEN = "answer the open question first"
+TOO_LARGE = "the file is too large (over 20 MB)"
+NOT_PICTURE = "not a PNG, JPEG or BMP picture"
+BAD_SIZE = "the picture is too small or too large (400 x 300 to 4096 x 4096)"
+UNREADABLE = "the picture could not be read"
+DIALOG_BLOCK = "close the file dialog first"         # farm_start_blocked() while the file dialog is asked for / open
+
+PNG_MAGIC, JPEG_MAGIC, BMP_MAGIC = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"BM"
+JPEG_SOF = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}       # SOF0-SOF15 except DHT, JPG, DAC
+
+
+class PictureRefused(Exception):
+    """A picture that is refused; str() is one of the page texts above. cause: an exception's TYPE name, never its text
+    (which may hold a path)."""
+
+    def __init__(self, reason, cause=None, size=None, dims=None):
+        super().__init__(reason)
+        self.cause, self.size, self.dims = cause, size, dims
+
+    def log_text(self):
+        """For the log: the reason, the bytes read and the header's dimensions when known, the cause's type."""
+        parts = [str(self)] + ([f"{self.size} bytes"] if self.size is not None else []) \
+            + ([f"{self.dims[0]} x {self.dims[1]}"] if self.dims else []) + ([self.cause] if self.cause else [])
+        return "; ".join(parts)
+
+
+def _png_size(b):
+    if len(b) < 24 or b[12:16] != b"IHDR" or int.from_bytes(b[8:12], "big") != 13:
+        return None
+    return int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big")
+
+
+def _jpeg_size(b):
+    """Walk the marker segments from the start (bounds-checked) to the first frame header (SOFn): its (width, height);
+    None when SOS / EOI / the end comes first or a segment is malformed. A segment's payload is never searched, so bytes
+    that look like a SOF inside an APPn / COM / DHT segment are skipped."""
+    i, n = 2, len(b)
+    while i < n:
+        if b[i] != 0xFF:
+            return None
+        while i < n and b[i] == 0xFF:                        # fill bytes
+            i += 1
+        if i >= n:
+            return None
+        m = b[i]
+        i += 1
+        if m == 0x01 or 0xD0 <= m <= 0xD7:                   # TEM, RSTn: no length
+            continue
+        if m in (0x00, 0xD8, 0xD9, 0xDA):                    # stuffed byte, SOI again, EOI, SOS: no frame header
+            return None
+        if i + 2 > n:
+            return None
+        length = int.from_bytes(b[i:i + 2], "big")
+        if length < 2 or i + length > n:
+            return None
+        if m in JPEG_SOF:
+            if length < 8:                                   # length, precision, height, width, components
+                return None
+            return int.from_bytes(b[i + 5:i + 7], "big"), int.from_bytes(b[i + 3:i + 5], "big")
+        i += length
+    return None
+
+
+def _bmp_size(b):
+    if len(b) < 26:
+        return None
+    dib = int.from_bytes(b[14:18], "little")
+    if dib == 12:                                            # BITMAPCOREHEADER: unsigned 16-bit
+        return int.from_bytes(b[18:20], "little"), int.from_bytes(b[20:22], "little")
+    if not 16 <= dib <= 124:
+        return None
+    w = int.from_bytes(b[18:22], "little", signed=True)
+    h = int.from_bytes(b[22:26], "little", signed=True)
+    if w <= 0:
+        return None
+    return w, abs(h)                                         # a negative height = top-down rows
+
+
+def header_size(data):
+    """(kind, width, height) from the magic bytes and the header. Raises PictureRefused: NOT_PICTURE (no PNG / JPEG / BMP
+    magic), UNREADABLE (a header that cannot be parsed)."""
+    for kind, magic, size in (("png", PNG_MAGIC, _png_size), ("jpeg", JPEG_MAGIC, _jpeg_size),
+                              ("bmp", BMP_MAGIC, _bmp_size)):
+        if data[:len(magic)] == magic:
+            wh = size(data)
+            if wh is None:
+                raise PictureRefused(UNREADABLE)
+            return (kind,) + tuple(wh)
+    raise PictureRefused(NOT_PICTURE)
+
+
+def decode_picture(data):
+    """bytes (already bounded by the caller) -> the BGR picture. Refused (PictureRefused) by the size, the magic bytes,
+    the header, the dimension limits (BEFORE decoding), a failed decode, or a decoded size other than the header's.
+    EXIF orientation is not applied, so the decoded size is the header's."""
+    if len(data) > MAX_FILE_BYTES:
+        raise PictureRefused(TOO_LARGE, size=len(data))
+    _, w, h = header_size(data)
+    if not (MIN_W <= w <= MAX_W and MIN_H <= h <= MAX_H):
+        raise PictureRefused(BAD_SIZE, size=len(data), dims=(w, h))
+    import cv2
+    import numpy as np
+    err = None
+    try:
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    except cv2.error:
+        img, err = None, "cv2.error"
+    if img is None or img.ndim != 3 or img.shape[2] != 3 or img.shape[:2] != (h, w):
+        raise PictureRefused(UNREADABLE, cause=err or ("decode failed" if img is None else "decoded size differs"),
+                             size=len(data), dims=(w, h))
+    return img
+
+
+def display_copy(img):
+    """The page's copy of a held picture: fit within SHOW_W x SHOW_H (INTER_AREA), never upscaled; a PNG data URI, or a
+    JPEG (quality JPEG_QUALITY) one when the PNG's base64 text exceeds B64_MAX characters. Raises PictureRefused when it
+    cannot be encoded."""
+    import cv2
+    h, w = img.shape[:2]
+    s = min(1.0, SHOW_W / w, SHOW_H / h)
+    if s < 1.0:
+        size = (min(SHOW_W, max(1, round(w * s))), min(SHOW_H, max(1, round(h * s))))
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".png", img)
+    text = base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
+    if text is not None and len(text) <= B64_MAX:
+        return "data:image/png;base64," + text
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    if not ok:
+        raise PictureRefused(UNREADABLE)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def read_file(path):
+    """The picture of a file the user chose: at most MAX_FILE_BYTES + 1 bytes read into RAM, then decode_picture.
+    -> (picture, bytes read). Raises PictureRefused; an OS error never carries the path out: only its type name is
+    kept, and the refusal is raised outside the handler (no exception chain)."""
+    data, err = None, None
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_FILE_BYTES + 1)
+    except Exception as e:                                   # its text may hold the path: only the type is kept
+        err = type(e).__name__
+    if err is not None:
+        raise PictureRefused(UNREADABLE, cause=err)
+    try:
+        return decode_picture(data), len(data)
+    except PictureRefused as e:
+        if e.size is None:
+            e.size = len(data)
+        raise
+
+
+def pictures_folder():
+    """The file dialog's start folder: the user's Pictures folder (QStandardPaths), else the home folder."""
+    from PySide6.QtCore import QDir, QStandardPaths
+    return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation) or QDir.homePath()
+
+
+def make_dialog(parent, start):
+    """THE file dialog (D-3 (b)): Qt's own widget dialog (DontUseNativeDialog, set first, as Qt requires), read-only (no
+    new folder, rename or delete), modal, owned by `parent` (the React shell window), one existing picture file, the
+    start folder `start`, no history."""
+    from PySide6.QtWidgets import QFileDialog
+    d = QFileDialog(parent)
+    d.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    d.setOption(QFileDialog.Option.ReadOnly, True)
+    d.setWindowTitle(DIALOG_TITLE)
+    d.setNameFilter(DIALOG_FILTER)
+    d.setFileMode(QFileDialog.FileMode.ExistingFile)
+    d.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
+    d.setModal(True)
+    d.setDirectory(start)
+    d.setHistory([])
+    return d
+
+
+def forget_dialog(d, start, sidebar):
+    """Before the dialog goes: Qt's widget dialog writes its own settings (the folders visited, the last folder, the
+    sidebar) to the user's QtProject settings when it is destroyed - no Qt option turns that off. Leave nothing the
+    user chose there: the start folder, the sidebar it opened with, no history. Then delete it."""
+    d.setDirectory(start)
+    d.setSidebarUrls(sidebar)
+    d.setHistory([])
+    d.deleteLater()
+
+
+def run_dialog(parent):
+    """Open the dialog (modal: a nested event loop) and return the ONE chosen file's path, or None (closed without a
+    file). The path stays in RAM: never logged, never sent to the page."""
+    from PySide6.QtWidgets import QFileDialog
+    start = pictures_folder()
+    d = make_dialog(parent, start)
+    sidebar = d.sidebarUrls()
+    try:
+        ok = d.exec() == QFileDialog.DialogCode.Accepted
+        files = list(d.selectedFiles()) if ok else []
+    finally:
+        forget_dialog(d, start, sidebar)
+    return files[0] if len(files) == 1 else None
+
+
+class _Dialog:
+    """The one file dialog asked for: the controller it was asked for, and whether the page dropped it since."""
+
+    def __init__(self, controller):
+        self.controller, self.abandoned, self.open = controller, False, False
 
 
 def _no_args(a):
@@ -51,9 +302,14 @@ def _running(c):
 
 
 class KeysCommands:
-    def __init__(self, ctx):
+    def __init__(self, ctx, clock=time.monotonic):
         self.ctx = ctx
         self.seq = 0
+        # C-7 import: the ONE held picture (RAM only), its generation (a timer of an older picture does nothing), the
+        # keys_import seq, the one file dialog asked for (None: none), the dialog runner (tests: a fake) and the clock
+        # the frames' obs.t use
+        self.picture, self.held, self.import_seq, self.dialog = None, 0, 0, None
+        self.run_dialog, self.clock = run_dialog, clock
 
     # ------------------------------------------------------------------ sources
     def controller(self):
@@ -232,6 +488,193 @@ class KeysCommands:
             return json.dumps(out)
         log.warning("keys.save: %s (%s)", out.get("outcome"), out.get("reason"))
         raise Rejected(json.dumps(out))
+
+    # ------------------------------------------------------------------ C-7 import: state
+    def farm_start_blocked(self):
+        """The shell's farm-start hook (host.farm_block_reason): refused from keys.import_file's reply until its dialog
+        has returned (fails closed: the shell refuses when this raises)."""
+        return DIALOG_BLOCK if self.dialog is not None else None
+
+    def map_closed(self):
+        """The shell's hook when the open map closes (Change map) or the shell closes: the held picture goes ("cleared",
+        reason "map"); a file dialog still open is abandoned (its file is never read)."""
+        if self.dialog is not None:
+            self.dialog.abandoned = True
+        self._clear("map")
+
+    def _prompt_open(self):
+        try:
+            return getattr(self.ctx.prompts.active(), "pending", None) is not None
+        except Exception as e:
+            log.error("keys import: the open question could not be checked (%s)", type(e).__name__)
+            return True                                       # fail closed
+
+    def _state_refusal(self, c):
+        """When the file dialog opens and returns: a run is active, or a prompt is open -> the page text; else None."""
+        if _running(c):
+            return RUNNING
+        if self._prompt_open():
+            return PROMPT_OPEN
+        return None
+
+    def _push_import(self, kind, **fields):
+        self.import_seq += 1
+        self.ctx.push(IMPORT_CHANNEL, dict({"kind": kind, "seq": self.import_seq}, **fields))
+
+    def _hold(self, img, source, label):
+        """img becomes THE held picture (replacing any other) and its display copy is pushed; its 10-minute clear is
+        scheduled. Raises when the copy cannot be made or pushed: then no picture is held."""
+        h, w = img.shape[:2]
+        uri = display_copy(img)
+        self.held += 1
+        self.picture, gen = img, self.held
+        try:
+            self._push_import("picture", source=source, label=label, width=w, height=h, image=uri, notice=NOTICE)
+        except Exception:
+            self.picture = None
+            self.held += 1
+            raise
+        self.ctx.later(HOLD_MS, lambda: self._expire(gen))      # holds the generation only, never the picture
+
+    def _clear(self, reason, always=False):
+        """Drop the held picture; push "cleared" when one was held (always: keys.import_drop)."""
+        had = self.picture is not None
+        self.picture = None
+        self.held += 1
+        if had:
+            log.info("keys import: picture cleared (%s)", reason)
+        if had or always:
+            try:
+                self._push_import("cleared", reason=reason)
+            except Exception as e:
+                log.warning("keys import: the clear could not be sent to the page (%s)", type(e).__name__)
+
+    def _expire(self, gen):
+        if gen == self.held and self.picture is not None:     # an older picture's timer does nothing
+            self._clear("timeout")
+
+    # ------------------------------------------------------------------ C-7 import: commands
+    def keys_capture(self, a):
+        """The latest frame the bot holds, COPIED, if at most MAX_AGE_S old and no run is active."""
+        _no_args(a)
+        import numpy as np
+        c = self.controller()
+        if _running(c):
+            log.warning("keys import: game, refused (%s)", RUNNING)
+            raise Rejected(RUNNING)
+        w = getattr(c, "worker", None)
+        try:
+            r = w.latest() if w is not None else None
+        except Exception as e:
+            log.warning("keys import: the bot's picture could not be read (%s)", type(e).__name__)
+            r = None
+        img, t = getattr(r, "image", None), getattr(getattr(r, "obs", None), "t", None)
+        age = self.clock() - t if isinstance(t, (int, float)) and not isinstance(t, bool) else None
+        if not (isinstance(img, np.ndarray) and img.ndim == 3 and img.shape[2] == 3 and img.dtype == np.uint8
+                and img.size and age is not None and age <= MAX_AGE_S):
+            log.warning("keys import: game, refused (%s)", NO_PICTURE)
+            raise Rejected(NO_PICTURE)
+        pic = img.copy()                                      # a COPY: the bot's own frame is never held or changed
+        stamp = time.strftime("%H:%M:%S", time.localtime(time.time() - max(0.0, age)))
+        failed = None
+        try:
+            self._hold(pic, "game", f"Game window, {stamp}")
+        except Exception as e:
+            failed = type(e).__name__
+        if failed is not None:
+            log.warning("keys import: game, %d bytes, %d x %d, refused (%s; %s)", pic.nbytes, pic.shape[1],
+                        pic.shape[0], UNREADABLE, failed)
+            raise Rejected(UNREADABLE)
+        log.info("keys import: game, %d bytes, %d x %d, held", pic.nbytes, pic.shape[1], pic.shape[0])
+        return "picture taken"
+
+    def keys_import_file(self, a):
+        """ok = the ONE file dialog will open after this reply (ctx.later); the outcome is pushed."""
+        _no_args(a)
+        c = self.controller()
+        why = RUNNING if _running(c) else DIALOG_OPEN if self.dialog is not None else \
+            PROMPT_OPEN if self._prompt_open() else None
+        if why:
+            log.warning("keys import: file, refused (%s)", why)
+            raise Rejected(why)
+        self.dialog = _Dialog(c)                              # from here on a farm start is refused
+        try:
+            self.ctx.later(self._file_flow)
+        except Exception:
+            self.dialog = None
+            raise
+        log.info("keys import: file, dialog asked for")
+        return "the file dialog will open"
+
+    def keys_import_drop(self, a):
+        """Drop the held picture (Cancel, Apply, leaving the page); always pushes "cleared". A file dialog still open is
+        abandoned: its file is never read."""
+        _no_args(a)
+        if self.dialog is not None:
+            self.dialog.abandoned = True
+        self._clear("dropped", always=True)
+        return "picture dropped"
+
+    def _file_flow(self):
+        """keys.import_file after its reply: the dialog, the checks, the file. Never raises (no exception text, which
+        may hold a path, reaches a log). The dialog is released - the farm start no longer refused - before the
+        outcome is pushed."""
+        d = self.dialog
+        try:
+            kind, value = self._file_steps(d)
+        except Exception as e:
+            log.error("keys import: file, failed (%s)", type(e).__name__)
+            kind, value = "refused", UNREADABLE
+        finally:
+            self.dialog = None
+        if kind == "picture":
+            img, n = value
+            h, w = img.shape[:2]
+            failed = None
+            try:
+                self._hold(img, "file", f"Screenshot file, {w} x {h}")
+            except Exception as e:
+                failed = type(e).__name__
+            if failed is None:
+                log.info("keys import: file, %d bytes, %d x %d, held", n, w, h)
+                return
+            log.warning("keys import: file, %d bytes, %d x %d, refused (%s; %s)", n, w, h, UNREADABLE, failed)
+            kind, value = "refused", UNREADABLE
+        try:
+            if kind == "cancelled":
+                self._push_import("cancelled")
+            else:
+                self._push_import("refused", source="file", error=value)
+        except Exception as e:
+            log.warning("keys import: the outcome could not be sent to the page (%s)", type(e).__name__)
+
+    def _file_steps(self, d):
+        """-> ("picture", (img, bytes read)) | ("cancelled", None) | ("refused", page text). The state is checked when
+        the dialog opens and when it returns; an abandoned dialog (keys.import_drop, the map closed) is never read."""
+        if d is None or d.abandoned or self.ctx.controller is not d.controller:
+            log.info("keys import: file, dialog abandoned before it opened")
+            return "cancelled", None
+        why = self._state_refusal(d.controller)
+        if why:
+            log.warning("keys import: file, refused when the dialog opens (%s)", why)
+            return "refused", why
+        d.open = True
+        try:
+            path = self.run_dialog(self.ctx.window)
+        finally:
+            d.open = False
+        if path is None or d.abandoned or self.ctx.controller is not d.controller:
+            log.info("keys import: file, %s", "no file chosen" if path is None else "dialog abandoned")
+            return "cancelled", None
+        why = self._state_refusal(d.controller)
+        if why:
+            log.warning("keys import: file, refused when the dialog returns (%s)", why)
+            return "refused", why
+        try:
+            return "picture", read_file(path)
+        except PictureRefused as e:
+            log.warning("keys import: file, refused (%s)", e.log_text())
+            return "refused", str(e)
 
 
 def handlers(ctx):

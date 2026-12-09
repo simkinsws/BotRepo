@@ -85,15 +85,16 @@ class _Base(unittest.TestCase):
 
 class TestRegistration(_Base):
     def test_the_commands_and_the_phase_rule(self):
-        self.assertEqual(set(KC.handlers(self.ctx)), {"keys.catalog", "keys.state", "keys.save"})
+        self.assertEqual(set(KC.handlers(self.ctx)), {"keys.catalog", "keys.state", "keys.save", "keys.capture",
+                                                      "keys.import_file", "keys.import_drop"})   # + C-7 (test_keys_import)
         self.assertIs(KC.ANY_PHASE, False)
         self.assertIn(("msbot.ui.keys_commands", False), H.EXTENSIONS)
         self.b.detach()
-        for name in ("keys.catalog", "keys.state", "keys.save"):
+        for name in ("keys.catalog", "keys.state", "keys.save", "keys.capture", "keys.import_file"):
             self.assertIn("open a map first", self.cmd(name)["detail"], name)
         self.assertEqual(self.pushed, [])
-        for name in ("keys.capture", "keys.import_file", "keys.scan", "keys.import_drop"):     # not in this package
-            self.assertIn("not allowed", self.cmd(name)["detail"], name)
+        self.assertTrue(self.cmd("keys.import_drop")["ok"])        # C-7: the one exemption (bridge DROP_ANY_STATE)
+        self.assertIn("not allowed", self.cmd("keys.scan")["detail"])                # C-9: not in this package
 
     def test_catalog_and_state_take_no_arguments(self):
         for name in ("keys.catalog", "keys.state"):
