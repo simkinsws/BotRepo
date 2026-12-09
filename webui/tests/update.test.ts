@@ -1,5 +1,7 @@
 /* The update notice: payload checks (the signed size included), what each state shows (the install steps, the
-   failure texts), the confirmation text, when the page asks and checks, the close countdown. Run: npm test. */
+   failure texts), the confirmation text, when the page asks and checks, the close countdown. Run: npm test.
+   Source files are read with CRLF turned into LF: a Windows checkout with core.autocrlf has CRLF line ends, the same
+   blob as an LF checkout, and the multi-line source checks are written with \n. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -37,7 +39,7 @@ test("normalizeUpdate: every state of the contract, exactly the fields Python se
 
 /** A constant of msbot/update/manifest.py, read from the source (a whole number or a product / power of numbers). */
 function pyConstant(name: string): number {
-  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/update/manifest.py"), "utf8");
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/update/manifest.py"), "utf8").replace(/\r\n/g, "\n");
   const m = new RegExp(`^${name} = ([0-9_ *]+?)\\s*(?:#.*)?$`, "m").exec(py);
   assert.ok(m, `${name} in manifest.py`);
   const terms = m[1].replace(/_/g, "").trim();
@@ -236,7 +238,7 @@ test("shouldAutoCheck: once per page session, only from a quiet idle with update
 
 test("afterAutoCheck: Python still recording the start is retried soon, counts no try, bounded (round 2 MINOR-1)", () => {
   // Python's own refusal text, read from update_commands.py: the page recognises exactly it
-  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(py.includes(`READINESS_RUNNING = "${READINESS_RUNNING}"`), "the same text in Python");
   assert.ok(AUTO_WAITS * AUTO_WAIT_MS >= 120000 && AUTO_WAIT_MS < AUTO_RETRY_MS);
   // the order on the page: readiness accepted (readied), the first check sent (a try counted), refused while running
@@ -286,12 +288,11 @@ test("wantsReady: once the screen has its data, in any phase, not during a quest
 });
 
 test("the readiness signal: sent from the root plugin, outside the card's boundary, any phase (update.ready)", () => {
-  const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/screens/update/index.tsx"), "utf8");
+  const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/screens/update/index.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.match(src, /send\("update\.ready"\)/);
   assert.match(src, /<Boundary onError=\{settled\}><ReadySignal onSettled=\{settled\} \/><\/Boundary><Boundary><UpdateCard readied=\{readied\} \/><\/Boundary>/);
   // round 2 NIT-1: a fault in the readiness signal settles readiness, so the card's automatic check still runs
-  // (\r?\n: a Windows checkout with core.autocrlf has CRLF line ends; the source is the same blob)
-  assert.match(src, /componentDidCatch\(e: Error, info: ErrorInfo\) \{\r?\n[^\n]*\n\s+this\.props\.onError\?\.\(\);/);
+  assert.match(src, /componentDidCatch\(e: Error, info: ErrorInfo\) \{\n[^\n]*\n\s+this\.props\.onError\?\.\(\);/);
   // round 2 MINOR-1: Python's reply to the automatic check goes through afterAutoCheck
   assert.match(src, /void send\("update\.check"\)\.then\(\(r\) => \{ auto\.current = afterAutoCheck\(auto\.current, r\.ok, r\.detail, Date\.now\(\)\); \}\);/);
   // review M-2: on the screen's data (a snapshot in the main phase), after the render, cancelled with the page
@@ -300,14 +301,14 @@ test("the readiness signal: sent from the root plugin, outside the card's bounda
   assert.match(src, /\}, 0\);\n\s+return \(\) => clearTimeout\(id\);\n\s+\}, \[shown, promptOpen, tick, onSettled\]\);/);
   // review M-1: the card's automatic check waits until readiness is settled
   assert.match(src, /shouldAutoCheck\(u, phase, promptOpen, auto\.current, now, readied\)/);
-  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8").replace(/\r\n/g, "\n");
   assert.match(py, /COMMANDS = \([^)]*"ready"[^)]*\)/);
-  const host = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/shell/host.py"), "utf8");
+  const host = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/shell/host.py"), "utf8").replace(/\r\n/g, "\n");
   assert.match(host, /\("msbot\.ui\.update_commands", True\)/);                    // any phase: the account and chooser too
 });
 
 test("App.tsx mounts the update plugin once, outside the phase conditionals (review m-4: readiness depends on it)", () => {
-  const app = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/App.tsx"), "utf8");
+  const app = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/App.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.match(app, /import\.meta\.glob<[^>]*>\("\.\/screens\/update\/index\.tsx", \{ eager: true \}\)/);
   const start = app.indexOf("export default function App()");
   assert.ok(start >= 0, "the App component");
@@ -339,7 +340,7 @@ test("closeIn and percent", () => {
 });
 
 test("UP-4: every failure code Python sends has a plain message and a next step", () => {
-  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8").replace(/\r\n/g, "\n");
   const codes = new Set([...py.matchAll(/_err\(\s*"([a-z_]+)"/g), ...py.matchAll(/code, text = "([a-z_]+)"/g)].map((m) => m[1]));
   for (const c of ["unavailable", "farming", "signature", "manifest", "package", "apply", "manual_required", "changed",
     "rolled_back", "error", "relaunch"]) assert.ok(codes.has(c), `Python sends ${c}`);
