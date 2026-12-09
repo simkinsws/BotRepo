@@ -3,19 +3,22 @@
    Asked through dash.readiness (a reply, never a push): the setup wizard's "onboarding" state is only READ here, so the
    wizard opens exactly as before. Asked on mount and whenever the situation changes, only in the Smart Patrol mode and
    never while farming. The production Dashboard's Session Information card also needs to tell "ready" from "not
-   checked" (both show no line): the asker reports each answer's verdict too (honesty.readinessStatus). */
+   checked" (both show no line): the asker reports each answer's verdict too (honesty.readinessStatus).
+   W1: the same answer carries the Setup step of the first blocker (R-8, the Dashboard's Fix this) and each capability's
+   readiness row (C.4, the Farming page's switches; `extra` = the switches' state, so a change asks again). */
 import { useEffect, useState } from "react";
 import { send } from "@/bridge";
 import type { ReceivedSnapshot } from "@/bridge/types";
 import { useOnboarding } from "../onboarding/session";
-import { READINESS_CMD, ReadinessAsker, readinessAllowed, readinessKey, readinessShown, readinessStatus, wizardVerdict,
-  type ReadinessLine, type ReadinessState, type ReadinessVerdict } from "./honesty";
+import { READINESS_CMD, ReadinessAsker, readinessAllowed, readinessExtras, readinessKey, readinessShown, readinessStatus,
+  wizardVerdict, type CapReadiness, type ReadinessLine, type ReadinessState, type ReadinessVerdict } from "./honesty";
 
-export interface Readiness { line: string | null; state: ReadinessState; detail: string | null }
+export interface Readiness { line: string | null; state: ReadinessState; detail: string | null; fix: string | null;
+  caps: Record<string, CapReadiness> | null }
 
-export function useReadinessState(snap: ReceivedSnapshot): Readiness {
+export function useReadinessState(snap: ReceivedSnapshot, extra: string | null = null): Readiness {
   const allowed = readinessAllowed(snap);
-  const key = readinessKey(snap, wizardVerdict(useOnboarding()));
+  const key = readinessKey(snap, wizardVerdict(useOnboarding()), extra);
   const [got, setGot] = useState<ReadinessLine | null>(null);
   const [verdict, setVerdict] = useState<ReadinessVerdict | null>(null);
   const [asker] = useState(() => new ReadinessAsker({
@@ -24,7 +27,8 @@ export function useReadinessState(snap: ReceivedSnapshot): Readiness {
   }));
   useEffect(() => { asker.update(key, allowed); return () => asker.stop(); }, [asker, key, allowed]);
   const status = readinessStatus(snap.view.farming, allowed, key, got, verdict);
-  return { line: readinessShown(got, key, allowed), state: status.state, detail: status.line };
+  return { line: readinessShown(got, key, allowed), state: status.state, detail: status.line,
+    ...readinessExtras(status.state, key, got) };
 }
 
 /** The readiness line alone ("" / refused / another situation: null). */

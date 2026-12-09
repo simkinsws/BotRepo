@@ -1,6 +1,6 @@
 /* Farming: where the bot farms (edges) and how it fights. Texts follow the Qt Farming page's own rules. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ArrowLeftToLine, ArrowRightToLine, Eraser, MoveHorizontal, OctagonX, Route, Save, Swords } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -8,9 +8,12 @@ import { Section, field } from "@/components/common";
 import { ActionButton, EstopButton, ReplyNote, ResetEstopButton, useLatestMsg } from "@/components/controls";
 import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
-import type { Reply } from "@/bridge/types";
+import { useSnapshot } from "@/bridge/hooks";
+import type { ReceivedSnapshot, Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
-import { capabilityText, minutesValue, normalizeSmartPatrol, type SpSettings } from "./farming-model";
+import { capabilityLine, minutesValue, normalizeSmartPatrol, type SpSettings } from "./farming-model";
+import type { CapReadiness } from "./dashboard/honesty";
+import { useReadinessState } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
 
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. The
@@ -47,7 +50,7 @@ function CombatForm({ d }: { d: any }) {
    character's (Keyboard Mapping, spec 7.6): shown read-only for the map Smart Patrol runs on. */
 const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
 
-function SmartPatrolForm({ s }: { s: SpSettings }) {
+const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSettings; ready: Record<string, CapReadiness> | null }) {
   const [minutes, setMinutes] = useState<string>(String(s.minutes));
   const [msg, setMsg] = useLatestMsg();
   const potion = potionRow(s.potion);
@@ -65,13 +68,13 @@ function SmartPatrolForm({ s }: { s: SpSettings }) {
         <input type="number" min={s.minMinutes} max={s.maxMinutes} disabled={off} className={cn(field, "w-24")} value={minutes}
           onChange={(e) => setMinutes(e.target.value)} />
         <Button size="sm" disabled={off} onClick={saveMinutes}><Save />Set</Button></label>
-      {s.capabilities.map((c) => (
+      {s.capabilities.map((c) => { const line = capabilityLine(c, ready); return (
         <div key={c.name} className="flex items-center gap-3">
           <span className="w-36 text-muted">{c.label[0].toUpperCase() + c.label.slice(1)}</span>
           <Switch checked={c.on} disabled={off || !c.approved} aria-label={c.label}
             onCheckedChange={async (v) => setMsg(await send("settings.set", { name: c.name, value: v === true }))} />
-          <span className="text-[12px] text-faint">{capabilityText(c)}</span>
-        </div>))}
+          <span className={cn("text-[12px]", line.warn ? "text-warning" : "text-faint")}>{line.text}</span>
+        </div>); })}
       {s.potion && potion && <div className="flex flex-wrap items-center gap-3">
         <span className="w-36 text-muted">HP potion key</span>
         <span>{potion.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span>
@@ -81,6 +84,19 @@ function SmartPatrolForm({ s }: { s: SpSettings }) {
       <ReplyNote r={msg} />
     </div>
   );
+});
+
+/* W1 C.4: the capabilities' REAL readiness next to their switches - the Dashboard's readiness request (dash.readiness,
+   the same report as the Start refusal), asked when the situation or a switch changes (never polled), shown only for
+   the situation it was asked in. Without a snapshot or an answer: the plain lines. */
+function SmartPatrolReady({ s, snap }: { s: SpSettings; snap: ReceivedSnapshot }) {
+  const ready = useReadinessState(snap, s.capabilities.map((c) => `${c.name}:${c.on}:${c.approved}`).join(","));
+  return <SmartPatrolForm s={s} ready={ready.caps} />;
+}
+
+function SmartPatrolSection({ s }: { s: SpSettings }) {
+  const snap = useSnapshot();
+  return snap ? <SmartPatrolReady s={s} snap={snap} /> : <SmartPatrolForm s={s} ready={null} />;
 }
 
 export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
@@ -111,7 +127,7 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
       </Section>}
       {sp && <Section title="Smart Patrol" icon={Route}>
         {/* key: a new payload after a save / map change starts the form from the app's values */}
-        <SmartPatrolForm key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
+        <SmartPatrolSection key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
       </Section>}
       <Section title="Combat" icon={Swords}>
         <CombatForm d={d} />

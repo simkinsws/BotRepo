@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READINESS_MODES, READING_SILENT_MS, ReadinessAsker,
   SILENT_MS, SILENT_SUB, UNKNOWN, dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessAllowed,
-  readinessDelay, readinessKey, readinessShown, readings, shownArea, shownTile, updatedText, wizardVerdict,
-  type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
+  readinessDelay, readinessExtras, readinessKey, readinessReply, readinessShown, readinessStatus, readings, shownArea,
+  shownTile, updatedText, wizardVerdict, type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
 import { miniCells, normalizeDash, statsView, withState, type DashState } from "../src/screens/dashboard/stats.ts";
 import type { PyTile, ReceivedSnapshot } from "../src/bridge/types.ts";
 
@@ -390,7 +390,10 @@ test("readiness: the Dashboard asks dash.readiness, never onboarding.* (the wiza
   assert.equal(READINESS_CMD, "dash.readiness");
   for (const f of ["../src/screens/dashboard.tsx", "../src/screens/mini.tsx", "../src/screens/dashboard/use-readiness.ts",
                    "../src/screens/dashboard/use-dash.ts", "../src/screens/dashboard/honesty.ts"]) {
-    const src = readFileSync(new URL(f, import.meta.url), "utf8");
+    let src = readFileSync(new URL(f, import.meta.url), "utf8");
+    // W1 R-8 (owner decision): the ONE deliberate exception - the user's Fix this click opens the first blocker's step
+    // (test "W1 Dashboard: Fix this ..." below); nothing is asked or opened by itself
+    if (f.endsWith("/dashboard.tsx")) src = src.replace('onClick={() => void act("Open setup", "onboarding.open", { step: ready.fix })}', "");
     assert.doesNotMatch(src, /usePollState|send\(\s*["']onboarding\.|act\([^)]*["']onboarding\./, f);
   }
   const hook = readFileSync(new URL("../src/screens/dashboard/use-readiness.ts", import.meta.url), "utf8");
@@ -426,4 +429,57 @@ test("dashSilence + statsView: a silent channel marks the figures stale with the
     miniCells(EXACT, null, null).map((c) => c.value));
   assert.equal(statsView(null, null, dashSilence(NOW - 5400, NOW)).stale, false);           // nothing shown: nothing stale
   assert.equal(normalizeDash({ ...EXACT, seq: "x" })!.exp_gained, 70000);                    // the new fields are ignored
+});
+
+/* ---------------------------------------------------------------- W1 R-8 / C.4: the fix step and the capability rows */
+const CAPS = { combat: { status: "action_required", reason: "On - NOT READY: Character feet not calibrated" },
+  native: { status: "ready", reason: "On - ready" } };
+const W1_NOT_READY: Answer = { ok: true, detail: JSON.stringify({ line: "Not ready to start: Character feet — not calibrated",
+  fix: "feet", caps: CAPS }) };
+
+test("W1 readiness reply: the JSON {line, fix, caps} is read; a plain string is the line alone; bad fields are dropped", () => {
+  assert.deepEqual(readinessReply(W1_NOT_READY.detail), { line: "Not ready to start: Character feet — not calibrated", fix: "feet", caps: CAPS });
+  assert.deepEqual(readinessReply(JSON.stringify({ line: "", fix: null, caps: {} })), { line: "" });
+  for (const plain of ["", "Readiness could not be checked", "Not ready to start: Keys — not set", "{not json", "[1]", "{}",
+    JSON.stringify({ line: 3 })]) assert.deepEqual(readinessReply(plain), { line: plain }, plain);
+  assert.deepEqual(readinessReply(JSON.stringify({ line: "x", fix: 4, caps: { a: { status: "ready" }, b: "on", c: null,
+    d: { status: "ready", reason: "On - ready" } } })), { line: "x", caps: { d: { status: "ready", reason: "On - ready" } } });
+  assert.deepEqual(readinessReply(JSON.stringify({ line: "x", caps: [CAPS.combat] })), { line: "x" });
+});
+
+test("W1 ReadinessAsker: the fix step and the capability rows travel with the line and its situation", async () => {
+  const r = askerRig();
+  r.asker.update("A", true); r.advance(0);
+  await r.sent[0].answer(W1_NOT_READY);
+  assert.deepEqual(r.shown, [{ key: "A", line: "Not ready to start: Character feet — not calibrated", fix: "feet", caps: CAPS }]);
+  r.advance(2000); r.asker.update("B", true); r.advance(0);
+  await r.sent[1].answer({ ok: false, detail: JSON.stringify({ line: "x", fix: "keys" }) });   // refused: nothing at all
+  assert.deepEqual(r.shown.at(-1), { key: "B", line: "" });
+});
+
+test("W1 readiness extras: Fix this only for not_ready of the current situation; caps for an answered verdict only", () => {
+  const got = (key: string, detail: string): ReadinessLine => ({ key, ...readinessReply(detail) });
+  const ok = (key: string) => ({ key, ok: true });
+  const g = got("k", W1_NOT_READY.detail);
+  const st = readinessStatus(false, true, "k", g, ok("k"));
+  assert.equal(st.state, "not_ready");
+  assert.deepEqual(readinessExtras(st.state, "k", g), { fix: "feet", caps: CAPS });
+  const ready = got("k", JSON.stringify({ line: "", fix: null, caps: CAPS }));
+  assert.deepEqual(readinessExtras(readinessStatus(false, true, "k", ready, ok("k")).state, "k", ready), { fix: null, caps: CAPS });
+  for (const [state, key] of [["checking", "k"], ["not_checked", "k"], ["running", "k"], ["other_mode", "k"], ["not_ready", "k2"]] as const)
+    assert.deepEqual(readinessExtras(state, key, g), { fix: null, caps: null }, `${state} ${key}`);
+  assert.deepEqual(readinessExtras("not_ready", "k", null), { fix: null, caps: null });
+  // a switch change on the Farming page is a new situation (asked again; the old rows hidden)
+  assert.notEqual(readinessKey(snap(), null, "sp_combat:true:true"), readinessKey(snap(), null, "sp_combat:false:true"));
+});
+
+test("W1 Dashboard: Fix this opens the first blocker's Setup step through onboarding.open, inside the readiness banner", () => {
+  const src = readFileSync(new URL("../src/screens/dashboard.tsx", import.meta.url), "utf8");
+  const banner = src.slice(src.indexOf('{!latched && ready.state === "not_ready" && ready.detail && ('), src.indexOf("{notes.map("));
+  assert.match(banner, /<AlertBanner tone="warning" icon=\{TriangleAlert\} role="status" className="dashboard-readiness">/);
+  assert.match(banner, /\{ready\.detail\}\{isStepId\(ready\.fix\) && \(/);
+  assert.match(banner, /onClick=\{\(\) => void act\("Open setup", "onboarding\.open", \{ step: ready\.fix \}\)\}>Fix this: \{STEP_TITLES\[ready\.fix\]\}<\/Button>/);
+  assert.equal((src.match(/"onboarding\./g) ?? []).length, 1, "one opener, no other onboarding command");
+  const hook = readFileSync(new URL("../src/screens/dashboard/use-readiness.ts", import.meta.url), "utf8");
+  assert.match(hook, /\.\.\.readinessExtras\(status\.state, key, got\)/);
 });

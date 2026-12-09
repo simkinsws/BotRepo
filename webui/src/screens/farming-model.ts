@@ -46,6 +46,17 @@ export function capabilityText(c: SpCapability): string {
   return c.on ? "on" : "off (your setting)";
 }
 
+/* W1 C.4: a switched-on, approved capability's REAL readiness (the app's readiness report, dash.readiness's "caps": "On
+   - ready", "On - NOT READY: <the part it needs>", "On - not verified yet"), next to its switch; warn when it needs
+   action. Without a readiness answer for the current situation, or when it is off, the plain line above: nothing is
+   composed or guessed. `ready`: the capability rows by app_config name (the setting's name without "sp_"). */
+export interface CapLine { text: string; warn: boolean }
+export function capabilityLine(c: SpCapability, ready: Record<string, { status: string; reason: string }> | null): CapLine {
+  const r = c.on && c.approved && ready ? ready[c.name.replace(/^sp_/, "")] : undefined;
+  if (!r || !/^On(?: |$)/.test(r.reason)) return { text: capabilityText(c), warn: false };
+  return { text: `on${r.reason.slice(2)}`, warn: r.status === "action_required" };
+}
+
 /* The minutes the user typed, as the setting accepts it (a whole number in [min, max]); null = not acceptable. */
 export function minutesValue(v: string, s: Pick<SpSettings, "minMinutes" | "maxMinutes">): number | null {
   if (!/^\s*\d+\s*$/.test(v)) return null;

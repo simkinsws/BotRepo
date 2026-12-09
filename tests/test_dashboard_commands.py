@@ -217,9 +217,10 @@ class TestReadiness(unittest.TestCase):
         r.step(frame=False)                                              # the map's session object exists
         r.c.farm.sp_readiness = lambda: REPORT
         before, pushes = r.snap(), list(r.ctx.pushes)
-        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_line(REPORT))
+        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_reply(REPORT))
+        self.assertEqual(json.loads(r.h["dash.readiness"]({}))["line"], DC.readiness_line(REPORT))
         r.c.farm.sp_readiness = lambda: {**REPORT, "start_ok": True, "blocking": []}
-        self.assertEqual(r.h["dash.readiness"]({}), "")
+        self.assertEqual(json.loads(r.h["dash.readiness"]({})), {"line": "", "fix": None, "caps": {}})
         self.assertEqual(r.ctx.pushes, pushes)
         self.assertEqual(r.snap(), before)
         self.assertEqual(r.c.touched, [])
@@ -236,8 +237,46 @@ class TestReadiness(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, "farm state could not be read"):
             r.h["dash.readiness"]({})
         r.c.farm.loop.fail = False; r.c.farm.loop.running = False             # the run ended: answered again
-        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_line(REPORT))
+        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_reply(REPORT))
         self.assertEqual((asked, r.ctx.pushes), ([1], []))
+
+    def test_w1_the_fix_step_is_the_start_refusals_step(self):
+        """R-8: the reply names the Setup step of the FIRST blocker, the step readiness.refusal names for the Start
+        refusal; nothing for a ready or unknown verdict, or a blocker no step fixes."""
+        from msbot import readiness as RD
+        rep = {"items": [{"id": "connection", "label": "Game connection", "reason": "Not connected", "fix": "connection"},
+                         {"id": "character_feet", "label": "Character feet", "reason": "x", "fix": "feet"}],
+               "start_ok": False, "blocking": ["character_feet", "connection"]}
+        self.assertEqual(DC.readiness_fix(rep), "feet")
+        self.assertEqual(DC.readiness_fix(rep), RD.refusal(rep)[1])
+        self.assertIsNone(DC.readiness_fix({**rep, "start_ok": True, "blocking": []}))
+        for bad in ({**rep, "start_ok": None}, {**rep, "blocking": []}, None, "report",
+                    {**rep, "items": [{"id": "character_feet", "fix": "nowhere"}]},
+                    {**rep, "items": [{"id": "character_feet", "fix": None}]}):
+            self.assertIsNone(DC.readiness_fix(bad), bad)
+
+    def test_w1_the_reply_of_a_real_report(self):
+        """R-8 / C.4 on a REAL readiness.evaluate report (tests.test_readiness_013's fixtures): the line, the fix and
+        each capability's row exactly as the report has them; nothing composed."""
+        from msbot import readiness as RD
+        from tests import test_readiness_013 as T
+        case = T._Store("run")
+        case.setUp()
+        try:
+            rep = case.report(T.installed())                          # the feet item blocks
+        finally:
+            case.doCleanups()
+        got = json.loads(DC.readiness_reply(rep))
+        self.assertEqual(got["line"], DC.readiness_line(rep))
+        self.assertEqual(got["fix"], RD.refusal(rep)[1])
+        self.assertEqual(got["fix"], "feet")
+        self.assertEqual(set(got["caps"]), set(RD.CAP_IDS))
+        for cap, iid in RD.CAP_IDS.items():
+            it = next(i for i in rep["items"] if i["id"] == iid)
+            self.assertEqual(got["caps"][cap], {"status": it["status"], "reason": it["reason"]})
+        self.assertEqual(got["caps"]["combat"], {"status": RD.ACTION, "reason": "On - NOT READY: Character feet not calibrated"})
+        self.assertEqual(json.loads(DC.readiness_reply({"items": [], "start_ok": None, "blocking": []})),
+                         {"line": DC.NOT_CHECKED, "fix": None, "caps": {}})
 
     def test_a_failed_check_reads_could_not_be_checked(self):
         r = Rig()
