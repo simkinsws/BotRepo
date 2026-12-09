@@ -220,12 +220,16 @@ test("reducer: the picture with its image and size; Level 1 starts from the draf
   assert.equal(s.importing!.review, null);
   assert.deepEqual(s.importing!.items, s.draft.items);                          // the draft's own labels, nothing added
   assert.equal(s.importing!.selected, null);
-  s = run(s, { type: "item", target: "import", code: "KeyQ", id: "haste" }, { type: "picker/open", target: "import", code: "KeyW" });
-  const before = s.draft;
+  s = run(s, { type: "item", target: "import", code: "KeyQ", id: "haste" }, { type: "import/select", code: "KeyQ" },
+    { type: "picker/open", target: "import", code: "KeyW" });
+  const before = s.draft, picks = s.importing!.items;
   const c = P.keysReducer(s, { type: "import/cleared", reason: "timeout" });
   assert.equal(c.importing!.step, "source");
   assert.equal(c.importing!.picture, null);                                     // the page's copy is gone
-  assert.deepEqual(c.importing!.items, {});
+  assert.equal(c.importing!.review, null);
+  assert.deepEqual(c.importing!.items, picks);                                  // review M4: the picks are kept,
+  assert.equal(c.importing!.items.KeyQ, "haste");
+  assert.equal(c.importing!.selected, "KeyQ");                                  // and the selected key
   assert.equal(c.importing!.cleared, "The picture was cleared (it was kept for 10 minutes). Choose it again.");
   assert.equal(c.picker, null);
   assert.equal(c.draft, before);                                                // nothing applied
@@ -236,6 +240,32 @@ test("reducer: the picture with its image and size; Level 1 starts from the draf
   // a new source clears the message, as does an error
   assert.equal(P.keysReducer(c, { type: "import/busy", source: "file" }).importing!.cleared, null);
   assert.equal(P.keysReducer(c, { type: "import/error", source: "file", error: "x" }).importing!.cleared, null);
+});
+
+test("reducer (review M4): after a clear the next picture continues from the kept picks; Apply applies them; Cancel drops them", () => {
+  const s = run(start(), { type: "import/open" }, PICTURE, { type: "item", target: "import", code: "KeyQ", id: "haste" },
+    { type: "item", target: "import", code: "KeyW", id: "dark_sight" }, { type: "import/select", code: "KeyW" },
+    { type: "import/cleared", reason: "map" });
+  assert.equal(s.draft.items.KeyQ, M.MOCK_SAVED.items.KeyQ);                    // nothing applied by the clear
+  // a refused source keeps them too; the next picture (from either source) starts from them, not from the draft
+  const again = run(s, { type: "import/busy", source: "file" }, { type: "import/error", source: "file", error: "x" },
+    { type: "import/busy", source: "game" }, PICTURE);
+  assert.equal(again.importing!.step, "level1");
+  assert.deepEqual(again.importing!.items, s.importing!.items);
+  assert.equal(again.importing!.selected, "KeyW");
+  assert.equal(again.importing!.kept, false);
+  const applied = P.keysReducer(again, { type: "import/apply" });
+  assert.equal(applied.draft.items.KeyQ, "haste");
+  assert.equal(applied.draft.items.KeyW, "dark_sight");
+  assert.equal(applied.importing, null);
+  assert.equal(P.keysReducer(s, { type: "import/cancel" }).importing, null);    // Cancel: nothing kept, nothing applied
+  assert.equal(P.keysReducer(s, { type: "import/cancel" }).draft, s.draft);
+  // a fresh import (and "Back") starts from the draft again
+  const fresh = run(start(), { type: "import/open" }, PICTURE);
+  assert.deepEqual(fresh.importing!.items, fresh.draft.items);
+  const back = run(again, { type: "import/back" }, PICTURE);
+  assert.deepEqual(back.importing!.items, back.draft.items);
+  assert.equal(back.importing!.selected, null);
 });
 
 test("reducer: `cleared` with no picture shown changes nothing (source step, busy, no dialog)", () => {

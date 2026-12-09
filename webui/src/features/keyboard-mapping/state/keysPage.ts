@@ -96,6 +96,9 @@ export interface ImportState {
   /** Level 1: the user's own picks, key by key, applied together */
   items: ItemMap;
   selected: string | null;
+  /** the Level 1 picks (`items`, `selected`) were kept when the bot cleared the picture (review M4): the next picture
+      continues from them instead of the draft */
+  kept: boolean;
 }
 
 export type SaveState =
@@ -194,7 +197,7 @@ function offLevel(s: KeysPageState): number {
 }
 
 const newImport = (): ImportState => ({ step: "source", busy: null, error: null, cleared: null, picture: null, review: null,
-  notice: null, items: {}, selected: null });
+  notice: null, items: {}, selected: null, kept: false });
 
 export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
   switch (a.type) {
@@ -245,14 +248,24 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
       if (!s.importing) return s;
       const review = a.cells ? buildReview(a.cells, s.draft, s.page.rules, s.received.catalog) : null;
       const picture: ImportPicture = { source: a.source, label: a.label, image: a.image, width: a.width, height: a.height };
-      // nothing pre-selected: Level 1 starts from the draft's own items (review: buildReview ticks nothing uncertain)
-      return { ...s, importing: { ...s.importing, busy: null, error: null, cleared: null, picture, review,
-        notice: review ? null : a.notice, step: review ? "review" : "level1", items: { ...s.draft.items }, selected: null } };
+      // nothing pre-selected: Level 1 starts from the draft's own items (review: buildReview ticks nothing uncertain),
+      // or from the picks kept when the bot cleared the previous picture (review M4)
+      const im = s.importing;
+      return { ...s, importing: { ...im, busy: null, error: null, cleared: null, picture, review,
+        notice: review ? null : a.notice, step: review ? "review" : "level1",
+        items: im.kept ? { ...im.items } : { ...s.draft.items }, selected: im.kept ? im.selected : null, kept: false } };
     }
-    // the bot no longer holds the picture shown (and the page drops its copy): back to "Choose the picture"; the user's
-    // picks on it are gone with it, nothing was applied. Without a picture shown there is nothing to clear.
-    case "import/cleared":
-      return s.importing?.picture ? { ...s, picker: null, importing: { ...newImport(), cleared: clearedText(a.reason) } } : s;
+    // the bot no longer holds the picture shown (and the page drops its copy): back to "Choose the picture" with the
+    // reason. Review M4 (lead decision): the user's Level 1 picks and the selected key are KEPT for the next picture; only
+    // the picture, the review and the step go. Nothing is applied: the draft is unchanged. Without a picture shown there
+    // is nothing to clear.
+    case "import/cleared": {
+      const im = s.importing;
+      if (!im?.picture) return s;
+      const level1 = im.step === "level1";
+      return { ...s, picker: null, importing: { ...newImport(), cleared: clearedText(a.reason),
+        items: level1 ? im.items : {}, selected: level1 ? im.selected : null, kept: level1 } };
+    }
     case "import/back": return s.importing ? { ...s, picker: null, importing: newImport() } : s;
     case "import/tick": {
       const im = s.importing;
