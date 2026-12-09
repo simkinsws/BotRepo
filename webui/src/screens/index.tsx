@@ -48,7 +48,7 @@ export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap, rele
   switch (k) {
     case "maps": return <MapsScreen d={d} preview={preview} changeMap={changeMap} />;
     // the character's HP potion comes with the Farming screen's data (K-5); Settings shows it in its Keys row
-    case "settings": return <SettingsScreen d={d} potion={pages.farming?.smart_patrol?.potion ?? null} />;
+    case "settings": return <SettingsScreen d={d} potion={pages.farming?.smart_patrol?.potion ?? null} release={release} />;
     case "monsters": return <MonstersScreen d={d} nearby={nearby} />;
     case "logs": return <LogsScreen d={d} />;
     case "farming": return <FarmingScreen d={d} release={release} />;

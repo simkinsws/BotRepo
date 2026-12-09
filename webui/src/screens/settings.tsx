@@ -51,7 +51,10 @@ function GameClientCard({ choice, c }: { choice: string | undefined; c: any }) {
 
 /* The character profile - ONE per data folder, independent of maps; restored at every start. Calibration uses the
    existing native dialog; saving it updates the profile (previous version backed up). */
-function CharacterCard({ ch, keys, hp }: { ch: any; keys: KeysRow; hp: KeysRow | null }) {
+/* R-10 (W1, owner decision 1): in a customer build "Calibrate character..." opens the setup wizard at its character
+   step (onboarding.open, the wizard's own examples and checks); the developer calibration panel (calib.open) stays in
+   development builds only. */
+function CharacterCard({ ch, keys, hp, release }: { ch: any; keys: KeysRow; hp: KeysRow | null; release?: boolean }) {
   const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : "-");
   return (
     <Section title="Character" icon={UserRound} right={<Badge tone={ch?.calibrated ? (ch.in_use ? "ok" : "warn") : "info"}>
@@ -70,9 +73,13 @@ function CharacterCard({ ch, keys, hp }: { ch: any; keys: KeysRow; hp: KeysRow |
         {!!ch.conflicts?.length && <div className="mt-2 text-[12.5px] text-warning">Other character calibrations were found in: {ch.conflicts.join(", ")} - kept there, not used. Recalibrate if the wrong one was chosen.</div>}
         {ch.calibrated && !ch.in_use && <div className="mt-2 text-[12.5px] text-warning">The open set-up has a different character than the saved profile - Save setup to keep it, or reopen the map to use the saved one.</div>}
         <div className="mt-3 flex flex-wrap gap-2">
-          <ActionButton label="Calibrate character..." icon={UserRound} cmd="calib.open" />
+          {release
+            ? <ActionButton label="Calibrate character..." icon={UserRound} cmd="onboarding.open" args={{ step: "appearance" }} />
+            : <ActionButton label="Calibrate character..." icon={UserRound} cmd="calib.open" />}
           <ActionButton label="Save setup" icon={Save} cmd="setup.save" /></div>
-        <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration screen (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
+        <div className="mt-1.5 text-[11.5px] text-faint">{release
+          ? "Calibrate opens the setup at your character's head, with examples; the feet, name tag and HP / MP bars follow. Saving updates this profile. Needs a game picture (Connect first)."
+          : "Calibrate opens the calibration screen (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first)."}</div>
       </>}
       {/* the character's keys (Keyboard Mapping, spec 7.6): read-only, as K-5 sends them; the HP potion as the Farming
           screen shows it (left out when K-5 sends none) */}
@@ -122,11 +129,11 @@ function Rb8Row({ on, r }: { on: boolean; r: any }) {
 }
 
 /** `potion`: the HP potion K-5 sends with the Farming screen's data (farming.smart_patrol.potion), or null */
-export function SettingsScreen({ d, potion = null }: { d: any; potion?: { key: string; pct: number } | null }) {
+export function SettingsScreen({ d, potion = null, release = false }: { d: any; potion?: { key: string; pct: number } | null; release?: boolean }) {
   const b = d.bot;
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
-      <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} hp={potionRow(potion)} />
+      <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} hp={potionRow(potion)} release={release} />
       <Section title="Bot settings" icon={Settings}>
         <KV rows={[["Mode", MODE[b.mode] ?? b.mode], ["I'm watching the game", yes(b.watching)], ["Detection overlay", yes(b.overlay, "On", "Off")],
           ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", `${b.attack_range_px} px`],

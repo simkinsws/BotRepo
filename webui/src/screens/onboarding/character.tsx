@@ -7,8 +7,9 @@
    gap 4, see session.ts). The checks (package W2 part 2b) sit in checks.tsx: a refusal with its matching incorrect
    example, "Check facing left / right" on the head step, the feet / name / bars checks and the live check. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Camera, Check, FlipHorizontal2, Pencil, RotateCcw, Save, ZoomIn, ZoomOut } from "lucide-react";
+import { Camera, Check, FlipHorizontal2, Pencil, Plug, RotateCcw, Save, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useCtl } from "@/components/controls";
 import { Card, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/badge";
 import { useApp } from "@/bridge/hooks";
@@ -53,12 +54,19 @@ function useMessage(c: CalibState) {
 
 // ------------------------------------------------------------------------------------------------ the bench
 function SessionGate({ st, open, children }: { st: Open; open: () => Promise<void>; children: ReactNode }) {
+  const ctl = useCtl();
   if (st.state === "opening") return <Busy text="Taking a picture of the game..." />;
   if (st.state === "refused") {
+    // U-3 (W1): the existing Connect action right here while the game is not connected (no auto-connect: the user's
+    // click, the Game connection step's own command); then Retry takes the picture
+    const connect = ctl && !ctl.connected && !ctl.farming;
     return (
       <div className="ob-stack">
         <Note tone="warning">The picture could not be taken: {st.detail}. Connect to the game (Game connection step), stop farming, then try again.</Note>
-        <div><Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => void open()}>Retry</Button></div>
+        <div className="ob-row">
+          {connect && <Button size="sm" variant="primary" icon={Plug} onClick={ctl.toggleConn}>Connect</Button>}
+          <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => void open()}>Retry</Button>
+        </div>
       </div>
     );
   }
@@ -307,7 +315,9 @@ export function BarsStep({ s, compact }: CalibStepProps) {
 // ------------------------------------------------------------------------------------------------ map fallback
 /** The Map step's manual fallback, only when the minimap is not found (main only): the minimap rectangle (drag, or
     the detected one fixed as manual) and the player marker's colour (a click). */
-export function MinimapFallback({ compact }: { compact: boolean }) {
+/** R-11 (W1): `notFound` - the automatic detection did not find the minimap or the marker on the picture (readiness
+    not_verified with the game connected), offered as well as for action_required. */
+export function MinimapFallback({ compact, notFound }: { compact: boolean; notFound?: boolean }) {
   const [part, setPart] = useState<"minimap" | "marker">("minimap");
   const { c, st, open } = useSession(part);
   const { msg, hide } = useMessage(c);
@@ -315,7 +325,9 @@ export function MinimapFallback({ compact }: { compact: boolean }) {
   const busy = !!c.busy;
   return (
     <Card as="section" className="ob-card">
-      <CardHeader title="Set the minimap by hand" level={3} description="The minimap was not found automatically. Show the bot where it is." />
+      <CardHeader title="Set the minimap by hand" level={3} description={notFound
+        ? "If your minimap is open in the game but the bot does not find it, show the bot where it is."
+        : "The minimap was not found automatically. Show the bot where it is."} />
       <SessionGate st={st} open={open}>
         {st.state === "saved" ? <Saved what="The minimap" onEdit={() => void open()} /> : (
           <div className="ob-stack">

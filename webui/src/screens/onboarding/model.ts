@@ -501,5 +501,23 @@ export function liveState(l: Live | null): { tone: "neutral" | "info" | "success
 
 // ------------------------------------------------------------------------------------------------ keys
 export const F12_RESERVED = "F12 is the emergency stop: it is reserved and never used for anything else.";
-/** the Keys step's note (Keyboard Mapping spec 7.6): the keys are the character's, not the open map's */
-export const KEYS_NOTE = "Keys are your character's and are used on every map";
+/* G-K4 (W1): the Keys step's own "Keys are your character's and are used on every map" note is gone - the Keyboard
+   Mapping editor's lead line says it (one keys sentence). */
+
+// ------------------------------------------------------------------------------------------------ final check wording
+/* U-5 (W1): the Final check's Optional rows in customer words, never a developer term. Only the label and the "not
+   approved" / fault reasons are reworded: every status, level, fix and Finish rule stays the app's, so nothing claims
+   a capability that is not in effect. */
+export const CAP_LABELS: Record<string, string> = {
+  cap_native: "Faster monster recognition",
+  cap_stand_jump_grab: "Jump to high ropes and ladders",
+  cap_located_walk: "Keep walking when your character is hidden",
+};
+const CAP_REASONS: Record<string, string> = {
+  "Off (not approved for the app)": "Not available in this version",
+  "Off: a native recognition fault happened - restart the application": "Off: a recognition error happened - restart the application",
+};
+export function customerItem(i: Item): Item {
+  if (!i.id.startsWith("cap_")) return i;
+  return { ...i, label: CAP_LABELS[i.id] ?? i.label, reason: CAP_REASONS[i.reason] ?? i.reason };
+}

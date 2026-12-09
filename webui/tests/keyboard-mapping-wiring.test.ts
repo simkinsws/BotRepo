@@ -58,7 +58,7 @@ test("render: Settings shows the keys in the Character card, not in Bot settings
 
 test("Settings route: the HP potion comes from the Farming screen's data (K-5's farming.smart_patrol.potion)", () => {
   const src = fs.readFileSync(new URL("../src/screens/index.tsx", import.meta.url), "utf8");
-  assert.match(src, /<SettingsScreen d=\{d\} potion=\{pages\.farming\?\.smart_patrol\?\.potion \?\? null\} \/>/);
+  assert.match(src, /<SettingsScreen d=\{d\} potion=\{pages\.farming\?\.smart_patrol\?\.potion \?\? null\} release=\{release\} \/>/);   // W1 R-10
 });
 
 test("route: its own sidebar entry 'Keyboard Mapping'; the screen reads its own data, not the pages channel", async () => {
@@ -77,7 +77,9 @@ test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys q
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
   const k = c["wizard keys step"];
   assert.match(k, /<KeysEditorHost\[variant=wizard\]> <KeysLeaveQuestion> {2}<\/KeysLeaveQuestion> <\/KeysEditorHost>/);
-  assert.match(k, /Keys are your character's and are used on every map/);
+  // W1 G-K4: one keys sentence - the editor's own lead line ("Your character's keys - used on every map"); the step's
+  // duplicate note is gone
+  assert.doesNotMatch(k, /Keys are your character's and are used on every map/);
   assert.match(k, /F12 is the emergency stop: it is reserved and never used for anything else\./);
   assert.match(k, /<ItemList>/);
   assert.doesNotMatch(k, /SelectInput|Save attack key|Save HP potion|Keys are saved for/);

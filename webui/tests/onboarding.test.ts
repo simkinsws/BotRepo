@@ -12,6 +12,8 @@ import {
   livePass, liveState, overlayOf, partVerdicts, readLive, readResult, refusalExample, templateSizes,
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
+import { readFileSync } from "node:fs";
+import { CAP_LABELS, customerItem } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -422,4 +424,71 @@ test("render: feet / name / bars verdicts; the live panel's counts, ambiguity, l
   assert.match(c["live, recorded"], /Check again/);
   assert.match(c["live, refused"], /Connect to the game first/);
   assert.match(c["live, refused"], /Check again/);
+});
+
+// ------------------------------------------------------------------------------------------------ W1 wording and fixes
+const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+
+test("W1 U-5: the Final check's Optional rows in customer words; statuses, fixes and Finish untouched", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const h = c["final, capabilities"];
+  for (const dev of ["R-B8", "pre-pass", "J2", "jump-grab", "occlusion", "Located walk", "not approved for the app", "APP_"])
+    assert.doesNotMatch(h, new RegExp(dev.replace(/[()]/g, "\$&")), dev);
+  const row = (label: string) => { const i = h.indexOf(`class="ob-item__label">${label}<`); assert.ok(i > 0, label); const li = h.slice(h.lastIndexOf("<li", i), h.indexOf("</li>", i)); return li; };
+  assert.match(row("Faster monster recognition"), /data-status="unavailable"[\s\S]*Not available in this version/);
+  assert.match(row("Jump to high ropes and ladders"), /data-status="not_verified"[\s\S]*On - not verified yet/);
+  assert.match(row("Keep walking when your character is hidden"), /data-status="unavailable"[\s\S]*Off \(your setting\)/);
+  assert.match(row("Combat"), /data-status="action_required"[\s\S]*On - NOT READY: Character feet not calibrated[\s\S]*Fix this: Character feet/);
+  assert.match(row("HP potions"), /data-status="ready"[\s\S]*On - ready/);
+  const fin = button(h, "Finish");
+  assert.ok(fin && !/aria-disabled|disabled=""/.test(fin), "optional rows never block Finish (unchanged)");
+  // the mapping changes text only
+  const it = { id: "cap_native", label: "Native R-B8 pre-pass", level: "optional" as const, status: "unavailable" as const, reason: "Off (not approved for the app)",
+    evidence: "e", fix: null, scope: null, advisory: null };
+  assert.deepEqual(customerItem(it), { ...it, label: CAP_LABELS.cap_native, reason: "Not available in this version" });
+  assert.equal(customerItem({ ...it, reason: "Off: a native recognition fault happened - restart the application" }).reason,
+    "Off: a recognition error happened - restart the application");
+  const keys = { ...it, id: "keys", label: "Keys", reason: "Off (not approved for the app)" };
+  assert.equal(customerItem(keys), keys, "only capability rows");
+  assert.match(src("screens/onboarding/steps.tsx"), /<ItemList items=\{items\.map\(customerItem\)\} onFix=\{go\} fixLabel=\{fixLabel\} \/>/);
+});
+
+test("W1 U-1 / U-2 / G-K4: client help, no internal safety sentence, one keys sentence", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const help = "Leave the game window at its normal size (Cosmic 800 x 600, Classic 1366 x 768), or choose the client in Settings > Game client.";
+  assert.equal(c["client, not identified"], `Not identified: the game window is 1024 x 768. ${help}`);
+  assert.equal(c["client, not measured"], `Not identified yet: the game window has not been measured. ${help}`);
+  const steps = src("screens/onboarding/steps.tsx");
+  assert.doesNotMatch(steps, /never decides whether keys may be pressed/);
+  assert.doesNotMatch(steps, /KEYS_NOTE/);
+  assert.doesNotMatch(src("screens/onboarding/model.ts"), /export const KEYS_NOTE/);
+  assert.doesNotMatch(steps + src("screens/onboarding/model.ts"), /Checked once a map with Smart Patrol data is chosen/);
+});
+
+test("W1 U-3 / R-11: the Map step offers Connect and the manual minimap card when detection fails; the picture error offers Connect", () => {
+  const steps = src("screens/onboarding/steps.tsx");
+  const map = steps.slice(steps.indexOf("export function MapStep"), steps.indexOf("// -------", steps.indexOf("export function MapStep")));
+  assert.match(map, /The next steps need the open map, then Connect to the game\./);
+  assert.match(map, /const connected = !!snap\?\.view\.capturing;/);
+  assert.match(map, /\{!connected && <Note icon=\{Plug\} tone="warning">/);
+  assert.match(map, /onClick=\{\(\) => void act\("Connect", "capture\.connect"\)\}>Connect<\/Button>/);
+  assert.match(map, /\(minimap\?\.status === "action_required" \|\| \(minimap\?\.status === "not_verified" && connected\)\) &&\s*<MinimapFallback compact=\{compact\} notFound=\{minimap\.status === "not_verified"\} \/>/);
+  assert.doesNotMatch(map, /useEffect|capture\.connect"\)\s*;/, "no auto-connect");
+  const ch = src("screens/onboarding/character.tsx");
+  const gate = ch.slice(ch.indexOf("function SessionGate"), ch.indexOf("function Saved"));
+  assert.match(gate, /const connect = ctl && !ctl\.connected && !ctl\.farming;/);
+  assert.match(gate, /\{connect && <Button size="sm" variant="primary" icon=\{Plug\} onClick=\{ctl\.toggleConn\}>Connect<\/Button>\}/);
+  assert.match(gate, /icon=\{RotateCcw\} onClick=\{\(\) => void open\(\)\}>Retry<\/Button>/);
+  assert.match(ch, /If your minimap is open in the game but the bot does not find it, show the bot where it is\./);
+  assert.match(ch, /The minimap was not found automatically\. Show the bot where it is\./);
+});
+
+test("W1 R-10: Settings 'Calibrate character...' opens the setup at the head step in a customer build; the panel in development", () => {
+  const s = src("screens/settings.tsx");
+  assert.match(s, /\{release\s*\? <ActionButton label="Calibrate character\.\.\." icon=\{UserRound\} cmd="onboarding\.open" args=\{\{ step: "appearance" \}\} \/>\s*: <ActionButton label="Calibrate character\.\.\." icon=\{UserRound\} cmd="calib\.open" \/>\}/);
+  assert.match(s, /<CharacterCard ch=\{d\.character\} keys=\{attackRow\(b\.attack_key, b\.keys_note\)\} hp=\{potionRow\(potion\)\} release=\{release\} \/>/);
+  assert.match(src("screens/index.tsx"), /<SettingsScreen d=\{d\} potion=\{[^}]*\} release=\{release\} \/>/);
+  assert.equal((s.match(/cmd="calib\.open"/g) ?? []).length, 1, "the developer panel only on the development branch");
 });
