@@ -2,7 +2,7 @@
    items unreadable, items no longer available, per-map keys, calibration changed, out of date) and the save messages of
    5.4 / 5.5, above the keyboard. Each is one short line
    with the action it needs (the spec's meaning, shortened for the page); longer details open on request. The save
-   texts come from saveFlow.outcomeText so the page and the tests agree. */
+   texts come from saveKeys.outcomeText so the page and the tests agree. */
 import { useState, type ReactNode } from "react";
 import {
   Ban, ChevronDown, ChevronUp, CircleAlert, CircleCheck, Hourglass, Info, MapPinOff, Play, RefreshCw, TriangleAlert, UserRound, type LucideIcon,
@@ -10,9 +10,9 @@ import {
 import { AlertBanner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/ds-context";
-import { codeText } from "../state/characterKeys";
+import { calibrationTime, codeText } from "../state/characterKeys";
 import { useKeys } from "../state/keysPageStore";
-import { type Tone, outcomeText } from "../state/saveFlow";
+import { type Tone, outcomeText } from "../state/saveKeys";
 
 const TONE_ICON: Record<Tone, LucideIcon> = { success: CircleCheck, warning: TriangleAlert, danger: CircleAlert, info: Info };
 
@@ -85,7 +85,9 @@ export function PageBanners() {
     </Banner>);
   }
   if (saved.calibration_changed) {
-    out.push(<Banner key="calib" tone="warning" icon={UserRound} title={`Character calibrated again on ${saved.calibration_changed}`}>
+    // the time from keys.state's calibrated_at, written as Python's readiness text writes it; left out when unknown
+    const when = calibrationTime(saved.calibrated_at);
+    out.push(<Banner key="calib" tone="warning" icon={UserRound} title={`Character calibrated again${when ? ` on ${when}` : ""}`}>
       If this is a different character, check the keys, then Save. The previous keys stay in the calibration backup.</Banner>);
   }
   return out.length ? <div className="km-banners">{out}</div> : null;

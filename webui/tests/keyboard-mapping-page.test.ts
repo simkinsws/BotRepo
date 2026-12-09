@@ -10,7 +10,7 @@ import path from "node:path";
 const X = await import("../src/features/keyboard-mapping/preview/fixtures.ts");
 const P = await import("../src/features/keyboard-mapping/state/keysPage.ts");
 const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
-const F = await import("../src/features/keyboard-mapping/state/saveFlow.ts");
+const F = await import("../src/features/keyboard-mapping/state/saveKeys.ts");
 
 const fx = (name: string) => X.previewFixture(`?state=${name}`);
 

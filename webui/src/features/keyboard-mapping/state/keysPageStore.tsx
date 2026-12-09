@@ -1,13 +1,13 @@
 /* The page store: React's useReducer + context over keysPage.ts, the derived values (memoised, never stored) and the
-   asynchronous flows (Save with its re-read, the two import sources) through the injected backend. PREVIEW: the
-   backend is a mock; nothing here calls the bridge. */
+   asynchronous flows (Save with its re-read, the two import sources) through the injected backend: the app's real one
+   (realBindings.ts, created by the screen that hosts the page) or the preview's mock. Nothing here calls the bridge. */
 import { createContext, useCallback, useContext, useMemo, useReducer, useRef, type Dispatch, type ReactNode } from "react";
 import {
   type BoardKeyView, type Change, type DraftCheck, type Unavailable, checkDraft, diffKeys, keptDraft, keyViews, sameKeys, unavailableItems,
 } from "./characterKeys";
 import { type ImportSource, type KeysAction, type KeysBackend, type KeysPageState, editBlock, keysReducer } from "./keysPage";
 import { buildSaveArgs, receivedProblems } from "./wire";
-import { type ReadBack, SAVE_TIMEOUT_MS, classifyRecheck, classifyReply, outcomeText, storedOf } from "./saveFlow";
+import { SAVE_TIMEOUT_MS, runSave } from "./saveKeys";
 
 export interface KeysDerived {
   check: DraftCheck;
@@ -74,25 +74,12 @@ export function KeysPageProvider({ initial, backend, children }: { initial: Keys
     if (!args.ok) { dispatch({ type: "toast", kind: "error", text: `Not saved: ${args.error}. Nothing was written.` }); return; }
     const ctx = { draft: sent, baseRev: s.saved.rev, received: s.received, baseline: s.saved };
     dispatch({ type: "save/start" });
-    void (async () => {
-      const reply = await backend.save(args.value, SAVE_TIMEOUT_MS);
-      const outcome = classifyReply(reply, ctx);
-      if (outcome.kind === "verified") {
-        const v = JSON.parse(reply!.detail) as ReadBack;
-        dispatch({ type: "save/done", outcome, stored: storedOf(v, s.received, s.saved.first_from) });
-        return;
-      }
-      if (outcome.kind === "unverified") {
-        dispatch({ type: "save/done", outcome, stored: await backend.state(SAVE_TIMEOUT_MS) });
-        return;
-      }
-      if (outcome.kind !== "check") { dispatch({ type: "save/done", outcome }); return; }
-      // unknown, no reply or a revision refusal: "Checking what is saved..." and the stored set decides (5.5)
-      dispatch({ type: "save/checking" });
-      const now = await backend.state(SAVE_TIMEOUT_MS);
-      const after = classifyRecheck(now, ctx, outcome);
-      dispatch({ type: "save/done", outcome: after, stored: outcomeText(after).baseline === "keep" ? null : now });
-    })();
+    // the whole Save (saveKeys.runSave): keys.save, then for an unknown reply, no reply or a revision refusal
+    // "Checking what is saved..." and the keys.state re-read decides (5.5)
+    void runSave(args.value, ctx, backend, () => dispatch({ type: "save/checking" }))
+      .then(({ outcome, stored }) => dispatch({ type: "save/done", outcome, stored }),
+        // the bridge never throws (bridge/core.ts); if anything did, nothing is confirmed and the changes stay
+        () => dispatch({ type: "save/done", outcome: { kind: "silent" } }));
   }, [backend]);
 
   const picture = useCallback((source: ImportSource) => {

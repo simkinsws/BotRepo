@@ -10,7 +10,7 @@ import { KEYS } from "../state/keyboardLayout";
 import type { ScanCell } from "../state/keysImport";
 import type { KeysBackend, KeysPageData, PictureResult } from "../state/keysPage";
 import { type Received, type SaveArgs, type WireLayout, encodeItems, parseSaveArgs } from "../state/wire";
-import { type ReadBack, type SaveReply, nextRev } from "../state/saveFlow";
+import { type ReadBack, type SaveReply, nextRev } from "../state/saveKeys";
 
 /** MOCK of the layout table `keys.catalog` pushes: the 103 codes in wire order (F12 is not a cell) */
 export const MOCK_LAYOUT: WireLayout = { version: "ansi104.1", codes: Object.freeze(KEYS.filter((k) => k.id !== "F12").map((k) => k.id)) };
@@ -30,6 +30,7 @@ export const MOCK_RULES: KeyRules = {
   fixedMove: ["left", "right", "up", "down"],
   fixedJump: "alt",
   defaults: { attack_key: "ctrl", hp_potion_key: "", hp_potion_pct: 50 },
+  attackLabel: MOCK_RECEIVED.attackLabel,
 };
 
 export const MOCK_PAGE: KeysPageData = {
@@ -49,7 +50,7 @@ export const MOCK_PAGE: KeysPageData = {
 /** the stored set (spec 4.1's example, plus a few reference items) */
 export const MOCK_SAVED: StoredKeys = {
   rev: 7, layout: "ansi104.1", catalog: "items.3", first_from: "map settings 100040000",
-  calibration_changed: null,
+  calibration_changed: false, calibrated_at: new Date(2026, 11, 1, 18, 5).getTime() / 1000,
   attack_key: "ctrl", hp_potion_key: "delete", hp_potion_pct: 50,
   items: {
     ControlLeft: "attack", AltLeft: "jump", KeyZ: "pick_up", Delete: "red_potion", ShiftLeft: "haste", KeyA: "lucky_seven",
@@ -63,7 +64,7 @@ export const MOCK_DIFFERING = [{ map: "Henesys Hunting Ground II", keys: "attack
 /** rev -1: the keys file could not be read; the draft starts from the backend defaults */
 export const MOCK_UNREADABLE: StoredKeys = { ...MOCK_SAVED, rev: -1, ...MOCK_RULES.defaults, items: {}, first_from: null };
 /** the same set after the character was calibrated again */
-export const MOCK_RECALIBRATED: StoredKeys = { ...MOCK_SAVED, calibration_changed: "9 Dec, 21:40" };
+export const MOCK_RECALIBRATED: StoredKeys = { ...MOCK_SAVED, calibration_changed: true, calibrated_at: new Date(2026, 11, 9, 21, 40).getTime() / 1000 };
 /** the stored set as changed in another place (the wizard), revision 9 */
 export const MOCK_ELSEWHERE: StoredKeys = { ...MOCK_SAVED, rev: 9, items: { ...MOCK_SAVED.items, Digit2: "white_potion" } };
 /** a page-only field of the file is malformed (4.1): the roles and rev as stored, no items */
@@ -131,7 +132,7 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
   if (!p.ok) return { reply: { ok: false, detail: JSON.stringify({ outcome: "refused", reason: p.error }) }, after: stored };
   const written: StoredKeys = { ...stored, attack_key: p.value.attack_key, hp_potion_key: p.value.hp_potion_key,
     hp_potion_pct: p.value.hp_potion_pct, items: p.value.items, rev: nextRev(args.base_rev), layout: r.layout.version,
-    catalog: r.catalog.version, calibration_changed: null, items_unreadable: undefined };
+    catalog: r.catalog.version, calibration_changed: false, items_unreadable: undefined };
   switch (mode) {
     case "verified": return { reply: { ok: true, detail: JSON.stringify(readBack(written, r)) }, after: written };
     case "unverified": {

@@ -8,7 +8,7 @@ import {
 } from "./characterKeys";
 import type { GameClient } from "./itemCatalog";
 import { type ImportReview, type ScanCell, applyReview, buildReview, chooseRow, setRoleUse, tickRow } from "./keysImport";
-import { type SaveOutcome, type SaveReply, outcomeText } from "./saveFlow";
+import { type SaveOutcome, type SaveReply, outcomeText } from "./saveKeys";
 import type { Received, SaveArgs } from "./wire";
 
 /** page data (`keys.state` in the design): everything the page shows that it does not decide itself */
@@ -38,7 +38,7 @@ export interface KeysPageData {
 /** what the page needs from the bot (the design's keys.save / keys.state / keys.capture / keys.import_file / keys.scan /
     keys.import_drop); the preview passes a mock */
 export interface KeysBackend {
-  /** keys.save, answered within `timeoutMs` (saveFlow.SAVE_TIMEOUT_MS) or null */
+  /** keys.save, answered within `timeoutMs` (saveKeys.SAVE_TIMEOUT_MS) or null */
   save(args: SaveArgs, timeoutMs: number): Promise<SaveReply>;
   /** the stored set now (a re-read), or null when the bot does not answer within `timeoutMs` */
   state(timeoutMs: number): Promise<StoredKeys | null>;

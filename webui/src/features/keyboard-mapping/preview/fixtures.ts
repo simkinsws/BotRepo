@@ -6,7 +6,7 @@
 import { keptDraft } from "../state/characterKeys";
 import { type KeysAction, type KeysPageState, initialKeysState, keysReducer } from "../state/keysPage";
 import { buildSaveArgs } from "../state/wire";
-import { type ReadBack, classifyRecheck, classifyReply, outcomeText, storedOf } from "../state/saveFlow";
+import { type ReadBack, classifyRecheck, classifyReply, outcomeText, storedOf } from "../state/saveKeys";
 import * as M from "./mockData";
 
 export const PAGE_STATES = ["loading", "no-character-profile", "per-map-keys", "saved-character", "calibration-changed", "keys-unreadable",
@@ -52,7 +52,7 @@ function afterSave(mode: M.MockSave, checking = false): KeysPageState {
   const ctx = { draft: sent, baseRev: s.saved.rev, received: s.received, baseline: s.saved };
   const outcome = classifyReply(r.reply, ctx);
   if (outcome.kind === "verified") {
-    const stored = storedOf(JSON.parse(r.reply!.detail) as ReadBack, s.received, s.saved.first_from);
+    const stored = storedOf(JSON.parse(r.reply!.detail) as ReadBack, s.received, s.saved.first_from, s.saved.calibrated_at);
     return keysReducer(saving, { type: "save/done", outcome, stored });
   }
   if (outcome.kind === "unverified") return keysReducer(saving, { type: "save/done", outcome, stored: r.after });

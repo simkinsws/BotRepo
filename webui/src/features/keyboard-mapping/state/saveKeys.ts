@@ -1,8 +1,11 @@
-/* The page side of ONE complete Save (spec revision 3.3, 5.4 and 5.5). PREVIEW: pure functions; the preview feeds them
-   mock replies (preview/mockData.ts). No bridge call is made anywhere in this module.
+/* The page side of ONE complete Save (spec revision 3.3, 5.4 and 5.5; C-2). Pure classification plus ONE orchestration
+   (runSave) over an injected I/O (SaveIo); no bridge call is made in this module: the real I/O is realBindings.ts, the
+   preview's is preview/mockData.ts.
 
-   - A reply's `detail` is compact JSON from the keys.save handler: {"outcome", ...}. `verified` arrives as `ok: true`;
-     `refused`, `not_saved` and `unverified` arrive as `ok: false` with their JSON (5.4).
+   - A reply's `detail` is JSON from the keys.save handler: {"outcome", ...}. `verified` is the handler's normal return
+     (`ok: true`); `refused`, `not_saved` and `unverified` are raised as Rejected(<json>) and arrive as `ok: false` with
+     their JSON and the command's id (5.4; msbot/ui/keys_commands.py keys_save). Python's refusals also carry a `code`
+     (not used by the page) and, for the revision refusal, `stored_rev`.
    - "Nothing was written" is shown ONLY for a JSON `refused` / `not_saved`, the bridge's id-carrying pre-handler refusals
      (PRE_HANDLER_REFUSALS) and the page's own `too long` / `could not send` (never sent). Everything else (`failed: ...`,
      "no reply from the app", no reply at all, a reply that is not JSON or has another outcome) is UNKNOWN: the page says
@@ -11,9 +14,10 @@
      next_rev(base_rev), attack key, HP potion key, HP level, all 103 items, layout, catalog. Never a count. Any
      difference = not confirmed.
    - A revision refusal (`refused` with a `stored_rev` other than the draft's `base_rev`) is checked first too: the page's
-     own earlier save may have landed after an unanswered Save (5.5, MINOR-C). */
+     own earlier save may have landed after an unanswered Save (5.5, MINOR-C).
+   - `keys.save` and the follow-up `keys.state` wait at most SAVE_TIMEOUT_MS each. */
 import { type KeyDraft, type StoredKeys, sameKeys } from "./characterKeys";
-import { type Received, decodeItems, encodeItems } from "./wire";
+import { type Received, type SaveArgs, decodeItems, encodeItems } from "./wire";
 
 /** `keys.save` and the follow-up `keys.state` wait at most this long (5.5: UI stalls of 1.1-2.4 s are a known open P0) */
 export const SAVE_TIMEOUT_MS = 10_000;
@@ -40,7 +44,8 @@ export interface ReadBack {
   hp_potion_pct: number;
   /** one catalog index per layout code, 0 = no item */
   items: number[];
-  calibration_changed: string | null;
+  /** D-6 (a): true / false (msbot/character_keys.py _decide) */
+  calibration_changed: boolean;
 }
 
 /** why the page checks what is saved: no reply, an unknown reply, or a revision refusal */
@@ -109,12 +114,13 @@ export function classifyReply(reply: SaveReply, ctx: SaveCtx): SaveOutcome {
   }
 }
 
-/** The stored set a `verified` read-back describes (the new baseline). */
-export function storedOf(v: ReadBack, received: Received, firstFrom: string | null): StoredKeys | null {
+/** The stored set a `verified` read-back describes (the new baseline). A save changes neither first_from (after the
+    first save) nor the calibration time, so both come from the set the draft started from. */
+export function storedOf(v: ReadBack, received: Received, firstFrom: string | null, calibratedAt: number | null = null): StoredKeys | null {
   const items = decodeItems(v.items, received);
   if (!items.ok) return null;
   return { rev: v.rev, layout: v.layout, catalog: v.catalog, attack_key: v.attack_key, hp_potion_key: v.hp_potion_key,
-    hp_potion_pct: v.hp_potion_pct, items: items.value, first_from: firstFrom, calibration_changed: v.calibration_changed };
+    hp_potion_pct: v.hp_potion_pct, items: items.value, first_from: firstFrom, calibration_changed: v.calibration_changed === true, calibrated_at: calibratedAt };
 }
 
 /** The `keys.state` check (5.5): the stored set now decides an unknown reply, no reply or a revision refusal (null =
@@ -163,4 +169,32 @@ export function outcomeText(o: SaveOutcome): OutcomeText {
     case "silent":
       return { tone: "danger", baseline: "keep", text: "The bot does not answer. Nothing is confirmed; your changes are kept on this page." };
   }
+}
+
+// ------------------------------------------------------------------------------------------------ the whole Save
+/** what one Save needs from the bot: `keys.save` and the `keys.state` re-read, each within its time (null = no answer) */
+export interface SaveIo {
+  save(args: SaveArgs, timeoutMs: number): Promise<SaveReply>;
+  state(timeoutMs: number): Promise<StoredKeys | null>;
+}
+
+/** the end of one Save: its outcome and the stored set that becomes (part of) the baseline, if any */
+export interface SaveResult { outcome: SaveOutcome; stored: StoredKeys | null }
+
+/** ONE complete Save (5.4 / 5.5): keys.save with SAVE_TIMEOUT_MS; a `verified` reply is compared value by value; an
+    `unverified` one shows the stored set; an unknown reply, no reply or a revision refusal first says "Checking what is
+    saved..." (onChecking) and the `keys.state` re-read decides. Never a fixed delay, never a second keys.save. */
+export async function runSave(args: SaveArgs, ctx: SaveCtx & { baseline: StoredKeys }, io: SaveIo, onChecking: () => void = () => {}): Promise<SaveResult> {
+  const reply = await io.save(args, SAVE_TIMEOUT_MS);
+  const outcome = classifyReply(reply, ctx);
+  if (outcome.kind === "verified") {
+    const v = JSON.parse(reply!.detail) as ReadBack;
+    return { outcome, stored: storedOf(v, ctx.received, ctx.baseline.first_from, ctx.baseline.calibrated_at) };
+  }
+  if (outcome.kind === "unverified") return { outcome, stored: await io.state(SAVE_TIMEOUT_MS) };
+  if (outcome.kind !== "check") return { outcome, stored: null };
+  onChecking();
+  const now = await io.state(SAVE_TIMEOUT_MS);
+  const after = classifyRecheck(now, ctx, outcome);
+  return { outcome: after, stored: outcomeText(after).baseline === "keep" ? null : now };
 }

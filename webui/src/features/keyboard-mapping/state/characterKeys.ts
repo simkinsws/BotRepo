@@ -35,8 +35,10 @@ export interface StoredKeys extends KeyDraft {
   catalog: string;
   /** rev 0: the map the keys were taken from; rev >= 1: the map the first save took them from */
   first_from: string | null;
-  /** the character was calibrated again after these keys were saved: when (4.3), else null */
-  calibration_changed: string | null;
+  /** D-6 (a): the character was calibrated again after these keys were saved (4.3; keys.state sends true / false) */
+  calibration_changed: boolean;
+  /** when the current calibration was made (keys.state `calibrated_at`, seconds since 1970), or null when not known */
+  calibrated_at: number | null;
   /** a page-only field of the file is malformed (4.1): `items` is empty here; the roles and `rev` are as stored and the
       next Save writes the items anew. Farming is unaffected. */
   items_unreadable?: boolean;
@@ -55,6 +57,8 @@ export interface KeyRules {
   fixedMove: readonly string[];
   fixedJump: string;
   defaults: KeyRoles;
+  /** the attack key's label rule (D-7 (c)) as received with `keys.catalog` */
+  attackLabel: AttackLabelRule;
 }
 
 /** The attack key's label rule (owner decision D-7 (c)) as Python pushes it with `keys.catalog` ("attack_label";
@@ -66,8 +70,18 @@ export interface AttackLabelRule { functions: readonly string[]; kinds: readonly
 /** page data: what the bot uses NOW (Farming switches, approvals) */
 export interface RoleStatus {
   attack: "on" | "off" | "not_approved";
-  hp_potion: "on" | "off";
+  hp_potion: "on" | "off" | "not_approved";
   mp_potion: "not_authorized";
+}
+
+/** A calibration time as Python's readiness text writes it (local "YYYY-MM-DD HH:MM", msbot/readiness.keys_advisory);
+    null when it is not known. */
+export function calibrationTime(t: number | null | undefined): string | null {
+  if (typeof t !== "number" || !Number.isFinite(t)) return null;
+  const d = new Date(t * 1000);
+  if (Number.isNaN(d.getTime())) return null;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 export const draftOf = (s: KeyDraft): KeyDraft =>
@@ -201,15 +215,16 @@ export function checkDraft(d: KeyDraft, r: KeyRules, catalog: ItemCatalog): Draf
     const x = code ? names.get(d.items[code] ?? "") : undefined;
     return x && !x.retired ? x : undefined;
   };
-  // the attack key's label (owner decision D-7 (c), the same rule as Python's P0): none, the function Attack or a skill
-  // (an advisory); any other label blocks Save
+  // the attack key's label (owner decision D-7 (c)): Python's own rule as received (r.attackLabel, the rule P0 applies):
+  // none, a listed function (Attack) or an item of a listed kind (a skill: an advisory); any other label blocks Save
   const onAttack = itemOn(atk);
-  if (atk && onAttack && onAttack.suggests !== "attack") {
+  if (atk && onAttack) {
     const k = codeText(atk);
-    if (onAttack.kind === "skill") {
-      advisories.push({ code: "attack-on-skill", keys: [atk], text: `You labelled ${k} as ${onAttack.name} (skill). The bot presses ${k} in bursts `
-        + "as its basic attack. It does not manage skill cooldowns, MP or other skill behaviour." });
-    } else {
+    const fn = onAttack.kind === "function" && r.attackLabel.functions.includes(onAttack.id);
+    if (!fn && r.attackLabel.kinds.includes(onAttack.kind)) {
+      advisories.push({ code: `attack-on-${onAttack.kind}`, keys: [atk], text: `You labelled ${k} as ${onAttack.name} (${KIND_WORD[onAttack.kind]}). `
+        + `The bot presses ${k} in bursts as its basic attack. It does not manage skill cooldowns, MP or other skill behaviour.` });
+    } else if (!fn) {
       const would = onAttack.kind === "potion" ? "drink one" : onAttack.kind === "buff" ? "cast it" : "use it";
       errors.push({ code: "attack-label", keys: [atk], text: `The attack key is labelled ${onAttack.name} (${KIND_WORD[onAttack.kind]}): each `
         + `attack press would ${would} instead of attacking. Label it Attack or a skill, or clear the label.` });
@@ -294,7 +309,8 @@ export function whenUsed(role: "attack" | "hp_potion" | "mp_potion", s: RoleStat
   }
   if (role === "hp_potion") {
     return s.hp_potion === "on" ? { used: true, text: "Used while HP potions are On" }
-      : { used: false, text: "Not used now: HP potions are Off (Farming)" };
+      : s.hp_potion === "off" ? { used: false, text: "Not used now: HP potions are Off (Farming)" }
+        : { used: false, text: "Not used now: HP potions are not approved" };
   }
   return { used: false, text: "Not authorized" };
 }
