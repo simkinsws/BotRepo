@@ -45,9 +45,13 @@ def snap(**kw):
     d.update(kw); return SimpleNamespace(**d)
 
 
+NOW = 100.0                     # the clock the tile tests judge the readings' age at (status_view.build(now=...))
+
+
 def obs(**kw):
     d = dict(capture=CaptureStatus.OK, foreground=True, player=SimpleNamespace(facing="left"),
-             monsters=(1, 2, 3), hp=VitalObs(80.0), marker=(50.0, 50.0))
+             monsters=(1, 2, 3), hp=VitalObs(80.0), marker=(50.0, 50.0),
+             t=NOW, hp_status="OK", monsters_status="OK", monsters_age_s=0.0)   # a reading captured "now"
     d.update(kw); return SimpleNamespace(**d)
 
 
@@ -92,15 +96,23 @@ class TestStatusModel(unittest.TestCase):
         self.assertEqual((v.headline, v.tone, v.estop), ("Emergency stop", ST.BAD, "F12"))
 
     def test_tiles(self):
+        # DELIBERATE CHANGE (Dashboard display honesty G1, owner-approved 2026-12-09): with the game NOT in front the
+        # HP and Monsters readings are no longer shown (this test pinned "40%" and "None nearby" there): their pixels
+        # are another window's, so they read "—" with the reason "Paused — MapleStory is not in front", no HP bar.
         t = self.tiles(ST.build(True, obs(hp=VitalObs(40.0), foreground=False, player=None, monsters=()), None, CFG,
-                                ("wrong", "Forest", "Perion")))
+                                ("wrong", "Forest", "Perion"), now=NOW))
         self.assertEqual((t["game"].value, t["game"].tone), ("Not in front", ST.WARN))
         self.assertEqual((t["character"].value, t["character"].tone), ("Not visible", ST.WARN))
-        self.assertEqual(t["monsters"].value, "None nearby")
-        self.assertEqual((t["hp"].value, t["hp"].tone, t["hp"].progress), ("40%", ST.WARN, 0.4))
+        self.assertEqual((t["monsters"].value, t["monsters"].kind), ("—", ST.PAUSED))
+        self.assertEqual((t["hp"].value, t["hp"].tone, t["hp"].progress, t["hp"].kind, t["hp"].sub),
+                         ("—", ST.IDLE, None, ST.PAUSED, ST.PAUSED_SUB))
         self.assertEqual((t["map"].value, t["map"].tone), ("Wrong map", ST.BAD)); self.assertIn("Perion", t["map"].sub)
         self.assertEqual((t["area"].value, t["area"].tone), ("Inside", ST.OK))
-        t = self.tiles(ST.build(True, obs(hp=VitalObs(20.0), marker=(95.0, 50.0)), None, FarmConfig(), ("unseen", "F", None)))
+        t = self.tiles(ST.build(True, obs(hp=VitalObs(40.0), monsters=()), None, CFG, None, now=NOW))   # in front
+        self.assertEqual(t["monsters"].value, "None nearby")
+        self.assertEqual((t["hp"].value, t["hp"].tone, t["hp"].progress), ("40%", ST.WARN, 0.4))
+        t = self.tiles(ST.build(True, obs(hp=VitalObs(20.0), marker=(95.0, 50.0)), None, FarmConfig(), ("unseen", "F", None),
+                                now=NOW))
         self.assertEqual(t["hp"].tone, ST.BAD); self.assertEqual(t["area"].value, "Edges not set")
         self.assertEqual(t["map"].value, "Not confirmed")
         t = self.tiles(ST.build(True, obs(marker=(95.0, 50.0)), None, CFG, None))

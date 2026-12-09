@@ -5,13 +5,37 @@ import msbot.ui.modern (QFluentWidgets). msbot.ui.modern.status re-exports this 
 
 Reads what the classic controller already knows (capture, last observation, farm loop snapshot, farm settings, map
 guard) and turns it into: one headline with a semantic tone, six simple tiles, and the full technical details for the
-collapsible Advanced diagnostics section. Nothing is computed that the bot does not already compute."""
+collapsible Advanced diagnostics section. Nothing is computed that the bot does not already compute.
+
+Display honesty (Dashboard WP2, owner-approved 2026-12-09; C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/
+DASHBOARD_REDESIGN_PREP.md section 3). Presentation only: nothing here feeds a decision, a key or a safety stop (those
+read the engine observation and the executor, never these tiles).
+- The instantaneous readings HP, MP and Monsters carry one of four states (Tile.kind): "fresh", "stale" (older than
+  run_words.STALE_S, the Overlay's 0.8 s rule), "unavailable" (no usable value, or an unknown capture time; the reason
+  is named) and "paused" (the game is not in front). Only "fresh" shows a value; the others show "—" and say why.
+- During a Smart Patrol input run Monsters is the run's own monster picture (R-B8, SmartPatrolStatus.monsters), judged
+  by monster_source's rules, not the engine's per-frame list.
+- View.kind names the situation in one word beside the unchanged texts (G5); View.mp is the MP reading (G1), kept out
+  of the six tiles so that the tile grids stay as they are.
+- The run's state words come from run_words (shared with Overlay V2, G8)."""
+import math
+import time
 from dataclasses import dataclass, field
+from functools import lru_cache
+from types import SimpleNamespace
 
 from ...farm import input as _inp                # stuck-key Part A: the pending-key texts (the registry, read only)
 from ...farm.input import claim_free, live_texts, note_text, release_note, remedy
+from ...smart_patrol.monster_source import FUTURE_TOL_S, NO_PICTURE_T, from_engine, from_rb8
+from ..run_words import STALE_S, STATE_WORD
 
 OK, INFO, WARN, BAD, IDLE = "ok", "info", "warn", "bad", "idle"     # semantic tones -> theme colours
+FRESH, STALE, UNAVAILABLE, PAUSED = "fresh", "stale", "unavailable", "paused"    # a reading's state (Tile.kind)
+UNKNOWN = "—"                                    # a value that is not known now: never 0, never the last value
+PAUSED_SUB = "Paused — MapleStory is not in front"
+STALE_SUB = f"Stale — no new reading for over {STALE_S:g} s"
+SP_MODES = ("smart_patrol", "smart_patrol_dry")  # settings_model.SMART_PATROL_MODES
+RB8_MODE = "smart_patrol"                        # the input run: its monster picture is SmartPatrolStatus.monsters
 
 # 0.1.3 finding 6: Smart Patrol's refusal for a client identified as Classic (FarmPanel.SP_CLASSIC is this text). It is
 # defined here, in the pure status model, so the Smart Patrol tile can tell it from the other refusals without Qt.
@@ -27,6 +51,7 @@ class Tile:
     tone: str = IDLE
     sub: str = ""
     progress: float = None        # 0..1 for a small bar (HP)
+    kind: str = ""                # a reading's state (FRESH / STALE / UNAVAILABLE / PAUSED); "" for the other tiles
 
 
 @dataclass
@@ -40,6 +65,9 @@ class View:
     stats: list = field(default_factory=list)          # [(label, value)]
     advanced: list = field(default_factory=list)       # [(label, full technical text)]
     estop: str = ""
+    kind: str = ""        # idle / connecting / ready / running / paused_focus / checking / stopped / stopped_safety /
+                          # key_pending / estop: the situation the headline describes (G5)
+    mp: Tile = None       # the MP reading (G1): the same rules as the HP tile; not one of the six tiles
 
 
 SIMPLE = (                                             # technical reason prefix -> plain sentence
@@ -110,8 +138,117 @@ FOCUS_CHECK = "Paused — checking MapleStory before resuming"
 STILL_MOVES = "If the character still moves, press and release each movement key and the jump key once."
 
 
+# ---------------------------------------------------------------- the instantaneous readings (G1, G7)
+def _name(v):
+    """A Status (or its name, or None) -> its name, or None."""
+    return getattr(v, "value", v)
+
+
+def _age(t, now):
+    """now - t in seconds, or None when the time is unknown, not a finite number or later than now beyond rounding
+    (another clock: monster_source C1)."""
+    if t is None or isinstance(t, bool):
+        return None
+    try:
+        a = float(now) - float(t)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(a) or a < -FUTURE_TOL_S:
+        return None
+    return max(0.0, a)
+
+
+def reading_state(away, age, usable):
+    """The state of one instantaneous reading. away: the game is not in front (its pixels are another window's);
+    age: seconds since the capture of the picture it was read on, or None (unknown); usable: a value was read.
+    FRESH exactly when monster_source.usable(...) would accept the picture at STALE_S (the decision's own rule)."""
+    if away:
+        return PAUSED
+    if age is None:
+        return UNAVAILABLE
+    if age > STALE_S:
+        return STALE
+    return FRESH if usable else UNAVAILABLE
+
+
+BAR_WHY = {"NOT_CONFIGURED": "{} bar not calibrated", "EMPTY_OR_MISALIGNED": "{} bar not readable now",
+           "OUT_OF_FRAME": "{} bar outside the game picture", "ERROR": "{} bar could not be read",
+           "SKIPPED": "No game picture"}
+
+
+def _not_shown(key, title, state, why, tone=IDLE):
+    sub = PAUSED_SUB if state == PAUSED else STALE_SUB if state == STALE else why
+    return Tile(key, title, UNKNOWN, tone if state == UNAVAILABLE else IDLE, sub, kind=state)
+
+
+def vital_tile(key, title, obs, now, limit=None):
+    """HP (limit: the run's stop level) or MP (limit None) from the observation: a value only when it was read (its
+    status OK), on a picture at most STALE_S old, with the game in front."""
+    v, st = getattr(obs, key, None), _name(getattr(obs, f"{key}_status", None))
+    pct = getattr(v, "percent", None)
+    age = _age(getattr(obs, "t", None), now)
+    state = reading_state(getattr(obs, "foreground", None) is False, age, pct is not None and st in (None, "OK"))
+    if state != FRESH:
+        why = "Reading time unknown" if age is None else BAR_WHY.get(st, "{} bar not read").format(title)
+        return _not_shown(key, title, state, why, WARN if limit is not None else IDLE)
+    pct = float(pct)
+    bar = max(0.0, min(1.0, pct / 100))
+    if limit is None:
+        return Tile(key, title, f"{pct:.0f}%", INFO, "", progress=bar, kind=FRESH)
+    return Tile(key, title, f"{pct:.0f}%", OK if pct >= 50 else WARN if pct >= limit else BAD,
+                f"Stops below {limit:.0f}%", progress=bar, kind=FRESH)
+
+
+MONSTER_WHY = {"NOT_CONFIGURED": "No monsters set up for this map", "SKIPPED": "Monster scan not running",
+               "ERROR": "The monster scan failed"}
+
+
+def monster_tile(obs, snap, now):
+    """Monsters: during a Smart Patrol input run the run's own monster picture (R-B8: SmartPatrolStatus.monsters,
+    monster_source.from_rb8), otherwise the engine's list (monster_source.from_engine); counted only when that picture
+    is usable at STALE_S."""
+    away = getattr(obs, "foreground", None) is False
+    if snap is not None and getattr(snap, "running", False) and getattr(snap, "mode", None) == RB8_MODE:
+        m = getattr(snap, "monsters", None)
+        if not isinstance(m, dict):
+            return _not_shown("monsters", "Monsters", PAUSED if away else UNAVAILABLE,
+                              "No monster picture from the run yet")
+        mv = from_rb8(SimpleNamespace(frame_t=m.get("frame_t"), status=m.get("status"),
+                                      monsters=tuple(m.get("boxes") or ()), frame_id=m.get("frame", -1)))
+        sub, why = "Seen by the run's monster scan", "The run's monster scan gave no usable list"
+    else:
+        if getattr(obs, "t", None) is None:
+            return _not_shown("monsters", "Monsters", PAUSED if away else UNAVAILABLE, "Reading time unknown")
+        st = _name(getattr(obs, "monsters_status", None))
+        mv = from_engine(SimpleNamespace(monsters_status=st, monsters=tuple(getattr(obs, "monsters", ()) or ()),
+                                         t=obs.t, monsters_age_s=getattr(obs, "monsters_age_s", 0.0),
+                                         monsters_frame_id=getattr(obs, "monsters_frame_id", -1)))
+        sub, why = "Visible around your character", MONSTER_WHY.get(st, "No usable monster scan")
+    age = _age(mv.picture_t, now) if mv.picture_t is not None and mv.picture_t > NO_PICTURE_T else None
+    state = reading_state(away, age, mv.ok)
+    if state != FRESH:
+        return _not_shown("monsters", "Monsters", state, why if age is not None else "Picture time unknown")
+    n = len(mv.monsters)
+    return Tile("monsters", "Monsters", f"{n} nearby" if n else "None nearby", INFO if n else IDLE, sub, kind=FRESH)
+
+
+@lru_cache(maxsize=1)
+def _sp_min_hp():
+    from ...smart_patrol.executor import SessionLimits      # lazily, as msbot.readiness: the session's own HP stop
+    return SessionLimits().min_hp_pct
+
+
+def hp_limit(cfg, snap, patrol):
+    """The HP stop level of the run the HP tile talks about (G16): Smart Patrol's session limit in a Smart Patrol mode
+    (the running run's mode, else the chosen mode: patrol is not None), the farm loop's otherwise."""
+    running = snap is not None and getattr(snap, "running", False)
+    if (getattr(snap, "mode", None) in SP_MODES) if running else patrol is not None:
+        return _sp_min_hp()
+    return cfg.min_hp_pct if cfg is not None else 30
+
+
 def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, table=(), client=None, refocus=False,
-          patrol=None, registry=None):
+          patrol=None, registry=None, now=None):
     """capturing: capture thread running; obs: latest Observation or None; snap: FarmLoop snapshot or None;
     cfg: FarmConfig; map_state: (status, expected_name, shown_name) from the map guard; labels: classic farm labels
     {name: text}; table: [(row, value, status, detail)] of the classic recognition table; client: the game client
@@ -120,7 +257,9 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
     FarmPanel.smart_patrol_map() result (map id, refusal or None), shown in the "area" tile instead of the farming
     edges (F-13), optionally with a third item, the tile's line (0.1.3: the map and how it is known); None: a FarmLoop
     mode (the edges tile as before). registry: the stuck-key KeyRegistry (default: the process-wide one) - with
-    nothing pending every text below is unchanged."""
+    nothing pending every text below is unchanged. now: the host's monotonic clock (the observations' t), default
+    time.monotonic() - the readings' age is judged at this moment."""
+    now = time.monotonic() if now is None else now
     farming = bool(snap is not None and snap.running)
     away = getattr(obs, "foreground", None) is False
     # stuck-key Part A (Level 0): a stopped run whose stop reason names a key whose release may not have reached the
@@ -138,24 +277,27 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         pending = note_text(stuck)
     # ---------------- headline
     if estop_reason:
-        head, tone, det = "Emergency stop", BAD, f"{estop_reason} - reset it on the Farming page to continue"
+        head, tone, det, kind = "Emergency stop", BAD, f"{estop_reason} - reset it on the Farming page to continue", "estop"
         if pending:
             det += ". " + pending + " " + STILL_MOVES
     elif pending:
         first = "" if not base or base == "stopped by user (STOP FARM)" else simple(base).rstrip(".")
         head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending) + " " + STILL_MOVES
+        kind = "key_pending"
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
         head, tone, det = FOCUS_PAUSED, WARN, ("All keys are released. The bot resumes by itself when MapleStory is in "
                                                "front again." if stuck is None else
                                                f"{stuck[0]} {remedy(stuck[1])} The bot resumes by itself when "
                                                f"MapleStory is in front again.")
+        kind = "paused_focus"
     elif farming and refocus:
-        head, tone, det = FOCUS_CHECK, WARN, "No key is sent until the game is checked."
+        head, tone, det, kind = FOCUS_CHECK, WARN, "No key is sent until the game is checked.", "checking"
         if stuck is not None:
             det += f" {stuck[0]} {remedy(stuck[1])}"
     elif farming:
         t = target_name(snap.target)
         st = snap.state
+        kind = "running"
         if st == "ATTACK" and t:
             head, tone = f"Attacking {t[0]}", OK
         elif st == "APPROACH" and t:
@@ -164,7 +306,11 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
             head, tone = "Searching for monsters", INFO
         elif st == "PAUSED":
             head, tone = "Paused", WARN
-        else:
+        elif st == "LATCHED":                   # Smart Patrol's functional stop (the Overlay's stop strip)
+            head, tone, kind = STATE_WORD[st].capitalize(), BAD, "stopped"
+        elif st in STATE_WORD and st != "-":    # G8: the run's own state in the Overlay's words (Traveling, Climbing...)
+            head, tone = STATE_WORD[st].capitalize(), WARN if st == "LOCATED" else OK
+        else:                                   # before the first decision, or a state the table does not know
             head, tone = "Farming", OK
         det = simple(snap.reason)
         if t and t[1] is not None and st in ("ATTACK", "APPROACH"):
@@ -182,8 +328,9 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
                                      "character lost", "map not confirmed", "capture stalled",    # (Smart Patrol's)
                                      "LAB VERIFICATION LOST", "KEY-RELEASE GUARD LOST", "native fault"))   # (F-13)
         head, tone, det = "Stopped", BAD if bad else WARN, simple(msg)
+        kind = "stopped_safety" if bad else "stopped"
     elif capturing and obs is None:
-        head, tone, det = "Connecting", INFO, "Looking for the game window..."
+        head, tone, det, kind = "Connecting", INFO, "Looking for the game window...", "connecting"
     elif capturing and obs.capture.value != "OK":         # the headline follows the real capture state (= Game tile)
         cv = obs.capture.value
         head, tone, det = {
@@ -191,12 +338,14 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
                                                         "game - the bot keeps looking for it."),
             "WINDOW_MINIMIZED": ("Game is minimized", WARN, "Restore the MapleStory window - the bot keeps watching."),
         }.get(cv, ("No picture from the game", BAD, "The game window was found but no picture could be captured."))
+        kind = "connecting"                               # the bot keeps looking / watching (the texts say so)
     elif capturing and obs.foreground is False:
-        head, tone, det = "Ready", WARN, "Connected, but the game is not in front - click the MapleStory window."
+        head, tone, det, kind = "Ready", WARN, "Connected, but the game is not in front - click the MapleStory window.", \
+            "ready"
     elif capturing:
-        head, tone, det = "Ready", INFO, "Connected to the game. Press Start to farm."
+        head, tone, det, kind = "Ready", INFO, "Connected to the game. Press Start to farm.", "ready"
     else:
-        head, tone, det = "Ready", IDLE, "Press Start to connect to the game and farm."
+        head, tone, det, kind = "Ready", IDLE, "Press Start to connect to the game and farm.", "idle"
     # ---------------- tiles
     tiles = []
     if not capturing or obs is None:
@@ -212,22 +361,21 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         tiles.append(Tile("game", "Game", "Connected", OK, f"{size} · {which}" if which else size))
     live = capturing and obs is not None and obs.capture.value == "OK"
     if not live:
-        for k, title in (("character", "Character"), ("monsters", "Monsters"), ("hp", "HP")):
-            tiles.append(Tile(k, title, "Waiting", IDLE, "Shown when the game is visible" if capturing else "Shown after Connect or Start"))
+        wait = "Shown when the game is visible" if capturing else "Shown after Connect or Start"
+        tiles.append(Tile("character", "Character", "Waiting", IDLE, wait))
+        for k, title in (("monsters", "Monsters"), ("hp", "HP")):
+            tiles.append(Tile(k, title, "Waiting", IDLE, wait, kind=UNAVAILABLE))
+        mp = Tile("mp", "MP", "Waiting", IDLE, wait, kind=UNAVAILABLE)
     else:
         p = obs.player
-        tiles.append(Tile("character", "Character", "Found" if p else "Not visible", OK if p else WARN,
-                          f"Facing {p.facing}" if p else "Behind a window or on a ladder?"))
-        n = len(obs.monsters)
-        tiles.append(Tile("monsters", "Monsters", f"{n} nearby" if n else "None nearby", INFO if n else IDLE,
-                          "Visible around your character"))
-        hp = obs.hp.percent if obs.hp is not None else None
-        if hp is None:
-            tiles.append(Tile("hp", "HP", "Unknown", WARN, "HP bar not read"))
+        if p is None and _name(getattr(obs, "player_status", None)) == "NOT_CONFIGURED":     # G6: not set up, not hidden
+            tiles.append(Tile("character", "Character", "Not calibrated", WARN, "Calibrate the character first"))
         else:
-            lim = cfg.min_hp_pct if cfg is not None else 30
-            tiles.append(Tile("hp", "HP", f"{hp:.0f}%", OK if hp >= 50 else WARN if hp >= lim else BAD,
-                              f"Stops below {lim:.0f}%", progress=max(0.0, min(1.0, hp / 100))))
+            tiles.append(Tile("character", "Character", "Found" if p else "Not visible", OK if p else WARN,
+                              f"Facing {p.facing}" if p else "Behind a window or on a ladder?"))
+        tiles.append(monster_tile(obs, snap, now))
+        tiles.append(vital_tile("hp", "HP", obs, now, hp_limit(cfg, snap, patrol)))
+        mp = vital_tile("mp", "MP", obs, now)
     # A2: this tile is the OPERATIONAL map check (the wrong-map guard against the selected setup) - unchanged values
     # and meaning. It never names the observed map; the screens show that separately (map_identity).
     ms, exp, shown = map_state if map_state else ("off", None, None)
@@ -272,4 +420,4 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         stats = [("Attacks", str(snap.attacks)), ("Walks", str(snap.pulses)), ("Turns", str(snap.turns))]
     adv = [(k, claim_free(v, stuck)) for k, v in (labels or {}).items() if v and v != "-"]
     adv += [(f"Recognition: {r}", " - ".join(x for x in (v, s, d) if x)) for r, v, s, d in table]
-    return View(head, tone, det, farming, capturing, tiles, stats, adv, estop_reason)
+    return View(head, tone, det, farming, capturing, tiles, stats, adv, estop_reason, kind, mp)

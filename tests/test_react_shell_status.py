@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 
 from msbot import client, release
-from msbot.observation import CaptureStatus, VitalObs
+from msbot.observation import CaptureStatus, Status, VitalObs
 from msbot.ui.shell import status_view as SV
 from msbot.ui.shell.facade import AppFacade
 
@@ -99,6 +99,134 @@ class TestFocusStatus(unittest.TestCase):
                          ("Ready", SV.WARN))
         self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None, "F12")[:2],
                          ("Emergency stop", SV.BAD))                          # the E-stop stays first
+
+
+NOW = 500.0
+
+
+def seen(**kw):
+    """An observation captured at NOW with every reading OK (the engine's Observation fields the status model reads)."""
+    d = dict(capture=CaptureStatus.OK, foreground=True, player=SimpleNamespace(facing="left"),
+             player_status=Status.OK, monsters=(1, 2), monsters_status=Status.OK, monsters_age_s=0.0, t=NOW,
+             hp=VitalObs(80.0), hp_status=Status.OK, mp=VitalObs(60.0), mp_status=Status.OK, marker=(50.0, 50.0),
+             frame_size=(800, 600))
+    d.update(kw); return SimpleNamespace(**d)
+
+
+def tiles(view):
+    return {t.key: t for t in view.tiles}
+
+
+def patrol_run(**kw):
+    d = dict(mode="smart_patrol", running=True, state="TRAVEL", reason="travel", target="-", stopped_reason="",
+             attacks=0, pulses=0, turns=0, verified=0, unverified=0, hp_potions=0, native="", rb8_age_ms=None,
+             monsters=dict(map="100040000", frame=7, frame_t=NOW - 0.3, status="ok", boxes=("a", "b", "c"), heights={}))
+    d.update(kw); return SimpleNamespace(**d)
+
+
+class TestDisplayHonesty(unittest.TestCase):
+    """Dashboard display honesty (WP2, owner-approved 2026-12-09; DASHBOARD_REDESIGN_PREP.md section 3): one test per
+    gap. Presentation only - the status model's texts and states, never a decision or a key."""
+
+    def build(self, o=None, snap=None, **k):
+        return SV.build(True, seen() if o is None else o, snap, None, None, now=k.pop("now", NOW), **k)
+
+    def test_g1_hp_and_mp_four_states(self):
+        """HP and MP show a value only when read (status OK) on a picture at most 0.8 s old with the game in front;
+        otherwise "—" with the state (paused / stale / unavailable) and its reason. MP is View.mp, not a tile."""
+        v = self.build()
+        hp, mp = tiles(v)["hp"], v.mp
+        self.assertEqual((hp.value, hp.kind, hp.progress, hp.sub), ("80%", SV.FRESH, 0.8, "Stops below 30%"))
+        self.assertEqual((mp.key, mp.value, mp.kind, mp.progress), ("mp", "60%", SV.FRESH, 0.6))
+        self.assertNotIn("mp", tiles(v))                                     # the six tiles stay six
+        self.assertEqual(len(v.tiles), 6)
+        cases = (
+            (seen(foreground=False), SV.PAUSED, SV.PAUSED_SUB),
+            (seen(t=NOW - 0.81), SV.STALE, SV.STALE_SUB),
+            (seen(hp=None, hp_status=Status.NOT_CONFIGURED, mp=None, mp_status=Status.NOT_CONFIGURED), SV.UNAVAILABLE,
+             "bar not calibrated"),
+            (seen(hp=None, hp_status=Status.EMPTY_OR_MISALIGNED, mp=None, mp_status=Status.EMPTY_OR_MISALIGNED),
+             SV.UNAVAILABLE, "bar not readable now"),
+            (seen(t=None), SV.UNAVAILABLE, "Reading time unknown"),
+            (seen(t=NOW + 1.0), SV.UNAVAILABLE, "Reading time unknown"),        # another clock: never "fresh"
+        )
+        for o, kind, why in cases:
+            v = self.build(o)
+            for t in (tiles(v)["hp"], v.mp):
+                self.assertEqual((t.value, t.kind, t.progress), (SV.UNKNOWN, kind, None), (t.key, kind))
+                self.assertIn(why, t.sub, (t.key, kind))
+                self.assertNotIn("%", t.value)
+        self.assertEqual(tiles(self.build(seen(hp=None, hp_status=Status.ERROR)))["hp"].tone, SV.WARN)   # unreadable HP
+        self.assertEqual(tiles(self.build(seen(t=NOW - 0.79)))["hp"].kind, SV.FRESH)          # the limit is 0.8 s
+        not_live = SV.build(False, None, None, None, None, now=NOW)
+        self.assertEqual((not_live.mp.value, not_live.mp.kind), ("Waiting", SV.UNAVAILABLE))
+
+    def test_g5_view_kind_beside_the_unchanged_texts(self):
+        self.assertEqual(SV.build(False, None, None, None, None, now=NOW).kind, "idle")
+        self.assertEqual(SV.build(True, None, None, None, None, now=NOW).kind, "connecting")
+        self.assertEqual(self.build(seen(capture=CaptureStatus.WINDOW_NOT_FOUND)).kind, "connecting")
+        self.assertEqual(self.build().kind, "ready")
+        self.assertEqual(self.build(seen(foreground=False)).kind, "ready")
+        self.assertEqual(self.build(snap=farming()).kind, "running")
+        self.assertEqual(self.build(seen(foreground=False), farming()).kind, "paused_focus")
+        self.assertEqual(self.build(snap=farming(), refocus=True).kind, "checking")
+        stopped = farming(running=False, stopped_reason="HP 20% below 30%")
+        self.assertEqual((self.build(snap=stopped).kind, self.build(snap=stopped).headline), ("stopped_safety", "Stopped"))
+        self.assertEqual(self.build(snap=farming(running=False, stopped_reason="session time limit")).kind, "stopped")
+        v = self.build(snap=farming(running=False), estop_reason="F12")
+        self.assertEqual((v.kind, v.headline), ("estop", "Emergency stop"))
+
+    def test_g6_character_not_calibrated_is_not_hidden(self):
+        c = tiles(self.build(seen(player=None, player_status=Status.NOT_CONFIGURED)))["character"]
+        self.assertEqual((c.value, c.tone), ("Not calibrated", SV.WARN)); self.assertIn("Calibrate", c.sub)
+        c = tiles(self.build(seen(player=None, player_status=Status.NOT_FOUND)))["character"]
+        self.assertEqual(c.value, "Not visible")                               # calibrated but not seen: as before
+
+    def test_g7_monsters_from_the_runs_picture_during_smart_patrol(self):
+        """During a Smart Patrol input run the count is the run's R-B8 picture (3 boxes), not the engine's per-frame
+        list (2), and only while that picture is usable (monster_source rules at 0.8 s)."""
+        from msbot.smart_patrol.monster_source import from_rb8, usable
+        m = tiles(self.build(snap=patrol_run()))["monsters"]
+        self.assertEqual((m.value, m.kind), ("3 nearby", SV.FRESH))
+        self.assertEqual(tiles(self.build())["monsters"].value, "2 nearby")   # not running: the engine's list
+        for pic, kind in ((dict(frame_t=NOW - 0.81), SV.STALE), (dict(frame_t=None), SV.UNAVAILABLE),
+                          (dict(status="error"), SV.UNAVAILABLE), (dict(frame_t=NOW + 1.0), SV.UNAVAILABLE)):
+            run = patrol_run(); run.monsters = dict(run.monsters, **pic)
+            m = tiles(self.build(snap=run))["monsters"]
+            self.assertEqual((m.value, m.kind), (SV.UNKNOWN, kind), pic)
+            r = run.monsters
+            mv = from_rb8(SimpleNamespace(frame_t=r["frame_t"], status=r["status"], monsters=r["boxes"], frame_id=7))
+            self.assertFalse(usable(mv, NOW, SV.STALE_S), pic)                 # the same verdict as the decision
+        self.assertEqual(tiles(self.build(snap=patrol_run(monsters=None)))["monsters"].kind, SV.UNAVAILABLE)
+        self.assertEqual(tiles(self.build(seen(foreground=False), patrol_run()))["monsters"].kind, SV.PAUSED)
+        self.assertEqual(tiles(self.build(snap=patrol_run(mode="smart_patrol_dry")))["monsters"].value, "2 nearby")
+        self.assertEqual(tiles(self.build(seen(monsters_age_s=0.6, t=NOW - 0.3)))["monsters"].kind, SV.STALE)
+        self.assertEqual(tiles(self.build(seen(monsters=(), monsters_status=Status.NOT_CONFIGURED)))["monsters"].value,
+                         SV.UNKNOWN)                                            # no monsters set up: never "None nearby"
+
+    def test_g8_smart_patrol_states_use_the_overlays_words(self):
+        from msbot.ui import run_words
+        for st, head in (("TRAVEL", "Traveling"), ("JUMP", "Traveling"), ("CLIMB", "Climbing"),
+                         ("RECOVER", "Recovering"), ("WAIT", "Waiting"), ("LOCATED", "Hidden")):
+            v = self.build(snap=patrol_run(state=st))
+            self.assertEqual(v.headline, head, st)
+            self.assertEqual(v.headline.upper(), run_words.STATE_WORD[st])
+        v = self.build(snap=patrol_run(state="LATCHED", reason="recovery exhausted"))
+        self.assertEqual((v.headline, v.tone, v.kind), ("Stopped", SV.BAD, "stopped"))
+        self.assertEqual(self.build(snap=patrol_run(state="-")).headline, "Farming")          # before the first decision
+        self.assertEqual(self.build(snap=patrol_run(state="NEW_STATE")).headline, "Farming")  # unknown: not another word
+        self.assertEqual(self.build(snap=farming()).headline, "Searching for monsters")       # unchanged
+
+    def test_g16_hp_limit_follows_the_run(self):
+        from msbot.farm.config import FarmConfig
+        from msbot.smart_patrol.executor import SessionLimits
+        cfg = FarmConfig(min_hp_pct=55.0)
+        hp = lambda **k: tiles(SV.build(True, seen(), now=NOW, cfg=cfg, map_state=None, **k))["hp"]   # noqa: E731
+        self.assertEqual(hp(snap=None).sub, "Stops below 55%")                             # a FarmLoop mode
+        lim = SessionLimits().min_hp_pct
+        self.assertEqual(hp(snap=None, patrol=("100040000", None)).sub, f"Stops below {lim:.0f}%")   # SP chosen
+        self.assertEqual(hp(snap=patrol_run()).sub, f"Stops below {lim:.0f}%")                      # SP running
+        self.assertEqual(hp(snap=farming(), patrol=("100040000", None)).sub, "Stops below 55%")      # farm loop runs
 
 
 class FakeTable:
