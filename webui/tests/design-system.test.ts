@@ -290,11 +290,16 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
 });
 
+// the one file that mounts the Keyboard Mapping module in the app (C-8): it names the module, never a stylesheet or the scope
+const KM_HOST = "src/screens/keyboard.tsx";
+
 test("(b) production files do not reference the design system (incremental adoption, U1)", () => {
-  // the onboarding wizard is a design-system screen itself (guarded above like the module); App.tsx mounts it by name
+  // the onboarding wizard is a design-system screen itself (guarded above like the module); App.tsx mounts it by name;
+  // the Keyboard Mapping host may name the module only (checked here)
+  assert.doesNotMatch(read(KM_HOST), /ds-scope|DsScope|design-system|--ds-|ds-root|\.css/);
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
-      && !f.startsWith(`${ONBOARDING}/`)),
+      && !f.startsWith(`${ONBOARDING}/`) && f !== KM_HOST),
     "index.html", "vite.config.ts",
   ];
   assert.ok(production.includes("src/App.tsx") && production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));

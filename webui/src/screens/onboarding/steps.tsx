@@ -1,22 +1,22 @@
 /* The wizard steps that need no calibration session: Welcome, Game connection, Map, Keys and the Final check. Each
    only shows existing state and sends existing commands (capture.connect, map.detect, map.choose through MapChooser,
-   map.change, settings.set + farm.save, farm.potion). */
+   map.change; the Keys step: the Keyboard Mapping editor's keys.* commands). */
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, type ReactNode } from "react";
-import { CircleCheck, Gamepad2, KeyRound, MapPin, Monitor, Plug, Save, Search, ShieldAlert, Unplug } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleCheck, Gamepad2, MapPin, Monitor, Plug, RotateCcw, Save, Search, ShieldAlert, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/badge";
-import { Field, Input } from "@/components/ui/input";
-import { SelectInput } from "@/components/ui/select";
+import { Dialog } from "@/components/ui/dialog";
 import { useCtl } from "@/components/controls";
 import { freshness } from "@/components/status";
 import { act, send } from "@/bridge/client";
-import { useApp, useNow, usePages, useSnapshot } from "@/bridge/hooks";
+import { useApp, useNow, useSnapshot } from "@/bridge/hooks";
 import type { AppInfo } from "@/bridge/types";
 import { MapChooser } from "@/screens/chooser";
-import { normalizeSmartPatrol, potionPct } from "@/screens/farming-model";
-import { F12_RESERVED, PART_EXAMPLES, STEP_IDS, STEP_TITLES, itemsOf, keysNote, type ObState, type StepId } from "./model";
+import { KeysEditorHost } from "@/screens/keyboard";
+import { useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
+import { F12_RESERVED, KEYS_NOTE, PART_EXAMPLES, STEP_IDS, STEP_TITLES, itemsOf, type ObState, type StepId } from "./model";
 import { Examples, ItemList, Note } from "./parts";
 import { MinimapFallback } from "./character";
 
@@ -134,65 +134,56 @@ export function MapStep({ s, compact }: StepProps) {
 }
 
 // ------------------------------------------------------------------------------------------------ keys
-const NO_POTION = "";
+
+/* The Keys step embeds the Keyboard Mapping editor (spec 7.6, C-8): the same editor as the page, with its own Save
+   (keys.save); the old settings.set / farm.save / farm.potion Save is gone (K-7 refuses them while the character's keys
+   file exists). Leaving the step with unsaved keys asks once (leaveKeys, the decided default): "Stay and save" (primary,
+   and Escape) or "Continue without saving". Neither saves nor discards by itself. */
+let keysGuard: (() => Promise<boolean>) | null = null;
+/** Before leaving the Keys step (Next, Back, another step, Close): true = leave. */
+export const leaveKeys = (): Promise<boolean> => (keysGuard ? keysGuard() : Promise.resolve(true));
+
+function KeysLeaveQuestion() {
+  const { d } = useKeys();
+  const dirty = useRef(d.dirty);
+  dirty.current = d.dirty;
+  const [answer, setAnswer] = useState<((leave: boolean) => void) | null>(null);
+  const stay = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    keysGuard = () => (dirty.current ? new Promise<boolean>((resolve) => setAnswer(() => resolve)) : Promise.resolve(true));
+    return () => { keysGuard = null; };
+  }, []);
+  const reply = (leave: boolean) => {
+    answer?.(leave);
+    setAnswer(null);
+    // stay: the focus goes to Save (the editor's action bar); the user saves, nothing is saved for them
+    if (!leave) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.ob-shell .km-actionbar button[data-ds-variant="primary"]')?.focus());
+  };
+  if (!answer) return null;
+  const n = d.changes.length;
+  return (
+    <Dialog size="sm" title="Your keys are not saved" onClose={() => reply(false)} initialFocus={stay}
+      description={`${n} unsaved change${n === 1 ? "" : "s"}. If you continue, the bot keeps using your saved keys.`}
+      footer={<>
+        <Button onClick={() => reply(true)}>Continue without saving</Button>
+        <Button ref={stay} variant="primary" icon={Save} onClick={() => reply(false)}>Stay and save</Button>
+      </>} />
+  );
+}
+
+const keysStatus = (text: string, retry?: () => void) => (
+  <div className="ob-stack">
+    <p className="ob-muted">{text}</p>
+    {retry && <div><Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>Try again</Button></div>}
+  </div>
+);
 
 export function KeysStep({ s }: StepProps) {
-  const pages = usePages(); const ctl = useCtl();
-  const d = pages?.farming as any;
-  const sp = normalizeSmartPatrol(d?.smart_patrol);
-  const keys: string[] = Array.isArray(d?.keys) ? d.keys.filter((k: unknown): k is string => typeof k === "string") : [];
-  const current: string | null = typeof d?.combat?.attack_key === "string" ? d.combat.attack_key : null;
-  const [attack, setAttack] = useState<string>(current ?? "");
-  const [pkey, setPkey] = useState<string>(sp?.potion?.key ?? NO_POTION);
-  const [pct, setPct] = useState<string>(String(sp?.potion?.pct ?? 50));
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (current !== null) setAttack(current); }, [current]);
-  useEffect(() => { if (sp?.potion) { setPkey(sp.potion.key); setPct(String(sp.potion.pct)); } }, [sp?.potion?.key, sp?.potion?.pct]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const running = !!ctl?.farming || !!sp?.running;
-  const pctValue = potionPct(pct);
-  const saveAttack = async () => {
-    setBusy(true);
-    try {
-      if (attack !== current && !(await act("Attack key", "settings.set", { name: "attack_key", value: attack })).ok) return;
-      await new Promise((r) => setTimeout(r, 150));              // the setting is applied before saving (as Farming does)
-      await act("Save keys", "farm.save");
-    } finally { setBusy(false); void send("onboarding.state"); }
-  };
-  const savePotion = async () => {
-    if (pctValue == null) return;
-    setBusy(true);
-    try { await act("HP potion", "farm.potion", { key: pkey, pct: pctValue }); } finally { setBusy(false); void send("onboarding.state"); }
-  };
-  if (!d) return <p className="ob-muted">The keys show once the bot's data arrives.</p>;
-  const why = running ? "Stop farming first." : null;
   return (
     <div className="ob-stack">
-      <Section title="Attack key" icon={KeyRound} description="The key your character attacks with in the game.">
-        <div className="ob-form">
-          <Field label="Attack key" htmlFor="ob-attack-key">
-            <SelectInput id="ob-attack-key" label="Attack key" value={attack} onChange={setAttack} disabled={running || busy}
-              options={(keys.length ? keys : current ? [current] : []).map((k) => ({ value: k, label: k }))} />
-          </Field>
-          <Button size="sm" variant="primary" icon={Save} disabled={running || busy || !attack} tip={why} onClick={() => void saveAttack()}>Save attack key</Button>
-        </div>
-      </Section>
-      <Section title="HP potion" icon={KeyRound} description="The key of your HP potion and the HP level at which the bot drinks it. MP potions are not used.">
-        {sp ? (
-          <div className="ob-form">
-            <Field label="Potion key" htmlFor="ob-potion-key">
-              <SelectInput id="ob-potion-key" label="Potion key" value={pkey} onChange={setPkey} disabled={running || busy}
-                options={[{ value: NO_POTION, label: "No HP potion" }, ...sp.potionKeys.map((k) => ({ value: k, label: k }))]} />
-            </Field>
-            <Field label="Drink below (%)" htmlFor="ob-potion-pct" error={pctValue == null ? "From 1 to 95 %." : null}>
-              <Input id="ob-potion-pct" type="number" min={1} max={95} value={pct} disabled={running || busy || pkey === NO_POTION}
-                onChange={(e) => setPct(e.target.value)} />
-            </Field>
-            <Button size="sm" variant="primary" icon={Save} disabled={running || busy || pctValue == null} tip={why} onClick={() => void savePotion()}>Save HP potion</Button>
-          </div>
-        ) : <p className="ob-muted">The potion settings show once the bot's data arrives.</p>}
-      </Section>
+      <KeysEditorHost variant="wizard" status={keysStatus} onSaved={() => void send("onboarding.state")}><KeysLeaveQuestion /></KeysEditorHost>
       <Note icon={ShieldAlert} tone="accent">{F12_RESERVED}</Note>
-      <Note>{keysNote(sp?.potion?.label ?? null)}</Note>
+      <Note>{KEYS_NOTE}</Note>
       <ItemList items={itemsOf(s, "keys")} />
     </div>
   );

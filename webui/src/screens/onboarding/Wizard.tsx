@@ -13,7 +13,7 @@ import { STATE_TEXT, STEP_IDS, STEP_TITLES, finishBlocked, indexOf, itemsOf, nex
   type ObState, type Step, type StepId } from "./model";
 import { Busy } from "./parts";
 import { calibStore, dirty, settled, useCalib } from "./session";
-import { ConnectionStep, FinalStep, KeysStep, MapStep, WelcomeStep } from "./steps";
+import { ConnectionStep, FinalStep, KeysStep, MapStep, WelcomeStep, leaveKeys } from "./steps";
 
 type Body = ComponentType<{ s: ObState | null; compact: boolean; go: (step: StepId) => void }>;
 export const BODIES: Record<StepId, Body> = {
@@ -82,6 +82,7 @@ export function Wizard({ nav, onNav, s, error, compact }: { nav: Nav; onNav: (a:
   /** Leave the step's calibration session: Next saves its changes (calib.save closes it); anything else asks before
       changes that are not saved are discarded. false = stay. */
   const leave = async (kind: "next" | "away"): Promise<boolean> => {
+    if (step === "keys" && !(await leaveKeys())) return false;    // unsaved keys: asked once (Keyboard Mapping, P7)
     const cs = calibStore.get();
     if (!cs.open) return true;
     if (dirty(cs)) {

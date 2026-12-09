@@ -9,6 +9,8 @@ import { KV, Section, human, num, yes } from "@/components/common";
 import { ActionButton, useCtl } from "@/components/controls";
 import { act } from "@/bridge/client";
 import { Choice } from "@/screens/calibration/shared";
+import { cn } from "@/lib/utils";
+import { EDIT_HINT, attackRow } from "./keyboard";
 
 const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack",
   smart_patrol: "Smart Patrol", smart_patrol_dry: "Smart Patrol - no keys (internal)" };
@@ -49,7 +51,7 @@ function GameClientCard({ choice, c }: { choice: string | undefined; c: any }) {
 
 /* The character profile - ONE per data folder, independent of maps; restored at every start. Calibration uses the
    existing native dialog; saving it updates the profile (previous version backed up). */
-function CharacterCard({ ch }: { ch: any }) {
+function CharacterCard({ ch, keys }: { ch: any; keys: { text: string; warn: boolean } }) {
   const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : "-");
   return (
     <Section title="Character" icon={UserRound} right={<Badge tone={ch?.calibrated ? (ch.in_use ? "ok" : "warn") : "info"}>
@@ -72,6 +74,10 @@ function CharacterCard({ ch }: { ch: any }) {
           <ActionButton label="Save setup" icon={Save} cmd="setup.save" /></div>
         <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration screen (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
       </>}
+      {/* the character's keys (Keyboard Mapping, spec 7.6): read-only, as K-5 sends them */}
+      <div className="mt-3 border-t border-border pt-3">
+        <KV rows={[["Keys", <span className={cn(keys.warn && "text-warning")}>Attack {keys.text} · {EDIT_HINT}</span>]]} />
+      </div>
       <SetupRow />
     </Section>
   );
@@ -118,10 +124,10 @@ export function SettingsScreen({ d }: { d: any }) {
   const b = d.bot;
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
-      <CharacterCard ch={d.character} />
+      <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} />
       <Section title="Bot settings" icon={Settings}>
         <KV rows={[["Mode", MODE[b.mode] ?? b.mode], ["I'm watching the game", yes(b.watching)], ["Detection overlay", yes(b.overlay, "On", "Off")],
-          ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack key", b.attack_key], ["Attack range", `${b.attack_range_px} px`],
+          ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", `${b.attack_range_px} px`],
           ["Platform tolerance", `${b.platform_tol_px} px`], ["Phone alerts", b.alert_channel === "set" ? "Channel set (name hidden)" : "Not set"]]} />
         {d.rb8 && <Rb8Row on={!!b.rb8_diagnostics} r={d.rb8} />}
       </Section>

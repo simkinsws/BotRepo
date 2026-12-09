@@ -126,9 +126,10 @@ export function decodeState(p: unknown): Decoded<KeysStateView> {
   } };
 }
 
-/** the page data from the two pushes and what the host knows (game connection, client, character calibration) */
+/** the page data from the two pushes and what the host knows (game connection, client, character calibration, and the
+    live run state; without it, keys.state's `running` as read) */
 export function pageDataOf(v: KeysStateView, r: Received, host: { connected: boolean; client: KeysPageData["client"]; calibrated: boolean; running?: boolean }): KeysPageData {
-  return { loaded: true, mapOpen: true, running: v.running || !!host.running, connected: host.connected, client: host.client,
+  return { loaded: true, mapOpen: true, running: host.running ?? v.running, connected: host.connected, client: host.client,
     status: v.status, rules: { ...v.rules, attackLabel: r.attackLabel }, calibrated: host.calibrated, profile: v.profile,
     differing: v.differing,
     // Import's suggestions (Level 2, 9.3) are not part of this version (C-7 / C-9)

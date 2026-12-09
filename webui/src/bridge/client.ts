@@ -33,8 +33,9 @@ const commands = createCommands((line) => console.log(line));
 export const prompts = new PromptQueue();
 export const toasts = new ToastStore();
 
-/** Send one command; resolves with the app's reply ({ok: false, detail: "no reply from the app"} after 3 s). */
-export const send = (cmd: string, args: Record<string, unknown> = {}): Promise<Reply> => commands.send(cmd, args);
+/** Send one command; resolves with the app's reply ({ok: false, detail: "no reply from the app"} after 3 s, or after
+    `timeoutMs` when given: Keyboard Mapping's keys.save waits 10 s). */
+export const send = (cmd: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<Reply> => commands.send(cmd, args, timeoutMs);
 
 /** subscribe(channel, cb) for screens added later (e.g. "calib", "monster"). replay: get the latest payload at once. */
 export const subscribe = (channel: string, cb: (payload: unknown) => void, opts?: { replay?: boolean }) =>

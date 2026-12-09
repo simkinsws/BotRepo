@@ -501,5 +501,5 @@ export function liveState(l: Live | null): { tone: "neutral" | "info" | "success
 
 // ------------------------------------------------------------------------------------------------ keys
 export const F12_RESERVED = "F12 is the emergency stop: it is reserved and never used for anything else.";
-export const keysNote = (mapLabel: string | null) =>
-  `Keys are saved for ${mapLabel ? `this map (${mapLabel})` : "the open map"}. Another map uses its own keys, or the defaults until you set them there.`;
+/** the Keys step's note (Keyboard Mapping spec 7.6): the keys are the character's, not the open map's */
+export const KEYS_NOTE = "Keys are your character's and are used on every map";

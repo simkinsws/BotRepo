@@ -80,7 +80,11 @@ test("keys.state: a stored set (rev 7) is read into the page's types; the role r
   const page = RB.pageDataOf(v.value, R, { connected: true, client: "cosmic", calibrated: true });
   assert.deepEqual(page.rules.attackLabel, { functions: ["attack"], kinds: ["skill"] });
   assert.deepEqual([page.loaded, page.mapOpen, page.suggestions, page.running], [true, true, false, false]);
+  // the live run state from the app wins over keys.state's `running` as read (either way)
   assert.equal(RB.pageDataOf(v.value, R, { connected: true, client: "cosmic", calibrated: true, running: true }).running, true);
+  const wasRunning = { ...v.value, running: true };
+  assert.equal(RB.pageDataOf(wasRunning, R, { connected: true, client: "cosmic", calibrated: true }).running, true);
+  assert.equal(RB.pageDataOf(wasRunning, R, { connected: true, client: "cosmic", calibrated: true, running: false }).running, false);
 });
 
 test("keys.state: rev 0 (per-map keys and the maps that differ), rev -1 (no role keys: the defaults), items unreadable", () => {
