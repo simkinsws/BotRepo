@@ -323,6 +323,11 @@ test("scope: no Mesos, no kill count, no mock values; no animation, transition, 
   // the owner's grid (B.2), verbatim
   assert.match(css, /\.dashboard-kpis \{\s*display: grid;\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);\s*gap: 16px;\s*\}/);
   assert.match(css, /\.dashboard-controls \{\s*display: grid;\s*grid-template-columns:\s*minmax\(0, 1fr\)\s*minmax\(0, 1fr\)\s*minmax\(0, 1\.4fr\);\s*gap: 12px;\s*\}/);
+  // final visual polish: the ~30 px KPI figure is a scoped value on the full layout only (Compact 26 px, narrow 20 px)
+  assert.match(css, /\.dashboard-kpi__value \{\s*font-size: 30px;/);
+  assert.equal((css.match(/font-size: 30px/g) ?? []).length, 1);
+  assert.match(css, /@container dashboard \(width < 1100px\) \{[^@]*\.dashboard-kpi__value \{ font-size: var\(--ds-fs-display\); \}/);
+  assert.match(css, /@container dashboard \(width < 600px\) \{[^@]*\.dashboard-kpi__value \{ font-size: var\(--ds-fs-3xl\); \}/);
   // developer items only in a development build, BEFORE the controls (review B2: the control area is the last row, so
   // an expanded developer section can never push the sticky bar's e-stop off screen); every part inside a
   // PartBoundary (review m1; re-check m1: each card of the third row on its own, so a fault in System resources or Recent

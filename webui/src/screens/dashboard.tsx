@@ -160,7 +160,7 @@ function MapCard({ snap, model: s, mapData, changeMap, compact }: { snap: Receiv
     <Card as="section" className="dashboard-card" aria-labelledby="dash-map">
       <CardHeader icon={Map} id="dash-map" title="Current map"
         actions={changeMap ? <ActionButton label="Change map" icon={Map} cmd="map.change" /> : undefined} />
-      <MapPreviewCard info={snap.map_preview} data={mapData} height={compact ? 128 : 140} />
+      <MapPreviewCard info={snap.map_preview} data={mapData} height={compact ? 112 : 120} />
       <div className="dashboard-map__name">{mapName}</div>
       <div className="dashboard-map__status">
         {check && <StatusBadge tone={badgeTone(check)}>Map check: {check.value}</StatusBadge>}
@@ -378,7 +378,7 @@ export interface DashboardProps {
 export function Dashboard({ snap, model, mapData, lab, changeMap, release, stale, compact }: DashboardProps) {
   return (
     <DsScope className="dashboard-scope km-editor">
-      <div className="dashboard-content" data-stale={stale || undefined}>
+      <div className="dashboard-content" data-cat="dash-panel" data-stale={stale || undefined}>
         <PartBoundary label="The session figures"><KpiRow /></PartBoundary>
         <div className="dashboard-primary">
           <PartBoundary label="Character status"><CharacterCard s={model} /></PartBoundary>

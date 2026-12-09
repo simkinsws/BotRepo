@@ -77,7 +77,7 @@ export function MiniView({ s, snap, stale, fresh }: { s: Model; snap: ReceivedSn
   const f = fresh ? FRESH[fresh.kind] : null;
   return (
     <DsScope className="mini-dashboard-scope km-editor">
-      <div className="mini-dashboard">
+      <div className="mini-dashboard" data-cat="dash-panel">
         <header className="mini-dashboard__top">
           <span className="mini-dashboard__dot" data-tone={s.tone} aria-hidden="true" />
           <div className="mini-dashboard__status">

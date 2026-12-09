@@ -129,7 +129,10 @@ const CSS_ALLOW: Allow[] = [
   ["--dashboard-exp-accent", "#b779ff"], ["--dashboard-rate-accent", "#56baff"], ["--dashboard-levels-accent", "#ffd166"],
   ["--dashboard-duration-accent", "#52dfa3"], ["--dashboard-hp-accent", "#ef476f"], ["--dashboard-mp-accent", "#3498ff"],
   ["--dashboard-exp-bar-accent", "#a855f7"],
-].map(([prop, value]) => ({ file: DASHBOARD_CSS[0], kind: "hex", text: `${prop}: ${value}`, reason: OWNER_ACCENTS }));
+].map(([prop, value]) => ({ file: DASHBOARD_CSS[0], kind: "hex", text: `${prop}: ${value}`, reason: OWNER_ACCENTS } as Allow)).concat([
+  { file: DASHBOARD_CSS[0], kind: "font-size", text: "font-size: 30px",
+    reason: "the owner's Desktop KPI figure (final visual polish, 2026-12-09: 26 -> ~30 px, 'a scoped value is allowed; no new global token'): .dashboard-kpi__value on the full layout only; Compact and narrow keep the scale's 26 / 20 px" },
+]);
 
 interface Finding { file: string; line: number; kind: string; text: string }
 

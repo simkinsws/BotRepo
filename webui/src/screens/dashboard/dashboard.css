@@ -13,7 +13,11 @@
      StickyActionBar; the existing ProductMark; the existing map preview.
    The owner's accent variables (section B.4) are declared exactly as given; they colour the KPI values and icons and
    the HP / MP / EXP bars. Static only: no animation, transition, blur or backdrop filter. Unlayered, like the module
-   and shell stylesheets. */
+   and shell stylesheets.
+   Final visual polish (owner, 2026-12-09): a stronger purple ambient, the accent category-card surface on every card,
+   illuminated rims, glossier control buttons, denser Character status / Current map and Compact KPI cards, a framed
+   Mini with session tiles; System resources keeps its own freshness (not dimmed with the game status). Existing tokens
+   only, composed; values and labels unchanged. */
 
 /* ------------------------------------------------------------------------------------------------ owner's layout (B.2) */
 .dashboard-content {
@@ -108,16 +112,54 @@
   filter: grayscale(1);
 }
 
+/* ------------------------------------------------------------------------------------------------ surfaces (polish) */
+/* One panel surface for every card, the Desktop's control bar and the Mini: the design system's category card
+   (tokens.css [data-cat] --ds-cat-card-bg: a top glow, an even tint over a dark opaque base; its shadow adds an inner
+   ring and a soft outer light) in the accent colour, declared on the content root (data-cat="dash-panel", markup) and
+   inherited by the cards (the shadow token too: a card without data-cat reads the root's accent value); a KPI card
+   keeps its own category light on top of it. */
+.dashboard-scope [data-cat="dash-panel"],
+.mini-dashboard-scope [data-cat="dash-panel"] {
+  --ds-cat: var(--ds-accent);
+  --ds-cat-rgb: var(--ds-accent-rgb);
+  --dashboard-panel-bg: var(--ds-cat-card-bg);
+  /* the illuminated top rim (reference: a lavender-violet top edge over darker sides) */
+  --dashboard-panel-rim: rgba(var(--ds-accent-light-rgb), 0.7);
+}
+/* a stronger static purple ambient behind the Desktop / Compact cards: the shell's page haze (--ds-km-page-ambient,
+   already under the page) once more, its top-centre layer only (the two lower pools are sized 0: the box ends with the
+   content, so a pool there could show its edge) */
+.dashboard-scope {
+  background: var(--ds-km-page-ambient), var(--ds-km-page-ambient);
+  background-repeat: no-repeat;
+  background-size: 100% 100%, 0 0, 0 0, 100% 100%, 0 0, 0 0;
+}
+.dashboard-scope .dashboard-card {
+  border-top-color: var(--dashboard-panel-rim);
+  background: var(--dashboard-panel-bg);
+  box-shadow: var(--ds-card-shadow), var(--ds-cat-card-shadow);
+}
+/* a stronger title in the hierarchy: card title > figures > labels > notes */
+.dashboard-scope .dashboard-card .ds-card-title {
+  font-weight: var(--ds-fw-bold);
+}
+/* the map preview's legend (the shared preview, text-faint: 3.4:1) on the new surface: the muted text colour (>= 4.5:1) */
+.dashboard-scope .dashboard-card .text-faint {
+  color: var(--ds-text-muted);
+}
+
 /* ------------------------------------------------------------------------------------------------ KPI cards */
 .dashboard-kpi {
   display: flex;
   align-items: center;
   gap: var(--ds-space-3);
   min-height: 88px;
-  padding: var(--ds-space-4) var(--ds-space-5);
-  /* the shared dark panel, lit from the left in the card's category colour (the design system's category band) */
-  background: var(--ds-cat-band), var(--ds-card-bg);
+  padding: 14px var(--ds-space-5);
+  /* the panel surface (above), lit from the left in the card's category colour (the design system's category band),
+     with the category's inner ring and soft light; the rim stays the category's */
+  background: var(--ds-cat-band), var(--dashboard-panel-bg);
   border-top-color: var(--ds-cat-card-border);
+  box-shadow: var(--ds-card-shadow), var(--ds-cat-card-shadow);
 }
 .dashboard-scope [data-cat="dash-exp"] { --ds-cat: var(--ds-accent-light); --ds-cat-rgb: var(--ds-accent-light-rgb); --dashboard-kpi-accent: var(--dashboard-exp-accent); }
 .dashboard-scope [data-cat="dash-rate"] { --ds-cat: var(--ds-blue); --ds-cat-rgb: var(--ds-blue-rgb); --dashboard-kpi-accent: var(--dashboard-rate-accent); }
@@ -125,8 +167,8 @@
 .dashboard-scope [data-cat="dash-duration"] { --ds-cat: var(--ds-success); --ds-cat-rgb: var(--ds-success-rgb); --dashboard-kpi-accent: var(--dashboard-duration-accent); }
 .dashboard-kpi__icon {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   color: var(--dashboard-kpi-accent);
   filter: var(--ds-cat-icon-glow);
 }
@@ -139,10 +181,13 @@
 .dashboard-kpi__label {
   font-size: var(--ds-fs-md);
   font-weight: var(--ds-fw-medium);
+  line-height: var(--ds-lh-snug);
   color: var(--ds-text-secondary);
 }
+/* the owner's ~30 px KPI figure (final visual polish: "26 -> ~30 px, a scoped value, no new global token"); the
+   Compact and narrow sizes are below (26 / 20 px, unchanged) */
 .dashboard-kpi__value {
-  font-size: var(--ds-fs-display);
+  font-size: 30px;
   font-weight: var(--ds-fw-bold);
   line-height: var(--ds-lh-tight);
   letter-spacing: -0.01em;
@@ -151,7 +196,7 @@
   overflow-wrap: anywhere;
 }
 .dashboard-kpi__value[data-unknown="true"] {
-  color: var(--ds-text-faint);
+  color: var(--ds-text-muted);
 }
 .dashboard-kpi__sub {
   font-size: var(--ds-fs-sm);
@@ -197,7 +242,7 @@
 }
 .dashboard-meter__value[data-unknown="true"] {
   font-weight: var(--ds-fw-regular);
-  color: var(--ds-text-faint);
+  color: var(--ds-text-muted);
 }
 .dashboard-meter__sub {
   font-size: var(--ds-fs-sm);
@@ -229,15 +274,15 @@
   display: flex;
   align-items: center;
   gap: var(--ds-space-4);
-  margin-bottom: var(--ds-space-4);
+  margin-bottom: var(--ds-space-3);
 }
 .dashboard-character__art {
   display: grid;
   flex: none;
   place-items: center;
-  width: 64px;
-  height: 64px;
-  padding: 10px;
+  width: 52px;
+  height: 52px;
+  padding: 8px;
   border: 1px solid var(--ds-card-border-top);
   border-radius: var(--ds-radius-xl);
   background: var(--ds-inset-bg);
@@ -268,10 +313,33 @@
   flex-direction: column;
   gap: var(--ds-space-3);
 }
+/* Character status only (the bars after the level row): one line per reading, label | bar | value, the reason or the
+   amount under the bar (reference layout); one column set for the three rows (subgrid), so the bars line up */
+.dashboard-character__top + .dashboard-character__bars {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-content: space-between;
+  gap: var(--ds-space-3) var(--ds-space-3);
+}
+.dashboard-character__top + .dashboard-character__bars > .dashboard-meter {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: 2px;
+}
+.dashboard-character__top + .dashboard-character__bars .dashboard-meter__head {
+  display: contents;
+}
+.dashboard-character__top + .dashboard-character__bars .dashboard-meter__label { grid-area: 1 / 1; }
+.dashboard-character__top + .dashboard-character__bars .dashboard-bar { grid-area: 1 / 2; }
+.dashboard-character__top + .dashboard-character__bars .dashboard-meter__value { grid-area: 1 / 3; justify-self: end; }
+.dashboard-character__top + .dashboard-character__bars .dashboard-meter__sub { grid-area: 2 / 2 / auto / -1; }
 
 /* ------------------------------------------------------------------------------------------------ Current map */
 .dashboard-map__name {
-  margin-top: var(--ds-space-3);
+  margin-top: 10px;
   font-size: var(--ds-fs-xl);
   font-weight: var(--ds-fw-semibold);
   line-height: var(--ds-lh-snug);
@@ -390,14 +458,50 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--ds-space-3);
+  gap: var(--ds-space-2);
   margin-top: 0;
-  padding: var(--ds-space-3) var(--ds-space-4);
+  padding: 10px var(--ds-space-4);
+  /* the panel surface (opaque: nothing scrolled under the bar shows through), the illuminated rim, the bar's own
+     upward shadow with the panel's inner ring and light */
+  border-color: var(--ds-card-border);
+  border-top-color: var(--dashboard-panel-rim);
+  background: var(--dashboard-panel-bg);
+  box-shadow: var(--ds-sticky-shadow), var(--ds-cat-card-shadow);
 }
 .dashboard-controlbar .dashboard-controls .ds-btn {
   min-width: 0;
   min-height: 48px;
   font-size: var(--ds-fs-xl);
+}
+/* glossier, glass-like control buttons (Desktop / Compact and Mini): the button sheen doubled on the upper half, a
+   category light from the top-left (the KM editor's stat surfaces) and the lit-item glow around an enabled Start and
+   Emergency stop, the soft accent light around Stop / Reset. A disabled button keeps the design system's neutral
+   disabled set (no sheen, no glow: these rules are for enabled buttons only); hover keeps its lighter fill. */
+.dashboard-controls .ds-btn:not(:disabled, [aria-disabled="true"])::before,
+.mini-dashboard__controls .ds-btn:not(:disabled, [aria-disabled="true"])::before {
+  background: var(--ds-btn-sheen), var(--ds-btn-sheen);
+}
+.dashboard-controls .ds-btn--success:not(:disabled, [aria-disabled="true"]),
+.mini-dashboard__controls .ds-btn--success:not(:disabled, [aria-disabled="true"]) {
+  background: var(--ds-km-stat-success-bg), var(--ds-btn-success-bg);
+  box-shadow: var(--ds-btn-success-shadow), var(--ds-km-item-success-glow);
+}
+.dashboard-controls .ds-btn--success:hover:not(:disabled, [aria-disabled="true"]),
+.mini-dashboard__controls .ds-btn--success:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--ds-km-stat-success-bg), var(--ds-btn-success-bg-hover);
+}
+.dashboard-controls .ds-btn--danger:not(:disabled, [aria-disabled="true"]),
+.mini-dashboard__controls .ds-btn--danger:not(:disabled, [aria-disabled="true"]) {
+  background: var(--ds-km-stat-danger-bg), var(--ds-btn-danger-bg);
+  box-shadow: var(--ds-btn-danger-shadow), var(--ds-km-stat-danger-shadow);
+}
+.dashboard-controls .ds-btn--danger:hover:not(:disabled, [aria-disabled="true"]),
+.mini-dashboard__controls .ds-btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--ds-km-stat-danger-bg), var(--ds-btn-danger-bg-hover);
+}
+.dashboard-controls .ds-btn:not(.ds-btn--success, .ds-btn--danger, :disabled, [aria-disabled="true"]),
+.mini-dashboard__controls .ds-btn:not(.ds-btn--success, .ds-btn--danger, :disabled, [aria-disabled="true"]) {
+  box-shadow: var(--ds-btn-secondary-shadow), var(--ds-glow-accent-soft);
 }
 .dashboard-controls__more {
   display: flex;
@@ -467,6 +571,24 @@
 /* the Dashboard's own width decides (the sidebar may be expanded or a rail); the window breakpoints are unchanged */
 @container dashboard (width < 1100px) {
   .dashboard-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Compact (polish): denser - lower KPI cards (the figure and its note on one line, the label above), less padding
+     and 12 px between the rows and the cards (16 px on the full layout); the figure keeps its 26 px */
+  .dashboard-content,
+  .dashboard-kpis,
+  .dashboard-primary,
+  .dashboard-secondary { gap: var(--ds-space-3); }
+  .dashboard-kpi {
+    min-height: 0;
+    padding: var(--ds-space-3) var(--ds-space-4);
+  }
+  .dashboard-kpi__text {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: var(--ds-space-3);
+  }
+  .dashboard-kpi__label { grid-column: 1 / -1; }
+  .dashboard-kpi__value { font-size: var(--ds-fs-display); }
 }
 @container dashboard (width < 900px) {
   .dashboard-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -476,6 +598,7 @@
 }
 @container dashboard (width < 600px) {
   .dashboard-secondary { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-kpi__text { display: flex; }
   .dashboard-kpi__value { font-size: var(--ds-fs-3xl); }
   .dashboard-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-controls > :last-child { grid-column: 1 / -1; }
@@ -492,7 +615,8 @@
   height: 100%;
   min-height: 0;
   padding: 10px;
-  background: var(--ds-km-page-ambient), var(--ds-ambient-bg);
+  /* a stronger purple ambient (polish): the page haze twice over the shell's base (the Mini fills its window) */
+  background: var(--ds-km-page-ambient), var(--ds-km-page-ambient), var(--ds-ambient-bg);
 }
 .mini-dashboard__top {
   display: flex;
@@ -548,6 +672,11 @@
   min-height: 0;
   overflow-y: auto;
 }
+/* no message: the two cards fill the room above the control row (no empty band); with a message, natural heights and
+   the part scrolls, the messages first, as before */
+.mini-dashboard__scroll:not(:has(> .ds-alert)) {
+  align-content: stretch;
+}
 .mini-dashboard__scroll > .ds-alert {
   grid-column: 1 / -1;
   align-items: flex-start;
@@ -562,15 +691,22 @@
 .mini-dashboard__panel {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 6px;
   min-width: 0;
   padding: var(--ds-space-2) 10px;
+  /* the panel surface with the illuminated purple frame (reference: a lavender top rim, darker sides) */
+  border-color: var(--ds-card-border);
+  border-top-color: var(--dashboard-panel-rim);
+  border-radius: var(--ds-radius-xl);
+  background: var(--dashboard-panel-bg);
+  box-shadow: var(--ds-card-shadow), var(--ds-cat-card-shadow);
 }
 .mini-dashboard__panel[data-stale="true"] > * {
   opacity: 0.55;
 }
 .mini-dashboard__level {
-  font-size: var(--ds-fs-xl);
+  font-size: var(--ds-fs-2xl);
   font-weight: var(--ds-fw-bold);
   line-height: var(--ds-lh-snug);
 }
@@ -580,24 +716,36 @@
 .mini-dashboard .dashboard-bar { height: 8px; }
 .mini-dashboard__stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px var(--ds-space-2);
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 6px;
   margin: 0;
 }
+/* one tile per figure (reference): the label on the left, the figure on the right; a figure too wide for the line
+   moves under its label, never cut */
 .mini-dashboard__stat {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--ds-space-2);
   min-width: 0;
   margin: 0;
+  padding: 3px var(--ds-space-2);
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-inset-bg);
+  box-shadow: var(--ds-inset-shadow);
 }
 .mini-dashboard__stat dt {
-  font-size: var(--ds-fs-xs);
-  color: var(--ds-text-muted);
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-secondary);
 }
 .mini-dashboard__stat dd {
   margin: 0;
-  font-size: var(--ds-fs-xl);
+  margin-left: auto;
+  font-size: var(--ds-fs-2xl);
   font-weight: var(--ds-fw-bold);
   line-height: var(--ds-lh-snug);
   font-variant-numeric: tabular-nums;
@@ -606,7 +754,7 @@
 }
 .mini-dashboard__stat dd[data-unknown="true"] {
   font-weight: var(--ds-fw-regular);
-  color: var(--ds-text-faint);
+  color: var(--ds-text-muted);
 }
 .mini-dashboard-scope [data-stat="exp"] { --dashboard-kpi-accent: var(--dashboard-exp-accent); }
 .mini-dashboard-scope [data-stat="exp_h"] { --dashboard-kpi-accent: var(--dashboard-rate-accent); }
@@ -621,6 +769,13 @@
   flex: none;
   flex-wrap: wrap;
   gap: var(--ds-space-2);
+  /* the control tray (reference): the panel surface and its illuminated frame around the one row */
+  padding: 6px;
+  border: 1px solid var(--ds-card-border);
+  border-top-color: var(--dashboard-panel-rim);
+  border-radius: var(--ds-radius-xl);
+  background: var(--dashboard-panel-bg);
+  box-shadow: var(--ds-card-shadow), var(--ds-cat-card-shadow);
 }
 .mini-dashboard__controls .ds-btn {
   flex: 1 1 0;
