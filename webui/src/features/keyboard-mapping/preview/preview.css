@@ -1,5 +1,5 @@
-/* PREVIEW ONLY: the fixture application shell (spec 4.2, 5.1-5.3). Not used by the production app. The navigation
-   items are the design system's NavItem. */
+/* PREVIEW ONLY: the fixture application shell and the wizard "Keys" step frame (spec revision 3, 7.2, 7.7). Not used
+   by the production app. The navigation items are the design system's NavItem. */
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--ds-bg-app); }
 
@@ -56,8 +56,8 @@ body { background: var(--ds-bg-app); }
   min-width: 0;
 }
 .kmp-header__left, .kmp-header__right { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.kmp-header__controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.kmp-header__profile { width: 232px; }
+.kmp-header__state { width: 290px; }
+.kmp-header__mode { width: 236px; }
 .kmp-chip {
   display: inline-flex;
   align-items: center;
@@ -84,10 +84,39 @@ body { background: var(--ds-bg-app); }
   .kmp-logo__mark { width: 28px; height: 28px; }
   .kmp-logo__name { font-size: var(--ds-fs-lg); }
   .kmp-header { height: 50px; padding: 0 12px; }
-  .kmp-header__profile { width: 190px; }
+  .kmp-header__state { width: 250px; }
+  .kmp-header__mode { width: 200px; }
   .kmp-chip { height: 28px; font-size: var(--ds-fs-sm); padding: 0 10px; }
 }
 @media (max-width: 899px) {
-  .kmp-header__profile { width: 150px; }
-  .kmp-chip:not(.kmp-chip--demo) { display: none; }
+  .kmp-header__state { width: 210px; }
+  .kmp-header__right { display: none; }
+}
+
+/* ------------------------------------------------------------------------------------------------ wizard "Keys" step */
+.kmp-wizard { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.kmp-wizard__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--ds-border-subtle); }
+.kmp-wizard__title { margin: 0; font-size: var(--ds-fs-page-title); font-weight: var(--ds-fw-bold); line-height: 1.2; }
+.kmp-wizard__sub { font-size: var(--ds-fs-md); color: var(--ds-text-secondary); }
+.kmp-wizard__meta { font-size: var(--ds-fs-sm); color: var(--ds-text-muted); }
+.kmp-wizard__body { flex: 1 1 auto; min-height: 0; display: flex; }
+.kmp-wizard__rail { flex: none; width: 196px; padding: 14px 10px; border-right: 1px solid var(--ds-border-subtle); overflow-y: auto; }
+.kmp-wizard__rail ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.kmp-wizard__step { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: var(--ds-radius-md);
+  font-size: var(--ds-fs-md); color: var(--ds-text-secondary); }
+.kmp-wizard__step[data-state="current"] { background: rgba(var(--ds-accent-rgb), 0.16); color: var(--ds-text-primary); font-weight: var(--ds-fw-semibold); }
+.kmp-wizard__step[data-state="todo"] { color: var(--ds-text-muted); }
+.kmp-wizard__n { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-round); font-size: var(--ds-fs-xs); }
+.kmp-wizard__n svg { width: 12px; height: 12px; }
+.kmp-wizard__step[data-state="done"] .kmp-wizard__n { border-color: var(--ds-success); color: var(--ds-success); }
+.kmp-wizard__step[data-state="current"] .kmp-wizard__n { border-color: var(--ds-accent-light); background: var(--ds-accent-dark); color: var(--ds-text-on-accent); }
+.kmp-wizard__content { flex: 1 1 auto; min-width: 0; overflow-y: auto; }
+.kmp-wizard__inner { max-width: 900px; margin-inline: auto; padding: 16px 20px 20px; }
+.kmp-wizard__step-title { margin: 0 0 10px; font-size: var(--ds-fs-section); font-weight: var(--ds-fw-semibold); }
+.kmp-wizard__nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.kmp-wizard__nav svg { width: 16px; height: 16px; }
+@media (max-width: 1099px) {
+  .kmp-wizard__rail { width: 168px; }
 }

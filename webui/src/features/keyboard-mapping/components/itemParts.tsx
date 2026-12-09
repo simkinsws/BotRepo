@@ -1,0 +1,36 @@
+/* Small parts of the one-page editor: an item's icon and name, a key cap pill from a backend key name, and a note line
+   with its tone (danger, warning, muted). Presentation only. */
+import type { ReactNode } from "react";
+import { CircleAlert, TriangleAlert } from "lucide-react";
+import { cx, tip } from "@/components/ui/ds-context";
+import { type CatalogItem, KIND_WORD } from "../state/itemCatalog";
+import { codeText, keyText } from "../state/characterKeys";
+import { ActionIcon } from "./icons";
+
+/** "[icon] Lucky Seven (skill)"; `kind` false drops the kind word */
+export function ItemName({ item, kind = true, className }: { item: CatalogItem; kind?: boolean; className?: string }) {
+  return (
+    <span className={cx("km-item", className)}>
+      <span className="km-item__icon" aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
+      <span className="km-item__name">{item.name}{kind && <span className="km-item__kind"> ({KIND_WORD[item.kind]})</span>}</span>
+    </span>
+  );
+}
+
+/** a key cap from a layout code ("KeyA") or a backend name ("ctrl"); "none" for no key */
+export function KeyCap({ code, name, tone, title }: { code?: string | null; name?: string; tone?: "bot" | "conflict" | "empty"; title?: string }) {
+  const text = code !== undefined ? codeText(code ?? null) : keyText(name ?? "");
+  const empty = !text || text === "none";
+  return (
+    <span className="km-cap" data-tone={empty ? "empty" : tone} {...tip(title)}>{empty ? "none" : text}</span>
+  );
+}
+
+export function Note({ tone = "muted", children, id }: { tone?: "danger" | "warning" | "muted" | "plain"; children: ReactNode; id?: string }) {
+  const Icon = tone === "danger" ? CircleAlert : tone === "warning" ? TriangleAlert : null;
+  return (
+    <p className="km-note" data-tone={tone} id={id} role={tone === "danger" ? "alert" : undefined}>
+      {Icon && <Icon aria-hidden="true" />}<span>{children}</span>
+    </p>
+  );
+}

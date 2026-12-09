@@ -3,14 +3,16 @@
    <IconDefs/> (mounted at the module root), so every illustration references the same definitions. */
 import { memo } from "react";
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsUp, FlaskConical, Hand, Lock, Monitor, Move, Pause, Play, Settings,
-  Sword, Swords, Zap, type LucideIcon,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backpack, BookOpen, ChevronsUp, FlaskConical, Hand, Lock, MessageCircle, Monitor, Move, Pause,
+  Play, Settings, Sparkles, Sword, Swords, Zap, type LucideIcon,
 } from "lucide-react";
 import type { KeyboardCategory } from "../keyboardMapping.types";
 
 const LUCIDE: Record<string, LucideIcon> = {
   "arrow-up": ArrowUp, "arrow-down": ArrowDown, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, jump: ChevronsUp,
   sword: Sword, swords: Swords, hand: Hand, play: Play, pause: Pause, settings: Settings, monitor: Monitor, lock: Lock,
+  // the item catalog's generic and game-shortcut placeholders (revision 2)
+  zap: Zap, sparkles: Sparkles, flask: FlaskConical, backpack: Backpack, book: BookOpen, chat: MessageCircle,
 };
 
 export const CATEGORY_ICON: Record<KeyboardCategory, LucideIcon> = {
@@ -31,6 +33,8 @@ export function IconDefs() {
         {liquid("km-liq-blue", "#B5E4FF", "#2F86F6", "#14318F")}
         {liquid("km-liq-gold", "#FFF3B0", "#F5B70F", "#9A5A04")}
         {liquid("km-liq-purple", "#F0C8FF", "#A64DF0", "#4C1590")}
+        {liquid("km-liq-orange", "#FFD9A8", "#F5801F", "#93380B")}
+        {liquid("km-liq-white", "#FFFFFF", "#D9DEF0", "#7B819E")}
         <linearGradient id="km-glass" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.35" /><stop offset="1" stopColor="#FFFFFF" stopOpacity="0.06" />
         </linearGradient>
@@ -113,6 +117,7 @@ const SKILL: Record<string, () => JSX.Element> = {
 
 const POTION_FILL: Record<string, string> = {
   "potion-red": "km-liq-red", "potion-blue": "km-liq-blue", "potion-gold": "km-liq-gold", "potion-purple": "km-liq-purple",
+  "potion-orange": "km-liq-orange", "potion-white": "km-liq-white",
 };
 
 /** One icon for an action icon id: an original illustration for potions and skills, a lucide icon otherwise. */

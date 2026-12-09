@@ -180,10 +180,8 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
     case "save/done": {
       const t = outcomeText(a.outcome);
       const next: KeysPageState = { ...s, save: { phase: "done", outcome: a.outcome } };
-      if (t.baseline === "draft" && a.stored) {
-        const done = { ...next, saved: a.stored, draft: draftOf(a.stored) };
-        return a.outcome.kind === "verified" ? toast(done, "success", "Saved and confirmed for your character.") : done;
-      }
+      // the outcome's message stays on the page (a banner) until the next edit; no toast repeats it
+      if (t.baseline === "draft" && a.stored) return { ...next, saved: a.stored, draft: draftOf(a.stored) };
       if (t.baseline === "stored" && a.stored) return { ...next, saved: a.stored };
       return next;
     }
