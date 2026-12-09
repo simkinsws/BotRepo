@@ -454,6 +454,22 @@ test("W1 U-5: the Final check's Optional rows in customer words; statuses, fixes
   assert.match(src("screens/onboarding/steps.tsx"), /<ItemList items=\{items\.map\(customerItem\)\} onFix=\{go\} fixLabel=\{fixLabel\} \/>/);
 });
 
+test("M-3: where this build sends no game input the Final check names it - never Setup complete, no Fix this, no capability ready", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const h = c["final, no game input"];
+  const row = (label: string) => { const i = h.indexOf(`class="ob-item__label">${label}<`); assert.ok(i > 0, label); return h.slice(h.lastIndexOf("<li", i), h.indexOf("</li>", i)); };
+  assert.match(row("Game input"), /data-status="unavailable"/);
+  assert.ok(row("Game input").includes("Not available in this version: Smart Patrol presses game keys only in authorized testing"));
+  assert.doesNotMatch(row("Game input"), /Fix this/);
+  for (const label of ["Combat", "HP potions", "Jump to high ropes and ladders"])
+    assert.match(row(label), /data-status="unavailable"[\s\S]*On - not available in this version/, label);
+  assert.doesNotMatch(h, /On - ready|Setup complete/);
+  const fin = button(h, "Finish");
+  assert.match(fin ?? "", /aria-disabled="true"/);
+  assert.match(fin!, /data-ds-tip="Not ready yet: Game input\."/);
+});
+
 test("W1 U-1 / U-2 / G-K4: client help, no internal safety sentence, one keys sentence", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;

@@ -43,10 +43,19 @@ export const W1_CAPS = [
   { id: "cap_stand_jump_grab", label: "Standing jump-grab (J2)", status: "not_verified", fix: null, reason: "On - not verified yet" },
   { id: "cap_located_walk", label: "Located walk (occlusion recovery)", status: "unavailable", fix: null, reason: "Off (your setting)" },
 ].map((c) => ({ ...c, level: "optional", evidence: "APP_X_APPROVED is False" }));
+/** Review M-3 (2026-12-10): readiness.evaluate's report where this build sends no game input (a customer build). */
+export const GAME_INPUT_OFF = "Not available in this version: Smart Patrol presses game keys only in authorized testing";
+export const NO_INPUT = (() => {
+  const r = ready();
+  const caps = W1_CAPS.map((c) => (c.reason.startsWith("On") ? { ...c, status: "unavailable", fix: null, reason: "On - not available in this version" } : c));
+  return [r[0], { id: "game_input", label: "Game input", level: "mandatory", status: "unavailable", reason: GAME_INPUT_OFF,
+    evidence: "the signed-in account is not an administrator", fix: null }, ...r.slice(1), ...caps];
+})();
 function w1Cases(): Record<string, string> {
   const client = (size: [number, number] | null) => clientText({ client: null, source: null, choice: "auto", size, variant: null, label: null } as never);
   return {
     "final, capabilities": wizard(state({ items: [...ready(), ...W1_CAPS] }), "final"),
+    "final, no game input": wizard(state({ items: NO_INPUT, completed: true }), "final"),
     "client, not identified": client([1024, 768]),
     "client, not measured": client(null),
   };

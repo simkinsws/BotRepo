@@ -473,6 +473,15 @@ test("W1 readiness extras: Fix this only for not_ready of the current situation;
   assert.notEqual(readinessKey(snap(), null, "sp_combat:true:true"), readinessKey(snap(), null, "sp_combat:false:true"));
 });
 
+test("M-3: a build without game input reads not ready with the app's line, no Fix this, and its capability rows", () => {
+  const caps = { combat: { status: "unavailable", reason: "On - not available in this version" } };
+  const line = "Not ready to start: Game input — Not available in this version: Smart Patrol presses game keys only in authorized testing";
+  const g: ReadinessLine = { key: "k", ...readinessReply(JSON.stringify({ line, fix: null, caps })) };
+  const st = readinessStatus(false, true, "k", g, { key: "k", ok: true });
+  assert.equal(st.state, "not_ready");
+  assert.deepEqual(readinessExtras(st.state, "k", g), { fix: null, caps });
+});
+
 test("W1 Dashboard: Fix this opens the first blocker's Setup step through onboarding.open, inside the readiness banner", () => {
   const src = readFileSync(new URL("../src/screens/dashboard.tsx", import.meta.url), "utf8");
   const banner = src.slice(src.indexOf('{!latched && ready.state === "not_ready" && ready.detail && ('), src.indexOf("{notes.map("));

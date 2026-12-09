@@ -50,7 +50,8 @@ export function state(o: {
   const phase = o.phase ?? "main";
   const scope = o.scope ?? (phase === "main" ? "full" : "profile");
   // readiness.evaluate's verdict (full report only), then the Finish rule (onboarding_commands.finish_open / finish_ok)
-  const blocking = items.filter((i) => i.level === "mandatory" && i.status === "action_required").map((i) => i.id);
+  // review M-3 (2026-12-10): a mandatory item unavailable (game input not available in this build) blocks as well
+  const blocking = items.filter((i) => i.level === "mandatory" && (i.status === "action_required" || i.status === "unavailable")).map((i) => i.id);
   const startOk = scope === "full" ? blocking.length === 0 : null;
   const calib = ["character_head", "character_feet", "hp_bar", "mp_bar"];
   const still = items.filter((i) => blocking.includes(i.id) || (calib.includes(i.id) && i.status !== "ready"));
