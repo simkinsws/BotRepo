@@ -226,7 +226,7 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
 const ResourcesCard = memo(function ResourcesCard() {
   const v = resourcesView(useResources());
   return (
-    <Card as="section" className="dashboard-card" aria-labelledby="dash-resources">
+    <Card as="section" className="dashboard-card dashboard-resources" aria-labelledby="dash-resources">
       <CardHeader icon={Gauge} id="dash-resources" title="System resources" description="This app and its page renderer" />
       <div className="dashboard-character__bars">
         <Meter kind="cpu" label="App CPU" value={v.cpu} progress={v.cpuBar} sub={v.cpuSub} />
@@ -371,7 +371,7 @@ export class PartBoundary extends Component<{ label: string; children: ReactNode
 export interface DashboardProps {
   snap: ReceivedSnapshot; model: Model; fresh: Fresh | null; mapData: MapPayload | null; lab: boolean; changeMap: boolean;
   release: boolean;      // F-13: the customer build has ONE mode (Smart Patrol) - no developer section
-  stale: boolean;        // the status is stale or silent: the cards are dimmed, the control area is not
+  stale: boolean;        // the status is stale or silent: the cards are dimmed, the control area and System resources (own freshness) are not
   compact: boolean;      // the Compact window layout (the internal grid follows the Dashboard's own width)
 }
 

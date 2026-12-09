@@ -99,8 +99,11 @@
 .dashboard-scope .ds-card-header {
   margin-bottom: var(--ds-space-3);
 }
-/* the status went stale or silent: the cards are dimmed (old data, kept visible), never the control area */
-.dashboard-content[data-stale="true"] > :not(.dashboard-controlbar) {
+/* the status went stale or silent: the cards are dimmed (old data, kept visible), never the control area, and never
+   System resources: its figures come from their own channel with their own freshness (the app's own process, not the
+   game picture), so a stale game status says nothing about them (owner, final visual polish 2026-12-09) */
+.dashboard-content[data-stale="true"] > :not(.dashboard-controlbar):not(.dashboard-secondary),
+.dashboard-content[data-stale="true"] > .dashboard-secondary > :not(.dashboard-resources) {
   opacity: 0.45;
   filter: grayscale(1);
 }

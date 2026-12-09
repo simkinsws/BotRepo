@@ -299,9 +299,12 @@ test("one emergency stop: the Dashboard and the Mini in their control rows; the 
   assert.match(dash, /<StickyActionBar className="dashboard-controlbar" role="region" aria-label="Controls" data-estop-zone="">/);
   const mini = code("src/screens/mini.tsx");
   assert.equal(mini.match(/<EstopButton |<ResetEstopButton /g)?.length, 2);
-  // the control bar is never dimmed with stale cards, and stays at the bottom of the scroll region
+  // the control bar is never dimmed with stale cards, and stays at the bottom of the scroll region; System resources
+  // (its own channel and freshness) is not dimmed with the game status either (owner, final visual polish 2026-12-09)
   const css = read("src/screens/dashboard/dashboard.css");
-  assert.match(css, /\.dashboard-content\[data-stale="true"\] > :not\(\.dashboard-controlbar\) \{/);
+  assert.match(css, /\.dashboard-content\[data-stale="true"\] > :not\(\.dashboard-controlbar\):not\(\.dashboard-secondary\),\s*\.dashboard-content\[data-stale="true"\] > \.dashboard-secondary > :not\(\.dashboard-resources\) \{\s*opacity: 0\.45;\s*filter: grayscale\(1\);\s*\}/);
+  assert.match(dash, /<Card as="section" className="dashboard-card dashboard-resources" aria-labelledby="dash-resources">/);
+  assert.equal((css.match(/data-stale/g) ?? []).length, 4, "the stale rules: the two card selectors, the KPI text, the Mini panel");
   assert.match(app, /<div className=\{cn\("app-shell__body", stale && !dashboard && "opacity-45 grayscale"\)\}>/);
 });
 
