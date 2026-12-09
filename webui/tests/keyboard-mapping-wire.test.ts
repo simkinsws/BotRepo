@@ -8,6 +8,7 @@ import fs from "node:fs";
 
 const B = await import("../src/features/keyboard-mapping/state/backendKeys.ts");
 const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
+const MC = await import("../src/features/keyboard-mapping/preview/mockCatalog.ts");
 const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
 const L = await import("../src/features/keyboard-mapping/state/keyboardLayout.ts");
 const W = await import("../src/features/keyboard-mapping/state/wire.ts");
@@ -25,7 +26,7 @@ function scanNames(): string[] {
 function push(): Record<string, unknown> {
   return JSON.parse(JSON.stringify({
     layout: { version: M.MOCK_LAYOUT.version, codes: [...M.MOCK_LAYOUT.codes] },
-    catalog: { version: C.MOCK_CATALOG.version, items: C.MOCK_CATALOG.items.map((x) => ({ ...x, retired: !!x.retired })) },
+    catalog: { version: MC.MOCK_CATALOG.version, items: MC.MOCK_CATALOG.items.map((x) => ({ ...x, retired: !!x.retired })) },
     codes: { ...B.BACKEND_TO_CODE }, reserved: ["F12"],
     attack_label: { functions: ["attack"], kinds: ["skill"], skill_advisory: "You labelled the attack key {name}. ..." },
     provisional: true,

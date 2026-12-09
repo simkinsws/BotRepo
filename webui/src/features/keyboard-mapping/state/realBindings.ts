@@ -19,7 +19,7 @@
    - `running` other than an explicit false counts as running, and `profile` other than an explicit true as none
      (fail closed). */
 import { type KeyRoles, type KeyRules, type RoleStatus, type StoredKeys, keyText } from "./characterKeys";
-import type { KeysBackend, KeysPageData } from "./keysPage";
+import { type KeysBackend, type KeysPageData, IMPORT_UNAVAILABLE } from "./keysPage";
 import { SAVE_TIMEOUT_MS, type SaveReply } from "./saveKeys";
 import { CATALOG_CHANNEL, CATALOG_CMD, type Decoded, type Received, SAVE_CMD, STATE_CHANNEL, STATE_CMD, decodeReceived } from "./wire";
 
@@ -149,13 +149,22 @@ export async function loadKeys(io: KeysIo, timeoutMs = SAVE_TIMEOUT_MS): Promise
   return { ok: true, received: received.value, view: view.value };
 }
 
-/** Import from the game is not part of this version (D-3 / D-4, C-7 / C-9): both sources say so; nothing is captured */
-export const IMPORT_UNAVAILABLE = "Import from the game is not available in this version yet. Label your keys on the keyboard instead.";
+/** The words when the page cannot open, from the refusal's detail. The bridge refuses every keys.* command with "open a
+    map first" while no map is open (command_bridge.py _phase); for keys that reads as if they were the map's, so it is
+    said in the keys' own words (review NIT). */
+export const KEYS_NEED_MAP = "The bot reads your keys only while a map is open (they are your character's keys, used on every map). Choose your map first, then come back here.";
+export const loadFailureText = (detail: string): string =>
+  (detail === "open a map first" ? KEYS_NEED_MAP : `Your keys could not be read: ${detail}.`);
+
+/** Import from the game is not part of this version (D-3 / D-4, C-7 / C-9): the backend says so (importAvailable false:
+    the button is disabled, the dialog cannot open) and both sources refuse as well; nothing is captured */
+export { IMPORT_UNAVAILABLE };
 
 /** The page backend over the bridge. `onState`: every stored set re-read (after a Save, "Load the saved keys") also
     refreshes the page data. */
 export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): KeysBackend {
   return {
+    importAvailable: false,
     async save(args, timeoutMs): Promise<SaveReply> {
       const r = await io.send(SAVE_CMD, args as unknown as Record<string, unknown>, timeoutMs);
       return { ok: r.ok, detail: r.detail };

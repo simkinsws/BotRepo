@@ -1,9 +1,8 @@
 /* The named item catalog (spec revision 3.3, 4.1): the labels the user gives a key (what they use it for in their game;
-   never a verification of the game's binding), by NAME, with an icon. PREVIEW:
-   the real catalog is one JSON in the Python package, pushed to the page once per session (`keys.catalog`); the page
-   uses the catalog it RECEIVES, never its own constant. MOCK_CATALOG below stands for such a received catalog: its
-   names are placeholders pending the owner's list (A-5) and its icons are the original placeholder glyphs of
-   components/icons.tsx (no game image). One catalog serves both clients; its version is client-neutral (`items.N`).
+   never a verification of the game's binding), by NAME, with an icon. The catalog is one JSON in the Python package,
+   pushed to the page once per session (`keys.catalog`); the page uses the catalog it RECEIVES, never its own constant
+   (the preview's stand-in is preview/mockCatalog.ts, never part of the app). One catalog serves both clients; its
+   version is client-neutral (`items.N`).
 
    Items are LABELS. `suggests` is used only for advisories and the import's "Use as" offers; it never changes what the
    bot presses. Every entry carries a permanent wire index `n` (1..9999), append-only and never reused: a removed entry
@@ -41,39 +40,6 @@ export const MAX_N = 9999;
 export const CLIENT_WORD: Readonly<Record<GameClient, string>> = { cosmic: "Cosmic", classic: "Classic" };
 /** the generic entries (no free-text names): shown in the picker's "Other" group */
 export const GENERIC_IDS: readonly string[] = ["other_skill", "other_buff", "other_potion"];
-
-const C: readonly GameClient[] = ["cosmic"];
-const item = (n: number, id: string, name: string, kind: ItemKind, icon: string, suggests: ItemSuggests = null): CatalogItem =>
-  ({ n, id, name, kind, icon, suggests, clients: C });
-
-/** MOCK (preview): stands for the catalog `keys.catalog` would push. Names are placeholders (A-5). */
-export const MOCK_CATALOG: ItemCatalog = {
-  version: "items.3",
-  items: [
-    item(1, "attack", "Attack", "function", "sword", "attack"),
-    item(2, "jump", "Jump", "function", "jump"),
-    item(3, "pick_up", "Pick up", "function", "hand"),
-    item(4, "npc_chat", "NPC / Chat", "function", "chat"),
-    item(5, "item_inventory", "Item inventory", "function", "backpack"),
-    item(6, "skill_window", "Skill window", "function", "book"),
-    item(7, "red_potion", "Red Potion", "potion", "potion-red", "hp_potion"),
-    item(8, "orange_potion", "Orange Potion", "potion", "potion-orange", "hp_potion"),
-    item(9, "white_potion", "White Potion", "potion", "potion-white", "hp_potion"),
-    item(10, "blue_potion", "Blue Potion", "potion", "potion-blue", "mp_potion"),
-    item(11, "mana_elixir", "Mana Elixir", "potion", "potion-purple", "mp_potion"),
-    item(12, "lucky_seven", "Lucky Seven", "skill", "skill-burst"),
-    { ...item(13, "double_stab", "Double Stab", "skill", "skill-ice"), retired: true },
-    item(14, "dark_sight", "Dark Sight", "skill", "skill-swirl"),
-    item(15, "haste", "Haste", "buff", "skill-flame"),
-    item(16, "claw_booster", "Claw Booster", "buff", "skill-shield"),
-    item(17, "other_skill", "Other skill", "skill", "zap"),
-    item(18, "other_buff", "Other buff", "buff", "sparkles"),
-    item(19, "other_potion", "Other potion", "potion", "flask"),
-    item(20, "elixir", "Elixir", "other", "potion-gold"),
-    // an item of the other client (a label like any other; listed last in the picker)
-    { ...item(21, "power_guard", "Power Guard", "buff", "skill-shield"), clients: ["classic"] },
-  ],
-};
 
 export const itemsById = (c: ItemCatalog): Map<string, CatalogItem> => new Map(c.items.map((x) => [x.id, x]));
 export const itemsByN = (c: ItemCatalog): Map<number, CatalogItem> => new Map(c.items.map((x) => [x.n, x]));

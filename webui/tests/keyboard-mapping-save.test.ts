@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 
 const B = await import("../src/features/keyboard-mapping/state/backendKeys.ts");
 const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
+const MC = await import("../src/features/keyboard-mapping/preview/mockCatalog.ts");
 const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
 const W = await import("../src/features/keyboard-mapping/state/wire.ts");
 const S = await import("../src/features/keyboard-mapping/state/saveKeys.ts");
@@ -55,7 +56,7 @@ const statePush = (o: Record<string, unknown> = {}) => JSON.parse(JSON.stringify
 
 const catalogPush = () => JSON.parse(JSON.stringify({
   layout: { version: "ansi104.1", codes: [...M.MOCK_LAYOUT.codes] },
-  catalog: { version: "items.3", items: C.MOCK_CATALOG.items.map((x) => ({ ...x, retired: !!x.retired })) },
+  catalog: { version: "items.3", items: MC.MOCK_CATALOG.items.map((x) => ({ ...x, retired: !!x.retired })) },
   codes: { ...B.BACKEND_TO_CODE }, reserved: ["F12"], attack_label: { functions: ["attack"], kinds: ["skill"], skill_advisory: "..." },
   provisional: true,
 }));
@@ -139,13 +140,13 @@ test("keys.state: D-6 (a) calibration_changed with its time; statuses incl. not 
 
 test("the attack key's label: ONE rule, the one Python pushes (no list of the page's own)", () => {
   const d = K.withItem(K.draftOf(saved), "ControlLeft", "lucky_seven");
-  const codes = (r: typeof M.MOCK_RULES) => { const c = K.checkDraft(d, r, C.MOCK_CATALOG); return [c.errors.map((p) => p.code), c.advisories.map((p) => p.code)]; };
+  const codes = (r: typeof M.MOCK_RULES) => { const c = K.checkDraft(d, r, MC.MOCK_CATALOG); return [c.errors.map((p) => p.code), c.advisories.map((p) => p.code)]; };
   assert.deepEqual(codes(M.MOCK_RULES), [[], ["attack-on-skill"]]);
   // the same draft under another pushed rule: the page follows it
   assert.deepEqual(codes({ ...M.MOCK_RULES, attackLabel: { functions: ["attack"], kinds: [] } }), [["attack-label"], []]);
   const atk = K.withItem(K.draftOf(saved), "ControlLeft", "attack");
-  assert.deepEqual(K.checkDraft(atk, { ...M.MOCK_RULES, attackLabel: { functions: [], kinds: ["skill"] } }, C.MOCK_CATALOG).errors.map((p) => p.code), ["attack-label"]);
-  assert.deepEqual(K.checkDraft(atk, M.MOCK_RULES, C.MOCK_CATALOG).errors, []);
+  assert.deepEqual(K.checkDraft(atk, { ...M.MOCK_RULES, attackLabel: { functions: [], kinds: ["skill"] } }, MC.MOCK_CATALOG).errors.map((p) => p.code), ["attack-label"]);
+  assert.deepEqual(K.checkDraft(atk, M.MOCK_RULES, MC.MOCK_CATALOG).errors, []);
 });
 
 test("loading: keys.catalog then keys.state, each answered by its push; a refusal or a missing push is no data", async () => {
@@ -164,10 +165,20 @@ test("loading: keys.catalog then keys.state, each answered by its push; a refusa
   // a push that arrives with a refused reply is not taken
   const refused = fakeIo(() => ({ push: [W.STATE_CHANNEL, statePush()], reply: { ok: false, detail: "a question is open - answer it first" } }));
   assert.deepEqual(await RB.request(refused.io, W.STATE_CMD, W.STATE_CHANNEL, 10000), { ok: false, detail: "a question is open - answer it first" });
-  // Import from the game is not part of this version: both sources say so, nothing is captured
+  // Import from the game is not part of this version: the backend says so (MAJOR-1: the button is disabled, the dialog
+  // cannot open) and both sources refuse too, nothing is captured
   const b = RB.realBackend(ok.io);
+  assert.equal(b.importAvailable, false);
   assert.deepEqual(await b.capture(), { ok: false, error: RB.IMPORT_UNAVAILABLE });
   assert.deepEqual(await b.importFile(), { ok: false, error: RB.IMPORT_UNAVAILABLE });
+  assert.match(RB.IMPORT_UNAVAILABLE, /^Import from the game is not available in this version yet\./);
+});
+
+test("loading refused: the bridge's 'open a map first' is said in the keys' own words; other refusals as they are (NIT)", () => {
+  assert.equal(RB.loadFailureText("open a map first"), RB.KEYS_NEED_MAP);
+  assert.match(RB.KEYS_NEED_MAP, /reads your keys only while a map is open .*your character's keys, used on every map.*Choose your map first/);
+  assert.equal(RB.loadFailureText("no reply from the app"), "Your keys could not be read: no reply from the app.");
+  assert.equal(RB.loadFailureText(RB.NO_DATA), `Your keys could not be read: ${RB.NO_DATA}.`);
 });
 
 // ------------------------------------------------------------------------------------------------ one complete Save
@@ -227,6 +238,30 @@ test("Save: refused / not_saved / unverified arrive as ok: false + JSON (Rejecte
   assert.doesNotMatch(S.outcomeText(u.outcome).text, /nothing (was )?written/i);
   assert.ok(u.stored && u.stored.items.KeyQ === "haste");                         // the stored set, as read back
   assert.deepEqual(u.sent.map((s) => s.cmd), [W.SAVE_CMD, W.STATE_CMD]);
+  assert.equal(S.outcomeText(u.outcome).baseline, "stored");
+  assert.match(S.outcomeText(u.outcome).text, /Showing what is saved now/);
+});
+
+test("Save: unverified AND the follow-up keys.state unanswered: its own words (reopen the page), the baseline is kept (MINOR-3)", async () => {
+  const reason = "the saved values differ from the intended ones: items";
+  for (const reply of [rejected({ outcome: "unverified", reason }), { ok: true, detail: verifiedText({ ...argsOf(), hp_potion_pct: 45 }, 8) }]) {
+    const u = await save(reply);                                                   // keys.state: no reply from the app
+    assert.equal(u.outcome.kind, "unverified");
+    assert.equal((u.outcome as { unread?: boolean }).unread, true);
+    assert.equal(u.stored, null);
+    assert.deepEqual(u.sent.map((s) => s.cmd), [W.SAVE_CMD, W.STATE_CMD]);
+    const t = S.outcomeText(u.outcome);
+    assert.equal(t.baseline, "keep");                                             // nothing was read: the page keeps what it had
+    assert.doesNotMatch(t.text, /Showing what is saved now/);
+    assert.doesNotMatch(t.text, /nothing (was )?written|unchanged/i);              // the file WAS changed
+    assert.match(t.text, /could not be confirmed .*could not be read\. Close this page and open it again to see your saved keys - check them before you start farming\./);
+  }
+  // the page: the stored set and the draft stay as they were (no baseline from an unanswered re-read)
+  const P = await import("../src/features/keyboard-mapping/state/keysPage.ts");
+  const s0 = { ...P.initialKeysState(M.MOCK_PAGE, saved, R), draft };
+  const s1 = P.keysReducer(P.keysReducer(s0, { type: "save/start" }), { type: "save/done", outcome: { kind: "unverified", reason, unread: true }, stored: null });
+  assert.equal(s1.saved, saved);
+  assert.equal(s1.draft, draft);
 });
 
 test("Save: a revision refusal (stored_rev) is checked: the page's earlier save landed, or changed in another place", async () => {

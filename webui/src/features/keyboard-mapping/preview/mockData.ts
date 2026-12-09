@@ -5,7 +5,7 @@
    once per session (`keys.catalog`). The stored set follows the example of spec revision 3, 4.1. */
 import { BACKEND_TO_CODE, PRESSABLE_NAMES } from "../state/backendKeys";
 import { type KeyDraft, type KeyRules, type StoredKeys, draftOf } from "../state/characterKeys";
-import { MOCK_CATALOG } from "../state/itemCatalog";
+import { MOCK_CATALOG } from "./mockCatalog";
 import { KEYS } from "../state/keyboardLayout";
 import type { ScanCell } from "../state/keysImport";
 import type { KeysBackend, KeysPageData, PictureResult } from "../state/keysPage";
@@ -176,6 +176,8 @@ export function createMockBackend(opts: { save: () => MockSave; file: () => Mock
   let stored: StoredKeys | null = initial;
   let next: StoredKeys | null = initial;
   return {
+    // the preview shows the import dialog's design (its pictures are mock results)
+    importAvailable: true,
     async save(args, timeoutMs) {
       const r = mockReply(args, opts.save(), stored ?? initial);
       await wait(r.reply === null ? timeoutMs : 700);

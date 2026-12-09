@@ -42,7 +42,8 @@ interface Ctx {
 const KeysCtx = createContext<Ctx | null>(null);
 
 export function KeysPageProvider({ initial, backend, children }: { initial: KeysPageState; backend: KeysBackend; children: ReactNode }) {
-  const [state, dispatch] = useReducer(keysReducer, initial);
+  // whether Import works is the backend's (MAJOR-1): the real one in this version says no, the preview's mock says yes
+  const [state, dispatch] = useReducer(keysReducer, initial, (i) => ({ ...i, importAvailable: backend.importAvailable }));
   const ref = useRef(state);
   ref.current = state;
   const { draft, saved, page, received } = state;

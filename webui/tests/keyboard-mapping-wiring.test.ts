@@ -1,9 +1,12 @@
 /* Keyboard Mapping C-8 (spec revision 3.3, 7.6): the wiring into the app. The Farming and Settings rows show the
    character's keys read-only as K-5 sends them, or K-5's "could not be read" note on null (never a key); the old key
-   selects and their Save are gone; the route and its sidebar entry. Run: npm test. */
+   selects and their Save are gone; the route and its sidebar entry. Review fixes: over the app's real backend "Import
+   from game..." is disabled (MAJOR-1); the editor opened again restores a kept draft (MAJOR-2); the app's build carries
+   no preview text (C-8's no-fixture-text check, MINOR-1). Run: npm test. */
 import "./keyboard-mapping.resolve.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 const KS = await import("../src/features/keyboard-mapping/state/keysSummary.ts");
 const NOTE = "Your character's keys could not be read - see Keyboard Mapping";
@@ -47,6 +50,15 @@ test("render: Settings shows the keys in the Character card, not in Bot settings
   assert.doesNotMatch(text(c["settings, character keys"]), /Attack key/);
   const bad = c["settings, keys unreadable"];
   assert.match(dec(bad), new RegExp(`<span class="text-warning">Attack ${NOTE} · Edit in Keyboard Mapping \\(sidebar\\)</span>`));
+  // the HP potion key and level too (spec 7.6), as the Farming screen shows them; left out when K-5 sends none
+  assert.match(text(c["settings, HP potion"]), /Keys Attack L Ctrl · HP potion Delete below 50 % HP · Edit in Keyboard Mapping \(sidebar\)/);
+  assert.match(text(c["settings, no HP potion key"]), /Keys Attack L Ctrl · HP potion No HP potion · Edit in Keyboard Mapping \(sidebar\)/);
+  assert.doesNotMatch(text(c["settings, character keys"]), /HP potion/);
+});
+
+test("Settings route: the HP potion comes from the Farming screen's data (K-5's farming.smart_patrol.potion)", () => {
+  const src = fs.readFileSync(new URL("../src/screens/index.tsx", import.meta.url), "utf8");
+  assert.match(src, /<SettingsScreen d=\{d\} potion=\{pages\.farming\?\.smart_patrol\?\.potion \?\? null\} \/>/);
 });
 
 test("route: its own sidebar entry 'Keyboard Mapping'; the screen reads its own data, not the pages channel", async () => {
@@ -69,4 +81,83 @@ test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys q
   assert.match(k, /F12 is the emergency stop: it is reserved and never used for anything else\./);
   assert.match(k, /<ItemList>/);
   assert.doesNotMatch(k, /SelectInput|Save attack key|Save HP potion|Keys are saved for/);
+});
+
+// ------------------------------------------------------------------------------------------------ review fixes
+/** the "Import from game..." button of a rendered editor */
+const importButton = (h: string) => dec(h).match(/<button[^>]*km-import-btn[^>]*>/)?.[0] ?? "";
+
+test("MAJOR-1: over the app's real backend 'Import from game…' is disabled with its reason, page and wizard; the preview keeps it", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const RB = await import("../src/features/keyboard-mapping/state/realBindings.ts");
+  for (const k of ["km real backend", "km real backend, wizard"]) {
+    const b = importButton(c[k]);
+    assert.match(b, /aria-disabled="true"/, k);
+    assert.ok(b.includes(`data-ds-tip="${RB.IMPORT_UNAVAILABLE}"`), k);
+    assert.match(RB.IMPORT_UNAVAILABLE, /^Import from the game is not available in this version yet\./);
+    assert.match(dec(c[k]), /Import from game…/);
+  }
+  assert.doesNotMatch(importButton(c["km preview backend"]), /aria-disabled|data-ds-tip/);
+  // the dialog cannot open there: the provider takes the flag from its backend, and the reducer refuses import/open
+  const P = await import("../src/features/keyboard-mapping/state/keysPage.ts");
+  const M = await import("../src/features/keyboard-mapping/preview/mockData.ts");
+  const io = { send: async () => ({ ok: false, detail: "x" }), subscribe: () => () => undefined };
+  const s = { ...P.initialKeysState(M.MOCK_PAGE, M.MOCK_SAVED, M.MOCK_RECEIVED), importAvailable: RB.realBackend(io).importAvailable };
+  assert.equal(P.keysReducer(s, { type: "import/open" }).importing, null);
+  const store = fs.readFileSync(new URL("../src/features/keyboard-mapping/state/keysPageStore.tsx", import.meta.url), "utf8");
+  assert.match(store, /useReducer\(keysReducer, initial, \(i\) => \(\{ \.\.\.i, importAvailable: backend\.importAvailable \}\)\)/);
+  // the app's host gives the editor the real backend (page and wizard: one host)
+  const host = fs.readFileSync(new URL("../src/screens/keyboard.tsx", import.meta.url), "utf8");
+  assert.match(host, /const backend = useMemo\(\(\) => realBackend\(io\), \[\]\);/);
+  assert.match(host, /<KeysPageProvider key=\{attempt\} initial=\{initial\} backend=\{backend\}>/);
+  // a refused load is said in the keys' own words ("open a map first" -> KEYS_NEED_MAP; NIT), page and wizard
+  assert.match(host, /return status\(loadFailureText\(load\.detail\), \(\) => setAttempt\(\(n\) => n \+ 1\)\);/);
+  // the calibration chip's tip is real wording (no preview text)
+  assert.doesNotMatch(c["km real backend"], /placeholder in this preview/);
+  assert.match(dec(c["km real backend"]), /Whether your character is calibrated\. Your keys are saved for this character and used on every map\./);
+});
+
+test("MAJOR-2: the editor opened again restores the kept draft with its unsaved bar; changed meanwhile: the changed-elsewhere state", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const status = (h: string) => dec(h).match(/km-status__text">([^<]*)/)?.[1];
+  const saveButton = (h: string) => dec(h).match(/<button[^>]*data-ds-variant="primary"[^>]*>/)?.[0] ?? "";
+  const same = c["km reopened, unchanged"];
+  assert.equal(status(same), "1 unsaved change: attack key");
+  assert.doesNotMatch(saveButton(same), /aria-disabled/);
+  assert.doesNotMatch(text(same), /changed in another place/);
+  const away = c["km reopened, changed elsewhere"];
+  assert.equal(status(away), "1 unsaved change: attack key");                  // the draft is still there
+  assert.match(text(away), /The saved keys were changed in another place while this page was closed\. Your unsaved changes are still here/);
+  assert.match(text(away), /Load the saved keys/);
+  assert.match(saveButton(away), /aria-disabled="true"/);                       // never saved over the newer keys
+  assert.match(saveButton(away), /data-ds-tip="The keys were changed in another place: load the saved keys first\."/);
+  const landed = c["km reopened, saved meanwhile"];
+  assert.equal(status(landed), "No unsaved changes.");
+  assert.doesNotMatch(text(landed), /changed in another place/);
+});
+
+test("C-8 no-fixture-text check: the app's build carries no preview mock, no preview wording and no mock item name", async (t) => {
+  // the production build of `npm run build` (vite.config.ts: ../msbot/ui/web, not committed); run the build first
+  const dir = new URL("../../msbot/ui/web/assets/", import.meta.url);
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".js")) : [];
+  if (!files.length) { t.skip("no production build in msbot/ui/web/assets: run `npm run build`, then npm test, for this check"); return; }
+  // a build older than the sources says nothing about them
+  const newest = (d: URL): number => fs.readdirSync(d, { withFileTypes: true })
+    .reduce((m, e) => Math.max(m, e.isDirectory() ? newest(new URL(`${e.name}/`, d)) : fs.statSync(new URL(e.name, d)).mtimeMs), 0);
+  const built = Math.min(...files.map((f) => fs.statSync(new URL(f, dir)).mtimeMs));
+  if (newest(new URL("../src/", import.meta.url)) > built) { t.skip("the production build is older than src: run `npm run build`, then npm test, for this check"); return; }
+  const MC = await import("../src/features/keyboard-mapping/preview/mockCatalog.ts");
+  const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
+  // the mock catalog's names, except the words the app itself uses in its texts: the functions Attack ("Attack key") and
+  // Jump, and the generic entries every catalog must have (GENERIC_IDS; the picker names them when nothing matches)
+  const names = MC.MOCK_CATALOG.items.filter((x) => !C.GENERIC_IDS.includes(x.id) && x.id !== "attack" && x.id !== "jump").map((x) => x.name);
+  assert.ok(names.length >= 15);
+  for (const f of files) {
+    const js = fs.readFileSync(new URL(f, dir), "utf8");
+    assert.ok(!js.includes("MOCK"), `${f}: MOCK`);
+    assert.ok(!js.includes("placeholder in this preview"), `${f}: preview wording`);
+    for (const n of names) assert.ok(!js.includes(n), `${f}: mock item name ${n}`);
+  }
 });

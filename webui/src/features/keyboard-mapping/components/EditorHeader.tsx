@@ -3,7 +3,7 @@
 import { Check, Import, Keyboard, TriangleAlert, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tip } from "@/components/ui/ds-context";
-import { editBlock } from "../state/keysPage";
+import { IMPORT_UNAVAILABLE, editBlock } from "../state/keysPage";
 import { useKeys } from "../state/keysPageStore";
 
 /** The CHARACTER calibration only: it says nothing about the keys (no "Ready" that reads as overall readiness beside
@@ -13,7 +13,7 @@ function CalibrationChip({ calibrated, loaded }: { calibrated: boolean; loaded: 
   const Mark = calibrated ? Check : TriangleAlert;
   return (
     <span className="km-calib" data-state={!loaded ? "loading" : calibrated ? "ready" : "missing"}
-      {...tip("The head picture of your character calibration shows here (placeholder in this preview).")}>
+      {...tip("Whether your character is calibrated. Your keys are saved for this character and used on every map.")}>
       <span className="km-calib__head" aria-hidden="true"><UserRound /></span>
       <span className="km-calib__text">{text}</span>
       {loaded && <Mark className="km-calib__mark" aria-hidden="true" />}
@@ -23,7 +23,8 @@ function CalibrationChip({ calibrated, loaded }: { calibrated: boolean; loaded: 
 
 export function EditorHeader({ variant }: { variant: "page" | "wizard" }) {
   const { state, dispatch } = useKeys();
-  const block = editBlock(state);
+  // not part of this version in the app (MAJOR-1): disabled with the reason, whatever else blocks editing
+  const block = state.importAvailable ? editBlock(state) : IMPORT_UNAVAILABLE;
   const importButton = (
     <Button icon={Import} className="km-import-btn" disabled={!!block} tip={block} onClick={() => dispatch({ type: "import/open" })}>
       Import from game…

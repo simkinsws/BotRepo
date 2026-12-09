@@ -16,6 +16,7 @@ import type { AppInfo } from "@/bridge/types";
 import { MapChooser } from "@/screens/chooser";
 import { KeysEditorHost } from "@/screens/keyboard";
 import { useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
+import { draftKeeper } from "@/features/keyboard-mapping/state/draftKeeper";
 import { F12_RESERVED, KEYS_NOTE, PART_EXAMPLES, STEP_IDS, STEP_TITLES, itemsOf, type ObState, type StepId } from "./model";
 import { Examples, ItemList, Note } from "./parts";
 import { MinimapFallback } from "./character";
@@ -138,7 +139,8 @@ export function MapStep({ s, compact }: StepProps) {
 /* The Keys step embeds the Keyboard Mapping editor (spec 7.6, C-8): the same editor as the page, with its own Save
    (keys.save); the old settings.set / farm.save / farm.potion Save is gone (K-7 refuses them while the character's keys
    file exists). Leaving the step with unsaved keys asks once (leaveKeys, the decided default): "Stay and save" (primary,
-   and Escape) or "Continue without saving". Neither saves nor discards by itself. */
+   and Escape) or "Continue without saving". Neither saves. "Continue without saving" also forgets the kept draft
+   (draftKeeper, MAJOR-2), so it does not come back on the next visit; the saved keys stay as they are. */
 let keysGuard: (() => Promise<boolean>) | null = null;
 /** Before leaving the Keys step (Next, Back, another step, Close): true = leave. */
 export const leaveKeys = (): Promise<boolean> => (keysGuard ? keysGuard() : Promise.resolve(true));
@@ -154,6 +156,7 @@ function KeysLeaveQuestion() {
     return () => { keysGuard = null; };
   }, []);
   const reply = (leave: boolean) => {
+    if (leave) draftKeeper.clear();
     answer?.(leave);
     setAnswer(null);
     // stay: the focus goes to Save (the editor's action bar); the user saves, nothing is saved for them

@@ -54,9 +54,11 @@ export type CheckWhy = "no_answer" | "unknown" | "revision";
 export type SaveOutcome =
   | { kind: "verified"; rev: number; afterCheck?: boolean; earlier?: boolean }
   | { kind: "refused"; reason: string }
-  | { kind: "changed_elsewhere"; rev: number | null }
+  /** `away`: found when the editor opened again with a kept draft (draftKeeper), not by a Save */
+  | { kind: "changed_elsewhere"; rev: number | null; away?: boolean }
   | { kind: "not_saved"; reason: string }
-  | { kind: "unverified"; reason: string }
+  /** `unread`: the follow-up keys.state did not answer either, so the page could not show what is saved (MINOR-3) */
+  | { kind: "unverified"; reason: string; unread?: boolean }
   | { kind: "check"; why: CheckWhy; storedRev?: number }
   | { kind: "unchanged" }
   | { kind: "changed" }
@@ -157,9 +159,16 @@ export function outcomeText(o: SaveOutcome): OutcomeText {
         : o.afterCheck ? "Saved (confirmed by reading it back)." : "Saved and confirmed for your character - used on every map." };
     case "refused": return { tone: "danger", baseline: "keep", text: `Not saved: ${o.reason}. Nothing was written.` };
     case "changed_elsewhere":
-      return { tone: "warning", baseline: "keep", action: "load", text: "The keys were changed in another place. Nothing was written by this Save." };
+      return { tone: "warning", baseline: "keep", action: "load", text: o.away
+        ? "The saved keys were changed in another place while this page was closed. Your unsaved changes are still here, but they were made on the older keys: load the saved keys before you save (this replaces your unsaved changes)."
+        : "The keys were changed in another place. Nothing was written by this Save." };
     case "not_saved": return { tone: "danger", baseline: "keep", text: `Not saved: ${o.reason}. Your saved keys are unchanged.` };
     case "unverified":
+      // without the re-read the page still shows the keys from before the Save: it must not claim to show what is saved
+      if (o.unread) {
+        return { tone: "warning", baseline: "keep",
+          text: `The keys file was changed but could not be confirmed (${o.reason}), and what is saved now could not be read. Close this page and open it again to see your saved keys - check them before you start farming.` };
+      }
       return { tone: "warning", baseline: "stored",
         text: `The keys file was changed but could not be confirmed (${o.reason}). Showing what is saved now - check it before you start farming.` };
     case "check": return { tone: "info", baseline: "keep", text: "Checking what is saved..." };
@@ -191,7 +200,10 @@ export async function runSave(args: SaveArgs, ctx: SaveCtx & { baseline: StoredK
     const v = JSON.parse(reply!.detail) as ReadBack;
     return { outcome, stored: storedOf(v, ctx.received, ctx.baseline.first_from, ctx.baseline.calibrated_at) };
   }
-  if (outcome.kind === "unverified") return { outcome, stored: await io.state(SAVE_TIMEOUT_MS) };
+  if (outcome.kind === "unverified") {
+    const now = await io.state(SAVE_TIMEOUT_MS);
+    return now ? { outcome, stored: now } : { outcome: { ...outcome, unread: true }, stored: null };
+  }
   if (outcome.kind !== "check") return { outcome, stored: null };
   onChecking();
   const now = await io.state(SAVE_TIMEOUT_MS);

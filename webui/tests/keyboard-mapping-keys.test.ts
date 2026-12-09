@@ -10,6 +10,7 @@ import fs from "node:fs";
 
 const B = await import("../src/features/keyboard-mapping/state/backendKeys.ts");
 const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
+const MC = await import("../src/features/keyboard-mapping/preview/mockCatalog.ts");
 const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
 const E = await import("../src/features/keyboard-mapping/state/wire.ts");
 const F = await import("../src/features/keyboard-mapping/state/saveKeys.ts");
@@ -20,7 +21,7 @@ const L = await import("../src/features/keyboard-mapping/state/keyboardLayout.ts
 const { CMD_MAX_LEN, createCommands } = await import("../src/bridge/core.ts");
 
 type Draft = ReturnType<typeof K.draftOf>;
-const cat = C.MOCK_CATALOG;
+const cat = MC.MOCK_CATALOG;
 const rules = M.MOCK_RULES;
 const saved = M.MOCK_SAVED;
 const R = M.MOCK_RECEIVED;
@@ -514,6 +515,31 @@ test("page: running, no map or no data disable every edit, with the reason", () 
     assert.equal(s.save.phase, "idle");
     assert.equal(s.importing, null);
   }
+});
+
+test("page: HP potion Off puts the hidden level back to the stored one (or the default if that is not valid): it never blocks Save (MINOR-2)", () => {
+  const off = (s: ReturnType<typeof start>) => P.keysReducer(s, { type: "role", role: "hp_potion", name: "" });
+  // an invalid level typed, then Off: the level is hidden and goes back to the stored 50 %; no error, no change of it
+  let s = P.keysReducer(start(), { type: "hp/pct", value: 10 });
+  assert.deepEqual(K.checkDraft(s.draft, s.page.rules, R.catalog).errors.map((e) => e.code), ["hp-level"]);
+  s = off(s);
+  assert.deepEqual([s.draft.hp_potion_key, s.draft.hp_potion_pct], ["", saved.hp_potion_pct]);
+  assert.deepEqual(K.checkDraft(s.draft, s.page.rules, R.catalog).errors, []);
+  assert.deepEqual(K.diffKeys(s.saved, s.draft).map((c) => (c.kind === "role" ? c.field : c.code)), ["hp_potion_key"]);
+  // a valid level changed, then Off: back to the stored level too (the level is not used while Off)
+  assert.equal(off(P.keysReducer(start(), { type: "hp/pct", value: 70 })).draft.hp_potion_pct, saved.hp_potion_pct);
+  // a stored level that today's rules do not allow: the default
+  const odd = start(M.MOCK_PAGE, { ...saved, hp_potion_pct: 20 });
+  assert.equal(off(odd).draft.hp_potion_pct, rules.defaults.hp_potion_pct);
+  assert.deepEqual(K.checkDraft(off(odd).draft, rules, R.catalog).errors, []);
+  // choosing a key keeps the level as it is
+  assert.equal(P.keysReducer(P.keysReducer(start(), { type: "hp/pct", value: 70 }), { type: "role", role: "hp_potion", name: "end" }).draft.hp_potion_pct, 70);
+});
+
+test("page: Import opens only where the backend offers it (MAJOR-1): never over the app's real backend", () => {
+  assert.equal(start().importAvailable, true);                               // the preview's default; the provider sets it from its backend
+  assert.equal(P.keysReducer({ ...start(), importAvailable: false }, { type: "import/open" }).importing, null);
+  assert.equal(P.keysReducer(start(), { type: "import/open" }).importing!.step, "source");
 });
 
 test("page: a confirmed save becomes the baseline; not confirmed shows the stored set and keeps the differences", () => {

@@ -35,9 +35,16 @@ export interface KeysPageData {
   suggestions: boolean;
 }
 
+/** Import from the game is not part of this version (D-3 / D-4, C-7 / C-9): the real backend says so, "Import from
+    game..." is disabled with this text and its dialog cannot open (review MAJOR-1) */
+export const IMPORT_UNAVAILABLE = "Import from the game is not available in this version yet. Label your keys on the keyboard instead.";
+
 /** what the page needs from the bot (the design's keys.save / keys.state / keys.capture / keys.import_file / keys.scan /
     keys.import_drop); the preview passes a mock */
 export interface KeysBackend {
+  /** "Import from game..." works with this backend; false: the button is disabled with IMPORT_UNAVAILABLE and the import
+      dialog cannot open (the real backend in this version; the preview's mock keeps it) */
+  readonly importAvailable: boolean;
   /** keys.save, answered within `timeoutMs` (saveKeys.SAVE_TIMEOUT_MS) or null */
   save(args: SaveArgs, timeoutMs: number): Promise<SaveReply>;
   /** the stored set now (a re-read), or null when the bot does not answer within `timeoutMs` */
@@ -94,6 +101,8 @@ export interface KeysPageState {
   save: SaveState;
   toasts: Toast[];
   seq: number;
+  /** the backend offers Import (KeysBackend.importAvailable; KeysPageProvider sets it from its backend) */
+  importAvailable: boolean;
 }
 
 export type KeysAction =
@@ -128,7 +137,7 @@ export type KeysAction =
 
 export function initialKeysState(page: KeysPageData, saved: StoredKeys, received: Received): KeysPageState {
   return { page, received, saved, draft: draftOf(saved), selected: null, picker: null, dialog: null, importing: null,
-    save: { phase: "idle" }, toasts: [], seq: 1 };
+    save: { phase: "idle" }, toasts: [], seq: 1, importAvailable: true };
 }
 
 const toast = (s: KeysPageState, kind: Toast["kind"], text: string): KeysPageState =>
@@ -147,6 +156,14 @@ export const canEdit = (s: KeysPageState): boolean => editBlock(s) === null;
 /** a changed draft clears a finished save's message (the message describes the previous draft) */
 const edited = (s: KeysPageState, draft: KeyDraft): KeysPageState =>
   ({ ...s, draft, save: s.save.phase === "done" ? { phase: "idle" } : s.save });
+
+/** The HP potion level once the HP potion is Off (review MINOR-2): the level is hidden then and not checked by the page,
+    but the bot still checks it on Save, so it goes back to the stored level, or to the default when the stored one is
+    not valid under today's rules. A hidden level can never block Save. */
+function offLevel(s: KeysPageState): number {
+  const r = s.page.rules, v = s.saved.hp_potion_pct;
+  return Number.isFinite(v) && v > r.minHpPct && v <= r.maxHpPct ? v : r.defaults.hp_potion_pct;
+}
 
 const newImport = (): ImportState => ({ step: "source", busy: null, error: null, picture: null, review: null, notice: null,
   items: {}, selected: null });
@@ -174,7 +191,8 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
     }
     case "role":
       if (!canEdit(s)) return s;
-      return { ...edited(s, a.role === "attack" ? { ...s.draft, attack_key: a.name } : { ...s.draft, hp_potion_key: a.name }), dialog: null };
+      return { ...edited(s, a.role === "attack" ? { ...s.draft, attack_key: a.name }
+        : a.name ? { ...s.draft, hp_potion_key: a.name } : { ...s.draft, hp_potion_key: "", hp_potion_pct: offLevel(s) }), dialog: null };
     case "hp/pct": return canEdit(s) ? edited(s, { ...s.draft, hp_potion_pct: a.value }) : s;
     case "discard": return canEdit(s) ? { ...s, draft: draftOf(s.saved), save: { phase: "idle" }, picker: null } : s;
     case "reset": return canEdit(s) ? { ...edited(s, defaultDraft(s.page.rules)), picker: null } : s;
@@ -190,7 +208,7 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
       return next;
     }
     case "load": return { ...s, saved: a.saved, draft: draftOf(a.saved), save: { phase: "idle" }, picker: null };
-    case "import/open": return canEdit(s) ? { ...s, importing: newImport(), picker: null } : s;
+    case "import/open": return canEdit(s) && s.importAvailable ? { ...s, importing: newImport(), picker: null } : s;
     case "import/busy": return s.importing ? { ...s, importing: { ...s.importing, busy: a.source, error: null } } : s;
     case "import/idle": return s.importing ? { ...s, importing: { ...s.importing, busy: null } } : s;
     case "import/error": return s.importing ? { ...s, importing: { ...s.importing, busy: null, error: { source: a.source, text: a.error } } } : s;

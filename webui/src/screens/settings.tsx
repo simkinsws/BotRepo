@@ -10,7 +10,7 @@ import { ActionButton, useCtl } from "@/components/controls";
 import { act } from "@/bridge/client";
 import { Choice } from "@/screens/calibration/shared";
 import { cn } from "@/lib/utils";
-import { EDIT_HINT, attackRow } from "./keyboard";
+import { EDIT_HINT, type KeysRow, attackRow, potionRow } from "./keyboard";
 
 const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack",
   smart_patrol: "Smart Patrol", smart_patrol_dry: "Smart Patrol - no keys (internal)" };
@@ -51,7 +51,7 @@ function GameClientCard({ choice, c }: { choice: string | undefined; c: any }) {
 
 /* The character profile - ONE per data folder, independent of maps; restored at every start. Calibration uses the
    existing native dialog; saving it updates the profile (previous version backed up). */
-function CharacterCard({ ch, keys }: { ch: any; keys: { text: string; warn: boolean } }) {
+function CharacterCard({ ch, keys, hp }: { ch: any; keys: KeysRow; hp: KeysRow | null }) {
   const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : "-");
   return (
     <Section title="Character" icon={UserRound} right={<Badge tone={ch?.calibrated ? (ch.in_use ? "ok" : "warn") : "info"}>
@@ -74,9 +74,10 @@ function CharacterCard({ ch, keys }: { ch: any; keys: { text: string; warn: bool
           <ActionButton label="Save setup" icon={Save} cmd="setup.save" /></div>
         <div className="mt-1.5 text-[11.5px] text-faint">Calibrate opens the calibration screen (head left / right, feet, name tag, HP / MP bars); saving it updates this profile. Needs a game picture (Connect first).</div>
       </>}
-      {/* the character's keys (Keyboard Mapping, spec 7.6): read-only, as K-5 sends them */}
+      {/* the character's keys (Keyboard Mapping, spec 7.6): read-only, as K-5 sends them; the HP potion as the Farming
+          screen shows it (left out when K-5 sends none) */}
       <div className="mt-3 border-t border-border pt-3">
-        <KV rows={[["Keys", <span className={cn(keys.warn && "text-warning")}>Attack {keys.text} · {EDIT_HINT}</span>]]} />
+        <KV rows={[["Keys", <span className={cn(keys.warn && "text-warning")}>Attack {keys.text}{hp ? ` · HP potion ${hp.text}` : ""} · {EDIT_HINT}</span>]]} />
       </div>
       <SetupRow />
     </Section>
@@ -120,11 +121,12 @@ function Rb8Row({ on, r }: { on: boolean; r: any }) {
   );
 }
 
-export function SettingsScreen({ d }: { d: any }) {
+/** `potion`: the HP potion K-5 sends with the Farming screen's data (farming.smart_patrol.potion), or null */
+export function SettingsScreen({ d, potion = null }: { d: any; potion?: { key: string; pct: number } | null }) {
   const b = d.bot;
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
-      <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} />
+      <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} hp={potionRow(potion)} />
       <Section title="Bot settings" icon={Settings}>
         <KV rows={[["Mode", MODE[b.mode] ?? b.mode], ["I'm watching the game", yes(b.watching)], ["Detection overlay", yes(b.overlay, "On", "Off")],
           ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", `${b.attack_range_px} px`],

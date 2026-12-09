@@ -6,7 +6,11 @@
    Loading: keys.catalog then keys.state (each answered by its push). Until both arrived the page shows the editor's
    own loading state; a refusal or no answer shows why, with Try again. Every later keys_state push (Python sends one
    after a verified Save, and on every keys.state) refreshes the page data; the stored set itself changes only through
-   the editor's Save flow or "Load the saved keys". Import from the game is not part of this version (C-7 / C-9). */
+   the editor's Save flow or "Load the saved keys". Import from the game is not part of this version (C-7 / C-9): the
+   real backend says so, and "Import from game..." is disabled (MAJOR-1).
+
+   Leaving the screen unmounts the editor: its unsaved draft stays in draftKeeper and comes back when the editor opens
+   again, in the page or in the wizard's Keys step (MAJOR-2). */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Missing } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -15,14 +19,15 @@ import { send, subscribe } from "@/bridge/client";
 import { usePages, useSnapshot } from "@/bridge/hooks";
 import { KeyboardMappingEditor, KeyboardMappingPage } from "@/features/keyboard-mapping/KeyboardMappingPage";
 import { KeysPageProvider, useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
-import { type KeysAction, initialKeysState } from "@/features/keyboard-mapping/state/keysPage";
+import type { KeysAction } from "@/features/keyboard-mapping/state/keysPage";
+import { draftKeeper } from "@/features/keyboard-mapping/state/draftKeeper";
 import {
-  type KeysIo, type KeysStateView, decodeState, loadKeys, pageDataOf, realBackend,
+  type KeysIo, type KeysStateView, decodeState, loadFailureText, loadKeys, pageDataOf, realBackend,
 } from "@/features/keyboard-mapping/state/realBindings";
 import { STATE_CHANNEL, type Received } from "@/features/keyboard-mapping/state/wire";
 
 /** the read-only key rows of Farming and Settings (7.6) */
-export { EDIT_HINT, attackRow, potionRow } from "@/features/keyboard-mapping/state/keysSummary";
+export { EDIT_HINT, type KeysRow, attackRow, potionRow } from "@/features/keyboard-mapping/state/keysSummary";
 
 /** the bridge as the page needs it: commands with their own time limit, pushes by channel */
 const io: KeysIo = { send: (cmd, args, timeoutMs) => send(cmd, args, timeoutMs), subscribe: (channel, cb) => subscribe(channel, cb) };
@@ -56,6 +61,8 @@ function Sync({ received, onSaved }: { received: Received; onSaved?: () => void 
     const v = decodeState(p);
     if (v.ok) put(dispatch, v.value);
   }), [put, dispatch]);
+  // the unsaved draft survives leaving the screen (draftKeeper): kept on every change, forgotten once nothing is unsaved
+  useEffect(() => { draftKeeper.note(state); }, [state.saved, state.draft, state.save]); // eslint-disable-line react-hooks/exhaustive-deps
   // the wizard re-reads its own state after a Save (its Keys item)
   const done = state.save.phase === "done" ? state.save.outcome : null;
   useEffect(() => { if (done) onSaved?.(); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -87,9 +94,12 @@ export function KeysEditorHost({ variant, onSaved, status = screenStatus, childr
     return () => { live = false; };
   }, [attempt]);
   const backend = useMemo(() => realBackend(io), []);
-  if (load.phase === "failed") return status(`Your keys could not be read: ${load.detail}.`, () => setAttempt((n) => n + 1));
-  if (load.phase === "loading") return status("Waiting for your keys from the bot...");
-  const initial = initialKeysState(pageDataOf(load.view, load.received, host), load.view.stored, load.received);
+  // the editor opens on the stored set just read, with a kept unsaved draft restored (once per load: the provider takes
+  // its initial state on mount only)
+  const initial = useMemo(() => (load.phase === "ready"
+    ? draftKeeper.open(pageDataOf(load.view, load.received, host), load.view.stored, load.received) : null), [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (load.phase === "failed") return status(loadFailureText(load.detail), () => setAttempt((n) => n + 1));
+  if (load.phase === "loading" || !initial) return status("Waiting for your keys from the bot...");
   return (
     <KeysPageProvider key={attempt} initial={initial} backend={backend}>
       <Sync received={load.received} onSaved={onSaved} />

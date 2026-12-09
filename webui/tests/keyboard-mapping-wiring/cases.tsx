@@ -1,6 +1,7 @@
 /* Test helper (not a test): Keyboard Mapping's wiring into the app (C-8) rendered with react-dom/server and bundled by
    tests/design-system/render.mjs (entry "../keyboard-mapping-wiring/cases.tsx"): the Farming and Settings read-only key
-   rows on K-5's page fields (msbot/ui/page_data.py), the route and its sidebar entry. Static markup only. */
+   rows on K-5's page fields (msbot/ui/page_data.py), the route and its sidebar entry; the editor over the app's real
+   backend (Import disabled, MAJOR-1) and opened by the draft keeper (MAJOR-2). Static markup only. */
 import "../onboarding/window-stub";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -11,6 +12,12 @@ import { KeyboardScreen, KeysEditorHost } from "@/screens/keyboard";
 import { KeysStep } from "@/screens/onboarding/steps";
 import { normalize } from "@/screens/onboarding/model";
 import { state } from "../onboarding/fixtures";
+import { KeyboardMappingEditor, KeyboardMappingPage } from "@/features/keyboard-mapping/KeyboardMappingPage";
+import { KeysPageProvider } from "@/features/keyboard-mapping/state/keysPageStore";
+import { type KeysBackend, type KeysPageState, initialKeysState } from "@/features/keyboard-mapping/state/keysPage";
+import { realBackend } from "@/features/keyboard-mapping/state/realBindings";
+import { createDraftKeeper } from "@/features/keyboard-mapping/state/draftKeeper";
+import { MOCK_PAGE, MOCK_RECEIVED, MOCK_SAVED, createMockBackend } from "@/features/keyboard-mapping/preview/mockData";
 
 const SP = {
   minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not authorized", potion_keys: ["insert", "delete"],
@@ -44,6 +51,22 @@ function tree(n: React.ReactNode): string {
   return `<${type}${props ? `[${props}]` : ""}> ${tree(e.props.children as React.ReactNode)} </${type}>`;
 }
 
+/** the app's real backend over a bridge that answers nothing (no command is sent by a static render) */
+const real = realBackend({ send: async () => ({ ok: false, detail: "no reply from the app" }), subscribe: () => () => undefined });
+const preview = createMockBackend({ save: () => "verified", file: () => "ok", page: () => MOCK_PAGE }, MOCK_SAVED);
+const editor = (initial: KeysPageState, backend: KeysBackend, wizard = false) => html(
+  <KeysPageProvider initial={initial} backend={backend}>
+    {wizard ? <KeyboardMappingEditor variant="wizard" tooltips={false} fill /> : <KeyboardMappingPage />}
+  </KeysPageProvider>);
+const start = initialKeysState(MOCK_PAGE, MOCK_SAVED, MOCK_RECEIVED);
+
+/** the screen left with one unsaved change (attack key C), then opened again on `now` */
+function reopened(now: typeof MOCK_SAVED): string {
+  const keeper = createDraftKeeper();
+  keeper.note({ ...start, draft: { ...start.draft, attack_key: "c" } });
+  return editor(keeper.open(MOCK_PAGE, now, MOCK_RECEIVED), real);
+}
+
 export function cases(): Record<string, string> {
   return {
     "farming, character keys": html(<FarmingScreen d={farming({ attack_key: "ctrl", keys_note: null })} release />),
@@ -52,6 +75,14 @@ export function cases(): Record<string, string> {
     "farming, no HP potion": html(<FarmingScreen d={farming({ attack_key: "x", keys_note: null }, { ...SP, potion: { ...SP.potion, key: "" } })} release />),
     "settings, character keys": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} />),
     "settings, keys unreadable": html(<SettingsScreen d={settings({ attack_key: null, keys_note: NOTE })} />),
+    "settings, HP potion": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} potion={SP.potion} />),
+    "settings, no HP potion key": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} potion={{ ...SP.potion, key: "" }} />),
+    "km real backend": editor(start, real),
+    "km real backend, wizard": editor(start, real, true),
+    "km preview backend": editor(start, preview),
+    "km reopened, unchanged": reopened(MOCK_SAVED),
+    "km reopened, changed elsewhere": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, hp_potion_pct: 60 }),
+    "km reopened, saved meanwhile": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, attack_key: "c" }),
     // Screen itself has no hooks: called directly it returns the element it would render
     "route": String((Screen({ k: "keyboard", pages: null, preview: null, nearby: null, bridge: [], lab: false, changeMap: false, release: true }) as
       React.ReactElement).type === KeyboardScreen),
