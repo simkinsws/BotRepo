@@ -151,7 +151,10 @@ class TestEndToEnd(PackageCase):
         self.assertEqual((decision.version, decision.rolled_back, decision.attempt), ("1.0.1", False, 1))
         self.assertEqual(L.app_exe(self.root, decision.version).read_bytes(), EXE)
         started = S.on_application_start(found=(self.root, "1.0.1"), data=self.data, staging_parent=self.parent)
-        self.assertEqual((started.version, started.started), ("1.0.1", True))
+        self.assertEqual((started.version, started.started), ("1.0.1", False))      # proven only at readiness
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0", "1.0.1"))
+        ready = S.on_application_ready(found=(self.root, "1.0.1"), data=self.data)
+        self.assertEqual((ready.version, ready.recorded, ready.updated_from), ("1.0.1", True, "1.0.0"))
         self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0"))
         self.assertEqual(self.versions(), ["1.0.0", "1.0.1"])
         self.assertEqual(files.manifest.version, "1.0.1")

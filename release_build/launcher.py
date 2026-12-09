@@ -20,31 +20,109 @@ Bot again (the update stays installed and pending; the next start decides as usu
 The wait is Win32 only (OpenProcess + WaitForSingleObject, then a poll of the lock); it has no rollback of its own.
 Residual: a process id reused by another process between the application's exit and this wait only makes the wait
 longer (at most AFTER_UPDATE_WAIT_S, then the message); the application starts the launcher while it still runs, so the
-handle is normally opened on the right process."""
+handle is normally opened on the right process.
+
+A PENDING version (Auto Update completion, 2026-12-09): when choose_version counted this launch of a pending version
+(decision.attempt set), the launcher does not exit at once: watch_pending() waits until the version is READY (its
+application recorded the start at readiness - msbot.update.startup, READINESS - so current.json no longer names it as
+pending), at most START_DEADLINE_S. When the application process ends BEFORE that with a non-zero exit code (a crash, an
+exception, a failed start-up check, a hang the user ended), the launcher decides again at once - choose_version counts
+the next attempt or, after MAX_START_ATTEMPTS, rolls back - and starts the result; so a version that cannot start is
+rolled back without the user starting it three more times. Bounded: every automatic start is one more counted attempt
+in the user's data folder (at most MAX_START_ATTEMPTS starts of the new version in all, then the previous one, which is
+settled and never watched); a launch that is not counted (the application runs, the state lock is busy, no records)
+starts nothing more. A clean exit (code 0: the user closed the window before it was ready) is not restarted; the
+attempt stays counted. The launcher never ends or signals the application; it only reads its exit code. After a
+rollback (here or in a plain launch) the launcher starts the previous version, then tells the user (ROLLED_BACK_TEXT)."""
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from msbot import install_layout as L
 from msbot import release
-from msbot.update.startup import app_running, choose_version, without_records
+from msbot.update.startup import MAX_START_ATTEMPTS, START_DEADLINE_S, app_running, choose_version, without_records
 
 GUARD_FLAG = "--msbot-release-guard"         # msbot.farm.release_guard.FROZEN_FLAG (not imported: keeps this EXE small)
 AFTER_UPDATE = "--after-update"              # msbot.ui.update_commands.AFTER_UPDATE (the application sends it)
 AFTER_UPDATE_WAIT_S = 60
 POLL_MS = 250
+WATCH_POLL_S = 0.5                           # how often the pending version's readiness and process are looked at
 TITLE = "MS Farm Bot"
 _SYNCHRONIZE = 0x00100000
 _WAIT_OBJECT_0 = 0
+_MB_ICONERROR, _MB_ICONWARNING = 0x10, 0x30
 
 
-def _message(text):
+def _message(text, icon=_MB_ICONERROR):
     try:
         import ctypes
-        ctypes.WinDLL("user32").MessageBoxW(None, text, TITLE, 0x10)          # MB_ICONERROR
+        ctypes.WinDLL("user32").MessageBoxW(None, text, TITLE, icon)
     except Exception:
         print(text, file=sys.stderr)
+
+
+def rolled_back_text(failed, back):
+    """What the user is told after a rollback (the launcher's box; the update card says the same). `failed`: the
+    version that could not start, or None when it could not be read."""
+    if not failed:
+        return (f"The update could not start, so MS Farm Bot went back to version {back}.\n\n"
+                f"Your settings, profiles and calibration are kept.")
+    return (f"The update to version {failed} could not start, so MS Farm Bot went back to version {back}.\n\n"
+            f"Your settings, profiles and calibration are kept. Version {failed} will not be offered again; "
+            f"a newer version will be.")
+
+
+def pending_version(root):
+    """The version current.json names as current AND pending (applied, not yet ready), or None (settled, or the
+    state cannot be read)."""
+    try:
+        s = L.read_state(root)
+    except L.LayoutError:
+        return None
+    return s.current if s.pending is not None and s.pending == s.current else None
+
+
+def watch_pending(root, data, proc, decision, start, *, sleep=time.sleep, clock=time.monotonic,
+                  deadline_s=START_DEADLINE_S):
+    """After this launcher started a PENDING version (decision.attempt set; module docstring): wait until it is ready,
+    retry a failed start, or roll back. `proc`: the started application (poll() -> None while it runs, else its exit
+    code); `start(exe)` starts an application EXE and returns such a process. Returns the launcher's exit code. It
+    returns 0 at once when the version is no longer pending (ready, or rolled back by another launch), when the
+    application closed cleanly (exit code 0) before it was ready, after deadline_s without readiness (the next launch
+    decides, START_DEADLINE_S rolls it back then), and when a new decision was not counted (nothing is started
+    then). Every automatic start is a counted attempt; at most MAX_START_ATTEMPTS + 1 starts in all."""
+    version = decision.version
+    end = clock() + deadline_s
+    starts = 1
+    while True:
+        if pending_version(root) != version:
+            return 0                                    # ready: its start is recorded (or the state changed)
+        rc = proc.poll()
+        if rc is None:
+            if clock() >= end:
+                return 0                                # still starting: the next launch decides (counts, deadline)
+            sleep(WATCH_POLL_S)
+            continue
+        if pending_version(root) != version:
+            return 0                                    # it recorded readiness, then closed
+        if rc == 0 or starts > MAX_START_ATTEMPTS:
+            return 0                                    # closed by the user before it was ready: not restarted
+        try:
+            exe, nxt = target(root, data)               # counts the next attempt, or rolls back
+        except L.LayoutError as e:
+            _message(f"MS Farm Bot cannot start: {e}.\n\nPlease reinstall MS Farm Bot. Your settings and data are "
+                     f"kept.")
+            return 2
+        if nxt.rolled_back:
+            start(exe)                                  # the previous version: settled, never watched
+            _message(rolled_back_text(version, nxt.version), _MB_ICONWARNING)
+            return 0
+        if nxt.attempt is None or nxt.version != version:
+            return 0                                    # not counted (running, lock busy, no records): start nothing
+        proc = start(exe)
+        starts += 1
 
 
 def after_update_pid(argv):
@@ -112,10 +190,11 @@ def target(root, data=None):
     return L.app_exe(root, decision.version), decision
 
 
-def main(argv=None, root=None, popen=subprocess.Popen, data=None, wait=None):
+def main(argv=None, root=None, popen=subprocess.Popen, data=None, wait=None, watch=None):
     """`root`: the install root (default: the folder of this EXE); `data`: the user's data root (default:
     msbot.release.data_root(), the per-user folder in a frozen build); `popen`: the process starter (tests inject
-    one: nothing is started); `wait(pid, timeout_s)`: the after-update wait (default wait_for_exit)."""
+    one: nothing is started); `wait(pid, timeout_s)`: the after-update wait (default wait_for_exit);
+    `watch(root, data, proc, decision, start)`: the pending version's watch (default watch_pending)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == [GUARD_FLAG]:
         _message("The launcher is never a key-release guard."); return 2
@@ -129,14 +208,23 @@ def main(argv=None, root=None, popen=subprocess.Popen, data=None, wait=None):
                      "Please start MS Farm Bot again."); return 3
         argv = []                                        # then a normal start
     root = Path(sys.executable).resolve().parent if root is None else Path(root)
+    pending = pending_version(root)                      # before the decision: the version a rollback names
     try:
-        exe, _decision = target(root, data)
+        exe, decision = target(root, data)
     except L.LayoutError as e:
         _message(f"MS Farm Bot cannot start: {e}.\n\nPlease reinstall MS Farm Bot. Your settings and data are kept.")
         return 2
     env = dict(os.environ)
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"          # the application is another frozen program: its own runtime
-    popen([str(exe), *argv], cwd=str(exe.parent), env=env, close_fds=True)
+
+    def start(path):
+        return popen([str(path), *argv], cwd=str(Path(path).parent), env=env, close_fds=True)
+    proc = start(exe)
+    if decision.rolled_back:
+        _message(rolled_back_text(pending, decision.version), _MB_ICONWARNING)
+        return 0
+    if decision.attempt is not None:                     # a counted launch of a pending version: watch it
+        return (watch_pending if watch is None else watch)(root, data, proc, decision, start)
     return 0
 
 

@@ -33,14 +33,19 @@ class LauncherCase(unittest.TestCase):
         (self.root / "versions" / version / L.APP_EXE).write_bytes(b"MZ")
         return self.root
 
-    def run_launcher(self, argv, waited=True):
+    def run_launcher(self, argv, waited=True, watch=None):
         popen = mock.Mock(side_effect=lambda *a, **k: self.events.append("start"))
 
         def wait(pid, timeout_s):
             self.events.append(("wait", pid, timeout_s))
             return waited
+
+        def watched(root, data, proc, decision, start):
+            self.events.append(("watch", decision.version, decision.attempt))
+            return 0
         with mock.patch.object(launcher, "_message") as msg:
-            rc = launcher.main(list(argv), root=self.root, popen=popen, data=self.data, wait=wait)
+            rc = launcher.main(list(argv), root=self.root, popen=popen, data=self.data, wait=wait,
+                               watch=watch or watched)
         return rc, popen, msg
 
 
@@ -56,7 +61,8 @@ class TestAfterUpdate(LauncherCase):
             rc, popen, msg = self.run_launcher([launcher.AFTER_UPDATE, "4242"])
         self.assertEqual(rc, 0)
         msg.assert_not_called()
-        self.assertEqual(self.events, [("wait", 4242, launcher.AFTER_UPDATE_WAIT_S), "choose", "start"])
+        self.assertEqual(self.events, [("wait", 4242, launcher.AFTER_UPDATE_WAIT_S), "choose", "start",
+                                       ("watch", "1.0.1", 1)])                 # then it watches the pending version
         cmd = popen.call_args[0][0]
         self.assertEqual(Path(cmd[0]), root / "versions" / "1.0.1" / L.APP_EXE)
         self.assertEqual(cmd[1:], [])                                          # the flag is not passed on
@@ -99,6 +105,151 @@ class TestAfterUpdate(LauncherCase):
     def test_the_flag_matches_the_application(self):
         from msbot.ui import update_commands
         self.assertEqual(launcher.AFTER_UPDATE, update_commands.AFTER_UPDATE)
+
+
+class FakeProc:
+    """A started application as the watch sees it: poll() -> None while it 'runs', then its exit code. `on_poll` lets a
+    test act as the application (record readiness) at a given poll."""
+
+    def __init__(self, codes, on_poll=None):
+        self.codes, self.on_poll, self.polls = list(codes), on_poll, 0
+
+    def poll(self):
+        self.polls += 1
+        if self.on_poll is not None:
+            self.on_poll(self.polls)
+        return self.codes.pop(0) if len(self.codes) > 1 else self.codes[0]
+
+
+@unittest.skipUnless(sys.platform == "win32", "the launcher is Windows only")
+class TestWatchPending(LauncherCase):
+    """watch_pending (2026-12-09): a pending version is watched until it is ready; a failed start is retried as a
+    counted attempt; after MAX_START_ATTEMPTS the launcher rolls back, starts the previous version and says so. Fake
+    processes and a fake clock: nothing is started, nothing sleeps."""
+
+    def setUp(self):
+        super().setUp()
+        self.install("1.0.0")
+        self.install("1.0.1")
+        L.write_state(self.root, L.InstallState("1.0.1", "1.0.0", "1.0.1"))       # just applied, pending its start
+        self.t_now = 0.0
+        self.started = []
+
+    def clock(self):
+        return self.t_now
+
+    def sleep(self, s):
+        self.t_now += s
+
+    def launch(self, procs):
+        """main() as the after-update relaunch / a plain launch, with the real watch on fake processes."""
+        procs = iter(procs)
+
+        def popen(cmd, **kw):
+            self.started.append(Path(cmd[0]).parent.name)
+            return next(procs)
+
+        def watch(root, data, proc, decision, start):
+            return launcher.watch_pending(root, data, proc, decision, start, sleep=self.sleep, clock=self.clock)
+        with mock.patch.object(launcher, "_message") as msg:
+            rc = launcher.main([], root=self.root, popen=popen, data=self.data, watch=watch)
+        return rc, msg
+
+    def ready_at(self, poll_no):
+        """Act as the application: record readiness (mark_started) at that poll."""
+        def on_poll(n):
+            if n == poll_no:
+                self.assertTrue(US.mark_started(self.root, self.data, "1.0.1"))
+        return on_poll
+
+    def test_a_version_that_gets_ready_is_kept_and_started_once(self):
+        rc, msg = self.launch([FakeProc([None, None, None], self.ready_at(3))])
+        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
+        msg.assert_not_called()
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0"))
+        self.assertLess(self.t_now, 5)                                       # it stops watching once ready
+
+    def test_a_start_that_crashes_before_readiness_is_retried_then_rolled_back(self):
+        crash = [FakeProc([None, 3]) for _ in range(US.MAX_START_ATTEMPTS)]
+        previous = FakeProc([None])
+        with self.assertLogs("msbot.update", "ERROR"):
+            rc, msg = self.launch(crash + [previous])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.started, ["1.0.1"] * US.MAX_START_ATTEMPTS + ["1.0.0"])
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.0"))
+        self.assertEqual(US.failed_versions(self.data), {"1.0.1"})
+        text, icon = msg.call_args[0]
+        self.assertIn("could not start", text)
+        self.assertIn("1.0.1", text); self.assertIn("1.0.0", text)
+        self.assertIn("settings, profiles and calibration are kept", text)
+        self.assertEqual(icon, launcher._MB_ICONWARNING)
+        self.assertEqual(previous.polls, 0)                                  # the previous version is not watched
+
+    def test_a_transient_crash_then_readiness_keeps_the_update(self):
+        rc, msg = self.launch([FakeProc([None, 3]), FakeProc([None, None], self.ready_at(2))])
+        self.assertEqual((rc, self.started), (0, ["1.0.1", "1.0.1"]))
+        msg.assert_not_called()
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0"))
+
+    def test_a_clean_close_before_readiness_is_not_restarted(self):
+        rc, msg = self.launch([FakeProc([None, 0])])
+        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
+        msg.assert_not_called()
+        self.assertEqual(L.read_state(self.root).pending, "1.0.1")           # still pending: counted, not proven
+        self.assertEqual(US._start_record(self.data)[:2], ("1.0.1", 1))
+
+    def test_a_version_ready_then_closed_with_an_error_is_kept(self):
+        """Readiness is the proof: an exit code after it is not an update failure."""
+        rc, msg = self.launch([FakeProc([None, 3], self.ready_at(2))])
+        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.1", "1.0.0"))
+
+    def test_a_hang_stops_the_watch_at_the_deadline_and_the_next_launch_rolls_back(self):
+        rc, msg = self.launch([FakeProc([None])])
+        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
+        self.assertGreaterEqual(self.t_now, US.START_DEADLINE_S)
+        self.assertLess(self.t_now, US.START_DEADLINE_S + 5)
+        msg.assert_not_called()
+        self.assertEqual(L.read_state(self.root).pending, "1.0.1")           # nothing changed by the watch
+        record = US._start_record(self.data)                                  # the deadline counts from the record's
+        US._write(self.data, US.START_RECORD, {"format": US.START_FORMAT, "version": "1.0.1", "attempts": record[1],
+                                               "first": record[2] - US.START_DEADLINE_S - 1})   # wall clock: aged here
+        with self.assertLogs("msbot.update", "ERROR"):
+            exe, d = launcher.target(self.root, self.data)
+        self.assertEqual((d.version, d.rolled_back), ("1.0.0", True))
+
+    def test_a_retry_that_is_not_counted_starts_nothing(self):
+        """The application runs (another instance took the lock) when the watched start fails: no automatic start."""
+        def running_after_crash(n):
+            if n == 2:
+                US.app_running.return_value = True
+        rc, msg = self.launch([FakeProc([None, 3], running_after_crash)])
+        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
+        msg.assert_not_called()
+
+    def test_the_number_of_automatic_starts_is_bounded_even_without_records(self):
+        """Belt and braces: whatever the records say, at most MAX_START_ATTEMPTS + 1 starts by one launcher."""
+        with mock.patch.object(launcher, "target", side_effect=lambda r, d: (
+                L.app_exe(r, "1.0.1"), US.StartDecision("1.0.1", reason="pending", attempt=1))):
+            rc, msg = self.launch([FakeProc([None, 3]) for _ in range(20)])
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(self.started), US.MAX_START_ATTEMPTS + 1)
+
+    def test_a_plain_launch_that_rolls_back_tells_the_user(self):
+        US._write(self.data, US.START_RECORD, {"format": US.START_FORMAT, "version": "1.0.1",
+                                               "attempts": US.MAX_START_ATTEMPTS, "first": time.time()})
+        with self.assertLogs("msbot.update", "ERROR"):
+            rc, msg = self.launch([FakeProc([None])])
+        self.assertEqual((rc, self.started), (0, ["1.0.0"]))
+        self.assertIn("1.0.1", msg.call_args[0][0])
+        self.assertEqual(msg.call_args[0][1], launcher._MB_ICONWARNING)
+
+    def test_a_settled_install_is_started_and_not_watched(self):
+        L.write_state(self.root, L.InstallState("1.0.1", "1.0.0"))
+        proc = FakeProc([None])
+        rc, msg = self.launch([proc])
+        self.assertEqual((rc, self.started, proc.polls), (0, ["1.0.1"], 0))
+        msg.assert_not_called()
 
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 process wait")

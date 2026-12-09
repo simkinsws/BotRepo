@@ -721,42 +721,95 @@ class TestApplicationStart(Base):
             self.assertIsNone(S.on_application_start(found=(self.root, "1.0.1"), staging_parent=self.t))
         self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
 
-    def test_the_running_install_records_its_start_and_sweeps_stale_staging(self):
-        """The production defaults on a simulated frozen build: its own EXE path and the per-user data root."""
+    def test_the_start_hook_sweeps_stale_staging_but_records_no_start(self):
+        """The production defaults on a simulated frozen build: its own EXE path and the per-user data root. Since the
+        readiness rule (2026-12-09) the start hook proves nothing: the version stays pending, the previous version and
+        the start record stay, until the application is ready."""
         parent = self.staging()
         exe = self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE
         self.assertEqual(self.choose().attempt, 1)
         with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", str(exe)), \
                 mock.patch.object(S.release, "data_root", return_value=self.data), \
+                mock.patch.object(S, "mark_started", side_effect=AssertionError("no start record at start-up")), \
                 mock.patch.object(U.Updater, "check", side_effect=AssertionError("no update check at start-up")):
             started = S.on_application_start(staging_parent=parent)
-        self.assertEqual(started, S.AppStart(self.root, "1.0.1", True, 1))
-        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
-        self.assertIsNone(self.record())
+        self.assertEqual(started, S.AppStart(self.root, "1.0.1", False, 1))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))              # still pending
+        self.assertEqual(self.record()["attempts"], 1)                          # the launch stays counted
+        self.assertEqual(self.versions(), ["1.0.0", "1.0.1"])                   # the previous version is kept
         self.assertEqual(sorted(p.name for p in parent.iterdir()), [U.STAGING_PREFIX + "unmarked"])
 
-    def test_after_a_rollback_the_failed_version_is_withheld_and_removed(self):
+    def test_readiness_records_the_start_and_reports_the_update(self):
+        exe = self.root / L.VERSIONS_DIR / "1.0.1" / L.APP_EXE
+        self.assertEqual(self.choose().attempt, 1)
+        with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", str(exe)), \
+                mock.patch.object(S.release, "data_root", return_value=self.data):
+            S.on_application_start(staging_parent=self.t)
+            ready = S.on_application_ready()
+        self.assertEqual(ready, S.AppReady(self.root, "1.0.1", True, "1.0.0"))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", None))
+        self.assertIsNone(self.record())
+        again = S.on_application_ready(found=(self.root, "1.0.1"), data=self.data)   # a later start: settled
+        self.assertEqual(again, S.AppReady(self.root, "1.0.1", True, None))
+        self.assertEqual(self.choose().attempt, None)                              # the next launch: plainly
+
+    def test_a_version_that_never_gets_ready_is_rolled_back(self):
+        """The UI start-up gap: every start runs the start hook, none reaches readiness (a crash in Qt, WebEngine or
+        the page): the launcher's count rolls it back, exactly as for a version that never started."""
+        for k in range(1, N + 1):
+            self.assertEqual(self.choose(now=1000.0 + k).attempt, k)
+            S.on_application_start(found=(self.root, "1.0.1"), data=self.data, staging_parent=self.t)
+            self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+        with self.assertLogs("msbot.update", "ERROR"):
+            self.assert_rolled_back(self.choose(now=1000.0 + N + 1))
+
+    def test_readiness_after_a_rollback_withholds_and_removes_the_failed_version(self):
         self.write_record({"format": S.START_FORMAT, "version": "1.0.1", "attempts": N, "first": 999.0})
         with self.assertLogs("msbot.update", "ERROR"):
             self.assertTrue(self.choose().rolled_back)
         from msbot.update import source as SRC
         with mock.patch.object(S, "Updater", wraps=U.Updater) as made:
             started = S.on_application_start(found=(self.root, "1.0.0"), data=self.data, staging_parent=self.staging())
-        self.assertEqual((started.version, started.started), ("1.0.0", True))
+        self.assertEqual((started.version, started.started), ("1.0.0", False))
         args, kw = made.call_args
         self.assertEqual(args[0], "1.0.0")
         self.assertIsInstance(args[1], SRC.NoUpdateSource)
         self.assertEqual(kw["withheld"], {"1.0.1"})
         self.assertNotIn("verifiers", kw)
+        self.assertEqual(self.versions(), ["1.0.0", "1.0.1"])                   # kept until the previous one is ready
+        ready = S.on_application_ready(found=(self.root, "1.0.0"), data=self.data)
+        self.assertEqual((ready.version, ready.recorded, ready.updated_from), ("1.0.0", True, None))
         self.assertEqual(self.versions(), ["1.0.0"])
+        self.assertEqual(S.failed_versions(self.data), {"1.0.1"})
 
     def test_it_never_raises_into_the_application(self):
         from msbot.update.errors import SignatureError
-        for target, error in (("mark_started", RuntimeError("boom")), ("Updater", SignatureError("bad key"))):
-            with self.subTest(target=target), mock.patch.object(S, target, side_effect=error), \
-                    self.assertLogs("msbot.update", "ERROR"):
-                self.assertIsNone(S.on_application_start(found=(self.root, "1.0.1"), data=self.data,
-                                                         staging_parent=self.t))
+        with mock.patch.object(S, "Updater", side_effect=SignatureError("bad key")), \
+                self.assertLogs("msbot.update", "ERROR"):
+            self.assertIsNone(S.on_application_start(found=(self.root, "1.0.1"), data=self.data,
+                                                     staging_parent=self.t))
+        with mock.patch.object(S, "mark_started", side_effect=RuntimeError("boom")), \
+                self.assertLogs("msbot.update", "ERROR"):
+            self.assertIsNone(S.on_application_ready(found=(self.root, "1.0.1"), data=self.data))
+        with mock.patch.object(S.release, "data_root", side_effect=RuntimeError("no profile")), \
+                self.assertLogs("msbot.update", "ERROR"):
+            self.assertIsNone(S.on_application_ready(found=(self.root, "1.0.1")))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
+
+    def test_readiness_from_source_does_nothing(self):
+        self.assertIsNone(L.running_install())
+        with mock.patch.object(S, "mark_started") as mark, self.assertNoLogs("msbot.update", "WARNING"):
+            self.assertIsNone(S.on_application_ready())
+        mark.assert_not_called()
+
+    def test_readiness_that_cannot_be_recorded_reports_no_update(self):
+        """mark_started refuses (here: another program holds the state lock): nothing is claimed, the version stays
+        pending and the launcher decides at the next launch."""
+        with mock.patch.object(S, "LOCK_WAIT_S", 0.1), S.state_lock(self.data), \
+                self.assertLogs("msbot.update", "ERROR"):
+            ready = S.on_application_ready(found=(self.root, "1.0.1"), data=self.data)
+        self.assertEqual((ready.recorded, ready.updated_from), (False, None))
+        self.assertEqual(self.read(), ("1.0.1", "1.0.0", "1.0.1"))
 
     def test_its_source_fetches_nothing(self):
         from msbot.update import source as SRC

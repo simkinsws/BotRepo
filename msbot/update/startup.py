@@ -14,16 +14,30 @@ THE LAUNCHER (R3, release_build/launcher.py) calls, before it starts anything:
   reason) instead (review M-3; below).
 
 THE APPLICATION calls, once per start, AFTER its own start-up checks passed, WHILE it holds its single-instance lock
-and BEFORE any update check (every version, also the one a rollback went back to, which then removes the failed
-version's folder):
+and BEFORE any update check:
 
     from msbot.update.startup import on_application_start
-    on_application_start()      # running_install() -> mark_started -> Updater(withheld=...).sweep_stale(); a no-op
-                                # from source; never raises
+    on_application_start()      # running_install() -> Updater(withheld=...).sweep_stale(); records NOTHING about the
+                                # start (0.1.4 readiness rule, below); a no-op from source; never raises
 
   M9 call site (msbot/modern_app.py is not changed by the update package): in modern_app.main(), right after
   `if not prepare_data(store): return 1` - the lock is held (single_instance.acquire) and the start-up checks
   (migrate_user_data, prepare_data) have passed - and before the session starts.
+
+  and ONCE, when the application is READY (every version, also the one a rollback went back to, which then removes
+  the failed version's folder):
+
+    from msbot.update.startup import on_application_ready
+    on_application_ready()      # running_install() -> mark_started; a no-op from source; never raises
+
+  READINESS (Auto Update completion, 2026-12-09): a started process is NOT proof that an update works. The application
+  is ready when its customer window has loaded the React page, the page has received the app state from Python and
+  its first command came back to Python through the command bridge: msbot.ui.update_commands' "update.ready", sent
+  once by the page (webui/src/screens/update/index.tsx) and run off the UI thread. So Python, Qt, Qt WebEngine, the
+  web build and the bridge in BOTH directions have worked once. Until then current.json keeps `pending` and the
+  previous version's folder: a version that fails anywhere in its UI start-up (a crash, an exception, a hang the user
+  ends, a page that never loads) is counted by the launcher and rolled back like a version that never started. Before
+  0.1.4 "started" was recorded at on_application_start, before Qt and the page (the gap the E2E plan named).
 
 Records in the per-user data folder (msbot.release.data_root()), in <data>\\update\\, each replaced atomically:
   start-attempts.json   {"format": "msbot-start-attempts/1", "version": "1.0.1", "attempts": 2, "first": <time>}
@@ -61,7 +75,7 @@ choose_version, when current.json's pending names the current version (applied, 
     internal build) a launch still counts.
 mark_started(version) clears pending (the new version has proven that it starts; under the state lock, only if
 current.json is still the state it read), removes the migration backup and the start record, and keeps exactly the
-current and one previous version folder (cleanup.prune_versions)."""
+current and one previous version folder (cleanup.prune_versions). It runs at READINESS (on_application_ready)."""
 import ctypes
 import errno
 import json
@@ -495,34 +509,70 @@ def mark_started(root, data, version):
 class AppStart:
     root: Path                         # the install root of the running version
     version: str                       # the running version
-    started: bool                      # mark_started's result: the start is recorded
+    started: bool                      # always False since 0.1.4: the start is recorded at readiness (AppReady)
     swept: int                         # stale staging folders removed
 
 
 def on_application_start(*, found=None, data=None, staging_parent=None):
-    """The application's update hook ("the application's calls" in the R4 report). Call ONCE per start, after the
-    start-up checks passed, while the single-instance lock is held, and before any update check (call site: the module
-    docstring). It does, in this order:
+    """The application's early update hook ("the application's calls" in the R4 report). Call ONCE per start, after
+    the start-up checks passed, while the single-instance lock is held, and before any update check (call site: the
+    module docstring). It does:
         found = install_layout.running_install()                      # None from source: NOTHING is done
-        mark_started(found[0], release.data_root(), found[1])
         Updater(version, NoUpdateSource(), withheld=failed_versions(data)).sweep_stale()
-    The Updater gets a source that refuses every fetch and the built-in keys; only its sweep runs (staging folders a
-    crashed run left; the lock guarantees no other run uses one). Nothing is downloaded, checked or applied.
-    Returns an AppStart, or None in a development checkout or when anything failed (logged). Never raises an Exception
-    into the application's start. `found`, `data` and `staging_parent` are for tests (defaults: the running build,
-    the per-user data root, the user's temporary folder)."""
+    It does NOT record the start: a pending version is proven only when the application is ready (on_application_ready;
+    module docstring, READINESS). The Updater gets a source that refuses every fetch and the built-in keys; only its
+    sweep runs (staging folders a crashed run left; the lock guarantees no other run uses one). Nothing is downloaded,
+    checked or applied. Returns an AppStart, or None in a development checkout or when anything failed (logged). Never
+    raises an Exception into the application's start. `found`, `data` and `staging_parent` are for tests (defaults:
+    the running build, the per-user data root, the user's temporary folder)."""
     try:
         found = L.running_install() if found is None else found
         if not found:
             return None
         root, version = found
         data = release.data_root() if data is None else data
-        started = mark_started(root, data, version)
         updater = Updater(version, NoUpdateSource(), staging_parent=staging_parent, withheld=failed_versions(data))
         swept = updater.sweep_stale()
-        log.info("update: start of %s %s; %d stale staging folder(s) removed", version,
-                 "recorded" if started else "NOT recorded", swept)
-        return AppStart(Path(root), version, started, swept)
+        log.info("update: start of %s; %d stale staging folder(s) removed; the start is recorded once the application "
+                 "is ready", version, swept)
+        return AppStart(Path(root), version, False, swept)
     except Exception as e:                                   # the application starts regardless
         log.error("update: the start-up hook failed (%s: %s); the application continues", type(e).__name__, e)
+        return None
+
+
+@dataclass(frozen=True)
+class AppReady:
+    root: Path                         # the install root of the running version
+    version: str                       # the running version
+    recorded: bool                     # mark_started's result: this version's start is recorded
+    updated_from: str = None           # this call proved a pending update: the version it replaced (else None)
+
+
+def on_application_ready(*, found=None, data=None):
+    """The application's readiness hook (module docstring, READINESS): call ONCE per start, when the application is
+    ready, OFF the UI thread (mark_started may wait for the state lock and removes old version folders). It does:
+        found = install_layout.running_install()                      # None from source: NOTHING is done
+        mark_started(found[0], release.data_root(), found[1])
+    Returns an AppReady (updated_from: the previous version when THIS call proved a pending update, so the page can
+    confirm a successful update), or None in a development checkout or when anything failed (logged). Never raises an
+    Exception. `found` and `data` are for tests (defaults: the running build and the per-user data root)."""
+    try:
+        found = L.running_install() if found is None else found
+        if not found:
+            return None
+        root, version = found
+        data = release.data_root() if data is None else data
+        try:
+            before = L.read_state(root)
+        except L.LayoutError:
+            before = None
+        recorded = mark_started(root, data, version)
+        proven = recorded and before is not None and before.pending == version and before.current == version
+        updated_from = before.previous if proven else None
+        log.info("update: %s is ready; its start is %s%s", version, "recorded" if recorded else "NOT recorded",
+                 f" (updated from {updated_from})" if updated_from else "")
+        return AppReady(Path(root), version, recorded, updated_from)
+    except Exception as e:                                   # the application keeps running regardless
+        log.error("update: the readiness hook failed (%s: %s); the application continues", type(e).__name__, e)
         return None
