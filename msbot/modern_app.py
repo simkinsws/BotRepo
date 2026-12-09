@@ -130,7 +130,7 @@ def main(argv=None):
         prompts.native_message(TITLE, missing_build_text(folder, release.is_release()))
         return 1
     from .update.startup import on_application_start
-    on_application_start()            # M9 G-1: record this version's start, sweep stale update staging; no-op from source; never raises
+    on_application_start()            # M9 G-1: sweep stale update staging; the start is recorded at readiness (update.ready); never raises
     host.prepare()                               # Qt WebEngine before the QApplication; the page's heap cap
     from PySide6.QtWidgets import QApplication
     app = QApplication(sys.argv if argv is None else argv)
