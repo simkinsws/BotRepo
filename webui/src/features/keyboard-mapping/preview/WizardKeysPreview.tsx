@@ -1,13 +1,15 @@
 /* PREVIEW ONLY: the Calibration Wizard's "Keys" step (spec revision 3, 7.2) as a frame around the SAME editor as the
    page (KeyboardMappingEditor, variant "wizard"), in the wizard's narrow content column, with its own action bar. The
    production wizard (src/screens/onboarding) is not changed or imported: the step rail, the heading and Back / Next are
-   drawn here after its layout. Next asks once when the keys are not saved (the decided default). */
-import { useState } from "react";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+   drawn here after its layout: Back / Next in the wizard's own footer, outside the scrolling content (as onboarding's
+   ob-footer), so the editor's action bar and the wizard's buttons never stack over the content. Next asks once when the
+   keys are not saved (the decided default): "Stay and save" (primary, and Escape) closes the question and puts the focus
+   on Save; "Continue without saving" moves on. Neither saves nor discards by itself. */
+import { useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { KeyboardMappingEditor } from "../KeyboardMappingPage";
-import { describeChange } from "../state/characterKeys";
 import { useKeys } from "../state/keysPageStore";
 
 /* the wizard's steps (onboarding/model.ts STEP_TITLES, copied: the preview does not load production screens) */
@@ -15,11 +17,15 @@ const STEPS = ["Welcome", "Game connection", "Map", "Character head", "Character
 const KEYS_STEP = 7;
 
 export function WizardKeysPreview({ confirmNext }: { confirmNext: boolean }) {
-  const { state, d, dispatch } = useKeys();
+  const { d, dispatch } = useKeys();
   const [asking, setAsking] = useState(confirmNext);
-  const next = () => {
-    if (d.dirty) setAsking(true);
-    else dispatch({ type: "toast", kind: "info", text: "Preview: the next wizard step is not part of this preview." });
+  const stay = useRef<HTMLButtonElement>(null);
+  const onward = () => dispatch({ type: "toast", kind: "info", text: "Preview: the next wizard step is not part of this preview." });
+  const next = () => { if (d.dirty) setAsking(true); else onward(); };
+  // stay on the step and go to Save (the action bar's primary button): the user saves, nothing is saved for them
+  const stayAndSave = () => {
+    setAsking(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.kmp-wizard .km-actionbar button[data-ds-variant="primary"]')?.focus());
   };
   return (
     <div className="kmp-wizard">
@@ -45,17 +51,20 @@ export function WizardKeysPreview({ confirmNext }: { confirmNext: boolean }) {
           <div className="kmp-wizard__inner">
             <h2 id="kmp-wizard-step" className="kmp-wizard__step-title">Keys</h2>
             <KeyboardMappingEditor variant="wizard" tooltips={false} />
-            <div className="kmp-wizard__nav">
-              <Button icon={ArrowLeft} onClick={() => dispatch({ type: "toast", kind: "info", text: "Preview: the previous wizard step is not part of this preview." })}>Back</Button>
-              <Button variant="primary" onClick={next}>Next<ArrowRight aria-hidden="true" /></Button>
-            </div>
           </div>
         </section>
       </div>
+      <footer className="kmp-wizard__nav">
+        <Button icon={ArrowLeft} onClick={() => dispatch({ type: "toast", kind: "info", text: "Preview: the previous wizard step is not part of this preview." })}>Back</Button>
+        <Button variant="primary" onClick={next}>Next<ArrowRight aria-hidden="true" /></Button>
+      </footer>
       {asking && (
-        <ConfirmDialog title="Your keys are not saved" confirmLabel="Continue without saving" cancelLabel="Stay and save"
-          onCancel={() => setAsking(false)} onConfirm={() => setAsking(false)}
-          description={`${d.changes.length} unsaved: ${d.changes.map((c) => describeChange(c, state.received.catalog)).join("; ")}. The bot keeps using your saved keys.`} />
+        <Dialog size="sm" title="Your keys are not saved" onClose={stayAndSave} initialFocus={stay}
+          description={`${d.changes.length} unsaved change${d.changes.length === 1 ? "" : "s"}. If you continue, the bot keeps using your saved keys.`}
+          footer={<>
+            <Button onClick={() => { setAsking(false); onward(); }}>Continue without saving</Button>
+            <Button ref={stay} variant="primary" icon={Save} onClick={stayAndSave}>Stay and save</Button>
+          </>} />
       )}
     </div>
   );

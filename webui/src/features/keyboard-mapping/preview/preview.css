@@ -112,10 +112,13 @@ body { background: var(--ds-bg-app); }
 .kmp-wizard__n svg { width: 12px; height: 12px; }
 .kmp-wizard__step[data-state="done"] .kmp-wizard__n { border-color: var(--ds-success); color: var(--ds-success); }
 .kmp-wizard__step[data-state="current"] .kmp-wizard__n { border-color: var(--ds-accent-light); background: var(--ds-accent-dark); color: var(--ds-text-on-accent); }
-.kmp-wizard__content { flex: 1 1 auto; min-width: 0; overflow-y: auto; }
-.kmp-wizard__inner { max-width: 900px; margin-inline: auto; padding: 16px 20px 20px; }
+/* the content scrolls; focus and "scroll into view" keep a control above the editor's sticky action bar */
+.kmp-wizard__content { flex: 1 1 auto; min-width: 0; overflow-y: auto; scroll-padding-bottom: 96px; }
+/* as wide as onboarding's content column (ob-content__inner, max 1320 px) */
+.kmp-wizard__inner { max-width: 1320px; margin-inline: auto; padding: 16px 20px 20px; }
 .kmp-wizard__step-title { margin: 0 0 10px; font-size: var(--ds-fs-section); font-weight: var(--ds-fw-semibold); }
-.kmp-wizard__nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
+/* the wizard's own footer (onboarding's ob-footer): Back / Next outside the scrolling content */
+.kmp-wizard__nav { flex: none; display: flex; justify-content: space-between; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--ds-border-subtle); }
 .kmp-wizard__nav svg { width: 16px; height: 16px; }
 @media (max-width: 1099px) {
   .kmp-wizard__rail { width: 168px; }
