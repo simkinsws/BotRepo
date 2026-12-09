@@ -3,7 +3,11 @@ thin compatibility shim now) and, for the customer, the QFluentWidgets window.
 
 A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the React build in a QWebEngineView:
 - hardened as the preview was: an off-the-record profile (nothing stored on disk), navigation locked to the build
-  folder, no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
+  folder, every page request checked by the profile's interceptor (M5, C-7 security review: only the build folder's own
+  files - links resolved - and data: URLs; any other local file, http(s), ws(s), ... blocked; a UNC / device path or
+  another drive is refused before any filesystem call, review S-m1; the page itself still
+  needs LocalContentCanAccessFileUrls for its module script and stylesheet, so that setting stays at Qt's default),
+  no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
   a V8 heap cap (prepare()), and NO QWebChannel; no file chooser or picker gives the page a file: chooseFiles returns
   none in every mode and the File System Access requests are rejected (Keyboard Mapping C-7, spec 9.4);
 - page -> Python: ONE console line "MSBOT_CMD {json}" from the local page, checked by msbot/ui/command_bridge.py;
@@ -43,7 +47,9 @@ ANY_PHASE). ctx is an ExtensionContext:
   (e.g. the keys import drops the picture it holds in RAM).
 The farm start is refused while the account does not allow it, or an extension's screen is open (farm_blocked(): the
 account gate first, then any handler object's farm_start_blocked() - the account's among them - or the calibration /
-Monster Wizard screens of msbot.ui.calibration_commands).
+Monster Wizard screens of msbot.ui.calibration_commands). M3 (C-7 security review): the bridge's farm.start, the facade
+and the farm panel's own start chain all ask it - the panel at the top of the chain (the deferred S1 start after the
+R-B8 wait enters there too) and again after each confirmation.
 
 Release (customer) configuration: the classic controller is created hidden AND marked never to show on screen
 (ShellSession); its developer dialogs refuse to open (MainWindow._developer_only).
@@ -96,12 +102,67 @@ def prepare():
     return True
 
 
+def _remote(s):
+    """S-m1: a UNC path (\\\\host\\share, //host/share) or a device / namespace path (\\\\.\\, \\\\?\\, //./, //?/; any
+    mix of / and \\). Lexical only."""
+    return s.replace("/", "\\").startswith("\\\\")
+
+
+def _drive(s):
+    """The normcased drive of abspath(s). Lexical: abspath is GetFullPathName, which never touches the filesystem."""
+    return os.path.normcase(os.path.splitdrive(os.path.abspath(s))[0])
+
+
+class BuildRoot:
+    """The build folder as allowed() compares it, resolved ONCE (S-n1: when the shell's interceptor and page are
+    created, not on every request): .drive, its lexical drive (the drive the page's own file: URLs carry) and .path, its
+    resolved path (realpath, normcase). A root that is itself a UNC / device path or cannot be resolved has .path None:
+    nothing is allowed (fails closed)."""
+    __slots__ = ("drive", "path")
+
+    def __init__(self, root):
+        self.drive = self.path = None
+        try:
+            s = os.fspath(root)
+            if isinstance(s, str) and not _remote(s) and not _remote(os.path.abspath(s)):
+                self.drive, self.path = _drive(s), os.path.normcase(os.path.realpath(s))
+        except (OSError, ValueError, TypeError):
+            self.drive = self.path = None
+
+
 def allowed(path, root):
-    """True when the local file `path` is inside the build folder `root` (None: not a local file)."""
+    """True when the local file `path` is inside the build folder `root` (a BuildRoot, or a folder resolved on this
+    call; None path: not a local file). S-m1: refused LEXICALLY, before any filesystem call on the page-supplied path,
+    when it is a UNC or device / namespace path (also after abspath) or lies on another drive than the root - so a
+    request never opens an SMB connection or a pipe. Only then both resolved: ".." and symbolic links / junctions (M5:
+    a link inside the folder never reaches outside it). Fails closed; never raises."""
     if not path:
         return False
-    p, r = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
-    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+    try:
+        s = os.fspath(path)
+        if not isinstance(s, str) or _remote(s):
+            return False
+        a = os.path.abspath(s)
+        r = root if isinstance(root, BuildRoot) else None
+        if _remote(a) or _drive(a) != (r.drive if r is not None else _drive(root)):
+            return False
+        r = r if r is not None else BuildRoot(root)
+        if r.path is None:
+            return False
+        p = os.path.normcase(os.path.realpath(a))
+    except (OSError, ValueError, TypeError):
+        return False
+    return p == r.path or p.startswith(r.path.rstrip(os.sep) + os.sep)
+
+
+def may_load(scheme, path, root):
+    """M5 (C-7 security review, release hardening): what a request of the shell's page may load - a local file inside
+    the build folder (allowed(): its HTML, scripts, styles and the Setup examples) or a data: URL (every picture the
+    bridge pushes: map previews, Keyboard Mapping icons, calibration frames; Qt WebEngine 6.12 never shows these to the
+    interceptor, kept for clarity). Every other local file and every other scheme (http(s), ws(s), blob, qrc, ...) is
+    blocked. path: the local file of a file: URL, else None; root: the build folder or its BuildRoot (allowed())."""
+    s = str(scheme or "").lower()
+    return allowed(path, root) if s == "file" else s == "data"
 
 
 def _json(obj):
@@ -191,7 +252,8 @@ def farm_block_reason(objects, controller):
 def _qt():
     from PySide6.QtCore import QObject, Qt, QTimer, QUrl
     from PySide6.QtGui import QGuiApplication
-    from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+    from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineSettings,
+                                         QWebEngineUrlRequestInterceptor)
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QVBoxLayout, QWidget
     return locals()
@@ -201,6 +263,31 @@ def _classes():
     q = _qt()
     QWebEnginePage, QWidget, QObject = q["QWebEnginePage"], q["QWidget"], q["QObject"]
 
+    class RequestGuard(q["QWebEngineUrlRequestInterceptor"]):
+        """M5 (C-7 security review): the interceptor of the shell's profile - EVERY request of its page (the main
+        frame, scripts, styles, images, fetch / XHR) is checked by may_load() and blocked otherwise. Fails closed: a
+        check that raises blocks (an exception escaping here would let the request through). The blocked URLs are kept
+        in memory only (bounded); the log names the scheme, never a path."""
+
+        def __init__(self, root, parent=None):
+            super().__init__(parent)
+            self.root = os.path.abspath(root)
+            self.build = BuildRoot(self.root)                 # S-n1: resolved once, not on every request
+            self.blocked = deque(maxlen=50)
+
+        def interceptRequest(self, info):
+            scheme = "?"
+            try:
+                u = info.requestUrl()
+                scheme = u.scheme()
+                if may_load(scheme, u.toLocalFile() if u.isLocalFile() else None, self.build):
+                    return
+                self.blocked.append(u.toString()[:300])
+            except Exception:
+                pass
+            info.block(True)
+            log.warning("React shell: a page request was blocked (%s)", scheme)
+
     class HardenedPage(QWebEnginePage):
         """Only the build folder may be shown; no new windows; console lines may carry commands; no file chooser or
         picker gives the page a file (chooseFiles, the File System Access requests)."""
@@ -208,6 +295,7 @@ def _classes():
         def __init__(self, profile, root, parent=None):
             super().__init__(profile, parent)
             self.root = os.path.abspath(root)
+            self.build = BuildRoot(self.root)                 # S-n1: resolved once, not on every request
             self.refused = []
             self.file_requests = deque(maxlen=50)              # the refused file choosers' modes (never a path)
             self.on_command = None
@@ -229,7 +317,7 @@ def _classes():
             request.reject()
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
-            ok = url.isLocalFile() and allowed(url.toLocalFile(), self.root)
+            ok = url.isLocalFile() and allowed(url.toLocalFile(), self.build)
             if not ok:
                 self.refused.append(url.toString()); log.warning("React shell: navigation refused (%s)", url.toString())
             return ok
@@ -239,7 +327,7 @@ def _classes():
 
         def javaScriptConsoleMessage(self, level, message, line, source):
             u = q["QUrl"](source)
-            local = u.isLocalFile() and allowed(u.toLocalFile(), self.root)
+            local = u.isLocalFile() and allowed(u.toLocalFile(), self.build)
             if self.on_command is not None and self.on_command(message, local):
                 return
             log.debug("React console: %s (%s:%s)", message, source, line)
@@ -267,6 +355,10 @@ def _classes():
             self.tokens, self._map_sent, self._closed = [], "-", False
             self.tick_ms = deque(maxlen=20000)                       # main-thread cost of each status push (ms)
             self.profile = q["QWebEngineProfile"](self)               # off-the-record: nothing stored on disk
+            # M5: every request of the page - only the build folder's own files and data: URLs (may_load). A child of
+            # the profile, so it outlives the profile's own teardown (the profile does not take ownership)
+            self.interceptor = RequestGuard(folder, self.profile)
+            self.profile.setUrlRequestInterceptor(self.interceptor)
             self.page = HardenedPage(self.profile, folder, self)
             s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
             for name in ("LocalContentCanAccessRemoteUrls", "JavascriptCanOpenWindows", "JavascriptCanAccessClipboard",
@@ -507,6 +599,8 @@ def _classes():
             app = AppFacade(classic)
             app.set_map(map_text, self.session.change_map if self.session is not None else None)
             app.start_blocked = self.farm_blocked             # no farm start while a calibration screen is open
+            classic.farm.start_blocked = self.farm_blocked    # M3: the panel asks it too (the deferred S1 start, and
+            #                                                   after each confirmation)
             self.map = MapContext(classic, app, self)
             self.service = status_service.for_window(self.map)
             self.bridge.attach(self.map, self.service, export_dir=Path(classic.store.root) / "exports")

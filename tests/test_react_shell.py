@@ -58,6 +58,100 @@ class TestHostHelpers(unittest.TestCase):
                     r"C:\Windows\win.ini", str(self.t)):
             self.assertFalse(H.allowed(bad, root), bad)
 
+    def test_what_the_page_may_load(self):
+        """M5: its own folder's files and data: URLs; any other local file or scheme is blocked; a junction inside the
+        folder that points outside is outside (links resolved); a path that cannot be resolved is refused."""
+        root = self.t / "web"; (root / "onboarding").mkdir(parents=True)
+        (root / "onboarding" / "feet_ok.png").write_bytes(b"x")
+        self.assertTrue(H.may_load("file", str(root / "onboarding" / "feet_ok.png"), root))
+        self.assertTrue(H.may_load("file", str(root / "assets" / "index.js"), root))
+        self.assertTrue(H.may_load("data", None, root)); self.assertTrue(H.may_load("DATA", None, root))
+        for scheme, path in (("file", str(self.t / "settings.json")), ("file", r"C:\Windows\win.ini"),
+                             ("file", str(root / ".." / "x.json")), ("file", None), ("file", "a\0b"),
+                             ("http", None), ("https", None), ("ws", None), ("wss", None), ("blob", None),
+                             ("qrc", None), ("ftp", None), ("", None), (None, None),
+                             ("http", str(root / "index.html"))):
+            self.assertFalse(H.may_load(scheme, path, root), (scheme, path))
+        try:
+            import _winapi
+            outside = self.t / "data"; outside.mkdir(); (outside / "settings.json").write_text("{}")
+            _winapi.CreateJunction(str(outside), str(root / "link"))
+        except (ImportError, AttributeError, OSError) as e:
+            self.skipTest(f"no junction here: {e}")
+        self.addCleanup(os.rmdir, root / "link")                       # the junction only (never its target)
+        self.assertFalse(H.allowed(str(root / "link" / "settings.json"), root))
+        self.assertFalse(H.may_load("file", str(root / "link" / "settings.json"), root))
+        self.assertTrue(H.allowed(str(root / "onboarding" / "feet_ok.png"), root))
+
+    def _no_filesystem(self):
+        """Every filesystem entry point realpath uses (and stat / lstat) records its call and fails: (calls, stack)."""
+        import ntpath
+        from contextlib import ExitStack
+        calls, stack = [], ExitStack()
+
+        def rec(name):
+            def f(*a, **k):
+                calls.append(name); raise OSError("no filesystem access in this test")
+            return f
+        stack.enter_context(mock.patch("os.path.realpath", rec("realpath")))
+        stack.enter_context(mock.patch("os.stat", rec("stat"))); stack.enter_context(mock.patch("os.lstat", rec("lstat")))
+        for name in ("_getfinalpathname", "_getfinalpathname_nonstrict", "_nt_readlink", "_findfirstfile"):
+            if hasattr(ntpath, name):
+                stack.enter_context(mock.patch.object(ntpath, name, rec(name)))
+        return calls, stack
+
+    def test_unc_device_and_other_drive_paths_are_refused_without_filesystem_access(self):
+        """Review S-m1: a UNC path (file://host/share/x), a device / namespace path (file://./pipe/x's pipe, \\\\?\\UNC\\...,
+        //?/C:/..., \\\\.\\pipe\\...) and a path on another drive letter are refused LEXICALLY, before any filesystem call
+        on the page-supplied path (no SMB connection, no pipe opened on the UI thread). Proven by recording realpath,
+        its internal filesystem calls, stat and lstat: none is called (abspath is GetFullPathName: lexical). With the
+        guard's BuildRoot (resolved once, S-n1) and with a plain folder (its lexical drive is read first)."""
+        from PySide6.QtCore import QUrl
+        root = self.t / "web"; (root / "assets").mkdir(parents=True); (root / "index.html").write_text("x")
+        build = H.BuildRoot(root)                                              # as the guard: before any request
+        drive = os.path.splitdrive(os.path.abspath(root))[0]
+        other = next(f"{c}:" for c in "ZYXWVU" if f"{c}:".lower() != drive.lower())
+
+        def local(url):                                                        # what the interceptor hands over
+            u = QUrl(url); self.assertTrue(u.isLocalFile(), url); return u.toLocalFile()
+        self.assertEqual(local("file://host/share/x"), "//host/share/x")
+        self.assertEqual(local("file:////./pipe/x"), "//./pipe/x")
+        bad = [local("file://host/share/x"), local("file:////host/share/x"), local("file://localhost/C:/x"),
+               local("file:////./pipe/x"), "//./pipe/x", "\\\\.\\pipe\\x",                  # file://./pipe/x's pipe
+               "\\\\?\\UNC\\host\\share\\x", "//?/UNC/host/share/x", "\\\\?\\" + str(root / "index.html"),
+               "//?/" + str(root / "index.html"), local("file:///%5C%5Chost/share/x"), "/\\host/share/x",
+               other + "\\web\\index.html", local(f"file:///{other}/web/index.html"), other + "x"]
+        calls, stack = self._no_filesystem()
+        with stack:
+            for path in bad:
+                for r in (build, root, str(root)):
+                    self.assertFalse(H.allowed(path, r), (path, r))
+                    self.assertFalse(H.may_load("file", path, r), (path, r))
+        self.assertEqual(calls, [])
+        # Qt marks file://./pipe/x itself invalid and hands over "/pipe/x": a plain path on the current drive, outside
+        # the folder - refused by the unchanged containment check (local disk only, no pipe)
+        self.assertEqual(local("file://./pipe/x"), "/pipe/x")
+        self.assertFalse(H.may_load("file", local("file://./pipe/x"), build))
+        self.assertTrue(H.may_load("file", str(root / "index.html"), build))  # the folder's own files still load
+        self.assertTrue(H.may_load("file", local(QUrl.fromLocalFile(str(root / "assets" / "a.js")).toString()), build))
+
+    def test_the_build_folder_is_resolved_once(self):
+        """Review S-n1: the guard's BuildRoot resolves the folder once; a request then resolves only its own path. A
+        folder that is a UNC / device path or cannot be resolved allows nothing (fails closed)."""
+        root = self.t / "web"; root.mkdir()
+        build = H.BuildRoot(root)
+        self.assertEqual(build.path, os.path.normcase(os.path.realpath(root)))
+        with mock.patch("os.path.realpath", wraps=os.path.realpath) as rp:
+            self.assertTrue(H.allowed(str(root / "index.html"), build))
+            self.assertEqual(rp.call_count, 1)                                 # the request's path only
+            self.assertTrue(H.allowed(str(root / "index.html"), root))
+            self.assertEqual(rp.call_count, 3)                                 # a plain folder: resolved on the call
+        for bad_root in ("//host/share/web", "\\\\?\\" + str(root), "//./pipe/web", None):
+            b = H.BuildRoot(bad_root)
+            self.assertIsNone(b.path, bad_root)
+            self.assertFalse(H.allowed(str(root / "index.html"), b), bad_root)
+            self.assertFalse(H.allowed(str(root / "index.html"), bad_root), bad_root)
+
     def test_script_text_is_ascii_json(self):
         payload = {"title": "Snail \u00e9 </script> \"x\"", "n": [1, None, True]}
         for js in (H.push_js("app", payload), H.deliver_js("prompt", payload), H.js_call("__msbotReply", payload)):
@@ -368,6 +462,22 @@ class TestShellWindow(unittest.TestCase):
         self.assertTrue(p["url_unchanged"]); self.assertTrue(any("win.ini" in u for u in p["refused"]))
         self.assertTrue(p["loaded_after_refused_navigation"])
 
+    def test_the_page_loads_only_its_own_files(self):
+        """M5 (C-7 security review): the profile's interceptor lets the page load its own folder's files and data: URLs;
+        a file outside its folder (the data folder, Windows, a junction inside the folder that points outside) and a
+        remote URL are refused - the outside files by the interceptor itself."""
+        m = self.p["m5"]
+        page = m["page"]
+        self.assertEqual(page.get("fetch_own"), 'read {"own": 1}')
+        self.assertEqual((page.get("img_own"), page.get("img_data_url")), ("loaded 1", "loaded 1"))
+        for k in ("fetch_data_folder", "img_data_folder", "fetch_windows", "fetch_remote"):
+            self.assertEqual(page.get(k), "refused", k)
+        want = ["<data folder>/pic.png", "<data folder>/settings.json", "file:///C:/Windows/win.ini"]
+        if m["link"]:
+            self.assertEqual(page.get("fetch_through_link"), "refused")
+            want.append("<page folder>/link/settings.json")
+        self.assertEqual([u for u in m["blocked"] if not u.startswith("http")], sorted(want))
+
     def test_app_channel_and_the_chooser(self):
         p = self.p
         first = p["first_app"][0]
@@ -500,6 +610,10 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual(b["reply"], [[False], [why]])
         self.assertEqual((b["shell"], b["facade"], b["facade_start"]), (why, why, False))
         self.assertIsNone(self.p["farm_unblocked"])
+        # M3: the farm panel's own start chain (the deferred S1 start enters there) asks the same veto; refused with its
+        # text as the panel's warning in the page, nothing built
+        self.assertEqual(self.p["farm_blocked_panel"], {"same_veto": True, "loop": True, "guard": True,
+                                                         "warnings": [["warning", why]]})
 
 
 if __name__ == "__main__":
