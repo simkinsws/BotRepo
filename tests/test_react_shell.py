@@ -58,6 +58,31 @@ class TestHostHelpers(unittest.TestCase):
                     r"C:\Windows\win.ini", str(self.t)):
             self.assertFalse(H.allowed(bad, root), bad)
 
+    def test_what_the_page_may_load(self):
+        """M5: its own folder's files and data: URLs; any other local file or scheme is blocked; a junction inside the
+        folder that points outside is outside (links resolved); a path that cannot be resolved is refused."""
+        root = self.t / "web"; (root / "onboarding").mkdir(parents=True)
+        (root / "onboarding" / "feet_ok.png").write_bytes(b"x")
+        self.assertTrue(H.may_load("file", str(root / "onboarding" / "feet_ok.png"), root))
+        self.assertTrue(H.may_load("file", str(root / "assets" / "index.js"), root))
+        self.assertTrue(H.may_load("data", None, root)); self.assertTrue(H.may_load("DATA", None, root))
+        for scheme, path in (("file", str(self.t / "settings.json")), ("file", r"C:\Windows\win.ini"),
+                             ("file", str(root / ".." / "x.json")), ("file", None), ("file", "a\0b"),
+                             ("http", None), ("https", None), ("ws", None), ("wss", None), ("blob", None),
+                             ("qrc", None), ("ftp", None), ("", None), (None, None),
+                             ("http", str(root / "index.html"))):
+            self.assertFalse(H.may_load(scheme, path, root), (scheme, path))
+        try:
+            import _winapi
+            outside = self.t / "data"; outside.mkdir(); (outside / "settings.json").write_text("{}")
+            _winapi.CreateJunction(str(outside), str(root / "link"))
+        except (ImportError, AttributeError, OSError) as e:
+            self.skipTest(f"no junction here: {e}")
+        self.addCleanup(os.rmdir, root / "link")                       # the junction only (never its target)
+        self.assertFalse(H.allowed(str(root / "link" / "settings.json"), root))
+        self.assertFalse(H.may_load("file", str(root / "link" / "settings.json"), root))
+        self.assertTrue(H.allowed(str(root / "onboarding" / "feet_ok.png"), root))
+
     def test_script_text_is_ascii_json(self):
         payload = {"title": "Snail \u00e9 </script> \"x\"", "n": [1, None, True]}
         for js in (H.push_js("app", payload), H.deliver_js("prompt", payload), H.js_call("__msbotReply", payload)):
@@ -367,6 +392,22 @@ class TestShellWindow(unittest.TestCase):
         self.assertEqual(p["window_open"], "null")
         self.assertTrue(p["url_unchanged"]); self.assertTrue(any("win.ini" in u for u in p["refused"]))
         self.assertTrue(p["loaded_after_refused_navigation"])
+
+    def test_the_page_loads_only_its_own_files(self):
+        """M5 (C-7 security review): the profile's interceptor lets the page load its own folder's files and data: URLs;
+        a file outside its folder (the data folder, Windows, a junction inside the folder that points outside) and a
+        remote URL are refused - the outside files by the interceptor itself."""
+        m = self.p["m5"]
+        page = m["page"]
+        self.assertEqual(page.get("fetch_own"), 'read {"own": 1}')
+        self.assertEqual((page.get("img_own"), page.get("img_data_url")), ("loaded 1", "loaded 1"))
+        for k in ("fetch_data_folder", "img_data_folder", "fetch_windows", "fetch_remote"):
+            self.assertEqual(page.get(k), "refused", k)
+        want = ["<data folder>/pic.png", "<data folder>/settings.json", "file:///C:/Windows/win.ini"]
+        if m["link"]:
+            self.assertEqual(page.get("fetch_through_link"), "refused")
+            want.append("<page folder>/link/settings.json")
+        self.assertEqual([u for u in m["blocked"] if not u.startswith("http")], sorted(want))
 
     def test_app_channel_and_the_chooser(self):
         p = self.p

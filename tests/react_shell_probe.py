@@ -5,7 +5,9 @@ process. Offscreen platform, synthetic scene; no game, no input, no real web bui
 The page records every push (window.__msbotPush), status snapshot, page data and command reply, and answers each
 prompt with what window.__answer(prompt) returns (null: no answer). It also holds a file input and a full-page button
 whose click (a Qt mouse event on the view: a real user activation, never OS input) tries the file input or one File
-System Access picker (Keyboard Mapping C-7: no chooser or picker gives the page a file, nothing opens)."""
+System Access picker (Keyboard Mapping C-7: no chooser or picker gives the page a file, nothing opens). M5: the page
+tries to read files outside its folder (a stand-in data folder, Windows, through a junction inside its folder) and a
+remote URL, and loads its own files and a data: URL."""
 import json
 import os
 import shutil
@@ -163,6 +165,40 @@ wait(500)
 out["url_unchanged"] = page.url().toString() == before
 out["refused"] = list(page.refused)
 out["loaded_after_refused_navigation"] = shell.loaded
+
+# ------------------------------------------- M5: the page loads only its own folder's files and data: URLs
+from PySide6.QtCore import QUrl  # noqa: E402
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001080600000"
+                    "01f15c4890000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082")
+DATA = Path(tempfile.mkdtemp(prefix="msbot_shell_data_folder_"))           # stands in for the user's data folder
+(DATA / "settings.json").write_text('{"secret": 42}', encoding="utf-8"); (DATA / "pic.png").write_bytes(PNG)
+(WEB / "own.json").write_text('{"own": 1}', encoding="utf-8"); (WEB / "own.png").write_bytes(PNG)
+link = False
+try:                                                                       # a junction inside the folder, to outside
+    import _winapi
+    _winapi.CreateJunction(str(DATA), str(WEB / "link")); link = True
+except (ImportError, AttributeError, OSError):
+    pass
+out_url = QUrl.fromLocalFile(str(DATA)).toString()
+js(page, """window.__m5 = {}; (function () {
+  function f(k, u) { fetch(u).then(function (r) { return r.text(); }).then(function (t) { window.__m5[k] = 'read ' + t; },
+                                    function (e) { window.__m5[k] = 'refused'; }); }
+  function im(k, u) { var i = new Image(); i.onload = function () { window.__m5[k] = 'loaded ' + i.naturalWidth; };
+                      i.onerror = function () { window.__m5[k] = 'refused'; }; i.src = u; }
+  f('fetch_data_folder', %(o)s + '/settings.json'); im('img_data_folder', %(o)s + '/pic.png');
+  f('fetch_windows', 'file:///C:/Windows/win.ini'); f('fetch_remote', 'http://127.0.0.1:9/x');
+  if (%(l)s) { f('fetch_through_link', './link/settings.json'); }
+  f('fetch_own', './own.json'); im('img_own', './own.png');
+  im('img_data_url', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/AAAADAQEAyf6S7wAAAABJRU5ErkJggg==');
+})(); 1""" % {"o": json.dumps(out_url), "l": "true" if link else "false"})
+wait(2500)
+web_url = QUrl.fromLocalFile(str(WEB)).toString()
+out["m5"] = {"page": json.loads(js(page, "JSON.stringify(window.__m5)") or "{}"), "link": link,
+             "blocked": sorted(u.replace(out_url, "<data folder>").replace(web_url, "<page folder>")
+                               for u in shell.interceptor.blocked)}
+if link:
+    os.rmdir(WEB / "link")                                                 # the junction only (never its target)
+shutil.rmtree(DATA, True)
 
 # ------------------------------------------- no chooser or picker gives the page a file (Keyboard Mapping C-7)
 from PySide6.QtCore import SIGNAL, Qt  # noqa: E402

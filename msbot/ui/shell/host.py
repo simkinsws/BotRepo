@@ -3,7 +3,10 @@ thin compatibility shim now) and, for the customer, the QFluentWidgets window.
 
 A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the React build in a QWebEngineView:
 - hardened as the preview was: an off-the-record profile (nothing stored on disk), navigation locked to the build
-  folder, no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
+  folder, every page request checked by the profile's interceptor (M5, C-7 security review: only the build folder's own
+  files - links resolved - and data: URLs; any other local file, http(s), ws(s), ... blocked; the page itself still
+  needs LocalContentCanAccessFileUrls for its module script and stylesheet, so that setting stays at Qt's default),
+  no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
   a V8 heap cap (prepare()), and NO QWebChannel; no file chooser or picker gives the page a file: chooseFiles returns
   none in every mode and the File System Access requests are rejected (Keyboard Mapping C-7, spec 9.4);
 - page -> Python: ONE console line "MSBOT_CMD {json}" from the local page, checked by msbot/ui/command_bridge.py;
@@ -99,11 +102,25 @@ def prepare():
 
 
 def allowed(path, root):
-    """True when the local file `path` is inside the build folder `root` (None: not a local file)."""
+    """True when the local file `path` is inside the build folder `root` (None: not a local file). Both resolved: ".."
+    and symbolic links / junctions (M5: a link inside the folder never reaches outside it). Fails closed."""
     if not path:
         return False
-    p, r = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+    try:
+        p, r = (os.path.normcase(os.path.realpath(x)) for x in (path, root))
+    except (OSError, ValueError):
+        return False
     return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+
+
+def may_load(scheme, path, root):
+    """M5 (C-7 security review, release hardening): what a request of the shell's page may load - a local file inside
+    the build folder (allowed(): its HTML, scripts, styles and the Setup examples) or a data: URL (every picture the
+    bridge pushes: map previews, Keyboard Mapping icons, calibration frames; Qt WebEngine 6.12 never shows these to the
+    interceptor, kept for clarity). Every other local file and every other scheme (http(s), ws(s), blob, qrc, ...) is
+    blocked. path: the local file of a file: URL, else None."""
+    s = str(scheme or "").lower()
+    return allowed(path, root) if s == "file" else s == "data"
 
 
 def _json(obj):
@@ -193,7 +210,8 @@ def farm_block_reason(objects, controller):
 def _qt():
     from PySide6.QtCore import QObject, Qt, QTimer, QUrl
     from PySide6.QtGui import QGuiApplication
-    from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+    from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineSettings,
+                                         QWebEngineUrlRequestInterceptor)
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QVBoxLayout, QWidget
     return locals()
@@ -202,6 +220,30 @@ def _qt():
 def _classes():
     q = _qt()
     QWebEnginePage, QWidget, QObject = q["QWebEnginePage"], q["QWidget"], q["QObject"]
+
+    class RequestGuard(q["QWebEngineUrlRequestInterceptor"]):
+        """M5 (C-7 security review): the interceptor of the shell's profile - EVERY request of its page (the main
+        frame, scripts, styles, images, fetch / XHR) is checked by may_load() and blocked otherwise. Fails closed: a
+        check that raises blocks (an exception escaping here would let the request through). The blocked URLs are kept
+        in memory only (bounded); the log names the scheme, never a path."""
+
+        def __init__(self, root, parent=None):
+            super().__init__(parent)
+            self.root = os.path.abspath(root)
+            self.blocked = deque(maxlen=50)
+
+        def interceptRequest(self, info):
+            scheme = "?"
+            try:
+                u = info.requestUrl()
+                scheme = u.scheme()
+                if may_load(scheme, u.toLocalFile() if u.isLocalFile() else None, self.root):
+                    return
+                self.blocked.append(u.toString()[:300])
+            except Exception:
+                pass
+            info.block(True)
+            log.warning("React shell: a page request was blocked (%s)", scheme)
 
     class HardenedPage(QWebEnginePage):
         """Only the build folder may be shown; no new windows; console lines may carry commands; no file chooser or
@@ -269,6 +311,10 @@ def _classes():
             self.tokens, self._map_sent, self._closed = [], "-", False
             self.tick_ms = deque(maxlen=20000)                       # main-thread cost of each status push (ms)
             self.profile = q["QWebEngineProfile"](self)               # off-the-record: nothing stored on disk
+            # M5: every request of the page - only the build folder's own files and data: URLs (may_load). A child of
+            # the profile, so it outlives the profile's own teardown (the profile does not take ownership)
+            self.interceptor = RequestGuard(folder, self.profile)
+            self.profile.setUrlRequestInterceptor(self.interceptor)
             self.page = HardenedPage(self.profile, folder, self)
             s, A = self.page.settings(), q["QWebEngineSettings"].WebAttribute
             for name in ("LocalContentCanAccessRemoteUrls", "JavascriptCanOpenWindows", "JavascriptCanAccessClipboard",
