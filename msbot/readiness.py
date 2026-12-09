@@ -278,6 +278,9 @@ KEYS_NO_MAP_DATA = "Checked on a map with Smart Patrol data"
 # saved before the keys file existed, the map's own saved settings (source "map settings"; existing valid saved
 # configurations stay valid). The defaults alone ("defaults": attack 'ctrl', no potion key) never make Keys Ready.
 KEYS_SAVED_SOURCES = ("map settings", "character keys")      # session_keys.configuration_report's "source"
+# W1 fix round item 10 (M-1, owner option A): map settings count only when their keys were confirmed - the report's
+# keys_confirmed (map_settings.keys_confirmed: no field = an earlier version's file, valid; false = created by this
+# version through Save farm settings, the map-scale save or the HP potion setting, none of which confirms keys).
 KEYS_NOT_SAVED = "Keys not saved yet - check your keys and Save them"
 KEYS_MAP_UNREADABLE = "The saved settings of this map could not be read - check your keys and Save them"
 
@@ -308,6 +311,10 @@ def _keys(resolved, unreadable=False, no_data=False):
                else KEYS_MAP_UNREADABLE if str(src).startswith("unreadable") else KEYS_NOT_SAVED)
         return _item("keys", "Keys", MANDATORY, ACTION, why,
                      f"no saved keys (configuration source {src!r}): the defaults are never a confirmation", "keys")
+    if src == "map settings" and conf.get("keys_confirmed") is not True:
+        return _item("keys", "Keys", MANDATORY, ACTION, KEYS_NOT_SAVED,
+                     "the map's settings were written without a keys confirmation (keys_confirmed false): saving farm "
+                     "settings or the map scale never confirms the keys", "keys")
     fc = resolved.farm_cfg
     ev = [f"session keys {', '.join(keys)}"]
     if resolved.combat:

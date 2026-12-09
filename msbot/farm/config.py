@@ -143,8 +143,11 @@ def load_farm(profile_dir):
         return FarmConfig()
 
 
-def save_farm(profile_dir, cfg):
+def save_farm(profile_dir, cfg, extra=None):
+    """extra: fields written beside the FarmConfig values in the same atomic write (msbot.map_settings'
+    keys_confirmed); load_farm ignores them."""
     cfg.validate()
     f = Path(profile_dir) / "farm.json"; f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_name("farm.json.tmp"); tmp.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
+    data = {**asdict(cfg), **(extra or {})}
+    tmp = f.with_name("farm.json.tmp"); tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.replace(tmp, f)

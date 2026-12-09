@@ -343,6 +343,36 @@ class TestSave(_Base):
         self.assertEqual((ok, d["rev"]), (True, 1))
         self.assertEqual(len(list(CK.keys_path(self.root).parent.glob("keys.json.corrupt-*"))), 1)
 
+    def test_w1_m1_saving_the_unchanged_shown_keys_confirms_them(self):
+        """W1 fix round item 10 (M-1, owner clarification): a new customer can confirm UNCHANGED keys. keys.state shows
+        the keys in use (rev 0: nothing saved for the character); a Save of exactly those values writes the character
+        keys file, which confirms them (configuration_report: source 'character keys', keys_confirmed). Map settings
+        written by Save farm settings (map_settings.save: keys_confirmed false) never did; the Save leaves that file as
+        it is. The page offers Save without a change at rev 0 (keysPageStore saveUnchanged; keyboard-mapping-wiring)."""
+        from msbot.smart_patrol import session_keys as SK
+        mid = "100040000"
+        self.model.sp_hp_potions = False                                  # the pure defaults: attack ctrl, no potion key
+        self.c.map_id = mid
+        s = self.state()
+        self.assertEqual((s["rev"], s["attack_key"], s["hp_potion_key"], s["first_from"]), (0, "ctrl", "", "defaults"))
+        self.assertNotEqual(SK.configuration_report(self.store, mid)["source"], CK.SOURCE)
+        ok, d = self.save(attack_key=s["attack_key"], hp_potion_key=s["hp_potion_key"], hp_potion_pct=s["hp_potion_pct"])
+        self.assertEqual((ok, d["outcome"]), (True, "verified"))
+        rep = SK.configuration_report(self.store, mid)
+        self.assertEqual((rep["source"], rep["keys_confirmed"]), (CK.SOURCE, True))
+        CK.keys_path(self.root).unlink()                                  # again, over map settings that Save farm
+        self.map_file(mid, key_attack="ctrl", hp_potion_key="delete", hp_potion_pct=50.0)   # settings wrote (false)
+        self.model.sp_hp_potions = True
+        self.assertEqual(SK.configuration_report(self.store, mid)["keys_confirmed"], False)
+        s = self.state()
+        self.assertEqual((s["rev"], s["attack_key"], s["hp_potion_key"], s["first_from"]),
+                         (0, "ctrl", "delete", f"map settings {mid}"))
+        ok, d = self.save(attack_key=s["attack_key"], hp_potion_key=s["hp_potion_key"], hp_potion_pct=s["hp_potion_pct"])
+        self.assertEqual((ok, d["outcome"]), (True, "verified"))
+        rep = SK.configuration_report(self.store, mid)
+        self.assertEqual((rep["source"], rep["keys_confirmed"]), (CK.SOURCE, True))
+        self.assertFalse(MS.keys_confirmed(self.store, mid))              # the map's own file is not touched
+
 
 if __name__ == "__main__":
     unittest.main()

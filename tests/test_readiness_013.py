@@ -34,6 +34,7 @@ from msbot.smart_patrol import app_run as AR  # noqa: E402
 from msbot.ui.farm_panel import FarmPanel  # noqa: E402
 from tests import synthetic as S  # noqa: E402
 from tests.test_f13_app_wiring import FSOE, HHG1, HHG2, _Panel  # noqa: E402
+from tests.test_map_settings import saved_before_m1  # noqa: E402
 from tests.test_name_tag import name_template, scene as name_scene  # noqa: E402
 
 NOW = 1000.0
@@ -73,8 +74,8 @@ class _Store(unittest.TestCase):
 
     def resolved(self, mid=FSOE, attack="ctrl", **req):
         """app_config.resolve on complete map settings (attack ctrl, HP potion delete at 50 %)."""
-        MS.save(self.store, mid, replace(FarmConfig(), key_attack=attack, hp_potion_key="delete", hp_potion_pct=50.0),
-                source="test")
+        saved_before_m1(self.store, mid, replace(FarmConfig(), key_attack=attack, hp_potion_key="delete",
+                                                 hp_potion_pct=50.0))                    # a configured user's (M-1)
         return AC.resolve(self.store, mid, AC.RunRequest(**req), "ctrl", sorted(SCAN))
 
     def report(self, profile, **kw):
@@ -562,6 +563,29 @@ class TestKeysUnreadableReason(_Store):
         self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
 
 
+class TestKeysConfirmationAtThePanel(_Panel):
+    """W1 fix round item 10 (M-1), through the panel's real writers on a new data folder (no map settings, no keys
+    file): Save farm settings, the automatic map-scale save (FarmPanel._save_cfg, the scale code's own call) and the
+    HP potion setting (save_sp_potion) each leave Keys NOT ready; the Start's readiness refuses on Keys."""
+
+    def test_no_settings_write_confirms_the_keys(self):
+        w = self.make(); f = w.farm
+        f.cfg = replace(f.cfg, hp_potion_key="delete", hp_potion_pct=50.0)   # complete values: only Keys can block
+        writers = (("Save farm settings", lambda: self.assertTrue(f.save())),
+                   ("map-scale save", lambda: f._save_cfg(replace(f.cfg, screen_px_per_minimap_px=15.5,
+                                                                   scale_samples=5))),
+                   ("HP potion setting", lambda: self.assertTrue(f.save_sp_potion("delete", 50))))
+        for name, write in writers:
+            with self.subTest(name):
+                shutil.rmtree(MS.folder(self.store, FSOE), ignore_errors=True)   # a new data folder: nothing saved
+                self.assertFalse(MS.exists(self.store, FSOE)); self.assertFalse(CK.exists(self.store.root))
+                write()
+                self.assertTrue(MS.exists(self.store, FSOE)); self.assertFalse(MS.keys_confirmed(self.store, FSOE))
+                k = item(f.sp_readiness(), "keys")
+                self.assertEqual((k["status"], k["reason"]), (RD.ACTION, RD.KEYS_NOT_SAVED), name)
+                self.assertIn(RD.KEYS_NOT_SAVED, f._sp_not_ready(None, None), name)   # the Start refuses on Keys
+
+
 class TestKeysNeedASave(_Store):
     """W1 R-13 (owner decision 4): Keys is Ready only from SAVED keys - the character's keys file (Keyboard Mapping's
     verified keys.save) or the map's own saved settings (existing saved configurations stay valid). The defaults alone
@@ -596,9 +620,38 @@ class TestKeysNeedASave(_Store):
         self.assertTrue(rep["start_ok"])
         shutil.rmtree(CK.keys_path(self.store.root).parent)
         r = self.resolved()                                               # an earlier version's saved map settings
-        self.assertEqual(r.configuration["source"], "map settings")
+        self.assertEqual((r.configuration["source"], r.configuration["keys_confirmed"]), ("map settings", True))
         rep = self.report(development(), resolved=r)
         self.assertEqual(item(rep, "keys")["status"], RD.READY); self.assertTrue(rep["start_ok"])
+        MS.save(self.store, FSOE, replace(MS.load(self.store, FSOE)[0], scale_samples=7))   # rewritten: still valid
+        rep = self.report(development(), resolved=AC.resolve(self.store, FSOE, AC.RunRequest(), "ctrl", sorted(SCAN)))
+        self.assertEqual(item(rep, "keys")["status"], RD.READY)
+
+    def test_map_settings_written_by_this_version_never_confirm_the_keys(self):
+        """W1 fix round item 10 (M-1): a map-settings file this version created (keys_confirmed false) is not saved
+        keys, whatever it holds; the character's keys file (Keyboard Mapping's Save) is, also with the defaults."""
+        MS.save(self.store, FSOE, replace(FarmConfig(), key_attack="ctrl", hp_potion_key="delete", hp_potion_pct=50.0),
+                source="Smart Patrol settings")
+        r = AC.resolve(self.store, FSOE, AC.RunRequest(), "ctrl", sorted(SCAN))
+        self.assertEqual((r.refusal, r.configuration["source"], r.configuration["keys_confirmed"]),
+                         (None, "map settings", False))
+        rep = self.report(development(), resolved=r)
+        k = item(rep, "keys")
+        self.assertEqual((k["level"], k["status"], k["fix"], k["reason"]), (RD.MANDATORY, RD.ACTION, "keys",
+                                                                            RD.KEYS_NOT_SAVED))
+        self.assertIn("keys_confirmed false", k["evidence"])
+        self.assertFalse(rep["start_ok"]); self.assertEqual(rep["blocking"], ["keys"])
+        self.assertEqual(RD.refusal(rep)[1], "keys")
+        for conf in (dict(r.configuration, keys_confirmed=None), {k: v for k, v in r.configuration.items()
+                                                                   if k != "keys_confirmed"}):
+            k = item(self.report(development(), resolved=replace(r, configuration=conf)), "keys")
+            self.assertEqual((k["status"], k["reason"]), (RD.ACTION, RD.KEYS_NOT_SAVED))   # fails closed
+        write_keys(self.store.root, hp_potion_key="", hp_potion_pct=50.0)  # Keyboard Mapping's Save, the defaults
+        r = AC.resolve(self.store, FSOE, AC.RunRequest(hp_potions=False), "ctrl", sorted(SCAN))
+        self.assertEqual((r.configuration["source"], r.configuration["keys_confirmed"]), (CK.SOURCE, True))
+        rep = self.report(development(), resolved=r)
+        self.assertEqual((item(rep, "keys")["status"], item(rep, "keys")["reason"]), (RD.READY, "Keys set"))
+        self.assertFalse(MS.keys_confirmed(self.store, FSOE))           # the map's file itself is unchanged
 
     def test_fails_closed_and_names_an_unreadable_source(self):
         r = self.defaults()
