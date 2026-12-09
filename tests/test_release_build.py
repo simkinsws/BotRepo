@@ -4,6 +4,7 @@ recording stand-ins for PyInstaller's classes, the installer script is read as t
 its tool runner replaced. Nothing is downloaded, installed or started."""
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -581,6 +582,224 @@ class TestBuildScript(_Tmp):
                 mock.patch("urllib.request.urlopen", side_effect=AssertionError("no download")):
             problems = B.tool_problems(B.find_iscc())
         self.assertIsInstance(problems, list)
+
+
+# ------------------------------------------------------------------------------------------ --no-installer (portable)
+class PortableRun(FakeRun):
+    """FakeRun that also answers the read-only git questions of a --no-installer build: `head` for rev-parse, `status`
+    for the first `git status --porcelain` and `status_after` (when given) for the later one."""
+    HEAD = "0123456789abcdef0123456789abcdef01234567"
+
+    def __init__(self, external, head=HEAD, status="", status_after=None, **kw):
+        super().__init__(external, **kw)
+        self.head, self.status, self.status_after = head, status, status_after
+
+    def __call__(self, cmd, **kw):
+        if cmd[0] != "git":
+            return super().__call__(cmd, **kw)
+        self.calls.append((cmd, kw))
+        if cmd[1] == "rev-parse":
+            return mock.Mock(returncode=0, stdout=self.head + "\n")
+        later = len(git_calls(self, "status")) > 1 and self.status_after is not None
+        return mock.Mock(returncode=0, stdout=self.status_after if later else self.status)
+
+
+def git_calls(run, what=None):
+    return [c for c in run.calls if c[0][0] == "git" and (what is None or c[0][1] == what)]
+
+
+def record_lines(path):
+    """The file lines of bundle_sha256.txt (not the '#' lines) as (path, size, sha256)."""
+    return [tuple(ln.split("\t")) for ln in Path(path).read_text(encoding="utf-8").splitlines()
+            if not ln.startswith("#")]
+
+
+class TestPortableBuild(_Tmp):
+    """--no-installer (owner, 2026-12-10: ONE frozen portable build of 0.1.5, no installer): every gate of an internal
+    build, Inno Setup never looked up, required or run, and two records of what was built."""
+
+    def setUp(self):
+        super().setUp()
+        self.webui, self.web_out = self.t / "webui", self.t / "web_out"
+        (self.webui / "node_modules").mkdir(parents=True); (self.webui / "package.json").write_text("{}", "utf-8")
+        self.out = self.t / "out"
+
+    def portable_run(self, **kw):
+        return PortableRun({release.RB8_CATALOG: self.rb8, release.WEB_UI: self.web_out}, web_out=self.web_out, **kw)
+
+    def build(self, argv, pyinstaller=True, iscc=False, npm=True, run=None, f08=None, maps=None):
+        """Inno Setup is absent unless iscc; `find` (returned) is the stand-in of find_iscc, to prove it is unused."""
+        lines, run = [], run or self.portable_run()
+        find = mock.Mock(return_value=Path(r"C:\Inno\ISCC.exe") if iscc else None)
+        with mock.patch.object(B, "find_iscc", find), \
+                mock.patch.object(B, "pyinstaller_version", return_value=(6, 11) if pyinstaller else None), \
+                mock.patch.object(B, "find_npm", return_value=Path(r"C:\node\npm.cmd") if npm else None), \
+                mock.patch.object(B, "WEBUI", self.webui), mock.patch.object(B, "WEB_OUT", self.web_out), \
+                mock.patch.object(decisions, "F08_UI_LIBRARY_DECISION", f08), \
+                mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", maps):
+            rc = B.main(argv + ["--rb8-catalog", str(self.rb8), "--out", str(self.out)], out=lines.append, run=run)
+        return rc, "\n".join(lines), run, find
+
+    def assert_no_setup(self, run, find):
+        find.assert_not_called()
+        self.assertEqual(iscc_calls(run), [])
+        self.assertFalse([c for c in run.calls if any("ISCC" in str(x) or str(x).endswith(".iss") for x in c[0])])
+        self.assertFalse((self.out / "installer").exists())
+
+    def test_the_flag_is_documented(self):
+        self.assertEqual(B.NO_INSTALLER_HELP, "build and verify the app folder and launcher only; no Setup EXE "
+                                              "(internal, NOT FOR DISTRIBUTION)")
+        self.assertRegex(B.__doc__, r"--no-installer together with --distributable .*exit 10")
+
+    def test_every_build_step_runs_and_inno_setup_is_never_looked_up_or_run(self):
+        for iscc in (False, True):                                       # absent, or installed: never used
+            rc, text, run, find = self.build(["--no-installer"], iscc=iscc)
+            self.assertEqual(rc, 0, text)
+            self.assert_no_setup(run, find)
+            kinds = ["git " + c[0][1] if c[0][0] == "git" else "npm" if c[0][1:] == ["run", "build"] else c[0][2]
+                     for c in run.calls]
+            self.assertEqual(kinds, ["git rev-parse", "git status", "npm", "PyInstaller", "git rev-parse",
+                                     "git status"])
+            self.assertEqual([c[0] for c in git_calls(run)][:2], [["git", "rev-parse", "HEAD"],
+                                                                 ["git", "status", "--porcelain"]])   # read-only
+            self.assertTrue(all(c[1]["cwd"] == str(release.SOURCE_ROOT) for c in git_calls(run)))
+            self.assertNotIn("MISSING", text); self.assertIn("Inno Setup not needed (--no-installer)", text)
+            self.assertIn(B.PORTABLE_NOT_FOR_DISTRIBUTION, text); self.assertIn(B.NOT_FOR_DISTRIBUTION, text)
+            self.assertIn("WARNING (licence check of the bundle)", text)   # the internal licence check still ran
+            app = self.out / "dist" / B.APP_FOLDER
+            self.assertTrue((app / L.BUNDLE_DIR / "msbot/ui/web/index.html").is_file())
+            self.assertEqual(LIC.app_folder_problems(app), [])           # the notices and licence texts are there
+            shutil.rmtree(self.out)
+
+    def test_a_missing_inno_setup_is_no_refusal_but_every_other_tool_problem_is(self):
+        rc, text, run, find = self.build(["--no-installer", "--check"])
+        self.assertEqual(rc, 0, text); self.assertIn("Ready to build.", text); self.assertNotIn("MISSING", text)
+        self.assertEqual(run.calls, []); find.assert_not_called()
+        for kw, word in ((dict(pyinstaller=False), "MISSING: PyInstaller is not installed in this Python"),
+                         (dict(npm=False), "MISSING: npm (Node.js) was not found")):
+            for check in ([], ["--check"]):
+                rc, text, run, find = self.build(["--no-installer"] + check, **kw)
+                self.assertEqual(rc, 2, word); self.assertIn(word, text); self.assertNotIn("Inno Setup 6", text)
+                self.assertEqual(run.calls, []); find.assert_not_called()
+                self.assertFalse(self.out.exists())
+        shutil.rmtree(self.webui / "node_modules")
+        rc, text, run, _ = self.build(["--no-installer"])
+        self.assertEqual(rc, 2); self.assertIn("webui/node_modules is missing", text); self.assertEqual(run.calls, [])
+        with mock.patch.object(B, "pyinstaller_version", return_value=(6, 11)):
+            self.assertFalse(any("Inno Setup" in p for p in B.tool_problems(None, need_iscc=False)))
+            self.assertTrue(any("Inno Setup 6" in p for p in B.tool_problems(None)))      # the default still needs it
+            with mock.patch.object(sys, "platform", "linux"):
+                self.assertTrue(any("64-bit Python on Windows" in p for p in B.tool_problems(None, need_iscc=False)))
+        with mock.patch.object(B, "pyinstaller_version", return_value=(6, 9)):
+            self.assertTrue(any("too old" in p for p in B.tool_problems(None, need_iscc=False)))
+
+    def test_with_distributable_it_is_refused_with_its_own_code(self):
+        decided = "decided, 2026-12-10, ref"
+        for f08, maps in ((None, None), (decided, decided)):
+            for extra in ([], ["--check"]):
+                for iscc in (False, True):
+                    rc, text, run, find = self.build(["--no-installer", "--distributable"] + extra, iscc=iscc,
+                                                     f08=f08, maps=maps)
+                    self.assertEqual(rc, 10, text); self.assertIn(B.NO_INSTALLER_REFUSAL, text)
+                    self.assertEqual(run.calls, []); find.assert_not_called(); self.assertFalse(self.out.exists())
+                    self.assertNotIn(B.F08_REFUSAL, text)
+
+    def test_a_failed_gate_still_refuses_and_leaves_no_records(self):
+        """A record left by an earlier portable build must never describe a refused one."""
+        cases = [(dict(extra={"tests/test_x.py": b"x"}), 7, "failed verification"),
+                 (dict(extra={BM.NATIVE_DLL: b"not the tested binary"}), 7, "failed verification"),
+                 (dict(extra={"qfluentwidgets/__init__.pyc": b"x"}), 7, "QFluentWidgets"),
+                 (dict(collected=None), 7, "did not record where its binaries came from"),
+                 (dict(pyinstaller_rc=1), 6, "PyInstaller failed")]
+        for kw, code, word in cases:
+            self.out.mkdir(parents=True, exist_ok=True)
+            for name in (B.PORTABLE_RECORD, B.BUNDLE_HASHES):
+                (self.out / name).write_text("an earlier build", encoding="utf-8")
+            rc, text, run, find = self.build(["--no-installer"], run=self.portable_run(**kw))
+            self.assertEqual(rc, code, word); self.assertIn(word, text); self.assert_no_setup(run, find)
+            self.assertFalse((self.out / B.PORTABLE_RECORD).exists(), word)
+            self.assertFalse((self.out / B.BUNDLE_HASHES).exists(), word)
+            self.assertNotIn("portable build (NOT an installer", text)
+            shutil.rmtree(self.out)
+        with mock.patch.object(LIC, "copy_licences"):                    # the build folder without its licence texts
+            rc, text, run, find = self.build(["--no-installer"])
+        self.assertEqual(rc, 7, text); self.assertIn(f"{LIC.LICENCES_FOLDER}/", text)
+        self.assertFalse((self.out / B.PORTABLE_RECORD).exists())
+        rc, text, run, find = self.build(["--no-installer"], run=self.portable_run(npm_rc=1))
+        self.assertEqual(rc, 9); self.assertEqual(pyinstaller_calls(run), [])
+
+    def test_the_records_name_the_build_and_hash_every_file(self):
+        rc, text, run, _ = self.build(["--no-installer"])
+        self.assertEqual(rc, 0, text)
+        record = (self.out / B.PORTABLE_RECORD).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(record[0], f"INTERNAL. NOT FOR DISTRIBUTION. Not an installer. Built from {PortableRun.HEAD} "
+                                    f"(clean tree: yes), VERSION {VERSION}")
+        dist = self.out / "dist"
+        expected = sorted([p.relative_to(dist).as_posix() for p in (dist / B.APP_FOLDER).rglob("*") if p.is_file()]
+                          + [B.LAUNCHER])
+        raw = (self.out / B.BUNDLE_HASHES).read_bytes()
+        self.assertNotIn(b"\r\n", raw)                                   # LF: the tree hash is reproducible
+        rows = record_lines(self.out / B.BUNDLE_HASHES)
+        self.assertEqual([r[0] for r in rows], expected)                 # every file, sorted, nothing else
+        self.assertIn(f"{B.APP_FOLDER}/{B.NOTICES}", expected); self.assertIn(B.LAUNCHER, expected)
+        self.assertIn(f"{B.APP_FOLDER}/{L.APP_EXE}", expected)
+        for rel, size, digest in rows:
+            data = (dist / rel).read_bytes()
+            self.assertEqual((int(size), digest), (len(data), hashlib.sha256(data).hexdigest()), rel)
+        file_lines = [ln for ln in raw.decode("utf-8").splitlines() if not ln.startswith("#")]
+        tree = hashlib.sha256("".join(ln + "\n" for ln in file_lines).encode("utf-8")).hexdigest()
+        last = raw.decode("utf-8").splitlines()[-1]
+        self.assertEqual(last, f"# tree ({len(rows)} files): {tree}")
+        self.assertIn(f"Bundle: {len(rows)} files, tree SHA-256 {tree} ({B.BUNDLE_HASHES}).", record)
+        for shown in (self.out / B.PORTABLE_RECORD, self.out / B.BUNDLE_HASHES, dist / B.APP_FOLDER, dist / B.LAUNCHER,
+                      f"tree SHA-256 {tree}"):
+            self.assertIn(str(shown), text)
+        self.assertNotIn("installer:", text)
+
+    def test_the_clean_tree_record_is_honest(self):
+        def first_line(run):
+            rc, text, _, _ = self.build(["--no-installer"], run=run)
+            self.assertEqual(rc, 0, text)
+            lines = (self.out / B.PORTABLE_RECORD).read_text(encoding="utf-8").splitlines()
+            shutil.rmtree(self.out)
+            return lines[0], lines[1]
+        head = PortableRun.HEAD
+        line, note = first_line(self.portable_run(status=" M msbot/x.py\n?? new.txt\n"))
+        self.assertIn(f"Built from {head} (clean tree: no)", line)
+        self.assertEqual(note, "Changed or untracked entries (git status --porcelain): 2 before, 2 after the build.")
+        line, note = first_line(self.portable_run(status="", status_after=" M msbot/x.py\n"))   # changed meanwhile
+        self.assertIn("(clean tree: no)", line); self.assertIn("0 before, 1 after", note)
+        line, _ = first_line(self.portable_run(head="not a commit"))
+        self.assertIn("Built from an unknown commit (clean tree: unknown)", line)
+        line, _ = first_line(self.fake_run_without_git_answers())
+        self.assertIn("Built from an unknown commit (clean tree: unknown)", line)
+        base = self.portable_run()
+
+        def no_git(cmd, **kw):
+            if cmd[0] == "git":
+                raise FileNotFoundError(2, "git")
+            return base(cmd, **kw)
+        line, _ = first_line(no_git)
+        self.assertIn("(clean tree: unknown)", line)
+        other = "f" * 40
+        self.assertEqual(B.revision_record((head, 0), (other, 0)),
+                         (head, "no", [f"HEAD changed during the build: {head} before, {other} after."]))
+        self.assertEqual(B.revision_record((head, 0), (head, 0)), (head, "yes", []))
+        self.assertEqual(B.revision_record((head, 0), (head, None))[1], "unknown")
+
+    def fake_run_without_git_answers(self):
+        """The plain FakeRun: a git question gets a Mock, not text."""
+        return FakeRun({release.RB8_CATALOG: self.rb8, release.WEB_UI: self.web_out}, web_out=self.web_out)
+
+    def test_the_default_build_asks_no_git_and_writes_no_record(self):
+        rc, text, run, find = self.build([], iscc=True)
+        self.assertEqual(rc, 0, text); find.assert_called_once_with(); self.assertEqual(len(iscc_calls(run)), 1)
+        self.assertEqual(git_calls(run), [])
+        self.assertFalse((self.out / B.PORTABLE_RECORD).exists()); self.assertFalse((self.out / B.BUNDLE_HASHES).exists())
+        self.assertIn(f"MS Farm Bot {VERSION}: release build (build)", text)
+        rc, text, run, find = self.build([])                             # and it still needs Inno Setup
+        self.assertEqual(rc, 2); self.assertIn("MISSING: Inno Setup 6 (ISCC.exe) was not found", text)
+        self.assertEqual(run.calls, [])
 
 
 # ------------------------------------------------------------------------------------------ entry point and launcher
