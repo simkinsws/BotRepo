@@ -510,6 +510,15 @@ test("W1 fix round item 9 (B-1): no customer text promises F12 at any time; it s
   assert.match(src("screens/farming.tsx"), /The F12 key does the same during a run\./);
 });
 
+test("W1 owner item 1: Monsters never opens the developer calibration panel in a customer build", () => {
+  const m = src("screens/monsters.tsx");
+  assert.match(m, /\{!release && <ActionButton label="Open calibration" icon=\{ScanSearch\} cmd="calib\.open" \/>\}/);
+  assert.equal((m.match(/cmd="calib\.open"/g) ?? []).length, 1, "the panel only on the development branch");
+  assert.match(m, /<ActionButton label="Open Monster Wizard" icon=\{Wand2\} cmd="monster\.open" \/>/);
+  assert.match(m, /record it again with the Monster Wizard/);
+  assert.match(src("screens/index.tsx"), /<MonstersScreen d=\{d\} nearby=\{nearby\} release=\{release\} \/>/);
+});
+
 test("W1 R-10: Settings 'Calibrate character...' opens the setup at the head step in a customer build; the panel in development", () => {
   const s = src("screens/settings.tsx");
   assert.match(s, /\{release\s*\? <ActionButton label="Calibrate character\.\.\." icon=\{UserRound\} cmd="onboarding\.open" args=\{\{ step: "appearance" \}\} \/>\s*: <ActionButton label="Calibrate character\.\.\." icon=\{UserRound\} cmd="calib\.open" \/>\}/);
