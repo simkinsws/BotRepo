@@ -7,7 +7,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { Info, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { CtlCtx, EstopBar, EstopButton, F12_TEXT, ResetEstopButton, makeCtl } from "@/components/controls";
-import { Dot } from "@/components/common";
+import { Dot, TONE_TEXT } from "@/components/common";
 import { PromptHost } from "@/components/PromptHost";
 import { Toaster } from "@/components/Toaster";
 import { FreshPill, MapPreviewCard, StaleBanner, freshness } from "@/components/status";
@@ -21,7 +21,7 @@ import "./styles/appShell.css";
 import AccountScreens, { AccountPanel } from "./screens/account";
 import { MapChooser } from "./screens/chooser";
 import { CompactDashboard, FullDashboard } from "./screens/dashboard";
-import { fromSnapshot, mapText } from "./screens/dashboard-model";
+import { fromSnapshot, gameFooter, mapText } from "./screens/dashboard-model";
 import { MiniView } from "./screens/mini";
 import { NAV, SCREENS, SETTINGS_NAV, Screen, isScreen, type PageKey } from "./screens";
 import Onboarding from "./screens/onboarding";
@@ -47,7 +47,7 @@ function Waiting() {
 function ModalFooter({ latched }: { latched: boolean }) {
   return (
     <div className="flex items-center justify-end gap-2">
-      <span className="flex min-w-0 items-center gap-1.5 truncate text-[12px] font-medium text-warning"><Info className="size-3.5 shrink-0" /><span className="truncate">{F12_TEXT}</span></span>
+      <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-warning"><Info className="size-3.5 shrink-0" /><span>{F12_TEXT}</span></span>
       {latched ? <ResetEstopButton small label="Reset e-stop" className="shrink-0" /> : <EstopButton small className="shrink-0" />}
     </div>
   );
@@ -116,11 +116,11 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         <div className="app-shell__sidebar-info text-foreground">
           <AccountPanel />
           <div className="app-shell__connection-card">
-            <Dot tone={snap.view.capturing ? "ok" : "idle"} />
+            <Dot tone={gameFooter(snap).tone} />
             <div>
-              <div className={cn("text-[12.5px] font-semibold", snap.view.capturing ? "text-success" : "text-muted")}>
-                Game: {snap.view.capturing ? "Connected" : "Not connected"}</div>
-              <div className="text-[11px] text-faint">{app?.version ? `Version ${app.version}` : "Live from the bot"}</div>
+              <div className={cn("text-[12.5px] font-semibold", gameFooter(snap).tone === "idle" ? "text-muted" : TONE_TEXT[gameFooter(snap).tone])}>
+                {gameFooter(snap).text}</div>
+              <div className="text-[11px] text-faint">{app?.version ? `Version ${app.version}` : "Status from the bot"}</div>
             </div>
           </div>
         </div>

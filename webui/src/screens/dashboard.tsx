@@ -13,9 +13,11 @@ import { ActionButton, EstopButton, F12Notice, ResetEstopButton, StartStop, useC
 import { AreaBar, FreshPill, MapPreviewCard, StatChips, type Fresh } from "@/components/status";
 import { cn } from "@/lib/utils";
 import type { MapPayload, ReceivedSnapshot, Tone } from "@/bridge/types";
+import { usePages } from "@/bridge/hooks";
 import { LEVEL_TONE, mapText, type Model, type Tile } from "./dashboard-model";
 import { UNKNOWN, statsView } from "./dashboard/stats";
-import { resetDash, useDash } from "./dashboard/use-dash";
+import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
+import { useReadiness } from "./dashboard/use-readiness";
 
 const HERO: Record<Tone, string> = {
   ok: "border-success/35 bg-[linear-gradient(135deg,rgba(34,197,94,0.14),rgba(17,23,35,0.0)_55%)]",
@@ -148,9 +150,10 @@ function LiveActivity({ log, compact }: { log: Model["log"]; compact?: boolean }
 }
 
 /* F-15 session statistics: the app's "dash" channel (msbot/ui/dashboard_commands.py). Unknown shows "—", a bound or a
-   range exactly as the app reports it; nothing is estimated here (screens/dashboard/stats.ts). HP is the HP tile. */
-function SessionStats({ compact }: { compact?: boolean }) {
-  const d = useDash(); const v = statsView(d);
+   range exactly as the app reports it; nothing is estimated here (screens/dashboard/stats.ts). HP is the HP tile; MP is
+   the status snapshot's MP reading (G2). A silent channel shows the figures dimmed with their age, never blanked (G9). */
+function SessionStats({ compact, mp }: { compact?: boolean; mp: Tile | null }) {
+  const d = useDash(); const v = statsView(d, mp, useDashSilence());
   return (
     <Card className={compact ? "px-3 py-2" : "p-4"}>
       <div className={cn("flex items-center gap-2 font-semibold", compact ? "mb-1 text-[13px]" : "mb-2 text-[15px]")}>
@@ -163,7 +166,8 @@ function SessionStats({ compact }: { compact?: boolean }) {
           </button>
         )}
       </div>
-      <div className={cn("grid gap-x-3 gap-y-0.5", compact ? "grid-cols-3 text-[11.5px]" : "grid-cols-2 text-[12.5px]")}>
+      <div className={cn("grid gap-x-3 gap-y-0.5", compact ? "grid-cols-3 text-[11.5px]" : "grid-cols-2 text-[12.5px]",
+        v.stale && "opacity-45 grayscale")}>
         {v.rows.map((r) => (
           <div key={r.key} className="flex min-w-0 justify-between gap-2" title={[r.title, r.why].filter(Boolean).join(" - ") || undefined}>
             <span className="truncate text-muted">{r.label}</span>
@@ -195,7 +199,8 @@ function HeaderActions({ lab, changeMap }: { lab: boolean; changeMap: boolean })
 
 export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
   const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
-  const { mapName, setupNote } = mapText(snap); const latched = !!ctl?.latched;
+  const { mapName, setupNote } = mapText(snap, usePages()?.settings?.profile); const latched = !!ctl?.latched;
+  const ready = useReadiness(snap);                // G10: asked when the situation changes (M1), not via the wizard (m3)
   return (
     <div className="flex flex-col gap-2.5 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -215,6 +220,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
             <div className="min-w-0">
               <div className={cn("text-[19px] font-bold leading-tight tracking-tight", headText(s.tone))}>{s.title}</div>
               <div className="text-[12.5px] text-muted">{s.detail}</div>
+              {ready && <div className="text-[12.5px] text-muted">{ready}</div>}
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -247,7 +253,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
         </Card>
       </div>
 
-      <SessionStats compact />
+      <SessionStats compact mp={s.mp} />
 
       <div className="grid gap-2.5 min-[700px]:grid-cols-2">
         <SwitchRow icon={Eye} title="Detection overlay" caption="Status HUD on the game window: state, target, monsters seen, picture age, HP and MP. No markers on the game picture."
@@ -268,7 +274,8 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
 
 export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, release }: DashboardProps) {
   const ctl = useCtl(); const [advanced, setAdvanced] = useState(false);
-  const { mapName, setupNote } = mapText(snap); const latched = !!ctl?.latched;
+  const { mapName, setupNote } = mapText(snap, usePages()?.settings?.profile); const latched = !!ctl?.latched;
+  const ready = useReadiness(snap);                // G10: asked when the situation changes (M1), not via the wizard (m3)
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4 min-[1100px]:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -292,6 +299,7 @@ export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, 
                 <div>
                   <div className={cn("text-[24px] font-bold leading-tight tracking-tight", headText(s.tone))}>{s.title}</div>
                   <div className="text-[14px] text-muted">{s.detail}</div>
+                  {ready && <div className="text-[14px] text-muted">{ready}</div>}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -338,7 +346,7 @@ export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, 
             <div className="mb-3 flex items-center gap-2 text-[15px] font-semibold"><Map className="size-[18px] text-primary" />Current map</div>
             <MapPreviewCard info={snap.map_preview} data={mapData} height={170} />
           </Card>
-          <SessionStats />
+          <SessionStats mp={s.mp} />
           <Card className="p-4">
             <div className="mb-2 flex items-center gap-2 text-[15px] font-semibold"><Activity className="size-[18px] text-primary" />Live activity</div>
             <LiveActivity log={s.log} />

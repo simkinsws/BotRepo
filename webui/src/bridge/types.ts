@@ -5,7 +5,8 @@ export type Tone = "ok" | "info" | "warn" | "bad" | "idle";
 
 /* ---------------------------------------------------------------- status snapshot (window.__msbotSnapshot) */
 export interface Area { left: number | null; right: number | null; x: number | null }
-export interface PyTile { key: string; title: string; value: string; tone: Tone; sub: string; progress: number | null }
+export interface PyTile { key: string; title: string; value: string; tone: Tone; sub: string; progress: number | null;
+  kind?: "fresh" | "stale" | "unavailable" | "paused" | "" }     // display honesty G1: a reading's state (HP, MP, Monsters)
 export interface MapIdentity {
   client: string; id: string | null; label: string | null; status: string; reason: string; geometry: string | null;
 }
@@ -20,7 +21,10 @@ export interface Snapshot {
   settings_map?: { id: string; label: string } | null;                       // whose farm values the bot holds
   log: [string, string, string][];
   view: { headline: string; tone: Tone; detail: string; farming: boolean; capturing: boolean; tiles: PyTile[];
-          stats: [string, string][]; advanced: [string, string][]; estop: string };
+          stats: [string, string][]; advanced: [string, string][]; estop: string;
+          kind?: string;            // display honesty G5: idle / connecting / ready / running / paused_focus / checking /
+                                    // stopped / stopped_safety / key_pending / estop
+          mp?: PyTile | null };     // display honesty G1 / G2: the MP reading (same rules as the HP tile)
 }
 /* the page adds the receive time (wall clock ms) */
 export type ReceivedSnapshot = Snapshot & { recv: number };
