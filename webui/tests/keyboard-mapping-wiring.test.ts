@@ -85,6 +85,31 @@ test("route: its own sidebar entry 'Keyboard Mapping'; the screen reads its own 
   assert.match(c["keyboard screen"], /^<KeysEditorHost\[variant=page\]>/);
 });
 
+test("developer-only pages (owner, 2026-12-10): no Monsters entry in a customer build; development keeps it", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const n = JSON.parse(c["nav by build"]) as { release: string[]; development: string[]; devOnly: string[] };
+  assert.deepEqual(n.devOnly, ["monsters"]);
+  assert.ok(!n.release.includes("monsters"), "no Monsters entry in a customer build");
+  assert.deepEqual(n.development, n.release.slice(0, 2).concat(["monsters"], n.release.slice(2)), "development: unchanged");
+  for (const k of ["dashboard", "farming", "maps", "keyboard", "alerts", "logs", "diagnostics"]) assert.ok(n.release.includes(k), k);
+  const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /<nav className="app-shell__nav">\{navFor\(release\)\.map\(navItem\)\}<\/nav>/);
+  // a page request for a developer-only page (?page=monsters, or a page chosen before the app info arrived) shows the Dashboard
+  assert.match(app, /const page: PageKey = release && devOnly\(chosen\) \? "dashboard" : chosen;/);
+  assert.doesNotMatch(app, /NAV\.map/);
+  // no other customer entry to the Monster Wizard: its only button is on the Monsters page
+  // (scan of every shipped source; the Monsters page itself, the calibration / Monster Wizard screens and the previews
+  // are the developer side)
+  const root = new URL("../src/", import.meta.url);
+  const walk = (d: URL): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(new URL(`${e.name}/`, d)) : [new URL(e.name, d).pathname]);
+  const files = walk(root).filter((p) => /\.tsx?$/.test(p) && !/\/preview\/|\/screens\/calibration\/|\/screens\/monsters\.tsx$/.test(p));
+  assert.ok(files.length > 50, `${files.length} sources scanned`);
+  for (const p of files) assert.doesNotMatch(fs.readFileSync(decodeURIComponent(p).replace(/^\/([A-Za-z]:)/, "$1"), "utf8"),
+    /cmd="monster\.open"|"monster\.open"|setPage\("monsters"\)/, p);
+});
+
 test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys question; no old selects, no old Save", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
