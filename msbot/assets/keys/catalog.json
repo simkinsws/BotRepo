@@ -1,0 +1,246 @@
+{
+ "version": "items.3",
+ "provisional": "PROVISIONAL (Keyboard Mapping C-3, 2026-12-09): copied from the KM preview (ms/v1-015-km-page 9ded6aa). C-6 replaces the entries with the owner's list and adds the icons; until then 'icon' names a placeholder glyph of the page (components/icons.tsx), never a game image.",
+ "items": [
+  {
+   "n": 1,
+   "id": "attack",
+   "name": "Attack",
+   "kind": "function",
+   "icon": "sword",
+   "suggests": "attack",
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 2,
+   "id": "jump",
+   "name": "Jump",
+   "kind": "function",
+   "icon": "jump",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 3,
+   "id": "pick_up",
+   "name": "Pick up",
+   "kind": "function",
+   "icon": "hand",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 4,
+   "id": "npc_chat",
+   "name": "NPC / Chat",
+   "kind": "function",
+   "icon": "chat",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 5,
+   "id": "item_inventory",
+   "name": "Item inventory",
+   "kind": "function",
+   "icon": "backpack",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 6,
+   "id": "skill_window",
+   "name": "Skill window",
+   "kind": "function",
+   "icon": "book",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 7,
+   "id": "red_potion",
+   "name": "Red Potion",
+   "kind": "potion",
+   "icon": "potion-red",
+   "suggests": "hp_potion",
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 8,
+   "id": "orange_potion",
+   "name": "Orange Potion",
+   "kind": "potion",
+   "icon": "potion-orange",
+   "suggests": "hp_potion",
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 9,
+   "id": "white_potion",
+   "name": "White Potion",
+   "kind": "potion",
+   "icon": "potion-white",
+   "suggests": "hp_potion",
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 10,
+   "id": "blue_potion",
+   "name": "Blue Potion",
+   "kind": "potion",
+   "icon": "potion-blue",
+   "suggests": "mp_potion",
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 11,
+   "id": "mana_elixir",
+   "name": "Mana Elixir",
+   "kind": "potion",
+   "icon": "potion-purple",
+   "suggests": "mp_potion",
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 12,
+   "id": "lucky_seven",
+   "name": "Lucky Seven",
+   "kind": "skill",
+   "icon": "skill-burst",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 13,
+   "id": "double_stab",
+   "name": "Double Stab",
+   "kind": "skill",
+   "icon": "skill-ice",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": true
+  },
+  {
+   "n": 14,
+   "id": "dark_sight",
+   "name": "Dark Sight",
+   "kind": "skill",
+   "icon": "skill-swirl",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 15,
+   "id": "haste",
+   "name": "Haste",
+   "kind": "buff",
+   "icon": "skill-flame",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 16,
+   "id": "claw_booster",
+   "name": "Claw Booster",
+   "kind": "buff",
+   "icon": "skill-shield",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 17,
+   "id": "other_skill",
+   "name": "Other skill",
+   "kind": "skill",
+   "icon": "zap",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 18,
+   "id": "other_buff",
+   "name": "Other buff",
+   "kind": "buff",
+   "icon": "sparkles",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 19,
+   "id": "other_potion",
+   "name": "Other potion",
+   "kind": "potion",
+   "icon": "flask",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  },
+  {
+   "n": 20,
+   "id": "elixir",
+   "name": "Elixir",
+   "kind": "other",
+   "icon": "potion-gold",
+   "suggests": null,
+   "clients": [
+    "cosmic"
+   ],
+   "retired": false
+  }
+ ]
+}

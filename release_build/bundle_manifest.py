@@ -77,9 +77,11 @@ ENTRIES = (
           why="map geometry (incl. msbot.map_import's source/imported/<id>/), its WZ enrichment, names and titles: "
               "msbot.geometry_catalog.ROOT, msbot.map_names.ROOT"),
     Entry("msbot/assets", ("lie_detector_header.png", "icons/lucide/*.svg", "icons/lucide/LICENSE",
-                           "stats/exp_label.png", "stats/lv_label.png", "stats/glyphs.json"),
+                           "stats/exp_label.png", "stats/lv_label.png", "stats/glyphs.json",
+                           "keys/catalog.json", "keys/layout.json"),
           why="Lie Detector template (perception.verification.TEMPLATE), Lucide icons (ui.modern.icons.DIR), R5 status-bar "
-              "statistics templates and glyphs (perception.stats.ASSETS)"),
+              "statistics templates and glyphs (perception.stats.ASSETS), the Keyboard Mapping item catalog and layout "
+              "table (character_keys.catalog / layout; provisional until C-6)"),
     Entry(NATIVE_DLL, why="native R-B8 pre-pass (perception.native_match.DLL), SHA-256 pinned", pinned_sha256=True),
     Entry(release.RB8_CATALOG, ("[0-9]*/meta.json", "[0-9]*/*.png"), source=EXTERNAL,
           why="R-B8 monster catalog: rb8.diagnostics.default_catalog() in a frozen build"),
