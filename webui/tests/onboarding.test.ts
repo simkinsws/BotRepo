@@ -481,6 +481,10 @@ test("W1 U-3 / R-11: the Map step offers Connect and the manual minimap card whe
   assert.match(gate, /const connect = ctl && !ctl\.connected && !ctl\.farming;/);
   assert.match(gate, /\{connect && <Button size="sm" variant="primary" icon=\{Plug\} onClick=\{ctl\.toggleConn\}>Connect<\/Button>\}/);
   assert.match(gate, /icon=\{RotateCcw\} onClick=\{\(\) => void open\(\)\}>Retry<\/Button>/);
+  // fix round item 3: the reason's own full stop is dropped, so "...on. Connect", never "...on.. Connect"
+  assert.match(gate, /The picture could not be taken: \{\(st\.detail \?\? ""\)\.replace\(\/\[\.\\s\]\+\$\/, ""\)\}\. Connect to the game/);
+  const reason = "Connect to the game first (Connect on the Dashboard) so there is a frame to calibrate on.";
+  assert.equal(`${reason.replace(/[.\s]+$/, "")}. Connect`, "Connect to the game first (Connect on the Dashboard) so there is a frame to calibrate on. Connect");
   assert.match(ch, /If your minimap is open in the game but the bot does not find it, show the bot where it is\./);
   assert.match(ch, /The minimap was not found automatically\. Show the bot where it is\./);
 });

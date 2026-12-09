@@ -59,10 +59,11 @@ function SessionGate({ st, open, children }: { st: Open; open: () => Promise<voi
   if (st.state === "refused") {
     // U-3 (W1): the existing Connect action right here while the game is not connected (no auto-connect: the user's
     // click, the Game connection step's own command); then Retry takes the picture
+    // W1 fix round, owner item 3: the app's reason ends with its own full stop ("...on."): dropped here, so one stop
     const connect = ctl && !ctl.connected && !ctl.farming;
     return (
       <div className="ob-stack">
-        <Note tone="warning">The picture could not be taken: {st.detail}. Connect to the game (Game connection step), stop farming, then try again.</Note>
+        <Note tone="warning">The picture could not be taken: {(st.detail ?? "").replace(/[.\s]+$/, "")}. Connect to the game (Game connection step), stop farming, then try again.</Note>
         <div className="ob-row">
           {connect && <Button size="sm" variant="primary" icon={Plug} onClick={ctl.toggleConn}>Connect</Button>}
           <Button size="sm" variant="secondary" icon={RotateCcw} onClick={() => void open()}>Retry</Button>
