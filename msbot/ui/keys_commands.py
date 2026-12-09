@@ -7,8 +7,11 @@ rule; then each checks its own arguments. Nothing here presses a key. The import
 only commands that take a picture or open a dialog; keys.scan (C-9, D-4) is NOT part of this package.
 
 - keys.catalog {}: pushes (channel "keys_catalog") the layout table (ansi104.1: the 103 codes in wire order, F12 never
-  a cell), the item catalog, both versions, the backend-name -> code table and the D-7 label rule. Both are PROVISIONAL
-  until C-6 (msbot/assets/keys). Python is the single source the page encodes with.
+  a cell), the item catalog, both versions, the backend-name -> code table and the D-7 label rule. The layout table is
+  PROVISIONAL; the catalog is C-6's (msbot/assets/keys). Each item carries `art`: its original game icon as a PNG data
+  URL from the verified icon pack (character_keys.icon_art, read once per process), or null (no pack, a missing file,
+  a wrong hash: the page's generic icon). ONE push: 1,197,853 script characters, 1,010,170 of them art (measured
+  2026-12-09; below B64_MAX). Python is the single source the page encodes with.
 - keys.state {}: pushes (channel "keys_state") the stored set as read from disk (msbot.character_keys.stored_set: rev 0 /
   -1 / n, roles, items with marks, stamps, calibration_changed), for rev 0 the keys in use today with their source
   (first_from), whether this data folder has a character profile, the role statuses, the allowed / fixed / reserved keys,
@@ -498,15 +501,16 @@ class KeysCommands:
     # ------------------------------------------------------------------ commands
     def keys_catalog(self, a):
         _no_args(a)
-        lay, cat = CK.layout(), CK.catalog()
+        lay, cat, art = CK.layout(), CK.catalog(), CK.icon_art()
+        items = [dict(x.to_json(), art=art.get(x.art) if x.art else None) for x in cat.items]
         self.ctx.push(CATALOG_CHANNEL, {
             "layout": {"version": lay.version, "codes": list(lay.codes)},
-            "catalog": {"version": cat.version, "items": [x.to_json() for x in cat.items]},
+            "catalog": {"version": cat.version, "items": items},
             "codes": dict(CK.BACKEND_CODE), "reserved": list(RESERVED_KEYS),
             "attack_label": {"functions": sorted(CK.ATTACK_LABEL_FUNCTIONS), "kinds": sorted(CK.ATTACK_LABEL_KINDS),
                              "skill_advisory": CK.ATTACK_SKILL_ADVISORY},
-            "provisional": True})
-        return f"catalog sent ({lay.version}, {cat.version})"
+            "provisional": bool(cat.provisional)})
+        return f"catalog sent ({lay.version}, {cat.version}, {sum(1 for x in items if x['art'])} icons)"
 
     def keys_state(self, a):
         _no_args(a)

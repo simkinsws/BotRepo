@@ -21,6 +21,7 @@ from msbot.ui.shell import host as H
 
 LAY, CAT = CK.layout(), CK.catalog()
 N = {x.id: x.n for x in CAT.items}
+LUCKY7, HASTE, DEX = "skill_4001344", "skill_4101004", "consume_2002000"    # C-6: Lucky Seven, Haste, an "other" item
 
 
 def items(**cells):
@@ -104,16 +105,41 @@ class TestRegistration(_Base):
 class TestCatalog(_Base):
     def test_the_single_source_the_page_encodes_with(self):
         r = self.cmd("keys.catalog"); self.assertTrue(r["ok"], r)
-        self.assertNotIn("items", r["detail"].replace("items.3", ""))              # pushed, never in the logged reply
+        self.assertEqual(r["detail"], "catalog sent (ansi104.1, items.4, 871 icons)")  # pushed, never in the reply
         p = self.last(KC.CATALOG_CHANNEL)
         self.assertEqual(p["layout"], {"version": "ansi104.1", "codes": list(LAY.codes)})
         self.assertEqual(len(p["layout"]["codes"]), 103); self.assertNotIn("F12", p["layout"]["codes"])
-        self.assertEqual(p["catalog"]["version"], "items.3")
+        self.assertEqual(p["catalog"]["version"], "items.4")
         self.assertEqual([x["id"] for x in p["catalog"]["items"]], [x.id for x in CAT.items])
         self.assertEqual(p["codes"], CK.BACKEND_CODE); self.assertEqual(p["reserved"], ["F12"])
         self.assertEqual(p["attack_label"]["functions"], ["attack"]); self.assertEqual(p["attack_label"]["kinds"], ["skill"])
-        self.assertTrue(p["provisional"])
+        self.assertFalse(p["provisional"])
         json.dumps(p)
+
+    def test_each_item_carries_its_verified_original_icon(self):
+        """C-6: `art` is the item's PNG from the verified pack as a data URL, or null (a generic or retired entry: the
+        page's generic icon). The whole catalog is ONE push, measured here against the picture limit."""
+        self.cmd("keys.catalog")
+        items = self.last(KC.CATALOG_CHANNEL)["catalog"]["items"]
+        art = CK.icon_art()
+        for x, y in zip(items, CAT.items):
+            self.assertEqual(x["art"], art[y.art] if y.art else None, y.id)
+            self.assertEqual({k: v for k, v in x.items() if k != "art"}, y.to_json())
+        self.assertEqual(sum(1 for x in items if x["art"]), 871)
+        self.assertTrue(all(x["art"].startswith("data:image/png;base64,") for x in items if x["art"]))
+        self.assertEqual([x["id"] for x in items if not x["art"] and not x["retired"]],
+                         ["other_skill", "other_buff", "other_potion"])
+        size = len(H.push_js(KC.CATALOG_CHANNEL, self.last(KC.CATALOG_CHANNEL)))
+        self.assertLess(size, KC.B64_MAX)                       # measured 2026-12-09: 1,197,853 characters
+
+    def test_without_the_pack_every_item_has_no_art_and_nothing_fails(self):
+        """A missing pack (or file, or hash): the same catalog, `art` null everywhere it is missing, no error."""
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(CK, "icon_art", lambda: CK.load_icon_art(d / "no_icons")):
+            r = self.cmd("keys.catalog")
+        self.assertEqual((r["ok"], r["detail"]), (True, "catalog sent (ansi104.1, items.4, 0 icons)"))
+        items = self.last(KC.CATALOG_CHANNEL)["catalog"]["items"]
+        self.assertEqual(([x["id"] for x in items], {x["art"] for x in items}), ([x.id for x in CAT.items], {None}))
 
 
 class TestState(_Base):
@@ -156,11 +182,24 @@ class TestState(_Base):
             self.assertNotIn("never uses skills", r["when"])
 
     def test_a_stored_file(self):
-        self.assertEqual(self.save(attack_key="z", items=items(KeyZ="lucky_seven"))[1]["outcome"], "verified")
+        self.assertEqual(self.save(attack_key="z", items=items(KeyZ=LUCKY7))[1]["outcome"], "verified")
         s = self.state()
-        self.assertEqual((s["rev"], s["attack_key"], s["items"], s["first_from"]), (1, "z", {"KeyZ": "lucky_seven"},
+        self.assertEqual((s["rev"], s["attack_key"], s["items"], s["first_from"]), (1, "z", {"KeyZ": LUCKY7},
                                                                                     "defaults"))
         self.assertEqual(s["differs"], [])
+
+    def test_an_unknown_or_retired_label_reaches_the_page_unchanged(self):
+        """Owner requirement (C-6): an id this catalog does not know (another client's or a newer catalog) or a retired
+        one is pushed as stored, marked, and the file is not rewritten by keys.state."""
+        p = CK.keys_path(self.root); p.parent.mkdir(parents=True)
+        stored = {"KeyA": "classic_skill_1001", "KeyS": "lucky_seven", "KeyD": LUCKY7}
+        p.write_text(json.dumps({"schema": 1, "rev": 2, "attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": 50,
+                                 "layout": "ansi104.1", "catalog": "items.99", "items": stored}), "utf-8")
+        raw = p.read_bytes()
+        s = self.state()
+        self.assertEqual((s["rev"], s["items"]), (2, stored))
+        self.assertEqual(s["marks"], {"KeyA": "no_longer_available", "KeyS": "no_longer_available"})
+        self.assertEqual(p.read_bytes(), raw)
 
     def test_unreadable_is_rev_minus_one_with_the_page_text(self):
         p = CK.keys_path(self.root); p.parent.mkdir(parents=True); p.write_bytes(b'{"schema": 1, "rev": 0}')
@@ -235,9 +274,11 @@ class TestSave(_Base):
     def test_p0_refusals_write_nothing(self):
         cases = [({"items": [0] * 102}, "items"), ({"layout": "ansi104.0"}, "version"), ({"attack_key": "left"}, "keys"),
                  ({"items": items(ControlLeft="red_potion")}, "attack_label_potion"),
-                 ({"items": items(ControlLeft="haste")}, "attack_label_buff"),
+                 ({"items": items(ControlLeft=HASTE)}, "attack_label_buff"),
                  ({"items": items(ControlLeft="pick_up")}, "attack_label_function"),
-                 ({"items": items(ControlLeft="elixir")}, "attack_label_other"),
+                 ({"items": items(ControlLeft="function_14")}, "attack_label_function"),     # an owner-named label
+                 ({"items": items(ControlLeft=DEX)}, "attack_label_other"),
+                 ({"items": items(ControlLeft="haste")}, "items"),              # retired: never on the wire
                  ({"attack_key": "alt", "items": items(AltLeft="attack")}, "configuration")]
         for kw, code in cases:
             ok, d = self.save(**kw)
@@ -245,7 +286,7 @@ class TestSave(_Base):
         a = args(); a["extra"] = 1
         d = json.loads(self.cmd("keys.save", a)["detail"]); self.assertEqual(d["code"], "arguments")
         self.assertFalse(CK.keys_path(self.root).parent.exists())
-        for kw in ({"items": items(ControlLeft="lucky_seven")}, ):              # D-7 (c): a skill label is accepted
+        for kw in ({"items": items(ControlLeft=LUCKY7)}, ):                     # D-7 (c): a skill label is accepted
             self.assertTrue(self.save(**kw)[0])
 
     def test_no_character_profile_and_a_running_farm(self):
