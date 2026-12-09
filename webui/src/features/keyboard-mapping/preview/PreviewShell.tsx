@@ -10,9 +10,9 @@ import {
 import { DsScope } from "@/components/ui/ds-scope";
 import { tip } from "@/components/ui/ds-context";
 import { NavItem } from "@/components/ui/nav-item";
+import { ProductMark } from "@/components/ui/product-mark";
 import { SelectInput } from "@/components/ui/select";
 import { KeyboardMappingPage } from "../KeyboardMappingPage";
-import { ProductMark } from "../components/icons";
 import { type PreviewFixture, PREVIEW_STATES } from "./fixtures";
 import { MOCK_SAVES, type MockPicture, type MockSave } from "./mockData";
 import { WizardKeysPreview } from "./WizardKeysPreview";

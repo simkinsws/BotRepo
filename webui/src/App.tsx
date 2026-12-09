@@ -1,16 +1,23 @@
 /* The app shell: phase (account / map chooser / main), window layout (Full / Compact / Mini), sidebar navigation, the
    modal and the toasts. All data comes from the bridge (src/bridge); nothing here decides what the bot may do (the
-   account phase and the farm start are decided in Python). */
+   account phase and the farm start are decided in Python).
+   Visual shell (owner specification 2026-12-09, styles/appShell.css): the design-system tokens on the shell's own
+   elements; ONE DsScope, around the sidebar's brand and navigation only (shared NavItem, one tooltip layer). The screens,
+   the header's status and emergency-stop controls, the account panel and the dashboards keep their own markup. */
 import { useEffect, useState, type ComponentType } from "react";
-import { Info, PanelLeftClose, PanelLeftOpen, Swords } from "lucide-react";
+import { Info, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { CtlCtx, EstopBar, EstopButton, F12_TEXT, ResetEstopButton, makeCtl } from "@/components/controls";
 import { Dot } from "@/components/common";
 import { PromptHost } from "@/components/PromptHost";
 import { Toaster } from "@/components/Toaster";
 import { FreshPill, MapPreviewCard, StaleBanner, freshness } from "@/components/status";
+import { DsScope } from "@/components/ui/ds-scope";
+import { NavItem } from "@/components/ui/nav-item";
+import { ProductMark } from "@/components/ui/product-mark";
 import { useApp, useMapPicture, useNow, usePages, useSnapshot, useWindowSize } from "@/bridge/hooks";
 import type { AppInfo, ReceivedSnapshot } from "@/bridge/types";
 import { cn } from "@/lib/utils";
+import "./styles/appShell.css";
 import AccountScreens, { AccountPanel } from "./screens/account";
 import { MapChooser } from "./screens/chooser";
 import { CompactDashboard, FullDashboard } from "./screens/dashboard";
@@ -76,42 +83,39 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   }, [snap]);
 
   if (layout === "mini") return <MiniView s={model} mapShort={mapText(snap).mapShort} stale={stale} fresh={fresh} />;
-  const navBtn = (n: { key: PageKey; icon: typeof Swords; label: string }) => (
-    <button key={n.key} onClick={() => setPage(n.key)} title={n.label} aria-current={page === n.key ? "page" : undefined}
-      className={cn("flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] text-muted transition-colors hover:bg-card hover:text-foreground",
-        page === n.key && "bg-primary/12 text-foreground ring-1 ring-primary/35")}>
-      <n.icon className={cn("size-[18px] shrink-0", page === n.key && "text-primary")} />
-      {expanded && <span className="truncate">{n.label}</span>}
-    </button>
+  // the shared design-system navigation item: the real page, the real page change, the collapsed rail (label = the
+  // accessible name and, collapsed, the tooltip), aria-current on the active page
+  const navItem = (n: { key: PageKey; icon: (typeof NAV)[number]["icon"]; label: string }) => (
+    <NavItem key={n.key} icon={n.icon} label={n.label} active={page === n.key} collapsed={!expanded} onClick={() => setPage(n.key)} />
   );
   const screen = page !== "dashboard" ? SCREENS[page] : null;
-  // Keyboard Mapping draws its own title (the one h1), description and status, and its page ambient fills this
-  // scroll container (km-ambient-host), so the header does not repeat the title and subtitle there
-  const ownHeading = page === "keyboard";
+  // Keyboard Mapping draws its own title (the one h1), description and status, so the header does not repeat the title
+  // and subtitle there; its editor scrolls its own body above its action bar, so the content region gives it a bounded
+  // height instead of scrolling (spec 7), and its page ambient lights the main column in place of the shell's
+  // (km-ambient-host, appShell.css)
+  const keyboard = page === "keyboard";
   return (
-    <div className="flex h-full min-h-0">
+    <div className="app-shell">
       {/* sidebar: expanded by default in Full, icon rail in Compact; the user can collapse / expand it at any size */}
-      <aside className={cn("flex shrink-0 flex-col border-r border-border bg-sidebar transition-[width]", expanded ? "w-[224px]" : "w-16")}>
-        <div className={cn("flex items-center gap-3 py-4", expanded ? "px-4" : "px-3")}>
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-white shadow-[0_4px_14px_rgba(59,130,246,0.35)]">
-            <Swords className="size-5" />
+      <aside className="app-shell__sidebar" data-collapsed={!expanded}>
+        <DsScope className="app-shell__sidebar-scope">
+          <div className="app-shell__brand">
+            <span className="app-shell__brand-mark"><ProductMark /></span>
+            <span className="app-shell__brand-name">MS Farm Bot</span>
           </div>
-          {expanded && <div className="min-w-0">
-            <div className="text-[15px] font-bold">MS Farm Bot</div>
-            <div className="text-xs text-muted">MapleStory farming</div>
-          </div>}
-        </div>
-        <nav className="mt-2 flex flex-col gap-1 px-2">{NAV.map(navBtn)}</nav>
-        <div className="mt-auto flex flex-col gap-1 px-2 pb-3">
-          {navBtn(SETTINGS_NAV)}
-          <button className="flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] text-muted hover:bg-card"
-            title={expanded ? "Collapse the sidebar" : "Expand the sidebar"} onClick={() => setCollapsed(expanded)}>
-            {expanded ? <PanelLeftClose className="size-[18px] shrink-0" /> : <PanelLeftOpen className="size-[18px] shrink-0" />}
-            {expanded && <span>Collapse</span>}
-          </button>
-          {/* the account (email, status, trial time left, Log out); mounted always, shown in the expanded sidebar */}
-          <AccountPanel className={cn("mt-1", !expanded && "hidden")} />
-          <div className={cn("mt-1 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5", expanded ? "flex" : "hidden")}>
+          <nav className="app-shell__nav">{NAV.map(navItem)}</nav>
+          <div className="app-shell__sidebar-bottom">
+            <hr className="app-shell__divider" />
+            {navItem(SETTINGS_NAV)}
+            <NavItem icon={expanded ? PanelLeftClose : PanelLeftOpen} label={expanded ? "Collapse" : "Expand"} collapsed={!expanded}
+              tip={expanded ? "Collapse the sidebar" : "Expand the sidebar"} aria-expanded={expanded} onClick={() => setCollapsed(expanded)} />
+          </div>
+        </DsScope>
+        {/* the account (email, status, trial time left, Log out) and the game connection: legacy components, outside the
+            design-system scope; mounted always, shown in the expanded sidebar (appShell.css) */}
+        <div className="app-shell__sidebar-info text-foreground">
+          <AccountPanel />
+          <div className="app-shell__connection-card">
             <Dot tone={snap.view.capturing ? "ok" : "idle"} />
             <div>
               <div className={cn("text-[12.5px] font-semibold", snap.view.capturing ? "text-success" : "text-muted")}>
@@ -122,38 +126,43 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         </div>
       </aside>
 
-      <main className={cn("min-w-0 flex-1 overflow-y-auto", ownHeading && "km-ambient-host")}>
+      <main className={cn("app-shell__main", keyboard && "km-ambient-host")}>
         {(screen || stale) && (
-          <div className="sticky top-0 z-10 flex flex-col gap-2 bg-background/95 px-3 pb-2 pt-3 min-[1100px]:px-5">
+          <div className="app-shell__header">
             {screen && (
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                {!ownHeading && <h1 className={cn("font-bold leading-tight tracking-tight", layout === "full" ? "text-[26px]" : "text-[19px]")}>{screen.title}</h1>}
+                {!keyboard && <h1 className="app-shell__header-title">{screen.title}</h1>}
                 {fresh && <FreshPill f={fresh} />}
                 <div className="ml-auto"><EstopBar latched={latched} /></div>
               </div>
             )}
+            {screen && !keyboard && <div className="app-shell__header-subtitle">{screen.subtitle}</div>}
             {stale && <div className="flex flex-wrap items-start gap-2">
               <div className="min-w-0 flex-1"><StaleBanner text={stale} /></div>
               {!screen && <EstopBar latched={latched} />}
             </div>}
           </div>
         )}
-        <div className={cn(stale && "opacity-45 grayscale")}>
-          {screen && isScreen(page) ? (
-            <div className="mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5">
-              {!ownHeading && <div className="text-[13px] text-muted">{screen.subtitle}</div>}
-              <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release}
-                preview={<MapPreviewCard info={snap.map_preview} data={mapData} height={190} />}
-                bridge={[["Status updates", `#${snap.seq}`], ["Freshness", fresh ? fresh.kind : "-"],
-                  ["Game picture age", snap.age_ms != null ? `${snap.age_ms} ms` : "-"], ["Last update", `${Math.round(silentMs / 100) / 10} s ago`]]} />
-            </div>
-          ) : layout === "compact" ? (
-            <CompactDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
-              release={release} />
-          ) : (
-            <FullDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
-              release={release} />
-          )}
+        {/* the one scrolling region of a screen; the screens keep the legacy text colour they inherited before. The
+            backgrounds (the shell's ambient, Keyboard Mapping's page ambient) are outside the stale dimming, which applies
+            to the content only, as before */}
+        <div className={cn("app-shell__content text-foreground", keyboard && "app-shell__content--bounded")}>
+          <div className={cn("app-shell__body", stale && "opacity-45 grayscale")}>
+            {screen && isScreen(page) ? (
+              <div className={cn("app-shell__page mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5", !keyboard && "pt-3")}>
+                <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release}
+                  preview={<MapPreviewCard info={snap.map_preview} data={mapData} height={190} />}
+                  bridge={[["Status updates", `#${snap.seq}`], ["Freshness", fresh ? fresh.kind : "-"],
+                    ["Game picture age", snap.age_ms != null ? `${snap.age_ms} ms` : "-"], ["Last update", `${Math.round(silentMs / 100) / 10} s ago`]]} />
+              </div>
+            ) : layout === "compact" ? (
+              <CompactDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
+                release={release} />
+            ) : (
+              <FullDashboard snap={snap} model={model} fresh={fresh} mapData={mapData} lab={lab} changeMap={changeMap}
+                release={release} />
+            )}
+          </div>
         </div>
       </main>
     </div>

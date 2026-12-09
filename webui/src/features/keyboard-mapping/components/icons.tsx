@@ -134,18 +134,3 @@ export const ActionIcon = memo(function ActionIcon({ iconId }: { iconId: string 
 
 /** Whether an icon id is a full-colour illustration (no category tint needed). */
 export const isIllustration = (iconId: string | null): boolean => !!iconId && (!!POTION_FILL[iconId] || !!SKILL[iconId]);
-
-/** The product mark in the fixture header: an original glyph, not the reference's logo. */
-export function ProductMark() {
-  return (
-    <svg viewBox="0 0 40 40" aria-hidden="true">
-      <defs>
-        <linearGradient id="km-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#D8B4FE" /><stop offset="0.5" stopColor="#A855F7" /><stop offset="1" stopColor="#5B21B6" />
-        </linearGradient>
-      </defs>
-      <path d="M20 3l14 8v18l-14 8-14-8V11z" fill="url(#km-mark)" opacity="0.95" />
-      <path d="M13 26l7-14 7 14h-4l-3-6-3 6z" fill="#0D0F1F" opacity="0.85" />
-    </svg>
-  );
-}
