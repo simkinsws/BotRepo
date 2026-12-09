@@ -15,7 +15,7 @@ from msbot.capture import WindowSource, enable_dpi_awareness  # noqa: E402
 from msbot.config import ConfigStore  # noqa: E402
 from msbot.engine import PerceptionEngine  # noqa: E402
 from msbot.farm.config import load_farm  # noqa: E402
-from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, input_blocked_reason  # noqa: E402
+from msbot.farm.input import ESTOP_VK, EmergencyStop, InputEngine, Win32Keyboard, input_blocked_reason  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "live_runs" / f"movement_{time.strftime('%Y%m%d-%H%M%S')}"
 PLAN = ["right", "right", "right", "left", "left", "left"]
@@ -29,7 +29,7 @@ def main():
     st = ConfigStore(); app = st.load_app()
     prof, _ = st.load_profile(app.get("active_profile", "perion_live")); cfg = load_farm(st.profiles_dir / prof.name)
     src = WindowSource(app.get("window_title", "MapleStory")); eng = PerceptionEngine(prof)
-    es = EmergencyStop(); es.start_hotkey(cfg.estop_vk)
+    es = EmergencyStop(); es.start_hotkey(ESTOP_VK)          # S4: always F12 (never a setting)
     inp = None
     try:
         f = src.grab()

@@ -53,6 +53,9 @@ from dataclasses import dataclass
 
 log = logging.getLogger("msbot.input")
 MAX_PULSE_S = 0.5
+# S4 fixed F12 (owner decision B1, 2026-12-10; ESTOP_VK_CORRECTION_PROPOSAL.md C1): the emergency stop hotkey is ALWAYS
+# F12. Every start_hotkey caller passes this constant; no setting (farm.json's estop_vk included) drives the hotkey.
+ESTOP_VK = 0x7B
 LAB_GAME_EXE = "heavenms-localhost-window.exe"   # D38: the ONLY process that may ever receive automated input
 CLASSIC_GAME_EXE = "maplestory.exe"              # MapleStory Classic: strictly read-only, never any input (D20/D21/D38)
 
@@ -265,8 +268,8 @@ class EmergencyStop:
         """Sleep up to `seconds`; returns True at once if the stop is (or becomes) latched."""
         return self._ev.wait(seconds)
 
-    def start_hotkey(self, vk=0x7B, is_pressed=None, period=0.02):
-        """Poll a global key (default F12). is_pressed is injectable for tests."""
+    def start_hotkey(self, vk=ESTOP_VK, is_pressed=None, period=0.02):
+        """Poll a global key (F12: every caller passes ESTOP_VK). is_pressed is injectable for tests."""
         if is_pressed is None:
             gaks = ctypes.WinDLL("user32").GetAsyncKeyState
             is_pressed = lambda: bool(gaks(vk) & 0x8000)

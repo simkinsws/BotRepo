@@ -276,8 +276,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     from msbot.capture import WindowSource, enable_dpi_awareness
     from msbot.config import ConfigStore
     from msbot.engine import PerceptionEngine
-    from msbot.farm.config import FarmConfig
-    from msbot.farm.input import EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
+    from msbot.farm.input import ESTOP_VK, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground
     from msbot.smart_patrol import profile as PROFILE
     from msbot.smart_patrol import session_keys as SK
     from msbot.smart_patrol.controller import Controller, SmartPatrolConfig
@@ -382,7 +381,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     if live:
         fg = lambda: hwnd is not None and src.api.is_foreground(hwnd) and authorized_foreground(hwnd)   # noqa: E731
         kb = TimedKeyboard(real)
-        estop.start_hotkey(FarmConfig().estop_vk)
+        estop.start_hotkey(ESTOP_VK)                                          # S4: always F12 (never a setting)
     else:
         fg = lambda: True                                                     # noqa: E731
         kb = TimedKeyboard(RecordingKeyboard())

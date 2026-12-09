@@ -40,8 +40,8 @@ from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detect
 from ..capture import WindowSource
 from ..farm import lab_verification
 from ..farm.config import KEY_NAMES, load_farm, save_farm
-from ..farm.input import (SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground, claim_free,
-                          input_blocked_reason, live_texts, push_text, release_note)
+from ..farm.input import (ESTOP_VK, SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground,
+                          claim_free, input_blocked_reason, live_texts, push_text, release_note)
 from ..farm.loop import FarmLoop
 from ..farm.recorder import FarmRecorder
 from ..farm.release_guard import ReleaseGuard
@@ -897,7 +897,7 @@ class FarmPanel(QGroupBox):
             except RuntimeError as e:
                 self._disarm_guard(); self.warn(str(e)); return
             self._pin = (src, hwnd0)
-            self.estop.start_hotkey(self.cfg.estop_vk)
+            self.estop.start_hotkey(ESTOP_VK)            # S4: always F12 (never a setting)
         if mode == "smart_patrol_dry":                   # F-13: the internal no-key Smart Patrol run (never a FarmLoop)
             self.loop = self._smart_patrol_run()
             if self.loop is not None:
@@ -1181,7 +1181,7 @@ class FarmPanel(QGroupBox):
             return False
         t = self._rb8_wait = QTimer(self)
         t.setInterval(RB8_POLL_MS); t.timeout.connect(self._rb8_poll); t.start()
-        self.estop.start_hotkey(self.cfg.estop_vk)     # F12 during the wait: the emergency stop, latched as always
+        self.estop.start_hotkey(ESTOP_VK)              # F12 during the wait: the emergency stop, latched as always
         log.info("START FARM: waiting for the R-B8 preparation (nothing checked or built yet)")
         P.notify("info", "Smart Patrol", RB8_PREPARING)
         return True
@@ -1394,7 +1394,7 @@ class FarmPanel(QGroupBox):
             engine = self._input_engine(src, hwnd_gate)             # exactly the Walk path's
             self._pin = (src, hwnd_gate)
             step = "the emergency stop key"
-            self.estop.start_hotkey(self.cfg.estop_vk)
+            self.estop.start_hotkey(ESTOP_VK)                       # S4: always F12 (never a setting)
             step = "R-B8"                               # R-B8 for the run, loaded before Start completes (no keys yet)
             shown = getattr(self.main, "rb8", None)
             if shown is not None and getattr(shown, "running", False):
