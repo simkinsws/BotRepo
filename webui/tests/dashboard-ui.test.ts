@@ -93,6 +93,13 @@ test("readiness state: ready only for an answered '' of the current situation; r
   assert.deepEqual(nr, { state: "not_ready", line: "Not ready to start: Character — not calibrated" });   // in full
 });
 
+test("readiness row: a latched emergency stop shows 'Blocked by the emergency stop', never 'Ready to start'", () => {
+  const src = read("src/screens/dashboard.tsx");
+  assert.match(src, /const READY_LATCHED[^\n]*\["Blocked by the emergency stop", "bad", "Reset the emergency stop before Start"\]/);
+  assert.match(src, /const latched = !!snap\.view\.estop;\s+const \[rWord, rTone, rSub\] = latched \? READY_LATCHED : READY\[ready\.state\];/);
+  assert.ok(src.includes("{!latched && ready.state === \"not_ready\" && ready.detail && ("));
+});
+
 test("readiness asker: reports each answer's verdict with its situation (the line rule unchanged)", async () => {
   const verdicts: ReadinessVerdict[] = []; const shown: ReadinessLine[] = [];
   let reply = { ok: true, detail: "" };

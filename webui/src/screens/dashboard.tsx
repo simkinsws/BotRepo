@@ -171,6 +171,8 @@ const READY: Record<Readiness["state"], [string, Tone, string | null]> = {
   running: ["Checked before each start", "idle", null],
   other_mode: ["Checked for Smart Patrol only", "idle", null],
 };
+/* a latched emergency stop blocks Start whatever the readiness check says: never "Ready to start" then */
+const READY_LATCHED: [string, Tone, string | null] = ["Blocked by the emergency stop", "bad", "Reset the emergency stop before Start"];
 
 function Row({ label, value, tone, sub }: { label: string; value: string; tone?: Tone; sub?: string | null }) {
   return (
@@ -186,7 +188,8 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
   const game = s.tiles.find((t) => t.key === "game");
   const profile = typeof pages?.settings?.profile === "string" && pages.settings.profile.trim() ? pages.settings.profile.trim() : UNKNOWN;
   const limit = remainingView(d, snap.view.farming, snap.mode === "smart_patrol" ? pages?.farming?.smart_patrol?.minutes : null);
-  const [rWord, rTone, rSub] = READY[ready.state];
+  const latched = !!snap.view.estop;
+  const [rWord, rTone, rSub] = latched ? READY_LATCHED : READY[ready.state];
   return (
     <Card as="section" className="dashboard-card" aria-labelledby="dash-session">
       <CardHeader icon={ListChecks} id="dash-session" title="Session information" />
@@ -197,7 +200,7 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
         <Row label="Time remaining" value={limit.value} sub={limit.sub} />
         <Row label="Readiness" value={rWord} tone={rTone} sub={rSub} />
       </dl>
-      {ready.state === "not_ready" && ready.detail && (
+      {!latched && ready.state === "not_ready" && ready.detail && (
         <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">{ready.detail}</AlertBanner>
       )}
     </Card>
