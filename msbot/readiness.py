@@ -11,6 +11,9 @@ Report (JSON-able; the onboarding wizard and the Farming page read it; the contr
           "status": ready | action_required | unavailable | not_verified,
           "reason" (plain short text), "evidence" (what was checked), "fix" (a wizard step id, or None)}
   The capability rows (cap_<name>) also carry "requested", "approved" and "effective" (bool; None = not verified).
+  The keys item also carries "advisory": the recalibration advisory (Keyboard Mapping spec 4.3 item 3, keys_advisory)
+  or None. It is INFORMATIONAL (D-6 (a)): it never changes a status, start_ok or "blocking", so it never refuses a
+  Start and never opens the onboarding wizard (its first-run rule reads statuses only).
 start_ok is False exactly when a MANDATORY item is action_required; "blocking" lists those items in order. A
 not_verified item (no current picture, nothing loaded yet) never blocks: the session's own run-time guards stay the
 authority (the registration start gate, 'character lost', 'HP unreadable', 'map not confirmed').
@@ -43,9 +46,12 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                catalog, else read-only from the catalog's map index and cache (catalog_status)
   cap_<name>      optional     the user's switches (app_config.CAPABILITIES): requested / approved / effective
 """
+import logging
 import time
 
 from .perception.auto_template import FEET_RANGE
+
+log = logging.getLogger("msbot.readiness")
 
 MANDATORY, RECOMMENDED, OPTIONAL = "mandatory", "recommended", "optional"
 READY, ACTION, UNAVAILABLE, NOT_VERIFIED = "ready", "action_required", "unavailable", "not_verified"
@@ -261,9 +267,15 @@ def _bar(p, obs, now, kind):
                  f"region {tuple(rect)}: {st} {detail}".rstrip() + note, "bars")
 
 
-def _keys(resolved):
+KEYS_UNREADABLE = "Your saved keys could not be read - save them again on the Keyboard Mapping page"
+
+
+def _keys(resolved, unreadable=False):
+    """The Keys item. unreadable (review M3): no configuration resolved because the character's keys file cannot be read
+    while a map with Smart Patrol data is chosen - only the reason text says so; the item is the same otherwise."""
     if resolved is None:
-        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED, "Checked once a map with Smart Patrol data is chosen",
+        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED,
+                     KEYS_UNREADABLE if unreadable else "Checked once a map with Smart Patrol data is chosen",
                      "no map configuration resolved", "keys")
     if resolved.refusal:
         return _item("keys", "Keys", MANDATORY, ACTION, f"Key or potion settings: {resolved.refusal}",
@@ -281,6 +293,61 @@ def _keys(resolved):
         ev.append(f"HP potion '{fc.hp_potion_key}' below {fc.hp_potion_pct:.0f} %")
     ev.append("F12 reserved for the emergency stop")
     return _item("keys", "Keys", MANDATORY, READY, "Keys set", "; ".join(ev), None)
+
+
+# Keyboard Mapping spec 4.3 item 3 (D-6 (a), approved by the owner 2026-12-09), word for word; {on} = " on <date>"
+RECALIBRATED = ("Your character was calibrated again{on}, after these keys were saved. If this is a different "
+                "character, check the keys and Save. The previous keys are kept in the calibration backup.")
+
+
+def keys_advisory(data_root):
+    """The Keys item's recalibration advisory (spec 4.3 item 3), or None. Read through keys.state's own reading,
+    character_keys.stored_set (its calibration_changed and calibrated_at; no layout or catalog, so no marks): the page
+    and readiness say the same. Shown only when the stamp saved with the keys and the current one in character.json are
+    both present and differ (MINOR-11); no keys file, an unreadable one or a malformed calibration stamp: None, as on
+    the page (another malformed page-only field keeps the advisory, review NIT 4).
+    <date> is the current calibration's local time (YYYY-MM-DD HH:MM); left out when unknown. data_root None: not
+    checked. Informational only: the item's status is never changed by it."""
+    if data_root is None:
+        return None
+    from . import character_keys as CK
+    s = CK.stored_set(data_root, None, None)
+    if not s["calibration_changed"]:
+        return None
+    on = ""
+    if s["calibrated_at"] is not None:
+        try:
+            on = " on " + time.strftime("%Y-%m-%d %H:%M", time.localtime(s["calibrated_at"]))
+        except (OverflowError, OSError, ValueError):    # a time this platform cannot show: no date
+            pass
+    return RECALIBRATED.format(on=on)
+
+
+def keys_unreadable(data_root):
+    """True when the character's keys file exists and K-1 refuses it (character_keys.roles_in raises
+    CharacterKeysError): the reason text of an unresolved Keys item (review M3). data_root None: not checked. Never
+    raises: a failing check keeps the existing text."""
+    if data_root is None:
+        return False
+    from . import character_keys as CK
+    try:
+        CK.roles_in(data_root)
+    except CK.CharacterKeysError:
+        return True
+    except Exception:
+        log.exception("readiness: the character's keys file could not be checked (the existing Keys text)")
+    return False
+
+
+def _with_advisory(item, data_root):
+    """item (the keys item) with its "advisory". Never raises: an advisory is no reason to refuse a Start (a failing
+    evaluate refuses it, farm_panel._sp_not_ready)."""
+    try:
+        item["advisory"] = keys_advisory(data_root)
+    except Exception:
+        log.exception("readiness: the keys' calibration stamps could not be compared (no advisory)")
+        item["advisory"] = None
+    return item
 
 
 def catalog_status(catalog_dir, cache_dir, map_id):
@@ -427,7 +494,7 @@ def _caps(request, resolved, items, native_fault):
 
 def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
              map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
-             native_fault=None, monster_catalog=None, map_error=None):
+             native_fault=None, monster_catalog=None, map_error=None, keys_root=None):
     """The readiness report (module docstring). Read-only; every argument comes from an existing source:
       profile       the profile the engine recognises with (MainWindow.profile: character, HP / MP, minimap);
       obs           the latest Observation the application already has (VisionWorker.latest().obs), or None;
@@ -444,7 +511,11 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
       native_fault  the process's latched native fault reason, or None;
       monster_catalog
                     (R-B8 catalog folder, R-B8 cache folder) - the run's own (FarmPanel._rb8_dirs): read with
-                    catalog_status when no loaded catalog answers; never loaded or written here."""
+                    catalog_status when no loaded catalog answers; never loaded or written here;
+      keys_root     the data folder of the character's keys file, as keys.state reads it (MainWindow.store.root): the
+                    Keys item's advisory (keys_advisory) and, with no resolved configuration on a map with Smart
+                    Patrol data, whether its reason names an unreadable keys file (keys_unreadable, review M3);
+                    None = not checked (advisory None, the existing reason)."""
     from .smart_patrol import app_config as AC
     now = time.monotonic() if now is None else now
     if request is None:
@@ -460,10 +531,12 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
             index = catalog_status(*monster_catalog, map_id)
         except Exception as e:                          # the catalog itself cannot be read
             index = ("unreadable", f"R-B8 catalog {monster_catalog[0]}: {type(e).__name__}: {e}")
+    unreadable = resolved is None and bool(map_id and map_geometry) and keys_unreadable(keys_root)   # review M3
     items = [_connection(obs, connected, now, client),
              _map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
-             _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"), _keys(resolved),
+             _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
+             _with_advisory(_keys(resolved, unreadable), keys_root),
              _monster_data(map_id if map_geometry else None, combat, rb8, index)]
     items += _caps(request, resolved, items, native_fault)
     blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] == ACTION]

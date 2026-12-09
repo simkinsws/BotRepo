@@ -1,0 +1,232 @@
+/* The production application shell (App.tsx): sidebar, page header and content region. The owner's specification of
+   2026-12-09 (APP_SHELL_MIGRATION_SPEC.md, section 4), its values unchanged, followed by the few rules the real
+   renderer needs (marked below). Every value is a design-system token declared on :root in design-system/tokens.css,
+   so the shell needs no DsScope; the one DsScope of the shell is the navigation region (App.tsx). Unlayered, like the
+   module stylesheets. Static backgrounds only: no blur, no animation, no filter. */
+
+/* ------------------------------------------------------------------------------------------------ owner's values */
+.app-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ds-ambient-bg);
+  color: var(--ds-text-primary);
+}
+
+.app-shell__sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: 204px;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 0 10px 12px;
+
+  background: var(--ds-sidebar-bg);
+  border-right: 1px solid var(--ds-border-subtle);
+  box-shadow: var(--ds-sidebar-edge);
+}
+
+.app-shell__sidebar[data-collapsed="true"] {
+  width: 64px;
+  padding-inline: 7px;
+}
+
+.app-shell__brand {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 10px;
+  height: 64px;
+  min-width: 0;
+}
+
+.app-shell__brand-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+}
+
+.app-shell__brand-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.app-shell__brand-name {
+  min-width: 0;
+  color: var(--ds-text-primary);
+  font-size: var(--ds-fs-logo);
+  font-weight: var(--ds-fw-bold);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-shell__sidebar[data-collapsed="true"]
+.app-shell__brand {
+  justify-content: center;
+}
+
+.app-shell__sidebar[data-collapsed="true"]
+.app-shell__brand-name {
+  display: none;
+}
+
+.app-shell__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+  margin-top: 10px;
+}
+
+.app-shell__sidebar-bottom {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.app-shell__divider {
+  width: 100%;
+  height: 1px;
+  margin: 6px 0;
+  border: 0;
+  background: var(--ds-border-default);
+}
+
+.app-shell__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-shell__header {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px 10px;
+
+  background: var(--ds-header-bg);
+  border-bottom: 1px solid var(--ds-border-subtle);
+}
+
+.app-shell__header-title {
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-family: var(--ds-font-family);
+  font-size: var(--ds-fs-page-title);
+  font-weight: var(--ds-fw-bold);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.app-shell__header-subtitle {
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-fs-md);
+  line-height: 1.4;
+}
+
+.app-shell__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.app-shell__connection-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--ds-card-bg);
+  border: 1px solid var(--ds-card-border);
+  border-radius: var(--ds-radius-md);
+  box-shadow: var(--ds-card-shadow);
+}
+
+/* ------------------------------------------------------------------------------------------------ renderer needs */
+/* The sidebar's design-system scope (App.tsx: brand, navigation, Settings, collapse). The account panel and the
+   connection card sit under it, outside the scope, so their legacy components keep their legacy markup. */
+.app-shell__sidebar-scope {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Short windows: the navigation region scrolls (spec 4), so Settings, collapse and the account stay in view. Scrolling
+   clips at the padding box, so the region reaches 7 px (the collapsed rail's padding) into the sidebar padding and
+   keeps 4 px above and below: the active item's glow and the keyboard focus ring stay whole. The first item keeps the
+   specified 10 px from the brand (6 px margin + 4 px padding); the items keep their width. */
+.app-shell__nav {
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: 6px -7px 0;
+  padding: 4px 7px;
+}
+
+/* the account panel and the connection card: shown in the expanded sidebar only (both stay mounted) */
+.app-shell__sidebar-info {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  gap: 5px;
+  margin-top: 5px;
+}
+.app-shell__sidebar[data-collapsed="true"] .app-shell__sidebar-info { display: none; }
+
+/* Keyboard Mapping (spec 7): the content region does not scroll; it gives the page a bounded height, so the editor
+   scrolls its own body and the Save / Discard bar stays under that region at the bottom of the window. */
+.app-shell__content--bounded {
+  display: flex;
+  flex-direction: column;
+  overflow-y: hidden;
+}
+.app-shell__content--bounded > .app-shell__body,
+.app-shell__content--bounded .app-shell__page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+/* Keyboard Mapping's V2 page ambient lights the whole main column (header and content, as at 1bb4567) IN PLACE OF the
+   shell's ambient, over the app's base colour, so the two lights are never stacked; the page itself paints none there
+   (keyboardMapping.page.css, .km-ambient-host). The column is the window right of the opaque sidebar, so the light has
+   no edge inside it, and its size does not depend on the header (a stale banner does not move it). Like the shell's
+   ambient it is a background outside the stale dimming (App.tsx). */
+.app-shell__main.km-ambient-host {
+  background: var(--ds-km-page-ambient), var(--ds-bg-app);
+}
+
+/* ------------------------------------------------------------------------------------------------ owner's corrections */
+/* (owner, 2026-12-09) the header's horizontal padding is the content's (App.tsx, the page: 20 px, 12 px below a 1100 px
+   wide window: the documented compact breakpoint), so the header's Emergency stop ends where the content ends */
+.app-shell__header {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+@media (max-width: 1099px) {
+  .app-shell__header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

@@ -60,10 +60,13 @@
   gap: 1px;
   padding: 0 1px;
   border: 1px solid var(--ds-km-key-border);
+  border-top-color: var(--ds-km-key-border-top);
+  border-bottom-color: var(--ds-km-key-border-bottom);
   border-radius: var(--ds-radius-key);
   background: var(--ds-km-key-bg);
-  color: var(--ds-text-primary);
+  color: var(--ds-km-key-legend);
   box-shadow: var(--ds-km-key-shadow);
+  text-shadow: var(--ds-km-key-legend-shadow);
   font-size: var(--ds-fs-key);
   font-weight: var(--ds-fw-medium);
   line-height: var(--ds-lh-tight);
@@ -80,11 +83,13 @@
   background: var(--ds-km-key-sheen);
   pointer-events: none;
 }
-.km-key:hover { filter: brightness(1.18); }
+.km-key:hover { border-color: var(--ds-km-key-hover-border); filter: brightness(1.12); }
 .km-key:active { transform: var(--ds-press-shift); }
 .km-key__label { display: block; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
 .km-key__sub { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; font-size: var(--ds-fs-xs); color: var(--ds-text-secondary); line-height: 1; }
 .km-key__label + .km-key__sub { margin-top: 1px; }
+/* a single-character legend ("W", "7", "↑") is drawn larger, as on a real keycap (the mini board keeps its own size) */
+.km-key[data-glyph="true"] { font-size: var(--ds-fs-key-glyph); }
 /* small legends (spec 4.7: 11px); two-line legends and long words use them */
 .km-key[data-small="true"] { padding: 0 1px; }
 .km-key[data-small="true"] .km-key__label { font-size: var(--ds-fs-xs); letter-spacing: -0.02em; }
@@ -105,12 +110,14 @@
 .km-key__icon { display: flex; width: var(--ds-icon-xl); height: var(--ds-icon-xl); flex: none; }
 .km-key__icon svg { width: 100%; height: 100%; }
 .km-key[data-assigned="true"] .km-key__label { font-size: var(--ds-fs-xs); line-height: 1; color: var(--ds-km-key-label-assigned); }
-/* assigned keys: a tinted cap lit in the category colour (spec 7.4: coloured border, tinted, never solid) */
+/* assigned keys: a tinted cap lit in the category colour (spec 7.4: coloured border, tinted, never solid); the action
+   icon is drawn in the lit rim colour with a soft glow (illustrations keep their own colours) */
 .km-key[data-cat]:not([data-cat="unassigned"]):not([data-cat="reserved"]) {
-  border-color: var(--ds-cat);
+  border-color: var(--ds-cat-rim);
   background: var(--ds-cat-key-bg);
   box-shadow: var(--ds-cat-key-shadow);
 }
+.km-key[data-assigned="true"] .km-key__icon { width: var(--ds-km-key-icon); height: var(--ds-km-key-icon); color: var(--ds-cat-rim); filter: var(--ds-cat-icon-glow); }
 .km-key[data-cat="reserved"] {
   border-color: var(--ds-km-key-reserved-border);
   color: var(--ds-text-muted);          /* the emergency-stop legend stays readable (>= 4.5:1, QA F8) */
@@ -192,7 +199,7 @@
   border-radius: var(--ds-radius-tag);
   background: var(--ds-km-pill-bg);
   color: var(--ds-text-primary);
-  font-size: var(--ds-fs-xs);
+  font-size: var(--ds-fs-sm);
   font-weight: var(--ds-fw-semibold);
   white-space: nowrap;
   box-shadow: var(--ds-km-pill-shadow);
@@ -214,6 +221,7 @@
   border: 1px solid var(--ds-border-default);
   border-radius: var(--ds-radius-control-sm);
   background: var(--ds-km-chip-bg);
+  box-shadow: var(--ds-km-chip-shadow);
   color: var(--ds-text-secondary);
   font-size: var(--ds-fs-sm);
   font-weight: var(--ds-fw-medium);
@@ -238,6 +246,8 @@
   box-shadow: var(--ds-well-shadow);
   min-width: 0;
 }
+/* a category group is framed faintly in its own colour */
+.km-cat[data-cat] { border-color: rgba(var(--ds-cat-rgb), 0.26); box-shadow: var(--ds-well-shadow), var(--ds-cat-box-shadow); }
 .km-cat__head {
   display: flex;
   align-items: center;
@@ -256,7 +266,7 @@
 }
 .km-cat__head:hover { color: var(--ds-text-on-accent); }
 .km-cat[data-open="false"] .km-cat__head { border-radius: var(--ds-radius-lg); }
-.km-cat__head > svg:first-child { width: 18px; height: 18px; color: var(--ds-cat); flex: none; }
+.km-cat__head > svg:first-child { width: 20px; height: 20px; color: var(--ds-cat); flex: none; filter: var(--ds-cat-icon-glow); }
 .km-cat__chev { margin-left: auto; width: 16px; height: 16px; color: var(--ds-text-secondary); transition: transform var(--ds-dur-slow) var(--ds-ease); }
 .km-cat[data-open="false"] .km-cat__chev { transform: rotate(180deg); }
 .km-cat__list { list-style: none; margin: 0; padding: 4px 8px 6px; }
@@ -271,7 +281,7 @@
   color: var(--ds-text-primary);
 }
 .km-row + .km-row { border-top: 1px solid rgba(var(--ds-line-rgb), 0.45); }
-.km-row__icon { display: flex; width: 16px; height: 16px; flex: none; color: var(--ds-cat); }
+.km-row__icon { display: flex; width: 18px; height: 18px; flex: none; color: var(--ds-cat); }
 .km-row__icon svg { width: 100%; height: 100%; }
 /* a long name wraps to a second line instead of being cut (fix: "Emergency Stop" at 1000px) */
 .km-row__name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
@@ -293,24 +303,35 @@
 .km-slot { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: none; }
 .km-slot__box {
   position: relative;
+  isolation: isolate;
   display: grid;
   place-items: center;
   width: var(--slot, 52px);
   height: var(--slot, 52px);
-  border: 1px solid var(--ds-km-key-border);
+  border: 1px solid var(--ds-km-slot-frame-empty);
   border-radius: var(--ds-radius-md);
   background: var(--ds-km-slot-bg);
   box-shadow: var(--ds-km-slot-shadow);
   color: var(--ds-cat, var(--ds-text-secondary));
 }
 .km-slot__box[data-cat]:not([data-cat="unassigned"]) {
-  border-color: rgba(var(--ds-cat-rgb), 0.8);
+  border-color: var(--ds-km-slot-frame);
   background: var(--ds-cat-slot-bg);
   box-shadow: var(--ds-cat-slot-shadow);
 }
 .km-slot__box[data-conflict="true"] { border-color: var(--ds-conflict); box-shadow: var(--ds-km-slot-conflict-shadow); }
 .km-slot__box[data-changed="true"] { outline: 2px solid rgba(var(--ds-accent-light-rgb), 0.85); outline-offset: 2px; }
-.km-slot__box > svg { width: 70%; height: 70%; }
+.km-slot__box::before {
+  content: "";
+  position: absolute;
+  z-index: var(--ds-z-below);
+  inset: 1px 1px 52% 1px;
+  border-radius: var(--ds-radius-sheen);
+  background: var(--ds-km-slot-sheen);
+  pointer-events: none;
+}
+/* the artwork fills the tile inside the frame (aspect kept by its square viewBox) */
+.km-slot__box > svg { width: calc(100% - 4px); height: calc(100% - 4px); }
 .km-slot__box > .km-slot__plus { width: 40%; height: 40%; color: var(--ds-km-slot-plus); }
 .km-slot__key { font-size: var(--ds-fs-lg); font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); line-height: 1; }
 /* "fit": ten slots that share the available width (side panels, Before / After) */

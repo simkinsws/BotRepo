@@ -1,0 +1,615 @@
+/* The one-page Keyboard Mapping editor (spec revision 3, 7.1-7.5, 9.4): the editor grid, the inspector's two cards,
+   the key marks (BOT, lock, advisory, unsaved change, never pressed), the item picker, the role-key dialog and the
+   import dialog. The editor body is a size container: below 1000 px of editor width it uses the compact layout (7.2:
+   the keyboard full width, the two cards side by side), below 640 px the cards stack. Visual values are design-system
+   tokens; sizes are this layout's own measurements. */
+
+/* ------------------------------------------------------------------------------------------------ key categories */
+/* an item is lit in its kind's accepted category colour (characterKeys.ITEM_CAT): skills and potions their own,
+   game functions the combat coral, buffs the app blue (the page shows no app hotkeys), other items the potion amber;
+   fixed keys are movement cyan. The derived rim, cap and glow come from the design system's [data-cat] rule. */
+.km-editor [data-cat="functions"] { --ds-cat: var(--ds-cat-combat); --ds-cat-rgb: var(--ds-cat-combat-rgb); }
+.km-editor [data-cat="buffs"] { --ds-cat: var(--ds-cat-app); --ds-cat-rgb: var(--ds-cat-app-rgb); }
+.km-editor [data-cat="other"] { --ds-cat: var(--ds-cat-potions); --ds-cat-rgb: var(--ds-cat-potions-rgb); }
+/* a stored item that is no longer available (spec 7.4): neutral */
+.km-editor [data-cat="unavailable"] { --ds-cat: var(--ds-cat-reserved); --ds-cat-rgb: var(--ds-cat-reserved-rgb); }
+.ds-root .km-key[data-cat="import-found"] { --ds-cat: var(--ds-success); --ds-cat-rgb: var(--ds-success-rgb); }
+.ds-root .km-key[data-cat="import-check"] { --ds-cat: var(--ds-warning); --ds-cat-rgb: var(--ds-warning-rgb); }
+.ds-root .km-key[data-cat="import-na"] { --ds-cat: var(--ds-cat-reserved); --ds-cat-rgb: var(--ds-cat-reserved-rgb); }
+
+/* ------------------------------------------------------------------------------------------------ editor */
+.km-editor { min-width: 0; }
+.km-editor__main { container-type: inline-size; container-name: kmeditor; display: flex; flex-direction: column; gap: var(--ds-gap); min-width: 0; }
+/* the content above the action bar: the heading, the page messages, the keyboard and the inspector */
+.km-editor__body { display: flex; flex-direction: column; gap: var(--ds-gap); min-width: 0; }
+.km-editor__head.km-heading { margin-bottom: 0; flex-wrap: wrap; row-gap: 10px; }
+.km-editor__title { flex: 1 1 260px; min-width: 0; }
+.km-editor__side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 14px; margin-left: auto; }
+.km-editor__head[data-variant="wizard"] { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.km-editor__lead { flex: 1 1 320px; min-width: 0; margin: 0; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); line-height: 1.45; }
+/* desktop (7.1, corrected): the keyboard is the widest element; "Selected key" sits under it and "The bot presses"
+   runs down the right beside both, so the whole inspector shows at 1440 x 900 without scrolling. Owner visual polish V2
+   (2026-12-09, spec section 4): no stretched inspector panels; both cards are as tall as their content */
+.km-editor__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  grid-template-areas:
+    "board roles"
+    "selected roles";
+  /* V2 corrections: a taller right column adds its extra height under "Selected key", never between it and the
+     keyboard (the cards stay content-height: align-self start) */
+  grid-template-rows: auto 1fr;
+  gap: var(--ds-gap);
+  align-items: start;
+  min-width: 0;
+}
+
+.km-editor__grid > .km-board-card {
+  grid-area: board;
+  min-width: 0;
+}
+
+.km-editor__grid > .km-selected {
+  grid-area: selected;
+  min-width: 0;
+  align-self: start;
+}
+
+.km-editor__grid > .km-roles {
+  grid-area: roles;
+  min-width: 0;
+  align-self: start;
+}
+.km-card-label { margin: 0; font-size: var(--ds-fs-card-title); font-weight: var(--ds-fw-semibold); line-height: 1.25; color: var(--ds-text-primary); }
+/* the page's ambient purple light (owner visual polish V2, spec section 3): a static page-specific token over the
+   host's own background; the application wallpaper and the global ambient are unchanged */
+.km-page {
+  background: var(--ds-km-page-ambient);
+}
+/* V2 corrections: in the app shell the page is only as tall as its content, so the scroll container that hosts it
+   paints the ambient across its whole visible area (a static background; it does not move or repaint on its own) and
+   the page paints none, so the light never ends at the page's edge */
+.km-ambient-host { background: var(--ds-km-page-ambient); }
+.km-ambient-host .km-page { background: none; }
+.km-page__panel--editor { padding-top: 14px; }
+/* the page fills the window's height, so the action bar always sits at the bottom and never floats in the middle of a
+   short page; the grid keeps its content height (V2: the inspector cards are not stretched into the room left over) */
+.km-page__panel--editor { display: flex; flex-direction: column; min-height: 100%; }
+.km-page__panel--editor > .km-editor { flex: 1 1 auto; display: flex; flex-direction: column; }
+.km-page__panel--editor .km-editor__main { flex: 1 1 auto; }
+.km-page__panel--editor .km-editor__grid {
+  flex: 0 0 auto;
+}
+/* The action bar never covers content (owner rule, 2026-12-09). Where the host gives the editor a bounded height (the
+   page; the wizard's Keys step), the editor fills it: its content scrolls in its own region (km-editor__body) and the
+   bar sits under that region, outside it, so no content is ever behind the bar (at the first view or after scrolling).
+   The region reaches over the host's side and top padding (--km-fill-x / --km-fill-top), so card glows and focus rings
+   are not cut at its edges; its bottom padding is the gap above the bar. */
+.km-editor.km-editor--fill { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.km-editor--fill > .km-editor__main { flex: 1 1 auto; min-height: 0; gap: 0; }
+.km-editor--fill .km-editor__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: calc(-1 * var(--km-fill-top, 6px)) calc(-1 * var(--km-fill-x, 0px)) 0;
+  padding: var(--km-fill-top, 6px) var(--km-fill-x, 0px) var(--ds-gap);
+}
+.km-editor--fill .km-actionbar { flex: none; position: relative; }
+/* the page: its scrolling region is the editor's, so the page region itself does not scroll (also in short windows) */
+.km-page__scroll.km-page__scroll--editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.km-page__scroll--editor > .km-page__panel--editor { flex: 1 1 auto; min-height: 0; --km-fill-top: 14px; }
+
+/* the character calibration chip (header) */
+.km-calib {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-well);
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+}
+.km-calib__head {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-round);
+  background: var(--ds-inset-bg);
+  color: var(--ds-accent-light);
+}
+.km-calib__head svg { width: 15px; height: 15px; }
+.km-calib[data-state="missing"] .km-calib__head { color: var(--ds-warning); }
+.km-calib[data-state="loading"] .km-calib__head { color: var(--ds-text-muted); }
+/* the calibration's own mark: a quiet check (not a "Ready" badge), or the warning sign when it is missing */
+.km-calib__mark { flex: none; width: 14px; height: 14px; color: var(--ds-text-muted); }
+.km-calib[data-state="missing"] .km-calib__mark { color: var(--ds-warning); }
+.km-calib[data-state="missing"] { color: var(--ds-warning-text); }
+
+/* page-state messages (7.5) */
+.km-banners { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.km-banner .km-banner__text { flex: 1 1 auto; min-width: 0; }
+.km-banner__title { font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); }
+.km-banner__action { flex: none; margin-left: 12px; }
+.km-banner { align-items: center; }
+.ds-root .km-banner--success { border-color: rgba(var(--ds-success-rgb), 0.55); background: rgba(var(--ds-success-rgb), 0.1); }
+.ds-root .km-banner--success > svg { color: var(--ds-success); }
+.km-banner__list { margin: 4px 0 0; padding-left: 18px; }
+/* a detail opened on request (the per-map migration's other maps) */
+.km-banner__detail { display: block; margin-top: 4px; color: var(--ds-text-secondary); }
+
+/* ------------------------------------------------------------------------------------------------ keyboard card */
+.km-board-card__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
+.km-board-skeleton { opacity: 0.45; pointer-events: none; }
+.km-keys-legend { margin-top: 14px; gap: 8px 16px; }
+/* desktop: larger caps and item art where the editor is wide (the compact layout keeps the shared key size); V2: the
+   item art is 24 px on desktop (spec section 5) */
+@container kmeditor (width >= 1000px) {
+  .km-editor__grid
+  .km-board:not(.km-board--mini)
+  .km-board-section {
+    --key-row: calc(var(--ds-km-key-h) + 8px);
+  }
+
+  .km-editor__grid
+  .km-board:not(.km-board--mini)
+  .km-key[data-assigned="true"]
+  .km-key__icon {
+    width: 24px;
+    height: 24px;
+  }
+}
+.km-legend-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 18px;
+  height: 16px;
+  border-radius: var(--ds-radius-xs);
+  font-size: var(--ds-fs-xs);
+  line-height: 1;
+}
+.km-legend-mark--bot { width: 16px; min-width: 16px; border: 1px solid var(--ds-accent-light); background: var(--ds-accent-dark); color: var(--ds-text-on-accent); }
+.km-legend-mark--bot svg { width: 11px; height: 11px; }
+.km-legend-mark--icon { width: 18px; height: 18px; color: var(--ds-text-secondary); }
+.km-legend-mark--icon svg { width: 100%; height: 100%; }
+.km-legend-mark--lock { color: var(--ds-text-muted); }
+.km-legend-mark--lock svg { width: 12px; height: 12px; }
+.km-legend-mark--dim { padding: 0 3px; border: 1px solid var(--ds-border-subtle); color: var(--ds-text-secondary); }
+.km-legend-mark--changed { width: 18px; min-width: 18px; border: 1px dashed var(--ds-accent-light); }
+.km-legend-mark--advice { width: 8px; min-width: 8px; height: 8px; border-radius: var(--ds-radius-round); background: var(--ds-warning); }
+
+/* key marks of the one-page editor (7.4) */
+/* the BOT mark: a small accent badge on the cap's upper right corner, outside the legend and the item (a key the bot
+   presses is never fixed, so it never meets the lock); the cap's rounded corner leaves the neighbours clear */
+.km-key__bot {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  z-index: var(--ds-z-raised);
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--ds-accent-light);
+  border-radius: var(--ds-radius-xs);
+  background: var(--ds-accent-dark);
+  color: var(--ds-text-on-accent);
+  pointer-events: none;
+}
+.km-key__bot svg { width: 9px; height: 9px; }
+/* a conflict on a key the bot presses: the warning takes the upper left corner (no advisory dot shows then) */
+.km-key[data-bot="true"] .km-key__warn { right: auto; left: -6px; }
+.km-key__lock { position: absolute; top: 3px; right: 3px; display: flex; width: 9px; height: 9px; color: var(--ds-text-muted); pointer-events: none; }
+.km-key__lock svg { width: 100%; height: 100%; }
+.km-key__advice {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--ds-radius-round);
+  background: var(--ds-warning);
+  pointer-events: none;
+}
+/* a role conflict outranks the category light (the lit-cap rule is more specific than the shared conflict rule) */
+.km-board .km-key[data-conflict="true"][data-cat] {
+  border-color: var(--ds-conflict);
+  background: var(--ds-km-key-conflict-bg);
+  box-shadow: var(--ds-km-key-conflict-shadow);
+}
+/* the bot never presses this key: only the legend is quieter; the cap, its gloss and any item stay as they are.
+   V2 corrections: the secondary ink keeps >= 4.5:1 on the V2 caps (the muted ink fell to 3.9:1) */
+.km-key[data-dim="true"], .km-key[data-dim="true"] .km-key__sub,
+.km-key[data-dim="true"][data-assigned="true"] .km-key__label { color: var(--ds-text-secondary); }
+/* an unsaved change: the cap's own rim turns dashed (no extra outline); a cleared key shows the dashes in the accent */
+.km-key[data-changed="true"] { border-style: dashed; }
+.km-key[data-changed="true"][data-cat="unassigned"] { border-color: var(--ds-accent-light); }
+.km-board--mini .km-key__bot, .km-board--mini .km-key__lock, .km-board--mini .km-key__advice { display: none; }
+
+/* ------------------------------------------------------------------------------------------------ small parts */
+.km-cap {
+  display: inline-grid;
+  place-items: center;
+  min-width: 40px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-km-pill-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-km-pill-bg);
+  box-shadow: var(--ds-km-pill-shadow);
+  color: var(--ds-text-primary);
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-semibold);
+  line-height: 1;
+  white-space: nowrap;
+}
+.km-cap[data-tone="bot"] { border-color: var(--ds-accent-light); color: var(--ds-accent-text); }
+.km-cap[data-tone="conflict"] { border-color: var(--ds-conflict); background: rgba(var(--ds-conflict-rgb), 0.24); box-shadow: var(--ds-km-pill-conflict-shadow); color: var(--ds-danger-text-strong); }
+.km-cap[data-tone="empty"] { border-style: dashed; border-color: var(--ds-border-dashed); background: transparent; box-shadow: none; color: var(--ds-text-faint); font-weight: var(--ds-fw-regular); }
+.km-iname { display: inline-flex; align-items: center; gap: 6px; min-width: 0; vertical-align: middle; }
+.km-iname__icon { display: flex; flex: none; width: 20px; height: 20px; color: var(--ds-text-secondary); }
+.km-iname__icon svg { width: 100%; height: 100%; }
+/* an item's ORIGINAL art keeps its own proportions inside its square slot (owner, 2026-12-09): the keycaps and the item
+   names (the inspector, "The bot presses", the import dialog); the slot sizes are unchanged. The picker's rows keep
+   theirs already (a centred grid tile); the generic glyphs (svg) are not images. */
+.km-key__icon > img, .km-iname__icon > img { object-fit: contain; object-position: center; }
+.km-iname__icon[data-cat] { color: var(--ds-cat-rim); }
+.km-iname__name { min-width: 0; overflow-wrap: anywhere; color: var(--ds-text-primary); font-weight: var(--ds-fw-medium); }
+.km-iname__kind { color: var(--ds-text-muted); font-weight: var(--ds-fw-regular); }
+.km-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: var(--ds-fs-sm); line-height: 1.4; color: var(--ds-text-secondary); }
+.km-note svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.km-note[data-tone="danger"] { color: var(--ds-danger-text); }
+.km-note[data-tone="warning"] { color: var(--ds-warning-text); }
+.km-note[data-tone="muted"] { color: var(--ds-text-muted); }
+
+/* ------------------------------------------------------------------------------------------------ "The bot presses" */
+.km-roles__list { list-style: none; margin: 10px 0 0; padding: 0; }
+.km-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "label actions" "key actions" "notes notes";
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 0;
+}
+.km-role + .km-role { border-top: 1px solid rgba(var(--ds-line-rgb), 0.6); }
+.km-role:first-child { padding-top: 2px; }
+.km-role:last-child { padding-bottom: 0; }
+.km-role__label { grid-area: label; font-size: var(--ds-fs-sm); font-weight: var(--ds-fw-semibold); color: var(--ds-text-muted); letter-spacing: 0.02em; }
+.km-role__key { grid-area: key; justify-self: start; display: inline-flex; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: var(--ds-radius-sm); }
+span.km-role__key { cursor: default; }
+.km-role__actions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.km-role__notes { grid-area: notes; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.km-role__line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 0; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-role__when { margin: 0; font-size: var(--ds-fs-xs); color: var(--ds-text-muted); }
+.km-role__when[data-used="false"] { color: var(--ds-warning-text); }
+.km-role__pct .ds-input { width: 64px; height: 28px; padding: 0 6px; text-align: right; }
+.km-role--static { grid-template-areas: "label value" "notes notes"; grid-template-columns: auto minmax(0, 1fr); padding: 8px 0; }
+.km-role--static .km-role__label { grid-area: label; }
+.km-role__value { grid-area: value; justify-self: end; display: inline-flex; align-items: center; gap: 6px; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); text-align: right; }
+.km-role__value svg { flex: none; width: 12px; height: 12px; color: var(--ds-text-muted); }
+.km-role--static .km-role__when { text-align: right; }
+.km-role--static[data-used="false"] .km-role__value { color: var(--ds-text-muted); }
+/* loading: an empty bar where the values will be (never the defaults shown as your keys) */
+.km-role__skeleton { display: block; width: 62%; height: 10px; margin: 4px 0; border-radius: var(--ds-radius-xs); background: rgba(var(--ds-line-rgb), 0.55); }
+.km-role__skeleton--key { width: 44px; height: 24px; margin: 0; border-radius: var(--ds-radius-sm); }
+.km-selected[data-loading="true"] .km-selected__empty { color: var(--ds-text-muted); }
+/* a wider card (the compact layout's half width): the role's label, key and buttons share one line, and the three
+   fixed rows (Fixed, Reserved, MP potion) sit side by side, so the card needs far less height */
+.km-roles { container-type: inline-size; container-name: kmroles; }
+@container kmroles (width >= 360px) {
+  .km-roles__list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; }
+  .km-role:not(.km-role--static) {
+    grid-column: 1 / -1;
+    grid-template-columns: 74px auto minmax(0, 1fr);
+    grid-template-areas: "label key actions" ". notes notes";
+    gap: 4px 10px;
+    padding: 9px 0;
+  }
+  .km-role--static { grid-template-columns: minmax(0, 1fr); grid-template-areas: "label" "value" "notes"; align-content: start; gap: 3px; }
+  .km-role--static .km-role__value { justify-self: start; text-align: left; }
+  .km-role--static .km-role__when { text-align: left; }
+}
+
+/* ------------------------------------------------------------------------------------------------ "Selected key" */
+.km-selected .km-card-label { display: flex; align-items: center; gap: 10px; }
+.km-selected__empty { margin: 0; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); line-height: 1.45; }
+.km-selected__row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 12px; font-size: var(--ds-fs-md); }
+.km-selected__label { font-size: var(--ds-fs-sm); color: var(--ds-text-muted); }
+.km-selected__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.km-selected__bot { display: flex; align-items: flex-start; gap: 6px; margin: 12px 0 0; font-size: var(--ds-fs-sm); line-height: 1.4; color: var(--ds-text-secondary); }
+.km-selected__bot svg { flex: none; width: 15px; height: 15px; margin-top: 1px; color: var(--ds-text-muted); }
+.km-selected__bot[data-role="attack"] svg, .km-selected__bot[data-role="hp_potion"] svg { color: var(--ds-accent-light); }
+.km-selected__roles { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 8px; }
+.km-selected .km-note { margin-top: 8px; }
+/* a wide card (under the keyboard): what the key holds on the left, what the bot does with it on the right */
+.km-selected { container-type: inline-size; container-name: kmselected; }
+@container kmselected (width >= 600px) {
+  .km-selected__body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 20px; align-items: start; }
+  .km-selected__does { min-height: 100%; padding-left: 20px; border-left: 1px solid rgba(var(--ds-line-rgb), 0.6); }
+}
+
+/* ------------------------------------------------------------------------------------------------ action bar */
+.km-actionbar { gap: 10px; margin-top: 0; }
+/* the status takes the room the buttons leave (two lines at most), so the buttons stay on one row */
+.km-status { display: flex; align-items: center; gap: 8px; flex: 1 1 180px; min-width: 0; margin-right: auto; font-size: var(--ds-fs-md); line-height: 1.35; color: var(--ds-text-secondary); }
+.km-status svg { flex: none; width: 16px; height: 16px; }
+.km-status__text { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.km-status[data-tone="danger"] { color: var(--ds-danger-text); }
+.km-status[data-tone="warning"] { color: var(--ds-warning-text); }
+.km-status[data-tone="success"] svg { color: var(--ds-success); }
+.km-actionbar .km-short { display: none; }
+
+/* ------------------------------------------------------------------------------------------------ item picker (7.3) */
+.km-picker {
+  position: fixed;
+  z-index: var(--ds-z-menu);
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  max-width: calc(100vw - 16px);
+  max-height: min(520px, calc(100vh - 16px));
+  border: 1px solid var(--ds-border-popover);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-popover-bg);
+  box-shadow: var(--ds-popover-shadow);
+}
+.km-picker[data-in-dialog="true"] { z-index: var(--ds-z-dialog-popover); }
+.km-picker__head { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px 8px; border-bottom: 1px solid var(--ds-border-subtle); font-size: var(--ds-fs-md); font-weight: var(--ds-fw-semibold); }
+.km-picker__q { margin: 0; line-height: 1.6; }
+.km-picker__head .km-cap { height: 22px; min-width: 32px; margin: 0 2px; vertical-align: middle; }
+/* the category filter, one row of the module's filter chips (.km-chip, its pressed state the purple one) under the
+   search field */
+.km-picker__cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.km-picker__groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 8px 8px; }
+/* groups apart: a hairline and room between them; each title lit in its category colour with a small swatch */
+.km-picker__group + .km-picker__group { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(var(--ds-line-rgb), 0.55); }
+.km-picker__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px 6px;
+  font-size: var(--ds-fs-xs);
+  font-weight: var(--ds-fw-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ds-cat-rim);
+}
+.km-picker__title::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: var(--ds-radius-round); background: var(--ds-cat); box-shadow: var(--ds-cat-swatch-glow); }
+.km-picker__items { display: flex; flex-direction: column; gap: 2px; }
+.km-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 8px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-md);
+  background: transparent;
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: var(--ds-fs-md);
+  text-align: left;
+  cursor: pointer;
+}
+.km-picker__item:hover { background: var(--ds-hover-wash); }
+.km-picker__item[aria-pressed="true"] { border-color: rgba(var(--ds-accent-light-rgb), 0.55); background: rgba(var(--ds-accent-rgb), 0.16); }
+/* the item's icon on a small lit tile in its category colour (the keycap's item slot) */
+.km-picker__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-cat-slot-bg);
+  box-shadow: var(--ds-cat-slot-shadow);
+  color: var(--ds-cat-rim);
+}
+.km-picker__icon svg { width: 20px; height: 20px; }
+.km-picker__name { flex: 1 1 auto; min-width: 0; }
+.km-picker__note { flex: none; font-size: var(--ds-fs-xs); color: var(--ds-text-muted); }
+.km-picker__on { flex: none; width: 15px; height: 15px; color: var(--ds-accent-light); }
+.km-picker__none { margin: 0; padding: 14px 8px; font-size: var(--ds-fs-sm); color: var(--ds-text-muted); }
+.km-picker__foot { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px 12px; border-top: 1px solid var(--ds-border-subtle); font-size: var(--ds-fs-xs); color: var(--ds-text-muted); line-height: 1.4; }
+
+/* ------------------------------------------------------------------------------------------------ role-key dialog */
+/* the capture area is one compact row (icon, the key, what it holds in the game), so the allowed keys below get the
+   room; the list's keys are larger targets with even spacing */
+.km-rolekey__capture {
+  grid-template-columns: auto auto minmax(0, 1fr);
+  justify-content: start;
+  justify-items: start;
+  gap: 4px 14px;
+  min-height: 68px;
+  padding: 10px 18px;
+  text-align: left;
+}
+.km-rolekey__icon { flex: none; width: 22px; height: 22px; color: var(--ds-accent-light); }
+.km-rolekey__capture .km-capture__key { min-width: 72px; font-size: var(--ds-fs-2xl); }
+.km-rolekey__list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.km-rolekey__key {
+  position: relative;
+  min-width: 56px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ds-km-pill-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-km-pill-bg);
+  box-shadow: var(--ds-km-pill-shadow);
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-semibold);
+  cursor: pointer;
+}
+.km-rolekey__key:hover { border-color: var(--ds-accent-light); }
+.km-rolekey__key[aria-pressed="true"] { border-color: var(--ds-accent-pale); background: var(--ds-accent-dark); color: var(--ds-text-on-accent); }
+.km-rolekey__key[data-current="true"]:not([aria-pressed="true"]) { border-style: dashed; }
+.km-rolekey__dot { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: var(--ds-radius-round); background: var(--ds-accent-light); }
+/* the dialog body's own gap spaces its parts */
+.km-rolekey .ds-alert { margin-top: 0; }
+.km-rolekey .km-meta { margin: 0; line-height: 1.45; }
+/* the import and role-key dialogs keep their head and their footer (Apply, Cancel) in view: only the body scrolls,
+   and the dialog itself does not clip (the item picker inside it is placed against the window) */
+.ds-root .ds-dialog.km-import, .ds-root .ds-dialog.km-rolekey { display: flex; flex-direction: column; overflow: visible; }
+.km-import > .ds-dialog__head, .km-import > .ds-dialog__foot, .km-rolekey > .ds-dialog__head, .km-rolekey > .ds-dialog__foot { flex: none; }
+.km-import > .ds-dialog__body, .km-rolekey > .ds-dialog__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 3px 6px; }
+
+/* ------------------------------------------------------------------------------------------------ import dialog (9.4) */
+.ds-root .km-import.ds-dialog { width: min(1040px, calc(100% - 32px)); max-width: none; }
+.ds-root .km-import--source.ds-dialog { width: min(720px, calc(100% - 32px)); }
+.km-isteps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: var(--ds-fs-sm); color: var(--ds-text-muted); }
+.km-isteps__item { display: inline-flex; align-items: center; gap: 6px; }
+.km-isteps__n { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--ds-border-default); border-radius: var(--ds-radius-round); font-size: var(--ds-fs-xs); }
+.km-isteps__item[data-state="current"] { color: var(--ds-text-primary); font-weight: var(--ds-fw-semibold); }
+.km-isteps__item[data-state="current"] .km-isteps__n { border-color: var(--ds-accent-light); background: var(--ds-accent-dark); color: var(--ds-text-on-accent); }
+.km-isteps__item[data-state="done"] .km-isteps__n { border-color: var(--ds-success); color: var(--ds-success); }
+.km-import__lead { margin: 0; font-size: var(--ds-fs-lg); line-height: 1.45; color: var(--ds-text-primary); }
+.km-import .km-meta { margin: 0; line-height: 1.4; }
+.km-import .km-isteps { margin: 0; }
+/* the two picture sources: two large, clearly different targets side by side (own icon, title, one-line description) */
+.km-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.km-source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 14px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-well);
+  color: var(--ds-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.km-source:hover:not(:disabled) { border-color: var(--ds-accent-light); background: var(--ds-hover-wash); }
+.km-source:focus-visible { outline: var(--ds-focus-ring); outline-offset: var(--ds-focus-offset); }
+.km-source:disabled { border-color: var(--ds-border-subtle); color: var(--ds-disabled-fg); cursor: default; }
+.km-source[aria-busy="true"] { border-color: var(--ds-accent-light); color: var(--ds-text-primary); }
+.km-source__icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--ds-radius-md); background: rgba(var(--ds-accent-rgb), 0.18); color: var(--ds-accent-light); }
+.km-source__icon svg { width: 22px; height: 22px; }
+.km-source:disabled .km-source__icon { background: var(--ds-inset-bg); color: var(--ds-disabled-fg); }
+.km-source__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.km-source__title { font-size: var(--ds-fs-lg); font-weight: var(--ds-fw-semibold); }
+.km-source__sub { font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-source:disabled .km-source__sub { color: var(--ds-disabled-fg); }
+.km-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.km-example { margin: 0; min-width: 0; }
+.km-example__pic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 172px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-inset-bg);
+}
+.km-example__win { display: flex; flex-direction: column; width: 70%; height: 74%; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-xs); background: var(--ds-surface-well); }
+.km-example__bar { height: 12px; border-bottom: 1px solid var(--ds-border-default); background: rgba(var(--ds-accent-rgb), 0.18); }
+.km-example__grid { flex: 1 1 auto; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; padding: 6px; }
+.km-example__grid > span { border: 1px solid var(--ds-border-subtle); border-radius: var(--ds-radius-xs); }
+.km-example__grid > span[data-on] { background: rgba(var(--ds-accent-light-rgb), 0.45); }
+.km-example[data-kind="bad"] .km-example__win { transform: translate(28%, 22%); }
+.km-example__cover { position: absolute; left: 6%; top: 10%; width: 44%; height: 56%; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-radius-xs); background: var(--ds-surface-elevated); }
+.km-example__pic { border-width: 2px; }
+.km-example[data-kind="good"] .km-example__pic { border-color: rgba(var(--ds-success-rgb), 0.6); }
+.km-example[data-kind="bad"] .km-example__pic { border-color: rgba(var(--ds-danger-rgb), 0.6); }
+.km-example__mark { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--ds-radius-round); background: var(--ds-surface-elevated); }
+.km-example__mark svg { width: 22px; height: 22px; }
+.km-example[data-kind="good"] .km-example__mark { color: var(--ds-success); }
+.km-example[data-kind="bad"] .km-example__mark { color: var(--ds-danger-text); }
+.km-example figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin-top: 8px; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); line-height: 1.35; }
+.km-example__verdict { font-weight: var(--ds-fw-semibold); }
+.km-example[data-kind="good"] .km-example__verdict { color: var(--ds-success-text); }
+.km-example[data-kind="bad"] .km-example__verdict { color: var(--ds-danger-text); }
+.km-import__count { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: var(--ds-fs-md); font-weight: var(--ds-fw-semibold); }
+.km-import__count svg { width: 16px; height: 16px; color: var(--ds-accent-light); }
+/* the picture gets as much room as the review beside it (Level 1: a little less than the keyboard); "Enlarge" gives it
+   the whole row */
+.km-import__review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.km-import__rows { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-height: 52vh; overflow-y: auto; padding-right: 4px; }
+.km-import__level1 { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
+.km-import .km-mock-pic .km-board--mini { --key-h-mini: 30px; }
+.km-import .km-mock-pic[data-big="true"] { grid-column: 1 / -1; }
+.km-import .km-mock-pic[data-big="true"] .km-board--mini { --key-h-mini: 40px; }
+.km-import .km-mock-pic[data-big="true"] .km-board--mini .km-key,
+.km-import .km-mock-pic[data-big="true"] .km-board--mini .km-key[data-assigned="true"] .km-key__label { font-size: var(--ds-fs-md); }
+.km-import__board { min-width: 0; }
+.km-import__pick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 10px; min-height: 32px; font-size: var(--ds-fs-md); }
+.km-import__back { margin-right: auto; }
+/* the emergency stop (the app's shared control) first in the footer, on its left; "Choose another picture" beside it */
+.km-import__estop { display: flex; align-items: center; min-width: 0; margin-right: auto; }
+.km-import__estop:has(+ .km-import__back) { margin-right: 0; }
+.km-mock-pic { margin: 0; min-width: 0; }
+.km-mock-pic__frame { padding: 8px; border: 1px solid var(--ds-border-default); border-radius: var(--ds-radius-md); background: var(--ds-inset-bg); }
+.km-mock-pic__bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: var(--ds-fs-xs); font-weight: var(--ds-fw-semibold); color: var(--ds-text-secondary); }
+.km-mock-pic__name span { font-weight: var(--ds-fw-regular); color: var(--ds-text-muted); }
+.km-mock-pic figcaption { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.km-mock-pic__label { font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
+.km-isec h3 { margin: 0 0 4px; font-size: var(--ds-fs-md); font-weight: var(--ds-fw-semibold); }
+.km-irows { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+/* a review row: roomy, its item with its icon; a ticked row (will be applied) carries a quiet accent wash, a row to
+   check an amber edge, so "selected" and "uncertain" never look alike */
+.km-irow { display: flex; align-items: center; gap: 8px 12px; min-height: 48px; padding: 8px 10px; border: 1px solid transparent; border-left-width: 3px; border-radius: var(--ds-radius-md); font-size: var(--ds-fs-md); }
+.km-irow[data-ticked] { border-color: rgba(var(--ds-accent-light-rgb), 0.35); background: rgba(var(--ds-accent-rgb), 0.1); }
+.km-irow[data-status="check"] { border-left-color: var(--ds-warning); background: rgba(var(--ds-warning-rgb), 0.06); }
+.km-irow__main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.km-irow__note { font-size: var(--ds-fs-xs); color: var(--ds-text-muted); }
+.km-irow__status { flex: none; padding: 2px 8px; border: 1px solid var(--ds-border-subtle); border-radius: var(--ds-radius-pill); font-size: var(--ds-fs-xs); font-weight: var(--ds-fw-semibold); color: var(--ds-text-muted); }
+.km-irow__status[data-status="found"] { border-color: rgba(var(--ds-success-rgb), 0.5); color: var(--ds-success-text); }
+.km-irow__status[data-status="check"] { border-color: rgba(var(--ds-warning-rgb), 0.6); color: var(--ds-warning-text); }
+.km-irow__cands { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--ds-text-secondary); }
+.km-irow__cand {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-well);
+  color: var(--ds-text-primary);
+  font: inherit;
+  font-size: var(--ds-fs-sm);
+  cursor: pointer;
+}
+.km-irow__cand:hover { border-color: var(--ds-accent-light); }
+.km-irow__ok { flex: none; width: 18px; height: 18px; color: var(--ds-success); }
+.km-irow--role[data-already] .km-irow__main { color: var(--ds-text-muted); }
+
+/* ------------------------------------------------------------------------------------------------ compact (7.2) */
+@container kmeditor (width < 1000px) {
+  .km-editor__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "board board" "roles selected";
+    grid-template-rows: auto auto;
+  }
+  .km-actionbar .km-long { display: none; }
+  .km-actionbar .km-short { display: inline; }
+}
+/* V2 corrections: side by side, the two inspector cards share the taller card's height (their row is content-height;
+   nothing fills the rest of the window); stacked (below 640px) and on desktop they stay content-height */
+@container kmeditor (640px <= width < 1000px) {
+  .km-editor__grid > .km-selected, .km-editor__grid > .km-roles { align-self: stretch; }
+}
+@container kmeditor (width < 640px) {
+  .km-editor__grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "board" "selected" "roles"; }
+  .km-editor__side { margin-left: 0; justify-content: flex-start; }
+}
+/* the action bar keeps one row (status beside the three short buttons) down to the wizard's narrow column */
+@container kmeditor (width < 560px) {
+  .km-actionbar { flex-wrap: wrap; }
+  .km-actionbar .km-status { flex-basis: 100%; }
+}
+@media (max-width: 899px) {
+  .km-import__review, .km-import__level1 { grid-template-columns: minmax(0, 1fr); }
+  .km-import__rows { max-height: none; overflow: visible; }
+  .km-examples { grid-template-columns: minmax(0, 1fr); }
+}

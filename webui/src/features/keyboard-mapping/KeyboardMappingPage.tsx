@@ -1,108 +1,76 @@
-/* The Keyboard Mapping module page (an isolated UI prototype, spec 3): heading, four tabs, one scrolling panel, the
-   page-level dialogs, context menu and toasts. It renders inside a design-system DsScope (shared components, the one
-   token source and the one tooltip layer). Mock state only; nothing here sends input, installs a hook, touches the
-   network or writes to disk. Wrap it in <KeyboardMappingProvider>. */
+/* The Keyboard Mapping page (spec revision 3): ONE page, no tabs. The heading with "Import from game...", the page-
+   state messages, the virtual keyboard, ONE inspector of two cards ("Selected key" under the keyboard, "The bot
+   presses" beside it) and ONE action bar (Discard / Reset to defaults / Save). The editor (KeyboardMappingEditor) is
+   the same component in the page and in the wizard's Keys step; below an editor width of 1000 px it uses the compact
+   layout (7.2), below 640 px its two cards stack. It renders inside a design-system DsScope. Wrap it in <KeysPageProvider>.
+   PREVIEW: mock data through an injected backend; nothing here calls the bridge, sends input or touches the game. */
 // the design-system scope first, so the design-system stylesheets precede the module's own
 import { DsScope } from "@/components/ui/ds-scope";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Keyboard } from "lucide-react";
+import { useCallback } from "react";
 import { ToastStack } from "@/components/ui/feedback";
 import { cx } from "@/components/ui/ds-context";
-import { HeaderControls } from "./components/HeaderControls";
 import "./styles/keyboardMapping.components.css";
 import "./styles/keyboardMapping.layout.css";
 import "./styles/keyboardMapping.responsive.css";
+import "./styles/keyboardMapping.page.css";
 import { IconDefs } from "./components/icons";
-import { KeyMenu, type MenuState } from "./components/overlays";
-import { KeyboardMappingTabs, panelId, tabId } from "./KeyboardMappingTabs";
-import type { TabId } from "./keyboardMapping.types";
-import { KEY_BY_ID, RESERVED_KEYS } from "./state/keyboardLayout";
-import { useKM } from "./state/keyboardMappingStore";
-import { UiCtx, type DialogSpec, type Ui } from "./ui";
-import { AssignKeyDialog } from "./dialogs/AssignKeyDialog";
-import { RebindDialog } from "./dialogs/RebindDialog";
-import { UnsavedChangesDialog } from "./dialogs/UnsavedChangesDialog";
-import { ProfileDialogs } from "./dialogs/ProfileDialogs";
-import { EditItemDialog } from "./dialogs/EditItemDialog";
-import { KeyboardTab } from "./tabs/KeyboardTab";
-import { ActionsBindingsTab } from "./tabs/ActionsBindingsTab";
-import { ProfilesTab } from "./tabs/ProfilesTab";
-import { ImportScanTab } from "./tabs/ImportScanTab";
+import { BotPressesCard } from "./components/BotPressesCard";
+import { EditorHeader } from "./components/EditorHeader";
+import { ItemPicker } from "./components/ItemPicker";
+import { KeysActionBar } from "./components/KeysActionBar";
+import { KeysBoardCard } from "./components/KeysBoardCard";
+import { PageBanners } from "./components/PageBanners";
+import { SelectedKeyCard } from "./components/SelectedKeyCard";
+import { ImportDialog } from "./dialogs/ImportDialog";
+import { RoleKeyDialog } from "./dialogs/RoleKeyDialog";
+import { useKeys } from "./state/keysPageStore";
 
-/** `tooltips={false}` when the host already runs a tooltip layer over an element that contains this page;
-    `headerSlot`: an element in the host header where the profile controls are portalled. */
-export function KeyboardMappingPage({ className, tooltips = true, headerSlot }: {
-  className?: string; tooltips?: boolean; headerSlot?: HTMLElement | null;
+/** The editor: the same component for the page and the wizard's Keys step (its own action bar in both). `fill`: the
+    host gives the editor a bounded height; the content then scrolls in its own region above the action bar, so the bar
+    never covers content (owner rule, page stylesheet). */
+export function KeyboardMappingEditor({ variant = "page", className, tooltips = true, fill = false }: {
+  variant?: "page" | "wizard"; className?: string; tooltips?: boolean; fill?: boolean;
 }) {
-  const { state, dispatch, d } = useKM();
-  const [dialog, setDialog] = useState<DialogSpec | null>(null);
-  const [menu, setMenu] = useState<MenuState | null>(null);
-  const [pickFile, setPickFile] = useState(false);
-
-  const goTab = useCallback((tab: TabId, opts?: { pickFile?: boolean }) => {
-    if (opts?.pickFile) setPickFile(true);
-    dispatch({ type: "tab", tab });
-  }, [dispatch]);
-  const keysRef = useRef(d.keys);
-  keysRef.current = d.keys;
-  const openKeyMenu = useCallback((keyId: string, x: number, y: number) => {
-    const k = KEY_BY_ID.get(keyId);
-    const s = keysRef.current.get(keyId);
-    if (!k || !s) return;
-    dispatch({ type: "selectKey", keyCode: keyId });
-    setMenu({ keyId, x, y, title: s.bindings.length ? `${k.name}: ${s.bindings.map((b) => b.label).join(", ")}` : k.name,
-      assigned: s.bindings.length > 0, reserved: keyId in RESERVED_KEYS });
-  }, [dispatch]);
-  const ui = useMemo<Ui>(() => ({ open: setDialog, openKeyMenu, goTab, pickFile, clearPickFile: () => setPickFile(false) }),
-    [openKeyMenu, goTab, pickFile]);
-  const closeDialog = useCallback(() => setDialog(null), []);
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const { state, dispatch } = useKeys();
   const dismiss = useCallback((id: number) => dispatch({ type: "toast/dismiss", id }), [dispatch]);
-
-  const tab = state.activeTab;
-  const menuKey = menu ? d.keys.get(menu.keyId) : undefined;
   return (
-    <UiCtx.Provider value={ui}>
-      <DsScope className={cx("km-page", className)} tooltips={tooltips}>
-        <IconDefs />
-        <div className="km-page__head">
-          <header className="km-heading">
-            <span className="km-heading__icon" aria-hidden="true"><Keyboard /></span>
-            <div style={{ minWidth: 0 }}>
-              <h1>Keyboard Mapping</h1>
-              <p>Configure and review your keyboard bindings.</p>
-            </div>
-          </header>
-          <KeyboardMappingTabs active={tab} onChange={(t) => goTab(t)} />
-        </div>
-        <div className="km-page__scroll">
-          <div className="km-page__panel" role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
-            {tab === "keyboard" && <KeyboardTab />}
-            {tab === "bindings" && <ActionsBindingsTab />}
-            {tab === "profiles" && <ProfilesTab />}
-            {tab === "import" && <ImportScanTab />}
+    <DsScope className={cx("km-editor", fill && "km-editor--fill", className)} data-variant={variant} tooltips={tooltips}>
+      <IconDefs />
+      {/* the measured box of the compact layout (a CSS size query); the popover, the dialogs and the toasts stay outside it, so their
+          fixed position keeps the window as its reference */}
+      <div className="km-editor__main">
+        {/* the content: with `fill` its own scrolling region, the action bar under it */}
+        <div className="km-editor__body">
+          <EditorHeader variant={variant} />
+          <PageBanners />
+          {/* desktop: the keyboard with "Selected key" under it, "The bot presses" on the right; compact: the keyboard
+              full width, the two cards side by side under it (page stylesheet, grid areas) */}
+          <div className="km-editor__grid">
+            <KeysBoardCard />
+            <SelectedKeyCard />
+            <BotPressesCard />
           </div>
         </div>
+        <KeysActionBar />
+      </div>
+      {state.picker?.target === "draft" && <ItemPicker />}
+      {state.dialog?.kind === "roleKey" && <RoleKeyDialog role={state.dialog.role} />}
+      {state.importing && <ImportDialog />}
+      <ToastStack items={state.toasts} onDismiss={dismiss} />
+    </DsScope>
+  );
+}
 
-        {dialog?.kind === "rebind" && <RebindDialog actionId={dialog.actionId} onClose={closeDialog} />}
-        {dialog?.kind === "assignKey" && <AssignKeyDialog keyCode={dialog.keyCode} onClose={closeDialog} />}
-        {dialog?.kind === "editItem" && <EditItemDialog slot={dialog.slot} onClose={closeDialog} />}
-        {dialog && ["create", "duplicate", "delete", "export", "importJson", "saveAsNew"].includes(dialog.kind) &&
-          <ProfileDialogs dialog={dialog} onClose={closeDialog} />}
-        <UnsavedChangesDialog />
-        {menu && (
-          <KeyMenu menu={menu} onClose={closeMenu}
-            onInspect={() => dispatch({ type: "selectKey", keyCode: menu.keyId })}
-            onEdit={() => {
-              const b = menuKey?.bindings[0];
-              setDialog(b ? { kind: "rebind", actionId: b.actionId } : { kind: "assignKey", keyCode: menu.keyId });
-            }}
-            onClear={() => menuKey?.bindings.forEach((b) => dispatch({ type: "assign", actionId: b.actionId, keyCode: null }))} />
-        )}
-        {headerSlot && createPortal(<HeaderControls />, headerSlot)}
-        <ToastStack items={state.toasts} onDismiss={dismiss} />
-      </DsScope>
-    </UiCtx.Provider>
+/** The page: the editor fills the app's content region; its content scrolls above the action bar. `tooltips={false}` when the host already runs a
+    tooltip layer over an element that contains this page. */
+export function KeyboardMappingPage({ className, tooltips = true }: { className?: string; tooltips?: boolean }) {
+  return (
+    <div className={cx("km-page", className)}>
+      <div className="km-page__scroll km-page__scroll--editor">
+        <div className="km-page__panel km-page__panel--editor">
+          <KeyboardMappingEditor tooltips={tooltips} fill />
+        </div>
+      </div>
+    </div>
   );
 }

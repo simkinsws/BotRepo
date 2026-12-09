@@ -83,6 +83,25 @@ class TestSessionKeys(unittest.TestCase):
         self.assertNotIn("nonsense", keys)                          # a name without a scan code cannot be pressed
         self.assertTrue({"left", "right", "up", "down", "alt", "ctrl"} <= set(SK.release_keys_lab(d / "missing")))
 
+    def test_k6_the_role_keys_join_the_list_and_an_unreadable_keys_file_keeps_the_farm_keys(self):
+        """Keyboard Mapping C-5 (spec 4.2 K-6; re-check items 4 and 12)."""
+        from msbot import character_keys as CK
+        top = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, top, True); d = top / "data_lab"
+        (d / "map_settings" / "100").mkdir(parents=True)
+        (d / "map_settings" / "100" / "farm.json").write_text(json.dumps({"key_attack": "z", "hp_potion_key": "delete"}))
+        p = CK.keys_path(d); p.parent.mkdir(parents=True)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "x", "hp_potion_key": "home", "hp_potion_pct": 60}')
+        self.assertTrue({"x", "home", "z", "delete", "ctrl"} <= set(SK.release_keys_lab(d)))
+        with mock.patch.object(B, "ROOT", top):
+            self.assertTrue({"x", "home", "z", "delete"} <= set(B.bot_keys()))
+        for raw in (b"{", b'{"schema": 1, "rev": 1, "attack_key": "left"}'):
+            p.write_bytes(raw)
+            keys = set(SK.release_keys_lab(d))
+            self.assertTrue({"z", "delete", "left", "right", "up", "down", "alt", "ctrl"} <= keys)
+            self.assertFalse({"x", "home"} & keys)
+            with mock.patch.object(B, "ROOT", top):
+                self.assertTrue({"z", "delete"} <= set(B.bot_keys()))          # not the bare executor fallback
+
     def test_the_supervisor_and_the_guard_use_the_same_list_and_it_covers_every_configuration(self):
         keys = set(B.bot_keys())
         lab = set(SK.release_keys_lab(T.ROOT / "data_lab"))
@@ -239,6 +258,29 @@ class TestConfigurationChecks(unittest.TestCase):
         self.assertTrue(any("unvalidated" in c for c in r["to_confirm"]))
         with mock.patch("msbot.map_settings.load", return_value=(replace(FarmConfig(), key_attack="z"), "map settings")):
             self.assertTrue(any("one attack key" in m for m in SK.configuration_report(store, "1")["missing"]))
+
+    def test_k5_the_report_compares_with_the_sessions_key_and_reads_the_role_keys(self):
+        """Keyboard Mapping C-5 (spec 4.2 K-5, NIT-e; re-check item 12)."""
+        from msbot import character_keys as CK
+        store = types.SimpleNamespace(root=Path(tempfile.mkdtemp())); self.addCleanup(shutil.rmtree, store.root, True)
+        z = (replace(FarmConfig(), key_attack="z"), "map settings")
+        with mock.patch("msbot.map_settings.load", return_value=z):
+            self.assertFalse(any("one attack key" in m for m in SK.configuration_report(store, "1", "z")["missing"]))
+            self.assertIn("the map's settings say 'z', the session presses 'x'",
+                          " ".join(SK.configuration_report(store, "1", attack_key="x")["missing"]))
+            self.assertIn("the session presses 'ctrl'", " ".join(SK.configuration_report(store, "1")["missing"]))
+        p = CK.keys_path(store.root); p.parent.mkdir(parents=True)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "x", "hp_potion_key": "home", "hp_potion_pct": 60}')
+        with mock.patch("msbot.map_settings.load", return_value=z):
+            r = SK.configuration_report(store, "1", attack_key="x")
+            self.assertEqual((r["source"], r["attack_key"], r["hp_potion"]), ("character keys", "x", ("home", 60.0)))
+            self.assertFalse(any("one attack key" in m for m in r["missing"]))
+            self.assertIn("the character's keys say 'x', the session presses 'ctrl'",
+                          " ".join(SK.configuration_report(store, "1")["missing"]))
+            p.write_bytes(b"{")
+            r = SK.configuration_report(store, "1", attack_key="x")
+        self.assertTrue(r["source"].startswith("character keys unreadable (CharacterKeysError"), r)
+        self.assertEqual(r["missing"], ["a readable character keys file (Keyboard Mapping)"])
 
     def test_what_the_lab_has_configured_today(self):
         """The real lab settings (read-only), printed for the report: the details only the user can give."""

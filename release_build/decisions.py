@@ -39,8 +39,11 @@ records them resolved.
     GENERATED enrichment sidecars (enrichment/*.json) derived from the game's WZ data.
   GAME ASSETS, the right to distribute game-derived images (V1_LICENSING_STATUS.md section 2, row O): the map packs
     (maps/), the monster library (library/), the lab minimap titles (lab_titles/), the R-B8 monster sprites
-    (rb8_catalog/), the Lie Detector header and the status-bar statistics labels and glyphs (msbot/assets), and the
-    minimap pictures in the React interface. They are the game publisher's material, under no open-source licence.
+    (rb8_catalog/), the Lie Detector header and the status-bar statistics labels and glyphs (msbot/assets), the
+    Keyboard Mapping item icon pack (msbot/assets/keys/icons/: the game's ORIGINAL item, skill and function icons) and
+    its catalog's item names (msbot/assets/keys/catalog.json, from the game's data; Keyboard Mapping C-6, 2026-12-09),
+    and the minimap pictures in the React interface. They are the game publisher's material, under no open-source
+    licence.
 """
 
 F08_UI_LIBRARY_DECISION = ("React is the only customer-facing UI; the legacy Classic Qt interface and QFluentWidgets "
@@ -60,7 +63,8 @@ GATES = (
     ("LGPL_SOURCE_DECISION", "how the source of the LGPL parts (Qt, Qt for Python, Qt WebEngine) is provided"),
     ("END_USER_TERMS_DECISION", "the end-user terms the installer shows"),
     ("GAME_ASSET_DISTRIBUTION_DECISION", "the right to distribute the game-derived images (map packs, monster library, "
-                                         "lab titles, R-B8 sprites, statistics glyphs, minimap pictures)"),
+                                         "lab titles, R-B8 sprites, statistics glyphs, minimap pictures, the Keyboard "
+                                         "Mapping item icon pack and its catalog's item names)"),
 )
 
 # Gates the owner handles personally (user, 2026-12-07): {constant: (the owner's words, date)}. Status data only: such a

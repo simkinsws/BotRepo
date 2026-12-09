@@ -1,19 +1,25 @@
-/* PREVIEW ONLY: a fixture application shell for visual testing (spec 5). It does not replace or change the real app
-   shell (src/App.tsx). The sidebar uses the real app's navigation labels (src/screens/index.tsx NAV + SETTINGS_NAV,
-   copied here so the preview does not load production screens) plus the selected Keyboard Mapping item. No version
-   number, licence badge or window buttons; the header status chips are labelled demo data. */
+/* PREVIEW ONLY: a fixture application shell for visual testing. It does not replace or change the real app shell
+   (src/App.tsx). The sidebar uses the real app's navigation labels (src/screens/index.tsx NAV + SETTINGS_NAV, copied
+   here so the preview does not load production screens). The header says that the data is mock data and lets a
+   reviewer pick a named state (spec revision 3, 7.7) and the mock bot's answers for Save and the screenshot file. */
 import { useEffect, useState } from "react";
 import {
-  Activity, Bell, Ghost, Keyboard, LayoutDashboard, Map, PanelLeftClose, PanelLeftOpen, ScrollText, Settings, Swords,
+  Activity, Bell, FileImage, Ghost, Keyboard, LayoutDashboard, Map, PanelLeftClose, PanelLeftOpen, Save, ScrollText, Settings, Swords,
   type LucideIcon,
 } from "lucide-react";
 import { DsScope } from "@/components/ui/ds-scope";
 import { tip } from "@/components/ui/ds-context";
 import { NavItem } from "@/components/ui/nav-item";
+import { ProductMark } from "@/components/ui/product-mark";
+import { SelectInput } from "@/components/ui/select";
 import { KeyboardMappingPage } from "../KeyboardMappingPage";
-import { ProductMark } from "../components/icons";
-import { useKM } from "../state/keyboardMappingStore";
+import { type PreviewFixture, PREVIEW_STATES } from "./fixtures";
+import { MOCK_SAVES, type MockPicture, type MockSave } from "./mockData";
+import { WizardKeysPreview } from "./WizardKeysPreview";
 import "./preview.css";
+
+/** the mock bot's answers for the interactive Save and import (header selects) */
+export const previewModes: { save: MockSave; file: MockPicture } = { save: "verified", file: "ok" };
 
 const NAV: { key: string; icon: LucideIcon; label: string }[] = [
   { key: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
@@ -26,6 +32,9 @@ const NAV: { key: string; icon: LucideIcon; label: string }[] = [
   { key: "diagnostics", icon: Activity, label: "Diagnostics" },
 ];
 const SETTINGS = { key: "settings", icon: Settings, label: "Settings" };
+const FILES: { value: MockPicture; label: string }[] = [
+  { value: "ok", label: "File: normal size" }, { value: "other-scale", label: "File: other size" }, { value: "refused", label: "File: not a picture" },
+];
 
 function useWidth() {
   const [w, setW] = useState(() => window.innerWidth);
@@ -37,16 +46,18 @@ function useWidth() {
   return w;
 }
 
-export function PreviewShell() {
-  const { state, dispatch } = useKM();
+export function PreviewShell({ fixture }: { fixture: PreviewFixture }) {
   const width = useWidth();
+  const [wide, setWide] = useState(true);
   const [narrowOpen, setNarrowOpen] = useState(false);
+  const [save, setSave] = useState(previewModes.save);
+  const [file, setFile] = useState(previewModes.file);
   const narrow = width < 900;
-  const collapsed = narrow ? !narrowOpen : state.isSidebarCollapsed;           // local UI state only
-  const toggle = () => (narrow ? setNarrowOpen(!narrowOpen) : dispatch({ type: "sidebar", collapsed: !state.isSidebarCollapsed }));
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const collapsed = narrow ? !narrowOpen : !wide;
+  const toggle = () => (narrow ? setNarrowOpen(!narrowOpen) : setWide(!wide));
+  const go = (name: string) => { window.location.search = `?state=${name}`; };
   const item = (n: { key: string; icon: LucideIcon; label: string }) => {
-    const active = n.key === "keyboard-mapping";
+    const active = n.key === (fixture.view === "wizard" ? "maps" : "keyboard-mapping");
     return (
       <li key={n.key}>
         <NavItem icon={n.icon} label={n.label} active={active} href={active ? "#" : undefined} disabled={!active} collapsed={collapsed}
@@ -72,13 +83,19 @@ export function PreviewShell() {
       <div className="kmp-main">
         <header className="kmp-header">
           <div className="kmp-header__left">
-            <span className="kmp-chip kmp-chip--demo" {...tip("Fixture data for this preview: no engine is connected")}>Demo data</span>
-            <span className="kmp-chip" {...tip("Demonstration status, not a real engine state")}><span className="kmp-dot" />Engine: demo idle</span>
+            <span className="kmp-chip kmp-chip--demo" {...tip("Mock data for this preview: no bot, no game, no file is connected")}>Preview: mock data</span>
+            <SelectInput label="Preview state" className="kmp-header__state" value={fixture.name} onChange={go}
+              options={PREVIEW_STATES.map((s) => ({ value: s, label: `State: ${s}` }))} />
           </div>
-          <div className="kmp-header__right" ref={setSlot} />
+          <div className="kmp-header__right">
+            <SelectInput label="The mock bot's answer to Save" icon={Save} className="kmp-header__mode" value={save}
+              onChange={(v) => { previewModes.save = v as MockSave; setSave(v as MockSave); }} options={MOCK_SAVES} />
+            <SelectInput label="The mock screenshot file" icon={FileImage} className="kmp-header__mode" value={file}
+              onChange={(v) => { previewModes.file = v as MockPicture; setFile(v as MockPicture); }} options={FILES} />
+          </div>
         </header>
         <main className="kmp-content">
-          <KeyboardMappingPage tooltips={false} headerSlot={slot} />
+          {fixture.view === "wizard" ? <WizardKeysPreview confirmNext={fixture.confirmNext} /> : <KeyboardMappingPage tooltips={false} />}
         </main>
       </div>
     </DsScope>

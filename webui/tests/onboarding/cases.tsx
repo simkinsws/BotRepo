@@ -20,6 +20,7 @@ export function cases(): Record<string, string> {
     "final, ready": wizard(state({ items: ready() }), "final"),
     "final, completed": wizard(state({ items: ready(), completed: true }), "final"),
     "final, map not verified": wizard(state({ items: ready().map((i) => (i.id === "map" ? { ...i, status: "not_verified" } : i)) }), "final"),
+    "final, keys advisory": wizard(state({ items: ready().map((i) => (i.id === "keys" ? { ...i, advisory: KEYS_ADVISORY } : i)) }), "final"),
     "final, HP bar not read": wizard(state({ items: ready().map((i) => (i.id === "hp_bar" ? { ...i, status: "not_verified" } : i)) }), "final"),
     "welcome, desktop": wizard(state(), "welcome"),
     "welcome, compact": wizard(state(), "welcome", true),
@@ -28,6 +29,10 @@ export function cases(): Record<string, string> {
     ...checkCases(),
   };
 }
+
+/** readiness.keys_advisory's text (msbot/readiness.py RECALIBRATED) with a date */
+export const KEYS_ADVISORY = "Your character was calibrated again on 2026-12-09 21:40, after these keys were saved. If this is a different "
+  + "character, check the keys and Save. The previous keys are kept in the calibration backup.";
 
 const none = () => undefined;
 const sizes = { left: [15, 15] as [number, number], right: [15, 15] as [number, number], name: [34, 10] as [number, number] };

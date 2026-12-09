@@ -44,6 +44,52 @@ class Base(unittest.TestCase):
         return p
 
 
+class TestKeysFileAndCalibration(Base):
+    """Keyboard Mapping C-3 (spec 4.3; re-check item 9): keys.json lives in the character profile's folder, so the
+    existing backup keeps the previous keys with the calibration they were saved under, and the file stays in force
+    for the new calibration; a first calibration makes no backup; keys saved before any calibration are not a profile."""
+
+    def save_keys(self, base=0, attack="z"):
+        from msbot import character_keys as CK
+        lay, cat = CK.layout(), CK.catalog()
+        req = CK.check_args(dict(target="character", layout=lay.version, catalog=cat.version, base_rev=base,
+                                 attack_key=attack, hp_potion_key="x", hp_potion_pct=50,
+                                 items=[0] * len(lay.codes)), lay, cat)
+        out = CK.save(Path(self.st.root), req, lay, cat)
+        self.assertEqual(out["outcome"], "verified", out)
+        return CK, CK.keys_path(self.st.root).read_bytes()
+
+    def test_the_backup_holds_the_keys_and_they_stay_in_force_after_a_recalibration(self):
+        a = self.put("map_a", 1, 100.0); CP.migrate(self.st)
+        CK, raw = self.save_keys()
+        fp0 = CK.calibration(self.st.root)[0]
+        self.assertIsNotNone(fp0); self.assertEqual(json.loads(raw)["calibration"], fp0)
+        b = char(a, 7, feet=58); self.assertTrue(CP.save(self.st, b))
+        bak, = (CP.root(self.st) / "backups").iterdir()
+        self.assertEqual((bak / "keys.json").read_bytes(), raw)               # the previous keys, byte-identical
+        self.assertEqual(json.loads((bak / "character.json").read_text("utf-8"))["fingerprint"], fp0)
+        self.assertEqual(CK.keys_path(self.st.root).read_bytes(), raw)        # still in force, unchanged
+        fresh = ConfigStore(self.d / "data_lab")                               # "restart": a new store object
+        self.assertEqual(CK.roles(fresh), CK.Roles("z", "x", 50.0, 1))
+        self.assertEqual(character_fingerprint(CP.load(fresh)), character_fingerprint(b))
+        self.assertTrue(CK.calibration_changed(fp0, CK.calibration(fresh.root)[0]))   # the D-6 (a) advisory only
+        CK, raw2 = self.save_keys(base=1)                                       # saving re-stamps
+        self.assertEqual(json.loads(raw2)["calibration"], CK.calibration(self.st.root)[0])
+        self.assertFalse(CK.calibration_changed(json.loads(raw2)["calibration"], CK.calibration(self.st.root)[0]))
+
+    def test_a_first_calibration_makes_no_backup_and_keys_before_it_are_not_a_profile(self):
+        CP.migrate(self.st); self.assertTrue(CP.enabled(self.st))
+        CK, raw = self.save_keys()
+        self.assertIsNone(json.loads(raw)["calibration"])                      # no character yet: a null stamp
+        self.assertIsNone(CP.load(self.st)); self.assertFalse(CP.status(self.st)["calibrated"])
+        self.assertNotIn(CP.NAME, CP.store(self.st).list_profiles())
+        self.assertTrue(CP.save(self.st, char(S.profile(name="x", monsters=()), 2)))
+        self.assertFalse((CP.root(self.st) / "backups").exists())
+        self.assertEqual(CK.keys_path(self.st.root).read_bytes(), raw)
+        self.assertIsNotNone(CK.calibration(self.st.root)[0])
+        self.assertFalse(CK.calibration_changed(None, CK.calibration(self.st.root)[0]))   # either side null: no advisory
+
+
 class TestMigration(Base):
     def test_created_from_the_newest_character_and_map_setups_untouched(self):
         a = self.put("map_a", 1, 100.0); self.put("map_b", 1, 50.0)

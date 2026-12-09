@@ -91,6 +91,28 @@ separate from the active 0.1.1 milestone. New files only; nothing in the product
 - Checks: `npm run typecheck` passes; module tests 29 / 29 pass. No build: nothing in the pass reaches it.
 - All eight screenshots recaptured (the shared tokens change every view), same commands, sizes and URLs.
 
+## Primary-button contrast (2026-12-09, owner: "fix the remaining small primary-button contrast issue")
+- Cause: white labels sat on the accent fill's light upper half plus its sheen.
+- Measured overnight: small buttons 4.09-4.27 : 1 at rest.
+- Measured now [M]: worst pixel under each label box, headless Edge, wizard and preview at 1440x900, 1280x720,
+  1000x640 and 1000x800. Primary labels were measured at rest and with `:hover` forced. Before the fix:
+  - every primary button failed on hover (3.45-4.15), because hover brightened the fill under the label;
+  - five normal-size preview labels also failed at rest (4.30-4.44).
+- Fix (design system only):
+  - every primary button carries the lip reflection `--ds-accent-sheen-lip` (renamed from `--ds-accent-sheen-nav`,
+    same value);
+  - hover lights the rim (`--ds-accent-rim-hover`) and the glow, not the fill. `--ds-hover-brightness` is removed;
+    nothing else used it.
+- After the fix: every primary label is >= 4.88 : 1 (small) and >= 5.16 : 1 (normal), at rest and on hover. The active
+  navigation item is unchanged (4.62). No other text's background changed.
+- The look moves toward the references: a dark fill with a bright rim and glow, and a thin top highlight.
+- Screenshots in `implementation-2026-12-09/`: 01, 05, 07 and 08 recaptured; only their primary buttons differ. 02,
+  03, 04 and 06 are pixel-identical.
+  - The two before / after sheets show the earlier 1e25618 state.
+- Legacy screens render legacy buttons outside a DsScope, so they are not affected [inference from code; not
+  recaptured].
+- Measurements and script: `C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/poc_out/km_visual_2026-12-09/button_contrast/`.
+
 ## Next
 - Delivered for review. Deferred: see the decisions below and the final report.
 

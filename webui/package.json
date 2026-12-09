@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build && node scripts/third-party-notices.mjs",
     "notices": "node scripts/third-party-notices.mjs",
     "typecheck": "tsc -b",
+    "check:bundle": "npm run build && node scripts/check-bundle.mjs",
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {

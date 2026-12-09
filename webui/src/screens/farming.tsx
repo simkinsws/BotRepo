@@ -10,16 +10,18 @@ import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
 import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
-import { capabilityText, minutesValue, normalizeSmartPatrol, potionPct, type SpSettings } from "./farming-model";
+import { capabilityText, minutesValue, normalizeSmartPatrol, type SpSettings } from "./farming-model";
+import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
 
-/* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. */
+/* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. The
+   attack key is the character's (Keyboard Mapping, spec 7.6): shown read-only as K-5 sends it. */
 function CombatForm({ d }: { d: any }) {
-  const [key, setKey] = useState<string>(d.combat.attack_key);
+  const atk = attackRow(d.combat.attack_key, d.combat.keys_note);
   const [range, setRange] = useState<number>(d.combat.attack_range_px);
   const [tol, setTol] = useState<number>(d.combat.platform_tol_px);
   const [msg, setMsg] = useLatestMsg();
   const apply = async () => {
-    for (const [name, v, cur] of [["attack_key", key, d.combat.attack_key], ["attack_range_px", range, d.combat.attack_range_px],
+    for (const [name, v, cur] of [["attack_range_px", range, d.combat.attack_range_px],
       ["platform_tol_px", tol, d.combat.platform_tol_px]] as [string, unknown, unknown][]) {
       if (v !== cur) { const r = await send("settings.set", { name, value: v }); if (!r.ok) { setMsg(r); return; } }
     }
@@ -28,8 +30,8 @@ function CombatForm({ d }: { d: any }) {
   };
   return (
     <div className="flex flex-col gap-2 text-[13px]">
-      <label className="flex items-center gap-3"><span className="w-36 text-muted">Attack key</span>
-        <select className={field} value={key} onChange={(e) => setKey(e.target.value)}>{(d.keys ?? [d.combat.attack_key]).map((k: string) => <option key={k} value={k}>{k}</option>)}</select></label>
+      <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Attack key</span>
+        <span className={cn(atk.warn && "text-warning")}>{atk.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span></div>
       <label className="flex items-center gap-3"><span className="w-36 text-muted">Attack range (px)</span>
         <input type="number" min={5} max={600} className={cn(field, "w-24")} value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></label>
       <label className="flex items-center gap-3"><span className="w-36 text-muted">Platform tolerance (px)</span>
@@ -40,25 +42,20 @@ function CombatForm({ d }: { d: any }) {
   );
 }
 
-/* F-13 completion: the Smart Patrol session settings (settings.set sp_*; farm.potion for the map's HP potion). Every
-   change is refused while a run is active; the Start confirmation names what is on. MP potions are never settable. */
+/* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
+   the Start confirmation names what is on. MP potions are never settable. The HP potion key and level are the
+   character's (Keyboard Mapping, spec 7.6): shown read-only for the map Smart Patrol runs on. */
 const local = (detail: string): Reply => ({ id: null, cmd: null, ok: false, detail });   // refused on the page
 
 function SmartPatrolForm({ s }: { s: SpSettings }) {
   const [minutes, setMinutes] = useState<string>(String(s.minutes));
-  const [key, setKey] = useState<string>(s.potion?.key ?? "");
-  const [pct, setPct] = useState<string>(String(s.potion?.pct ?? 50));
   const [msg, setMsg] = useLatestMsg();
+  const potion = potionRow(s.potion);
   const off = s.running;
   const saveMinutes = async () => {
     const n = minutesValue(minutes, s);
     if (n == null) { setMsg(local(`minutes must be a whole number from ${s.minMinutes} to ${s.maxMinutes}`)); return; }
     setMsg(await send("settings.set", { name: "sp_minutes", value: n }));
-  };
-  const savePotion = async () => {
-    const n = potionPct(pct);
-    if (n == null) { setMsg(local("the HP potion level must be between 1 and 95 %")); return; }
-    setMsg(await send("farm.potion", { key, pct: n }));
   };
   return (
     <div className="flex flex-col gap-2 text-[13px]">
@@ -75,15 +72,10 @@ function SmartPatrolForm({ s }: { s: SpSettings }) {
             onCheckedChange={async (v) => setMsg(await send("settings.set", { name: c.name, value: v === true }))} />
           <span className="text-[12px] text-faint">{capabilityText(c)}</span>
         </div>))}
-      {s.potion && <div className="flex flex-wrap items-center gap-3">
+      {s.potion && potion && <div className="flex flex-wrap items-center gap-3">
         <span className="w-36 text-muted">HP potion key</span>
-        <select className={field} disabled={off} value={key} onChange={(e) => setKey(e.target.value)}>
-          <option value="">none (off)</option>{s.potionKeys.map((k) => <option key={k} value={k}>{k}</option>)}</select>
-        <span className="text-muted">below</span>
-        <input type="number" min={1} max={95} disabled={off} className={cn(field, "w-20")} value={pct} onChange={(e) => setPct(e.target.value)} />
-        <span className="text-muted">% HP</span>
-        <Button size="sm" disabled={off} onClick={savePotion}><Save />Save for this map</Button>
-        <div className="w-full text-[12px] text-faint">For {s.potion.label} ({s.potion.source}). Attack key saved for this map: {s.potion.attackKey || "-"}.</div>
+        <span>{potion.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span>
+        <div className="w-full text-[12px] text-faint">For {s.potion.label} ({s.potion.source}).</div>
       </div>}
       <div className="text-[12.5px] text-muted">{s.mp}</div>
       <ReplyNote r={msg} />

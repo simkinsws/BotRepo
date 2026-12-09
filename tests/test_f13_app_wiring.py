@@ -1119,7 +1119,7 @@ class TestOverlay(_Panel):
 
     def overlay(self, run, r):
         snap = run.snapshot()
-        return self.w._patrol_overlay(r, run, snap), self.w._overlay_monsters(r, run, snap)
+        return self.w._patrol_overlay(r, run, snap), self.w._overlay_picture(r, run, snap)
 
     def test_b13_patrol_layer_only_at_a_confirmed_registration_and_the_runs_monsters(self):
         from msbot.observation import MonsterObs
@@ -1138,10 +1138,10 @@ class TestOverlay(_Panel):
             run.status.reg_score = CARRY_MIN_FE - 0.01
             run.status.monsters = dict(map=FSOE, frame=r.obs.frame_id, frame_t=time.monotonic(), status="ok",
                                        boxes=(box,), heights={"Stump": 30})
-        patrol, (obs, heights) = self.overlay(run, r)
+        patrol, pic = self.overlay(run, r)
         self.assertIsNone(patrol["draw"]); self.assertIn("alignment not confirmed", patrol["text"])
-        self.assertEqual(obs.monsters, (box,)); self.assertEqual(heights["Stump"], 30)   # the RUN's R-B8 boxes
-        self.assertIsNot(obs, r.obs); self.assertTrue(obs.monsters_fresh)
+        self.assertEqual(pic.monsters, (box,)); self.assertEqual(pic.source, "rb8")   # the RUN's R-B8 picture
+        self.assertTrue(pic.ok); self.assertEqual(pic.frame_id, r.obs.frame_id)
         with run._status_lock:
             run.status.reg_score = CARRY_MIN_FE
         patrol, _ = self.overlay(run, r)
@@ -1158,7 +1158,7 @@ class TestOverlay(_Panel):
         w.farm.mode.setCurrentIndex(w.farm.mode.findData("movement_only"))
         self.assertIsNone(w._patrol_overlay(r, None, None))             # a FarmLoop mode: the edges, as before
 
-    def test_b13_no_farming_edges_with_a_patrol_layer_the_attack_range_stays(self):
+    def test_b13_no_farming_edges_with_a_patrol_layer_edges_only_in_the_diagnostic_view(self):
         from msbot.ui.game_overlay import GameOverlay
         from tests.test_game_overlay import FakeU32, obs
         ov = GameOverlay(win32=FakeU32()); self.addCleanup(ov.deleteLater); ov.prepare(); ov.resize(1366, 768)
@@ -1170,11 +1170,14 @@ class TestOverlay(_Panel):
                              stopped_reason="")
         draw = dict(floors=[(10, 80, 60, 80)], ropes=[(30, 80, 30, 120)], here=[(10, 80, 60, 80)], goal=[],
                     rope=[], clip=(5, 70, 160, 185))
-        ov.set_data(obs(), farm, st, {}, patrol={"draw": draw, "text": "Smart Patrol: FARM on platform 0"})
+        ov.diagnostic = True                                            # the lab's diagnostic view draws edges
+        ov.set_data(obs(), farm, st, patrol={"draw": draw, "text": "Smart Patrol: FARM on platform 0"})
         self.assertFalse(ov.grab().toImage().isNull()); self.assertEqual(edges, [])
-        ov.set_data(obs(), farm, st, {}, patrol={"draw": None, "text": "Smart Patrol: map alignment not confirmed"})
+        ov.set_data(obs(), farm, st, patrol={"draw": None, "text": "Smart Patrol: map alignment not confirmed"})
         ov.grab(); self.assertEqual(edges, [])
-        ov.set_data(obs(), farm, SimpleNamespace(**{**st.__dict__, "mode": "movement_only"}), {})   # FarmLoop
+        ov.set_data(obs(), farm, SimpleNamespace(**{**st.__dict__, "mode": "movement_only"}))   # FarmLoop
+        ov.grab(); self.assertEqual(edges, [1])
+        ov.diagnostic = False                                           # the normal view: the HUD only, no edges
         ov.grab(); self.assertEqual(edges, [1])
 
 
@@ -1218,6 +1221,64 @@ class TestPageAndBridge(_Panel):
         self.assertFalse(w.farm.save_sp_potion("delete", 50))
         w.farm.stop_farm(); self.assertFalse(run.snapshot().running)
 
+    def test_k5_the_character_keys_in_the_smart_patrol_section(self):
+        """Keyboard Mapping C-5 (spec 4.2 K-5): the Smart Patrol section shows the character's role keys while its
+        keys file exists (source "character keys"), refreshed by the file's stamp; an unreadable file names the keys
+        file, not the map's settings."""
+        from msbot import character_keys as CK
+        from msbot.ui.page_data import PageData
+        w = self.make()
+        pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        sp = pd.smart_patrol()["potion"]
+        self.assertEqual((sp["key"], sp["attack_key"], sp["source"]), ("delete", "ctrl", "map settings"))
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "z", "hp_potion_key": "x", "hp_potion_pct": 60}')
+        sp = pd.smart_patrol()["potion"]
+        self.assertEqual((sp["key"], sp["pct"], sp["attack_key"], sp["source"]), ("x", 60.0, "z", "character keys"))
+        p.write_bytes(b"{")
+        with self.assertLogs("msbot.ui.page_data", "WARNING"):
+            sp = pd.smart_patrol()
+        self.assertIsNone(sp["potion"])
+        self.assertIn("Your character's keys could not be read (CharacterKeysError)", sp["map_refusal"])
+        self.assertIn("refuses to start until they can be read", sp["map_refusal"])
+        p.unlink()
+        self.assertEqual(pd.smart_patrol()["potion"]["source"], "map settings")
+
+    def test_nit1_an_unreadable_keys_file_is_read_once_per_change(self):
+        """Review NIT 1: the section keeps its cache key on an unreadable keys file, so the 1 s page tick neither
+        re-reads nor re-logs it; a change of the keys file (its stamp) or of the map's settings reads again."""
+        from msbot import character_keys as CK
+        from msbot.ui.page_data import PageData
+        w = self.make()
+        pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True)
+        p.write_bytes(b"{")
+        with self.assertLogs("msbot.ui.page_data", "WARNING") as logs:
+            first = pd.smart_patrol()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsNone(first["potion"])
+        self.assertIn("Your character's keys could not be read (CharacterKeysError)", first["map_refusal"])
+        no_read = AssertionError("read again")
+        with mock.patch.object(CK, "roles_in", side_effect=no_read), \
+                mock.patch.object(MS, "load", side_effect=no_read), self.assertNoLogs("msbot.ui.page_data", "WARNING"):
+            for _ in range(3):                                          # cached: the same answer, no read, no log
+                again = pd.smart_patrol()
+                self.assertEqual((again["potion"], again["map_refusal"]), (None, first["map_refusal"]))
+        p.write_bytes(b"{{")                                            # still unreadable, but changed: read again
+        with mock.patch.object(CK, "roles_in", wraps=CK.roles_in) as read, \
+                self.assertLogs("msbot.ui.page_data", "WARNING"):
+            self.assertEqual(pd.smart_patrol()["map_refusal"], first["map_refusal"])
+        self.assertEqual(read.call_count, 1)
+        MS.save(self.store, FSOE, replace(FarmConfig(), hp_potion_key="end"), source="test")   # the map's settings
+        with mock.patch.object(CK, "roles_in", wraps=CK.roles_in) as read, \
+                self.assertLogs("msbot.ui.page_data", "WARNING"):
+            self.assertIsNone(pd.smart_patrol()["potion"])
+        self.assertEqual(read.call_count, 1)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "z", "hp_potion_key": "x", "hp_potion_pct": 60}')
+        sp = pd.smart_patrol()                                          # repaired: shown at once
+        self.assertEqual((sp["potion"]["key"], sp["potion"]["source"], sp["map_refusal"]),
+                         ("x", "character keys", None))
+
     def test_minor6_unreadable_map_settings_show_a_fallback_state(self):
         from msbot.ui.page_data import PageData
         w = self.make()
@@ -1240,6 +1301,59 @@ class TestPageAndBridge(_Panel):
                          {"Attacks": "1", "Walks": "2", "Turns": "3"})
         lost = AR.SmartPatrolStatus(mode="smart_patrol", running=False, stopped_reason="LAB VERIFICATION LOST (x)")
         self.assertEqual(SV.build(False, None, lost, None, ("off", None, None)).tone, SV.BAD)
+
+
+class TestCharacterKeysAtStart(_Panel):
+    """Keyboard Mapping C-5 (spec 4.2 K-2..K-4; re-check items 1, 3, 4, 5): the Smart Patrol Start resolves the
+    character's keys file at use. A save then an immediate Start (no reopen) runs on the new keys and its guard releases
+    them, a swap of the attack and HP keys included; an unreadable keys file refuses the Start before anything is built,
+    with the user text only (the parser's detail goes to the log)."""
+
+    def save_keys(self, attack, hp, pct=50, base=0):
+        from pathlib import Path
+        from msbot import character_keys as CK
+        from msbot.ui import keys_commands as KC
+        (Path(self.store.root) / "character").mkdir(exist_ok=True)              # a character profile (CP.enabled)
+        lay, cat = CK.layout(), CK.catalog()
+        a = dict(target="character", layout=lay.version, catalog=cat.version, base_rev=base, attack_key=attack,
+                 hp_potion_key=hp, hp_potion_pct=pct, items=[0] * len(lay.codes))
+        out = json.loads(KC.KeysCommands(SimpleNamespace(controller=self.w, push=lambda ch, p: None)).keys_save(a))
+        self.assertEqual(out["outcome"], "verified", out)
+
+    def test_a_save_then_an_immediate_start_runs_on_the_new_keys(self):
+        w = self.make()                                                         # FSoE saved: attack ctrl, HP delete
+        for base, (attack, hp) in enumerate((("z", "x"), ("x", "z"))):          # then the two keys swapped
+            self.save_keys(attack, hp, base=base)
+            run = self.started()
+            r, g = run.resolved, self.guards[-1]
+            self.assertEqual((r.attack_key, r.farm_cfg.key_attack, r.farm_cfg.hp_potion_key), (attack, attack, hp))
+            self.assertTrue(r.combat and r.hp_potions, r.notes)
+            self.assertTrue({attack, hp} | set(r.session_keys) <= set(g.keys), (g.keys, r.session_keys))
+            self.assertEqual(w.farm.cfg.key_attack, attack)                      # K-4: the values the Start validated
+            self.assertEqual(w.settings_model.attack_key, "ctrl")               # the combo is not the source
+            self.assertEqual(MS.load(self.store, FSOE)[0].key_attack, "ctrl")   # the map's own file: inactive, kept
+            w.farm.stop_farm(); self.assertFalse(run.snapshot().running)
+
+    def test_an_unreadable_keys_file_refuses_the_start_before_anything_is_built(self):
+        from msbot import character_keys as CK
+        w = self.make()
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True)
+        for raw in (b'{"schema": 1, "rev": "two", "attack_key": "z"}', b"not json", b'{"schema": 2, "rev": 1}'):
+            p.write_bytes(raw); self.calls.clear()
+            with self.assertLogs("msbot.ui", "ERROR") as logs:
+                w.farm.start_farm()                                             # K-4: every Start refuses at once
+            self.nothing_built()
+            self.assertEqual(self.warned.call_args[0][0], CK.USER_TEXT)
+            self.assertNotIn("lab.begin", self.calls); self.assertNotIn("confirm", self.calls)
+            self.assertIn("character keys unreadable", " ".join(logs.output))
+        with mock.patch.object(w.farm, "_current_cfg", lambda fallback=False: w.farm.window_cfg().validate()):
+            self.calls.clear()
+            with self.assertLogs("msbot.ui", "ERROR"):
+                w.farm.start_farm()                                             # K-3: _sp_resolve's own handler
+        self.nothing_built()
+        self.assertIn(f"{CK.USER_TEXT}. No input is sent.", self.warned.call_args[0][0])
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "ctrl", "hp_potion_key": "delete", "hp_potion_pct": 50}')
+        self.restart()                                                          # readable again: it starts
 
 
 class TestShellAccountWiring(unittest.TestCase):

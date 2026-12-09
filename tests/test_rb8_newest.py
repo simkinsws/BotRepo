@@ -250,7 +250,7 @@ class TestNewerPictureConsumers(unittest.TestCase):
         self.assertGreater(mv.picture_t, last_attack_t)
 
     def test_the_overlay_age_and_colour(self):
-        from msbot.ui.game_overlay import GameOverlay  # noqa: F401  (the module whose 'stale' rule is quoted below)
+        from msbot.ui import overlay_hud as V
         from msbot.ui.main_window import MainWindow
         from tests import synthetic as S
         now = time.monotonic()
@@ -259,11 +259,11 @@ class TestNewerPictureConsumers(unittest.TestCase):
         snap = SimpleNamespace(running=True, mode=AR.INPUT_MODE, monsters=dict(
             map="100040000", frame=11, frame_t=now - 0.05, status="ok", boxes=(box,), heights={}))
         r = SimpleNamespace(obs=Observation(frame_id=10, t=now - 0.12, capture=CaptureStatus.OK))
-        obs, _ = MainWindow._overlay_monsters(SimpleNamespace(profile=S.profile()), r, run, snap)
-        self.assertEqual((obs.monsters_frame_id, obs.monsters), (11, (box,)))
-        self.assertGreaterEqual(obs.monsters_age_s, 0.0); self.assertLess(obs.monsters_age_s, 0.5)
-        stale = not obs.monsters_fresh and obs.monsters_age_s > 0.5   # game_overlay's rule: not greyed
-        self.assertFalse(stale)
+        pic = MainWindow._overlay_picture(SimpleNamespace(profile=S.profile()), r, run, snap)
+        self.assertEqual((pic.frame_id, pic.monsters), (11, (box,)))
+        age = V.picture_age(pic, time.monotonic())                    # the HUD's age: now - the capture time
+        self.assertGreaterEqual(age, 0.0); self.assertLess(age, 0.5)
+        self.assertEqual(V.freshness(age, pic.ok), "fresh")           # the normal age: neutral ink (D3 revised)
 
 
 # -------------------------------------------------------------------------------------------- immutability

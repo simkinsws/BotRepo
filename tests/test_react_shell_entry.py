@@ -7,7 +7,8 @@
 - in a release build the controller's developer dialogs refuse (calibration, Monster Wizard, map title wizard,
   screenshot file dialog), the controller is never on screen, and the developer interface cannot be started;
 - every module outside msbot/ui/modern that can open a Qt dialog is listed with the reason it never opens one on a
-  customer path.
+  customer path - except msbot/ui/keys_commands.py, the ONE approved customer dialog (Keyboard Mapping C-7, D-3 (b):
+  the import file dialog, listed below as such).
 Development / lab from source is unchanged (each dialog opens as before)."""
 import ast
 import os
@@ -42,6 +43,8 @@ CLASSIC_KEPT = {
     "msbot.ui.widgets": "ImageView inside the hidden controller's layout",
     "msbot.ui.game_overlay": "the detection overlay over the game window (unchanged product behaviour)",
     "msbot.ui.qt_requests": "the Qt prompt presenter: the default before the shell registers its own",
+    "msbot.ui.keys_commands": "the Keyboard Mapping extension: its import QFileDialog (C-7, D-3 (b)), the one approved "
+                              "customer dialog",
 }
 
 # Every module outside msbot/ui/modern that imports a Qt dialog class, and why none opens on a customer path.
@@ -54,6 +57,9 @@ DIALOG_USERS = {
     "msbot/ui/monster_wizard.py": "the Qt Monster Wizard: refused in release and not bundled (CLASSIC_ONLY_MODULES)",
     "msbot/ui/qt_requests.py": "the Qt presenter of msbot.ui.prompts: development and classic launchers; the shell "
                                "registers the React presenter before any question",
+    # The ONE exception (owner, 2026-12-09, D-3 (b)): it DOES open on a customer path, only for keys.import_file -
+    # Qt's own widget dialog (never native), read-only, modal, owned by the shell window, one existing picture file.
+    "msbot/ui/keys_commands.py": "APPROVED customer dialog: the Keyboard Mapping import file dialog (keys.import_file)",
 }
 DIALOGS = {"QMessageBox", "QInputDialog", "QFileDialog", "QDialog", "QColorDialog", "QFontDialog", "QProgressDialog",
            "QErrorMessage", "QWizard"}

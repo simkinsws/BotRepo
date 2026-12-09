@@ -161,4 +161,4 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                     climb_cap=cap, session_keys=tuple(keys), notes=tuple(notes),
                     refusal="; ".join(refusals) if refusals else None, map_id=str(map_id), request=request,
                     attack_key=str(attack_key), release_keys=guard, approvals=approvals,
-                    configuration=SK.configuration_report(store, map_id))
+                    configuration=SK.configuration_report(store, map_id, attack_key=attack_key))

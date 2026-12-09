@@ -90,6 +90,46 @@ class Bridge(unittest.TestCase):
         self.assertEqual(sum(1 for r in self.replies[n0:] if "too many" in r["detail"]), 2)
         self.assertFalse(list((self.d / "exports").glob("*")) if (self.d / "exports").exists() else [])
 
+    def test_k7_one_writer_of_the_role_keys_while_a_keys_file_exists(self):
+        """Keyboard Mapping C-5 (spec 4.2 K-7): settings.set attack_key and farm.potion are refused while the
+        character's keys file exists, readable or not, with the command's id; without it they behave as before."""
+        from unittest import mock
+        from msbot import character_keys as CK
+        self.b._later = lambda fn, *a: fn(*a)
+        self.c.farm.warn = warned = mock.Mock()                                  # no modal box in a test
+        r = self.cmd("settings.set", {"name": "attack_key", "value": "z"}, rid=4)
+        self.assertTrue(r["ok"], r); self.assertEqual(self.c.settings_model.attack_key, "z")
+        self.assertTrue(self.cmd("farm.potion", {"key": "delete", "pct": 50})["ok"])   # no file: as before (the
+        self.assertNotIn(CK.KEYS_PAGE, str(warned.call_args))                  # panel then names its own reason)
+        p = CK.keys_path(self.d); p.parent.mkdir(parents=True)
+        for raw in (b'{"schema": 1, "rev": 1, "attack_key": "x", "hp_potion_key": "", "hp_potion_pct": 50}', b"{"):
+            p.write_bytes(raw)
+            r = self.cmd("settings.set", {"name": "attack_key", "value": "c"}, rid=5)
+            self.assertEqual((r["ok"], r["id"], r["detail"]), (False, 5, CK.KEYS_PAGE))
+            r = self.cmd("farm.potion", {"key": "delete", "pct": 50}, rid=6)
+            self.assertEqual((r["ok"], r["id"], r["detail"]), (False, 6, CK.KEYS_PAGE))
+            self.assertEqual(self.c.settings_model.attack_key, "z")
+            self.assertTrue(self.cmd("settings.set", {"name": "attack_range_px", "value": 300})["ok"])   # others: as before
+        p.unlink()
+        self.assertTrue(self.cmd("settings.set", {"name": "attack_key", "value": "c"})["ok"])
+        self.assertEqual(self.c.settings_model.attack_key, "c")
+
+    def test_nit6_the_k7_text_comes_before_the_unknown_key_text(self):
+        """Review NIT 6: where both apply (a keys file exists AND the key is not one the combo offers), settings.set
+        attack_key answers with the K-7 text; without a keys file the unknown key is refused as before."""
+        from msbot import character_keys as CK
+        self.b._later = lambda fn, *a: fn(*a)
+        before = self.c.settings_model.attack_key
+        r = self.cmd("settings.set", {"name": "attack_key", "value": "f13"}, rid=8)
+        self.assertEqual((r["ok"], r["id"], r["detail"]), (False, 8, "unknown attack key"))
+        p = CK.keys_path(self.d); p.parent.mkdir(parents=True)
+        for raw in (b'{"schema": 1, "rev": 1, "attack_key": "x", "hp_potion_key": "", "hp_potion_pct": 50}', b"{"):
+            p.write_bytes(raw)
+            for value, rid in (("f13", 9), (None, 10), ("z", 11)):      # unknown, not a key, and a valid one
+                r = self.cmd("settings.set", {"name": "attack_key", "value": value}, rid=rid)
+                self.assertEqual((r["ok"], r["id"], r["detail"]), (False, rid, CK.KEYS_PAGE), (raw, value))
+        self.assertEqual(self.c.settings_model.attack_key, before)
+
     def test_console_entry_point(self):
         self.assertFalse(self.b.handle_console("ordinary log line", True))          # not a command: ignored
         self.assertTrue(self.b.handle_console(CB.PREFIX + json.dumps({"id": 9, "cmd": "diag.copy"}), False))

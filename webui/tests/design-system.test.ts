@@ -32,7 +32,10 @@ const ONBOARDING = "src/screens/onboarding";                  // the setup wizar
 const ONBOARDING_CSS = walk(ONBOARDING).filter((f) => f.endsWith(".css"));
 const UPDATE = "src/screens/update";                          // the update card (0.1.4 update page): DS1 only, mounted in production
 const UPDATE_CSS = walk(UPDATE).filter((f) => f.endsWith(".css"));
-const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS];
+// the production app shell (owner specification 2026-12-09): its own elements styled with the :root tokens
+const APP_SHELL = "src/App.tsx";
+const APP_SHELL_CSS = ["src/styles/appShell.css"];
+const GUARDED_CSS = [...DS_CSS, ...SHOWCASE_CSS, ...MODULE_CSS, ...PREVIEW_CSS, ...ONBOARDING_CSS, ...UPDATE_CSS, ...APP_SHELL_CSS];
 const SCRIPT = /\.tsx?$/;
 const GUARDED_TS = [...walk("src/components/ui"), ...walk("src/design-system"), ...walk(MODULE), ...walk(ONBOARDING), ...walk(UPDATE)].filter((f) => SCRIPT.test(f));
 
@@ -111,7 +114,9 @@ const LEGACY_REASON = "legacy (non-DS) markup of a production component: unchang
 interface Allow { file: string; kind: string; text?: string; reason: string }
 const ALLOW: Allow[] = [
   { file: `${MODULE}/components/icons.tsx`, kind: "hex",
-    reason: "original illustration art (SVG gradient stops and fills of the potion, star, flame, shield and skill pictograms): drawing colours of a picture, not UI tokens; unchanged from base" },
+    reason: "original illustration art (SVG gradient stops and fills of the potion, star, flame, shield and skill pictograms): drawing colours of a picture, not UI tokens; original art (the flask was redrawn larger in the 2026-12-09 visual polish)" },
+  { file: "src/components/ui/product-mark.tsx", kind: "hex",
+    reason: "the product mark's original vector art (gradient stops and the glyph fill): drawing colours of a picture, moved unchanged from the module's icons.tsx for the app shell (2026-12-09)" },
   { file: "src/components/ui/*", kind: "tailwind",
     reason: `${LEGACY_REASON}. Accepted only for a class that the legacy golden markup itself contains` },
   { file: "src/components/ui/button.tsx", kind: "rgb", text: "rgba(255,255,255,0.15)", reason: `${LEGACY_REASON} (inside the arbitrary shadow class of the legacy success variant)` },
@@ -260,6 +265,7 @@ test("(b) every rule is scoped: .ds-* (base, components), .sc-* / .ds-* (showcas
   check(SHOWCASE_CSS, (s) => s.startsWith(".sc-") || s.startsWith(".ds-"));
   check(MODULE_CSS, (s) => /\.km-/.test(s));
   check(ONBOARDING_CSS, (s) => /\.ob-/.test(s));
+  check(APP_SHELL_CSS, (s) => s.startsWith(".app-shell"));
   assert.ok(ONBOARDING_CSS.length > 0, "the onboarding stylesheet is checked");
   check(UPDATE_CSS, (s) => /\.up-/.test(s));
   assert.ok(UPDATE_CSS.length > 0, "the update card's stylesheet is checked");
@@ -289,23 +295,38 @@ test("(b) the stylesheets are imported only where allowed", () => {
   assert.deepEqual(who(/keyboardMapping\.[a-z]+\.css$/), [`${MODULE}/KeyboardMappingPage.tsx`]);
   assert.deepEqual(who(/onboarding\.css$/), [`${ONBOARDING}/index.tsx`]);
   assert.deepEqual(who(/\/update\.css$/), [`${UPDATE}/view.tsx`]);
-  // DsScope (the only path to the stylesheets) is used by the module, the showcase and the onboarding wizard only; no
-  // other ui file imports it
+  assert.deepEqual(who(/appShell\.css$/), [APP_SHELL]);
+  // DsScope (the only path to the stylesheets) is used by the module, the showcase, the onboarding wizard, the update
+  // card and the app shell's navigation region (checked below) only; no other ui file imports it
   const scopes = who(/(?:^|\/)ds-scope$/);
   for (const f of scopes) assert.ok(f.startsWith(`${MODULE}/`) || f.startsWith("src/design-system/showcase/") || f.startsWith(`${ONBOARDING}/`)
-    || f.startsWith(`${UPDATE}/`), `${f} imports ds-scope`);
+    || f.startsWith(`${UPDATE}/`) || f === APP_SHELL, `${f} imports ds-scope`);
   assert.ok(scopes.includes(`${ONBOARDING}/index.tsx`), "the wizard renders inside a DsScope");
   assert.ok(scopes.includes(`${UPDATE}/view.tsx`), "the update card renders inside a DsScope");
 });
 
+// the one file that mounts the Keyboard Mapping module in the app (C-8): it names the module, never a stylesheet or the scope
+const KM_HOST = "src/screens/keyboard.tsx";
+
 test("(b) production files do not reference the design system (incremental adoption, U1)", () => {
-  // the onboarding wizard is a design-system screen itself (guarded above like the module); App.tsx mounts it by name
+  // the onboarding wizard is a design-system screen itself (guarded above like the module); App.tsx mounts it by name;
+  // the Keyboard Mapping host may name the module only (checked here)
+  assert.doesNotMatch(read(KM_HOST), /ds-scope|DsScope|design-system|--ds-|ds-root|\.css/);
+  // the app shell (owner specification 2026-12-09): ONE DsScope, around the sidebar's brand and navigation; apart from
+  // that scope, the shared NavItem / ProductMark and its own stylesheet (guarded above) it names nothing of the design
+  // system, so the screens, the header controls, the account panel and the dashboards keep their legacy markup
+  const shell = scriptText(APP_SHELL);
+  assert.equal(shell.match(/<DsScope\b/g)?.length, 1, "the shell renders one DsScope");
+  assert.match(shell, /<DsScope className="app-shell__sidebar-scope">/);
+  const rest = shell.replace(/^import .*["'](?:@\/components\/ui\/(?:ds-scope|nav-item|product-mark)|\.\/styles\/appShell\.css)["'];\r?$/gm, "")
+    .replace(/<\/?DsScope\b/g, "");
+  assert.doesNotMatch(rest, /ds-scope|DsScope|design-system|--ds-|ds-root|keyboard-mapping/);
   const production = [
     ...walk("src").filter((f) => !f.startsWith("src/components/ui/") && !f.startsWith("src/design-system/") && !f.startsWith(`${MODULE}/`)
-      && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`)),
+      && !f.startsWith(`${ONBOARDING}/`) && !f.startsWith(`${UPDATE}/`) && f !== KM_HOST && f !== APP_SHELL && !APP_SHELL_CSS.includes(f)),
     "index.html", "vite.config.ts",
   ];
-  assert.ok(production.includes("src/App.tsx") && production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));
+  assert.ok(production.includes("src/index.css") && production.some((f) => f.startsWith("src/screens/")));
   const bad = production.filter((f) => /ds-scope|DsScope|design-system|--ds-|ds-root|keyboard-mapping/.test(read(f)));
   assert.deepEqual(bad, []);
 });

@@ -56,7 +56,7 @@ WEB_ENGINE = ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets")    # impo
 # the React shell's extension modules (msbot.ui.shell.host.EXTENSIONS), loaded by name at start: listed here so the
 # analysis sees them (their own imports follow statically); a module that is not in the tree is only a build warning
 EXTENSION_MODULES = ("msbot.ui.calibration_commands", "msbot.account.commands", "msbot.ui.update_commands",
-                     "msbot.ui.dashboard_commands", "msbot.ui.onboarding_commands")
+                     "msbot.ui.dashboard_commands", "msbot.ui.onboarding_commands", "msbot.ui.keys_commands")
 
 a = Analysis(                                              # noqa: F821
     [str(REPO / "release_build" / "msbot_entry.py")],

@@ -250,7 +250,7 @@ export function CompactDashboard({ snap, model: s, fresh, mapData, lab, changeMa
       <SessionStats compact />
 
       <div className="grid gap-2.5 min-[700px]:grid-cols-2">
-        <SwitchRow icon={Eye} title="Detection overlay" caption="Boxes on monsters, your target and the farming edges"
+        <SwitchRow icon={Eye} title="Detection overlay" caption="Status HUD on the game window: state, target, monsters seen, picture age, HP and MP. No markers on the game picture."
           checked={snap.overlay} onChange={(v) => ctl?.setting("overlay", v, "Detection overlay")} />
         {lab && <SwitchRow icon={Layers} title="Show map geometry (lab)" caption="Static floors and ropes on the minimap (lab only)"
           checked={snap.geometry} onChange={(v) => ctl?.setting("geometry", v, "Show map geometry")} />}
@@ -317,7 +317,7 @@ export function FullDashboard({ snap, model: s, fresh, mapData, lab, changeMap, 
           </div>
 
           <div className="grid gap-3 min-[900px]:grid-cols-2">
-            <SwitchRow icon={Eye} title="Detection overlay" caption="Boxes on monsters, your target and the farming edges"
+            <SwitchRow icon={Eye} title="Detection overlay" caption="Status HUD on the game window: state, target, monsters seen, picture age, HP and MP. No markers on the game picture."
               checked={snap.overlay} onChange={(v) => ctl?.setting("overlay", v, "Detection overlay")} />
             {lab && <SwitchRow icon={Layers} title="Show map geometry (lab)" caption="Static floors and ropes on the minimap (lab only)"
               checked={snap.geometry} onChange={(v) => ctl?.setting("geometry", v, "Show map geometry")} />}

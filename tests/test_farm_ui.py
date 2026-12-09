@@ -367,6 +367,50 @@ class TestForegroundSafety(_Base):
         self.assertFalse(s.running); self.assertIn("MAP NOT CONFIRMED", s.stopped_reason)
 
 
+class TestCharacterKeys(_Base):
+    """Keyboard Mapping C-5 (spec 4.2 K-4, MINOR-A, NIT-4; re-check item 1): an unreadable character keys file refuses
+    the Start in EVERY mode (the development Walk, Walk + attack and Practice included) before any guard, question or
+    keyboard, with the user text only; the window save falls back to this window's values, so an edge save never fails
+    on it. A readable file's role keys are what the window save writes (W-6). A fake guard only; no key is ever sent."""
+
+    def keys(self, raw):
+        from msbot import character_keys as CK
+        p = CK.keys_path(self.d); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(raw)
+        return CK
+
+    def ready(self):
+        w = self.window(lambda: WindowSource("MapleStory", api=FakeApi()))
+        w.farm.input_authorized = lambda hwnd: True
+        w.start(); self.assertTrue(pump(lambda: w.worker.latest() is not None, 10))
+        w.farm.watching.setChecked(True)
+        return w
+
+    def test_an_unreadable_file_refuses_every_start_and_the_window_save_falls_back(self):
+        from msbot.settings_model import MODES
+        w = self.ready()
+        for raw in (b'{"schema": 1, "rev": 0}', bytes([255, 254]), b'{"schema": 1, "rev": 1, "attack_key": "left"}'):
+            CK = self.keys(raw)
+            for mode in MODES:
+                w.farm.mode.setCurrentIndex(w.farm.mode.findData(mode)); self.assertEqual(w.settings_model.mode, mode)
+                with mock.patch("msbot.ui.farm_panel.Win32Keyboard") as kb, self.assertLogs("msbot.ui", "ERROR"):
+                    w.farm.start_farm()
+                kb.assert_not_called(); w.farm.confirm.assert_not_called()
+                self.assertEqual(self.warned.call_args[0][0], CK.USER_TEXT, (raw, mode))
+                self.assertIsNone(w.farm.loop); self.assertEqual(self.guards, [])
+            with self.assertLogs("msbot.ui", "WARNING"):
+                self.assertTrue(w.farm.save())                          # an edge save never fails on the keys file
+            self.assertEqual(w.farm.cfg.key_attack, w.settings_model.attack_key)
+
+    def test_the_window_save_writes_the_role_keys(self):
+        from msbot.farm.config import load_farm
+        self.keys(b'{"schema": 1, "rev": 3, "attack_key": "z", "hp_potion_key": "x", "hp_potion_pct": 55}')
+        w = self.ready()
+        self.assertTrue(w.farm.save())
+        saved = load_farm(self.store.profiles_dir / "test")
+        self.assertEqual((saved.key_attack, saved.hp_potion_key, saved.hp_potion_pct), ("z", "x", 55.0))
+        self.assertEqual(w.settings_model.attack_key, "ctrl")           # the combo is not changed
+
+
 class TestCosmicPackWithoutTitle(unittest.TestCase):
     """The map guard (FarmPanel.map_status): a map pack without a title for the identified client is never confirmed
     ('unseen') in the lab AND for an identified Cosmic client (msbot.client); Classic / not identified: unchanged."""

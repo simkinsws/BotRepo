@@ -38,7 +38,8 @@ The only path from the page to Python:
   5. the allowlist (core handlers + extensions);
   6. the phase: a map must be open (except prompt.answer, the chooser's map.monsters / map.detect / map.choose and
      app.quit, which are refused while a map is open); while a prompt is open only MODAL_OK commands (answer,
-     emergency stop, stop, quit, read-only log / map / diagnostics);
+     emergency stop, stop, quit, read-only log / map / diagnostics); keys.import_drop {} (DROP_ANY_STATE: it only
+     drops the Keyboard Mapping import picture) is exempt from both;
   7. each argument's type and value, per command.
 - Rejected commands do nothing.
 - Every command and its result is logged (audit).
@@ -68,6 +69,12 @@ MODAL_OK = ("prompt.answer", "estop.trigger", "farm.stop", "app.quit", "logs.cop
 # V1 foreground safety F5 (user, 2026-12-07): stopping is always possible - these never count toward or meet the rate
 # limit. They still pass every other check (local page, size, JSON form, allow-list, phase) and can only stop.
 RATE_EXEMPT = ("farm.stop", "estop.trigger")
+# Keyboard Mapping C-7 (lead decision, 2026-12-09): the page drops the held import picture when its dialog closes or
+# unmounts and never retries, so THIS command, with args exactly {}, is exempt from the open-map and open-prompt rules
+# (step 6). It can only drop the picture held in RAM and push "cleared". Every other check (local page, size, rate,
+# JSON form, allow-list: only once the keys extension registered it) and the audit stay; with any argument the normal
+# rules apply.
+DROP_ANY_STATE = ("keys.import_drop",)
 TEXT_MAX = 200
 
 
@@ -87,6 +94,17 @@ def _filter_args(a):
 def _no_args(a):
     if a:
         raise Rejected("this command takes no arguments")
+
+
+def _keys_refusal(controller):
+    """K-7 (Keyboard Mapping, D-2): ONE writer of the role keys. The refusal text while the character's keys file is in
+    force in the controller's data folder (character_keys.exists: present, readable or not), else None. No store: None
+    (there is nothing to read from)."""
+    store = getattr(controller, "store", None)
+    if store is None:
+        return None
+    from .. import character_keys as CK
+    return CK.KEYS_PAGE if CK.exists(store.root) else None
 
 
 class CommandBridge:
@@ -196,7 +214,7 @@ class CommandBridge:
             h = self.HANDLERS.get(cmd)
             if h is None:
                 raise Rejected(f"command not allowed: {cmd[:40]}")
-            self._phase(cmd)
+            self._phase(cmd, args)
             detail = h(args)
             self._done(rid, cmd, True, detail)
         except Rejected as e:
@@ -205,7 +223,9 @@ class CommandBridge:
             log.exception("UI command %s failed", cmd)
             self._done(rid, cmd, False, f"failed: {type(e).__name__}")
 
-    def _phase(self, cmd):
+    def _phase(self, cmd, args=None):
+        if cmd in DROP_ANY_STATE and args == {}:            # C-7: only drops the held import picture (above)
+            return
         if cmd not in self.phaseless and self.w is None:
             raise Rejected("open a map first")
         p = self.prompts
@@ -499,6 +519,9 @@ class CommandBridge:
             raise Rejected("map geometry is not available in this setup")
         if name == "rb8_diagnostics" and getattr(c, "rb8_chk", None) is None:
             raise Rejected("R-B8 diagnostics are not available in this setup")
+        why = _keys_refusal(c) if name == "attack_key" else None
+        if why:                                         # K-7: one writer while the character's keys file is in force
+            raise Rejected(why)                         # (review NIT 6: before the key check, so it is the one text)
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
             raise Rejected("unknown attack key")
         f = c.farm                       # watching: the start-time authorization never changes under a running session
@@ -527,6 +550,9 @@ class CommandBridge:
         f = self.w.classic.farm
         if f.loop is not None and f.loop.snapshot().running:
             raise Rejected("stop farming first")
+        why = _keys_refusal(self.w.classic)            # K-7: one writer while the character's keys file is in force
+        if why:
+            raise Rejected(why)
         self._later(f.save_sp_potion, key, float(pct))
         return "potion setting requested"
 

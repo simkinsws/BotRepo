@@ -1,22 +1,24 @@
 /* The screens besides the Dashboard. Data: the app's pages channel (<= 1 update/s, on change), never mock values. */
 import type { ReactNode } from "react";
-import { Activity, Bell, Ghost, LayoutDashboard, Map, ScrollText, Settings, Swords } from "lucide-react";
+import { Activity, Bell, Ghost, Keyboard, LayoutDashboard, Map, ScrollText, Settings, Swords } from "lucide-react";
 import { Missing, type Icon } from "@/components/common";
 import type { Pages } from "@/bridge/types";
 import { AlertsScreen } from "./alerts";
 import { DiagnosticsScreen } from "./diagnostics";
 import { FarmingScreen } from "./farming";
+import { KeyboardScreen } from "./keyboard";
 import { LogsScreen } from "./logs";
 import { MapsScreen } from "./maps";
 import { MonstersScreen } from "./monsters";
 import { SettingsScreen } from "./settings";
 
-export type ScreenKey = "maps" | "settings" | "monsters" | "logs" | "diagnostics" | "farming" | "alerts";
+export type ScreenKey = "maps" | "settings" | "monsters" | "logs" | "diagnostics" | "farming" | "alerts" | "keyboard";
 export type PageKey = "dashboard" | ScreenKey;
 
 export const NAV: { key: PageKey; icon: Icon; label: string }[] = [
   { key: "dashboard", icon: LayoutDashboard, label: "Dashboard" }, { key: "farming", icon: Swords, label: "Farming" },
   { key: "monsters", icon: Ghost, label: "Monsters" }, { key: "maps", icon: Map, label: "Maps & Calibration" },
+  { key: "keyboard", icon: Keyboard, label: "Keyboard Mapping" },
   { key: "alerts", icon: Bell, label: "Alerts" }, { key: "logs", icon: ScrollText, label: "Logs" },
   { key: "diagnostics", icon: Activity, label: "Diagnostics" },
 ];
@@ -30,6 +32,7 @@ export const SCREENS: Record<ScreenKey, { title: string; subtitle: string }> = {
   diagnostics: { title: "Diagnostics", subtitle: "Game connection, recognition and checks" },
   farming: { title: "Farming", subtitle: "Where the bot farms and how it fights - Mode and I'm watching are on the Dashboard" },
   alerts: { title: "Alerts", subtitle: "When the bot needs you, it stops, beeps on this PC and - if a channel is set - alerts your phone" },
+  keyboard: { title: "Keyboard Mapping", subtitle: "Your character's keys, used on every map: label them and set the keys the bot presses" },
 };
 export const isScreen = (k: string): k is ScreenKey => k in SCREENS;
 
@@ -37,12 +40,15 @@ export function Screen({ k, pages, preview, nearby, bridge, lab, changeMap, rele
   k: ScreenKey; pages: Pages | null; preview: ReactNode; nearby: string | null; bridge: [string, ReactNode][]; lab: boolean;
   changeMap: boolean; release: boolean;
 }) {
+  // Keyboard Mapping reads its own data (keys.catalog / keys.state), not the pages channel
+  if (k === "keyboard") return <KeyboardScreen />;
   const d = pages?.[k];
   if (!pages) return <Missing what="Waiting for the bot's data (sent about once per second)..." />;
   if (!d || d.error) return <Missing what={`This screen's data is not available${d?.error ? `: ${d.error}` : ""}`} />;
   switch (k) {
     case "maps": return <MapsScreen d={d} preview={preview} changeMap={changeMap} />;
-    case "settings": return <SettingsScreen d={d} />;
+    // the character's HP potion comes with the Farming screen's data (K-5); Settings shows it in its Keys row
+    case "settings": return <SettingsScreen d={d} potion={pages.farming?.smart_patrol?.potion ?? null} />;
     case "monsters": return <MonstersScreen d={d} nearby={nearby} />;
     case "logs": return <LogsScreen d={d} />;
     case "farming": return <FarmingScreen d={d} release={release} />;

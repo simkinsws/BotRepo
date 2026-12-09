@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +20,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from msbot import character_keys as CK  # noqa: E402
 from msbot import map_settings as MS  # noqa: E402
 from msbot import readiness as RD  # noqa: E402
 from msbot.calibration_flow import CalibrationFlow  # noqa: E402
@@ -119,8 +121,9 @@ class TestContract(_Store):
         self.assertEqual(set(rep), {"items", "start_ok", "blocking"})
         self.assertEqual([i["id"] for i in rep["items"]], IDS)
         for i in rep["items"]:
-            keys = set(i) - ({"requested", "approved", "effective"} if i["id"].startswith("cap_") else set())
-            self.assertEqual(keys, ITEM_KEYS, i)
+            extra = ({"requested", "approved", "effective"} if i["id"].startswith("cap_")
+                     else {"advisory"} if i["id"] == "keys" else set())   # KM spec 4.3 item 3 (informational)
+            self.assertEqual(set(i), ITEM_KEYS | extra, i)
             self.assertIn(i["level"], (RD.MANDATORY, RD.RECOMMENDED, RD.OPTIONAL))
             self.assertIn(i["status"], (RD.READY, RD.ACTION, RD.UNAVAILABLE, RD.NOT_VERIFIED))
             self.assertTrue(i["fix"] is None or i["fix"] in RD.STEPS, i)
@@ -343,6 +346,220 @@ class TestCapabilities(_Store):
                 self.assertEqual(rep["blocking"], ["keys"])
                 self.assertEqual(RD.refusal(rep), ("Smart Patrol cannot start: F12 is reserved for the emergency stop "
                                                    "- open Setup > Keys. No input is sent.", "keys"))
+
+
+ADVISED = ("Your character was calibrated again{on}, after these keys were saved. If this is a different character, "
+           "check the keys and Save. The previous keys are kept in the calibration backup.")   # spec 4.3 item 3
+CALIBRATED_AT = 1765310400.0
+
+
+def advised_text(at=CALIBRATED_AT):
+    return ADVISED.format(on="" if at is None else f" on {time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}")
+
+
+def write_keys(root, calibration="fp-old", raw=None, **over):
+    """A keys file as keys.save writes it (attack ctrl, HP delete at 50 %, the calibration stamp of its save)."""
+    doc = dict(schema=1, rev=1, attack_key="ctrl", hp_potion_key="delete", hp_potion_pct=50.0, items={},
+               layout="layout-test", catalog="catalog-test", calibration=calibration)
+    doc.update(over)
+    p = CK.keys_path(root); p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(json.dumps(doc).encode("utf-8") if raw is None else raw)
+    return p
+
+
+def write_calibration(root, fingerprint="fp-new", at=CALIBRATED_AT):
+    """character.json as ConfigStore.save_profile writes it for the character calibrated now."""
+    p = CK.keys_path(root).with_name("character.json"); p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"fingerprint": fingerprint, "calibrated": at}), encoding="utf-8")
+
+
+def without_advisory(rep):
+    return dict(rep, items=[dict(i, advisory=None) if i["id"] == "keys" else i for i in rep["items"]])
+
+
+KEYS_UNCHECKED = "Checked once a map with Smart Patrol data is chosen"         # the Keys reason without a configuration
+
+
+def as_unchecked(rep):
+    """rep (JSON round trip) with review M3's Keys reason written back as the existing text wherever it appears: the
+    capability rows quote the Keys reason in their evidence ("needs Keys: ..."), the existing composition."""
+    return json.loads(json.dumps(rep).replace(RD.KEYS_UNREADABLE, KEYS_UNCHECKED))
+
+
+class TestKeysAdvisory(_Store):
+    """Keyboard Mapping spec 4.3 item 3 (D-6 (a); MINOR-11): the Keys item's recalibration advisory. One reading with
+    keys.state (character_keys.stored_set). INFORMATIONAL: it never changes a status, start_ok, "blocking", the Start
+    refusal or the onboarding wizard's first-run rule."""
+
+    def advised(self, **kw):
+        return self.report(development(), keys_root=self.store.root, **kw)
+
+    def advisory(self, **kw):
+        return item(self.advised(**kw), "keys")["advisory"]
+
+    def page_says(self):
+        """keys.state's own reading of the same folder (the page's banner)."""
+        return CK.stored_set(self.store.root, CK.layout(), CK.catalog())["calibration_changed"]
+
+    def test_differing_stamps_show_the_advisory_and_nothing_else_changes(self):
+        write_keys(self.store.root); write_calibration(self.store.root)
+        with mock.patch.object(CK, "stored_set", wraps=CK.stored_set) as read:
+            rep = self.advised()
+        read.assert_called_once_with(self.store.root, None, None)         # keys.state's reading, no second rule
+        self.assertTrue(self.page_says())
+        k = item(rep, "keys")
+        self.assertEqual(k["advisory"], advised_text())
+        self.assertEqual((k["status"], k["fix"], k["reason"]), (RD.READY, None, "Keys set"))
+        self.assertEqual((rep["start_ok"], rep["blocking"], RD.refusal(rep)), (True, [], None))
+        plain = self.report(development())                                # not checked: advisory None
+        self.assertIsNone(item(plain, "keys")["advisory"])
+        self.assertEqual(without_advisory(rep), plain)                    # every item, start_ok and blocking the same
+        json.loads(json.dumps(rep))
+        # a Keys item that blocks, or is not verified, stays exactly so: the advisory adds or removes no refusal
+        for res in (self.resolved(attack="x"), None):
+            with self.subTest(resolved=None if res is None else "refused"):
+                rep, plain = self.advised(resolved=res), self.report(development(), resolved=res)
+                self.assertEqual(item(rep, "keys")["advisory"], advised_text())
+                self.assertEqual(without_advisory(rep), plain)
+                self.assertEqual(RD.refusal(rep), RD.refusal(plain))
+        write_calibration(self.store.root, at=None)                       # the time is unknown: no date
+        self.assertEqual(self.advisory(), advised_text(None))
+
+    def test_the_advisory_never_opens_the_wizard(self):
+        from msbot.ui import onboarding_commands as OC
+        write_keys(self.store.root); write_calibration(self.store.root)
+        rep, plain = self.advised(), self.report(development())
+        self.assertEqual(item(rep, "keys")["advisory"], advised_text())
+        done = dict(OC.empty_record(), done=list(RD.STEPS), completed=True, completed_at=NOW)
+        for rec in (OC.empty_record(), done):
+            with self.subTest(completed=rec["completed"]):
+                a = OC.build_state(dict(rep, scope="full"), rec, "main")
+                b = OC.build_state(dict(plain, scope="full"), rec, "main")
+                self.assertFalse(a["auto_open"])
+                for k in ("auto_open", "steps", "start", "start_note", "can_finish", "finish_blocking", "finish_note"):
+                    self.assertEqual(a[k], b[k], k)
+
+    def test_equal_stamps_no_advisory(self):
+        write_keys(self.store.root, calibration="fp-same"); write_calibration(self.store.root, fingerprint="fp-same")
+        self.assertIsNone(self.advisory())
+        self.assertFalse(self.page_says())
+
+    def test_either_stamp_null_no_advisory(self):
+        cases = {"keys saved before the first calibration": dict(calibration=None),
+                 "no character.json": dict(current=False),
+                 "character.json without a fingerprint": dict(fingerprint=None),
+                 "both null": dict(calibration=None, fingerprint=None)}
+        for name, c in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(CK.keys_path(self.store.root).parent, ignore_errors=True)
+                write_keys(self.store.root, calibration=c.get("calibration", "fp-old"))
+                if c.get("current", True):
+                    write_calibration(self.store.root, fingerprint=c.get("fingerprint", "fp-new"))
+                rep = self.advised()
+                self.assertIsNone(item(rep, "keys")["advisory"])
+                self.assertFalse(self.page_says())
+                self.assertEqual(rep, self.report(development()))
+
+    def test_no_keys_file_no_advisory(self):
+        write_calibration(self.store.root)
+        self.assertFalse(CK.exists(self.store.root))
+        rep = self.advised()
+        self.assertEqual((item(rep, "keys")["status"], item(rep, "keys")["advisory"]), (RD.READY, None))
+        self.assertEqual(rep, self.report(development()))
+
+    def test_an_unreadable_keys_file_no_advisory_the_existing_pattern(self):
+        """The Keys item reads as it does today: FarmPanel._sp_resolve raises on the file, so readiness gets no
+        resolved configuration (not verified; the Start chain refuses with the user text). No advisory: the page
+        shows its own unreadable state, and an unreadable file's stamp is not trusted. Its reason names the file
+        (review M3, TestKeysUnreadableReason); nothing else differs."""
+        write_calibration(self.store.root)
+        for raw in (b"not json", b'{"schema": 2, "rev": 1}', b'{"schema": 1, "rev": "two", "attack_key": "z"}'):
+            with self.subTest(raw=raw):
+                write_keys(self.store.root, raw=raw)
+                rep = self.advised(resolved=None)
+                k = item(rep, "keys")
+                self.assertEqual((k["status"], k["advisory"], k["reason"]), (RD.NOT_VERIFIED, None, RD.KEYS_UNREADABLE))
+                self.assertTrue(rep["start_ok"])
+                self.assertEqual(as_unchecked(rep), as_unchecked(self.report(development(), resolved=None)))
+        # review NIT 4 (spec 4.1): readable roles with another malformed page-only field keep the advisory; only a
+        # malformed calibration stamp drops it - the page and readiness say the same
+        write_keys(self.store.root, items=["not", "a", "map"])
+        self.assertEqual(self.advisory(), advised_text())
+        self.assertTrue(self.page_says())
+        write_keys(self.store.root, calibration=["not", "a", "stamp"])
+        self.assertIsNone(self.advisory())
+        self.assertFalse(self.page_says())
+
+    def test_a_failing_stamp_read_is_no_refusal(self):
+        write_keys(self.store.root); write_calibration(self.store.root)
+        with mock.patch.object(CK, "stored_set", side_effect=RuntimeError("disk")), \
+                self.assertLogs("msbot.readiness", "ERROR"):
+            rep = self.advised()
+        self.assertIsNone(item(rep, "keys")["advisory"])
+        self.assertEqual(rep, self.report(development()))
+
+
+class TestKeysUnreadableReason(_Store):
+    """Review M3: with a map with Smart Patrol data chosen and the character's keys file unreadable (no configuration
+    resolved, FarmPanel._sp_resolve raised), the Keys item's REASON says so. Text only: every status, start_ok,
+    "blocking", the Start refusal and the wizard's auto_open are unchanged."""
+
+    UNREADABLE = (b"not json", b'{"schema": 1, "rev": 0}',
+                  b'{"schema": 1, "rev": 3, "attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": '
+                  + b"9" * 400 + b"}")
+
+    def test_the_reason_names_the_file_and_nothing_else_changes(self):
+        from msbot.ui import onboarding_commands as OC
+        self.assertIn("could not be read", RD.KEYS_UNREADABLE); self.assertIn("Keyboard Mapping", RD.KEYS_UNREADABLE)
+        self.assertIn("save them again", RD.KEYS_UNREADABLE)
+        for raw in self.UNREADABLE:
+            for profile in (development(), installed()):                 # installed(): the feet item blocks
+                with self.subTest(raw=raw[:40], feet=profile.character.feet_offset):
+                    write_keys(self.store.root, raw=raw)
+                    rep = self.report(profile, resolved=None, keys_root=self.store.root)
+                    plain = self.report(profile, resolved=None)           # keys not checked: the existing text
+                    self.assertEqual(item(rep, "keys")["reason"], RD.KEYS_UNREADABLE)
+                    self.assertEqual(item(plain, "keys")["reason"], KEYS_UNCHECKED)
+                    self.assertIn(RD.KEYS_UNREADABLE, json.dumps(rep))
+                    self.assertNotIn(RD.KEYS_UNREADABLE, json.dumps(plain))
+                    self.assertEqual(as_unchecked(rep), as_unchecked(plain))      # every other field and text
+                    shape = [(i["id"], i["level"], i["status"], i["fix"], i.get("effective")) for i in rep["items"]]
+                    self.assertEqual(shape, [(i["id"], i["level"], i["status"], i["fix"], i.get("effective"))
+                                             for i in plain["items"]])
+                    self.assertEqual((rep["start_ok"], rep["blocking"]), (plain["start_ok"], plain["blocking"]))
+                    self.assertEqual(RD.refusal(rep), RD.refusal(plain))
+                    for rec in (OC.empty_record(), dict(OC.empty_record(), done=list(RD.STEPS), completed=True,
+                                                        completed_at=NOW)):
+                        a = OC.build_state(dict(rep, scope="full"), rec, "main")
+                        b = OC.build_state(dict(plain, scope="full"), rec, "main")
+                        self.assertEqual(a["auto_open"], b["auto_open"])
+                        self.assertEqual(as_unchecked(a), as_unchecked(b))   # the whole wizard state
+        self.assertEqual(item(self.report(installed(), resolved=None), "keys")["status"], RD.NOT_VERIFIED)
+        self.assertFalse(self.report(installed(), resolved=None)["start_ok"])   # the feet still block, unchanged
+
+    def test_the_existing_text_everywhere_else(self):
+        write_keys(self.store.root, raw=b"not json")
+        for kw in (dict(map_geometry=False), dict(map_id=None)):         # no map with Smart Patrol data chosen
+            with self.subTest(**kw):
+                rep = self.report(development(), resolved=None, keys_root=self.store.root, **kw)
+                self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
+        write_keys(self.store.root)                                       # readable (the map's settings failed)
+        rep = self.report(development(), resolved=None, keys_root=self.store.root)
+        self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
+        shutil.rmtree(CK.keys_path(self.store.root).parent)               # no keys file
+        rep = self.report(development(), resolved=None, keys_root=self.store.root)
+        self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
+        write_keys(self.store.root, raw=b"not json")                      # a resolved configuration: its own item
+        rep = self.report(development(), keys_root=self.store.root)       # (here app_config.resolve's refusal)
+        self.assertEqual(item(rep, "keys"), item(self.report(development()), "keys"))
+        self.assertNotEqual(item(rep, "keys")["reason"], RD.KEYS_UNREADABLE)
+
+    def test_a_failing_check_keeps_the_existing_text(self):
+        write_keys(self.store.root, raw=b"not json")
+        with mock.patch.object(CK, "roles_in", side_effect=RuntimeError("disk")), \
+                self.assertLogs("msbot.readiness", "ERROR"):
+            rep = self.report(development(), resolved=None, keys_root=self.store.root)
+        self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
 
 
 class TestMonsterCatalog(_Store):
@@ -676,6 +893,29 @@ class TestStartGate(_Panel):
         for c in self.warned.call_args_list:
             self.assertNotIn("Setup >", c[0][0])
         f.stop_farm()
+
+
+class TestKeysAdvisoryOnThePanel(_Panel):
+    """The panel's report (Start gate and wizard) reads the advisory from the data folder keys.state reads."""
+
+    def test_the_panel_report_carries_the_advisory_and_keeps_its_verdict(self):
+        w = self.make(); f = w.farm
+        root = w.store.root
+        write_keys(root, calibration="fp-same"); write_calibration(root, fingerprint="fp-same")
+        before = f.sp_readiness()
+        self.assertIsNone(item(before, "keys")["advisory"])
+        self.assertEqual(item(before, "keys")["status"], RD.READY)
+        write_keys(root, calibration="fp-old")                            # calibrated again after the save
+        rep = f.sp_readiness()
+        self.assertEqual(item(rep, "keys")["advisory"], advised_text())
+        self.assertEqual((rep["start_ok"], rep["blocking"]), (before["start_ok"], before["blocking"]))
+        self.assertEqual(item(rep, "keys")["status"], RD.READY)
+        write_keys(root, raw=b"not json")                                 # unreadable: the existing pattern
+        with self.assertLogs("msbot.ui", "ERROR"):
+            rep = f.sp_readiness()
+        self.assertEqual((item(rep, "keys")["status"], item(rep, "keys")["advisory"]), (RD.NOT_VERIFIED, None))
+        self.assertEqual(item(rep, "keys")["reason"], RD.KEYS_UNREADABLE)  # review M3: the reason names the file
+        self.assertEqual(rep["blocking"], before["blocking"])
 
 
 if __name__ == "__main__":

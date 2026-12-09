@@ -43,21 +43,35 @@ never reach it.
 |---|---|---|
 | Base colours | `--ds-bg-*`, `--ds-surface-*`, `--ds-border-*` | app, sidebar, header, card, elevated, input, hover, well |
 | Text | `--ds-text-primary / secondary / muted / faint / placeholder / control / on-accent` | on a card: 16.8, 10.8, 7.4, 3.4 (faint: decoration only), 6.2 : 1 |
-| Accent | `--ds-accent*`, `--ds-accent-fill`, `--ds-glow-accent-*` | ONE accent fill: the primary button, the active tab and the active navigation item |
+| Accent | `--ds-accent*`, `--ds-accent-fill`, `--ds-accent-fill-nav`, `--ds-accent-rim`, `--ds-glow-accent-*` | ONE accent surface: dark violet glass with a 1px luminous rim `--ds-accent-rim` (`#E992FB`) and a 3px top lip, on the primary button, the active tab and (one step darker, `--ds-accent-fill-nav`) the active navigation item; `--ds-accent-light` stays the accent icon / text / selection colour |
 | Semantic | `--ds-info*`, `--ds-blue*`, `--ds-success*`, `--ds-warning*`, `--ds-danger*`, `--ds-conflict*`, `--ds-error-text` | red is reserved for conflicts, errors, danger and emergency (U4) |
 | Stale (U3) | `--ds-stale`, `--ds-stale-rgb` | neutral grey (7.4 : 1), always with the word "Stale" and / or a clock icon |
-| Categories | `--ds-cat-movement / combat / potions / skills / app / unassigned / reserved` (+ `-rgb`) | Combat is coral `#FF7F50` (U4), never the danger red; `[data-cat]` sets `--ds-cat` / `--ds-cat-rgb` |
+| Categories | `--ds-cat-movement / combat / potions / skills / app / unassigned / reserved` (+ `-rgb`) | Combat is coral `#FF7F50` (U4), never the danger red; `[data-cat]` sets `--ds-cat` / `--ds-cat-rgb` and the derived `--ds-cat-rim` (the lit rim of an assigned keycap, `color-mix()`) and `--ds-cat-*` surfaces |
 | Disabled | `--ds-disabled-bg / border / fg` | one neutral set, no opacity; label 5.3 : 1 |
 | Focus | `--ds-focus-ring`, `--ds-focus-offset` | 2px `#C084FC`, offset 2px; 6.9 : 1 on a card |
-| Surfaces | `--ds-card-*`, `--ds-inset-*`, `--ds-popover-*`, `--ds-well-shadow`, `--ds-sticky-*`, `--ds-backdrop`, `--ds-*-shadow` | three depths: card, inset, popover |
-| Controls | `--ds-btn-*`, `--ds-tab-*`, `--ds-switch-*`, `--ds-check-*`, `--ds-tooltip-bg`, `--ds-scroll-*` | |
+| Surfaces | `--ds-card-*`, `--ds-inset-*`, `--ds-popover-*`, `--ds-well-shadow`, `--ds-sticky-*`, `--ds-backdrop`, `--ds-*-shadow` | three depths: card, inset, popover; a card has a lighter top edge (`--ds-card-border-top`) |
+| Shell | `--ds-ambient-bg`, `--ds-sidebar-bg`, `--ds-sidebar-edge`, `--ds-header-bg`, `--ds-panel-*` | localized static light behind the cards (a top-centre haze, purple at the upper right, small corner pools); the header lets it through; `--ds-panel-*` is the rounded content surface behind a page's heading, tabs and body |
+| Controls | `--ds-btn-*`, `--ds-tab-*`, `--ds-switch-*`, `--ds-check-*`, `--ds-tooltip-bg`, `--ds-scroll-*`, `--ds-border-control*` | a secondary control has a lavender perimeter (`--ds-border-control`; a large one `--ds-border-control-strong`); an inactive tab `--ds-tab-border` |
 | Sizes | `--ds-control-sm / md / lg` (30 / 38 / 42; compact 28 / 34 / 34), `--ds-btn-pad-*`, `--ds-tab-h`, `--ds-nav-h` | one height per size |
 | Radii | `--ds-radius-xs … 2xl`, `-pill`, `-round`, `-key`, `-tag`, `-control-sm` | |
-| Type | `--ds-font-family`, `--ds-font-mono`, `--ds-fw-*`, `--ds-lh-*`, roles `--ds-fs-page-title / card-title / section / text / button / desc / key / meta / stat`, scale `--ds-fs-xs … display` | 11px minimum; `--ds-fs-tiny` (10px) only at the four places below |
-| Icons, spacing | `--ds-icon-xs … 2xl`, `--ds-icon-stroke`, `--ds-space-1 … 8`, `--ds-gap`, `--ds-card-pad` | |
+| Type | `--ds-font-family`, `--ds-font-mono`, `--ds-fw-*`, `--ds-lh-*`, roles `--ds-fs-page-title / card-title / section / text / tab / button / desc / key / key-glyph / meta / stat`, scale `--ds-fs-xs … display` | 11px minimum; `--ds-fs-tiny` (10px) only at the four places below |
+| Icons, spacing | `--ds-icon-xs … 2xl`, `--ds-icon-stroke`, `--ds-icon-glow`, `--ds-space-1 … 8`, `--ds-gap`, `--ds-card-pad` | `--ds-icon-glow`: a card header icon's soft light in its own colour (`color-mix()`, decoration only) |
 | Motion | `--ds-dur-fast / base / slow`, `--ds-ease`, `--ds-dur-none` | reduced motion uses `--ds-dur-none` |
 | Layers | `--ds-z-*` | see the layer scale |
 | Feature | `--ds-km-*` | Keyboard Mapping only (keycaps, pills, chips, slots, stat tiles, capture, demo art) |
+
+Two derived tokens (`--ds-cat-rim`, `--ds-icon-glow`) use CSS `color-mix()`, which needs Chromium 111 or later (Qt WebEngine 6.6 or later).
+
+### Text over the glow
+
+`--ds-sidebar-bg` (the navigation rail: the wizard's `.ob-rail` and the preview sidebar) and the accent lip
+(`--ds-accent-sheen-lip`, `--ds-accent-sheen-h` tall at the top edge) lighten what is behind text. Their strength is bounded by the text they
+carry: every text on them keeps at least 4.5 : 1 against the rendered background's LIGHTEST pixel under its box, measured
+at 1440x900, 1280x720 and 1000x640 (the impact harness, `poc_out/ds_polish_impact_2026-12-09/after_fix/`). Primary
+buttons, tabs and navigation items are also measured on hover. The accent controls carry the lip reflection
+`--ds-accent-sheen-lip` only along their top edge (`--ds-accent-sheen-h`), never behind the label, and their hover lights
+the rim and glow, never the fill. Do not place text over the glow centre (75 % of the rail height) or
+raise a glow or sheen without re-measuring that contrast; a token-pair ratio is not enough.
 
 ## Components
 

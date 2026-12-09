@@ -4,7 +4,8 @@ thin compatibility shim now) and, for the customer, the QFluentWidgets window.
 A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the React build in a QWebEngineView:
 - hardened as the preview was: an off-the-record profile (nothing stored on disk), navigation locked to the build
   folder, no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
-  a V8 heap cap (prepare()), and NO QWebChannel;
+  a V8 heap cap (prepare()), and NO QWebChannel; no file chooser or picker gives the page a file: chooseFiles returns
+  none in every mode and the File System Access requests are rejected (Keyboard Mapping C-7, spec 9.4);
 - page -> Python: ONE console line "MSBOT_CMD {json}" from the local page, checked by msbot/ui/command_bridge.py;
 - Python -> page: runJavaScript of window.__msbotPush(channel, payload) (bridge contract v1, msbot/ui/shell/__init__.py)
   and the existing globals (__msbotSnapshot, __msbotMap, __msbotPages, __msbotReply, __msbotCatalogMap,
@@ -35,7 +36,11 @@ ANY_PHASE). ctx is an ExtensionContext:
 - ctx.later(fn) / ctx.later(ms, fn): fn on the UI thread after ms (default 0: after the command's reply); an exception
   in fn is logged, never raised into Qt. Extensions may also run their own QTimer on the UI thread (periodic pushes);
 - ctx.prompts: the msbot.ui.prompts module (info / warning / error / confirm / choice / text_input / notify), answered
-  by the page; a question blocks in a nested event loop until it is answered (ask from ctx.later, not in a handler).
+  by the page; a question blocks in a nested event loop until it is answered (ask from ctx.later, not in a handler);
+- ctx.window: the React shell window, the owner of a dialog an extension opens (only Keyboard Mapping C-7's file
+  dialog, D-3 (b));
+- a handler object's optional map_closed() is called when the open map closes (Change map) and when the shell closes
+  (e.g. the keys import drops the picture it holds in RAM).
 The farm start is refused while the account does not allow it, or an extension's screen is open (farm_blocked(): the
 account gate first, then any handler object's farm_start_blocked() - the account's among them - or the calibration /
 Monster Wizard screens of msbot.ui.calibration_commands).
@@ -64,7 +69,7 @@ RESERVED = ("app", "prompt", "prompt_closed")      # the bridge's own channels: 
 # shows (no map; ctx.controller None) - a module's own ANY_PHASE (bool) overrides it.
 EXTENSIONS = (("msbot.ui.calibration_commands", False), ("msbot.account.commands", True),
               ("msbot.ui.update_commands", True), ("msbot.ui.dashboard_commands", False),
-              ("msbot.ui.onboarding_commands", True))
+              ("msbot.ui.onboarding_commands", True), ("msbot.ui.keys_commands", False))
 
 
 def build_dir(env=None):
@@ -135,6 +140,12 @@ class ExtensionContext:
         m = self._shell.map
         return m.classic if m is not None else None
 
+    @property
+    def window(self):
+        """The React shell window (the visible customer window): the owner of a dialog an extension opens (Keyboard
+        Mapping C-7's file dialog, D-3 (b): the ONE dialog on the customer path)."""
+        return self._shell
+
     def push(self, channel, payload):
         if not isinstance(channel, str) or not channel or channel in RESERVED:
             raise ValueError(f"channel not allowed: {channel!r}")
@@ -191,13 +202,31 @@ def _classes():
     QWebEnginePage, QWidget, QObject = q["QWebEnginePage"], q["QWidget"], q["QObject"]
 
     class HardenedPage(QWebEnginePage):
-        """Only the build folder may be shown; no new windows; console lines may carry commands."""
+        """Only the build folder may be shown; no new windows; console lines may carry commands; no file chooser or
+        picker gives the page a file (chooseFiles, the File System Access requests)."""
 
         def __init__(self, profile, root, parent=None):
             super().__init__(profile, parent)
             self.root = os.path.abspath(root)
             self.refused = []
+            self.file_requests = deque(maxlen=50)              # the refused file choosers' modes (never a path)
             self.on_command = None
+            if hasattr(self, "fileSystemAccessRequested"):     # Qt 6.4+: the File System Access API's requests
+                self.fileSystemAccessRequested.connect(self._refuse_file_access)
+
+        def chooseFiles(self, mode, old_files, accepted_mime_types):
+            """Keyboard Mapping C-7 (spec 9.4, MINOR-9): a page file input and the File System Access pickers
+            (showOpenFilePicker / showSaveFilePicker / showDirectoryPicker come here too) get NO file in every mode
+            (open, open multiple, upload folder, save) and nothing opens. old_files may hold a path: never logged."""
+            name = getattr(mode, "name", str(mode))
+            self.file_requests.append(name)
+            log.warning("React shell: a page file chooser was refused (%s)", name)
+            return []
+
+        def _refuse_file_access(self, request):
+            self.file_requests.append("file_system_access")
+            log.warning("React shell: a page file system access request was refused")
+            request.reject()
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
             ok = url.isLocalFile() and allowed(url.toLocalFile(), self.root)
@@ -490,8 +519,20 @@ def _classes():
             self.push_app()
             self._subscribe()
 
+        def _map_closed(self):
+            """Every extension object's optional map_closed() (the open map closes, or the shell closes): e.g. the
+            keys import drops the picture it holds in RAM (C-7). One that raises is logged; the others still run."""
+            for obj in self.extension_objects:
+                fn = getattr(obj, "map_closed", None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception as e:
+                        log.error("React shell: an extension's map_closed failed (%s)", type(e).__name__)
+
         def detach(self):
             """The map closes (Change map): status off, no command reaches its controller."""
+            self._map_closed()
             self.timer.stop()
             self._unsubscribe()
             if self.service is not None and not self.service.closed:
@@ -557,6 +598,7 @@ def _classes():
         def closeEvent(self, e):
             if not self._closed:
                 self._closed = True
+                self._map_closed()                                     # e.g. the keys import's picture leaves RAM
                 from ...diagnostics import stall_watch_stop
                 stall_watch_stop()                                     # closing may block the UI: no stall dump for it
                 self.presenter.close()                                 # an open prompt ends "closed" (no answer)

@@ -11,9 +11,10 @@
   height: 100%;
   min-height: 0;
 }
-.km-page__head { flex: none; width: 100%; max-width: 1920px; margin-inline: auto; padding: 20px 20px 0; }
+.km-page__head { flex: none; width: 100%; max-width: 1920px; margin-inline: auto; padding: 14px 20px 0; }
 .km-page__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.km-page__panel { width: 100%; max-width: 1920px; margin-inline: auto; padding: 0 20px 20px; min-width: 0; }
+/* --km-fill-x: the side padding, for a filling editor's scrolling region (page stylesheet) */
+.km-page__panel { --km-fill-x: 20px; width: 100%; max-width: 1920px; margin-inline: auto; padding: 0 var(--km-fill-x) 20px; min-width: 0; }
 .km-stack { display: flex; flex-direction: column; gap: var(--ds-gap); min-width: 0; }
 .km-row-flex { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .km-spacer { flex: 1 1 auto; }
@@ -152,8 +153,15 @@ button.km-row__name:hover { color: var(--ds-text-on-accent); }
 /* a safety label is never truncated */
 .km-ab-row--reserved .km-ab-row__name { overflow: visible; white-space: normal; overflow-wrap: break-word; }
 .km-ab-row__desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ds-fs-sm); color: var(--ds-text-muted); }
-.km-ab-row__desc--conflict { color: var(--ds-conflict-text); font-weight: var(--ds-fw-medium); display: flex; align-items: center; gap: 6px; }
-.km-ab-row__desc--conflict svg { width: 14px; height: 14px; flex: none; }
+/* a conflict message is never cut: at every width it takes its own line under the action name (as the narrow layout
+   already did) and wraps there, so the conflicting action's full name stays readable; the key and the buttons keep their
+   columns, aligned with the other rows */
+.km-ab-row__desc--conflict { color: var(--ds-conflict-text); font-weight: var(--ds-fw-medium); display: flex; align-items: flex-start; gap: 6px;
+  overflow: visible; white-space: normal; overflow-wrap: break-word; line-height: var(--ds-lh-snug);
+  grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
+.km-ab-row[data-conflict="true"] > .km-ab-row__key { grid-column: -3; grid-row: 1; }
+.km-ab-row[data-conflict="true"] > .km-ab-row__actions { grid-column: -2; grid-row: 1; }
+.km-ab-row__desc--conflict svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
 .km-ab-row__key { display: flex; justify-content: center; }
 .km-ab-row__actions { display: flex; gap: 6px; justify-content: flex-end; }
 .km-ab-row__actions .ds-btn { min-width: 0; }
@@ -246,8 +254,9 @@ button.km-catcard:active { transform: var(--ds-press-shift); }
 .km-copy-status { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: var(--ds-fs-sm); color: var(--ds-text-secondary); }
 .km-copy-status:empty { margin: 0; }
 .km-copy-status svg { width: 16px; height: 16px; flex: none; }
-.km-catcard__chev { margin-left: auto; width: 16px !important; height: 16px !important; color: var(--ds-text-muted) !important; }
+.km-catcard__chev { flex: none; margin-left: auto; width: 16px !important; height: 16px !important; color: var(--ds-text-muted) !important; }
 
+.km-pdetails { container-type: inline-size; container-name: kmpdetails; }
 .km-pdetails__form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px 16px; }
 .km-pdetails__tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: var(--ds-control-md); padding: 4px 8px;
   border: 1px solid var(--ds-border-input); border-radius: var(--ds-radius-md); background: var(--ds-surface-input); }
@@ -269,12 +278,14 @@ button.km-catcard:active { transform: var(--ds-press-shift); }
 .km-pdetails__cats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .km-catcard {
   display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px;
-  border: 1px solid rgba(var(--ds-cat-rgb), 0.55); border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--ds-cat-card-border); border-radius: var(--ds-radius-lg);
   background: var(--ds-cat-card-bg);
   box-shadow: var(--ds-cat-card-shadow);
 }
 .km-catcard__head { display: flex; align-items: center; gap: 8px; font-size: var(--ds-fs-md); font-weight: var(--ds-fw-semibold); }
 .km-catcard__head svg { width: 18px; height: 18px; color: var(--ds-cat); flex: none; }
+/* the title gives way before the chevron (the card's tip names the category in full) */
+.km-catcard__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .km-catcard__value { font-size: var(--ds-fs-2xl); font-weight: var(--ds-fw-bold); }
 .km-catcard__value small { font-size: var(--ds-fs-sm); font-weight: var(--ds-fw-medium); color: var(--ds-text-secondary); margin-left: 4px; }
 .km-catcard__keys { display: flex; flex-wrap: wrap; gap: 4px; }

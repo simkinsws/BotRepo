@@ -29,6 +29,9 @@ export interface Item {
   id: string; label: string; level: Level; status: ItemStatus; reason: string; evidence: string; fix: StepId | null;
   /** "profile": judged on the saved profile only (outside the open map) */
   scope: string | null;
+  /** an informational note (the Keys item's recalibration advisory, Keyboard Mapping spec 4.3 item 3). Never changes
+      the status, fixOf, a step's state or Finish. */
+  advisory: string | null;
 }
 export interface Step {
   id: StepId; title: string; level: "required" | "recommended" | null; needsMain: boolean; items: string[]; state: StepState;
@@ -59,7 +62,7 @@ function item(x: unknown): Item | null {
   const level = LEVELS.includes(x.level as Level) ? (x.level as Level) : "mandatory";
   const status = STATUSES.includes(x.status as ItemStatus) ? (x.status as ItemStatus) : "action_required";
   return { id: x.id, label: str(x.label, x.id), level, status, reason: str(x.reason), evidence: str(x.evidence),
-    fix: isStepId(x.fix) ? x.fix : null, scope: strOrNull(x.scope) };
+    fix: isStepId(x.fix) ? x.fix : null, scope: strOrNull(x.scope), advisory: strOrNull(x.advisory) };
 }
 
 function step(x: unknown): Step | null {
@@ -498,5 +501,5 @@ export function liveState(l: Live | null): { tone: "neutral" | "info" | "success
 
 // ------------------------------------------------------------------------------------------------ keys
 export const F12_RESERVED = "F12 is the emergency stop: it is reserved and never used for anything else.";
-export const keysNote = (mapLabel: string | null) =>
-  `Keys are saved for ${mapLabel ? `this map (${mapLabel})` : "the open map"}. Another map uses its own keys, or the defaults until you set them there.`;
+/** the Keys step's note (Keyboard Mapping spec 7.6): the keys are the character's, not the open map's */
+export const KEYS_NOTE = "Keys are your character's and are used on every map";

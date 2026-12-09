@@ -48,6 +48,7 @@ export function ItemRow({ item, onFix, fixLabel }: { item: Item; onFix?: (s: Ste
         <StatusBadge tone={STATUS_TONE[item.status]} size="sm">{STATUS_TEXT[item.status]}</StatusBadge>
       </div>
       {item.reason && <div className="ob-item__reason">{item.reason}</div>}
+      {item.advisory && <div className="ob-item__meta">{item.advisory}</div>}
       {item.scope === "profile" && <div className="ob-item__meta">Checked on your saved setup; the live check follows once your map is open.</div>}
       {fix && onFix && <Button size="sm" variant="secondary" icon={Wrench} className="ob-item__fix" onClick={() => onFix(fix)}>
         {fixLabel ? fixLabel(fix) : "Fix this"}</Button>}
