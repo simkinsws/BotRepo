@@ -157,6 +157,21 @@ test("head box: starts 15 x 15 (recommended), stays inside the picture, 4..80 px
   assert.deepEqual(resizeBox([790, 590, 800, 600], 30, 30, 800, 600), [790, 590, 800, 600], "a box cannot grow out of the picture");
 });
 
+test("the Keys item's advisory (KM spec 4.3 item 3) is read, and is informational only", () => {
+  const text = "Your character was calibrated again, after these keys were saved. If this is a different character, check the keys and Save. "
+    + "The previous keys are kept in the calibration backup.";
+  const plain = S({ items: ready() });
+  const advised = S({ items: ready().map((i) => (i.id === "keys" ? { ...i, advisory: text } : i)) });
+  const keys = advised.items.find((i) => i.id === "keys")!;
+  assert.equal(keys.advisory, text);
+  assert.equal(plain.items.find((i) => i.id === "keys")!.advisory, null);
+  assert.equal(S({ items: ready().map((i) => (i.id === "keys" ? { ...i, advisory: 3 as unknown as string } : i)) }).items.find((i) => i.id === "keys")!.advisory, null);
+  // nothing else changes: status, Fix this, the step's state, Finish
+  assert.deepEqual([keys.status, fixOf(keys)], ["ready", null]);
+  assert.deepEqual(advised.steps.map((x) => x.state), plain.steps.map((x) => x.state));
+  assert.equal(finishBlocked(advised), null);
+});
+
 // ------------------------------------------------------------------------------------------------ rendered (mocked payloads)
 const buttons = (h: string) => h.split("<button").slice(1).map((b) => `<button${b.slice(0, b.indexOf("</button>"))}`);
 const button = (h: string, text: string) => buttons(h).find((b) => b.replace(/<[^>]+>/g, "").includes(text));
@@ -180,6 +195,22 @@ test("render: Finish is disabled (with the reason) until the Finish rule holds; 
   assert.ok(button(c["final, completed"], "Close"));
   assert.match(c["final, completed"], /Setup complete/);
   assert.match(c["final, not ready"], /Step 9 of 9: Final check/);
+});
+
+test("render: the Keys advisory is a note under the item; the badge stays Ready and Finish stays enabled", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const h = c["final, keys advisory"];
+  const row = h.slice(h.lastIndexOf('<li class="ob-item"', h.indexOf("Your character was calibrated again")));
+  const li = row.slice(0, row.indexOf("</li>"));
+  assert.match(li, /class="ob-item__label">Keys</);
+  assert.match(li, /<div class="ob-item__meta">Your character was calibrated again on 2026-12-09 21:40, after these keys were saved\./);
+  assert.match(li, /data-status="ready"/);
+  assert.doesNotMatch(li, /Fix this/);
+  assert.equal(li.replace(/<[^>]+>/g, "|").split("|").filter(Boolean).filter((t) => t === "Ready").length, 1);
+  const fin = button(h, "Finish");
+  assert.ok(fin && !/aria-disabled|disabled=""/.test(fin));
+  assert.doesNotMatch(c["final, ready"], /calibrated again/);
 });
 
 test("render: the final check lists every item with Fix this for those a step can fix", async () => {

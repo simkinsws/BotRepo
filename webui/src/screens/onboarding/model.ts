@@ -29,6 +29,9 @@ export interface Item {
   id: string; label: string; level: Level; status: ItemStatus; reason: string; evidence: string; fix: StepId | null;
   /** "profile": judged on the saved profile only (outside the open map) */
   scope: string | null;
+  /** an informational note (the Keys item's recalibration advisory, Keyboard Mapping spec 4.3 item 3). Never changes
+      the status, fixOf, a step's state or Finish. */
+  advisory: string | null;
 }
 export interface Step {
   id: StepId; title: string; level: "required" | "recommended" | null; needsMain: boolean; items: string[]; state: StepState;
@@ -59,7 +62,7 @@ function item(x: unknown): Item | null {
   const level = LEVELS.includes(x.level as Level) ? (x.level as Level) : "mandatory";
   const status = STATUSES.includes(x.status as ItemStatus) ? (x.status as ItemStatus) : "action_required";
   return { id: x.id, label: str(x.label, x.id), level, status, reason: str(x.reason), evidence: str(x.evidence),
-    fix: isStepId(x.fix) ? x.fix : null, scope: strOrNull(x.scope) };
+    fix: isStepId(x.fix) ? x.fix : null, scope: strOrNull(x.scope), advisory: strOrNull(x.advisory) };
 }
 
 function step(x: unknown): Step | null {

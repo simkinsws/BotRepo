@@ -2,7 +2,7 @@
    from a readiness report (msbot/readiness.py item shape). Used by tests/onboarding.test.ts and the render cases. */
 import { STEP_IDS, STEP_TITLES, type StepId } from "../../src/screens/onboarding/model.ts";
 
-export interface RawItem { id: string; label: string; level: string; status: string; reason: string; evidence: string; fix: string | null; scope?: string }
+export interface RawItem { id: string; label: string; level: string; status: string; reason: string; evidence: string; fix: string | null; scope?: string; advisory?: string | null }
 
 export const item = (id: string, label: string, level: string, status: string, fix: string | null, reason = ""): RawItem =>
   ({ id, label, level, status, reason, evidence: "checked", fix });
