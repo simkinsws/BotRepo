@@ -870,7 +870,8 @@ class TestLicencesFolder(unittest.TestCase):
         self.assertTrue(LIC.package_problems(self.zip_of(self.app)))            # today's package builder: no folder
         LIC.copy_licences(self.app)
         lic = self.app / LIC.LICENCES_FOLDER
-        (lic / "SOURCE_OFFER.txt").write_bytes((lic / "SOURCE_OFFER.txt").read_bytes().replace(b"\n", b"\r\n"))
+        crlf = (lic / "SOURCE_OFFER.txt").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")  # any checkout
+        (lic / "SOURCE_OFFER.txt").write_bytes(crlf)
         self.assertEqual(LIC.package_problems(self.zip_of(self.app)), [])       # line ends do not matter
         (lic / "SOURCE_OFFER.txt").write_text("changed\n", encoding="utf-8")
         (lic / "extra.txt").write_text("x\n", encoding="utf-8")
