@@ -77,6 +77,15 @@ export function F12Notice({ small }: { small?: boolean }) {
 }
 
 /* The other screens: emergency stop (or its reset) and the F12 notice in the screen header, always on screen. */
+/* The header's F12 notice without a button: the Dashboard and the Mini have ONE emergency stop, in their own control
+   area (owner specification 2026-12-09, A.5). Every other screen keeps EstopBar. */
+export function F12Hint() {
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-warning">
+      <Info className="size-3.5 shrink-0" /><span>{F12_TEXT}</span></span>
+  );
+}
+
 export function EstopBar({ latched }: { latched: boolean }) {
   return (
     <div className="flex min-w-0 items-center gap-2">

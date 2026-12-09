@@ -117,7 +117,10 @@ export function gameFooter(snap: ReceivedSnapshot): { tone: Tone; text: string }
 }
 
 /* ------------------------------------------------------------------------------------------ the Mini's messages (G4) */
-export const MINI_GRID = ["game", "hp", "monsters", "map"];
+/* The tiles the Mini shows itself with their state (production Mini, owner specification 2026-12-09: the game connection
+   in its top row, HP as its bar). A problem of any OTHER tile (the map check, monsters, the character, the area) is one
+   of the Mini's messages, in full: the Mini no longer has a grid that shows those. */
+export const MINI_GRID = ["game", "hp"];
 export interface Note { tone: "bad" | "warn"; text: string }
 interface NoteTile { key: string; title: string; value: string; tone: Tone }
 
@@ -193,7 +196,11 @@ export interface AskerIO {
   clear: (t: unknown) => void;
   now: () => number;
   show: (r: ReadinessLine) => void;
+  /** optional: whether the latest request for `key` was answered (ok) or refused / unanswered; with show, it tells
+      "ready" ("" answered) apart from "not checked" ("" refused) for the Session Information card */
+  verdict?: (v: ReadinessVerdict) => void;
 }
+export interface ReadinessVerdict { key: string; ok: boolean }
 
 /** The readiness requests of one mounted Dashboard (pure: everything outside comes through AskerIO; re-check R4).
     - update(key, allowed): the situation is new (or the Dashboard mounted). A pending request is dropped; when
@@ -233,9 +240,31 @@ export class ReadinessAsker {
     void this.io.send().then((r) => {
       if (id !== this.seq || key !== this.key || !this.allowed) return;     // an older request or another situation
       this.io.show({ key, line: r.ok ? r.detail : "" });                   // refused / no reply: nothing shown
+      this.io.verdict?.({ key, ok: r.ok });
       if (!r.ok && retry && this.timer === null) this.schedule(key, READINESS_GAP_MS, false);
     });
   }
+}
+
+/* The Session Information card's readiness row (production Dashboard): one state, from the same request and the same
+   line rule as above. Nothing is shown as ready unless the app answered "" for the current situation.
+   - running: a run is active (readiness answers a Start; never asked while farming);
+   - other_mode: not the Smart Patrol mode (readiness answers that mode's Start only);
+   - checking: no answer yet for the current situation;
+   - not_checked: refused, unanswered, or the app's own "Readiness could not be checked";
+   - ready / not_ready (the app's "Not ready to start: ..." line, in full). */
+export const READINESS_NOT_CHECKED = "Readiness could not be checked";
+export type ReadinessState = "running" | "other_mode" | "checking" | "not_checked" | "ready" | "not_ready";
+export function readinessStatus(farming: boolean, allowed: boolean, key: string, got: ReadinessLine | null,
+                                verdict: ReadinessVerdict | null): { state: ReadinessState; line: string | null } {
+  if (farming) return { state: "running", line: null };
+  if (!allowed) return { state: "other_mode", line: null };
+  if (!verdict || verdict.key !== key) return { state: "checking", line: null };
+  if (!verdict.ok || !got || got.key !== key) return { state: "not_checked", line: null };
+  const line = got.line.trim();
+  if (!line) return { state: "ready", line: null };
+  if (line === READINESS_NOT_CHECKED) return { state: "not_checked", line: null };
+  return { state: "not_ready", line };
 }
 
 /* ------------------------------------------------------------------------------------------ session statistics (G9) */

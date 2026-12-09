@@ -200,11 +200,20 @@ test("miniSections: the stale banner and every message come before the grid and 
   // the e-stop / pending-key note is the first thing in the scrolling part, in full
   const s = miniSections(false, miniNotes({ tone: "bad", detail: KEY, tiles: TILES }, true));
   assert.equal(s[0].kind, "note"); assert.equal(s[0].kind === "note" && s[0].note.text, KEY);
-  // the Mini renders exactly this order (mini.tsx maps miniSections; no other element in the scrolling part)
+  // the Mini renders exactly this order (mini.tsx maps miniSections; no other element in the scrolling part). Production
+  // Mini (owner specification 2026-12-09): the scrolling part is .mini-dashboard__scroll, the grid is the vitals column,
+  // the stale banner and the notes are full-width alert banners; Start / Stop / Emergency stop are below it, outside
   const mini = readFileSync(new URL("../src/screens/mini.tsx", import.meta.url), "utf8");
-  const scroll = mini.slice(mini.indexOf("overflow-y-auto"), mini.indexOf("<StartStop"));
-  assert.match(scroll, /miniSections\(!!stale, notes\)\.map/);
-  assert.equal((scroll.match(/<MiniStat |<MiniSession |<StaleBanner /g) ?? []).length, 3);   // each once, inside the map
+  const scroll = mini.slice(mini.indexOf('<div className="mini-dashboard__scroll">'), mini.indexOf('<div className="mini-dashboard__controls"'));
+  assert.match(scroll, /^<div className="mini-dashboard__scroll">\s*\{miniSections\(!!stale, notes\)\.map\(/);
+  assert.equal((scroll.match(/<MiniVitals |<MiniSession |<AlertBanner key="stale" /g) ?? []).length, 3);   // each once, inside the map
+  assert.equal((scroll.match(/<AlertBanner /g) ?? []).length, 3);                    // the stale banner + the two note tones
+  // Start / Stop and the one Emergency stop (or Reset) in the row after it, which never scrolls
+  const controls = mini.slice(mini.indexOf('<div className="mini-dashboard__controls"'));
+  assert.match(controls, /<StartStop small \/>\s*\{latched \? <ResetEstopButton small [^}]*\/> : <EstopButton small label="Emergency stop \(F12\)" \/>\}/);
+  const css = readFileSync(new URL("../src/screens/dashboard/dashboard.css", import.meta.url), "utf8");
+  assert.match(css, /\.mini-dashboard__scroll \{[^}]*overflow-y: auto;/);
+  assert.match(css, /\.mini-dashboard__controls \{[^}]*flex: none;/);
 });
 
 /* ---------------------------------------------------------------- G10: readiness (WP2 review M1 / m1 / m3) */

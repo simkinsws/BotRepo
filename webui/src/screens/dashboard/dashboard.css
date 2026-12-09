@@ -1,0 +1,623 @@
+/* The production Desktop / Compact and Mini Dashboard (owner specification 2026-12-09, DASHBOARD_IMPLEMENTATION_SPEC.md
+   sections A and B). Imported only by screens/dashboard.tsx and screens/mini.tsx, which render inside their own DsScope
+   (".dashboard-scope km-editor" / ".mini-dashboard-scope km-editor"): every rule is scoped to a .dashboard-* or
+   .mini-dashboard* class, so no other screen and no global token changes.
+
+   Reused, not redefined:
+   - the Keyboard Mapping V2 surface treatment: the scope root also carries "km-editor", so tokens.css's
+     ".ds-root.km-editor" values (card gradients, borders and inner highlights, glossy secondary buttons, the stronger
+     button sheen) apply to the cards and buttons here; nothing of the module's own stylesheets is edited;
+   - the design system's [data-cat] derived values (tokens.css: --ds-cat-band, --ds-cat-card-border, --ds-cat-icon-glow)
+     for the KPI cards' category light, fed by existing colour tokens (below);
+   - the components: Card, CardHeader, Button (success / secondary / danger), Badge, Switch, Checkbox, AlertBanner,
+     StickyActionBar; the existing ProductMark; the existing map preview.
+   The owner's accent variables (section B.4) are declared exactly as given; they colour the KPI values and icons and
+   the HP / MP / EXP bars. Static only: no animation, transition, blur or backdrop filter. Unlayered, like the module
+   and shell stylesheets. */
+
+/* ------------------------------------------------------------------------------------------------ owner's layout (B.2) */
+.dashboard-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px;
+  min-width: 0;
+}
+
+.dashboard-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.dashboard-primary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.dashboard-secondary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.dashboard-controls {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(0, 1fr)
+    minmax(0, 1.4fr);
+  gap: 12px;
+}
+
+.dashboard-kpis > *,
+.dashboard-primary > *,
+.dashboard-secondary > *,
+.dashboard-controls > * {
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------------------------------------ owner's accents (B.4) */
+.dashboard-scope,
+.mini-dashboard-scope {
+  --dashboard-exp-accent: #b779ff;
+  --dashboard-rate-accent: #56baff;
+  --dashboard-levels-accent: #ffd166;
+  --dashboard-duration-accent: #52dfa3;
+
+  --dashboard-hp-accent: #ef476f;
+  --dashboard-mp-accent: #3498ff;
+  --dashboard-exp-bar-accent: #a855f7;
+}
+
+/* ------------------------------------------------------------------------------------------------ integration */
+/* The shell's scroll region (.app-shell__content) owns the scrolling; the Dashboard adds no wrapper padding of its own.
+   Its horizontal padding is the shell header's (20 px, 12 px up to 1099 px: the owner's header correction), so the
+   header and the cards share one edge; top and bottom keep the addendum's 16 px. The scope is the container the internal
+   grid follows (B.5: the Dashboard's content width, not the window's). */
+.dashboard-scope {
+  container-type: inline-size;
+  container-name: dashboard;
+  min-width: 0;
+}
+.dashboard-scope .dashboard-content {
+  padding-inline: 20px;
+}
+@media (max-width: 1099px) {
+  .dashboard-scope .dashboard-content {
+    padding-inline: 12px;
+  }
+}
+/* the closest section-icon size (B.3: 20 px) */
+.dashboard-scope .ds-card-header__icon {
+  width: var(--ds-icon-xl);
+  height: var(--ds-icon-xl);
+}
+.dashboard-scope .ds-card-header {
+  margin-bottom: var(--ds-space-3);
+}
+/* the status went stale or silent: the cards are dimmed (old data, kept visible), never the control area */
+.dashboard-content[data-stale="true"] > :not(.dashboard-controlbar) {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+/* ------------------------------------------------------------------------------------------------ KPI cards */
+.dashboard-kpi {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-height: 88px;
+  padding: var(--ds-space-4) var(--ds-space-5);
+  /* the shared dark panel, lit from the left in the card's category colour (the design system's category band) */
+  background: var(--ds-cat-band), var(--ds-card-bg);
+  border-top-color: var(--ds-cat-card-border);
+}
+.dashboard-scope [data-cat="dash-exp"] { --ds-cat: var(--ds-accent-light); --ds-cat-rgb: var(--ds-accent-light-rgb); --dashboard-kpi-accent: var(--dashboard-exp-accent); }
+.dashboard-scope [data-cat="dash-rate"] { --ds-cat: var(--ds-blue); --ds-cat-rgb: var(--ds-blue-rgb); --dashboard-kpi-accent: var(--dashboard-rate-accent); }
+.dashboard-scope [data-cat="dash-levels"] { --ds-cat: var(--ds-warning); --ds-cat-rgb: var(--ds-warning-rgb); --dashboard-kpi-accent: var(--dashboard-levels-accent); }
+.dashboard-scope [data-cat="dash-duration"] { --ds-cat: var(--ds-success); --ds-cat-rgb: var(--ds-success-rgb); --dashboard-kpi-accent: var(--dashboard-duration-accent); }
+.dashboard-kpi__icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--dashboard-kpi-accent);
+  filter: var(--ds-cat-icon-glow);
+}
+.dashboard-kpi__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dashboard-kpi__label {
+  font-size: var(--ds-fs-md);
+  font-weight: var(--ds-fw-medium);
+  color: var(--ds-text-secondary);
+}
+.dashboard-kpi__value {
+  font-size: var(--ds-fs-display);
+  font-weight: var(--ds-fw-bold);
+  line-height: var(--ds-lh-tight);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--dashboard-kpi-accent);
+  overflow-wrap: anywhere;
+}
+.dashboard-kpi__value[data-unknown="true"] {
+  color: var(--ds-text-faint);
+}
+.dashboard-kpi__sub {
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-muted);
+  line-height: var(--ds-lh-snug);
+}
+.dashboard-kpis[data-stale="true"] .dashboard-kpi__text {
+  opacity: 0.55;
+}
+
+/* ------------------------------------------------------------------------------------------------ shared rows and bars */
+.dashboard-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dashboard-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+.dashboard-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dashboard-meter__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-fs-md);
+}
+.dashboard-meter__label {
+  font-weight: var(--ds-fw-semibold);
+  color: var(--ds-text-secondary);
+}
+.dashboard-meter__value {
+  font-weight: var(--ds-fw-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-primary);
+}
+.dashboard-meter__value[data-unknown="true"] {
+  font-weight: var(--ds-fw-regular);
+  color: var(--ds-text-faint);
+}
+.dashboard-meter__sub {
+  font-size: var(--ds-fs-sm);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-muted);
+}
+.dashboard-bar {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-well);
+  box-shadow: var(--ds-well-shadow);
+}
+.dashboard-bar__fill {
+  height: 100%;
+  border-radius: inherit;
+  /* glossy: the design system's button sheen over the owner's bar colour */
+  background: var(--ds-btn-sheen), var(--dashboard-bar-accent);
+}
+.dashboard-bar[data-kind="hp"] { --dashboard-bar-accent: var(--dashboard-hp-accent); }
+.dashboard-bar[data-kind="mp"] { --dashboard-bar-accent: var(--dashboard-mp-accent); }
+.dashboard-bar[data-kind="exp"] { --dashboard-bar-accent: var(--dashboard-exp-bar-accent); }
+.dashboard-bar[data-kind="cpu"] { --dashboard-bar-accent: var(--dashboard-rate-accent); }
+
+/* ------------------------------------------------------------------------------------------------ Character status */
+.dashboard-character__top {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-4);
+  margin-bottom: var(--ds-space-4);
+}
+.dashboard-character__art {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  padding: 10px;
+  border: 1px solid var(--ds-card-border-top);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-inset-bg);
+  box-shadow: var(--ds-inset-shadow);
+}
+.dashboard-character__art svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.dashboard-character__who {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.dashboard-character__level {
+  font-size: var(--ds-fs-3xl);
+  font-weight: var(--ds-fw-bold);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-primary);
+}
+.dashboard-character__level[data-unknown="true"] {
+  color: var(--ds-text-muted);
+}
+.dashboard-character__bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+}
+
+/* ------------------------------------------------------------------------------------------------ Current map */
+.dashboard-map__name {
+  margin-top: var(--ds-space-3);
+  font-size: var(--ds-fs-xl);
+  font-weight: var(--ds-fw-semibold);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.dashboard-map__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--ds-space-2);
+  margin-top: 6px;
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-muted);
+}
+
+/* ------------------------------------------------------------------------------------------------ Session information */
+.dashboard-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+.dashboard-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 0.8fr) minmax(0, 1.6fr);
+  gap: var(--ds-space-3);
+  align-items: baseline;
+  font-size: var(--ds-fs-md);
+}
+.dashboard-row__label {
+  margin: 0;
+  color: var(--ds-text-muted);
+}
+.dashboard-row__value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  font-weight: var(--ds-fw-semibold);
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.dashboard-row__value small {
+  font-size: var(--ds-fs-sm);
+  font-weight: var(--ds-fw-regular);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-muted);
+}
+.dashboard-row__value[data-tone="ok"] { color: var(--ds-success-text); }
+.dashboard-row__value[data-tone="warn"] { color: var(--ds-warning-text); }
+.dashboard-row__value[data-tone="bad"] { color: var(--ds-danger-text); }
+.dashboard-row__value[data-tone="idle"] { color: var(--ds-text-secondary); }
+.dashboard-readiness {
+  margin-top: var(--ds-space-3);
+  align-items: flex-start;
+}
+
+/* ------------------------------------------------------------------------------------------------ System resources */
+.dashboard-note {
+  margin-top: auto;
+  padding-top: var(--ds-space-3);
+  font-size: var(--ds-fs-xs);
+  color: var(--ds-text-muted);
+}
+
+/* ------------------------------------------------------------------------------------------------ Recent activity */
+.dashboard-activity {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dashboard-activity__item {
+  display: grid;
+  grid-template-columns: 44px 8px minmax(0, 1fr);
+  gap: var(--ds-space-2);
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-secondary);
+}
+.dashboard-activity__item:last-child {
+  border-bottom: 0;
+}
+.dashboard-activity__time {
+  font-size: var(--ds-fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+}
+.dashboard-activity__mark {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ds-radius-round);
+  background: var(--ds-text-faint);
+}
+.dashboard-activity__mark[data-tone="ok"] { background: var(--ds-success); }
+.dashboard-activity__mark[data-tone="info"] { background: var(--ds-accent-light); }
+.dashboard-activity__mark[data-tone="warn"] { background: var(--ds-warning); }
+.dashboard-activity__mark[data-tone="bad"] { background: var(--ds-danger); }
+.dashboard-activity__text {
+  overflow-wrap: anywhere;
+}
+.dashboard-empty {
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-muted);
+}
+
+/* ------------------------------------------------------------------------------------------------ control area */
+/* the design system's sticky action bar, the last row of the Dashboard: it stays at the bottom of the shell's scroll
+   region, so the one Emergency stop never scrolls out of view */
+.dashboard-scope .dashboard-controlbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-space-3);
+  margin-top: 0;
+  padding: var(--ds-space-3) var(--ds-space-4);
+}
+.dashboard-controlbar .dashboard-controls .ds-btn {
+  min-width: 0;
+  min-height: 48px;
+  font-size: var(--ds-fs-xl);
+}
+.dashboard-controls__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-5);
+  font-size: var(--ds-fs-md);
+  color: var(--ds-text-secondary);
+}
+.dashboard-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  cursor: pointer;
+}
+.dashboard-controls__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin-left: auto;
+}
+.dashboard-controlbar .dashboard-controls__actions .ds-btn {
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------------------------------------ developer section */
+.dashboard-dev__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: var(--ds-fs-lg);
+  font-weight: var(--ds-fw-semibold);
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+.dashboard-dev__toggle svg {
+  width: var(--ds-icon-md);
+  height: var(--ds-icon-md);
+}
+.dashboard-dev__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  margin-top: var(--ds-space-3);
+}
+.dashboard-dev__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+.dashboard-dev__table {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  gap: 2px var(--ds-space-3);
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-secondary);
+}
+.dashboard-dev__table dt { color: var(--ds-text-muted); }
+.dashboard-dev__table dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------------------------------------ narrower content (B.5) */
+/* the Dashboard's own width decides (the sidebar may be expanded or a rail); the window breakpoints are unchanged */
+@container dashboard (width < 1100px) {
+  .dashboard-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container dashboard (width < 900px) {
+  .dashboard-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container dashboard (width < 760px) {
+  .dashboard-primary { grid-template-columns: minmax(0, 1fr); }
+}
+@container dashboard (width < 600px) {
+  .dashboard-secondary { grid-template-columns: minmax(0, 1fr); }
+  .dashboard-kpi__value { font-size: var(--ds-fs-3xl); }
+  .dashboard-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-controls > :last-child { grid-column: 1 / -1; }
+}
+
+/* ------------------------------------------------------------------------------------------------ Mini (B.6) */
+.mini-dashboard-scope {
+  height: 100%;
+}
+.mini-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 10px;
+  background: var(--ds-km-page-ambient), var(--ds-ambient-bg);
+}
+.mini-dashboard__top {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.mini-dashboard__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: var(--ds-radius-round);
+  background: var(--ds-text-faint);
+}
+.mini-dashboard__dot[data-tone="ok"] { background: var(--ds-success); }
+.mini-dashboard__dot[data-tone="info"] { background: var(--ds-accent-light); }
+.mini-dashboard__dot[data-tone="warn"] { background: var(--ds-warning); }
+.mini-dashboard__dot[data-tone="bad"] { background: var(--ds-danger); }
+.mini-dashboard__status {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.mini-dashboard__headline {
+  font-size: var(--ds-fs-xl);
+  font-weight: var(--ds-fw-bold);
+  line-height: var(--ds-lh-snug);
+  color: var(--ds-text-primary);
+}
+.mini-dashboard__headline[data-tone="warn"] { color: var(--ds-warning-text); }
+.mini-dashboard__headline[data-tone="bad"] { color: var(--ds-danger-text); }
+.mini-dashboard__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--ds-space-2);
+  font-size: var(--ds-fs-sm);
+  color: var(--ds-text-secondary);
+}
+.mini-dashboard__meta [data-tone="ok"] { color: var(--ds-success-text); }
+.mini-dashboard__meta [data-tone="warn"] { color: var(--ds-warning-text); }
+.mini-dashboard__meta [data-tone="bad"] { color: var(--ds-danger-text); }
+/* the non-critical part scrolls; the messages come first and span both columns */
+.mini-dashboard__scroll {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.mini-dashboard__scroll > .ds-alert {
+  grid-column: 1 / -1;
+  align-items: flex-start;
+  padding: 6px var(--ds-space-2);
+  font-size: var(--ds-fs-sm);
+  line-height: var(--ds-lh-snug);
+}
+.mini-dashboard__scroll > .ds-alert > svg {
+  width: var(--ds-icon-md);
+  height: var(--ds-icon-md);
+}
+.mini-dashboard__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: var(--ds-space-2) 10px;
+}
+.mini-dashboard__panel[data-stale="true"] > * {
+  opacity: 0.55;
+}
+.mini-dashboard__level {
+  font-size: var(--ds-fs-xl);
+  font-weight: var(--ds-fw-bold);
+  line-height: var(--ds-lh-snug);
+}
+.mini-dashboard__level[data-unknown="true"] { color: var(--ds-text-muted); }
+.mini-dashboard .dashboard-meter { gap: 3px; }
+.mini-dashboard .dashboard-meter__head { font-size: var(--ds-fs-sm); }
+.mini-dashboard .dashboard-bar { height: 8px; }
+.mini-dashboard__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px var(--ds-space-2);
+  margin: 0;
+}
+.mini-dashboard__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin: 0;
+}
+.mini-dashboard__stat dt {
+  font-size: var(--ds-fs-xs);
+  color: var(--ds-text-muted);
+}
+.mini-dashboard__stat dd {
+  margin: 0;
+  font-size: var(--ds-fs-xl);
+  font-weight: var(--ds-fw-bold);
+  line-height: var(--ds-lh-snug);
+  font-variant-numeric: tabular-nums;
+  color: var(--dashboard-kpi-accent);
+  overflow-wrap: anywhere;
+}
+.mini-dashboard__stat dd[data-unknown="true"] {
+  font-weight: var(--ds-fw-regular);
+  color: var(--ds-text-faint);
+}
+.mini-dashboard-scope [data-stat="exp"] { --dashboard-kpi-accent: var(--dashboard-exp-accent); }
+.mini-dashboard-scope [data-stat="exp_h"] { --dashboard-kpi-accent: var(--dashboard-rate-accent); }
+.mini-dashboard-scope [data-stat="levels"] { --dashboard-kpi-accent: var(--dashboard-levels-accent); }
+.mini-dashboard-scope [data-stat="duration"] { --dashboard-kpi-accent: var(--dashboard-duration-accent); }
+/* one bottom row: Start, Stop and the one Emergency stop (or its Reset), always visible */
+.mini-dashboard__controls {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: var(--ds-space-2);
+}
+.mini-dashboard__controls .ds-btn {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--ds-space-2);
+}
