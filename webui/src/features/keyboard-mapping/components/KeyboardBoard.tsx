@@ -1,11 +1,11 @@
 /* The keyboard visualisation (spec 7.3-7.5; revision 2, 7.4 key states): one component for the editor, the mini
    previews, the import picture and every breakpoint. Keys are placed on a quarter-unit CSS grid from the layout data;
    each key is memoised so a change to one key re-renders only the keys whose state changed. Clicking only selects.
-   Per key it draws: the category attribute (data-cat), an icon, and the marks of the one-page editor: BOT (the bot
-   presses this key), a lock (fixed / reserved), a dim legend (the bot cannot press it), an amber dot (advisory) and a
-   dashed outline (changed against the saved keys). */
+   Per key it draws: the category attribute (data-cat), an icon, and the marks of the one-page editor: the BOT mark in
+   the upper right corner (the bot presses this key), a lock in the same corner (fixed / reserved), a quieter legend
+   (the bot cannot press it), an amber dot (advisory) and a dashed rim (changed against the saved keys). */
 import { memo, useState, type MouseEvent } from "react";
-import { ChevronDown, Lock, TriangleAlert } from "lucide-react";
+import { Bot, ChevronDown, Lock, TriangleAlert } from "lucide-react";
 import type { KeyDef, KeySection } from "../keyboardMapping.types";
 import { keysIn } from "../state/keyboardLayout";
 import { ActionIcon } from "./icons";
@@ -16,6 +16,8 @@ import { cx, tip } from "@/components/ui/ds-context";
     `bindings` list) still fits until those modules are removed. */
 export interface BoardKey {
   visual: string;
+  /** the colour category (data-cat); default: the visual */
+  cat?: string;
   conflict: boolean;
   tip: string;
   iconId?: string | null;
@@ -36,6 +38,7 @@ interface KeyProps {
   k: KeyDef;
   mini: boolean;
   visual: string;
+  cat: string;
   conflict: boolean;
   iconId: string | null;
   assigned: boolean;
@@ -51,7 +54,7 @@ interface KeyProps {
   onMenu?: (id: string, x: number, y: number) => void;
 }
 
-const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, conflict, iconId, assigned, bot, lock, dim, advisory, changed, tipText,
+const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, cat, conflict, iconId, assigned, bot, lock, dim, advisory, changed, tipText,
   selected, interactive, onSelect, onMenu }: KeyProps) {
   const style = { gridColumn: `${k.x * 4 + 1} / span ${k.w * 4}`, gridRow: `${k.y === 0 ? 1 : k.y + 2} / span ${k.h}` };
   const content = (
@@ -60,7 +63,7 @@ const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, conflict, iconI
       {visual === "reserved" ? <span className="km-key__icon"><Lock aria-hidden="true" /></span>
         : assigned ? <span className="km-key__icon">{iconId && <ActionIcon iconId={iconId} />}</span>
           : k.sub ? <span className="km-key__sub">{k.sub}</span> : null}
-      {bot && <span className="km-key__bot" aria-hidden="true">BOT</span>}
+      {bot && <span className="km-key__bot" aria-hidden="true"><Bot /></span>}
       {lock && visual !== "reserved" && <span className="km-key__lock" aria-hidden="true"><Lock /></span>}
       {advisory && !conflict && <span className="km-key__advice" aria-hidden="true" />}
       {conflict && <span className="km-key__warn" aria-hidden="true"><TriangleAlert /></span>}
@@ -69,7 +72,7 @@ const KeyboardKey = memo(function KeyboardKey({ k, mini, visual, conflict, iconI
   // a legend longer than about three characters per key unit, or a two-line legend (Num / Lock), uses the small
   // legend size (11px); data-key lets the stylesheet give the few legends that still need it 10px on narrow boards.
   // A lone character on an unassigned key ("W", "7", "↑") is drawn at the keycap glyph size (data-glyph).
-  const common = { className: "km-key", "data-key": k.id, "data-cat": visual, "data-assigned": assigned ? "true" : undefined,
+  const common = { className: "km-key", "data-key": k.id, "data-cat": cat, "data-assigned": assigned ? "true" : undefined,
     "data-small": k.label.length > Math.floor(k.w * 3.5) || (k.sub?.length ?? 0) > 1 ? "true" : undefined,
     "data-glyph": !assigned && visual !== "reserved" && [...k.label].length === 1 && !k.sub ? "true" : undefined,
     "data-selected": selected ? "true" : undefined, "data-conflict": conflict ? "true" : undefined,
@@ -104,7 +107,7 @@ function Section({ section, keys, selected, interactive, mini, onSelect, onMenu 
         const s = keys.get(k.id)!;
         const iconId = s.iconId !== undefined ? s.iconId : s.bindings?.[0]?.iconId ?? null;
         const assigned = s.assigned ?? (s.visual !== "unassigned" && s.visual !== "reserved");
-        return <KeyboardKey key={k.id} k={k} mini={mini} visual={s.visual} conflict={s.conflict} iconId={iconId} assigned={assigned}
+        return <KeyboardKey key={k.id} k={k} mini={mini} visual={s.visual} cat={s.cat ?? s.visual} conflict={s.conflict} iconId={iconId} assigned={assigned}
           bot={!!s.bot} lock={!!s.lock} dim={!!s.dim} advisory={!!s.advisory} changed={!!s.changed}
           tipText={s.tip} selected={selected === k.id} interactive={interactive} onSelect={onSelect} onMenu={onMenu} />;
       })}

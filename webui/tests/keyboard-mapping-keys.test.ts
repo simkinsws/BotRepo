@@ -130,6 +130,13 @@ test("board states: roles, fixed keys, F12, reference items, free keys and keys 
   assert.deepEqual([v.get("KeyI")!.visual, v.get("KeyI")!.dim], ["item", true]);          // the bot never presses I
   assert.deepEqual([v.get("KeyQ")!.visual, v.get("KeyQ")!.dim], ["unassigned", false]);
   assert.deepEqual([v.get("F5")!.visual, v.get("F5")!.dim], ["unassigned", true]);
+  // colours: an item is lit in its kind's colour (never the free keys' grey); a role key without an item takes its role's
+  assert.deepEqual(["ControlLeft", "Delete", "KeyA", "KeyI", "ArrowUp", "F12", "KeyQ"].map((c) => v.get(c)!.cat),
+    ["functions", "potions", "skills", "functions", "movement", "reserved", "unassigned"]);
+  for (const x of v.values()) if (x.visual === "item") assert.notEqual(x.cat, "unassigned");
+  const bare = K.keyViews({ ...K.withItem(d, "ControlLeft", null), items: {} }, saved, rules, cat, K.checkDraft(d, rules, cat));
+  assert.deepEqual([bare.get("ControlLeft")!.cat, bare.get("Delete")!.cat], ["functions", "potions"]);
+  assert.deepEqual(Object.keys(K.ITEM_CAT).sort(), ["buff", "function", "other", "potion", "skill"]);
   assert.ok(![...v.values()].some((x) => x.changed));
   const u = M.unsavedDraft();
   const w = K.keyViews(u, saved, rules, cat, K.checkDraft(u, rules, cat));

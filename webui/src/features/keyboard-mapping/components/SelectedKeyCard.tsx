@@ -37,32 +37,40 @@ export function SelectedKeyCard() {
       <h2 id="km-selected-title" className="km-card-label">
         Selected key <KeyCap code={code} tone={role === "attack" || role === "hp_potion" ? "bot" : undefined} />
       </h2>
-      <div className="km-selected__row">
-        <span className="km-selected__label">In your game</span>
-        {reserved ? <span className="km-muted">never holds an item</span>
-          : x ? <ItemName item={x} /> : <span className="km-muted">no item</span>}
+      {/* what the key holds (left) and what the bot does with it (right) when the card is wide enough: the
+          stylesheet sets the two parts side by side under the keyboard, one above the other in a narrow card */}
+      <div className="km-selected__body">
+        <div className="km-selected__what">
+          <div className="km-selected__row">
+            <span className="km-selected__label">In your game</span>
+            {reserved ? <span className="km-muted">never holds an item</span>
+              : x ? <ItemName item={x} /> : <span className="km-muted">no item</span>}
+          </div>
+          {!reserved && (
+            <div className="km-selected__actions">
+              <Button size="sm" icon={Search} data-picker-anchor={`draft:${code}`} disabled={!!block} tip={block}
+                onClick={() => dispatch({ type: "picker/open", target: "draft", code })}>Choose item…</Button>
+              <Button size="sm" icon={Eraser} disabled={!!block || !x} tip={block ?? (x ? null : `${k} holds no item.`)}
+                onClick={() => dispatch({ type: "item", target: "draft", code, id: null })}>Clear</Button>
+            </div>
+          )}
+        </div>
+        <div className="km-selected__does">
+          <p className="km-selected__bot" data-role={role ?? "none"}>
+            <Bot aria-hidden="true" /><span>{botUseText(code, draft, page.rules, page.status, received.catalog)}</span>
+          </p>
+          {(canAttack || canHp) && (
+            <div className="km-selected__roles">
+              {canAttack && <Button size="sm" variant="ghost" icon={Target} disabled={!!block} tip={block}
+                onClick={() => dispatch({ type: "role", role: "attack", name: name! })}>Use {k} as the attack key</Button>}
+              {canHp && <Button size="sm" variant="ghost" icon={Target} disabled={!!block} tip={block}
+                onClick={() => dispatch({ type: "role", role: "hp_potion", name: name! })}>Use {k} as the HP potion key</Button>}
+            </div>
+          )}
+          {errors.map((p) => <Note key={p.code} tone="danger">{p.text}</Note>)}
+          {advisories.map((p) => <Note key={p.code} tone="warning">{p.text}</Note>)}
+        </div>
       </div>
-      {!reserved && (
-        <div className="km-selected__actions">
-          <Button size="sm" icon={Search} data-picker-anchor={`draft:${code}`} disabled={!!block} tip={block}
-            onClick={() => dispatch({ type: "picker/open", target: "draft", code })}>Choose item…</Button>
-          <Button size="sm" icon={Eraser} disabled={!!block || !x} tip={block ?? (x ? null : `${k} holds no item.`)}
-            onClick={() => dispatch({ type: "item", target: "draft", code, id: null })}>Clear</Button>
-        </div>
-      )}
-      <p className="km-selected__bot" data-role={role ?? "none"}>
-        <Bot aria-hidden="true" /><span>{botUseText(code, draft, page.rules, page.status, received.catalog)}</span>
-      </p>
-      {(canAttack || canHp) && (
-        <div className="km-selected__roles">
-          {canAttack && <Button size="sm" variant="ghost" icon={Target} disabled={!!block} tip={block}
-            onClick={() => dispatch({ type: "role", role: "attack", name: name! })}>Use {k} as the attack key</Button>}
-          {canHp && <Button size="sm" variant="ghost" icon={Target} disabled={!!block} tip={block}
-            onClick={() => dispatch({ type: "role", role: "hp_potion", name: name! })}>Use {k} as the HP potion key</Button>}
-        </div>
-      )}
-      {errors.map((p) => <Note key={p.code} tone="danger">{p.text}</Note>)}
-      {advisories.map((p) => <Note key={p.code} tone="warning">{p.text}</Note>)}
     </Card>
   );
 }

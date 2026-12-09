@@ -1,8 +1,8 @@
 /* The Keyboard Mapping page (spec revision 3): ONE page, no tabs. The heading with "Import from game...", the page-
-   state messages, the virtual keyboard, ONE inspector with two cards ("The bot presses", "Selected key") and ONE action
-   bar (Discard / Reset to defaults / Save). The editor (KeyboardMappingEditor) is the same component in the page and in
-   the wizard's Keys step; below an editor width of 1000 px it uses the compact layout (7.2), below 640 px its two
-   cards stack. It renders inside a design-system DsScope. Wrap it in <KeysPageProvider>.
+   state messages, the virtual keyboard, ONE inspector of two cards ("Selected key" under the keyboard, "The bot
+   presses" beside it) and ONE action bar (Discard / Reset to defaults / Save). The editor (KeyboardMappingEditor) is
+   the same component in the page and in the wizard's Keys step; below an editor width of 1000 px it uses the compact
+   layout (7.2), below 640 px its two cards stack. It renders inside a design-system DsScope. Wrap it in <KeysPageProvider>.
    PREVIEW: mock data through an injected backend; nothing here calls the bridge, sends input or touches the game. */
 // the design-system scope first, so the design-system stylesheets precede the module's own
 import { DsScope } from "@/components/ui/ds-scope";
@@ -39,12 +39,12 @@ export function KeyboardMappingEditor({ variant = "page", className, tooltips = 
       <div className="km-editor__main">
         <EditorHeader variant={variant} />
         <PageBanners />
+        {/* desktop: the keyboard with "Selected key" under it, "The bot presses" on the right; compact: the keyboard
+            full width, the two cards side by side under it (page stylesheet, grid areas) */}
         <div className="km-editor__grid">
           <KeysBoardCard />
-          <div className="km-inspector">
-            <BotPressesCard />
-            <SelectedKeyCard />
-          </div>
+          <SelectedKeyCard />
+          <BotPressesCard />
         </div>
         <KeysActionBar />
       </div>

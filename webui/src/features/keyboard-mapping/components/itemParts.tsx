@@ -4,14 +4,14 @@ import type { ReactNode } from "react";
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { cx, tip } from "@/components/ui/ds-context";
 import { type CatalogItem, KIND_WORD } from "../state/itemCatalog";
-import { codeText, keyText } from "../state/characterKeys";
+import { ITEM_CAT, codeText, keyText } from "../state/characterKeys";
 import { ActionIcon } from "./icons";
 
-/** "[icon] Lucky Seven (skill)"; `kind` false drops the kind word */
+/** "[icon] Lucky Seven (skill)"; `kind` false drops the kind word. The icon is drawn in its kind's colour, as on the key. */
 export function ItemName({ item, kind = true, className }: { item: CatalogItem; kind?: boolean; className?: string }) {
   return (
     <span className={cx("km-iname", className)}>
-      <span className="km-iname__icon" aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
+      <span className="km-iname__icon" data-cat={ITEM_CAT[item.kind]} aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
       <span className="km-iname__name">{item.name}{kind && <span className="km-iname__kind"> ({KIND_WORD[item.kind]})</span>}</span>
     </span>
   );

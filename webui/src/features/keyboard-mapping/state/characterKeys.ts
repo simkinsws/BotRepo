@@ -191,9 +191,19 @@ export const differingFields = (stored: KeyDraft, draft: KeyDraft): string[] =>
 
 // ------------------------------------------------------------------------------------------------ key views
 /** One key's state for the board (KeyboardBoard): the category attribute, the icon, the marks and the tooltip. */
+/** The colour of an item on a key: one accepted category colour per item kind (presentation only; the kind never
+    changes what the bot does). Game functions use the combat colour, buffs the app colour, other items the potion
+    colour (the page's stylesheet maps these names onto the design system's category tokens). */
+export const ITEM_CAT: Readonly<Record<CatalogItem["kind"], string>> = {
+  function: "functions", skill: "skills", buff: "buffs", potion: "potions", other: "other",
+};
+
 export interface BoardKeyView {
-  /** data-cat: bot | fixed | reserved | item | unassigned (a free key) */
+  /** what the key is: bot | fixed | reserved | item | unassigned (a free key) */
   visual: string;
+  /** its colour (data-cat): the item's kind (ITEM_CAT); a role key without an item takes its role's colour; fixed
+      keys "movement"; F12 "reserved"; a free key "unassigned" */
+  cat: string;
   conflict: boolean;
   tip: string;
   iconId?: string | null;
@@ -279,18 +289,19 @@ export function keyViews(d: KeyDraft, saved: KeyDraft, r: KeyRules, catalog: Ite
     const itemText = x ? ` · in your game: ${x.name}` : "";
     let view: BoardKeyView;
     if (role === "reserved") {
-      view = { visual: "reserved", conflict: bad.has(k.id), tip: "F12: the bot's emergency stop. Never assignable.", lock: true, assigned: false };
+      view = { visual: "reserved", cat: "reserved", conflict: bad.has(k.id), tip: "F12: the bot's emergency stop. Never assignable.", lock: true, assigned: false };
     } else if (role === "move" || role === "jump") {
-      view = { visual: "fixed", conflict: bad.has(k.id), lock: true, iconId: x?.icon ?? null, assigned: !!x,
+      view = { visual: "fixed", cat: "movement", conflict: bad.has(k.id), lock: true, iconId: x?.icon ?? null, assigned: !!x,
         tip: `${k.name}: fixed, the bot ${role === "jump" ? "jumps" : "moves"} with this key${itemText}` };
     } else if (role === "attack" || role === "hp_potion") {
-      view = { visual: "bot", conflict: bad.has(k.id), bot: true, iconId: x?.icon ?? null, assigned: true,
+      view = { visual: "bot", cat: x ? ITEM_CAT[x.kind] : role === "attack" ? ITEM_CAT.function : ITEM_CAT.potion,
+        conflict: bad.has(k.id), bot: true, iconId: x?.icon ?? null, assigned: true,
         tip: `${k.name}: the bot presses it ${role === "attack" ? "to attack" : "for HP potions"}${itemText}` };
     } else if (x) {
-      view = { visual: "item", conflict: bad.has(k.id), iconId: x.icon, assigned: true, dim: !canPress,
+      view = { visual: "item", cat: ITEM_CAT[x.kind], conflict: bad.has(k.id), iconId: x.icon, assigned: true, dim: !canPress,
         tip: `${k.name}: ${x.name} · ${canPress ? "reference only, the bot does not press it" : "the bot never presses this key"}` };
     } else {
-      view = { visual: "unassigned", conflict: false, assigned: false, dim: !canPress,
+      view = { visual: "unassigned", cat: "unassigned", conflict: false, assigned: false, dim: !canPress,
         tip: `${k.name}: free${canPress ? "" : " · the bot never presses this key"}` };
     }
     if (advice.has(k.id)) view.advisory = true;
