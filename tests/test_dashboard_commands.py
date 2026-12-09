@@ -33,7 +33,7 @@ from tests.test_dashboard_stats import LAB_VITALS, FakeReader, lab_bars      # n
 FIGURES = ("session_s", "hp_pct", "mp_pct", "hp_status", "mp_status", "level", "exp", "exp_pct", "exp_gained",
            "exp_gained_range", "exp_per_hour", "exp_per_hour_range", "levels_gained", "levels_gained_min")
 KEYS = {"schema", "state", "unknown", "partial", "excluded", "unresolved", "exp_reads", "exp_reads_ok", "read_errors",
-        "mesos"} | set(FIGURES)
+        "mesos", "seq", "wall_ms"} | set(FIGURES)    # seq / wall_ms: DELIBERATE addition (display honesty G9, 2026-12-09)
 
 
 # ------------------------------------------------------------------------------------------ fakes
@@ -323,6 +323,31 @@ class TestSession(unittest.TestCase):
         p = r.ctx.last()
         self.assertEqual(p["state"], "running")
         self.assertAlmostEqual(p["session_s"], times[-1] - start, places=6)   # the duration at that push
+
+    def test_each_push_is_numbered_and_time_stamped(self):
+        """G9 (display honesty, 2026-12-09): seq 1, 2, ... per Dashboard, counted only for a push that was sent, and
+        the wall-clock time of the push, so that the page can tell a silent channel from a quiet session."""
+        wall = [1.7e9]
+        r = Rig(farming=True)
+        r.d.wall = lambda: wall[0]
+        seqs = []
+        for i in range(6):
+            wall[0] += 1.0
+            r.step(dt=1.0, value=(1000, 1000, 50))
+            seqs.append((r.ctx.last()["seq"], r.ctx.last()["wall_ms"]))
+        self.assertEqual([s for s, _ in seqs], list(range(seqs[0][0], seqs[0][0] + 6)))
+        self.assertEqual(seqs[0][0], 1 + (len(r.ctx.pushes) - 6))
+        self.assertEqual(seqs[-1][1], wall[0] * 1000)
+        n = r.d.seq
+        r.ctx.fail = True
+        with self.assertLogs("msbot.ui.dashboard_commands", "ERROR"):
+            r.step(dt=1.0)
+        self.assertEqual(r.d.seq, n)                                     # not sent: not counted
+        r.ctx.fail = False
+        r.step(dt=1.0)
+        self.assertEqual(r.ctx.last()["seq"], n + 1)
+        p = DC.payload(ds.DashboardStats().snapshot())                  # the payload alone: no push number or time
+        self.assertEqual((p["seq"], p["wall_ms"]), (0, None))
 
     def test_snapshot_or_send_failure_is_skipped_never_raised(self):
         class Broken:

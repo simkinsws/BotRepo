@@ -22,9 +22,12 @@ Channel "dash" (schema 1), JSON-safe (None for unknown or a non-finite number, l
   {schema, state: "idle"|"running"|"stopped", session_s, hp_pct, mp_pct, hp_status, mp_status (Status names or null),
    level, exp, exp_pct, exp_gained, exp_gained_range: [lo, hi|null]|null, exp_per_hour, exp_per_hour_range,
    levels_gained, levels_gained_min, unknown, partial, excluded, unresolved, exp_reads, exp_reads_ok, read_errors,
-   mesos: null}
+   mesos: null, seq, wall_ms}
 Every figure is the provider's DashboardSnapshot field unchanged (None = unknown, never 0; a range's hi None = partial).
 Mesos are not read (optional F-15 item, not implemented): always null.
+seq / wall_ms (Dashboard display honesty G9, 2026-12-09; additive): the push's number (1, 2, ... per Dashboard) and
+its wall-clock time in ms, so that the page can tell a silent channel (no push for more than 3 s: the figures are
+marked stale with their age, never blanked) from a quiet session. payload(s) alone gives seq 0 and wall_ms null.
 
 Commands:
 - dash.state {}: push the full state now;
@@ -69,9 +72,10 @@ def _status(s):
     return None if s is None else str(getattr(s, "name", s))
 
 
-def payload(s):
-    """The "dash" message of one DashboardSnapshot (JSON-safe)."""
+def payload(s, seq=0, wall_ms=None):
+    """The "dash" message of one DashboardSnapshot (JSON-safe); seq / wall_ms: the push's number and time (G9)."""
     return {
+        "seq": int(seq), "wall_ms": _num(wall_ms),
         "schema": SCHEMA, "state": str(s.state), "session_s": _num(s.session_s),
         "hp_pct": _num(s.hp_pct), "mp_pct": _num(s.mp_pct), "hp_status": _status(s.hp_status),
         "mp_status": _status(s.mp_status), "level": _num(s.level), "exp": _num(s.exp), "exp_pct": _num(s.exp_pct),
@@ -101,10 +105,12 @@ def _loop(c):
 class Dashboard:
     """The open map's session statistics (one per shell; the handlers are its bound methods)."""
 
-    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None):
+    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time):
         """ticker(callback): an object with start(ms) / stop() calling callback (default: a Qt timer on the UI thread).
-        clock: the host's monotonic clock (the frames' obs.t are time.monotonic()). factory(vitals) -> DashboardStats."""
-        self.ctx, self.clock = ctx, clock
+        clock: the host's monotonic clock (the frames' obs.t are time.monotonic()). factory(vitals) -> DashboardStats.
+        wall: the wall clock (s) of the push's time stamp (G9)."""
+        self.ctx, self.clock, self.wall = ctx, clock, wall
+        self.seq = 0                   # pushes sent (G9: the page tells a new push from a silent channel)
         self.factory = factory or (lambda vitals: DashboardStats(vitals=vitals))
         self.controller = self.stats = None
         self._loop = None              # the farm loop of the running session (a new loop running = a new session)
@@ -184,8 +190,9 @@ class Dashboard:
         if self.ctx.controller is None or self.stats is None:
             return False
         try:
-            msg = payload(self.stats.snapshot(now))
+            msg = payload(self.stats.snapshot(now), self.seq + 1, round(self.wall() * 1000, 1))
             self.ctx.push(CHANNEL, msg)
+            self.seq += 1                         # counted only once it was sent
             return True
         except Exception:
             self._failed("dashboard statistics could not be sent")
@@ -229,8 +236,8 @@ def _qt_ticker(callback):
 COMMANDS = ("state", "reset")
 
 
-def handlers(ctx, ticker=None, clock=time.monotonic, factory=None):
+def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time):
     """The dash.* commands for CommandBridge.extend (one Dashboard per shell; handler.__self__ is the Dashboard). The
     Dashboard's timer starts here."""
-    d = Dashboard(ctx, ticker, clock, factory)
+    d = Dashboard(ctx, ticker, clock, factory, wall)
     return {f"dash.{n}": getattr(d, f"dash_{n}") for n in COMMANDS}
