@@ -29,11 +29,24 @@ seq / wall_ms (Dashboard display honesty G9, 2026-12-09; additive): the push's n
 its wall-clock time in ms, for the log and for diagnostics. The page does NOT use them today: it judges a silent
 channel by its own receive time (webui/src/screens/dashboard/use-dash.ts: no push for more than 3 s marks the figures
 stale with their age, never blanked). payload(s) alone gives seq 0 and wall_ms null.
+run_limit_s / run_left_s (Dashboard package 2026-12-09, "Remaining session time"; additive, presentation only): the
+running farm run's OWN enforced time limit and the time left of it (run_time below), else null. Only a Smart Patrol run
+with game input has one (its Start configuration's minutes, executor SessionLimits.max_seconds, counted by the session
+from its own start); the no-key run, the FarmLoop modes and no run give null: never an invented limit.
+
+Channel "resources" (System Resources card; msbot/ui/app_resources.py has what is measured and how): while the card asks
+for it (dash.resources {"on": true}) a background sampler reads the app's CPU and RAM at most once every 5 s; the timer
+here only reads its cached reading and pushes it when it changed (never sampled on the UI thread):
+  {schema, on, available (null while the first reading is pending), cpu_pct (null until the second reading), ram_mb,
+   processes, cpus, interval_s, reason}
+dash.resources {"on": false}, a map change and the shell's close switch the sampler off ({on: false} is pushed once).
 
 Commands:
 - dash.state {}: push the full state now;
 - dash.reset {}: new session figures, the provider's rule (start() = a new session; reset() = back to idle): while the
   farm runs a new session starts now, otherwise the figures go back to unknown until the next farm start;
+- dash.resources {"on": bool}: the System Resources card is shown (true) or gone / hidden (false); exactly that
+  argument, else Rejected and nothing done;
 - dash.readiness {}: the Dashboard's readiness line (G10; WP2 review M1 / m1 / m3), in the REPLY only: "" when Smart
   Patrol may start, "Not ready to start: <label> — <reason>; ..." for the Start blockers, or NOT_CHECKED. Read-only
   (FarmPanel.sp_readiness: the same report as the Start refusal and the setup wizard). Nothing is pushed: the setup
@@ -44,12 +57,15 @@ import math
 import time
 
 from ..dashboard_stats import DashboardStats
+from .app_resources import INTERVAL_S as RESOURCE_INTERVAL_S, ResourceSampler
 from .command_bridge import Rejected
 
 log = logging.getLogger("msbot.ui.dashboard_commands")
 
 CHANNEL = "dash"
+RESOURCES = "resources"
 SCHEMA = 1
+INPUT_MODE = "smart_patrol"   # msbot.smart_patrol.app_run.INPUT_MODE (not imported: that module is heavy; a test pins it)
 FEED_MS = 250          # the timer period: frames fed at about 4 Hz (the provider reads the status bar at most ~3 Hz and
                        # needs >= 1 Hz), the farm state polled; the same period as the shell's session tick
 PUSH_S = 1.0           # at most one "dash" push per second
@@ -78,10 +94,43 @@ def _status(s):
     return None if s is None else str(getattr(s, "name", s))
 
 
-def payload(s, seq=0, wall_ms=None):
-    """The "dash" message of one DashboardSnapshot (JSON-safe); seq / wall_ms: the push's number and time (G9)."""
+def run_time(loop):
+    """(limit s, left s) of the farm run's own enforced time limit, else (None, None). Only a Smart Patrol run with
+    game input has one: its session stops at SessionLimits.max_seconds after its own start (session.t0, its own
+    clock). The no-key run (no time limit), a FarmLoop mode, a run not built yet and anything unreadable give
+    (None, None). Read-only: three attributes and the session's clock; never raises."""
+    try:
+        if getattr(loop, "mode", None) != INPUT_MODE:
+            return None, None
+        ses = getattr(loop, "session", None)
+        limit = _num(getattr(getattr(ses, "lim", None), "max_seconds", None))
+        t0 = _num(getattr(ses, "t0", None))
+        if limit is None or t0 is None or not 0 < limit < 1e8:
+            return None, None
+        elapsed = float(ses.clock()) - t0
+        if not math.isfinite(elapsed):
+            return None, None
+        return limit, max(0.0, limit - elapsed)
+    except Exception:
+        return None, None
+
+
+def resources_payload(on, reading=None):
+    """The "resources" message: on = the sampler is switched on; reading = its latest cached reading (None: pending)."""
+    r = reading if isinstance(reading, dict) else {}
+    avail = r.get("available")
+    return {"schema": SCHEMA, "on": bool(on), "available": None if not on or not r else bool(avail),
+            "cpu_pct": _num(r.get("cpu_pct")) if on else None, "ram_mb": _num(r.get("ram_mb")) if on else None,
+            "processes": _num(r.get("processes")) if on else None, "cpus": _num(r.get("cpus")) if on else None,
+            "interval_s": RESOURCE_INTERVAL_S, "reason": (str(r["reason"]) if on and r.get("reason") else None)}
+
+
+def payload(s, seq=0, wall_ms=None, run=(None, None)):
+    """The "dash" message of one DashboardSnapshot (JSON-safe); seq / wall_ms: the push's number and time (G9); run:
+    run_time() of the running farm run."""
+    limit, left = run
     return {
-        "seq": int(seq), "wall_ms": _num(wall_ms),
+        "seq": int(seq), "wall_ms": _num(wall_ms), "run_limit_s": _num(limit), "run_left_s": _num(left),
         "schema": SCHEMA, "state": str(s.state), "session_s": _num(s.session_s),
         "hp_pct": _num(s.hp_pct), "mp_pct": _num(s.mp_pct), "hp_status": _status(s.hp_status),
         "mp_status": _status(s.mp_status), "level": _num(s.level), "exp": _num(s.exp), "exp_pct": _num(s.exp_pct),
@@ -133,11 +182,15 @@ def _loop(c):
 class Dashboard:
     """The open map's session statistics (one per shell; the handlers are its bound methods)."""
 
-    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time):
+    def __init__(self, ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None):
         """ticker(callback): an object with start(ms) / stop() calling callback (default: a Qt timer on the UI thread).
         clock: the host's monotonic clock (the frames' obs.t are time.monotonic()). factory(vitals) -> DashboardStats.
-        wall: the wall clock (s) of the push's time stamp (G9)."""
+        wall: the wall clock (s) of the push's time stamp (G9). sampler: the System Resources sampler (default:
+        msbot.ui.app_resources.ResourceSampler, off until dash.resources switches it on)."""
         self.ctx, self.clock, self.wall = ctx, clock, wall
+        self.resources = sampler if sampler is not None else ResourceSampler()
+        self._res_v = None             # the sampler version last looked at
+        self._res_sent = None          # the "resources" message last sent (pushed only when it changes)
         self.seq = 0                   # pushes sent (G9: the page tells a new push from a silent channel)
         self.factory = factory or (lambda vitals: DashboardStats(vitals=vitals))
         self.controller = self.stats = None
@@ -150,7 +203,8 @@ class Dashboard:
         self.ticker.start(FEED_MS)
 
     def close(self):
-        """Optional, for the host on closing: the timer stops and the session is stopped."""
+        """Optional, for the host on closing: the timer and the resource sampler stop and the session is stopped."""
+        self.resources.stop()
         if self.ticker is not None:
             self.ticker.stop(); self.ticker = None
         if self.stats is not None and self.farming:
@@ -169,8 +223,29 @@ class Dashboard:
                 self._feed()
             if self._pushed is None or now - self._pushed >= PUSH_S:
                 self._push(now)
+            self._push_resources()
         except Exception:
             self._failed("dashboard statistics tick failed")
+
+    def _push_resources(self):
+        """The resource sampler's cached reading, sent when it changed (the UI thread never samples). Off: one
+        {on: false} after it was on."""
+        on = self.resources.running
+        if not on and (self._res_sent is None or not self._res_sent["on"]):
+            return                                        # off, and the page already knows (or never asked)
+        v, reading = self.resources.latest()
+        if on and v == self._res_v:
+            return
+        msg = resources_payload(on, reading if on else None)
+        self._res_v = v
+        if msg == self._res_sent:
+            return
+        self.ctx.push(RESOURCES, msg)
+        self._res_sent = msg
+
+    def map_closed(self):
+        """The open map closes (Change map) or the shell closes (host.py): the resource sampler is switched off."""
+        self.resources.stop()
 
     def _failed(self, what):
         self.errors += 1
@@ -218,7 +293,8 @@ class Dashboard:
         if self.ctx.controller is None or self.stats is None:
             return False
         try:
-            msg = payload(self.stats.snapshot(now), self.seq + 1, round(self.wall() * 1000, 1))
+            msg = payload(self.stats.snapshot(now), self.seq + 1, round(self.wall() * 1000, 1),
+                          run_time(self._loop) if self.farming else (None, None))
             self.ctx.push(CHANNEL, msg)
             self.seq += 1                         # counted only once it was sent
             return True
@@ -253,6 +329,19 @@ class Dashboard:
         self._push(now)
         return detail
 
+    def dash_resources(self, a):
+        """The System Resources card is shown ({"on": true}) or gone / hidden ({"on": false}). Exactly that argument;
+        the sampler runs only while on (at most once every 5 s, off the UI thread)."""
+        if not isinstance(a, dict) or set(a) != {"on"} or not isinstance(a["on"], bool):
+            raise Rejected('expected {"on": true} or {"on": false}')
+        if a["on"]:
+            if self.ctx.controller is None:
+                raise Rejected("open a map first")
+            self.resources.start()
+            return "on"
+        self.resources.stop()
+        return "off"
+
     def dash_readiness(self, a):
         """G10: the readiness line in the reply (readiness_line). Read-only: no push, no state, no session change.
         Refused while a farm run is active, and when that cannot be read (fail-closed; re-check N1): the line answers
@@ -282,11 +371,11 @@ def _qt_ticker(callback):
     return t
 
 
-COMMANDS = ("state", "reset", "readiness")
+COMMANDS = ("state", "reset", "readiness", "resources")
 
 
-def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time):
+def handlers(ctx, ticker=None, clock=time.monotonic, factory=None, wall=time.time, sampler=None):
     """The dash.* commands for CommandBridge.extend (one Dashboard per shell; handler.__self__ is the Dashboard). The
     Dashboard's timer starts here."""
-    d = Dashboard(ctx, ticker, clock, factory, wall)
+    d = Dashboard(ctx, ticker, clock, factory, wall, sampler)
     return {f"dash.{n}": getattr(d, f"dash_{n}") for n in COMMANDS}

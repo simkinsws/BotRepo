@@ -35,7 +35,9 @@ from tests.test_dashboard_stats import LAB_VITALS, FakeReader, lab_bars      # n
 FIGURES = ("session_s", "hp_pct", "mp_pct", "hp_status", "mp_status", "level", "exp", "exp_pct", "exp_gained",
            "exp_gained_range", "exp_per_hour", "exp_per_hour_range", "levels_gained", "levels_gained_min")
 KEYS = {"schema", "state", "unknown", "partial", "excluded", "unresolved", "exp_reads", "exp_reads_ok", "read_errors",
-        "mesos", "seq", "wall_ms"} | set(FIGURES)    # seq / wall_ms: DELIBERATE addition (display honesty G9, 2026-12-09)
+        "mesos", "seq", "wall_ms", "run_limit_s", "run_left_s"} | set(FIGURES)
+# seq / wall_ms: DELIBERATE addition (display honesty G9, 2026-12-09); run_limit_s / run_left_s: DELIBERATE addition
+# (Dashboard package 2026-12-09, "Remaining session time"; tests/test_app_resources.py)
 
 
 # ------------------------------------------------------------------------------------------ fakes
@@ -149,14 +151,15 @@ class Rig:
 class TestHandlers(unittest.TestCase):
     def test_names_one_dashboard_and_the_timer(self):
         r = Rig()
-        # dash.readiness: DELIBERATE addition (WP2 review M1 / m3, 2026-12-09)
-        self.assertEqual(set(r.h), {"dash.state", "dash.reset", "dash.readiness"})
+        # dash.readiness: DELIBERATE addition (WP2 review M1 / m3, 2026-12-09); dash.resources: DELIBERATE addition
+        # (Dashboard package 2026-12-09, System Resources card; tests/test_app_resources.py)
+        self.assertEqual(set(r.h), {"dash.state", "dash.reset", "dash.readiness", "dash.resources"})
         self.assertIs(r.h["dash.reset"].__self__, r.d)
         self.assertIs(r.h["dash.readiness"].__self__, r.d)
         self.assertEqual(r.d.ticker.ms, DC.FEED_MS)
         self.assertLessEqual(DC.FEED_MS, 1000 * ds.EXP_READ_INTERVAL_S)    # the provider's read rate is reachable
         bridge = CommandBridge(None, None, reply=lambda d: None)
-        self.assertEqual(bridge.extend("dash", r.h), ("dash.readiness", "dash.reset", "dash.state"))
+        self.assertEqual(bridge.extend("dash", r.h), ("dash.readiness", "dash.reset", "dash.resources", "dash.state"))
         r.d.close()
         self.assertIsNone(r.d.ticker)
 
