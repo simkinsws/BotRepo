@@ -239,11 +239,11 @@ test("nav: an expanded label that fits has no tooltip; one the sidebar cuts shor
   assert.match(src, /const describe = !!text && text !== label;/);
 });
 
-test("shell: the header's horizontal padding is the content's (12 px, 20 px from 1100 px); the account email keeps its full-text title", () => {
+test("shell: the header's horizontal padding is the content's (20 px, 12 px up to 1099 px); the account email keeps its full-text title", () => {
   const css = read("src/styles/appShell.css").replace(/\/\*[\s\S]*?\*\//g, "");
   const tail = css.slice(css.lastIndexOf(".app-shell__main.km-ambient-host"));
-  assert.match(tail, /\.app-shell__header \{\s*padding-left: 12px;\s*padding-right: 12px;\s*\}/);
-  assert.match(tail, /@media \(min-width: 1100px\) \{\s*\.app-shell__header \{\s*padding-left: 20px;\s*padding-right: 20px;\s*\}\s*\}/);
+  assert.match(tail, /\.app-shell__header \{\s*padding-left: 20px;\s*padding-right: 20px;\s*\}/);
+  assert.match(tail, /@media \(max-width: 1099px\) \{\s*\.app-shell__header \{\s*padding-left: 12px;\s*padding-right: 12px;\s*\}\s*\}/);
   const app = read("src/App.tsx");
   assert.match(app, /px-3 pb-3 min-\[1100px\]:px-5 min-\[1100px\]:pb-5/);       // the content's padding (12 / 20 px)
   assert.match(app, /size\.w < 1100 \? "compact" : "full"/);                         // Full from 1100 px, as the media query

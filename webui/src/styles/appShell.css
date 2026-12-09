@@ -215,3 +215,18 @@
 .app-shell__main.km-ambient-host {
   background: var(--ds-km-page-ambient), var(--ds-bg-app);
 }
+
+/* ------------------------------------------------------------------------------------------------ owner's corrections */
+/* (owner, 2026-12-09) the header's horizontal padding is the content's (App.tsx, the page: 20 px, 12 px below a 1100 px
+   wide window: the documented compact breakpoint), so the header's Emergency stop ends where the content ends */
+.app-shell__header {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+@media (max-width: 1099px) {
+  .app-shell__header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
