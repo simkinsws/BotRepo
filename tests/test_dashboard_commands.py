@@ -221,6 +221,21 @@ class TestReadiness(unittest.TestCase):
         self.assertEqual(r.snap(), before)
         self.assertEqual(r.c.touched, [])
 
+    def test_refused_while_a_farm_run_is_active(self):
+        """Re-check N1: the line answers a Start, so it is refused while a run is active, and fail-closed when the farm
+        state cannot be read. The readiness check is not run, nothing is pushed."""
+        r = Rig(farming=True)
+        asked = []
+        r.c.farm.sp_readiness = lambda: asked.append(1) or REPORT
+        with self.assertRaisesRegex(Rejected, "farm run is active"):
+            r.h["dash.readiness"]({})
+        r.c.farm.loop.fail = True
+        with self.assertRaisesRegex(Rejected, "farm state could not be read"):
+            r.h["dash.readiness"]({})
+        r.c.farm.loop.fail = False; r.c.farm.loop.running = False             # the run ended: answered again
+        self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_line(REPORT))
+        self.assertEqual((asked, r.ctx.pushes), ([1], []))
+
     def test_a_failed_check_reads_could_not_be_checked(self):
         r = Rig()
 

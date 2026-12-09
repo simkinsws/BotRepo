@@ -38,7 +38,7 @@ Commands:
   Patrol may start, "Not ready to start: <label> — <reason>; ..." for the Start blockers, or NOT_CHECKED. Read-only
   (FarmPanel.sp_readiness: the same report as the Start refusal and the setup wizard). Nothing is pushed: the setup
   wizard's state, and with it its first-run opening, is untouched. The page asks again when the situation changes
-  (event-driven, never polled)."""
+  (event-driven, never polled). Refused while a farm run is active or its state cannot be read (re-check N1)."""
 import logging
 import math
 import time
@@ -254,11 +254,20 @@ class Dashboard:
         return detail
 
     def dash_readiness(self, a):
-        """G10: the readiness line in the reply (readiness_line). Read-only: no push, no state, no session change."""
+        """G10: the readiness line in the reply (readiness_line). Read-only: no push, no state, no session change.
+        Refused while a farm run is active, and when that cannot be read (fail-closed; re-check N1): the line answers
+        a Start, and the page never asks while farming."""
         _keys(a)
         c = self.ctx.controller
         if c is None:
             raise Rejected("open a map first")
+        loop = _loop(c)
+        try:
+            running = loop is not None and bool(loop.snapshot().running)
+        except Exception:
+            raise Rejected("readiness is not checked: the farm state could not be read") from None
+        if running:
+            raise Rejected("readiness is not checked while a farm run is active")
         try:
             return readiness_line(c.farm.sp_readiness())
         except Exception:
