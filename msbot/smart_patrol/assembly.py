@@ -156,8 +156,12 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
     key than the session would press (the user's configuration is never overridden silently).
     attack_key (F-13 completion A2; None = the lab tool's call, exactly as before): the key the app's run presses (the
     React setting) - the farm settings and the executor's checks use it instead of the default; every check above
-    applies to it unchanged."""
+    applies to it unchanged.
+    K-2 (Keyboard Mapping, D-2: resolve at use): while the character's keys file is in force
+    (msbot.character_keys), its three role keys replace the map's saved ones; an unreadable keys file turns combat
+    and potions off with its own note (the app Start then refuses). The saved-attack-key check also applies to them."""
     from dataclasses import replace
+    from .. import character_keys as CK
     from .. import map_settings as MS
     from ..farm.config import FarmConfig
     from . import session_keys as SK
@@ -171,6 +175,16 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
         except Exception as e:                                       # unreadable settings: neither feature
             notes.append(f"--combat / --potions off: the map's settings could not be read ({type(e).__name__}: {e})")
             combat = potions = False
+        else:
+            try:
+                roles = CK.roles(store)
+            except CK.CharacterKeysError as e:                       # K-2: an unreadable keys file: neither feature
+                notes.append(f"--combat / --potions off: the character keys file could not be read "
+                             f"({type(e).__name__}: {e})")
+                combat = potions = False
+            else:
+                if roles is not None:
+                    saved, saved_src = CK.apply(saved, roles), CK.SOURCE
     if potions:
         cfg = SK.with_potions(cfg, saved)
         if hp_only and cfg.mp_potion_key:            # the real game window: HP potions only (the user's approval)
@@ -185,6 +199,9 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
         if feature == "combat" and saved_src == "map settings" and saved.key_attack != cfg.key_attack:
             why.append(f"the map's saved attack key {saved.key_attack!r} differs from the key the session would press "
                        f"({cfg.key_attack!r})")
+        if feature == "combat" and saved_src == CK.SOURCE and saved.key_attack != cfg.key_attack:
+            why.append(f"the character's attack key {saved.key_attack!r} (Keyboard Mapping) differs from the key the "
+                       f"session would press ({cfg.key_attack!r})")
         keys = SK.session_keys(x, cfg, combat=feature == "combat", potions=feature == "potions")
         missing = [k for k in keys if k not in guard_keys]
         if missing:

@@ -66,10 +66,13 @@ def with_potions(farm_cfg, settings):
     return replace(farm_cfg, **{f: getattr(settings, f) for f in POTION_FIELDS})
 
 
-def configuration_report(store, map_id):
+def configuration_report(store, map_id, attack_key=None):
     """What the lab has CONFIGURED for this map's combat and potions, and what is still missing - read-only, from the
     map's saved settings (msbot.map_settings); nothing is assumed or filled in. 'missing' lists the details only the
-    user can give; 'to confirm' lists values the session would use that nobody has confirmed for this map."""
+    user can give; 'to confirm' lists values the session would use that nobody has confirmed for this map.
+    K-5 (Keyboard Mapping): while the character's keys file is in force its role keys are reported (source "character
+    keys"); attack_key: the key the session presses (None: the executor's default, the lab tool's call)."""
+    from .. import character_keys as CK
     from .. import map_settings as MS
     from .executor import ExecConfig
     try:
@@ -77,13 +80,21 @@ def configuration_report(store, map_id):
     except Exception as e:
         return dict(map=str(map_id), source=f"unreadable ({type(e).__name__}: {e})", missing=["readable map settings"],
                     to_confirm=[])
-    x, d, missing, confirm = ExecConfig(), FarmConfig(), [], []
-    if src != "map settings":
+    try:
+        roles = CK.roles(store)
+    except CK.CharacterKeysError as e:
+        return dict(map=str(map_id), source=f"character keys unreadable ({type(e).__name__}: {e})",
+                    missing=["a readable character keys file (Keyboard Mapping)"], to_confirm=[])
+    if roles is not None:
+        saved, src = CK.apply(saved, roles), CK.SOURCE
+    pressed = ExecConfig().key_attack if attack_key is None else attack_key
+    d, missing, confirm = FarmConfig(), [], []
+    if src not in ("map settings", CK.SOURCE):
         confirm.append(f"attack key {d.key_attack!r} (default; no settings saved for this map) is the character's "
                        f"basic attack key")
-    elif saved.key_attack != x.key_attack:
-        missing.append(f"one attack key: the map's settings say {saved.key_attack!r}, the session presses "
-                       f"{x.key_attack!r}")
+    elif saved.key_attack != pressed:
+        whose = "the map's settings say" if src == "map settings" else "the character's keys say"
+        missing.append(f"one attack key: {whose} {saved.key_attack!r}, the session presses {pressed!r}")
     optional = []
     if not saved.hp_potion_key:
         missing.append(f"for potions: the HP potion key (one of the potion key names) and its level, above the "
@@ -93,7 +104,8 @@ def configuration_report(store, map_id):
     if saved.hp_potion_key or saved.mp_potion_key:
         confirm.append(f"potion effect assumptions: a rise of {saved.potion_rise_pct} % within "
                        f"{saved.potion_check_s} s counts as taken (unvalidated on live gameplay)")
-    return dict(map=str(map_id), source=src, attack_key=saved.key_attack if src == "map settings" else None,
+    return dict(map=str(map_id), source=src,
+                attack_key=saved.key_attack if src in ("map settings", CK.SOURCE) else None,
                 hp_potion=(saved.hp_potion_key or None, saved.hp_potion_pct if saved.hp_potion_key else None),
                 mp_potion=(saved.mp_potion_key or None, saved.mp_potion_pct if saved.mp_potion_key else None),
                 missing=missing, optional=optional, to_confirm=confirm)
@@ -106,9 +118,10 @@ def _farm_files(lab_root):
 
 
 def release_keys_lab(lab_root, exec_cfg=None):
-    """What the key-release guard and the batch supervisor release: the executor's keys, its attack key, and every
-    attack, turn and potion key set in any lab farm settings (map settings and set-up profiles). Unreadable files are
-    skipped - the executor's keys are always in the list."""
+    """What the key-release guard and the batch supervisor release: the executor's keys, its attack key, every
+    attack, turn and potion key set in any lab farm settings (map settings and set-up profiles) and the character's
+    role keys (K-6, msbot.character_keys). Unreadable files are skipped - the executor's keys are always in the list."""
+    from .. import character_keys as CK
     from .executor import ExecConfig
     x = exec_cfg or ExecConfig()
     d = FarmConfig()
@@ -120,4 +133,10 @@ def release_keys_lab(lab_root, exec_cfg=None):
             continue
         keys |= {v.get(k) for k in ("key_attack", "key_left", "key_right", "hp_potion_key", "mp_potion_key")
                  if isinstance(v.get(k), str) and v.get(k)}
+    try:
+        roles = CK.roles_in(lab_root)
+    except CK.CharacterKeysError:                    # unreadable: skipped like a farm file (every Start refuses anyway)
+        roles = None
+    if roles is not None:
+        keys |= {k for k in (roles.attack_key, roles.hp_potion_key) if k}
     return sorted(k for k in keys if k in SCAN)

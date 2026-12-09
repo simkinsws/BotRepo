@@ -119,5 +119,53 @@ class Sections(unittest.TestCase):
         self.w.close(); self.assertTrue(svc.closed); self.assertIsNone(svc.tick_pages())
 
 
+@unittest.skipUnless(HAVE, "QFluentWidgets not installed")
+class CharacterKeysShown(unittest.TestCase):
+    """Keyboard Mapping C-5 (spec 4.2 K-5, MAJOR-A, NIT-2; re-check item 6): the attack key the Farming and Settings
+    pages show is the character's while its keys file exists - read once per change of the file - and never the combo's
+    value when the file cannot be read (null plus keys_note); settings.farm omits the inactive per-map key fields."""
+
+    def setUp(self):
+        from msbot import character_keys as CK
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        st = ConfigStore(d); st.save_profile(S.profile())
+        self.w = ModernWindow(st, source_factory=lambda: Loop(S.scene(char=(640, 400, "left")))); self.addCleanup(self.w.close)
+        self.c = self.w.classic; self.pd = PageData(self.w, MapPreview())
+        self.CK, self.p = CK, CK.keys_path(d)
+
+    def write(self, attack, hp, rev=1):
+        self.p.parent.mkdir(parents=True, exist_ok=True)
+        self.p.write_text(json.dumps({"schema": 1, "rev": rev, "attack_key": attack, "hp_potion_key": hp,
+                                      "hp_potion_pct": 50}), encoding="utf-8")
+
+    def shown(self):
+        s, f = self.pd.settings(), self.pd.farming()
+        return (s["bot"]["attack_key"], s["bot"]["keys_note"], f["combat"]["attack_key"], f["combat"]["keys_note"],
+                s["farm"])
+
+    def test_the_roles_the_combo_and_the_unreadable_file(self):
+        from unittest import mock
+        from msbot.ui.page_data import MAP_KEY_FIELDS
+        combo = self.c.settings_model.attack_key
+        *keys, farm = self.shown()
+        self.assertEqual(keys, [combo, None, combo, None])                       # no file: the combo, as today
+        self.assertTrue(set(MAP_KEY_FIELDS) <= set(farm))
+        self.write("z", "x")
+        *keys, farm = self.shown()
+        self.assertEqual(keys, ["z", None, "z", None]); self.assertFalse(set(MAP_KEY_FIELDS) & set(farm))
+        with mock.patch.object(self.CK, "roles_in", side_effect=AssertionError("read again")):
+            self.assertEqual(self.shown()[0], "z")                               # NIT-2: cached by the file's stamp
+        self.write("x", "z", rev=22)                                             # a save: the stamp changes
+        self.assertEqual(self.shown()[:3:2], ("x", "x"))
+        self.p.write_bytes(b'{"schema": 1, "rev": 0}')
+        with self.assertLogs("msbot.ui.page_data", "WARNING"):
+            *keys, farm = self.shown()
+        self.assertEqual(keys, [None, self.CK.USER_TEXT, None, self.CK.USER_TEXT])   # never the combo's value
+        self.assertFalse(set(MAP_KEY_FIELDS) & set(farm))
+        self.assertNotIn("rev", self.CK.USER_TEXT)
+        self.p.unlink()
+        self.assertEqual(self.shown()[:4], (combo, None, combo, None))
+
+
 if __name__ == "__main__":
     unittest.main()

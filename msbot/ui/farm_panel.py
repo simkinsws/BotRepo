@@ -32,6 +32,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSpinBox)
 
+from .. import character_keys as CK
 from .. import client as game_client
 from .. import notify
 from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detector
@@ -697,10 +698,28 @@ class FarmPanel(QGroupBox):
         else:
             save_farm(self._profile_dir(), cfg)
 
-    def _current_cfg(self):
+    def window_cfg(self):
+        """This window's farm values (the map's settings + the session's range, tolerance and attack key), not
+        validated: the base the Start, the window save and the Keyboard Mapping save's check build on (K-4)."""
         s = self.settings_model
         return replace(self.cfg, attack_range_px=s.attack_range_px, platform_tol_px=s.platform_tol_px,
-                       key_attack=s.attack_key).validate()
+                       key_attack=s.attack_key)
+
+    def _current_cfg(self, fallback=False):
+        """K-4 (Keyboard Mapping, D-2): window_cfg() with the character's three role keys while a keys file is in
+        force (msbot.character_keys), validated. An unreadable keys file raises CharacterKeysError (a ValueError) with
+        the user text only (the parser's detail goes to the log) - every Start refuses; fallback=True (the window save
+        only) keeps this window's values instead, so an edge save never fails on it."""
+        cfg = self.window_cfg()
+        try:
+            roles = CK.roles(self.main.store)
+        except CK.CharacterKeysError as e:
+            if fallback:
+                log.warning("character keys unreadable (%s): the window save keeps this window's key values", e)
+                return cfg.validate()
+            log.error("character keys unreadable (%s): nothing starts", e)
+            raise CK.CharacterKeysError(CK.USER_TEXT) from None
+        return (cfg if roles is None else CK.apply(cfg, roles)).validate()
 
     def _obs(self):
         w = self.main.worker
@@ -758,7 +777,7 @@ class FarmPanel(QGroupBox):
 
     def save(self):
         try:
-            self.cfg = self._current_cfg(); self._save_cfg(self.cfg)
+            self.cfg = self._current_cfg(fallback=True); self._save_cfg(self.cfg)
         except (ValueError, OSError) as e:
             self.warn(str(e)); return False
         self._saved_bounds = self._bounds_key(self.cfg); self._show_bounds()
@@ -1203,7 +1222,9 @@ class FarmPanel(QGroupBox):
         """(guard keys, app_config.Resolved) of the Farming page's Smart Patrol choices on map `mid`. The guard releases
         every key this configuration can press: its session keys + the farm keys. Raises on unreadable settings."""
         from ..smart_patrol import app_config as AC
-        req, attack = self.sp_request(), self.settings_model.attack_key
+        roles = CK.roles(self.main.store)               # K-3: the character's attack key while its keys file is in force
+        req = self.sp_request()
+        attack = self.settings_model.attack_key if roles is None else roles.attack_key
         keys = sorted(set(AC.resolve(self.main.store, mid, req, attack, sorted(SCAN)).session_keys)
                       | set(guard_keys(self.cfg)))
         return keys, AC.resolve(self.main.store, mid, req, attack, keys)
@@ -1234,7 +1255,7 @@ class FarmPanel(QGroupBox):
             try:
                 res = self._sp_resolve(mid)[1]
             except Exception:                           # the keys item stays not verified
-                log.exception("Smart Patrol readiness: the map's settings could not be read")
+                log.exception("Smart Patrol readiness: the map's settings or the character's keys could not be read")
         rb8 = (self._sp or {}).get("rb8") or getattr(self.main, "rb8", None)
         if getattr(rb8, "cat", None) is None and self.rb8_prep is not None:     # S1: the prepared catalog (read only)
             rb8 = self.rb8_prep.ready(self._rb8_dirs(), self._sp_native()) or rb8
@@ -1309,6 +1330,8 @@ class FarmPanel(QGroupBox):
             keys, res = self._sp_resolve(mid)
         except Exception as e:                          # fail closed
             log.exception("Smart Patrol configuration failed")
+            if isinstance(e, CK.CharacterKeysError):    # K-3: the user text; the parser's detail is in the log
+                return self._sp_refuse(f"{CK.USER_TEXT}. No input is sent.")
             return self._sp_refuse(f"Smart Patrol could not read this map's settings ({type(e).__name__}: {e}). "
                                    f"No input is sent.")
         if res.refusal:
@@ -1547,6 +1570,8 @@ class FarmPanel(QGroupBox):
         never set here (not authorized). True when saved; else the reason is shown."""
         if self.loop is not None and self.loop.snapshot().running:
             self.warn("Stop farming first."); return False
+        if CK.exists(self.main.store.root):             # K-7: one writer while the character's keys file is in force
+            self.warn(CK.KEYS_PAGE); return False
         mid, why = self.smart_patrol_map()
         if why:
             self.warn(why); return False

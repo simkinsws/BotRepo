@@ -1221,6 +1221,29 @@ class TestPageAndBridge(_Panel):
         self.assertFalse(w.farm.save_sp_potion("delete", 50))
         w.farm.stop_farm(); self.assertFalse(run.snapshot().running)
 
+    def test_k5_the_character_keys_in_the_smart_patrol_section(self):
+        """Keyboard Mapping C-5 (spec 4.2 K-5): the Smart Patrol section shows the character's role keys while its
+        keys file exists (source "character keys"), refreshed by the file's stamp; an unreadable file names the keys
+        file, not the map's settings."""
+        from msbot import character_keys as CK
+        from msbot.ui.page_data import PageData
+        w = self.make()
+        pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        sp = pd.smart_patrol()["potion"]
+        self.assertEqual((sp["key"], sp["attack_key"], sp["source"]), ("delete", "ctrl", "map settings"))
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "z", "hp_potion_key": "x", "hp_potion_pct": 60}')
+        sp = pd.smart_patrol()["potion"]
+        self.assertEqual((sp["key"], sp["pct"], sp["attack_key"], sp["source"]), ("x", 60.0, "z", "character keys"))
+        p.write_bytes(b"{")
+        with self.assertLogs("msbot.ui.page_data", "WARNING"):
+            sp = pd.smart_patrol()
+        self.assertIsNone(sp["potion"])
+        self.assertIn("Your character's keys could not be read (CharacterKeysError)", sp["map_refusal"])
+        self.assertIn("refuses to start until they can be read", sp["map_refusal"])
+        p.unlink()
+        self.assertEqual(pd.smart_patrol()["potion"]["source"], "map settings")
+
     def test_minor6_unreadable_map_settings_show_a_fallback_state(self):
         from msbot.ui.page_data import PageData
         w = self.make()

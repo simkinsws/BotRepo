@@ -89,6 +89,17 @@ def _no_args(a):
         raise Rejected("this command takes no arguments")
 
 
+def _keys_refusal(controller):
+    """K-7 (Keyboard Mapping, D-2): ONE writer of the role keys. The refusal text while the character's keys file is in
+    force in the controller's data folder (character_keys.exists: present, readable or not), else None. No store: None
+    (there is nothing to read from)."""
+    store = getattr(controller, "store", None)
+    if store is None:
+        return None
+    from .. import character_keys as CK
+    return CK.KEYS_PAGE if CK.exists(store.root) else None
+
+
 class CommandBridge:
     def __init__(self, window, service, reply, send_map=None, clipboard=None, export_dir=None, clock=time.monotonic,
                  send_history=None, prompts=None, shell=None):
@@ -501,6 +512,9 @@ class CommandBridge:
             raise Rejected("R-B8 diagnostics are not available in this setup")
         if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
             raise Rejected("unknown attack key")
+        why = _keys_refusal(c) if name == "attack_key" else None
+        if why:                                         # K-7: one writer while the character's keys file is in force
+            raise Rejected(why)
         f = c.farm                       # watching: the start-time authorization never changes under a running session
         if f.loop is not None and f.loop.snapshot().running and name in self.RUN_LOCKED:
             raise Rejected("stop farming first")
@@ -527,6 +541,9 @@ class CommandBridge:
         f = self.w.classic.farm
         if f.loop is not None and f.loop.snapshot().running:
             raise Rejected("stop farming first")
+        why = _keys_refusal(self.w.classic)            # K-7: one writer while the character's keys file is in force
+        if why:
+            raise Rejected(why)
         self._later(f.save_sp_potion, key, float(pct))
         return "potion setting requested"
 

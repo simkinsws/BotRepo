@@ -46,6 +46,8 @@ PROFILE = "character"                   # character_profile.NAME (not imported: 
 SOURCE = "character keys"               # the configuration source named by the run's notes and reports
 # K-4 / K-5 (NIT-4): the ONE user text for an unreadable keys file; the parser's detail goes to the log only
 USER_TEXT = "Your character's keys could not be read - see Keyboard Mapping"
+# K-7: the refusal of the older per-map key writers (settings.set attack_key, farm.potion) while a keys file exists
+KEYS_PAGE = "Keys are set on the Keyboard Mapping page"
 # spec 7.5: the page's text for an unreadable file (keys.state rev -1)
 UNREADABLE_TEXT = ("Your saved keys could not be read; farming will not start. Reset to defaults or correct the keys, "
                    "then Save.")

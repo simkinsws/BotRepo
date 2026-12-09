@@ -91,6 +91,22 @@ class TestApplicationGuard(_Base):
             self.assertTrue(w.farm.loop.snapshot().running)
             w.stop()
 
+    def test_with_a_character_keys_file_the_guard_releases_its_role_keys(self):
+        """Keyboard Mapping C-5 (spec 4.2 K-4; re-check item 4): the Start validates the character's role keys and
+        the guard's list is built from the same configuration, so it holds them."""
+        from msbot import character_keys as CK
+        p = CK.keys_path(self.d); p.parent.mkdir(parents=True)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "z", "hp_potion_key": "x", "hp_potion_pct": 50}')
+        w = self.ready()
+        with mock.patch(KEYBOARD):
+            w.farm.start_farm()
+            g, = self.guards
+            self.assertEqual(w.farm.cfg.key_attack, "z")
+            self.assertEqual(g.keys, FP.guard_keys(w.farm.cfg))
+            self.assertTrue({"left", "right", "z", "x"} <= set(g.keys)); self.assertNotIn("ctrl", g.keys)
+            self.assertTrue(w.farm.loop.snapshot().running)
+            w.stop()
+
     def test_no_guard_no_input(self):
         w = self.ready()
         w.farm.release_guard = lambda keys, log: (self.guards.append(FakeGuard(keys, log, ok=False)), self.guards[-1])[1]

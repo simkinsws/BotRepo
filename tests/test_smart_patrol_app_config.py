@@ -188,6 +188,56 @@ class TestMpPotionsAndLength(_Store):
                 self.assertTrue(any(n.startswith("session length") for n in r.notes), r.notes)
 
 
+class TestCharacterKeys(_Store):
+    """Keyboard Mapping C-5 (spec 4.2 K-2, K-5; re-check items 1 and 3): while the character's keys file is in force its
+    role keys replace the map's saved ones in the app run, on maps with and without their own farm.json; the
+    saved-attack-key check applies to them (app and lab tool); an unreadable file refuses the Start with a note that
+    names the keys file; the configuration report compares with the key the run presses."""
+    ROLES = b'{"schema": 1, "rev": 1, "attack_key": "x", "hp_potion_key": "home", "hp_potion_pct": 60}'
+    MAPS = ((SAVED, "map settings"), (FarmConfig(), "defaults"))
+
+    def keys(self, raw):
+        from msbot import character_keys as CK
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(raw)
+
+    def test_the_roles_replace_the_maps_saved_keys(self):
+        self.keys(self.ROLES)
+        for saved, src in self.MAPS:
+            with approvals(True):
+                r = self.resolve(saved=saved, src=src, attack_key="x", guard=GUARD + ["x", "home"])
+            self.assertIsNone(r.refusal, r.notes)
+            self.assertEqual((r.farm_cfg.key_attack, r.farm_cfg.hp_potion_key, r.farm_cfg.hp_potion_pct),
+                             ("x", "home", 60.0))
+            self.assertTrue({"x", "home"} <= set(r.session_keys)); self.assertFalse({"z", "delete"} & set(r.session_keys))
+            c = r.configuration
+            self.assertEqual((c["source"], c["attack_key"], c["hp_potion"]), ("character keys", "x", ("home", 60.0)))
+            self.assertFalse(any("one attack key" in m for m in c["missing"]), c)
+
+    def test_the_saved_attack_key_check_applies_to_the_roles(self):
+        self.keys(self.ROLES)
+        for saved, src in self.MAPS:
+            with approvals(True):
+                r = self.resolve(saved=saved, src=src, attack_key="z", guard=GUARD + ["x", "home"])
+            self.assertIn("the character's attack key 'x' (Keyboard Mapping) differs from the key the session would "
+                          "press ('z')", r.refusal)
+            self.assertIn("the character's keys say 'x', the session presses 'z'", " ".join(r.configuration["missing"]))
+            with mock.patch("msbot.map_settings.load", return_value=(saved, src)):     # the lab tool's call
+                cfg, combat, potions, notes, keys = assembly.effective_config(self.store, MAP, True, False, GUARD)
+            self.assertFalse(combat); self.assertNotIn("x", keys)
+            self.assertTrue(any("the character's attack key 'x' (Keyboard Mapping)" in n for n in notes), notes)
+
+    def test_an_unreadable_keys_file_refuses_with_a_note_naming_it(self):
+        for raw in (b"{", b'{"schema": 1, "rev": 1, "attack_key": "left", "hp_potion_key": "", "hp_potion_pct": 50}',
+                    b'{"schema": 1, "rev": 0, "attack_key": "x", "hp_potion_key": "", "hp_potion_pct": 50}'):
+            self.keys(raw)
+            with approvals(True):
+                r = self.resolve()
+            self.assertIn("combat and HP potions cannot run: the character keys file could not be read "
+                          "(CharacterKeysError", r.refusal)
+            self.assertNotIn("the map's settings could not be read", r.refusal)
+            self.assertTrue(r.configuration["source"].startswith("character keys unreadable"), r.configuration)
+
+
 class TestEffectiveConfigAttackKey(unittest.TestCase):
     """A2 reuses the tool's effective_config with the React attack key; without it the tool's result is unchanged."""
 

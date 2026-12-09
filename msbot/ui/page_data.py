@@ -13,6 +13,10 @@ bot, and nothing is computed that the bot does not already have.
   emergency stop and the geometry layer.
 - farming: edges, the character's minimap x and the Qt Farming page's own messages, combat values (SettingsModel),
   emergency stop.
+- K-5 (Keyboard Mapping, D-2): while the character's keys file is in force (msbot.character_keys) the attack key shown
+  (farming.combat, settings.bot) and Smart Patrol's HP potion are the character's role keys, read once per change of
+  the file (its stamp); an unreadable file shows null plus keys_note, never the combo's value; settings.farm then
+  omits the inactive per-map key fields.
 - alerts: the phone channel as on / off and valid / invalid (never the name).
 
 The StatusService publishes this at most once per second and only on change (pages channel)."""
@@ -21,6 +25,8 @@ import logging
 from dataclasses import asdict
 
 log = logging.getLogger("msbot.ui.page_data")
+# K-5: the per-map key fields, inactive while the character's keys file is in force (not shown in settings.farm)
+MAP_KEY_FIELDS = ("key_attack", "hp_potion_key", "hp_potion_pct", "mp_potion_key", "mp_potion_pct")
 LOG_LINES = 200
 GOOD, BAD = (205, 240, 205), (250, 215, 205)              # classic status-table colours (as the Qt Diagnostics page)
 
@@ -103,12 +109,42 @@ class PageData:
                 "lab": geo is not None,
                 "smart_patrol": _sp_status(c)}
 
+    def character_keys(self):
+        """K-5: (roles, keys_note, in force) of the character's keys file, read once per change of its stamp (NIT-2):
+        no file -> (None, None, False); unreadable -> (None, USER_TEXT, True), the parser's detail in the log."""
+        from .. import character_keys as CK
+        root = self.w.classic.store.root
+        st = CK.stamp(root)
+        if st is None:
+            return None, None, False
+        key = (str(root), st)
+        if getattr(self, "_ck_key", None) != key:
+            try:
+                r, note = CK.roles_in(root), None
+            except CK.CharacterKeysError as e:
+                log.warning("character keys unreadable: %s", e)
+                r, note = None, CK.USER_TEXT
+            if r is None and note is None:                     # removed since the stamp was read
+                return None, None, False
+            self._ck_key, self._ck = key, (r, note)
+        r, note = self._ck
+        return r, note, True
+
+    def _attack_key(self, v):
+        """(attack key shown, keys_note): the character's while its keys file is in force (null when unreadable),
+        else the session combo's value."""
+        r, note, force = self.character_keys()
+        return (r.attack_key if r is not None else None, note) if force else (v["attack_key"], None)
+
     def settings(self):
         c = self.w.classic; f = c.farm
         v = c.settings_model.values()
         topic = v.pop("alert_topic", "")
         v["alert_channel"] = "set" if topic.strip() else "not set"      # the channel name itself is private
-        return {"bot": v, "farm": {k: x for k, x in asdict(f.cfg).items() if isinstance(x, (int, float, str, bool, type(None)))},
+        v["attack_key"], v["keys_note"] = self._attack_key(v)
+        hide = MAP_KEY_FIELDS if self.character_keys()[2] else ()
+        return {"bot": v, "farm": {k: x for k, x in asdict(f.cfg).items()
+                                   if isinstance(x, (int, float, str, bool, type(None))) and k not in hide},
                 "capture": {"source": c.source_box.currentText(), "window_title": c.title_edit.text(),
                             "file": bool(getattr(c, "file_path", None))},
                 "profile": c.profile.name,
@@ -205,8 +241,8 @@ class PageData:
         return {"area": {"left": cfg.left_bound, "right": cfg.right_bound, "x": x, "left_y": cfg.left_bound_y,
                          "right_y": cfg.right_bound_y},
                 "inside": inside, "where": where, "saved": saved, "saved_msg": saved_msg,
-                "combat": {"attack_key": v["attack_key"], "attack_range_px": v["attack_range_px"],
-                           "platform_tol_px": v["platform_tol_px"]},
+                "combat": dict(zip(("attack_key", "keys_note"), self._attack_key(v)),
+                               attack_range_px=v["attack_range_px"], platform_tol_px=v["platform_tol_px"]),
                 "keys": [f.attack_key.itemData(i) for i in range(f.attack_key.count())],   # the Qt combo's choices
                 "estop": {"latched": f.estop.latched, "reason": f.estop.reason},
                 # step 6: whose values these are vs the map the game shows now (never switched automatically)
@@ -229,20 +265,28 @@ class PageData:
         mid, why = f.smart_patrol_map() if callable(getattr(f, "smart_patrol_map", None)) else (None, None)
         potion = None
         if mid:
+            from .. import character_keys as CK
             from .. import map_settings as MS
             try:                                                   # review minor 6: an unreadable map setting shows a
                 fp = MS.folder(c.store, mid) / "farm.json"         # fallback state, never an error in the page
-                key = (mid, fp.stat().st_mtime_ns if fp.is_file() else None)
-                if getattr(self, "_sp_key", None) != key:          # read once per map / per save
+                key = (mid, fp.stat().st_mtime_ns if fp.is_file() else None, CK.stamp(c.store.root))
+                if getattr(self, "_sp_key", None) != key:          # read once per map / per save (K-5: or keys file)
                     cfg, src = MS.load(c.store, mid)
+                    roles = CK.roles(c.store)                      # K-5: the character's keys while in force
+                    if roles is not None:
+                        cfg, src = CK.apply(cfg, roles), CK.SOURCE
                     self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
                                                        "attack_key": cfg.key_attack, "source": src}
                 potion = dict(self._sp_pot, map=mid, label=f._map_label(mid) if hasattr(f, "_map_label") else mid)
             except Exception as e:
                 log.warning("Smart Patrol map settings of %s unreadable: %s", mid, e)
                 self._sp_key = None; potion = None
-                why = (f"The saved settings of this map could not be read ({type(e).__name__}); the HP potion setting is "
-                       f"not shown. Smart Patrol refuses to start until they can be read.")
+                if isinstance(e, CK.CharacterKeysError):
+                    why = (f"Your character's keys could not be read ({type(e).__name__}); the HP potion setting is not "
+                           f"shown. Smart Patrol refuses to start until they can be read.")
+                else:
+                    why = (f"The saved settings of this map could not be read ({type(e).__name__}); the HP potion "
+                           f"setting is not shown. Smart Patrol refuses to start until they can be read.")
         loop = f.loop
         return {"minutes": v.get("sp_minutes"), "capabilities": caps, "potion": potion, "potion_keys": list(POTION_KEY_NAMES),
                 "map_refusal": why, "mp_potions": "not authorized (outstanding V1 requirement)",
