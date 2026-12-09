@@ -23,6 +23,12 @@ export const NAV: { key: PageKey; icon: Icon; label: string }[] = [
   { key: "diagnostics", icon: Activity, label: "Diagnostics" },
 ];
 export const SETTINGS_NAV = { key: "settings" as const, icon: Settings, label: "Settings" };
+// Developer-only pages (owner, 2026-12-10): Smart Patrol recognises monsters from the shipped monster catalog, so the
+// Monsters page and its Monster Wizard are for development builds only. A customer build has no entry to them: not in
+// the navigation, and a page request for one shows the Dashboard. The components and commands stay as they are.
+export const DEV_ONLY_PAGES: readonly PageKey[] = ["monsters"];
+export const devOnly = (k: PageKey) => DEV_ONLY_PAGES.includes(k);
+export const navFor = (release: boolean) => (release ? NAV.filter((n) => !devOnly(n.key)) : NAV);
 
 export const SCREENS: Record<ScreenKey, { title: string; subtitle: string }> = {
   maps: { title: "Maps & Calibration", subtitle: "The selected map, the local geometry catalog and the title calibration state" },

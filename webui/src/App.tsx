@@ -26,7 +26,7 @@ import { MapChooser } from "./screens/chooser";
 import { DASHBOARD_SUBTITLE, DASHBOARD_TITLE, Dashboard } from "./screens/dashboard";
 import { fromSnapshot, gameFooter } from "./screens/dashboard-model";
 import { MiniView } from "./screens/mini";
-import { NAV, SCREENS, SETTINGS_NAV, Screen, isScreen, type PageKey } from "./screens";
+import { SCREENS, SETTINGS_NAV, Screen, devOnly, isScreen, navFor, type PageKey } from "./screens";
 import Onboarding from "./screens/onboarding";
 
 /* Extension point for the calibration / monster wizard screens (webui/src/screens/calibration/index.tsx, optional):
@@ -60,7 +60,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   const params = new URLSearchParams(window.location.search);
   const pages = usePages(); const mapData = useMapPicture();
   const now = useNow(500);                                       // page-side watchdog: no snapshot = no heartbeat
-  const [page, setPage] = useState<PageKey>(() => { const p = params.get("page") ?? "dashboard"; return isScreen(p) ? p : "dashboard"; });
+  const [chosen, setPage] = useState<PageKey>(() => { const p = params.get("page") ?? "dashboard"; return isScreen(p) ? p : "dashboard"; });
   const size = useWindowSize();
   // Full >= 1100 px wide; Compact for a window next to the game; Mini for a small always-visible monitor window
   const layout: "full" | "compact" | "mini" = size.w < 520 || size.h < 360 ? "mini" : size.w < 1100 ? "compact" : "full";
@@ -72,6 +72,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   // F-13: the customer build - Smart Patrol only, no FarmLoop edges. Fail closed: until the app info says development
   // (release false), the mode selector and the farming-area screen stay hidden.
   const release = app?.release !== false;
+  const page: PageKey = release && devOnly(chosen) ? "dashboard" : chosen;     // a developer-only page never shows in a customer build
   const changeMap = app?.phase === "main" || snap.change_map;
   const latched = !!snap.view.estop;
   const silentMs = Math.max(0, now - snap.recv);
@@ -88,7 +89,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
   if (layout === "mini") return <MiniView s={model} snap={snap} stale={stale} fresh={fresh} />;
   // the shared design-system navigation item: the real page, the real page change, the collapsed rail (label = the
   // accessible name and, collapsed, the tooltip), aria-current on the active page
-  const navItem = (n: { key: PageKey; icon: (typeof NAV)[number]["icon"]; label: string }) => (
+  const navItem = (n: { key: PageKey; icon: (ReturnType<typeof navFor>)[number]["icon"]; label: string }) => (
     <NavItem key={n.key} icon={n.icon} label={n.label} active={page === n.key} collapsed={!expanded} onClick={() => setPage(n.key)} />
   );
   const screen = page !== "dashboard" ? SCREENS[page] : null;
@@ -109,7 +110,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
             <span className="app-shell__brand-mark"><ProductMark /></span>
             <span className="app-shell__brand-name">MS Farm Bot</span>
           </div>
-          <nav className="app-shell__nav">{NAV.map(navItem)}</nav>
+          <nav className="app-shell__nav">{navFor(release).map(navItem)}</nav>
           <div className="app-shell__sidebar-bottom">
             <hr className="app-shell__divider" />
             {navItem(SETTINGS_NAV)}

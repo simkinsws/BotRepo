@@ -9,7 +9,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FarmingScreen } from "@/screens/farming";
 import { SettingsScreen } from "@/screens/settings";
-import { NAV, SCREENS, Screen } from "@/screens";
+import { NAV, SCREENS, Screen, devOnly, navFor } from "@/screens";
 import { KeyboardScreen, KeysEditorHost } from "@/screens/keyboard";
 import { KeysStep } from "@/screens/onboarding/steps";
 import { normalize } from "@/screens/onboarding/model";
@@ -130,5 +130,7 @@ export function cases(): Record<string, string> {
     "wizard keys step": tree(KeysStep({ s: normalize(state()), compact: false, go: () => undefined })),
     "host": String(typeof KeysEditorHost === "function"),
     "nav": JSON.stringify({ nav: NAV.map((n) => [n.key, n.label]), screen: SCREENS.keyboard }),
+    "nav by build": JSON.stringify({ release: navFor(true).map((n) => n.key), development: navFor(false).map((n) => n.key),
+      devOnly: NAV.filter((n) => devOnly(n.key)).map((n) => n.key) }),
   };
 }
