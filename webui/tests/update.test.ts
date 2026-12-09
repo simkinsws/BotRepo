@@ -290,7 +290,8 @@ test("the readiness signal: sent from the root plugin, outside the card's bounda
   assert.match(src, /send\("update\.ready"\)/);
   assert.match(src, /<Boundary onError=\{settled\}><ReadySignal onSettled=\{settled\} \/><\/Boundary><Boundary><UpdateCard readied=\{readied\} \/><\/Boundary>/);
   // round 2 NIT-1: a fault in the readiness signal settles readiness, so the card's automatic check still runs
-  assert.match(src, /componentDidCatch\(e: Error, info: ErrorInfo\) \{\n[^\n]*\n\s+this\.props\.onError\?\.\(\);/);
+  // (\r?\n: a Windows checkout with core.autocrlf has CRLF line ends; the source is the same blob)
+  assert.match(src, /componentDidCatch\(e: Error, info: ErrorInfo\) \{\r?\n[^\n]*\n\s+this\.props\.onError\?\.\(\);/);
   // round 2 MINOR-1: Python's reply to the automatic check goes through afterAutoCheck
   assert.match(src, /void send\("update\.check"\)\.then\(\(r\) => \{ auto\.current = afterAutoCheck\(auto\.current, r\.ok, r\.detail, Date\.now\(\)\); \}\);/);
   // review M-2: on the screen's data (a snapshot in the main phase), after the render, cancelled with the page
