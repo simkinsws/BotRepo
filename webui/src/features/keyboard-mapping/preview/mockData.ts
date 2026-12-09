@@ -124,7 +124,7 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
   switch (mode) {
     case "verified": return { reply: { ok: true, detail: JSON.stringify(readBack(written, "verified", r)) }, after: written };
     case "step-failed": {
-      const set = { ...written, session_attack_key: stored.session_attack_key === written.attack_key ? "z" : stored.session_attack_key };
+      const set = { ...written, session_attack_key: stored.session_attack_key === written.attack_key ? "space" : stored.session_attack_key };
       return { reply: { ok: true, detail: JSON.stringify(readBack(set, "saved_step_failed", r)) }, after: set };
     }
     case "unverified": {

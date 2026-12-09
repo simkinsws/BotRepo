@@ -214,7 +214,8 @@ function Level1Step({ im }: { im: ImportState }) {
       <div className="km-import__level1">
         <Picture label={im.picture?.label ?? ""} keys={plain} note="Mock picture: your screenshot shows here, beside the keyboard." />
         <div className="km-import__board">
-          <KeyboardBoard keys={views} selected={sel} onSelect={(code) => dispatch({ type: "import/select", code })} label="Keys: select one to choose its item" />
+          <KeyboardBoard keys={views} selected={sel} onSelect={(code) => dispatch({ type: "import/select", code })} label="Keys: select one to choose its item"
+            defaultOpen />
           <div className="km-import__pick">
             {!sel ? <span className="km-meta">Select a key on the keyboard.</span>
               : sel === RESERVED_CODE ? <><KeyCap code={sel} /><span className="km-muted">F12 is the bot's emergency stop; it never holds an item.</span></>

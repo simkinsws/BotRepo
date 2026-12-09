@@ -64,9 +64,11 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
   return (
     <div ref={ref} className="km-picker" data-in-dialog={inDialog ? "true" : undefined} role="dialog" aria-label={`Choose the item on ${k}`}
       style={pos ?? { left: 0, top: 0, visibility: "hidden" }} onKeyDown={onKeyDown}>
-      <div className="km-picker__head">What does <span className="km-cap">{k}</span> hold in your game?</div>
-      <SearchInput ref={search} placeholder="Search items by name…" aria-label="Search items by name" value={p.query}
-        onChange={(e) => dispatch({ type: "picker/query", query: e.target.value })} />
+      <div className="km-picker__head">
+        <p className="km-picker__q">What does <span className="km-cap">{k}</span> hold in your game?</p>
+        <SearchInput ref={search} placeholder="Search items by name…" aria-label="Search items by name" value={p.query}
+          onChange={(e) => dispatch({ type: "picker/query", query: e.target.value })} />
+      </div>
       <div className="km-picker__groups">
         {groups.map((g) => (
           <div key={g.key} className="km-picker__group" role="group" aria-label={g.title}>

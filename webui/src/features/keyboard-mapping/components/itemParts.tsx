@@ -10,9 +10,9 @@ import { ActionIcon } from "./icons";
 /** "[icon] Lucky Seven (skill)"; `kind` false drops the kind word */
 export function ItemName({ item, kind = true, className }: { item: CatalogItem; kind?: boolean; className?: string }) {
   return (
-    <span className={cx("km-item", className)}>
-      <span className="km-item__icon" aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
-      <span className="km-item__name">{item.name}{kind && <span className="km-item__kind"> ({KIND_WORD[item.kind]})</span>}</span>
+    <span className={cx("km-iname", className)}>
+      <span className="km-iname__icon" aria-hidden="true"><ActionIcon iconId={item.icon} /></span>
+      <span className="km-iname__name">{item.name}{kind && <span className="km-iname__kind"> ({KIND_WORD[item.kind]})</span>}</span>
     </span>
   );
 }

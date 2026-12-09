@@ -44,7 +44,10 @@ export function KeysPageProvider({ initial, backend, children }: { initial: Keys
   const outOfDate = useMemo(() => layoutProblems(received.layout).length > 0, [received.layout]);
   const blocked = editBlock(state);
   const firstSave = saved.rev <= 0;
+  // after "changed elsewhere" another Save on the old base would be refused again: load the saved keys first (5.5)
+  const stale = state.save.phase === "done" && state.save.outcome.kind === "changed_elsewhere";
   const saveBlocked = blocked ?? (outOfDate ? "This page is out of date: close and reopen it."
+    : stale ? "The keys were changed in another place: load the saved keys first."
     : check.errors.length ? check.errors[0].text
       : !changes.length && !firstSave ? "No unsaved changes." : null);
 
