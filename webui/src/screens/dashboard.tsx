@@ -380,12 +380,12 @@ export function Dashboard({ snap, model, mapData, lab, changeMap, release, stale
     <DsScope className="dashboard-scope km-editor">
       <div className="dashboard-content" data-stale={stale || undefined}>
         <PartBoundary label="The session figures"><KpiRow /></PartBoundary>
-        <PartBoundary label="Character status and Current map">
-          <div className="dashboard-primary">
-            <CharacterCard s={model} />
+        <div className="dashboard-primary">
+          <PartBoundary label="Character status"><CharacterCard s={model} /></PartBoundary>
+          <PartBoundary label="Current map">
             <MapCard snap={snap} model={model} mapData={mapData} changeMap={changeMap} compact={compact} />
-          </div>
-        </PartBoundary>
+          </PartBoundary>
+        </div>
         <div className="dashboard-secondary">
           <PartBoundary label="Session information"><SessionCard snap={snap} model={model} /></PartBoundary>
           <PartBoundary label="System resources"><ResourcesCard /></PartBoundary>

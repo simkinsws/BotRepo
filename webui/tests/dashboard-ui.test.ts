@@ -323,14 +323,17 @@ test("scope: no Mesos, no kill count, no mock values; no animation, transition, 
   // developer items only in a development build, BEFORE the controls (review B2: the control area is the last row, so
   // an expanded developer section can never push the sticky bar's e-stop off screen); every part inside a
   // PartBoundary (review m1; re-check m1: each card of the third row on its own, so a fault in System resources or Recent
-  // activity never hides Session information's readiness line), the control area outside all of them
+  // activity never hides Session information's readiness line; final re-check R1: Character status and Current map on
+  // their own too, so a map-card fault never hides the HP reading and a character-card fault never hides the map check),
+  // the control area outside all of them
   const dash = code("src/screens/dashboard.tsx");
   assert.match(dash, /\{!release && <PartBoundary label="The developer section"><DeveloperSection snap=\{snap\} lab=\{lab\} \/><\/PartBoundary>\}\s*<ControlArea snap=\{snap\} \/>\s*<\/div>\s*<\/DsScope>/);
   const body = dash.slice(dash.indexOf('<div className="dashboard-content"'), dash.indexOf("<ControlArea snap={snap} />"));
-  assert.equal(body.match(/<PartBoundary /g)?.length, 6);
-  assert.equal(body.match(/<\/PartBoundary>/g)?.length, 6);
+  assert.equal(body.match(/<PartBoundary /g)?.length, 7);
+  assert.equal(body.match(/<\/PartBoundary>/g)?.length, 7);
+  assert.match(body, /<div className="dashboard-primary">\s*<PartBoundary label="Character status"><CharacterCard s=\{model\} \/><\/PartBoundary>\s*<PartBoundary label="Current map">\s*<MapCard [^>]*\/>\s*<\/PartBoundary>\s*<\/div>/);
   assert.match(body, /<div className="dashboard-secondary">\s*<PartBoundary label="Session information"><SessionCard snap=\{snap\} model=\{model\} \/><\/PartBoundary>\s*<PartBoundary label="System resources"><ResourcesCard \/><\/PartBoundary>\s*<PartBoundary label="Recent activity"><ActivityCard log=\{snap\.log\} \/><\/PartBoundary>\s*<\/div>/);
-  for (const part of ["<KpiRow />", '<div className="dashboard-primary">', "<SessionCard ", "<ResourcesCard />", "<ActivityCard "]) {
+  for (const part of ["<KpiRow />", "<CharacterCard ", "<MapCard ", "<SessionCard ", "<ResourcesCard />", "<ActivityCard "]) {
     const at = body.indexOf(part); assert.ok(at > 0, part);
     assert.ok(body.lastIndexOf("<PartBoundary ", at) > body.lastIndexOf("</PartBoundary>", at), `${part} is inside a boundary`);
   }
