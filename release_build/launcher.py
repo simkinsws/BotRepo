@@ -32,8 +32,10 @@ the next attempt or, after MAX_START_ATTEMPTS, rolls back - and starts the resul
 rolled back without the user starting it three more times. Bounded: every automatic start is one more counted attempt
 in the user's data folder (at most MAX_START_ATTEMPTS starts of the new version in all, then the previous one, which is
 settled and never watched); a launch that is not counted (the application runs, the state lock is busy, no records)
-starts nothing more. A clean exit (code 0: the user closed the window before it was ready) is not restarted; the
-attempt stays counted. The launcher never ends or signals the application; it only reads its exit code. After a
+starts nothing more. At START_DEADLINE_S the watch only stops: nothing is ended, started or rolled back because of
+time, and a version still not ready is counted again at the next launch (owner decision, 2026-12-09: elapsed time never
+triggers a rollback; only the count does). A clean exit (code 0: the user closed the window before it was ready) is not
+restarted; the attempt stays counted. The launcher never ends or signals the application; it only reads its exit code. After a
 rollback (here or in a plain launch) the launcher starts the previous version, then tells the user
 (rolled_back_text(): neutral, "did not finish starting" - the launcher cannot tell a crash from an interrupted start).
 
@@ -102,10 +104,10 @@ def watch_pending(root, data, proc, decision, start, *, sleep=time.sleep, clock=
     retry a failed start, or roll back. `proc`: the started application (poll() -> None while it runs, else its exit
     code); `start(exe)` starts an application EXE and returns such a process. Returns the launcher's exit code. It
     returns 0 at once when the version is no longer pending (ready, or rolled back by another launch), when the
-    application closed cleanly (exit code 0) before it was ready, after deadline_s without readiness (the next launch
-    decides: it counts again, and from DEADLINE_ATTEMPTS counted launches START_DEADLINE_S after the latest one rolls
-    it back), and when a new decision was not counted (nothing is started then). Every automatic start is a counted
-    attempt; at most MAX_START_ATTEMPTS + 1 starts in all."""
+    application closed cleanly (exit code 0) before it was ready, after deadline_s without readiness (the watch only
+    stops; the next launch counts again, and only the count rolls back - never elapsed time), and when a new decision
+    was not counted (nothing is started then). Every automatic start is a counted attempt; at most
+    MAX_START_ATTEMPTS + 1 starts in all."""
     version = decision.version
     end = clock() + deadline_s
     starts = 1
@@ -115,7 +117,7 @@ def watch_pending(root, data, proc, decision, start, *, sleep=time.sleep, clock=
         rc = proc.poll()
         if rc is None:
             if clock() >= end:
-                return 0                                # still starting: the next launch decides (counts, deadline)
+                return 0                                # still starting: the watch stops; the next launch counts it
             sleep(WATCH_POLL_S)
             continue
         if pending_version(root) != version:

@@ -623,8 +623,9 @@ class TestLauncher(_Tmp):
         self.data = self.t / "data root"
         patcher = mock.patch.object(US, "app_running", return_value=False)
         patcher.start(); self.addCleanup(patcher.stop)
-        # never a real message box, and never the real watch of a pending version (it polls the started process up to
-        # START_DEADLINE_S; tests/test_update_launcher.py and test_update_recovery.py test it)
+        # never a real message box, and never the real watch of a pending version (it polls the started process for
+        # up to START_DEADLINE_S, the watch's bound - never a rollback trigger; tests/test_update_launcher.py and
+        # test_update_recovery.py test it)
         for name, attr, kw in (("message", "_message", {}), ("watch", "watch_pending", {"return_value": 0})):
             patcher = mock.patch.object(launcher, attr, **kw)
             setattr(self, name, patcher.start()); self.addCleanup(patcher.stop)

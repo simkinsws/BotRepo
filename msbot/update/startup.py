@@ -45,8 +45,9 @@ Records in the per-user data folder (msbot.release.data_root()), in <data>\\upda
   start-attempts.json   {"format": "msbot-start-attempts/1", "version": "1.0.1", "attempts": 2, "first": <time>,
                          "last": <time>}
                         the launches of the PENDING version so far, and the wall-clock times of the first and of the
-                        latest one. "last" is new in 0.1.4 (review M-3); a record without it (written by an earlier
-                        launcher) reads its "first" as the latest launch.
+                        latest one, kept for diagnosis only: no decision depends on them (owner, 2026-12-09: elapsed
+                        time never rolls back). "last" is new in 0.1.4; a record without it (written by an earlier
+                        launcher) reads its "first" as the latest launch, and an earlier launcher ignores "last".
   failed-versions.json  {"format": "msbot-failed-versions/1", "failed": ["1.0.1"]}: versions rolled back. An update
                         check withholds them (Updater(withheld=failed_versions(data))) and apply refuses them, until a
                         newer version is offered (A5).
@@ -67,13 +68,12 @@ choose_version, when current.json's pending names the current version (applied, 
     is rolled back (review M2): the extra click starts nothing new (the application is single-instance), and a
     rollback would restore the migration backup under the running version;
   - each other launch counts one attempt;
-  - ROLLBACK when MAX_START_ATTEMPTS launches did not record "started", when at least DEADLINE_ATTEMPTS launches are
-    counted and START_DEADLINE_S passed since the LATEST of them, when the new version's folder is incomplete, or when
-    the attempt cannot be read or recorded (an unbounded number of failing starts is never risked). The wall-clock
-    rule (review M-3; the lead's decision, reversible - the owner can revert it): ONE interrupted first start (the
-    user closed the window before it was ready, a shutdown, a power loss) that is reopened later, even hours later, is
-    never rolled back; it is counted like any other launch. The count bounds every case: at most MAX_START_ATTEMPTS
-    launches of a version that does not get ready.
+  - ROLLBACK when MAX_START_ATTEMPTS launches did not record "started", when the new version's folder is incomplete,
+    when it is recorded as failed, or when the attempt cannot be read or recorded (an unbounded number of failing
+    starts is never risked). Elapsed time never triggers a rollback (owner decision, 2026-12-09; it replaces the
+    earlier ten-minute rule): an interrupted start (the user closed the window before it was ready, a shutdown, a
+    power loss, a hang the launcher's watch gave up on) reopened minutes or days later is counted like any other
+    launch. The count bounds every case: at most MAX_START_ATTEMPTS launches of a version that does not get ready.
     Rollback, in this order: the failed version is recorded; the migration backup is restored (A6); current.json
     becomes current = previous, previous = null, pending = null (atomic); the backup and the start record are removed.
     If current.json cannot be written, the previous version is still the one started, and the next launch rolls back
@@ -111,10 +111,9 @@ from .updater import Updater
 log = logging.getLogger("msbot.update")
 
 MAX_START_ATTEMPTS = 3                 # PROVISIONAL: launches of a pending version without "started", then rollback
-START_DEADLINE_S = 10 * 60             # PROVISIONAL: seconds from its latest counted launch for a pending version to
-                                       # get ready, once DEADLINE_ATTEMPTS launches are counted; also the launcher's
-                                       # longest watch of one start (release_build/launcher.watch_pending)
-DEADLINE_ATTEMPTS = 2                  # review M-3 (lead's decision, reversible): the deadline needs this many launches
+START_DEADLINE_S = 10 * 60             # PROVISIONAL: ONLY the bound of the launcher's watch of one start
+                                       # (release_build/launcher.watch_pending); at it the watch stops. Never a rollback
+                                       # trigger: elapsed time never rolls back (owner, 2026-12-09)
 RECORDS_DIR = "update"                 # below the data root
 START_RECORD = "start-attempts.json"
 START_FORMAT = "msbot-start-attempts/1"
@@ -433,12 +432,9 @@ def _pending(root, data, now, is_running):
         return _roll_back(root, data, state, f"the start record is unreadable ({e})")
     if record is None or record[0] != state.current:
         record = (state.current, 0, float(now), float(now))
-    _, attempts, first, last = record
-    if attempts >= MAX_START_ATTEMPTS:
+    _, attempts, first, _last = record
+    if attempts >= MAX_START_ATTEMPTS:                  # the only rollback by count; no rollback by elapsed time
         return _roll_back(root, data, state, f"{state.current} did not start after {attempts} attempts")
-    if attempts >= DEADLINE_ATTEMPTS and 0 <= last <= now and now - last > START_DEADLINE_S:
-        return _roll_back(root, data, state, f"{state.current} did not get ready within {START_DEADLINE_S} s of the "
-                                             f"latest of {attempts} launches")
     try:
         _write(data, START_RECORD, {"format": START_FORMAT, "version": state.current, "attempts": attempts + 1,
                                     "first": first, "last": float(now)})

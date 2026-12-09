@@ -41,7 +41,8 @@ Rationale and open decisions: C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/R4_UPDATE_C
      and drive letters, as calibration_backup does), rename it to versions/<new>, then replace current.json
      atomically (temporary file + os.replace) with pending = <new>.
   A5 Relaunch: the launcher starts `current`. The new version records "started" only after its start-up checks pass.
-     Without that record within a deadline, or after repeated start-up crashes, the launcher rolls back: the pointer
+     Without that record after a bounded number of counted starts (elapsed time alone never rolls back: owner,
+     2026-12-09; startup.py), the launcher rolls back: the pointer
      goes back to `previous` (atomically), A6's backup is restored, the previous version starts, and the failed
      version is not offered again until a newer one exists.
   A6 Data formats stay additive within V1 (older versions ignore unknown fields). A version that must change a data

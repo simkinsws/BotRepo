@@ -199,6 +199,12 @@ class RecoveryCase(unittest.TestCase):
     def result(self, k):
         return json.loads(self.results[k].read_text())
 
+    def age_latest_launch(self, s):
+        """As if the latest counted launch was `s` seconds ago (the start record uses the wall clock)."""
+        _v, attempts, first, last = S._start_record(self.data)
+        S._write(self.data, S.START_RECORD, {"format": S.START_FORMAT, "version": NEW, "attempts": attempts,
+                                             "first": first - s, "last": last - s})
+
     def versions(self):
         return sorted(p.name for p in (self.root / L.VERSIONS_DIR).iterdir())
 
@@ -262,17 +268,19 @@ class TestSuccess(RecoveryCase):
         self.assertEqual(L.read_state(self.root), L.InstallState(NEW, OLD))
         msg.assert_not_called()
 
-    def test_an_interrupted_first_start_reopened_11_minutes_later_is_kept(self):
-        """Review M-3 (the lead's decision): one interrupted first start - the user closed the window before it was
-        ready, a shutdown, a power loss - and MS Farm Bot is opened again 11 minutes later. The deadline needs two
-        counted launches, so this launch is counted, not rolled back, and the version gets ready."""
+    def test_interrupted_starts_reopened_11_minutes_and_a_day_later_are_kept(self):
+        """Owner decision (2026-12-09): elapsed time never rolls back. The first start is closed before it is ready,
+        MS Farm Bot is opened again 11 minutes later and closed early again (2 counted launches), then opened a day
+        later: counted, not rolled back, and the version gets ready."""
         self.install_update()
         rc, msg = self.launch({NEW: ["close"]})
         self.assertEqual(S._start_record(self.data)[:2], (NEW, 1))
-        _v, attempts, first, last = S._start_record(self.data)
-        aged = S.START_DEADLINE_S + 60                                       # the records use the wall clock
-        S._write(self.data, S.START_RECORD, {"format": S.START_FORMAT, "version": NEW, "attempts": attempts,
-                                             "first": first - aged, "last": last - aged})
+        self.age_latest_launch(S.START_DEADLINE_S + 60)
+        rc, msg = self.launch({NEW: ["close"]})
+        self.assertEqual(S._start_record(self.data)[:2], (NEW, 2))
+        self.assertEqual(L.read_state(self.root), L.InstallState(NEW, OLD, NEW))
+        msg.assert_not_called()
+        self.age_latest_launch(86_400.0)
         rc, msg = self.launch({NEW: ["ready"]})
         self.assertEqual((rc, self.started[-1]), (0, (NEW, "ready")))
         self.assertEqual(L.read_state(self.root), L.InstallState(NEW, OLD))
@@ -313,14 +321,16 @@ class TestRollback(RecoveryCase):
         self.assert_data_kept()
 
     def test_a_hang_is_left_to_the_next_launch(self):
-        """Still starting at the watch's deadline: the launcher stops watching, ends nothing and starts nothing; the
-        next launch counts again (and START_DEADLINE_S rolls it back at a later launch)."""
+        """Still starting at the watch's deadline: the launcher stops watching, ends nothing, starts nothing and rolls
+        nothing back. The next launch, a day later, counts again (owner decision 2026-12-09: elapsed time never rolls
+        back); only the count rolls back."""
         self.install_update()
         rc, msg = self.launch({NEW: ["slow"]}, deadline_s=0.3)
         self.assertEqual((rc, self.started), (0, [(NEW, "slow")]))
         msg.assert_not_called()
         self.assertEqual(L.read_state(self.root), L.InstallState(NEW, OLD, NEW))
         self.assertEqual(S._start_record(self.data)[:2], (NEW, 1))
+        self.age_latest_launch(86_400.0)
         rc, msg = self.launch({NEW: ["late", "late"], OLD: ["close"]})
         self.assertEqual(self.started[1:], [(NEW, "late"), (NEW, "late"), (OLD, "close")])
         self.assert_rolled_back(msg)

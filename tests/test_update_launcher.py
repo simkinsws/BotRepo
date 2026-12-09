@@ -210,27 +210,35 @@ class TestWatchPending(LauncherCase):
         US._write(self.data, US.START_RECORD, {"format": US.START_FORMAT, "version": "1.0.1", "attempts": attempts,
                                                "first": first - s, "last": last - s})
 
-    def test_a_hang_stops_the_watch_at_the_deadline_and_two_hung_launches_roll_back(self):
-        """Review M-3: the watch ends at its deadline and changes nothing. ONE hung (or interrupted) launch reopened
-        11 minutes later is counted, not rolled back; after a second one, a launch START_DEADLINE_S after the latest
-        one rolls back."""
-        rc, msg = self.launch([FakeProc([None])])
-        self.assertEqual((rc, self.started), (0, ["1.0.1"]))
-        self.assertGreaterEqual(self.t_now, US.START_DEADLINE_S)
-        self.assertLess(self.t_now, US.START_DEADLINE_S + 5)
-        msg.assert_not_called()
-        self.assertEqual(L.read_state(self.root).pending, "1.0.1")           # nothing changed by the watch
-        self.age_latest_launch(US.START_DEADLINE_S + 60)                      # reopened 11 minutes later
-        exe, d = launcher.target(self.root, self.data)
-        self.assertEqual((d.version, d.rolled_back, d.attempt), ("1.0.1", False, 2))
-        self.age_latest_launch(US.START_DEADLINE_S + 60)                      # the second start hung as well
+    def test_a_hung_version_is_counted_at_the_next_launch_never_rolled_back_by_time(self):
+        """Owner decision (2026-12-09): the watch stops at its deadline and changes nothing. Each hung launch, reopened
+        11 minutes or a day later, is one more counted attempt; only the count rolls back (the launch after
+        MAX_START_ATTEMPTS hung ones), never elapsed time."""
+        for k, later in enumerate((None, US.START_DEADLINE_S + 60, 86_400.0), 1):
+            if later is not None:
+                self.age_latest_launch(later)                                 # reopened 11 minutes / a day later
+            begin = self.t_now
+            rc, msg = self.launch([FakeProc([None])])                         # it hangs: the watch reaches its deadline
+            self.assertEqual((rc, self.started), (0, ["1.0.1"] * k))
+            self.assertGreaterEqual(self.t_now - begin, US.START_DEADLINE_S)
+            self.assertLess(self.t_now - begin, US.START_DEADLINE_S + 5)
+            msg.assert_not_called()
+            self.assertEqual(L.read_state(self.root).pending, "1.0.1")       # nothing changed by the watch
+            self.assertEqual(US._start_record(self.data)[:2], ("1.0.1", k))
+            self.assertEqual(US.failed_versions(self.data), frozenset())
+        self.age_latest_launch(86_400.0)
         with self.assertLogs("msbot.update", "ERROR"):
-            exe, d = launcher.target(self.root, self.data)
-        self.assertEqual((d.version, d.rolled_back), ("1.0.0", True))
+            rc, msg = self.launch([FakeProc([None])])                         # the count: the previous version
+        self.assertEqual((rc, self.started), (0, ["1.0.1"] * US.MAX_START_ATTEMPTS + ["1.0.0"]))
+        self.assertEqual(L.read_state(self.root), L.InstallState("1.0.0"))
+        self.assertEqual(US.failed_versions(self.data), {"1.0.1"})
+        text, _icon = msg.call_args[0]
+        self.assertIn("did not finish starting", text)
 
     def test_one_interrupted_start_reopened_later_keeps_the_update(self):
-        """Review M-3, the owner-facing case: the first start was closed before it was ready (here: exit code 0), the
-        user opens MS Farm Bot again 11 minutes later and it gets ready: kept, no rollback, no message."""
+        """The owner-facing case (owner decision 2026-12-09): the first start was closed before it was ready (here:
+        exit code 0), the user opens MS Farm Bot again 11 minutes later and it gets ready: kept, no rollback, no
+        message."""
         rc, msg = self.launch([FakeProc([None, 0])])
         self.assertEqual((rc, self.started), (0, ["1.0.1"]))
         self.age_latest_launch(US.START_DEADLINE_S + 60)
