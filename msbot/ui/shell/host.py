@@ -4,8 +4,8 @@ thin compatibility shim now) and, for the customer, the QFluentWidgets window.
 A plain PySide6 window (no QFluentWidgets, no msbot.ui.modern import) with the React build in a QWebEngineView:
 - hardened as the preview was: an off-the-record profile (nothing stored on disk), navigation locked to the build
   folder, no new windows, no context menu, no remote URLs, no plugins / local storage / clipboard access from scripts,
-  a V8 heap cap (prepare()), and NO QWebChannel; no file reaches the page: chooseFiles returns none in every mode and
-  the File System Access requests are rejected (Keyboard Mapping C-7, spec 9.4);
+  a V8 heap cap (prepare()), and NO QWebChannel; no file chooser or picker gives the page a file: chooseFiles returns
+  none in every mode and the File System Access requests are rejected (Keyboard Mapping C-7, spec 9.4);
 - page -> Python: ONE console line "MSBOT_CMD {json}" from the local page, checked by msbot/ui/command_bridge.py;
 - Python -> page: runJavaScript of window.__msbotPush(channel, payload) (bridge contract v1, msbot/ui/shell/__init__.py)
   and the existing globals (__msbotSnapshot, __msbotMap, __msbotPages, __msbotReply, __msbotCatalogMap,
@@ -202,8 +202,8 @@ def _classes():
     QWebEnginePage, QWidget, QObject = q["QWebEnginePage"], q["QWidget"], q["QObject"]
 
     class HardenedPage(QWebEnginePage):
-        """Only the build folder may be shown; no new windows; console lines may carry commands; no file reaches the
-        page (chooseFiles, the File System Access requests)."""
+        """Only the build folder may be shown; no new windows; console lines may carry commands; no file chooser or
+        picker gives the page a file (chooseFiles, the File System Access requests)."""
 
         def __init__(self, profile, root, parent=None):
             super().__init__(profile, parent)

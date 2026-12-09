@@ -5,7 +5,7 @@ process. Offscreen platform, synthetic scene; no game, no input, no real web bui
 The page records every push (window.__msbotPush), status snapshot, page data and command reply, and answers each
 prompt with what window.__answer(prompt) returns (null: no answer). It also holds a file input and a full-page button
 whose click (a Qt mouse event on the view: a real user activation, never OS input) tries the file input or one File
-System Access picker (Keyboard Mapping C-7: no file reaches the page, nothing opens)."""
+System Access picker (Keyboard Mapping C-7: no chooser or picker gives the page a file, nothing opens)."""
 import json
 import os
 import shutil
@@ -164,7 +164,7 @@ out["url_unchanged"] = page.url().toString() == before
 out["refused"] = list(page.refused)
 out["loaded_after_refused_navigation"] = shell.loaded
 
-# ---------------------------------------------------------------- no file reaches the page (Keyboard Mapping C-7)
+# ------------------------------------------- no chooser or picker gives the page a file (Keyboard Mapping C-7)
 from PySide6.QtCore import SIGNAL, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 shell.show(); wait(300)                                            # the customer window is on screen (offscreen)

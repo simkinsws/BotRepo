@@ -539,6 +539,52 @@ class TestReading(unittest.TestCase):
         self.assertEqual((str(e.exception), e.exception.cause), (KC.UNREADABLE, "cv2.error"))
         self.assertIsNone(e.exception.__context__)                              # nothing chained
 
+    def test_only_a_regular_file_is_read(self):
+        """Review M2: the open handle's fstat decides before any read - a device, a pipe or a directory is refused, and
+        a file larger than the limit is refused by its size without reading it."""
+        f = Path(tempfile.mkdtemp(prefix="msbot_c7_read_")) / f"{SECRET}.png"
+        self.addCleanup(shutil.rmtree, f.parent, True)
+        f.write_bytes(enc(".png", noise(480, 640)))
+        real, reads, opened = os.fstat, [], open
+
+        class Handle:                                                             # counts the reads of the handle
+            def __init__(self, h):
+                self.h = h
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.h.close()
+
+            def fileno(self):
+                return self.h.fileno()
+
+            def read(self, *a):
+                reads.append(a)
+                return self.h.read(*a)
+
+        counting_open = lambda *a, **k: Handle(opened(*a, **k))                  # noqa: E731
+
+        for mode, size, want in ((0o020000, 0, KC.UNREADABLE), (0o010000, 0, KC.UNREADABLE),       # char device, pipe
+                                 (0o040000, 0, KC.UNREADABLE), (0o100644, KC.MAX_FILE_BYTES + 1, KC.TOO_LARGE)):
+            reads.clear()
+            fake = lambda fd, m=mode, n=size: os.stat_result((m,) + tuple(real(fd))[1:6] + (n,) + tuple(real(fd))[7:])
+            with mock.patch.object(KC.os, "fstat", side_effect=fake), mock.patch("builtins.open", counting_open):
+                with self.assertRaises(KC.PictureRefused) as e:
+                    KC.read_file(str(f))
+            self.assertEqual(str(e.exception), want, oct(mode))
+            self.assertEqual(reads, [], oct(mode))                                # nothing was read
+            self.assertIsNone(e.exception.__context__)
+            self.assertNotIn(SECRET, e.exception.log_text())
+        self.assertEqual(e.exception.size, KC.MAX_FILE_BYTES + 1)
+        self.assertEqual(KC.read_file(str(f))[0].shape, (480, 640, 3))            # a regular file within the limit
+        big = f.with_name("big.png")
+        big.write_bytes(enc(".png", noise(480, 640)) + b"\0" * (KC.MAX_FILE_BYTES + 1))
+        with self.assertRaises(KC.PictureRefused) as e:                           # by the real size, early
+            KC.read_file(str(big))
+        self.assertEqual((str(e.exception), e.exception.size), (KC.TOO_LARGE, big.stat().st_size))
+
     def test_an_os_error_keeps_only_its_type(self):
         with self.assertRaises(KC.PictureRefused) as e:
             KC.read_file(str(Path(tempfile.gettempdir()) / f"no_such_{SECRET}.png"))
@@ -672,7 +718,8 @@ DIALOG_SCRIPT = r'''
 import json, os, sys
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 import threading
-from PySide6.QtCore import QDir, QStandardPaths, QTimer, QUrl
+from PySide6.QtCore import QDir, QFileInfo, QStandardPaths, QTimer, QUrl
+from PySide6.QtGui import QAbstractFileIconProvider
 from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QWidget
 from msbot.ui import keys_commands as KC
 def _watchdog():
@@ -692,7 +739,12 @@ def choose():
                 modality=d.windowModality().name, native=not d.testOption(QFileDialog.Option.DontUseNativeDialog),
                 read_only=d.testOption(QFileDialog.Option.ReadOnly), title=d.windowTitle(), filters=d.nameFilters(),
                 file_mode=d.fileMode().name, accept_mode=d.acceptMode().name, start=same(d.directory().absolutePath(),
-                folder), history=all(same(h, folder) for h in d.history()))   # none restored from earlier dialogs
+                folder), history=all(same(h, folder) for h in d.history()),   # none restored from earlier dialogs
+                icons_ours=d.iconProvider() is KC.icon_provider() is KC.icon_provider(),       # review M1: one, kept
+                no_icons=all(d.iconProvider().icon(x).isNull() for x in (QFileInfo(sys.executable), QFileInfo(pic),
+                             QFileInfo(folder), QAbstractFileIconProvider.IconType.File,
+                             QAbstractFileIconProvider.IconType.Folder, QAbstractFileIconProvider.IconType.Drive)),
+                no_symlinks=d.testOption(QFileDialog.Option.DontResolveSymlinks))
     seen["sidebar0"], seen["dialog"] = d.sidebarUrls(), d
     other = os.path.dirname(pic)                                                         # the user goes elsewhere,
     d.setSidebarUrls(d.sidebarUrls() + [QUrl.fromLocalFile(other)])                      # adds a place
@@ -731,12 +783,14 @@ class TestTheRealDialog(unittest.TestCase):
         self.assertTrue(line, r.stdout[-1500:] + r.stderr[-3000:])
         d = json.loads(line[-1][7:])
         self.assertEqual({k: d[k] for k in ("kind", "owner", "visible", "modal", "modality", "native", "read_only",
-                                            "title", "filters", "file_mode", "accept_mode", "start", "history")},
+                                            "title", "filters", "file_mode", "accept_mode", "start", "history",
+                                            "icons_ours", "no_icons", "no_symlinks")},
                          {"kind": "QFileDialog", "owner": True, "visible": True, "modal": True,
                           "modality": "ApplicationModal", "native": False, "read_only": True,
                           "title": "Choose a screenshot of the game's key settings",
                           "filters": ["Pictures (*.png *.jpg *.jpeg *.bmp)"], "file_mode": "ExistingFile",
-                          "accept_mode": "AcceptOpen", "start": True, "history": True})
+                          "accept_mode": "AcceptOpen", "start": True, "history": True,
+                          "icons_ours": True, "no_icons": True, "no_symlinks": True})
         self.assertTrue(d["pictures_folder"]); self.assertTrue(d["chosen"]); self.assertTrue(d["went_there"])
         self.assertEqual((d["after_history"], d["after_start"], d["after_sidebar"]), (True, True, True))
 

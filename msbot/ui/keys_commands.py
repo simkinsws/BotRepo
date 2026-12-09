@@ -50,6 +50,8 @@ the header's."""
 import base64
 import json
 import logging
+import os
+import stat
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -216,17 +218,27 @@ def display_copy(img):
 
 
 def read_file(path):
-    """The picture of a file the user chose: at most MAX_FILE_BYTES + 1 bytes read into RAM, then decode_picture.
-    -> (picture, bytes read). Raises PictureRefused; an OS error never carries the path out: only its type name is
-    kept, and the refusal is raised outside the handler (no exception chain)."""
-    data, err = None, None
+    """The picture of a file the user chose: the OPEN handle must be a regular file (review M2: a device, a pipe or a
+    directory is refused before any read) no larger than MAX_FILE_BYTES by its size; then at most MAX_FILE_BYTES + 1
+    bytes are read into RAM (the backstop: a file that grows after the check), then decode_picture. -> (picture, bytes
+    read). Raises PictureRefused; an OS error never carries the path out: only its type name is kept, and the refusal
+    is raised outside the handler (no exception chain)."""
+    data, err, early = None, None, None
     try:
         with open(path, "rb") as f:
-            data = f.read(MAX_FILE_BYTES + 1)
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                early = PictureRefused(UNREADABLE, cause="not a regular file")
+            elif st.st_size > MAX_FILE_BYTES:
+                early = PictureRefused(TOO_LARGE, size=st.st_size)
+            else:
+                data = f.read(MAX_FILE_BYTES + 1)
     except Exception as e:                                   # its text may hold the path: only the type is kept
         err = type(e).__name__
     if err is not None:
         raise PictureRefused(UNREADABLE, cause=err)
+    if early is not None:
+        raise early
     try:
         return decode_picture(data), len(data)
     except PictureRefused as e:
@@ -241,13 +253,34 @@ def pictures_folder():
     return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation) or QDir.homePath()
 
 
+_ICONS = []                              # the ONE no-icon provider (review M1): created once, never freed
+
+
+def icon_provider():
+    """The file dialog's icon provider (review M1, spec 9.4 MINOR-8): every icon is empty, so the widget dialog never
+    asks Windows for a file's icon (SHGetFileInfo), and no shell icon or overlay handler is loaded. A SUBCLASS: Qt's
+    plain QAbstractFileIconProvider still asks the platform theme for each file's own icon [measured, Qt 6.12.1]. Created
+    on first use (PySide6 is imported only then) and kept for the process: the dialog does not own it."""
+    if not _ICONS:
+        from PySide6.QtGui import QAbstractFileIconProvider, QIcon
+
+        class NoFileIcons(QAbstractFileIconProvider):
+            def icon(self, _what):
+                return QIcon()
+
+        _ICONS.append(NoFileIcons())
+    return _ICONS[0]
+
+
 def make_dialog(parent, start):
-    """THE file dialog (D-3 (b)): Qt's own widget dialog (DontUseNativeDialog, set first, as Qt requires), read-only (no
-    new folder, rename or delete), modal, owned by `parent` (the React shell window), one existing picture file, the
-    start folder `start`, no history."""
+    """THE file dialog (D-3 (b)): Qt's own widget dialog (DontUseNativeDialog, set first, as Qt requires) with no file
+    icons (icon_provider) and symbolic links / shortcuts not resolved, read-only (no new folder, rename or delete), modal,
+    owned by `parent` (the React shell window), one existing picture file, the start folder `start`, no history."""
     from PySide6.QtWidgets import QFileDialog
     d = QFileDialog(parent)
     d.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    d.setIconProvider(icon_provider())
+    d.setOption(QFileDialog.Option.DontResolveSymlinks, True)
     d.setOption(QFileDialog.Option.ReadOnly, True)
     d.setWindowTitle(DIALOG_TITLE)
     d.setNameFilter(DIALOG_FILTER)
