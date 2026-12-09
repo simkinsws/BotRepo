@@ -27,28 +27,52 @@
 .km-editor__side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 14px; margin-left: auto; }
 .km-editor__head[data-variant="wizard"] { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .km-editor__lead { flex: 1 1 320px; min-width: 0; margin: 0; font-size: var(--ds-fs-md); color: var(--ds-text-secondary); line-height: 1.45; }
-/* desktop (7.1, corrected): the keyboard is the widest element; "Selected key" fills the room under it and "The bot
-   presses" runs down the right beside both, so the whole inspector shows at 1440 x 900 without scrolling */
+/* desktop (7.1, corrected): the keyboard is the widest element; "Selected key" sits under it and "The bot presses"
+   runs down the right beside both, so the whole inspector shows at 1440 x 900 without scrolling. Owner visual polish V2
+   (2026-12-09, spec section 4): no stretched inspector panels; both cards are as tall as their content */
 .km-editor__grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 272px;
-  grid-template-areas: "board roles" "selected roles";
-  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "board roles"
+    "selected roles";
+  grid-template-rows: auto auto;
   gap: var(--ds-gap);
   align-items: start;
   min-width: 0;
 }
-.km-editor__grid > .km-board-card { grid-area: board; min-width: 0; }
-.km-editor__grid > .km-selected { grid-area: selected; min-width: 0; align-self: stretch; }
-.km-editor__grid > .km-roles { grid-area: roles; min-width: 0; align-self: stretch; }
+
+.km-editor__grid > .km-board-card {
+  grid-area: board;
+  min-width: 0;
+}
+
+.km-editor__grid > .km-selected {
+  grid-area: selected;
+  min-width: 0;
+  align-self: start;
+}
+
+.km-editor__grid > .km-roles {
+  grid-area: roles;
+  min-width: 0;
+  align-self: start;
+}
 .km-card-label { margin: 0; font-size: var(--ds-fs-card-title); font-weight: var(--ds-fw-semibold); line-height: 1.25; color: var(--ds-text-primary); }
+/* the page's ambient purple light (owner visual polish V2, spec section 3): a static page-specific token over the
+   host's own background; the application wallpaper and the global ambient are unchanged */
+.km-page {
+  background: var(--ds-km-page-ambient);
+}
 .km-page__panel--editor { padding-top: 14px; }
-/* the page fills the window's height, so the action bar always sits at the bottom (the two inspector cards take the
-   room left over) and never floats in the middle of a short page */
+/* the page fills the window's height, so the action bar always sits at the bottom and never floats in the middle of a
+   short page; the grid keeps its content height (V2: the inspector cards are not stretched into the room left over) */
 .km-page__panel--editor { display: flex; flex-direction: column; min-height: 100%; }
 .km-page__panel--editor > .km-editor { flex: 1 1 auto; display: flex; flex-direction: column; }
 .km-page__panel--editor .km-editor__main { flex: 1 1 auto; }
-.km-page__panel--editor .km-editor__grid { flex: 1 1 auto; }
+.km-page__panel--editor .km-editor__grid {
+  flex: 0 0 auto;
+}
 /* The action bar never covers content (owner rule, 2026-12-09). Where the host gives the editor a bounded height (the
    page; the wizard's Keys step), the editor fills it: its content scrolls in its own region (km-editor__body) and the
    bar sits under that region, outside it, so no content is ever behind the bar (at the first view or after scrolling).
@@ -117,10 +141,22 @@
 .km-board-card__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
 .km-board-skeleton { opacity: 0.45; pointer-events: none; }
 .km-keys-legend { margin-top: 14px; gap: 8px 16px; }
-/* desktop: larger caps and item art where the editor is wide (the compact layout keeps the shared key size) */
+/* desktop: larger caps and item art where the editor is wide (the compact layout keeps the shared key size); V2: the
+   item art is 24 px on desktop (spec section 5) */
 @container kmeditor (width >= 1000px) {
-  .km-editor__grid .km-board:not(.km-board--mini) .km-board-section { --key-row: calc(var(--ds-km-key-h) + 8px); }
-  .km-editor__grid .km-board:not(.km-board--mini) .km-key[data-assigned="true"] .km-key__icon { width: 22px; height: 22px; }
+  .km-editor__grid
+  .km-board:not(.km-board--mini)
+  .km-board-section {
+    --key-row: calc(var(--ds-km-key-h) + 8px);
+  }
+
+  .km-editor__grid
+  .km-board:not(.km-board--mini)
+  .km-key[data-assigned="true"]
+  .km-key__icon {
+    width: 24px;
+    height: 24px;
+  }
 }
 .km-legend-mark {
   display: inline-grid;

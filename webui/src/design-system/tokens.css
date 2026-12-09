@@ -512,3 +512,149 @@
   /* a category box (inspector group, bindings category): its edge and header band in the category colour */
   --ds-cat-box-shadow: inset 0 1px 0 rgba(var(--ds-cat-rgb), 0.22), 0 0 0 1px rgba(3, 4, 14, 0.45), 0 0 10px rgba(var(--ds-cat-rgb), 0.08);
 }
+
+/* Keyboard Mapping visual polish V2.
+   Scoped to the editor, including the wizard Keys step.
+   Existing global Design System defaults remain unchanged. */
+
+.ds-root.km-editor {
+  --ds-accent-sheen-lip:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.48),
+      rgba(255, 255, 255, 0.07)
+    );
+
+  --ds-card-border: #49477C;
+  --ds-card-border-top: #6D69A2;
+
+  --ds-card-bg:
+    radial-gradient(
+      120% 85% at 0% 0%,
+      rgba(124, 58, 237, 0.17),
+      transparent 62%
+    ),
+    radial-gradient(
+      100% 75% at 100% 0%,
+      rgba(67, 56, 202, 0.13),
+      transparent 70%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(18, 19, 48, 0.91) 0%,
+      rgba(11, 14, 37, 0.91) 48%,
+      rgba(8, 10, 29, 0.93) 100%
+    );
+
+  --ds-card-shadow:
+    inset 0 1px 0 rgba(202, 194, 255, 0.23),
+    inset 0 -18px 30px -24px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(3, 4, 14, 0.7),
+    0 3px 6px rgba(0, 0, 0, 0.32),
+    0 12px 28px rgba(0, 0, 0, 0.38);
+
+  --ds-popover-bg:
+    radial-gradient(
+      95% 75% at 0% 0%,
+      rgba(124, 58, 237, 0.19),
+      transparent 72%
+    ),
+    radial-gradient(
+      75% 65% at 100% 0%,
+      rgba(67, 56, 202, 0.15),
+      transparent 70%
+    ),
+    linear-gradient(
+      180deg,
+      #20213E 0%,
+      #171930 52%,
+      #101226 100%
+    );
+
+  --ds-dialog-shadow:
+    inset 0 1px 0 rgba(201, 188, 255, 0.23),
+    0 18px 60px rgba(0, 0, 0, 0.64),
+    0 0 20px rgba(168, 85, 247, 0.22);
+
+  --ds-btn-secondary-bg:
+    linear-gradient(
+      180deg,
+      #333650 0%,
+      #24263F 30%,
+      #191B34 58%,
+      #111329 100%
+    );
+
+  --ds-btn-secondary-bg-hover:
+    linear-gradient(
+      180deg,
+      #3C405F 0%,
+      #2B2E4D 30%,
+      #20233E 58%,
+      #181B35 100%
+    );
+
+  --ds-btn-secondary-shadow:
+    inset 0 1px 0 rgba(235, 230, 255, 0.31),
+    inset 0 0 0 1px rgba(168, 155, 230, 0.16),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.35),
+    0 0 0 1px rgba(3, 4, 14, 0.32),
+    0 2px 6px rgba(0, 0, 0, 0.38);
+
+  --ds-btn-sheen:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.19) 0%,
+      rgba(255, 255, 255, 0.06) 40%,
+      rgba(255, 255, 255, 0.012) 100%
+    );
+
+  --ds-km-key-bg:
+    linear-gradient(
+      180deg,
+      #30324B 0%,
+      #22243D 25%,
+      #17192E 60%,
+      #0B0D20 100%
+    );
+
+  --ds-km-key-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -3px 0 rgba(4, 5, 16, 0.66),
+    inset 0 -4px 6px -2px rgba(0, 0, 0, 0.42),
+    0 2px 0 rgba(2, 3, 10, 0.8),
+    0 3px 5px rgba(0, 0, 0, 0.35);
+
+  --ds-km-key-sheen:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.20) 0%,
+      rgba(255, 255, 255, 0.065) 48%,
+      rgba(255, 255, 255, 0.005) 100%
+    );
+
+  --ds-km-key-tint: 0.21;
+  --ds-km-key-glow: 0.43;
+}
+
+/* New page-specific token.
+   This does not change the existing global ambient background. */
+
+:root {
+  --ds-km-page-ambient:
+    radial-gradient(
+      62% 40% at 46% 0%,
+      rgba(84, 54, 212, 0.16),
+      transparent 76%
+    ),
+    radial-gradient(
+      48% 60% at 99% 92%,
+      rgba(106, 36, 196, 0.20),
+      transparent 78%
+    ),
+    radial-gradient(
+      40% 50% at 0% 100%,
+      rgba(124, 45, 230, 0.15),
+      transparent 78%
+    );
+}
