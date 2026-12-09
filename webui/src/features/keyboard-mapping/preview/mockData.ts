@@ -154,18 +154,25 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
 
 // ------------------------------------------------------------------------------------------------ mock pictures
 export type MockPicture = "ok" | "other-scale" | "refused";
-export const GAME_NOT_CONNECTED = "The bot is not connected to the game. Open the game and your map in MS Farm Bot, then try again.";
-export const FILE_REFUSED = "This file is not a PNG, JPEG or BMP picture. Choose a screenshot of the game's key settings window.";
+/** two of the bot's refusal reasons, as Python sends them (C-7 contract) */
+export const GAME_NOT_CONNECTED = "the bot has no current game picture";
+export const FILE_REFUSED = "not a PNG, JPEG or BMP picture";
 export const OTHER_SCALE = "Suggestions need a screenshot at the game's normal size.";
+/** the bot's Level 1 notice in this version (C-7 contract) */
+export const LEVEL1_NOTICE = "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture.";
+/** the labels as Python words them (C-7 contract: never a file name or path) */
+export const MOCK_GAME_LABEL = "Game window, 14:05:09 (mock picture)";
+export const mockFileLabel = (w: number, h: number) => `Screenshot file, ${w} x ${h} (mock picture)`;
 
+/** a mock picture: no image (the preview's frame shows its stand-in, preview/MockPicture.tsx) */
 export function mockPicture(source: "game" | "file", page: KeysPageData, file: MockPicture): PictureResult {
   if (source === "game") {
-    return page.connected ? { ok: true, label: "Game window, 800 × 600 (mock picture)", cells: MOCK_SCAN, notice: null }
+    return page.connected ? { ok: true, label: MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: MOCK_SCAN, notice: null }
       : { ok: false, error: GAME_NOT_CONNECTED };
   }
   if (file === "refused") return { ok: false, error: FILE_REFUSED };
-  if (file === "other-scale") return { ok: true, label: "key_settings.png, 1600 × 1200 (mock picture)", cells: null, notice: OTHER_SCALE };
-  return { ok: true, label: "key_settings.png, 800 × 600 (mock picture)", cells: MOCK_SCAN, notice: null };
+  if (file === "other-scale") return { ok: true, label: mockFileLabel(1600, 1200), image: null, width: 1600, height: 1200, cells: null, notice: OTHER_SCALE };
+  return { ok: true, label: mockFileLabel(800, 600), image: null, width: 800, height: 600, cells: MOCK_SCAN, notice: null };
 }
 
 const wait = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
@@ -189,5 +196,6 @@ export function createMockBackend(opts: { save: () => MockSave; file: () => Mock
     async capture() { await wait(500); return mockPicture("game", opts.page(), opts.file()); },
     async importFile() { await wait(500); return mockPicture("file", opts.page(), opts.file()); },
     drop() { /* the mock holds no picture */ },
+    cleared() { return () => undefined; },   // the mock never clears one
   };
 }

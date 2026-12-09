@@ -165,13 +165,8 @@ test("loading: keys.catalog then keys.state, each answered by its push; a refusa
   // a push that arrives with a refused reply is not taken
   const refused = fakeIo(() => ({ push: [W.STATE_CHANNEL, statePush()], reply: { ok: false, detail: "a question is open - answer it first" } }));
   assert.deepEqual(await RB.request(refused.io, W.STATE_CMD, W.STATE_CHANNEL, 10000), { ok: false, detail: "a question is open - answer it first" });
-  // Import from the game is not part of this version: the backend says so (MAJOR-1: the button is disabled, the dialog
-  // cannot open) and both sources refuse too, nothing is captured
-  const b = RB.realBackend(ok.io);
-  assert.equal(b.importAvailable, false);
-  assert.deepEqual(await b.capture(), { ok: false, error: RB.IMPORT_UNAVAILABLE });
-  assert.deepEqual(await b.importFile(), { ok: false, error: RB.IMPORT_UNAVAILABLE });
-  assert.match(RB.IMPORT_UNAVAILABLE, /^Import from the game is not available in this version yet\./);
+  // Import from the game (C-7): the real backend offers it; its exchange is tested in keyboard-mapping-import.test.ts
+  assert.equal(RB.realBackend(ok.io).importAvailable, true);
 });
 
 test("loading refused: the bridge's 'open a map first' is said in the keys' own words; other refusals as they are (NIT)", () => {

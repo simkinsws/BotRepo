@@ -1,10 +1,12 @@
-/* "Import keys from the game" (spec revision 3, 9.1 / 9.4). Prepare, then ONE picture from one of two sources:
-   "Use the game window now" (the picture the bot holds) or "Open a screenshot file..." (Python opens the Windows Open
-   dialog: the page has NO file input, no drop and no paste). Then Review (Level 2 suggestions: Found / Check / Empty /
-   Not applied, bot keys found only from items that suggest a role, never pre-selected) or Level 1 (the picture beside
-   the keyboard, items chosen with the picker). "Apply to keys" changes the DRAFT only; Save writes it. Cancel drops the
-   picture. PREVIEW: the pictures are mock results; no recognition runs and no game image is shown. */
-import { useMemo, useState, type ReactNode } from "react";
+/* "Import keys from the game" (spec revision 3.3, 9.1 / 9.4; C-7 contract "Page"). Prepare, then ONE picture from one
+   of two sources: "Use the game window now" (the picture the bot holds) or "Open a screenshot file..." (Python opens its
+   own Open dialog: the page has NO file input, no drop and no paste). Then Review (Level 2 suggestions: Found / Check /
+   Empty / Not applied, bot keys found only from items that suggest a role, never pre-selected; C-9, not in this
+   version) or Level 1 (the picture beside the keyboard, items chosen with the picker). "Apply to keys" changes the
+   DRAFT only; Save writes it. Closing the dialog (Cancel, Apply, its own close) drops the picture (keysPageStore). The
+   picture is the bot's display copy (a data URL pushed by Python), never read from a file by the page. No recognition
+   runs. */
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft, CircleAlert, CircleCheck, CircleX, Eraser, FileImage, Hourglass, Info, ListChecks, Maximize2, Minimize2, MonitorDot, Search,
   type LucideIcon,
@@ -18,7 +20,7 @@ import { RESERVED_CODE, checkDraft, codeText, diffKeys, keyViews } from "../stat
 import { type CatalogItem, itemsById } from "../state/itemCatalog";
 import { KEYS } from "../state/keyboardLayout";
 import { type ImportRow, type ImportReview, countLine, countReview, pendingApply, visibleRows } from "../state/keysImport";
-import type { ImportState } from "../state/keysPage";
+import type { ImportPicture, ImportState } from "../state/keysPage";
 import { useKeys } from "../state/keysPageStore";
 import { type BoardKey, KeyboardBoard } from "../components/KeyboardBoard";
 import { ItemPicker } from "../components/ItemPicker";
@@ -37,8 +39,9 @@ function Steps({ at }: { at: number }) {
   );
 }
 
-/** a CSS-drawn placeholder for the owner's example pictures (A-7): never a game image. Large enough to see what makes
-    the picture right or wrong; the verdict is a lit mark on the picture and the first word of the caption. */
+/** a CSS-drawn schematic example until the owner's example pictures (A-7): never a game image; its texts are real
+    guidance. Large enough to see what makes the picture right or wrong; the verdict is a lit mark on the picture and
+    the first word of the caption. */
 function Example({ good }: { good: boolean }) {
   const Mark = good ? CircleCheck : CircleX;
   return (
@@ -74,22 +77,38 @@ function Source({ icon: Icon, title, sub, busyText, busy, disabled, onClick }: {
   );
 }
 
-/** the picture: a display copy in the product; here a mock drawn from the board (no picture exists). "Enlarge" gives
-    it the dialog's whole width (the keyboard or the review moves below it). */
-function Picture({ label, keys }: { label: string; keys: ReadonlyMap<string, BoardKey> }) {
+/** What the picture frame shows for a picture without an image: provided by the PREVIEW only (its mock backend holds no
+    picture; preview/main.tsx). The app never provides it: a picture without an image shows an empty frame there. */
+export interface PictureStandIn {
+  /** a note after the frame's name */
+  note: string;
+  /** the frame's content, from the board's keys (the review's results when there is a review) */
+  render: (keys: ReadonlyMap<string, BoardKey>) => ReactNode;
+}
+export const PictureStandInContext = createContext<PictureStandIn | null>(null);
+
+/** The picture in the existing picture frame (its class names are the page stylesheet's): the bot's display copy as an
+    <img> with its alt text and the held picture's width / height (the base stylesheet keeps an image inside its box at
+    its own proportions). Not draggable: the picture never leaves the page. "Enlarge" gives it the dialog's whole width
+    (the keyboard or the review moves below it). */
+function Picture({ picture, keys }: { picture: ImportPicture | null; keys: ReadonlyMap<string, BoardKey> }) {
   const [big, setBig] = useState(false);
+  const standIn = useContext(PictureStandInContext);
+  const image = picture?.image ?? null;
+  const note = !image && standIn ? standIn.note : null;
   return (
     <figure className="km-mock-pic" data-big={big ? "true" : undefined}>
       <div className="km-mock-pic__frame">
         <div className="km-mock-pic__bar">
-          <span className="km-mock-pic__name">Key settings <span>(mock picture)</span></span>
+          <span className="km-mock-pic__name">{note ? <>Key settings <span>{note}</span></> : "Key settings"}</span>
           <Button size="sm" variant="ghost" icon={big ? Minimize2 : Maximize2} aria-pressed={big} onClick={() => setBig(!big)}>
             {big ? "Smaller" : "Enlarge"}
           </Button>
         </div>
-        <KeyboardBoard variant="mini" keys={keys} sections={["main", "nav"]} label="Mock picture of the game's key settings window" />
+        {image ? <img src={image} width={picture!.width} height={picture!.height} alt="Your picture of the game's key settings window" draggable={false} />
+          : standIn?.render(keys)}
       </div>
-      <figcaption><span className="km-mock-pic__label">{label}</span></figcaption>
+      <figcaption><span className="km-mock-pic__label">{picture?.label ?? ""}</span></figcaption>
     </figure>
   );
 }
@@ -105,14 +124,18 @@ function pictureKeys(review: ImportReview | null, ids: Map<string, CatalogItem>)
   }));
 }
 
+/** a refusal reason as sent ("stop farming first") after its title: "No game picture: stop farming first." */
+const reasonText = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 function SourceStep({ im }: { im: ImportState }) {
   const { picture } = useKeys();
   const busy = im.busy;
-  // the menu path (A-6) and the real example pictures (A-7) are the owner's: the drawings stand in for them
+  // the owner's menu path (A-6) is not available yet: the text names no path. The two drawings are schematic (no game
+  // image, no placeholder or mock wording) until the owner's example pictures (A-7) replace them.
   return (
     <>
-      <Steps at={busy ? 1 : 0} />
-      <p className="km-import__lead">In the game, open the key settings window and keep all of it visible.</p>
+      <Steps at={busy || im.cleared ? 1 : 0} />
+      <p className="km-import__lead">In the game, open the key settings window. Keep the whole window visible.</p>
       <div className="km-examples">
         <Example good />
         <Example good={false} />
@@ -123,9 +146,10 @@ function SourceStep({ im }: { im: ImportState }) {
         <Source icon={FileImage} title="Open a screenshot file…" sub="PNG, JPEG or BMP, up to 20 MB" busyText="Waiting for the file…"
           busy={busy === "file"} disabled={!!busy} onClick={() => picture("file")} />
       </div>
+      {im.cleared && <AlertBanner tone="info" icon={Info} role="status"><span>{im.cleared}</span></AlertBanner>}
       {im.error && (
         <AlertBanner icon={CircleAlert} role="alert">
-          <span><span className="km-banner__title">{im.error.source === "game" ? "No game picture" : "File not used"}. </span>{im.error.text}</span>
+          <span><span className="km-banner__title">{im.error.source === "game" ? "No game picture" : "File not used"}: </span>{reasonText(im.error.text)}</span>
         </AlertBanner>
       )}
       <p className="km-meta">The picture stays in memory and is dropped when you close this dialog.</p>
@@ -180,7 +204,7 @@ function ReviewStep({ im }: { im: ImportState }) {
       <Steps at={2} />
       <p className="km-import__count"><ListChecks aria-hidden="true" />{countLine(countReview(review))}</p>
       <div className="km-import__review">
-        <Picture label={im.picture?.label ?? ""} keys={keys} />
+        <Picture picture={im.picture} keys={keys} />
         <div className="km-import__rows">
           {review.roles.length > 0 && (
             <section className="km-isec" aria-labelledby="km-isec-roles">
@@ -235,7 +259,7 @@ function Level1Step({ im }: { im: ImportState }) {
       {/* the picture beside the keyboard's main block; the navigation keys and the keypad open on request (the shared
           expandable sections), so the dialog's footer stays in view */}
       <div className="km-import__level1">
-        <Picture label={im.picture?.label ?? ""} keys={plain} />
+        <Picture picture={im.picture} keys={plain} />
         <div className="km-import__board">
           <KeyboardBoard keys={views} selected={sel} onSelect={(code) => dispatch({ type: "import/select", code })} label="Keys: select one to choose its item" />
           <div className="km-import__pick">

@@ -1,0 +1,456 @@
+/* Keyboard Mapping C-7, the page side of Import (KM_IMPORT_C7_CONTRACT.md "Page"; spec revision 3.3, 9.1 / 9.2 / 9.4):
+   - the real backend over a FAKE bridge: keys.capture / keys.import_file / keys.import_drop with args exactly {}, the
+     `keys_import` push correlated by kind, source and seq, the 5 s picture wait after capture's ok:true, no time limit
+     for the file, the bot's refusal reasons as sent, only PNG / JPEG data URLs shown, `cleared` forwarding;
+   - the reducer: `cleared` while a picture is shown -> "Choose the picture" with the contract's text;
+   - the import flow (the provider's effects without React): drop on Cancel, Apply, the dialog's close and unmount,
+     stale results;
+   - the dialog rendered over the real backend: the Prepare text, the real picture as an <img>, no mock picture or text
+     in the app, the refusal and cleared texts; the mock stand-in only with the preview's provider.
+   No bridge, no Python process, no key, no file. Run: npm test. */
+import "./keyboard-mapping.resolve.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const RB = await import("../src/features/keyboard-mapping/state/realBindings.ts");
+const P = await import("../src/features/keyboard-mapping/state/keysPage.ts");
+const F = await import("../src/features/keyboard-mapping/state/importFlow.ts");
+const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
+const M = await import("../src/features/keyboard-mapping/preview/mockData.ts");
+
+type Reply = { ok: boolean; detail: string };
+type Step = { push?: unknown[]; reply: Reply | null };
+const OK: Reply = { ok: true, detail: "ok" };
+/** a real 1 x 1 PNG */
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const NOTICE = "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture.";
+const pic = (seq: number, source = "game", extra: Record<string, unknown> = {}) => ({ kind: "picture", seq, source,
+  label: source === "game" ? "Game window, 14:05:09" : "Screenshot file, 1600 x 1200", width: 1600, height: 1200, image: PNG, notice: NOTICE, ...extra });
+const flush = () => new Promise<void>((r) => setImmediate(r));
+
+/** A fake bridge: each send is answered by `respond` (pushes on keys_import first, then the reply, as Python does; a null
+    reply stays pending until `reply()`); `push` delivers a keys_import message at any time; every send is recorded. */
+function fakeIo() {
+  const subs = new Map<string, Set<(p: unknown) => void>>();
+  const sent: { cmd: string; args: Record<string, unknown>; timeoutMs: number }[] = [];
+  const pending: ((r: Reply) => void)[] = [];
+  const push = (p: unknown) => { for (const cb of [...(subs.get(RB.IMPORT_CHANNEL) ?? [])]) cb(p); };
+  const f = {
+    respond: (_cmd: string): Step => ({ reply: OK }),
+    sent, push,
+    listeners: () => subs.get(RB.IMPORT_CHANNEL)?.size ?? 0,
+    reply: (r: Reply) => pending.shift()!(r),
+    io: {
+      subscribe(channel: string, cb: (p: unknown) => void) {
+        if (!subs.has(channel)) subs.set(channel, new Set());
+        subs.get(channel)!.add(cb);
+        return () => { subs.get(channel)?.delete(cb); };
+      },
+      send(cmd: string, args: Record<string, unknown>, timeoutMs: number): Promise<Reply> {
+        sent.push({ cmd, args, timeoutMs });
+        const s = f.respond(cmd);
+        for (const p of s.push ?? []) push(p);
+        return s.reply ? Promise.resolve(s.reply) : new Promise<Reply>((res) => pending.push(res));
+      },
+    },
+  };
+  return f;
+}
+/** a promise's value once settled, else "pending" */
+function watch<T>(p: Promise<T>) { const w = { v: "pending" as T | "pending" }; void p.then((x) => { w.v = x; }); return w; }
+
+// ------------------------------------------------------------------------------------------------ the real backend
+test("realBackend offers Import; capture sends keys.capture with args exactly {} and takes the picture pushed before its reply", async () => {
+  const f = fakeIo();
+  f.respond = () => ({ push: [pic(1)], reply: { ok: true, detail: "picture held" } });
+  const b = RB.realBackend(f.io);
+  assert.equal(b.importAvailable, true);
+  assert.deepEqual(await b.capture(), { ok: true, label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, cells: null, notice: NOTICE });
+  assert.deepEqual(f.sent, [{ cmd: "keys.capture", args: {}, timeoutMs: RB.IMPORT_REPLY_MS }]);
+  assert.equal(Object.keys(f.sent[0].args).length, 0);
+  assert.equal(f.listeners(), 0);                                             // nothing left subscribed
+  // no notice pushed: none shown (Level 1's own words); cells are never taken from a push (no scan in C-7)
+  f.respond = () => ({ push: [pic(2, "game", { notice: undefined, cells: [{ code: "KeyQ", status: "found", item: "haste" }] })], reply: OK });
+  const r = await b.capture();
+  assert.ok(r.ok);
+  if (r.ok) { assert.equal(r.notice, null); assert.equal(r.cells, null); }
+});
+
+test("capture: after ok:true the picture may still come, within 5 s; none in 5 s is the page's error; nothing stays subscribed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  const late = watch(b.capture());
+  await flush();
+  t.mock.timers.tick(4_900); await flush();
+  assert.equal(late.v, "pending");
+  f.push(pic(3)); await flush();
+  assert.equal((late.v as { ok: boolean }).ok, true);
+  const none = watch(b.capture());
+  await flush();
+  t.mock.timers.tick(RB.PICTURE_WAIT_MS - 1); await flush();
+  assert.equal(none.v, "pending");
+  t.mock.timers.tick(1); await flush();
+  assert.deepEqual(none.v, { ok: false, error: RB.PICTURE_LATE });
+  assert.equal(f.listeners(), 0);
+  assert.equal(RB.PICTURE_WAIT_MS, 5000);
+});
+
+test("the bot's refusal reasons are the page's texts as sent; a picture pushed with a refusal is not taken", async () => {
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  for (const reason of ["stop farming first", "the bot has no current game picture", "answer the open question first", "open a map first"]) {
+    f.respond = () => ({ push: [pic(f.sent.length + 10)], reply: { ok: false, detail: reason } });
+    assert.deepEqual(await b.capture(), { ok: false, error: reason });
+  }
+  for (const reason of ["stop farming first", "another file dialog is open", "answer the open question first"]) {
+    f.respond = () => ({ reply: { ok: false, detail: reason } });
+    assert.deepEqual(await b.importFile(), { ok: false, error: reason });
+  }
+  // the bridge's own "no reply" is a refusal too
+  f.respond = () => ({ reply: { ok: false, detail: "no reply from the app" } });
+  assert.deepEqual(await b.capture(), { ok: false, error: "no reply from the app" });
+  assert.equal(f.listeners(), 0);
+});
+
+test("correlation: the other source, an older seq, a message without seq or kind are not taken", async () => {
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  const off = b.cleared(() => undefined);                                     // the provider's listener: it sees every seq
+  f.push({ kind: "cleared", seq: 7, reason: "dropped" });
+  f.respond = () => ({ push: [
+    pic(6, "game", { label: "older" }), pic(7, "game", { label: "same seq" }), pic(8, "file", { label: "the file's" }),
+    { kind: "picture", seq: "9", source: "game", label: "seq not an integer", width: 1, height: 1, image: PNG },
+    { seq: 9, source: "game", label: "no kind" }, { kind: "picture", seq: 9, label: "no source", width: 1, height: 1, image: PNG },
+    pic(10, "game", { label: "this one" }), pic(11, "game", { label: "after it" }),
+  ], reply: OK });
+  const r = await b.capture();
+  assert.ok(r.ok);
+  if (r.ok) assert.equal(r.label, "this one");
+  off();
+  // a file wait ignores a game picture, a cleared and an older message, and settles on the first file outcome
+  f.respond = () => ({ reply: OK });
+  const w = watch(b.importFile());
+  await flush();
+  f.push(pic(12, "game")); f.push({ kind: "cleared", seq: 13, reason: "map" }); f.push({ kind: "cancelled", seq: 5 });
+  f.push({ kind: "refused", seq: 14, source: "game", error: "x" });
+  await flush();
+  assert.equal(w.v, "pending");
+  f.push(pic(15, "file")); f.push({ kind: "cancelled", seq: 16 });
+  await flush();
+  assert.equal((w.v as { label: string }).label, "Screenshot file, 1600 x 1200");
+  assert.equal(f.listeners(), 0);
+});
+
+test("only a PNG or JPEG data URL with a size and a label is shown; anything else is the page's 'could not be shown'", async () => {
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  const JPEG = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+  let seq = 0;
+  f.respond = () => ({ push: [pic(++seq, "game", { image: JPEG })], reply: OK });
+  assert.equal(((await b.capture()) as { image: string }).image, JPEG);
+  for (const bad of [{ image: "http://example.invalid/x.png" }, { image: "data:image/svg+xml;base64,PHN2Zz4=" }, { image: "javascript:alert(1)" },
+    { image: "data:image/png;base64,abc def" }, { image: `${PNG}"><script>` }, { image: "data:image/png,raw" }, { image: null }, { image: 7 },
+    { width: 0 }, { height: "600" }, { width: 1.5 }, { label: "" }, { label: null }]) {
+    f.respond = () => ({ push: [pic(++seq, "game", bad)], reply: OK });
+    assert.deepEqual(await b.capture(), { ok: false, error: RB.PICTURE_UNUSABLE }, JSON.stringify(bad));
+  }
+});
+
+test("importFile sends keys.import_file {}; after ok:true it waits with NO time limit for picture / cancelled / refused", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  let seq = 100;
+  const one = async (outcome: unknown) => {
+    const w = watch(b.importFile());
+    await flush();
+    t.mock.timers.tick(3_600_000); await flush();                               // an hour in the dialog: still waiting
+    assert.equal(w.v, "pending");
+    f.push(outcome); await flush();
+    return w.v;
+  };
+  assert.deepEqual(await one({ kind: "cancelled", seq: ++seq }), { ok: false, cancelled: true });
+  for (const reason of ["stop farming first", "answer the open question first", "the file is too large (over 20 MB)", "not a PNG, JPEG or BMP picture",
+    "the picture is too small or too large (400 x 300 to 4096 x 4096)", "the picture could not be read"]) {
+    assert.deepEqual(await one({ kind: "refused", seq: ++seq, source: "file", error: reason }), { ok: false, error: reason });
+  }
+  assert.deepEqual(await one({ kind: "refused", seq: ++seq, source: "file" }), { ok: false, error: RB.FILE_NOT_USED });
+  assert.deepEqual(await one(pic(++seq, "file")), { ok: true, label: "Screenshot file, 1600 x 1200", image: PNG, width: 1600, height: 1200, cells: null, notice: NOTICE });
+  assert.ok(f.sent.every((s) => s.cmd === "keys.import_file" && Object.keys(s.args).length === 0 && s.timeoutMs === RB.IMPORT_REPLY_MS));
+  assert.equal(f.listeners(), 0);
+});
+
+test("drop sends keys.import_drop {}; `cleared` reaches the page only for the picture this backend gave it, not after its own drop", async () => {
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  const got: string[] = [];
+  const off = b.cleared((r) => got.push(r));
+  f.push({ kind: "cleared", seq: 1, reason: "timeout" });                       // no picture given yet
+  let seq = 1;
+  f.respond = (cmd) => (cmd === RB.CAPTURE_CMD ? { push: [pic(++seq)], reply: OK } : { reply: OK });
+  await b.capture();                                                            // seq 2
+  f.push({ kind: "cleared", seq: ++seq, reason: "timeout" });                   // 3: cleared
+  f.push({ kind: "cleared", seq: ++seq, reason: "map" });                       // 4: nothing shown any more
+  assert.deepEqual(got, ["timeout"]);
+  await b.capture();                                                            // 5
+  b.drop();
+  assert.deepEqual(f.sent.at(-1), { cmd: "keys.import_drop", args: {}, timeoutMs: RB.IMPORT_REPLY_MS });
+  f.push({ kind: "cleared", seq: 6, reason: "dropped" });                       // its own drop: the dialog is gone already
+  seq = 6;
+  await b.capture();                                                            // 7
+  f.push({ kind: "cleared", seq: 6, reason: "dropped" });                       // older than the picture shown
+  f.push({ kind: "cleared", seq: 8, reason: "map" });
+  f.push({ kind: "cleared", seq: 9, reason: "odd" });
+  assert.deepEqual(got, ["timeout", "map"]);
+  off();
+  assert.equal(f.listeners(), 0);
+});
+
+// ------------------------------------------------------------------------------------------------ the reducer
+const start = (page = M.MOCK_PAGE) => P.initialKeysState(page, M.MOCK_SAVED, M.MOCK_RECEIVED);
+const PICTURE = { type: "import/picture", source: "game", label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, cells: null, notice: NOTICE } as const;
+const run = (s: ReturnType<typeof start>, ...a: Parameters<typeof P.keysReducer>[1][]) => a.reduce(P.keysReducer, s);
+
+test("reducer: the picture with its image and size; Level 1 starts from the draft (nothing pre-selected); cleared -> 'Choose the picture'", () => {
+  let s = run(start(), { type: "import/open" }, PICTURE);
+  assert.deepEqual(s.importing!.picture, { source: "game", label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200 });
+  assert.equal(s.importing!.step, "level1");
+  assert.equal(s.importing!.review, null);
+  assert.deepEqual(s.importing!.items, s.draft.items);                          // the draft's own labels, nothing added
+  assert.equal(s.importing!.selected, null);
+  s = run(s, { type: "item", target: "import", code: "KeyQ", id: "haste" }, { type: "picker/open", target: "import", code: "KeyW" });
+  const before = s.draft;
+  const c = P.keysReducer(s, { type: "import/cleared", reason: "timeout" });
+  assert.equal(c.importing!.step, "source");
+  assert.equal(c.importing!.picture, null);                                     // the page's copy is gone
+  assert.deepEqual(c.importing!.items, {});
+  assert.equal(c.importing!.cleared, "The picture was cleared (it was kept for 10 minutes). Choose it again.");
+  assert.equal(c.picker, null);
+  assert.equal(c.draft, before);                                                // nothing applied
+  for (const [reason, words] of [["dropped", "it was dropped"], ["map", "the map changed"], ["timeout", "it was kept for 10 minutes"],
+    ["", "by the bot"], ["constructor", "by the bot"]]) {
+    assert.equal(P.clearedText(reason), `The picture was cleared (${words}). Choose it again.`);
+  }
+  // a new source clears the message, as does an error
+  assert.equal(P.keysReducer(c, { type: "import/busy", source: "file" }).importing!.cleared, null);
+  assert.equal(P.keysReducer(c, { type: "import/error", source: "file", error: "x" }).importing!.cleared, null);
+});
+
+test("reducer: `cleared` with no picture shown changes nothing (source step, busy, no dialog)", () => {
+  const open = P.keysReducer(start(), { type: "import/open" });
+  assert.equal(P.keysReducer(open, { type: "import/cleared", reason: "map" }), open);
+  const busy = P.keysReducer(open, { type: "import/busy", source: "game" });
+  assert.equal(P.keysReducer(busy, { type: "import/cleared", reason: "map" }), busy);
+  const none = start();
+  assert.equal(P.keysReducer(none, { type: "import/cleared", reason: "map" }), none);
+  const back = run(start(), { type: "import/open" }, PICTURE, { type: "import/back" });
+  assert.equal(P.keysReducer(back, { type: "import/cleared", reason: "map" }), back);
+});
+
+// ------------------------------------------------------------------------------------------------ the import flow
+/** a backend whose two sources wait for the test; drop and the cleared listener are counted */
+function fakeBackend() {
+  const calls = { drop: 0, capture: 0, file: 0 };
+  const open: ((r: unknown) => void)[] = [];
+  let listener: ((reason: string) => void) | null = null;
+  const backend = {
+    importAvailable: true,
+    save: async () => null, state: async () => null,
+    capture: () => { calls.capture++; return new Promise((r) => open.push(r)); },
+    importFile: () => { calls.file++; return new Promise((r) => open.push(r)); },
+    drop: () => { calls.drop++; },
+    cleared: (cb: (reason: string) => void) => { listener = cb; return () => { listener = null; }; },
+  };
+  return { backend, calls, settle: (r: unknown) => open.shift()!(r), clear: (reason: string) => listener?.(reason), listening: () => listener !== null };
+}
+const SHOT = { ok: true, label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, cells: null, notice: NOTICE };
+
+/** KeysPageProvider without React: its reducer, and its two effects (flow.open after every change; listen / left) */
+function host(page = M.MOCK_PAGE) {
+  const fb = fakeBackend();
+  let s = start(page);
+  const flow = F.createImportFlow(fb.backend as never, (a) => { s = P.keysReducer(s, a); flow.open(s.importing !== null); }, () => s);
+  flow.open(s.importing !== null);
+  const off = flow.listen();
+  const dispatch = (a: Parameters<typeof P.keysReducer>[1]) => { s = P.keysReducer(s, a); flow.open(s.importing !== null); };
+  return { ...fb, flow, dispatch, get s() { return s; }, set s(v) { s = v; }, unmount: () => { off(); flow.left(); } };
+}
+
+test("flow: Cancel drops the picture once and changes nothing; the busy state's Cancel too", async () => {
+  const h = host();
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  assert.equal(h.s.importing!.busy, "game");
+  h.settle(SHOT); await flush();
+  assert.equal(h.s.importing!.picture!.image, PNG);
+  assert.equal(h.calls.drop, 0);
+  h.dispatch({ type: "import/cancel" });                                      // closeImport(false): Cancel, the X, Escape
+  assert.equal(h.s.importing, null);
+  assert.equal(h.calls.drop, 1);
+  assert.ok(K.sameKeys(h.s.draft, M.MOCK_SAVED));
+  // Cancel while the file dialog is still open (busy): dropped too; the late picture is not shown and is dropped again
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("file");
+  assert.equal(h.s.importing!.busy, "file");
+  h.dispatch({ type: "import/cancel" });
+  assert.equal(h.calls.drop, 2);
+  h.settle(SHOT); await flush();
+  assert.equal(h.s.importing, null);
+  assert.equal(h.calls.drop, 3);
+});
+
+test("flow: Apply changes the DRAFT only and drops the picture; an Apply refused while editing is blocked keeps both", async () => {
+  const h = host();
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("file");
+  h.settle({ ...SHOT, label: "Screenshot file, 1600 x 1200" }); await flush();
+  h.dispatch({ type: "item", target: "import", code: "KeyQ", id: "haste" });
+  h.dispatch({ type: "item", target: "import", code: "F12", id: "haste" });   // F12 never gets a label
+  h.dispatch({ type: "import/apply" });
+  assert.equal(h.s.importing, null);
+  assert.equal(h.calls.drop, 1);
+  assert.equal(h.s.draft.items.KeyQ, "haste");
+  assert.equal(h.s.draft.items.F12, undefined);
+  assert.equal(h.s.saved, M.MOCK_SAVED);                                       // nothing saved: Save writes
+  assert.deepEqual([h.s.draft.attack_key, h.s.draft.hp_potion_key], [M.MOCK_SAVED.attack_key, M.MOCK_SAVED.hp_potion_key]);
+  // a run started meanwhile: Apply is refused by the reducer, the dialog and its picture stay, nothing is dropped
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle(SHOT); await flush();
+  h.dispatch({ type: "page", page: { running: true } });
+  h.dispatch({ type: "import/apply" });
+  assert.notEqual(h.s.importing, null);
+  assert.equal(h.calls.drop, 1);
+});
+
+test("flow: leaving the editor with the dialog open drops the picture; with it closed, nothing; a result after leaving is dropped", async () => {
+  const h = host();
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle(SHOT); await flush();
+  h.unmount();
+  assert.equal(h.calls.drop, 1);
+  assert.equal(h.listening(), false);                                          // the cleared listener is gone
+  const closed = host();
+  closed.dispatch({ type: "import/open" });
+  closed.dispatch({ type: "import/cancel" });
+  closed.unmount();
+  assert.equal(closed.calls.drop, 1);                                          // the Cancel's only
+  const away = host();
+  away.dispatch({ type: "import/open" });
+  away.flow.picture("file");
+  away.unmount();
+  assert.equal(away.calls.drop, 1);
+  away.settle(SHOT); await flush();
+  assert.equal(away.calls.drop, 2);
+});
+
+test("flow: a stale result never reaches a new dialog; cancelled -> idle; a refusal -> its error; cleared -> 'Choose the picture'", async () => {
+  const h = host();
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.dispatch({ type: "import/cancel" });
+  h.dispatch({ type: "import/open" });                                         // a new dialog, nothing chosen yet
+  h.settle(SHOT); await flush();
+  assert.equal(h.s.importing!.picture, null);                                  // not shown in the new dialog
+  assert.equal(h.calls.drop, 1);                                               // the new dialog's close drops it
+  h.flow.picture("file");
+  h.settle({ ok: false, cancelled: true }); await flush();
+  assert.deepEqual([h.s.importing!.busy, h.s.importing!.error], [null, null]);
+  h.flow.picture("file");
+  h.settle({ ok: false, error: "the file is too large (over 20 MB)" }); await flush();
+  assert.deepEqual(h.s.importing!.error, { source: "file", text: "the file is too large (over 20 MB)" });
+  h.flow.picture("game");
+  h.settle(SHOT); await flush();
+  h.clear("map");
+  assert.equal(h.s.importing!.step, "source");
+  assert.equal(h.s.importing!.cleared, "The picture was cleared (the map changed). Choose it again.");
+  assert.equal(h.calls.drop, 1);                                               // the bot cleared it: no drop needed
+});
+
+test("the provider drives the flow: one per backend, open() after every change, listen() and left() in one effect; Apply / Cancel only dispatch", () => {
+  const store = fs.readFileSync(new URL("../src/features/keyboard-mapping/state/keysPageStore.tsx", import.meta.url), "utf8");
+  assert.match(store, /const flow = useMemo\(\(\) => createImportFlow\(backend, dispatch, \(\) => ref\.current\), \[backend\]\);/);
+  assert.match(store, /useEffect\(\(\) => \{ flow\.open\(importOpen\); \}, \[flow, importOpen\]\);/);
+  assert.match(store, /useEffect\(\(\) => \{ const off = flow\.listen\(\); return \(\) => \{ off\(\); flow\.left\(\); \}; \}, \[flow\]\);/);
+  assert.match(store, /const closeImport = useCallback\(\(apply: boolean\) => dispatch\(\{ type: apply \? "import\/apply" : "import\/cancel" \}\), \[\]\);/);
+  assert.doesNotMatch(store, /backend\.drop\(\)/);                             // the drop follows the close (flow.open)
+  // the dialog's own close is the same Cancel
+  const dialog = fs.readFileSync(new URL("../src/features/keyboard-mapping/dialogs/ImportDialog.tsx", import.meta.url), "utf8");
+  assert.match(dialog, /const cancel = \(\) => closeImport\(false\);/);
+  assert.match(dialog, /<Dialog title="Import keys from the game" onClose=\{cancel\}/);
+});
+
+// ------------------------------------------------------------------------------------------------ the dialog rendered
+const dec = (h: string) => h.replace(/&#x27;/g, "'").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
+const text = (h: string) => dec(h).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const dialogOf = (h: string) => h.slice(h.indexOf('role="dialog"'));
+
+test("render: Prepare in the app: the contract's text with no placeholder, both sources, the schematic examples; no mock wording", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const d = dialogOf(c["km import, source"]);
+  assert.match(text(d), /In the game, open the key settings window\. Keep the whole window visible\./);
+  assert.doesNotMatch(d, /[‹›]|menu path|A-6/);
+  assert.match(text(d), /Use the game window now .*Open a screenshot file…/);
+  assert.match(text(d), /Correct The whole key settings window, nothing over it .*Incorrect Cut off, or covered by another window/);
+  assert.match(text(d), /The picture stays in memory and is dropped when you close this dialog\./);
+  for (const k of ["km import, source", "km import, level 1", "km import, cleared", "km import, no image", "km import, file refused"]) {
+    assert.doesNotMatch(dec(dialogOf(c[k])).replace(/km-mock-pic/g, ""), /mock|placeholder/i, k);
+  }
+});
+
+test("render: Level 1 shows the real picture in the existing frame: an <img> with alt text and the held size, not draggable", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const d = dec(dialogOf(c["km import, level 1"]));
+  const img = d.match(/<img [^>]*>/g) ?? [];
+  assert.equal(img.length, 1);
+  for (const a of [/src="data:image\/png;base64,iVBORw0KGgo="/, / width="800"/, / height="600"/, / alt="Your picture of the game's key settings window"/,
+    / draggable="false"/]) assert.match(img[0], a);
+  assert.match(d, /<figure class="km-mock-pic"><div class="km-mock-pic__frame"><div class="km-mock-pic__bar"><span class="km-mock-pic__name">Key settings<\/span>/);
+  assert.match(d, /<figcaption><span class="km-mock-pic__label">Game window, 14:05:09<\/span><\/figcaption>/);
+  assert.match(text(d), /Automatic suggestions are not available yet\. Choose each key's item yourself while you look at the picture\. Select a key, then choose what the picture shows on it\./);
+  assert.doesNotMatch(d, /km-board--mini/);                                    // no drawn stand-in in the app
+  // the user's pick is listed for Apply; nothing is pre-selected before it
+  assert.match(text(dialogOf(c["km import, level 1"])), /Apply to keys/);
+  assert.doesNotMatch(text(dialogOf(c["km import, level 1"])), /Apply to keys \(\d+\)/);
+  assert.match(text(dialogOf(c["km import, level 1, a key picked"])), /Apply to keys \(1\)/);
+});
+
+test("render: the cleared text at 'Choose the picture'; refusals as '<title>: <reason>.'; busy offers Cancel; no image = an empty frame", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const cl = dec(dialogOf(c["km import, cleared"]));
+  assert.match(text(cl), /The picture was cleared \(it was kept for 10 minutes\)\. Choose it again\./);
+  assert.doesNotMatch(cl, /<img /);
+  assert.match(cl, /aria-current="step"><span class="km-isteps__n">2<\/span>Choose the picture/);
+  assert.match(text(dialogOf(c["km import, file refused"])), /File not used: the file is too large \(over 20 MB\)\./);
+  assert.match(text(dialogOf(c["km import, game refused"])), /No game picture: stop farming first\./);
+  const busy = dec(dialogOf(c["km import, busy file"]));
+  assert.match(busy, /aria-busy="true"[^>]*>.*Waiting for the file…/);
+  const foot = busy.slice(busy.indexOf("ds-dialog__foot"));
+  assert.match(foot, /<button[^>]*>(<[^>]+>)*Cancel/);
+  assert.doesNotMatch(foot.match(/<button[^>]*>/)![0], /disabled/);
+  const none = dec(dialogOf(c["km import, no image"]));
+  assert.doesNotMatch(none, /<img |km-board--mini|\(mock picture\)/);
+  assert.match(none, /<span class="km-mock-pic__name">Key settings<\/span>/);
+});
+
+test("render: the mock picture and its texts appear only with the preview's stand-in (preview/main.tsx)", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const d = dec(dialogOf(c["km import, no image, preview stand-in"]));
+  assert.match(d, /Key settings <span>\(mock picture\)<\/span>/);
+  assert.match(d, /aria-label="Mock picture of the game's key settings window"/);
+  const main = fs.readFileSync(new URL("../src/features/keyboard-mapping/preview/main.tsx", import.meta.url), "utf8");
+  assert.match(main, /<PictureStandInContext\.Provider value=\{MOCK_PICTURE\}>/);
+  // the app's code holds none of it: the texts live in preview/MockPicture.tsx only
+  const dialog = fs.readFileSync(new URL("../src/features/keyboard-mapping/dialogs/ImportDialog.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(dialog, /"\(mock picture\)"|Mock picture of|\(mock picture\)<\/span>/);
+  for (const f of ["src/App.tsx", "src/screens/keyboard.tsx", "src/screens/onboarding/steps.tsx"]) {
+    assert.doesNotMatch(fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8"), /preview\/|MockPicture|PictureStandIn/, f);
+  }
+});

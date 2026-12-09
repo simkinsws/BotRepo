@@ -1,7 +1,9 @@
 /* Test helper (not a test): Keyboard Mapping's wiring into the app (C-8) rendered with react-dom/server and bundled by
    tests/design-system/render.mjs (entry "../keyboard-mapping-wiring/cases.tsx"): the Farming and Settings read-only key
    rows on K-5's page fields (msbot/ui/page_data.py), the route and its sidebar entry; the editor over the app's real
-   backend (Import disabled, MAJOR-1) and opened by the draft keeper (MAJOR-2). Static markup only. */
+   backend (Import enabled since C-7; a backend without Import keeps MAJOR-1's disabled button) and opened by the draft
+   keeper (MAJOR-2); the import dialog's states over the real backend (C-7), and with the preview's picture stand-in.
+   Static markup only. */
 import "../onboarding/window-stub";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -18,6 +20,8 @@ import { type KeysBackend, type KeysPageState, initialKeysState, keysReducer } f
 import { realBackend } from "@/features/keyboard-mapping/state/realBindings";
 import { createDraftKeeper, newOwner } from "@/features/keyboard-mapping/state/draftKeeper";
 import { MOCK_PAGE, MOCK_RECEIVED, MOCK_SAVED, createMockBackend } from "@/features/keyboard-mapping/preview/mockData";
+import { PictureStandInContext } from "@/features/keyboard-mapping/dialogs/ImportDialog";
+import { MOCK_PICTURE } from "@/features/keyboard-mapping/preview/MockPicture";
 
 const SP = {
   minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not authorized", potion_keys: ["insert", "delete"],
@@ -68,6 +72,15 @@ function reopened(now: typeof MOCK_SAVED, then?: Parameters<typeof keysReducer>[
   return editor(then ? keysReducer(s, then) : s, real);
 }
 
+/** the import dialog over the real backend after `actions` (C-7) */
+type Act = Parameters<typeof keysReducer>[1];
+const importing = (...actions: Act[]) => editor([{ type: "import/open" } as Act, ...actions].reduce(keysReducer, start), real);
+/** a picture as the real backend gives it: a (tiny) PNG data URL, the held size, Python's label and Level 1 notice */
+export const PICTURE: Act = { type: "import/picture", source: "game", label: "Game window, 14:05:09", image: "data:image/png;base64,iVBORw0KGgo=",
+  width: 800, height: 600, cells: null,
+  notice: "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture." };
+const NO_IMAGE: Act = { type: "import/picture", source: "file", label: "Screenshot file, 800 x 600", image: null, width: 800, height: 600, cells: null, notice: null };
+
 export function cases(): Record<string, string> {
   return {
     "farming, character keys": html(<FarmingScreen d={farming({ attack_key: "ctrl", keys_note: null })} release />),
@@ -81,6 +94,19 @@ export function cases(): Record<string, string> {
     "km real backend": editor(start, real),
     "km real backend, wizard": editor(start, real, true),
     "km preview backend": editor(start, preview),
+    "km backend without import": editor(start, { ...real, importAvailable: false }),
+    "km import, source": importing(),
+    "km import, level 1": importing(PICTURE),
+    "km import, level 1, a key picked": importing(PICTURE, { type: "item", target: "import", code: "KeyQ", id: "haste" }, { type: "import/select", code: "KeyQ" }),
+    "km import, cleared": importing(PICTURE, { type: "import/cleared", reason: "timeout" }),
+    "km import, file refused": importing({ type: "import/busy", source: "file" }, { type: "import/error", source: "file", error: "the file is too large (over 20 MB)" }),
+    "km import, game refused": importing({ type: "import/busy", source: "game" }, { type: "import/error", source: "game", error: "stop farming first" }),
+    "km import, busy file": importing({ type: "import/busy", source: "file" }),
+    "km import, no image": importing(NO_IMAGE),
+    "km import, no image, preview stand-in": html(
+      <PictureStandInContext.Provider value={MOCK_PICTURE}>
+        <KeysPageProvider initial={[{ type: "import/open" } as Act, NO_IMAGE].reduce(keysReducer, start)} backend={preview}><KeyboardMappingPage /></KeysPageProvider>
+      </PictureStandInContext.Provider>),
     "km reopened, unchanged": reopened(MOCK_SAVED),
     "km reopened, changed elsewhere": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, hp_potion_pct: 60 }),
     "km reopened, changed elsewhere, then edited": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, hp_potion_pct: 60 },

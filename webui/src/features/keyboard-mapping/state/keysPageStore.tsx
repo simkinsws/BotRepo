@@ -1,10 +1,12 @@
 /* The page store: React's useReducer + context over keysPage.ts, the derived values (memoised, never stored) and the
-   asynchronous flows (Save with its re-read, the two import sources) through the injected backend: the app's real one
-   (realBindings.ts, created by the screen that hosts the page) or the preview's mock. Nothing here calls the bridge. */
-import { createContext, useCallback, useContext, useMemo, useReducer, useRef, type Dispatch, type ReactNode } from "react";
+   asynchronous flows (Save with its re-read; the import dialog's exchange, importFlow.ts) through the injected backend:
+   the app's real one (realBindings.ts, created by the screen that hosts the page) or the preview's mock. Nothing here
+   calls the bridge. */
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type Dispatch, type ReactNode } from "react";
 import {
   type BoardKeyView, type Change, type DraftCheck, type Unavailable, checkDraft, diffKeys, keptDraft, keyViews, sameKeys, unavailableItems,
 } from "./characterKeys";
+import { createImportFlow } from "./importFlow";
 import { type ImportSource, type KeysAction, type KeysBackend, type KeysPageState, editBlock, keysReducer, staleBase } from "./keysPage";
 import { buildSaveArgs, receivedProblems } from "./wire";
 import { SAVE_TIMEOUT_MS, runSave } from "./saveKeys";
@@ -42,7 +44,7 @@ interface Ctx {
 const KeysCtx = createContext<Ctx | null>(null);
 
 export function KeysPageProvider({ initial, backend, children }: { initial: KeysPageState; backend: KeysBackend; children: ReactNode }) {
-  // whether Import works is the backend's (MAJOR-1): the real one in this version says no, the preview's mock says yes
+  // whether Import works is the backend's (MAJOR-1): the app's real one and the preview's mock both offer it (C-7)
   const [state, dispatch] = useReducer(keysReducer, initial, (i) => ({ ...i, importAvailable: backend.importAvailable }));
   const ref = useRef(state);
   ref.current = state;
@@ -84,20 +86,16 @@ export function KeysPageProvider({ initial, backend, children }: { initial: Keys
         () => dispatch({ type: "save/done", outcome: { kind: "silent" } }));
   }, [backend]);
 
-  const picture = useCallback((source: ImportSource) => {
-    dispatch({ type: "import/busy", source });
-    void (async () => {
-      const r = await (source === "game" ? backend.capture() : backend.importFile());
-      if (r.ok) dispatch({ type: "import/picture", source, label: r.label, cells: ref.current.page.suggestions ? r.cells : null, notice: r.notice });
-      else if ("cancelled" in r) dispatch({ type: "import/idle" });
-      else dispatch({ type: "import/error", source, error: r.error });
-    })();
-  }, [backend]);
-
-  const closeImport = useCallback((apply: boolean) => {
-    backend.drop();
-    dispatch({ type: apply ? "import/apply" : "import/cancel" });
-  }, [backend]);
+  // the import dialog's exchange with the bot (importFlow.ts): the picture requests; drop() once whenever the dialog
+  // closes (Cancel, Apply, its own close) and when the editor unmounts with it open; the bot's `cleared` -> the reducer
+  const flow = useMemo(() => createImportFlow(backend, dispatch, () => ref.current), [backend]);
+  const importOpen = state.importing !== null;
+  useEffect(() => { flow.open(importOpen); }, [flow, importOpen]);
+  useEffect(() => { const off = flow.listen(); return () => { off(); flow.left(); }; }, [flow]);
+  const picture = useCallback((source: ImportSource) => flow.picture(source), [flow]);
+  // Apply and Cancel close the dialog through the reducer; the drop follows from the close (flow.open). An Apply the
+  // reducer refuses (editing blocked) keeps the dialog and its picture.
+  const closeImport = useCallback((apply: boolean) => dispatch({ type: apply ? "import/apply" : "import/cancel" }), []);
 
   const loadSaved = useCallback(() => {
     void (async () => {

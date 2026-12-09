@@ -536,7 +536,7 @@ test("page: HP potion Off puts the hidden level back to the stored one (or the d
   assert.equal(P.keysReducer(P.keysReducer(start(), { type: "hp/pct", value: 70 }), { type: "role", role: "hp_potion", name: "end" }).draft.hp_potion_pct, 70);
 });
 
-test("page: Import opens only where the backend offers it (MAJOR-1): never over the app's real backend", () => {
+test("page: Import opens only where the backend offers it (MAJOR-1; the app's real backend offers it since C-7)", () => {
   assert.equal(start().importAvailable, true);                               // the preview's default; the provider sets it from its backend
   assert.equal(P.keysReducer({ ...start(), importAvailable: false }, { type: "import/open" }).importing, null);
   assert.equal(P.keysReducer(start(), { type: "import/open" }).importing!.step, "source");

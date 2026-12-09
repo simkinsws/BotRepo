@@ -1,8 +1,8 @@
 /* Keyboard Mapping C-8 (spec revision 3.3, 7.6): the wiring into the app. The Farming and Settings rows show the
    character's keys read-only as K-5 sends them, or K-5's "could not be read" note on null (never a key); the old key
-   selects and their Save are gone; the route and its sidebar entry. Review fixes: over the app's real backend "Import
-   from game..." is disabled (MAJOR-1); the editor opened again restores a kept draft (MAJOR-2); the app's build carries
-   no preview text (C-8's no-fixture-text check, MINOR-1). Run: npm test. */
+   selects and their Save are gone; the route and its sidebar entry. Review fixes: a backend without Import disables
+   "Import from game..." (MAJOR-1; the app's real backend offers it since C-7); the editor opened again restores a kept
+   draft (MAJOR-2); the app's build carries no preview text (C-8's no-fixture-text check, MINOR-1). Run: npm test. */
 import "./keyboard-mapping.resolve.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -87,24 +87,27 @@ test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys q
 /** the "Import from game..." button of a rendered editor */
 const importButton = (h: string) => dec(h).match(/<button[^>]*km-import-btn[^>]*>/)?.[0] ?? "";
 
-test("MAJOR-1: over the app's real backend 'Import from game…' is disabled with its reason, page and wizard; the preview keeps it", async () => {
+test("C-7: over the app's real backend 'Import from game…' is enabled, page and wizard; a backend without Import still disables it (MAJOR-1's rule)", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
   const RB = await import("../src/features/keyboard-mapping/state/realBindings.ts");
-  for (const k of ["km real backend", "km real backend, wizard"]) {
+  for (const k of ["km real backend", "km real backend, wizard", "km preview backend"]) {
     const b = importButton(c[k]);
-    assert.match(b, /aria-disabled="true"/, k);
-    assert.ok(b.includes(`data-ds-tip="${RB.IMPORT_UNAVAILABLE}"`), k);
-    assert.match(RB.IMPORT_UNAVAILABLE, /^Import from the game is not available in this version yet\./);
+    assert.ok(b, k);
+    assert.doesNotMatch(b, /aria-disabled|data-ds-tip/, k);
     assert.match(dec(c[k]), /Import from game…/);
   }
-  assert.doesNotMatch(importButton(c["km preview backend"]), /aria-disabled|data-ds-tip/);
-  // the dialog cannot open there: the provider takes the flag from its backend, and the reducer refuses import/open
+  // the rule stays for a backend without Import: disabled with its reason, and the dialog cannot open
+  const off = importButton(c["km backend without import"]);
+  assert.match(off, /aria-disabled="true"/);
+  assert.ok(off.includes(`data-ds-tip="${RB.IMPORT_UNAVAILABLE}"`));
   const P = await import("../src/features/keyboard-mapping/state/keysPage.ts");
   const M = await import("../src/features/keyboard-mapping/preview/mockData.ts");
   const io = { send: async () => ({ ok: false, detail: "x" }), subscribe: () => () => undefined };
+  assert.equal(RB.realBackend(io).importAvailable, true);
   const s = { ...P.initialKeysState(M.MOCK_PAGE, M.MOCK_SAVED, M.MOCK_RECEIVED), importAvailable: RB.realBackend(io).importAvailable };
-  assert.equal(P.keysReducer(s, { type: "import/open" }).importing, null);
+  assert.equal(P.keysReducer(s, { type: "import/open" }).importing!.step, "source");
+  assert.equal(P.keysReducer({ ...s, importAvailable: false }, { type: "import/open" }).importing, null);
   const store = fs.readFileSync(new URL("../src/features/keyboard-mapping/state/keysPageStore.tsx", import.meta.url), "utf8");
   assert.match(store, /useReducer\(keysReducer, initial, \(i\) => \(\{ \.\.\.i, importAvailable: backend\.importAvailable \}\)\)/);
   // the app's host gives the editor the real backend (page and wizard: one host)
@@ -160,19 +163,21 @@ test("C-8 no-fixture-text check: the app's build carries no mock wording (any ca
   assert.deepEqual(await B.bundleProblems(files), []);
 });
 
-test("the build check itself: mock wording in any case outside the C-7 allow-list, preview wording and mock names fail", async () => {
+test("the build check itself: mock wording in any case outside the one allowed class name, preview wording, placeholder marks and mock names fail", async () => {
   const B = await import("../scripts/check-bundle.mjs");
   const dir = fs.mkdtempSync(`${(await import("node:os")).tmpdir()}/km-bundle-`);
   const file = (name: string, text: string) => { const f = `${dir}/${name}`; fs.writeFileSync(f, text); return f; };
   try {
-    // ImportDialog's texts are allowed until C-7, and only those
-    const ok = file("ok.js", `className:"km-mock-pic__bar",children:"(mock picture)",label:"Mock picture of the game's key settings window"`);
+    // C-7: only the picture frame's class name stays allowed (the stylesheet's; renaming it is a .css edit)
+    const ok = file("ok.js", `className:"km-mock-pic",x:"km-mock-pic__frame",y:"km-mock-pic__bar",children:"Key settings"`);
     assert.deepEqual(await B.bundleProblems([ok]), []);
-    for (const bad of ["const MOCK_PAGE=1", "Mock data", "(Mock picture)", "a mockup", "shows here (placeholder in this preview)", "Lucky Seven"]) {
+    // the two former mock TEXTS of the import dialog fail now, as do the spec's placeholder marks
+    for (const bad of ["(mock picture)", "Mock picture of the game's key settings window", "const MOCK_PAGE=1", "Mock data", "(Mock picture)",
+      "a mockup", "shows here (placeholder in this preview)", "Lucky Seven", "open the key settings window (‹menu path from the owner, A-6›)"]) {
       assert.equal((await B.bundleProblems([file("bad.js", `x="${bad}"`)])).length > 0, true, bad);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  assert.deepEqual(B.MOCK_ALLOWED, ["km-mock-pic", "(mock picture)", "Mock picture of the game's key settings window"]);
+  assert.deepEqual(B.MOCK_ALLOWED, ["km-mock-pic"]);
   const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
   assert.equal(pkg.scripts["check:bundle"], "npm run build && node scripts/check-bundle.mjs");
   assert.equal(pkg.scripts.build, "tsc -b && vite build && node scripts/third-party-notices.mjs");   // the build is unchanged

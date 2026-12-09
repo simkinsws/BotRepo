@@ -6,8 +6,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../../../index.css";
 import { KeysPageProvider } from "../state/keysPageStore";
+import { PictureStandInContext } from "../dialogs/ImportDialog";
 import { previewFixture } from "./fixtures";
 import { createMockBackend } from "./mockData";
+import { MOCK_PICTURE } from "./MockPicture";
 import { PreviewShell, previewModes } from "./PreviewShell";
 
 const fixture = previewFixture(window.location.search);
@@ -17,8 +19,10 @@ const backend = createMockBackend({ save: () => previewModes.save, file: () => p
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <KeysPageProvider initial={fixture.state} backend={backend}>
-      <PreviewShell fixture={fixture} />
-    </KeysPageProvider>
+    <PictureStandInContext.Provider value={MOCK_PICTURE}>
+      <KeysPageProvider initial={fixture.state} backend={backend}>
+        <PreviewShell fixture={fixture} />
+      </KeysPageProvider>
+    </PictureStandInContext.Provider>
   </StrictMode>,
 );

@@ -1,7 +1,7 @@
 /* The one-page Keyboard Mapping state (spec revision 3.3, sections 1, 5.5, 7.5): one draft of the character's key set,
    one baseline (the stored set), the selected key, the item picker, the import session and the save state. A pure
-   reducer. PREVIEW: mock data only; the page's commands go through an injected backend (KeysBackend), which the
-   preview implements with mock replies. */
+   reducer. The page's commands go through an injected backend (KeysBackend): the app's real one (realBindings.ts) or
+   the preview's mock. */
 import {
   type ItemMap, type KeyDraft, type KeyRules, type RoleStatus, type StoredKeys,
   RESERVED_CODE, defaultDraft, draftOf, withItem,
@@ -35,40 +35,61 @@ export interface KeysPageData {
   suggestions: boolean;
 }
 
-/** Import from the game is not part of this version (D-3 / D-4, C-7 / C-9): the real backend says so, "Import from
-    game..." is disabled with this text and its dialog cannot open (review MAJOR-1) */
+/** a backend without Import (importAvailable false): "Import from game..." is disabled with this text and its dialog
+    cannot open (review MAJOR-1). The app's real backend offers Import since C-7. */
 export const IMPORT_UNAVAILABLE = "Import from the game is not available in this version yet. Label your keys on the keyboard instead.";
 
-/** what the page needs from the bot (the design's keys.save / keys.state / keys.capture / keys.import_file / keys.scan /
-    keys.import_drop); the preview passes a mock */
+/** what the page needs from the bot (keys.save / keys.state / keys.capture / keys.import_file / keys.import_drop and the
+    `keys_import` push; keys.scan is C-9); the preview passes a mock */
 export interface KeysBackend {
   /** "Import from game..." works with this backend; false: the button is disabled with IMPORT_UNAVAILABLE and the import
-      dialog cannot open (the real backend in this version; the preview's mock keeps it) */
+      dialog cannot open */
   readonly importAvailable: boolean;
   /** keys.save, answered within `timeoutMs` (saveKeys.SAVE_TIMEOUT_MS) or null */
   save(args: SaveArgs, timeoutMs: number): Promise<SaveReply>;
   /** the stored set now (a re-read), or null when the bot does not answer within `timeoutMs` */
   state(timeoutMs: number): Promise<StoredKeys | null>;
-  /** "Use the game window now": the picture the bot holds */
+  /** "Use the game window now": the picture the bot holds (keys.capture) */
   capture(): Promise<PictureResult>;
-  /** "Open a screenshot file...": Python opens the Windows Open dialog (the page has no file input) */
+  /** "Open a screenshot file...": Python opens its own Open dialog (keys.import_file; the page has no file input); no
+      time limit: it settles when the bot says what the dialog gave (a picture, cancelled or refused) */
   importFile(): Promise<PictureResult>;
-  /** drop the held picture (Cancel, Apply, leaving the page) */
+  /** drop the held picture (keys.import_drop): the import dialog closed (Cancel, Apply, its own close) or the editor
+      left */
   drop(): void;
+  /** the bot cleared the picture this backend gave the page (dropped elsewhere, 10 minutes, a map change): `reason` as
+      sent. Returns the unsubscribe. */
+  cleared(cb: (reason: string) => void): () => void;
 }
 
+/** ok: the picture to show. `image` is the display copy (a PNG or JPEG data URL; null: the preview's mock holds no
+    picture), `width` / `height` the held picture's size; `cells` the scan (Level 2; always null from the real backend,
+    C-9). */
 export type PictureResult =
-  | { ok: true; label: string; cells: ScanCell[] | null; notice: string | null }
+  | { ok: true; label: string; image: string | null; width: number; height: number; cells: ScanCell[] | null; notice: string | null }
   | { ok: false; error: string }
   | { ok: false; cancelled: true };
 
 export type ImportSource = "game" | "file";
 
+/** the picture the dialog shows */
+export interface ImportPicture { source: ImportSource; label: string; image: string | null; width: number; height: number }
+
+/** the bot's `cleared` reasons in the page's words */
+const CLEARED_WORDS: ReadonlyMap<string, string> = new Map([
+  ["dropped", "it was dropped"], ["timeout", "it was kept for 10 minutes"], ["map", "the map changed"],
+]);
+/** "The picture was cleared (‹reason words›). Choose it again." (C-7 contract, Page) */
+export const clearedText = (reason: string): string =>
+  `The picture was cleared (${CLEARED_WORDS.get(reason) ?? "by the bot"}). Choose it again.`;
+
 export interface ImportState {
   step: "source" | "level1" | "review";
   busy: ImportSource | null;
   error: { source: ImportSource; text: string } | null;
-  picture: { source: ImportSource; label: string } | null;
+  /** the bot cleared the picture that was shown: why (clearedText); the dialog is back at "Choose the picture" */
+  cleared: string | null;
+  picture: ImportPicture | null;
   review: ImportReview | null;
   /** Level 1: why there are no suggestions (null = Level 1 by the user's choice of the fallback) */
   notice: string | null;
@@ -124,7 +145,9 @@ export type KeysAction =
   | { type: "import/busy"; source: ImportSource }
   | { type: "import/error"; source: ImportSource; error: string }
   | { type: "import/idle" }
-  | { type: "import/picture"; source: ImportSource; label: string; cells: ScanCell[] | null; notice: string | null }
+  | { type: "import/picture"; source: ImportSource; label: string; image: string | null; width: number; height: number;
+      cells: ScanCell[] | null; notice: string | null }
+  | { type: "import/cleared"; reason: string }
   | { type: "import/back" }
   | { type: "import/tick"; code: string; on: boolean }
   | { type: "import/role"; index: number; on: boolean }
@@ -170,8 +193,8 @@ function offLevel(s: KeysPageState): number {
   return Number.isFinite(v) && v > r.minHpPct && v <= r.maxHpPct ? v : r.defaults.hp_potion_pct;
 }
 
-const newImport = (): ImportState => ({ step: "source", busy: null, error: null, picture: null, review: null, notice: null,
-  items: {}, selected: null });
+const newImport = (): ImportState => ({ step: "source", busy: null, error: null, cleared: null, picture: null, review: null,
+  notice: null, items: {}, selected: null });
 
 export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
   switch (a.type) {
@@ -214,15 +237,22 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
     }
     case "load": return { ...s, saved: a.saved, draft: draftOf(a.saved), save: { phase: "idle" }, picker: null };
     case "import/open": return canEdit(s) && s.importAvailable ? { ...s, importing: newImport(), picker: null } : s;
-    case "import/busy": return s.importing ? { ...s, importing: { ...s.importing, busy: a.source, error: null } } : s;
+    case "import/busy": return s.importing ? { ...s, importing: { ...s.importing, busy: a.source, error: null, cleared: null } } : s;
     case "import/idle": return s.importing ? { ...s, importing: { ...s.importing, busy: null } } : s;
-    case "import/error": return s.importing ? { ...s, importing: { ...s.importing, busy: null, error: { source: a.source, text: a.error } } } : s;
+    case "import/error":
+      return s.importing ? { ...s, importing: { ...s.importing, busy: null, cleared: null, error: { source: a.source, text: a.error } } } : s;
     case "import/picture": {
       if (!s.importing) return s;
       const review = a.cells ? buildReview(a.cells, s.draft, s.page.rules, s.received.catalog) : null;
-      return { ...s, importing: { ...s.importing, busy: null, error: null, picture: { source: a.source, label: a.label }, review,
+      const picture: ImportPicture = { source: a.source, label: a.label, image: a.image, width: a.width, height: a.height };
+      // nothing pre-selected: Level 1 starts from the draft's own items (review: buildReview ticks nothing uncertain)
+      return { ...s, importing: { ...s.importing, busy: null, error: null, cleared: null, picture, review,
         notice: review ? null : a.notice, step: review ? "review" : "level1", items: { ...s.draft.items }, selected: null } };
     }
+    // the bot no longer holds the picture shown (and the page drops its copy): back to "Choose the picture"; the user's
+    // picks on it are gone with it, nothing was applied. Without a picture shown there is nothing to clear.
+    case "import/cleared":
+      return s.importing?.picture ? { ...s, picker: null, importing: { ...newImport(), cleared: clearedText(a.reason) } } : s;
     case "import/back": return s.importing ? { ...s, picker: null, importing: newImport() } : s;
     case "import/tick": {
       const im = s.importing;

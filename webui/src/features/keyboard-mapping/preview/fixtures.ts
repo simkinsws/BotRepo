@@ -102,15 +102,15 @@ function build(name: PreviewStateName): KeysPageState {
     case "import-file-refused": return run(start(), { type: "import/open" }, { type: "import/error", source: "file", error: M.FILE_REFUSED });
     case "import-level1":
       return run(start({ ...page, suggestions: false }), { type: "import/open" },
-        { type: "import/picture", source: "game", label: "Game window, 800 × 600 (mock picture)", cells: null, notice: null },
+        { type: "import/picture", source: "game", label: M.MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: null, notice: M.LEVEL1_NOTICE },
         { type: "item", target: "import", code: "KeyS", id: "claw_booster" }, { type: "item", target: "import", code: "End", id: "orange_potion" },
         { type: "import/select", code: "KeyS" });
     case "import-review":
       return run(start(), { type: "import/open" },
-        { type: "import/picture", source: "game", label: "Game window, 800 × 600 (mock picture)", cells: M.MOCK_SCAN, notice: null });
+        { type: "import/picture", source: "game", label: M.MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: M.MOCK_SCAN, notice: null });
     case "import-suggestions-unavailable":
       return run(start(), { type: "import/open" },
-        { type: "import/picture", source: "file", label: "key_settings.png, 1600 × 1200 (mock picture)", cells: null, notice: M.OTHER_SCALE });
+        { type: "import/picture", source: "file", label: M.mockFileLabel(1600, 1200), image: null, width: 1600, height: 1200, cells: null, notice: M.OTHER_SCALE });
     case "item-picker": return run(start(), { type: "select", code: "KeyA" }, { type: "picker/open", target: "draft", code: "KeyA" });
     case "role-key-dialog": return run(start(), { type: "select", code: "ControlLeft" }, { type: "dialog", dialog: { kind: "roleKey", role: "attack" } });
     case "wizard-keys":
