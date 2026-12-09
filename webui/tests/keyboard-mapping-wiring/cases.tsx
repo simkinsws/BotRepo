@@ -63,6 +63,9 @@ const editor = (initial: KeysPageState, backend: KeysBackend, wizard = false) =>
     {wizard ? <KeyboardMappingEditor variant="wizard" tooltips={false} fill /> : <KeyboardMappingPage />}
   </KeysPageProvider>);
 const start = initialKeysState(MOCK_PAGE, MOCK_SAVED, MOCK_RECEIVED);
+/** W1 fix round item 10 (M-1): nothing saved for the character yet (rev 0); the keys in use are the defaults, unchanged */
+const neverSaved = initialKeysState(MOCK_PAGE, { ...MOCK_SAVED, rev: 0, first_from: "defaults", items: {}, attack_key: "ctrl",
+  hp_potion_key: "", hp_potion_pct: 50 }, MOCK_RECEIVED);
 
 /** the screen left with one unsaved change (attack key C), then opened again on `now` (and edited: `then`) */
 function reopened(now: typeof MOCK_SAVED, then?: Parameters<typeof keysReducer>[1]): string {
@@ -99,6 +102,8 @@ export function cases(): Record<string, string> {
     "settings, no HP potion key": html(<SettingsScreen d={settings({ attack_key: "ctrl", keys_note: null })} potion={{ ...SP.potion, key: "" }} />),
     "km real backend": editor(start, real),
     "km real backend, wizard": editor(start, real, true),
+    "km never saved, unchanged": editor(neverSaved, real),
+    "km never saved, unchanged, wizard": editor(neverSaved, real, true),
     "km preview backend": editor(start, preview),
     "km backend without import": editor(start, { ...real, importAvailable: false }),
     "km import, source": importing(),

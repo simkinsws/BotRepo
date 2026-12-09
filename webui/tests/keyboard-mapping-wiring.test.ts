@@ -102,6 +102,22 @@ test("wizard Keys step: the same editor (wizard variant) with its unsaved-keys q
 /** the "Import from game..." button of a rendered editor */
 const importButton = (h: string) => dec(h).match(/<button[^>]*km-import-btn[^>]*>/)?.[0] ?? "";
 
+test("W1 fix round item 10 (M-1): with nothing saved for the character, Save is offered for the UNCHANGED keys, page and wizard", async () => {
+  // the owner's clarification: a new customer on the defaults can confirm them (keysPageStore saveUnchanged: rev 0);
+  // keys.save then writes the character keys file with the shown values (tests/test_keys_commands.py, M-1 test)
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
+  const save = (h: string) => dec(h).match(/<button[^>]*data-ds-variant="primary"[^>]*>(?:(?!<\/button>).)*?Save(?:<span[^>]*>[^<]*<\/span>)?<\/button>/)?.[0] ?? "";
+  for (const k of ["km never saved, unchanged", "km never saved, unchanged, wizard"]) {
+    const b = save(c[k]);
+    assert.ok(b, k);
+    assert.doesNotMatch(b, /aria-disabled|data-ds-tip/, k);                          // enabled, no blocking reason
+    assert.match(text(c[k]), /Not saved for your character yet\./, k);
+  }
+  const saved = save(c["km real backend"]);                                         // saved keys, unchanged: as before
+  assert.match(saved, /aria-disabled="true"/); assert.match(saved, /data-ds-tip="No unsaved changes\."/);
+});
+
 test("C-7: over the app's real backend 'Import from game…' is enabled, page and wizard; a backend without Import still disables it (MAJOR-1's rule)", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../keyboard-mapping-wiring/cases.tsx")) as Record<string, string>;
