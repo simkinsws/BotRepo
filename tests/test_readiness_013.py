@@ -1070,6 +1070,14 @@ CUSTOMER = ("Smart Patrol cannot send game input here: the signed-in account is 
             "the administrator account. No input is sent.")
 NO_WINDOW = "Smart Patrol cannot send game input here: no game window is selected: no input is sent. No input is sent."
 OFF = "Not available in this version: Smart Patrol presses game keys only in authorized testing"
+# Review R-m1: the REAL lab verification's window-check refusals (V3 / V4) as the Start chain shows them: a transient
+# window state in the lab (minimized; the 800x591 client area seen 2026-12-09; no ESTABLISHED connection).
+MINIMIZED = ("Smart Patrol cannot send game input here: the game window is minimized: restore it, then start again. No "
+             "input is sent.")
+SIZE_591 = ("Smart Patrol cannot send game input here: the game window's client area is 800x591, not the Cosmic lab "
+            "client's 800x600. No input is sent.")
+NO_SERVER = ("Smart Patrol cannot send game input here: the game client has no established server connection: the "
+             "private lab server cannot be verified. No input is sent.")
 LOADED = SimpleNamespace(cat=SimpleNamespace(references_for_map=lambda mid: ("ok", [{}] * 3)), error=None)
 
 
@@ -1122,6 +1130,32 @@ class TestGameInput(_Store):
         self.assertEqual(item(rep, "cap_native")["reason"], RD.NATIVE_FAULT)
         self.assertEqual(item(rep, "cap_combat")["reason"], "On - not available in this version")
         self.assertEqual(item(rep, "character_feet")["fix"], "feet")
+
+    def test_r_m1_a_window_check_refusal_blocks_with_its_own_text(self):
+        """Review R-m1: refused by the game WINDOW checks (sp_game_input's GAME_INPUT_WINDOW): the item still blocks
+        (no Fix step), but its reason is that refusal's own text, never "Not available in this version"; the
+        capabilities read the generic "NOT READY: <it>", never CAP_NO_INPUT."""
+        for text in (MINIMIZED, SIZE_591, NO_SERVER):
+            with self.subTest(text=text):
+                rep = self.report(development(), rb8=LOADED, native_test=ACTIVE, game_input=(RD.GAME_INPUT_WINDOW, text))
+                json.loads(json.dumps(rep))
+                self.assertEqual(ids(rep), IDS[:1] + ["game_input"] + IDS[1:])
+                self.assertEqual(item(rep, "game_input"), {"id": "game_input", "label": "Game input",
+                                                           "level": RD.MANDATORY, "status": RD.UNAVAILABLE,
+                                                           "reason": text, "evidence": text, "fix": None})
+                self.assertEqual((rep["start_ok"], rep["blocking"]), (False, ["game_input"]))
+                for iid in RD.CAP_IDS.values():
+                    r = item(rep, iid)
+                    self.assertEqual((r["status"], r["reason"], r["effective"], r["fix"]),
+                                     (RD.ACTION, f"On - NOT READY: {text}", False, None), iid)
+                self.assertNotIn(OFF, json.dumps(rep))
+                self.assertNotIn(RD.CAP_NO_INPUT, json.dumps(rep))
+                from msbot.ui import dashboard_commands as DC
+                got = json.loads(DC.readiness_reply(rep))
+                self.assertEqual((got["line"], got["fix"]), (f"Not ready to start: Game input — {text}", None))
+        g = item(self.report(development(), game_input=(RD.GAME_INPUT_WINDOW, None)), "game_input")
+        self.assertEqual((g["status"], g["fix"]), (RD.UNAVAILABLE, None))     # no text given: still blocks, never OFF
+        self.assertNotEqual(g["reason"], OFF)
 
     def test_before_connect_only_the_window_checks_are_left(self):
         rep = self.report(development(), rb8=LOADED, native_test=ACTIVE, game_input=(None, NO_WINDOW))
@@ -1221,6 +1255,49 @@ class TestGameInputOnThePanel(_Panel):
         with mock.patch("msbot.maplib.lab_mode", return_value=True):
             self.assertEqual(f.sp_game_input(), (None, NO_WINDOW))
 
+    def test_r_m1_a_window_check_refusal_reads_the_gates_own_text_and_the_start_says_the_same(self):
+        """Review R-m1: with a game window, V3 / V4 refuse for the window's CURRENT state (the REAL lab verification):
+        minimized, a client area of 800x591, no ESTABLISHED connection. The item blocks with the Start chain's own
+        text - the text the Start then shows - never the customer text "Not available in this version"."""
+        w = self.make(lab=InjectedLab(self.calls, **good())); f = w.farm
+        for over, text in ((dict(minimized=lambda h: True), MINIMIZED), (dict(client_size=lambda h: (800, 591)), SIZE_591),
+                           (dict(tcp_rows=lambda: []), NO_SERVER)):
+            with self.subTest(text=text):
+                f.lab = InjectedLab(self.calls, **good(**over))
+                self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_WINDOW, text))
+                rep = f.sp_readiness(check_input=True)
+                g = item(rep, "game_input")
+                self.assertEqual((g["status"], g["reason"], g["evidence"], g["fix"]), (RD.UNAVAILABLE, text, text, None))
+                self.assertEqual((rep["start_ok"], rep["blocking"][0]), (False, "game_input"))
+                self.assertNotIn(OFF, json.dumps(rep))
+                self.assertNotIn(RD.CAP_NO_INPUT, json.dumps(rep))
+                self.assertNotIn("game_input", ids(f.sp_readiness()))        # the Start chain's own report: unchanged
+                self.calls.clear()
+                f.start_farm()                                               # the Start refuses with the same text
+                self.assertEqual((self.warned.call_args[0][0], self.calls), (text, ["lab.verify"]))
+                self.nothing_built()
+
+    def test_r_m1_only_what_is_decided_without_the_window_reads_not_available_in_this_version(self):
+        """Review R-m1, the other side: with a game window present, a refusal decided WITHOUT it - V2 (a customer
+        account) or S1's environment (development outside the lab launcher) - still reads GAME_INPUT_OFF. A refusal by
+        S1's own window checks reads S1's text."""
+        w = self.make(lab=InjectedLab(self.calls, **good(account=lambda: trial()))); f = w.farm
+        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
+        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: trial()))
+        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))              # V2 decides first, window or not
+        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], OFF)
+        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True))
+        f.input_blocked = inp.input_blocked_reason                           # the REAL S1, its environment refusing
+        with mock.patch("msbot.maplib.lab_mode", return_value=False):
+            avail, why = f.sp_game_input()
+            self.assertEqual((avail, item(f.sp_readiness(check_input=True), "game_input")["reason"]), (False, OFF))
+        self.assertIn("only the Cosmic lab launcher", why)
+        f.lab = InjectedLab(self.calls, **good())
+        s1 = "the target process x.exe is not the authorized Cosmic lab client (y.exe): no input is sent"
+        f.input_blocked = lambda hwnd: s1 if hwnd else "no game window is selected: no input is sent"
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_WINDOW, s1))      # S1's window check: its own text
+        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], s1)
+
     def test_the_no_window_refusal_is_the_gates_own_text(self):
         """FarmPanel.NO_GAME_WINDOW is how sp_game_input tells 'only the window checks are left': both gates' own text
         for no window (lab_verification V3, S1)."""
@@ -1252,6 +1329,19 @@ class TestGameInputInRelease(_Panel):
         self.calls.clear(); f.start_farm()
         self.assertEqual((self.warned.call_args[0][0], self.calls), (CUSTOMER, ["lab.verify"]))
         self.nothing_built()
+
+    def test_r_m1_a_window_check_refusal_in_release(self):
+        """Review R-m1 in release: the administrator's minimized window reads the gate's own text (V3, decided with the
+        window); a customer account still reads GAME_INPUT_OFF (V2). Only the pre-check is asked, never S1."""
+        w = self.make(lab=InjectedLab(self.calls, **good(minimized=lambda h: True))); f = w.farm
+        self.calls.clear()
+        self.assertEqual(f.sp_game_input(), (RD.GAME_INPUT_WINDOW, MINIMIZED))
+        self.assertEqual(self.calls, ["lab.verify", "lab.verify"])           # with the window, then without it
+        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], MINIMIZED)
+        f.lab = InjectedLab(self.calls, **good(minimized=lambda h: True, account=lambda: trial()))
+        self.assertEqual(f.sp_game_input(), (False, CUSTOMER))
+        self.assertEqual(item(f.sp_readiness(check_input=True), "game_input")["reason"], OFF)
+        self.assertNotIn("S1", self.calls)
 
 
 if __name__ == "__main__":

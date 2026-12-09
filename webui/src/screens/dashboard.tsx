@@ -215,7 +215,7 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
       {!latched && ready.state === "not_ready" && ready.detail && (
         <AlertBanner tone="warning" icon={TriangleAlert} role="status" className="dashboard-readiness">
           <span>{ready.detail}{isStepId(ready.fix) && (
-            /* W1 R-8: the Setup step of the first blocker (the one the Start refusal names), opened through the
+            /* W1 R-8: the Setup step of the first blocker that has one (review R-m2), opened through the
                existing onboarding.open; the wizard's own Fix this. Only opens the step: nothing is checked or changed */
             <Button size="sm" variant="secondary" icon={Wrench} className="mt-2 flex w-fit"
               onClick={() => void act("Open setup", "onboarding.open", { step: ready.fix })}>Fix this: {STEP_TITLES[ready.fix]}</Button>

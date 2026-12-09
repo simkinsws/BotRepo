@@ -1286,20 +1286,30 @@ class FarmPanel(QGroupBox):
         V3 (the Cosmic lab client's process and 800x600 size) and V4 (its private server on loopback) need the window.
         -> (True, None): available (both pass for this window);
            (None, why): only the window checks are left (no game window yet): they run once connected;
-           (False, why): not available, why = the Start chain's own refusal text."""
+           (readiness.GAME_INPUT_WINDOW, why): the window checks refuse NOW (review R-m1: minimized, the client size, no
+             server connection, the target process, ...), why = the Start chain's own refusal text;
+           (False, why): not available, decided WITHOUT the window (V0-V2, S1's environment), why = its refusal text.
+        Which: on a refusal the same checks are asked again without a window (V0-V2 and S1's environment decide, else
+        both stop at their own no-window text); the available path asks each check once, as before."""
+        from .. import readiness as RD
         w = self.main.worker
         src = w.source if w is not None and w.running else None
         hwnd = src.hwnd if isinstance(src, WindowSource) else None
+        refused = self._input_refusals(hwnd)
+        if not refused:
+            return True, None
+        free = [r for r in (self._input_refusals(None) if hwnd else refused) if self.NO_GAME_WINDOW not in r]
+        if free:
+            return False, free[0]
+        return (RD.GAME_INPUT_WINDOW, refused[0]) if hwnd else (None, refused[0])
+
+    def _input_refusals(self, hwnd):
+        """The Start chain's input pre-check refusals for `hwnd`, in its order (sp_game_input): the lab verification's
+        new-access check, then S1 outside release. Texts; empty = both pass."""
         refused = [self._lab_precheck(hwnd)]
         if not release.is_release():
             refused.append(self.input_blocked(hwnd))
-        refused = [str(r) for r in refused if r]
-        if not refused:
-            return True, None
-        if not hwnd:
-            other = [r for r in refused if self.NO_GAME_WINDOW not in r]
-            return (False, other[0]) if other else (None, refused[0])
-        return False, refused[0]
+        return [str(r) for r in refused if r]
 
     def _sp_not_ready(self, res, mid):
         """0.1.3 C1: the ONE readiness refusal of the Smart Patrol start (msbot.readiness.refusal): the first blocking

@@ -15,7 +15,7 @@ Report (JSON-able; the onboarding wizard and the Farming page read it; the contr
   or None. It is INFORMATIONAL (D-6 (a)): it never changes a status, start_ok or "blocking", so it never refuses a
   Start and never opens the onboarding wizard (its first-run rule reads statuses only).
 start_ok is False exactly when a MANDATORY item is action_required, or unavailable (only game_input ever is: nothing
-the user can change); "blocking" lists those items in order. A not_verified item (no current picture, nothing loaded
+a setup step can change); "blocking" lists those items in order. A not_verified item (no current picture, nothing loaded
 yet) never blocks: the session's own run-time guards stay the authority (the registration start gate, 'character
 lost', 'HP unreadable', 'map not confirmed').
 
@@ -54,9 +54,13 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                then, in development only, S1 msbot.farm.input.input_blocked_reason). Read only:
                                readiness reports, the Start chain refuses (it runs those checks itself BEFORE readiness,
                                so its decisions are unchanged). Available: NO item, so the report is exactly what it was.
-                               Not available: unavailable (blocks: no Fix step) and every switched-on capability reads
-                               CAP_NO_INPUT. Only the window checks left (no game window yet: V3 / V4 run once
-                               connected): not_verified, never blocking.
+                               Not available, decided WITHOUT the game window (V0-V2, S1's environment): unavailable
+                               (blocks: no Fix step), GAME_INPUT_OFF, and every switched-on capability reads
+                               CAP_NO_INPUT. Refused by the game window checks (V3 / V4, S1's window checks: minimized,
+                               the client size, no server connection, ...; review R-m1): unavailable (blocks: no Fix
+                               step) with that gate's own text, and the capabilities read "On - NOT READY: <it>". Only
+                               the window checks left (no game window yet: V3 / V4 run once connected): not_verified,
+                               never blocking.
   cap_native      the self-test (native_test): "checked at Start" until the process's native matcher has run its
                   start-up self-test (R-B8 load: the Start, or the run's preparation); then its real result.
 """
@@ -100,6 +104,9 @@ CAP_NEEDS = {"combat": (GAME_INPUT, "character_head", "character_feet", "hp_bar"
 GAME_INPUT_LABEL = "Game input"
 GAME_INPUT_OFF = "Not available in this version: Smart Patrol presses game keys only in authorized testing"
 GAME_INPUT_LATER = "Checked once you connect to the game"
+# Review R-m1: FarmPanel.sp_game_input's state when the game WINDOW checks refuse now (V3 / V4, S1's window checks):
+# the refusal depends on the window's current state, so GAME_INPUT_OFF ("in this version") would be false there.
+GAME_INPUT_WINDOW = "window"
 CAP_NO_INPUT = "On - not available in this version"       # a switched-on capability while game input is not available
 NATIVE_AT_START = "On - checked at Start"                   # the native row before its start-up self-test
 NATIVE_NOT_USED = "On - not available on this computer: the standard recognition is used"   # self-test: not active
@@ -166,8 +173,10 @@ def _connection(obs, connected, now, client):
 def _game_input(state):
     """Review M-3: the game_input item, or None (no item). state: None = not checked here (the Start chain's own report:
     it runs these checks itself before readiness); else (available, why) from FarmPanel.sp_game_input - True: no item
-    (the report stays exactly as it was); None: only the game window checks are left (no game window yet); False: not
-    available, why = the Start chain's own refusal text. Never a Fix step: no setup step changes it."""
+    (the report stays exactly as it was); None: only the game window checks are left (no game window yet);
+    GAME_INPUT_WINDOW: the game window checks refuse now (review R-m1: the reason is that refusal's own text); False:
+    not available, decided without the game window (GAME_INPUT_OFF). why = the Start chain's own refusal text. Never a
+    Fix step: no setup step changes it."""
     if state is None:
         return None
     available, why = state
@@ -176,6 +185,9 @@ def _game_input(state):
     if available is None:
         return _item(GAME_INPUT, GAME_INPUT_LABEL, MANDATORY, NOT_VERIFIED, GAME_INPUT_LATER,
                      f"{why or 'no game window yet'}; the game window checks run once connected", None)
+    if available == GAME_INPUT_WINDOW:
+        why = str(why or "the game window checks refuse game input (no reason given)")
+        return _item(GAME_INPUT, GAME_INPUT_LABEL, MANDATORY, UNAVAILABLE, why, why, None)
     return _item(GAME_INPUT, GAME_INPUT_LABEL, MANDATORY, UNAVAILABLE, GAME_INPUT_OFF,
                  why or "game input is not available (no reason given)", None)
 
@@ -572,7 +584,9 @@ def _caps(request, resolved, items, native_fault, native_test=None):
             needs = [by_id[n] for n in CAP_NEEDS[cap] if n in by_id]
             bad = next((n for n in needs if n["status"] in (ACTION, UNAVAILABLE)), None)
             open_ = next((n for n in needs if n["status"] == NOT_VERIFIED), None)
-            if bad is not None and bad["id"] == GAME_INPUT:     # review M-3: nothing the user can change here
+            # review M-3: nothing the user can change here - only where game input is off for this build (R-m1: a
+            # refusal by the game window checks reads as the generic "NOT READY: <its text>" below)
+            if bad is not None and bad["id"] == GAME_INPUT and bad["reason"] == GAME_INPUT_OFF:
                 it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE, CAP_NO_INPUT,
                            f"needs {bad['label']} ({bad['status']}: {bad['evidence']})", None)
                 effective = False
@@ -629,7 +643,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
                     None = not checked (advisory None, the existing reason);
       game_input    review M-3: None = not checked here (no game_input item: the Start chain's own call, which runs
                     the same checks itself before readiness); else (available, why) from FarmPanel.sp_game_input
-                    (_game_input);
+                    (_game_input; available True / None / GAME_INPUT_WINDOW / False);
       native_test   the native path's start-up self-test result (native_selftest), or None = not run yet."""
     from .smart_patrol import app_config as AC
     now = time.monotonic() if now is None else now

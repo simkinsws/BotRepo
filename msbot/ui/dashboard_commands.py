@@ -173,14 +173,19 @@ def readiness_line(report):
 
 
 def readiness_fix(report):
-    """W1 R-8: the Setup step that fixes the FIRST Start blocker (the step the Start refusal names: readiness.refusal),
-    or None - no "not ready" verdict, or its first blocker has no step a wizard step can fix."""
+    """W1 R-8: the Setup step of the FIRST Start blocker that HAS one (review R-m2: a blocker no step fixes - game input
+    where this build sends none - is passed over, so "Fix this" still names e.g. Character feet; where the first
+    blocker has a step, it is the step the Start refusal names: readiness.refusal), or None - no "not ready" verdict, or
+    no blocker has a step a wizard step can fix."""
     from .. import readiness as RD
     if not readiness_line(report).startswith("Not ready to start"):
         return None
     items = {i.get("id"): i for i in report.get("items") or () if isinstance(i, dict)}
-    fix = (items.get((report.get("blocking") or [None])[0]) or {}).get("fix")
-    return fix if fix in RD.STEPS else None
+    for iid in report.get("blocking") or ():
+        fix = (items.get(iid) or {}).get("fix")
+        if fix in RD.STEPS:
+            return fix
+    return None
 
 
 def readiness_caps(report):

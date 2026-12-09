@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READINESS_MODES, READING_SILENT_MS, ReadinessAsker,
-  SILENT_MS, SILENT_SUB, UNKNOWN, dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessAllowed,
+  SILENT_MS, SILENT_SUB, UNKNOWN, accountSituation, dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessAllowed,
   readinessDelay, readinessExtras, readinessKey, readinessReply, readinessShown, readinessStatus, readings, shownArea,
   shownTile, updatedText, wizardVerdict, type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
 import { miniCells, normalizeDash, statsView, withState, type DashState } from "../src/screens/dashboard/stats.ts";
@@ -471,6 +471,38 @@ test("W1 readiness extras: Fix this only for not_ready of the current situation;
   assert.deepEqual(readinessExtras("not_ready", "k", null), { fix: null, caps: null });
   // a switch change on the Farming page is a new situation (asked again; the old rows hidden)
   assert.notEqual(readinessKey(snap(), null, "sp_combat:true:true"), readinessKey(snap(), null, "sp_combat:false:true"));
+});
+
+test("review R-m4: a sign-in, sign-out or role change asks readiness again; the trial clock does not", () => {
+  const acct = (o: Record<string, unknown> = {}) => ({ state: "admin", email: "a@b.c", verified: true, role: "admin", trial: null,
+    offline: false, busy: false, action: null, error: null, resend_in_s: 0, reset_in_s: 0, entitled: true, reason: "administrator", ...o });
+  const k0 = readinessKey(snap(), null, null, accountSituation("main", acct()));
+  assert.notEqual(k0, readinessKey(snap()));                               // the account is part of the situation
+  assert.equal(readinessKey(snap()), readinessKey(snap(), null, null, null));
+  const changed: [unknown, unknown][] = [
+    ["account", acct()],                                                    // the app went back to the account screens
+    ["main", acct({ state: "trial", role: null, reason: "trial" })],        // signed in as another (trial) account
+    ["main", acct({ role: null })],                                         // the role changed
+    ["main", acct({ entitled: false })],                                    // the server check lapsed
+    ["main", acct({ state: "signed_out", role: null, entitled: false })],   // signed out
+    ["main", null], ["main", "not an account"]];
+  for (const [phase, a] of changed)
+    assert.notEqual(readinessKey(snap(), null, null, accountSituation(phase, a)), k0, JSON.stringify([phase, a]));
+  // the per-second and progress fields never ask again
+  assert.equal(readinessKey(snap(), null, null, accountSituation("main", acct({ busy: true, action: "sync", resend_in_s: 9,
+    trial: { remaining_s: 5, expires_at: 1 }, offline: true }))), k0);
+  const trial = (s: number) => accountSituation("main", acct({ state: "trial", role: null, trial: { remaining_s: s, expires_at: 9 } }));
+  assert.equal(trial(3000), trial(2999));
+  // a payload that is missing or not understood reads as nulls, never as a known account
+  assert.equal(accountSituation(undefined, undefined), JSON.stringify([null, null, null, null]));
+  assert.equal(accountSituation("main", [acct()]), JSON.stringify(["main", null, null, null]));
+  // both hooks put it in the key, read only (nothing asked on the account channel)
+  const hook = readFileSync(new URL("../src/screens/dashboard/use-readiness.ts", import.meta.url), "utf8");
+  assert.match(hook, /readinessKey\(snap, wizardVerdict\(useOnboarding\(\)\), extra, useAccountSituation\(\)\)/);
+  assert.match(hook, /readinessKey\(snap, wizard, extra, account\)/);
+  assert.match(hook, /subscribe\(CH\.app, read\)/);
+  assert.match(hook, /subscribe\(ACCOUNT_CH, read\)/);
+  assert.doesNotMatch(hook, /send\(\s*["'`]account\./);
 });
 
 test("M-3: a build without game input reads not ready with the app's line, no Fix this, and its capability rows", () => {

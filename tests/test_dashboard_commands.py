@@ -295,6 +295,31 @@ class TestReadiness(unittest.TestCase):
         self.assertEqual((got["line"], got["fix"]), (f"Not ready to start: Game input — {RD.GAME_INPUT_OFF}", None))
         self.assertTrue(all(v == {"status": RD.UNAVAILABLE, "reason": RD.CAP_NO_INPUT} for v in got["caps"].values()))
 
+    def test_r_m2_fix_this_names_the_first_blocker_that_has_a_step(self):
+        """Review R-m2 on a REAL report: game input unavailable (no step fixes it) AND the feet not calibrated - the
+        Dashboard still offers "Fix this: Character feet"; the line names both blockers in order."""
+        from msbot import readiness as RD
+        from tests import test_readiness_013 as T
+        case = T._Store("run")
+        case.setUp()
+        try:
+            rep = case.report(T.installed(), rb8=T.LOADED, game_input=(False, T.CUSTOMER))
+        finally:
+            case.doCleanups()
+        self.assertEqual(rep["blocking"], ["game_input", "character_feet"])
+        got = json.loads(DC.readiness_reply(rep))
+        self.assertEqual(got["fix"], "feet")
+        self.assertEqual(f"Fix this: {RD.STEP_TITLES[got['fix']]}", "Fix this: Character feet")
+        self.assertTrue(got["line"].startswith(f"Not ready to start: Game input — {RD.GAME_INPUT_OFF}; Character feet — "),
+                        got["line"])
+        # synthetic: the steps of later blockers in order; none at all -> None
+        rep = {"items": [{"id": "game_input", "label": "Game input", "reason": "x", "fix": None},
+                         {"id": "connection", "label": "Game connection", "reason": "y", "fix": "connection"},
+                         {"id": "character_feet", "label": "Character feet", "reason": "z", "fix": "feet"}],
+               "start_ok": False, "blocking": ["game_input", "connection", "character_feet"]}
+        self.assertEqual(DC.readiness_fix(rep), "connection")
+        self.assertIsNone(DC.readiness_fix({**rep, "blocking": ["game_input"]}))
+
     def test_a_failed_check_reads_could_not_be_checked(self):
         r = Rig()
 
