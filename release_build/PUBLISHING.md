@@ -136,10 +136,13 @@ The card also shows the download size, taken from the signed manifest (the packa
   the install and the restart.
 - Nothing is downloaded until the user confirms.
 - Install is refused while farming. After the install the app restarts by itself.
-- The new version counts as started only once it is READY: its window has loaded and its controls answer (the page's
-  first command reached the app). Until then the previous version stays installed.
+- The new version counts as started only once it is READY: its window has loaded and shows its first screen with that
+  screen's data (the sign-in screens and the map chooser: the app's state; the main screen: its first live snapshot
+  too), and the page's readiness message has reached the app. Until then the previous version stays installed.
 - If the new version crashes or closes with an error before it is ready, the launcher starts it again, at most three
-  times in all; then it goes back to the previous version and says so in a message. A version that never gets ready
-  within ten minutes is rolled back at the next start. Settings, profiles and calibration are kept either way, and the
+  times in all; then it goes back to the previous version and says so in a message. Once two starts are counted, a
+  version that is still not ready ten minutes after its latest start is rolled back at the next start; a single
+  interrupted start (closed early, a shutdown, a power loss) is never rolled back by the clock, however late it is
+  reopened. Settings, profiles and calibration are kept either way, and the
   failed version is not offered again (a newer one will be).
 - After a successful update the card confirms it once: "Updated to version X", with the version it replaced.

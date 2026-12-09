@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, CLOSE_AFTER_S, FAILURES,
-  MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, READY_RETRY_MS, READY_START, READY_TRIES, STAGES, UPDATE_STATES, closeIn, closing,
+import { ASK_START, ASK_STATE_MS, ASK_TRIES, AUTO_RETRY_MS, AUTO_START, AUTO_TRIES, AUTO_WAITS, AUTO_WAIT_MS,
+  CLOSE_AFTER_S, FAILURES, MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, READINESS_RUNNING, READY_RETRY_MS, READY_START,
+  READY_TRIES, STAGES, UPDATE_STATES, afterAutoCheck, closeIn, closing,
   confirmDialog, formatSize, installSteps, normalizeUpdate, notesFit, notice, percent, restarts, screenHasData, shouldAutoCheck,
-  stageOf, stepState, unavailable, wantsReady, wantsState, type UpdateInfo } from "../src/screens/update/model.ts";
+  stageOf, stepState, unavailable, wantsReady, wantsState, type AutoCheck, type UpdateInfo } from "../src/screens/update/model.ts";
 
 const base: UpdateInfo = { state: "idle", current_version: "1.0.0", available_version: null, notes: null, size: null,
                            progress: null, updated_from: null, error: null };
@@ -233,6 +234,37 @@ test("shouldAutoCheck: once per page session, only from a quiet idle with update
   assert.equal(shouldAutoCheck(base, "main", false, { tries: AUTO_TRIES, last: 0, done: false }, 1e9, true), false);
 });
 
+test("afterAutoCheck: Python still recording the start is retried soon, counts no try, bounded (round 2 MINOR-1)", () => {
+  // Python's own refusal text, read from update_commands.py: the page recognises exactly it
+  const py = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../msbot/ui/update_commands.py"), "utf8");
+  assert.ok(py.includes(`READINESS_RUNNING = "${READINESS_RUNNING}"`), "the same text in Python");
+  assert.ok(AUTO_WAITS * AUTO_WAIT_MS >= 120000 && AUTO_WAIT_MS < AUTO_RETRY_MS);
+  // the order on the page: readiness accepted (readied), the first check sent (a try counted), refused while running
+  let a: AutoCheck = { ...AUTO_START, tries: 1, last: 1000 };
+  a = afterAutoCheck(a, false, READINESS_RUNNING, 1100);
+  assert.deepEqual([a.tries, a.wait, a.waits, a.last, a.done], [0, true, 1, 1100, false]);   // the try is given back
+  assert.equal(shouldAutoCheck(base, "main", false, a, 1100 + AUTO_WAIT_MS - 1, true), false);
+  assert.equal(shouldAutoCheck(base, "main", false, a, 1100 + AUTO_WAIT_MS, true), true);    // 3 s, not 30 s
+  // M-1 kept: while "updated" shows nothing is sent; after Dismiss (idle) the waiting check goes at once
+  assert.equal(shouldAutoCheck(at({ state: "updated", current_version: "1.0.1", updated_from: "1.0.0" }), "main", false, a, 1e9, true), false);
+  assert.equal(shouldAutoCheck(base, "main", false, a, 1e9, true), true);
+  // accepted: done, never again
+  const ok = afterAutoCheck({ ...a, tries: 1 }, true, "checking for updates", 5000);
+  assert.equal(ok.done, true); assert.equal(shouldAutoCheck(base, "main", false, ok, 1e9, true), false);
+  // any other refusal is an ordinary one: the try stays counted, AUTO_RETRY_MS
+  const other = afterAutoCheck({ ...a, tries: 1, last: 7000 }, false, "a question is open - answer it first", 7100);
+  assert.deepEqual([other.tries, other.wait, other.last], [1, false, 7000]);
+  assert.equal(shouldAutoCheck(base, "main", false, other, 7000 + AUTO_RETRY_MS - 1, true), false);
+  // bounded: after AUTO_WAITS such refusals it counts like an ordinary one, so AUTO_TRIES still ends it
+  let b: AutoCheck = { ...AUTO_START };
+  for (let k = 0; k < AUTO_WAITS; k++) {
+    b = afterAutoCheck({ ...b, tries: b.tries + 1 }, false, READINESS_RUNNING, k);
+    assert.equal(b.tries, 0);
+  }
+  b = afterAutoCheck({ ...b, tries: b.tries + 1 }, false, READINESS_RUNNING, 1e6);
+  assert.deepEqual([b.tries, b.wait, b.waits], [1, false, AUTO_WAITS]);
+});
+
 test("screenHasData: the current phase's screen has its data, as App.tsx chooses the screen (review M-2)", () => {
   assert.equal(screenHasData(undefined, false, false), false);                              // no app state yet
   assert.equal(screenHasData("account", true, false), true);                                // the account screens
@@ -256,7 +288,11 @@ test("wantsReady: once the screen has its data, in any phase, not during a quest
 test("the readiness signal: sent from the root plugin, outside the card's boundary, any phase (update.ready)", () => {
   const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/screens/update/index.tsx"), "utf8");
   assert.match(src, /send\("update\.ready"\)/);
-  assert.match(src, /<Boundary><ReadySignal onSettled=\{settled\} \/><\/Boundary><Boundary><UpdateCard readied=\{readied\} \/><\/Boundary>/);
+  assert.match(src, /<Boundary onError=\{settled\}><ReadySignal onSettled=\{settled\} \/><\/Boundary><Boundary><UpdateCard readied=\{readied\} \/><\/Boundary>/);
+  // round 2 NIT-1: a fault in the readiness signal settles readiness, so the card's automatic check still runs
+  assert.match(src, /componentDidCatch\(e: Error, info: ErrorInfo\) \{\n[^\n]*\n\s+this\.props\.onError\?\.\(\);/);
+  // round 2 MINOR-1: Python's reply to the automatic check goes through afterAutoCheck
+  assert.match(src, /void send\("update\.check"\)\.then\(\(r\) => \{ auto\.current = afterAutoCheck\(auto\.current, r\.ok, r\.detail, Date\.now\(\)\); \}\);/);
   // review M-2: on the screen's data (a snapshot in the main phase), after the render, cancelled with the page
   assert.match(src, /const shown = screenHasData\(app\?\.phase, app !== null, useHas\(CH\.snapshot\)\);/);
   assert.match(src, /const id = setTimeout\(\(\) => \{ +\/\/ after this render was committed[^\n]*\n\s+r\.current = [^\n]*\n\s+void send\("update\.ready"\)/);

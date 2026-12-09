@@ -31,13 +31,15 @@ and BEFORE any update check:
     on_application_ready()      # running_install() -> mark_started; a no-op from source; never raises
 
   READINESS (Auto Update completion, 2026-12-09): a started process is NOT proof that an update works. The application
-  is ready when its customer window has loaded the React page, the page has received the app state from Python and
-  its first command came back to Python through the command bridge: msbot.ui.update_commands' "update.ready", sent
-  once by the page (webui/src/screens/update/index.tsx) and run off the UI thread. So Python, Qt, Qt WebEngine, the
-  web build and the bridge in BOTH directions have worked once. Until then current.json keeps `pending` and the
-  previous version's folder: a version that fails anywhere in its UI start-up (a crash, an exception, a hang the user
-  ends, a page that never loads) is counted by the launcher and rolled back like a version that never started. Before
-  0.1.4 "started" was recorded at on_application_start, before Qt and the page (the gap the E2E plan named).
+  is ready when its customer window has loaded the React page, the page has rendered the current phase's screen with
+  that screen's data (the account screens and the map chooser: the app state from Python; the main screen: a snapshot
+  too; review M-2), and its update.ready came back to Python through the command bridge: msbot.ui.update_commands'
+  "update.ready", sent once by the page (webui/src/screens/update/index.tsx) and run off the UI thread. So Python,
+  Qt, Qt WebEngine, the web build, the first screen with its data and the bridge in BOTH directions have worked once.
+  Until then current.json keeps `pending` and the previous version's folder: a version that fails anywhere in its UI
+  start-up (a crash, an exception, a hang the user ends, a page or a first screen that never shows) is counted by the
+  launcher and rolled back like a version that never started. Before 0.1.4 "started" was recorded at
+  on_application_start, before Qt and the page (the gap the E2E plan named).
 
 Records in the per-user data folder (msbot.release.data_root()), in <data>\\update\\, each replaced atomically:
   start-attempts.json   {"format": "msbot-start-attempts/1", "version": "1.0.1", "attempts": 2, "first": <time>,

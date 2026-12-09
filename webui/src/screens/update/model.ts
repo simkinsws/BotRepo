@@ -247,13 +247,18 @@ export const ASK_STATE_MS = 3000;        // ask for the state at most this often
 export const ASK_TRIES = 5;              // then stop asking (e.g. the app has no update commands): no log spam
 export const AUTO_RETRY_MS = 30000;      // a refused automatic check (e.g. a question was open) is tried again later
 export const AUTO_TRIES = 3;
+export const AUTO_WAIT_MS = 3000;        // a check refused because Python still records the start: tried again this
+export const AUTO_WAITS = 40;            // soon, without counting a try, at most this many times (2 minutes)
+/** Python's refusal while it records the start (msbot/ui/update_commands.py READINESS_RUNNING; a test pins it). */
+export const READINESS_RUNNING = "MS Farm Bot is still recording its start - try again in a moment";
 export const CLOSE_AFTER_S = 3;          // "ready": the page closes the app (app.quit) after this countdown; the
                                          // launcher Python started then restarts it
 
 export interface Tries { tries: number; last: number }
-export interface AutoCheck extends Tries { done: boolean }
+/** `wait`: the last refusal was READINESS_RUNNING (retried after AUTO_WAIT_MS, no try counted); `waits`: how many. */
+export interface AutoCheck extends Tries { done: boolean; wait?: boolean; waits?: number }
 export const ASK_START: Tries = { tries: 0, last: 0 };
-export const AUTO_START: AutoCheck = { tries: 0, last: 0, done: false };
+export const AUTO_START: AutoCheck = { tries: 0, last: 0, done: false, wait: false, waits: 0 };
 
 /** Ask for the state: a map is open (the update commands need one), no question is open (the app refuses commands
     then), the page has no state yet, and it has not asked ASK_TRIES times already. */
@@ -265,12 +270,27 @@ export const wantsState = (u: UpdateInfo | null, phase: string | undefined, prom
     (`readied`: update.ready accepted or given up; review M-1 - a check started before readiness would take the place
     of the "updated" confirmation) and the notice is empty (idle, no error: after "updated" only once it is
     dismissed). Never while a question is open and never when updates are not available in this build; a refused one
-    is tried again after AUTO_RETRY_MS, AUTO_TRIES times in all. */
+    is tried again after AUTO_RETRY_MS, AUTO_TRIES times in all. A refusal because Python still records the start
+    (update.ready was accepted, its thread runs: review round 2, MINOR-1) is tried again after AUTO_WAIT_MS and counts
+    no try, AUTO_WAITS times at most (afterAutoCheck). */
 export function shouldAutoCheck(u: UpdateInfo | null, phase: string | undefined, promptOpen: boolean, a: AutoCheck,
                                 now: number, readied: boolean): boolean {
   if (phase !== "main" || !readied || promptOpen || !u || a.done || a.tries >= AUTO_TRIES) return false;
   if (u.state !== "idle" || u.error) return false;
+  if (a.wait) return now - a.last >= AUTO_WAIT_MS;
   return a.tries === 0 || now - a.last >= AUTO_RETRY_MS;
+}
+
+/** The automatic check's state after Python's reply to it (the try was counted when it was sent): accepted = done;
+    READINESS_RUNNING = the try is given back and it waits AUTO_WAIT_MS (bounded by AUTO_WAITS, then it counts as an
+    ordinary refusal); any other refusal = an ordinary one (AUTO_RETRY_MS). */
+export function afterAutoCheck(a: AutoCheck, ok: boolean, detail: string, now: number): AutoCheck {
+  if (ok) return { ...a, done: true, wait: false };
+  const waits = a.waits ?? 0;
+  if (detail === READINESS_RUNNING && waits < AUTO_WAITS) {
+    return { ...a, tries: Math.max(0, a.tries - 1), last: now, wait: true, waits: waits + 1 };
+  }
+  return { ...a, wait: false };
 }
 
 /* ------------------------------------------------------------------ readiness (update.ready) */
