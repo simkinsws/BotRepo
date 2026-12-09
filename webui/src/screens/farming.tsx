@@ -8,12 +8,11 @@ import { Section, field } from "@/components/common";
 import { ActionButton, EstopButton, ReplyNote, ResetEstopButton, useLatestMsg } from "@/components/controls";
 import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
-import { useSnapshot } from "@/bridge/hooks";
-import type { ReceivedSnapshot, Reply } from "@/bridge/types";
+import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
 import { capabilityLine, minutesValue, normalizeSmartPatrol, type SpSettings } from "./farming-model";
 import type { CapReadiness } from "./dashboard/honesty";
-import { useReadinessState } from "./dashboard/use-readiness";
+import { useCapReadiness } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
 
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. The
@@ -89,14 +88,9 @@ const SmartPatrolForm = memo(function SmartPatrolForm({ s, ready }: { s: SpSetti
 /* W1 C.4: the capabilities' REAL readiness next to their switches - the Dashboard's readiness request (dash.readiness,
    the same report as the Start refusal), asked when the situation or a switch changes (never polled), shown only for
    the situation it was asked in. Without a snapshot or an answer: the plain lines. */
-function SmartPatrolReady({ s, snap }: { s: SpSettings; snap: ReceivedSnapshot }) {
-  const ready = useReadinessState(snap, s.capabilities.map((c) => `${c.name}:${c.on}:${c.approved}`).join(","));
-  return <SmartPatrolForm s={s} ready={ready.caps} />;
-}
-
 function SmartPatrolSection({ s }: { s: SpSettings }) {
-  const snap = useSnapshot();
-  return snap ? <SmartPatrolReady s={s} snap={snap} /> : <SmartPatrolForm s={s} ready={null} />;
+  const ready = useCapReadiness(s.capabilities.map((c) => `${c.name}:${c.on}:${c.approved}`).join(","));
+  return <SmartPatrolForm s={s} ready={ready} />;
 }
 
 export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
