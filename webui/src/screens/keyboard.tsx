@@ -10,8 +10,9 @@
    real backend says so, and "Import from game..." is disabled (MAJOR-1).
 
    Leaving the screen unmounts the editor: its unsaved draft stays in draftKeeper and comes back when the editor opens
-   again, in the page or in the wizard's Keys step (MAJOR-2). */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+   again, in the page or in the wizard's Keys step (MAJOR-2). Each host is its own keeper owner (N-1): it notes its
+   state on every change and when it unmounts, and useLeaveWithoutSaving drops only its own draft. */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Missing } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { useCtl } from "@/components/controls";
@@ -20,7 +21,7 @@ import { usePages, useSnapshot } from "@/bridge/hooks";
 import { KeyboardMappingEditor, KeyboardMappingPage } from "@/features/keyboard-mapping/KeyboardMappingPage";
 import { KeysPageProvider, useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
 import type { KeysAction } from "@/features/keyboard-mapping/state/keysPage";
-import { draftKeeper } from "@/features/keyboard-mapping/state/draftKeeper";
+import { type DraftOwner, draftKeeper, newOwner } from "@/features/keyboard-mapping/state/draftKeeper";
 import {
   type KeysIo, type KeysStateView, decodeState, loadFailureText, loadKeys, pageDataOf, realBackend,
 } from "@/features/keyboard-mapping/state/realBindings";
@@ -46,9 +47,12 @@ function useHostState() {
   };
 }
 
-/** Keeps the page data current inside the provider: the app's state, and every keys_state push. */
-function Sync({ received, onSaved }: { received: Received; onSaved?: () => void }) {
+/** Keeps the page data current inside the provider: the app's state, and every keys_state push; and the editor's
+    unsaved draft in draftKeeper (as `owner`). */
+function Sync({ received, onSaved, owner }: { received: Received; onSaved?: () => void; owner: DraftOwner }) {
   const { state, dispatch } = useKeys();
+  const last = useRef(state);
+  last.current = state;
   const host = useHostState();
   const view = useRef<KeysStateView | null>(null);
   const put = useCallback((d: (a: KeysAction) => void, v: KeysStateView | null) => {
@@ -61,13 +65,19 @@ function Sync({ received, onSaved }: { received: Received; onSaved?: () => void 
     const v = decodeState(p);
     if (v.ok) put(dispatch, v.value);
   }), [put, dispatch]);
-  // the unsaved draft survives leaving the screen (draftKeeper): kept on every change, forgotten once nothing is unsaved
-  useEffect(() => { draftKeeper.note(state); }, [state.saved, state.draft, state.save]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the unsaved draft survives leaving the screen (draftKeeper): noted on every change and once more on unmount (its
+  // last state, unless it was left without saving); forgotten once nothing is unsaved
+  useEffect(() => { draftKeeper.note(owner, state); }, [state.saved, state.draft, state.save]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => draftKeeper.closed(owner, last.current), [owner]);
   // the wizard re-reads its own state after a Save (its Keys item)
   const done = state.save.phase === "done" ? state.save.outcome : null;
   useEffect(() => { if (done) onSaved?.(); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
+
+/** "Continue without saving" inside a KeysEditorHost (the wizard's question): drops that host's own draft only (N-1) */
+const LeaveCtx = createContext<() => void>(() => undefined);
+export const useLeaveWithoutSaving = (): (() => void) => useContext(LeaveCtx);
 
 type Load = { phase: "loading" } | { phase: "failed"; detail: string } | { phase: "ready"; received: Received; view: KeysStateView };
 
@@ -94,6 +104,9 @@ export function KeysEditorHost({ variant, onSaved, status = screenStatus, childr
     return () => { live = false; };
   }, [attempt]);
   const backend = useMemo(() => realBackend(io), []);
+  // this editor in draftKeeper (N-1): its own draft only
+  const [owner] = useState(newOwner);
+  const leave = useCallback(() => draftKeeper.drop(owner), [owner]);
   // the editor opens on the stored set just read, with a kept unsaved draft restored (once per load: the provider takes
   // its initial state on mount only)
   const initial = useMemo(() => (load.phase === "ready"
@@ -101,11 +114,13 @@ export function KeysEditorHost({ variant, onSaved, status = screenStatus, childr
   if (load.phase === "failed") return status(loadFailureText(load.detail), () => setAttempt((n) => n + 1));
   if (load.phase === "loading" || !initial) return status("Waiting for your keys from the bot...");
   return (
-    <KeysPageProvider key={attempt} initial={initial} backend={backend}>
-      <Sync received={load.received} onSaved={onSaved} />
-      {variant === "page" ? <KeyboardMappingPage /> : <KeyboardMappingEditor variant="wizard" tooltips={false} fill />}
-      {children}
-    </KeysPageProvider>
+    <LeaveCtx.Provider value={leave}>
+      <KeysPageProvider key={attempt} initial={initial} backend={backend}>
+        <Sync received={load.received} onSaved={onSaved} owner={owner} />
+        {variant === "page" ? <KeyboardMappingPage /> : <KeyboardMappingEditor variant="wizard" tooltips={false} fill />}
+        {children}
+      </KeysPageProvider>
+    </LeaveCtx.Provider>
   );
 }
 

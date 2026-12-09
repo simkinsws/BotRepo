@@ -153,9 +153,14 @@ export function editBlock(s: KeysPageState): string | null {
 }
 export const canEdit = (s: KeysPageState): boolean => editBlock(s) === null;
 
-/** a changed draft clears a finished save's message (the message describes the previous draft) */
+/** The stored set changed in another place (a revision refusal's check, or found when the editor opened again with a
+    kept draft): the draft's base is old. This state lasts until "Load the saved keys" (review N-2): an edit or Discard
+    keeps its warning and Save stays blocked (Python's revision check would refuse it anyway). */
+export const staleBase = (s: KeysPageState): boolean => s.save.phase === "done" && s.save.outcome.kind === "changed_elsewhere";
+
+/** a changed draft clears a finished save's message (the message describes the previous draft), except a stale base */
 const edited = (s: KeysPageState, draft: KeyDraft): KeysPageState =>
-  ({ ...s, draft, save: s.save.phase === "done" ? { phase: "idle" } : s.save });
+  ({ ...s, draft, save: s.save.phase === "done" && !staleBase(s) ? { phase: "idle" } : s.save });
 
 /** The HP potion level once the HP potion is Off (review MINOR-2): the level is hidden then and not checked by the page,
     but the bot still checks it on Save, so it goes back to the stored level, or to the default when the stored one is
@@ -194,7 +199,7 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
       return { ...edited(s, a.role === "attack" ? { ...s.draft, attack_key: a.name }
         : a.name ? { ...s.draft, hp_potion_key: a.name } : { ...s.draft, hp_potion_key: "", hp_potion_pct: offLevel(s) }), dialog: null };
     case "hp/pct": return canEdit(s) ? edited(s, { ...s.draft, hp_potion_pct: a.value }) : s;
-    case "discard": return canEdit(s) ? { ...s, draft: draftOf(s.saved), save: { phase: "idle" }, picker: null } : s;
+    case "discard": return canEdit(s) ? { ...s, draft: draftOf(s.saved), save: staleBase(s) ? s.save : { phase: "idle" }, picker: null } : s;
     case "reset": return canEdit(s) ? { ...edited(s, defaultDraft(s.page.rules)), picker: null } : s;
     case "dialog": return { ...s, dialog: a.dialog, picker: null };
     case "save/start": return canEdit(s) ? { ...s, save: { phase: "saving" }, picker: null } : s;

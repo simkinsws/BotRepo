@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useMemo, useReducer, useRef, ty
 import {
   type BoardKeyView, type Change, type DraftCheck, type Unavailable, checkDraft, diffKeys, keptDraft, keyViews, sameKeys, unavailableItems,
 } from "./characterKeys";
-import { type ImportSource, type KeysAction, type KeysBackend, type KeysPageState, editBlock, keysReducer } from "./keysPage";
+import { type ImportSource, type KeysAction, type KeysBackend, type KeysPageState, editBlock, keysReducer, staleBase } from "./keysPage";
 import { buildSaveArgs, receivedProblems } from "./wire";
 import { SAVE_TIMEOUT_MS, runSave } from "./saveKeys";
 
@@ -59,8 +59,9 @@ export function KeysPageProvider({ initial, backend, children }: { initial: Keys
   // confirms the keys for the character now and re-stamps them, spec 4.3, which ends the advisory) and when the stored
   // items could not be read (the next Save writes them anew, 4.1)
   const saveUnchanged = saved.rev <= 0 || !!saved.calibration_changed || !!saved.items_unreadable;
-  // after "changed elsewhere" another Save on the old base would be refused again: load the saved keys first (5.5)
-  const stale = state.save.phase === "done" && state.save.outcome.kind === "changed_elsewhere";
+  // after "changed elsewhere" another Save on the old base would be refused again: load the saved keys first (5.5); the
+  // state lasts through edits and Discard until "Load the saved keys" (keysPage.staleBase, N-2)
+  const stale = staleBase(state);
   const saveBlocked = blocked ?? (!page.profile ? "This data folder has no character profile yet."
     : outOfDate ? "This page is out of date: close and reopen it."
     : stale ? "The keys were changed in another place: load the saved keys first."

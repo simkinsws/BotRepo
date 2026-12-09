@@ -133,31 +133,47 @@ test("MAJOR-2: the editor opened again restores the kept draft with its unsaved 
   assert.match(text(away), /Load the saved keys/);
   assert.match(saveButton(away), /aria-disabled="true"/);                       // never saved over the newer keys
   assert.match(saveButton(away), /data-ds-tip="The keys were changed in another place: load the saved keys first\."/);
+  // N-2: an edit keeps the warning and Save blocked until "Load the saved keys"
+  const edited = c["km reopened, changed elsewhere, then edited"];
+  assert.equal(status(edited), "2 unsaved changes: attack key, Q");
+  assert.match(text(edited), /The saved keys were changed in another place while this page was closed\./);
+  assert.match(text(edited), /Load the saved keys/);
+  assert.match(saveButton(edited), /aria-disabled="true"/);
+  assert.match(saveButton(edited), /data-ds-tip="The keys were changed in another place: load the saved keys first\."/);
   const landed = c["km reopened, saved meanwhile"];
   assert.equal(status(landed), "No unsaved changes.");
   assert.doesNotMatch(text(landed), /changed in another place/);
 });
 
-test("C-8 no-fixture-text check: the app's build carries no preview mock, no preview wording and no mock item name", async (t) => {
-  // the production build of `npm run build` (vite.config.ts: ../msbot/ui/web, not committed); run the build first
-  const dir = new URL("../../msbot/ui/web/assets/", import.meta.url);
-  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".js")) : [];
-  if (!files.length) { t.skip("no production build in msbot/ui/web/assets: run `npm run build`, then npm test, for this check"); return; }
+test("C-8 no-fixture-text check: the app's build carries no mock wording (any case), no preview wording, no mock item name", async (t) => {
+  // the same check as `npm run check:bundle` (scripts/check-bundle.mjs: build, then check; never skips there); here it
+  // skips without a production build or with one older than src
+  const B = await import("../scripts/check-bundle.mjs");
+  const files: string[] = B.bundleFiles();
+  if (!files.length) { t.skip("no production build in msbot/ui/web/assets: `npm run check:bundle` builds and checks"); return; }
   // a build older than the sources says nothing about them
   const newest = (d: URL): number => fs.readdirSync(d, { withFileTypes: true })
     .reduce((m, e) => Math.max(m, e.isDirectory() ? newest(new URL(`${e.name}/`, d)) : fs.statSync(new URL(e.name, d)).mtimeMs), 0);
-  const built = Math.min(...files.map((f) => fs.statSync(new URL(f, dir)).mtimeMs));
-  if (newest(new URL("../src/", import.meta.url)) > built) { t.skip("the production build is older than src: run `npm run build`, then npm test, for this check"); return; }
-  const MC = await import("../src/features/keyboard-mapping/preview/mockCatalog.ts");
-  const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
-  // the mock catalog's names, except the words the app itself uses in its texts: the functions Attack ("Attack key") and
-  // Jump, and the generic entries every catalog must have (GENERIC_IDS; the picker names them when nothing matches)
-  const names = MC.MOCK_CATALOG.items.filter((x) => !C.GENERIC_IDS.includes(x.id) && x.id !== "attack" && x.id !== "jump").map((x) => x.name);
-  assert.ok(names.length >= 15);
-  for (const f of files) {
-    const js = fs.readFileSync(new URL(f, dir), "utf8");
-    assert.ok(!js.includes("MOCK"), `${f}: MOCK`);
-    assert.ok(!js.includes("placeholder in this preview"), `${f}: preview wording`);
-    for (const n of names) assert.ok(!js.includes(n), `${f}: mock item name ${n}`);
-  }
+  const built = Math.min(...files.map((f) => fs.statSync(f).mtimeMs));
+  if (newest(new URL("../src/", import.meta.url)) > built) { t.skip("the production build is older than src: `npm run check:bundle` builds and checks"); return; }
+  assert.ok((await B.mockNames()).length >= 15);
+  assert.deepEqual(await B.bundleProblems(files), []);
+});
+
+test("the build check itself: mock wording in any case outside the C-7 allow-list, preview wording and mock names fail", async () => {
+  const B = await import("../scripts/check-bundle.mjs");
+  const dir = fs.mkdtempSync(`${(await import("node:os")).tmpdir()}/km-bundle-`);
+  const file = (name: string, text: string) => { const f = `${dir}/${name}`; fs.writeFileSync(f, text); return f; };
+  try {
+    // ImportDialog's texts are allowed until C-7, and only those
+    const ok = file("ok.js", `className:"km-mock-pic__bar",children:"(mock picture)",label:"Mock picture of the game's key settings window"`);
+    assert.deepEqual(await B.bundleProblems([ok]), []);
+    for (const bad of ["const MOCK_PAGE=1", "Mock data", "(Mock picture)", "a mockup", "shows here (placeholder in this preview)", "Lucky Seven"]) {
+      assert.equal((await B.bundleProblems([file("bad.js", `x="${bad}"`)])).length > 0, true, bad);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.deepEqual(B.MOCK_ALLOWED, ["km-mock-pic", "(mock picture)", "Mock picture of the game's key settings window"]);
+  const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
+  assert.equal(pkg.scripts["check:bundle"], "npm run build && node scripts/check-bundle.mjs");
+  assert.equal(pkg.scripts.build, "tsc -b && vite build && node scripts/third-party-notices.mjs");   // the build is unchanged
 });

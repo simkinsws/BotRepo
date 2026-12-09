@@ -14,9 +14,9 @@ import { normalize } from "@/screens/onboarding/model";
 import { state } from "../onboarding/fixtures";
 import { KeyboardMappingEditor, KeyboardMappingPage } from "@/features/keyboard-mapping/KeyboardMappingPage";
 import { KeysPageProvider } from "@/features/keyboard-mapping/state/keysPageStore";
-import { type KeysBackend, type KeysPageState, initialKeysState } from "@/features/keyboard-mapping/state/keysPage";
+import { type KeysBackend, type KeysPageState, initialKeysState, keysReducer } from "@/features/keyboard-mapping/state/keysPage";
 import { realBackend } from "@/features/keyboard-mapping/state/realBindings";
-import { createDraftKeeper } from "@/features/keyboard-mapping/state/draftKeeper";
+import { createDraftKeeper, newOwner } from "@/features/keyboard-mapping/state/draftKeeper";
 import { MOCK_PAGE, MOCK_RECEIVED, MOCK_SAVED, createMockBackend } from "@/features/keyboard-mapping/preview/mockData";
 
 const SP = {
@@ -60,11 +60,12 @@ const editor = (initial: KeysPageState, backend: KeysBackend, wizard = false) =>
   </KeysPageProvider>);
 const start = initialKeysState(MOCK_PAGE, MOCK_SAVED, MOCK_RECEIVED);
 
-/** the screen left with one unsaved change (attack key C), then opened again on `now` */
-function reopened(now: typeof MOCK_SAVED): string {
-  const keeper = createDraftKeeper();
-  keeper.note({ ...start, draft: { ...start.draft, attack_key: "c" } });
-  return editor(keeper.open(MOCK_PAGE, now, MOCK_RECEIVED), real);
+/** the screen left with one unsaved change (attack key C), then opened again on `now` (and edited: `then`) */
+function reopened(now: typeof MOCK_SAVED, then?: Parameters<typeof keysReducer>[1]): string {
+  const keeper = createDraftKeeper(), owner = newOwner();
+  keeper.closed(owner, { ...start, draft: { ...start.draft, attack_key: "c" } });
+  const s = keeper.open(MOCK_PAGE, now, MOCK_RECEIVED);
+  return editor(then ? keysReducer(s, then) : s, real);
 }
 
 export function cases(): Record<string, string> {
@@ -82,6 +83,8 @@ export function cases(): Record<string, string> {
     "km preview backend": editor(start, preview),
     "km reopened, unchanged": reopened(MOCK_SAVED),
     "km reopened, changed elsewhere": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, hp_potion_pct: 60 }),
+    "km reopened, changed elsewhere, then edited": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, hp_potion_pct: 60 },
+      { type: "item", target: "draft", code: "KeyQ", id: "haste" }),
     "km reopened, saved meanwhile": reopened({ ...MOCK_SAVED, rev: MOCK_SAVED.rev + 1, attack_key: "c" }),
     // Screen itself has no hooks: called directly it returns the element it would render
     "route": String((Screen({ k: "keyboard", pages: null, preview: null, nearby: null, bridge: [], lab: false, changeMap: false, release: true }) as
