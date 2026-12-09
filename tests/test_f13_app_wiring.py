@@ -1268,6 +1268,59 @@ class TestPageAndBridge(_Panel):
         self.assertEqual(SV.build(False, None, lost, None, ("off", None, None)).tone, SV.BAD)
 
 
+class TestCharacterKeysAtStart(_Panel):
+    """Keyboard Mapping C-5 (spec 4.2 K-2..K-4; re-check items 1, 3, 4, 5): the Smart Patrol Start resolves the
+    character's keys file at use. A save then an immediate Start (no reopen) runs on the new keys and its guard releases
+    them, a swap of the attack and HP keys included; an unreadable keys file refuses the Start before anything is built,
+    with the user text only (the parser's detail goes to the log)."""
+
+    def save_keys(self, attack, hp, pct=50, base=0):
+        from pathlib import Path
+        from msbot import character_keys as CK
+        from msbot.ui import keys_commands as KC
+        (Path(self.store.root) / "character").mkdir(exist_ok=True)              # a character profile (CP.enabled)
+        lay, cat = CK.layout(), CK.catalog()
+        a = dict(target="character", layout=lay.version, catalog=cat.version, base_rev=base, attack_key=attack,
+                 hp_potion_key=hp, hp_potion_pct=pct, items=[0] * len(lay.codes))
+        out = json.loads(KC.KeysCommands(SimpleNamespace(controller=self.w, push=lambda ch, p: None)).keys_save(a))
+        self.assertEqual(out["outcome"], "verified", out)
+
+    def test_a_save_then_an_immediate_start_runs_on_the_new_keys(self):
+        w = self.make()                                                         # FSoE saved: attack ctrl, HP delete
+        for base, (attack, hp) in enumerate((("z", "x"), ("x", "z"))):          # then the two keys swapped
+            self.save_keys(attack, hp, base=base)
+            run = self.started()
+            r, g = run.resolved, self.guards[-1]
+            self.assertEqual((r.attack_key, r.farm_cfg.key_attack, r.farm_cfg.hp_potion_key), (attack, attack, hp))
+            self.assertTrue(r.combat and r.hp_potions, r.notes)
+            self.assertTrue({attack, hp} | set(r.session_keys) <= set(g.keys), (g.keys, r.session_keys))
+            self.assertEqual(w.farm.cfg.key_attack, attack)                      # K-4: the values the Start validated
+            self.assertEqual(w.settings_model.attack_key, "ctrl")               # the combo is not the source
+            self.assertEqual(MS.load(self.store, FSOE)[0].key_attack, "ctrl")   # the map's own file: inactive, kept
+            w.farm.stop_farm(); self.assertFalse(run.snapshot().running)
+
+    def test_an_unreadable_keys_file_refuses_the_start_before_anything_is_built(self):
+        from msbot import character_keys as CK
+        w = self.make()
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True)
+        for raw in (b'{"schema": 1, "rev": "two", "attack_key": "z"}', b"not json", b'{"schema": 2, "rev": 1}'):
+            p.write_bytes(raw); self.calls.clear()
+            with self.assertLogs("msbot.ui", "ERROR") as logs:
+                w.farm.start_farm()                                             # K-4: every Start refuses at once
+            self.nothing_built()
+            self.assertEqual(self.warned.call_args[0][0], CK.USER_TEXT)
+            self.assertNotIn("lab.begin", self.calls); self.assertNotIn("confirm", self.calls)
+            self.assertIn("character keys unreadable", " ".join(logs.output))
+        with mock.patch.object(w.farm, "_current_cfg", lambda fallback=False: w.farm.window_cfg().validate()):
+            self.calls.clear()
+            with self.assertLogs("msbot.ui", "ERROR"):
+                w.farm.start_farm()                                             # K-3: _sp_resolve's own handler
+        self.nothing_built()
+        self.assertIn(f"{CK.USER_TEXT}. No input is sent.", self.warned.call_args[0][0])
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "ctrl", "hp_potion_key": "delete", "hp_potion_pct": 50}')
+        self.restart()                                                          # readable again: it starts
+
+
 class TestShellAccountWiring(unittest.TestCase):
     def tearDown(self):
         LV.set_account(None)
