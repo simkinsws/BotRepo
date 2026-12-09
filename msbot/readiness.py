@@ -270,6 +270,9 @@ def _bar(p, obs, now, kind):
 KEYS_UNREADABLE = "Your saved keys could not be read - save them again on the Keyboard Mapping page"
 # G-K4 (W1): the reason of a Keys item not checked yet. Keys are the character's, used on every map: no per-map wording.
 KEYS_UNCHECKED = "Checked once your map is open"
+# W1 fix round item 7: the reason when the open map has no Smart Patrol data (the Map item names it): the keys are
+# resolved only for a map Smart Patrol can run on, so "once your map is open" would be wrong there.
+KEYS_NO_MAP_DATA = "Checked on a map with Smart Patrol data"
 # R-13 (W1, owner decision 4): the initial key configuration needs an explicit confirmation and Save. Keys are Ready only
 # from SAVED keys: the character's keys file (Keyboard Mapping's keys.save; source "character keys") or, for setups
 # saved before the keys file existed, the map's own saved settings (source "map settings"; existing valid saved
@@ -279,14 +282,16 @@ KEYS_NOT_SAVED = "Keys not saved yet - check your keys and Save them"
 KEYS_MAP_UNREADABLE = "The saved settings of this map could not be read - check your keys and Save them"
 
 
-def _keys(resolved, unreadable=False):
+def _keys(resolved, unreadable=False, no_data=False):
     """The Keys item. unreadable (review M3): no configuration resolved because the character's keys file cannot be read
     while a map with Smart Patrol data is chosen - only the reason text says so; the item is the same otherwise.
+    no_data (W1 fix round item 7): a map is chosen or recognised but has no Smart Patrol data - only the reason text.
     R-13: a resolved configuration whose keys were never saved (resolved.configuration's source, the report app_config
     already builds for the run's notes) is action_required with the Keys step as its fix; fails closed (no report or an
     unknown source counts as not saved)."""
     if resolved is None:
-        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED, KEYS_UNREADABLE if unreadable else KEYS_UNCHECKED,
+        return _item("keys", "Keys", MANDATORY, NOT_VERIFIED, KEYS_UNREADABLE if unreadable else
+                     KEYS_NO_MAP_DATA if no_data else KEYS_UNCHECKED,
                      "no map configuration resolved", "keys")
     if resolved.refusal:
         return _item("keys", "Keys", MANDATORY, ACTION, f"Key or potion settings: {resolved.refusal}",
@@ -554,7 +559,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
              _map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
              _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
-             _with_advisory(_keys(resolved, unreadable), keys_root),
+             _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
              _monster_data(map_id if map_geometry else None, combat, rb8, index)]
     items += _caps(request, resolved, items, native_fault)
     blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] == ACTION]

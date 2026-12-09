@@ -539,10 +539,10 @@ class TestKeysUnreadableReason(_Store):
 
     def test_the_existing_text_everywhere_else(self):
         write_keys(self.store.root, raw=b"not json")
-        for kw in (dict(map_geometry=False), dict(map_id=None)):         # no map with Smart Patrol data chosen
-            with self.subTest(**kw):
+        for kw, why in ((dict(map_geometry=False), RD.KEYS_NO_MAP_DATA), (dict(map_id=None), KEYS_UNCHECKED)):
+            with self.subTest(**kw):                                      # no map with Smart Patrol data chosen
                 rep = self.report(development(), resolved=None, keys_root=self.store.root, **kw)
-                self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
+                self.assertEqual(item(rep, "keys")["reason"], why)        # W1 fix round item 7: a map without data
         write_keys(self.store.root)                                       # readable (the map's settings failed)
         rep = self.report(development(), resolved=None, keys_root=self.store.root)
         self.assertEqual(item(rep, "keys")["reason"], KEYS_UNCHECKED)
