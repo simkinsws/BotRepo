@@ -127,8 +127,10 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
       </aside>
 
       <main className={cn("app-shell__main", keyboard && "km-ambient-host")}>
+        {/* data-estop-zone: a popover of a screen (Keyboard Mapping's item picker) never covers the header, so its
+            Emergency stop and F12 notice stay visible and clickable */}
         {(screen || stale) && (
-          <div className="app-shell__header">
+          <div className="app-shell__header" data-estop-zone="">
             {screen && (
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                 {!keyboard && <h1 className="app-shell__header-title">{screen.title}</h1>}

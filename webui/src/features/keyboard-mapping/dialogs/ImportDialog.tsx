@@ -11,6 +11,7 @@ import {
   ArrowLeft, CircleAlert, CircleCheck, CircleX, Eraser, FileImage, Hourglass, Info, ListChecks, Maximize2, Minimize2, MonitorDot, Search,
   type LucideIcon,
 } from "lucide-react";
+import { EstopBar, useCtl } from "@/components/controls";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
@@ -283,6 +284,7 @@ function Level1Step({ im }: { im: ImportState }) {
 
 export function ImportDialog() {
   const { state, dispatch, closeImport } = useKeys();
+  const latched = !!useCtl()?.latched;
   const im = state.importing!;
   const pending = im.step === "review" && im.review ? pendingApply(state.draft, im.review)
     : im.step === "level1" ? diffKeys(state.draft, { ...state.draft, items: im.items }).length : 0;
@@ -294,9 +296,14 @@ export function ImportDialog() {
       onClick={() => closeImport(true)}>{pending ? `Apply to keys (${pending})` : "Apply to keys"}</Button>
   );
   const back = <Button icon={ArrowLeft} className="km-import__back" onClick={() => dispatch({ type: "import/back" })}>Choose another picture</Button>;
-  if (im.step === "source") { body = <SourceStep im={im} />; foot = <Button onClick={cancel}>Cancel</Button>; }
-  else if (im.step === "review") { body = <ReviewStep im={im} />; foot = <>{back}<Button onClick={cancel}>Cancel</Button>{apply}</>; }
-  else { body = <Level1Step im={im} />; foot = <>{back}<Button onClick={cancel}>Cancel</Button>{apply}</>; }
+  // the emergency stop stays reachable while the dialog is open (owner, 2026-12-09): the app's shared control (the header's
+  // EstopBar: "F12 stops everything" and Emergency stop, or Reset e-stop when latched; the same estop.trigger /
+  // estop.reset commands), first in the footer of every step. The dialog never gives it the first focus (a danger
+  // action); Tab reaches it. The picker keeps out of it (data-estop-zone).
+  const estop = <div className="km-import__estop" data-estop-zone=""><EstopBar latched={latched} /></div>;
+  if (im.step === "source") { body = <SourceStep im={im} />; foot = <>{estop}<Button onClick={cancel}>Cancel</Button></>; }
+  else if (im.step === "review") { body = <ReviewStep im={im} />; foot = <>{estop}{back}<Button onClick={cancel}>Cancel</Button>{apply}</>; }
+  else { body = <Level1Step im={im} />; foot = <>{estop}{back}<Button onClick={cancel}>Cancel</Button>{apply}</>; }
   return (
     <Dialog title="Import keys from the game" onClose={cancel} footer={foot} className={cx("km-import", `km-import--${im.step}`)}
       description={im.step === "source" ? "Nothing changes until you review the result and apply it. The bot never presses a key in the game for this."

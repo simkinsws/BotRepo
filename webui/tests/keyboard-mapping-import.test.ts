@@ -463,7 +463,8 @@ test("render: the cleared text at 'Choose the picture'; refusals as '<title>: <r
   assert.match(busy, /aria-busy="true"[^>]*>.*Waiting for the file…/);
   const foot = busy.slice(busy.indexOf("ds-dialog__foot"));
   assert.match(foot, /<button[^>]*>(<[^>]+>)*Cancel/);
-  assert.doesNotMatch(foot.match(/<button[^>]*>/)![0], /disabled/);
+  // (the footer starts with the emergency stop since 2026-12-09: the Cancel button itself is checked)
+  assert.doesNotMatch(foot.match(/<button[^>]*>(?=(<[^>]+>)*Cancel)/)![0], /disabled/);
   const none = dec(dialogOf(c["km import, no image"]));
   assert.doesNotMatch(none, /<img |km-board--mini|\(mock picture\)/);
   assert.match(none, /<span class="km-mock-pic__name">Key settings<\/span>/);

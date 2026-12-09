@@ -142,13 +142,22 @@ export function itemNote(x: CatalogItem, client: GameClient = "cosmic"): string 
 
 export interface ItemGroup { key: string; title: string; items: CatalogItem[] }
 
+/** The picker's category filter (owner, 2026-12-09): All, or one item kind. Derived from each entry's `kind` (the
+    catalog's own metadata), never from its id or name. An entry of kind "other" is under All only. */
+export type PickerCategory = "all" | Exclude<ItemKind, "other">;
+export const PICKER_CATEGORIES: readonly { key: PickerCategory; label: string }[] = [
+  { key: "all", label: "All" }, { key: "skill", label: "Skills" }, { key: "potion", label: "Potions" }, { key: "buff", label: "Buffs" },
+  { key: "function", label: "Functions" },
+];
+
 /** The picker's groups: game functions, potions, skills, buffs, "Other" (the generic entries and other items), then
     "Other client" (the other client's items, labels like any other; spec 7.3). Retired entries are never offered. Search
-    by name (or a group title). */
-export function searchItems(c: ItemCatalog, query: string, client: GameClient = "cosmic"): ItemGroup[] {
+    by name (or a group title). `category` keeps the entries of one kind in those same groups (the generic "Other skill"
+    stays in "Other", an item of the other client in "Other client"); search and category combine. */
+export function searchItems(c: ItemCatalog, query: string, client: GameClient = "cosmic", category: PickerCategory = "all"): ItemGroup[] {
   const q = query.trim().toLowerCase();
   const out: ItemGroup[] = [];
-  const offered = c.items.filter((x) => !x.retired);
+  const offered = c.items.filter((x) => !x.retired && (category === "all" || x.kind === category));
   const mine = (x: CatalogItem) => x.clients.includes(client);
   const groups: { key: string; title: string; of: (x: CatalogItem) => boolean }[] = [
     ...KIND_ORDER.filter((k) => k !== "other").map((k) => ({ key: k, title: KIND_TITLE[k], of: (x: CatalogItem) => mine(x) && x.kind === k && !GENERIC_IDS.includes(x.id) })),
