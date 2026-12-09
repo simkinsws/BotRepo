@@ -8,8 +8,9 @@ file itself stays in place for the new calibration.
 
 - K-1 loader (parse / roles_in / roles): the runtime reads ONLY `schema`, `rev` and the three role fields (attack key,
   HP potion key, HP potion level), each checked on its own. No file -> None (every map keeps its own keys). Anything
-  else, the read itself included (OSError, decode and JSON errors), raises CharacterKeysError, a ValueError, so every
-  caller needs only `except ValueError`. Items, layout, catalog and calibration are page-only: never read by a run.
+  else, the read itself included (OSError, decode and JSON errors, and any other exception of the read or the check,
+  review M1), raises CharacterKeysError, a ValueError, so every caller needs only `except ValueError`. Items, layout,
+  catalog and calibration are page-only: never read by a run.
 - Resolve at use (D-2): the callers apply the roles where the run, the Start and the displays read the keys
   (smart_patrol.assembly, ui.farm_panel, smart_patrol.session_keys, ui.page_data). No overlay in map_settings, no
   session-key synchronisation, no post-commit step.
@@ -95,10 +96,10 @@ def _raw(path):
 
 def read_bytes(data_root):
     """The keys file's bytes, None when there is none; an unreadable file (permissions, a directory in its place)
-    raises CharacterKeysError (NIT-c)."""
+    raises CharacterKeysError (NIT-c), and so does any other failure of the read (review M1)."""
     try:
         return _raw(keys_path(data_root))
-    except OSError as e:
+    except Exception as e:
         raise CharacterKeysError(f"the keys file cannot be read ({type(e).__name__})") from None
 
 
@@ -146,7 +147,18 @@ def _pct(x):
 
 def parse(raw):
     """(Roles, the whole JSON object) of the file's bytes - the ONE check the run, keys.state and the save's P0 apply
-    (MINOR-B). Reads only `schema`, `rev` and the three role fields; raises CharacterKeysError otherwise."""
+    (MINOR-B). Reads only `schema`, `rev` and the three role fields; raises CharacterKeysError otherwise. Review M1: any
+    other exception of the check (RecursionError from deeply nested JSON, OverflowError from an integer too large for
+    a float, ...) is raised as CharacterKeysError too, so the file reads as unreadable (rev -1) everywhere."""
+    try:
+        return _parse(raw)
+    except CharacterKeysError:
+        raise
+    except Exception as e:
+        raise CharacterKeysError(f"the keys file cannot be checked ({type(e).__name__})") from None
+
+
+def _parse(raw):
     doc = _document(raw)
     schema, rev = doc.get("schema"), doc.get("rev")
     if type(schema) is not int or schema != SCHEMA:
@@ -201,17 +213,21 @@ def next_rev(base):
 # ------------------------------------------------------------------------------------------ calibration stamp (4.3)
 def calibration(data_root):
     """(fingerprint, calibrated_at) of the character calibrated now (character.json written by save_profile), or
-    (None, None). Read directly: no ConfigStore is created (it would create the profiles folder)."""
+    (None, None). Read directly: no ConfigStore is created (it would create the profiles folder). Never raises (review
+    M1): a file that cannot be read or checked has no stamp."""
     try:
         j = json.loads((Path(data_root) / "character" / "profiles" / PROFILE / "character.json")
                        .read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except Exception:                   # OSError, decode / JSON errors, RecursionError (deep nesting)
         return None, None
     if not isinstance(j, dict):
         return None, None
     fp, t = j.get("fingerprint"), j.get("calibrated")
-    return (fp if isinstance(fp, str) else None,
-            float(t) if not isinstance(t, bool) and isinstance(t, (int, float)) and math.isfinite(t) else None)
+    try:
+        at = float(t) if not isinstance(t, bool) and isinstance(t, (int, float)) and math.isfinite(t) else None
+    except Exception:                   # OverflowError: an integer too large for a float
+        at = None
+    return fp if isinstance(fp, str) else None, at
 
 
 def calibration_changed(stored, current):
@@ -585,7 +601,8 @@ def stored_set(data_root, lay, cat):
     """The stored set as read from disk, for keys.state (spec 5.2): rev 0 (no file) / -1 (EXACTLY when K-1 raises on
     the bytes read) / the file's rev; its roles; the full item map with marks; the page-only stamps; D-6's
     calibration_changed. 'detail' is the parser's message, for the log only. lay / cat None (readiness reads only the
-    stamps, readiness.keys_advisory): no marks."""
+    stamps, readiness.keys_advisory): no marks. calibration_changed reads the stored `calibration` itself (review NIT 4,
+    spec 4.1): only a malformed calibration stamp suppresses the advisory, not another malformed page-only field."""
     fp, at = calibration(data_root)
     out = {"rev": 0, "attack_key": None, "hp_potion_key": None, "hp_potion_pct": None, "items": {}, "marks": {},
            "items_unreadable": False, "layout": None, "catalog": None, "first_from": None,
@@ -598,10 +615,10 @@ def stored_set(data_root, lay, cat):
     except CharacterKeysError as e:
         out.update(rev=-1, detail=str(e))
         return out
-    items, lay_v, cat_v, cal, ok = page_fields(doc)
+    items, lay_v, cat_v, _, ok = page_fields(doc)
     out.update(rev=r.rev, attack_key=r.attack_key, hp_potion_key=r.hp_potion_key, hp_potion_pct=r.hp_potion_pct,
                items=items, marks=marks(items, lay, cat) if lay is not None and cat is not None else {},
                items_unreadable=not ok, layout=lay_v, catalog=cat_v,
                first_from=doc.get("first_from") if isinstance(doc.get("first_from"), str) else None,
-               calibration_changed=ok and calibration_changed(cal, fp))
+               calibration_changed=calibration_changed(doc.get("calibration"), fp))     # a non-string: False
     return out

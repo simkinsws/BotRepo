@@ -34,6 +34,12 @@ def args(**kw):
     return a
 
 
+# review M1: files whose check raised something other than CharacterKeysError before the fix
+HUGE = (b'{"schema": 1, "rev": 3, "attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": ' + b"9" * 400
+        + b"}")                                                       # math.isfinite: OverflowError (> 309 digits)
+DEEP = b'{"schema": 1, "rev": 3, "items": ' + b"[" * 100000 + b"]" * 100000 + b"}"     # json.loads: RecursionError
+
+
 def items(**cells):
     """103 item indexes with {code: catalog id} set."""
     out = [0] * len(LAY.codes)
@@ -106,6 +112,9 @@ class TestLoader(_Root):
         self.assertTrue(CK.exists(self.root))
         self.path.rmdir(); self.put(doc())
         with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
+            with self.assertRaises(CK.CharacterKeysError):
+                CK.roles_in(self.root)
+        with mock.patch.object(Path, "read_bytes", side_effect=RuntimeError("anything else")):     # review M1
             with self.assertRaises(CK.CharacterKeysError):
                 CK.roles_in(self.root)
         with mock.patch("msbot.character_keys.os.stat", side_effect=PermissionError("denied")):
@@ -317,9 +326,20 @@ class TestWire(unittest.TestCase):
         CK.check_args(args(items=it), LAY, CAT)
 
     def test_worst_case_size_is_far_below_the_bridge_limit(self):
-        a = args(base_rev=999999999, hp_potion_key="pagedown", attack_key="space", items=[20] * 103)
-        line = "MSBOT_CMD " + json.dumps({"id": 9007199254740991, "cmd": "keys.save", "args": a})
-        self.assertLess(len(line), 1000)
+        """Review NIT 5: spec 5.3's worst case with real worst-case values - the largest command id, base_rev
+        999999999, all 103 cells at the largest item index (9999), the longest pressable key name on BOTH keys (an upper
+        bound: Save refuses equal keys), the longest level a double prints as, catalog items.9999. The bridge measures
+        the command after its prefix (command_bridge.handle). Measured 2026-12-09: 869 characters with Python's spaced
+        separators (counted here, an upper bound), 747 compact as the page's JSON.stringify sends it; limit 2,000."""
+        from msbot.ui import command_bridge as CB
+        longest = max(SCAN, key=len)
+        self.assertEqual(len(longest), len("pagedown"))
+        a = args(base_rev=999999999, attack_key=longest, hp_potion_key=longest, hp_potion_pct=1.0000000000000002,
+                 catalog="items.9999", items=[CK.MAX_N] * len(LAY.codes))
+        self.assertEqual(len(repr(a["hp_potion_pct"])), 18)
+        raw = json.dumps({"id": 9007199254740991, "cmd": "keys.save", "args": a})
+        self.assertLess(len(raw), CB.MAX_LEN)
+        self.assertLess(len(raw), 1000)                                       # far below: about 43 % of the limit
 
 
 # ------------------------------------------------------------------------------------------ the save (5.4)
@@ -477,7 +497,7 @@ class TestSave(_Root):
     def test_unreadable_is_exactly_when_the_loader_raises(self):
         """MINOR-B: keys.state's -1 and P0's stored revision are K-1 over the same bytes."""
         cases = [doc(), doc(rev=True), doc(rev=2, items=5), b"{", doc(hp_potion_pct=0), doc(layout=7),
-                 doc(attack_key="right"), doc(calibration=1)]
+                 doc(attack_key="right"), doc(calibration=1), HUGE, DEEP]
         for d in cases:
             raw = self.put(d)
             try:
@@ -488,6 +508,16 @@ class TestSave(_Root):
             self.assertEqual(s["rev"] == -1, raises, d)
             out = CK.save(self.root, CK.check_args(args(base_rev=99), LAY, CAT), LAY, CAT)
             self.assertEqual(out["stored_rev"], s["rev"], d)
+        for d in (HUGE, DEEP):                       # review M1: the check's own exceptions read as unreadable (-1)
+            raw = self.put(d)
+            with self.assertRaises(CK.CharacterKeysError):
+                CK.parse(raw)
+            with self.assertRaises(CK.CharacterKeysError):
+                CK.roles_in(self.root)
+            self.assertEqual(CK.stored_set(self.root, LAY, CAT)["rev"], -1)
+            out = self.save(args(base_rev=-1))       # and a Save replaces it (quarantined first)
+            self.assertEqual((out["outcome"], out["rev"]), ("verified", 1))
+            self.assertIn(raw, [q.read_bytes() for q in self.path.parent.glob("keys.json.corrupt-*")])
 
     def test_marks_for_items_the_page_shows_as_notices(self):
         self.put(doc(items={"KeyA": "haste", "KeyS": "double_stab", "KeyD": "gone", "F12": "attack", "Numpad9": "jump"}))
@@ -521,6 +551,32 @@ class TestCalibrationStamp(_Root):
         (self.root / "character" / "profiles" / "character" / "character.json").unlink()
         self.assertFalse(CK.stored_set(self.root, LAY, CAT)["calibration_changed"])         # null current: none
         self.assertEqual(CK.calibration(self.root), (None, None))
+
+    def test_a_character_json_the_checks_cannot_handle_has_no_stamp(self):
+        """Review M1 (calibration): deep nesting and an integer too large for a float never raise; the readable
+        fingerprint is kept; keys.state and the Save keep working."""
+        p = self.root / "character" / "profiles" / "character" / "character.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'{"fingerprint": "aaa", "calibrated": ' + b"9" * 400 + b"}")
+        self.assertEqual(CK.calibration(self.root), ("aaa", None))
+        p.write_bytes(b'{"fingerprint": "aaa", "x": ' + b"[" * 100000 + b"]" * 100000 + b"}")
+        self.assertEqual(CK.calibration(self.root), (None, None))
+        self.assertEqual(self.save()["outcome"], "verified")
+        self.assertEqual(CK.stored_set(self.root, LAY, CAT)["rev"], 1)
+
+    def test_only_a_malformed_calibration_stamp_suppresses_the_advisory(self):
+        """Review NIT 4 (spec 4.1): another malformed page-only field keeps the advisory; a bad `calibration` drops
+        it."""
+        self.fingerprint("bbb")
+        cases = [({}, False, True),                                            # (fields, items unreadable, advisory)
+                 ({"items": ["broken"]}, True, True), ({"layout": 7}, True, True), ({"catalog": None}, True, True),
+                 ({"calibration": 5}, True, False), ({"calibration": 5, "items": 5}, True, False),
+                 ({"calibration": None}, False, False), ({"calibration": "bbb", "items": 5}, True, False)]
+        for extra, unreadable, advised in cases:
+            self.put(doc(**{"calibration": "aaa", **extra}))
+            s = CK.stored_set(self.root, LAY, CAT)
+            self.assertEqual((s["rev"], s["items_unreadable"], s["calibration_changed"]), (3, unreadable, advised),
+                             extra)
 
     def test_the_helpers(self):
         self.assertFalse(CK.calibration_changed(None, "a")); self.assertFalse(CK.calibration_changed("a", None))

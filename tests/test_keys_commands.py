@@ -178,8 +178,33 @@ class TestState(_Base):
         self.assertEqual((s["calibration_changed"], s["calibrated_at"], s["rev"]), (True, 2.0, 1))
         d = json.loads(CK.keys_path(self.root).read_text("utf-8")); d["items"] = "x"
         CK.keys_path(self.root).write_text(json.dumps(d), "utf-8")
+        s = self.state()                                                  # review NIT 4: other page fields keep it
+        self.assertEqual((s["rev"], s["items_unreadable"], s["calibration_changed"]), (1, True, True))
+        d["calibration"] = 7                                              # a malformed stamp: no advisory
+        CK.keys_path(self.root).write_text(json.dumps(d), "utf-8")
         s = self.state()
         self.assertEqual((s["rev"], s["items_unreadable"], s["calibration_changed"]), (1, True, False))
+
+    def test_a_file_the_checks_cannot_handle_is_rev_minus_one_and_the_page_can_repair_it(self):
+        """Review M1: an integer too large for a float (OverflowError) or deeply nested JSON (RecursionError) is an
+        unreadable file like any other - keys.state answers rev -1 (never a failed command), and keys.save with
+        base_rev -1 keeps a copy and writes rev 1."""
+        huge = (b'{"schema": 1, "rev": 3, "attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": ' + b"9" * 400
+                + b"}")
+        deep = b'{"schema": 1, "rev": 3, "items": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+        p = CK.keys_path(self.root); p.parent.mkdir(parents=True)
+        for n, raw in enumerate((huge, deep), 1):
+            with self.subTest(case=n):
+                p.write_bytes(raw)
+                with self.assertLogs("msbot.ui.keys", "WARNING"):
+                    s = self.state()
+                self.assertEqual((s["rev"], s["attack_key"], s["error"]), (-1, None, CK.UNREADABLE_TEXT))
+                self.assertEqual(self.save(rid=50 + n, base_rev=0)[1]["stored_rev"], -1)
+                ok, d = self.save(rid=60 + n, base_rev=-1)
+                self.assertEqual((ok, d["outcome"], d["rev"]), (True, "verified", 1))
+                self.assertEqual(self.state()["rev"], 1)
+                self.assertEqual(CK.roles_in(self.root), CK.Roles("ctrl", "delete", 50.0, 1))
+                self.assertIn(raw, [q.read_bytes() for q in p.parent.glob("keys.json.corrupt-*")])
 
 
 class TestSave(_Base):
