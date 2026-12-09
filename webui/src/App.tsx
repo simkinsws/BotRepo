@@ -85,6 +85,9 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
     </button>
   );
   const screen = page !== "dashboard" ? SCREENS[page] : null;
+  // Keyboard Mapping draws its own title (the one h1), description and status, and its page ambient fills this
+  // scroll container (km-ambient-host), so the header does not repeat the title and subtitle there
+  const ownHeading = page === "keyboard";
   return (
     <div className="flex h-full min-h-0">
       {/* sidebar: expanded by default in Full, icon rail in Compact; the user can collapse / expand it at any size */}
@@ -119,12 +122,12 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 overflow-y-auto">
+      <main className={cn("min-w-0 flex-1 overflow-y-auto", ownHeading && "km-ambient-host")}>
         {(screen || stale) && (
           <div className="sticky top-0 z-10 flex flex-col gap-2 bg-background/95 px-3 pb-2 pt-3 min-[1100px]:px-5">
             {screen && (
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                <h1 className={cn("font-bold leading-tight tracking-tight", layout === "full" ? "text-[26px]" : "text-[19px]")}>{screen.title}</h1>
+                {!ownHeading && <h1 className={cn("font-bold leading-tight tracking-tight", layout === "full" ? "text-[26px]" : "text-[19px]")}>{screen.title}</h1>}
                 {fresh && <FreshPill f={fresh} />}
                 <div className="ml-auto"><EstopBar latched={latched} /></div>
               </div>
@@ -138,7 +141,7 @@ function Main({ snap, app }: { snap: ReceivedSnapshot; app: AppInfo | null }) {
         <div className={cn(stale && "opacity-45 grayscale")}>
           {screen && isScreen(page) ? (
             <div className="mx-auto flex max-w-[1400px] flex-col gap-3 px-3 pb-3 min-[1100px]:px-5 min-[1100px]:pb-5">
-              <div className="text-[13px] text-muted">{screen.subtitle}</div>
+              {!ownHeading && <div className="text-[13px] text-muted">{screen.subtitle}</div>}
               <Screen k={page} pages={pages} nearby={model.tiles.find((t) => t.key === "monsters")?.value ?? null} lab={lab} changeMap={changeMap} release={release}
                 preview={<MapPreviewCard info={snap.map_preview} data={mapData} height={190} />}
                 bridge={[["Status updates", `#${snap.seq}`], ["Freshness", fresh ? fresh.kind : "-"],

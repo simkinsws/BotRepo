@@ -36,7 +36,9 @@
   grid-template-areas:
     "board roles"
     "selected roles";
-  grid-template-rows: auto auto;
+  /* V2 corrections: a taller right column adds its extra height under "Selected key", never between it and the
+     keyboard (the cards stay content-height: align-self start) */
+  grid-template-rows: auto 1fr;
   gap: var(--ds-gap);
   align-items: start;
   min-width: 0;
@@ -64,6 +66,11 @@
 .km-page {
   background: var(--ds-km-page-ambient);
 }
+/* V2 corrections: in the app shell the page is only as tall as its content, so the scroll container that hosts it
+   paints the ambient across its whole visible area (a static background; it does not move or repaint on its own) and
+   the page paints none, so the light never ends at the page's edge */
+.km-ambient-host { background: var(--ds-km-page-ambient); }
+.km-ambient-host .km-page { background: none; }
 .km-page__panel--editor { padding-top: 14px; }
 /* the page fills the window's height, so the action bar always sits at the bottom and never floats in the middle of a
    short page; the grid keeps its content height (V2: the inspector cards are not stretched into the room left over) */
@@ -217,9 +224,10 @@
   background: var(--ds-km-key-conflict-bg);
   box-shadow: var(--ds-km-key-conflict-shadow);
 }
-/* the bot never presses this key: only the legend is quieter; the cap, its gloss and any item stay as they are */
+/* the bot never presses this key: only the legend is quieter; the cap, its gloss and any item stay as they are.
+   V2 corrections: the secondary ink keeps >= 4.5:1 on the V2 caps (the muted ink fell to 3.9:1) */
 .km-key[data-dim="true"], .km-key[data-dim="true"] .km-key__sub,
-.km-key[data-dim="true"][data-assigned="true"] .km-key__label { color: var(--ds-text-muted); }
+.km-key[data-dim="true"][data-assigned="true"] .km-key__label { color: var(--ds-text-secondary); }
 /* an unsaved change: the cap's own rim turns dashed (no extra outline); a cleared key shows the dashes in the accent */
 .km-key[data-changed="true"] { border-style: dashed; }
 .km-key[data-changed="true"][data-cat="unassigned"] { border-color: var(--ds-accent-light); }
@@ -575,6 +583,11 @@ span.km-role__key { cursor: default; }
   }
   .km-actionbar .km-long { display: none; }
   .km-actionbar .km-short { display: inline; }
+}
+/* V2 corrections: side by side, the two inspector cards share the taller card's height (their row is content-height;
+   nothing fills the rest of the window); stacked (below 640px) and on desktop they stay content-height */
+@container kmeditor (640px <= width < 1000px) {
+  .km-editor__grid > .km-selected, .km-editor__grid > .km-roles { align-self: stretch; }
 }
 @container kmeditor (width < 640px) {
   .km-editor__grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "board" "selected" "roles"; }
