@@ -4,9 +4,10 @@
    Not applied, bot keys found only from items that suggest a role, never pre-selected) or Level 1 (the picture beside
    the keyboard, items chosen with the picker). "Apply to keys" changes the DRAFT only; Save writes it. Cancel drops the
    picture. PREVIEW: the pictures are mock results; no recognition runs and no game image is shown. */
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowLeft, CircleAlert, CircleCheck, Eraser, FileImage, Hourglass, Info, ListChecks, MonitorDot, Search,
+  ArrowLeft, CircleAlert, CircleCheck, CircleX, Eraser, FileImage, Hourglass, Info, ListChecks, Maximize2, Minimize2, MonitorDot, Search,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -36,8 +37,10 @@ function Steps({ at }: { at: number }) {
   );
 }
 
-/** a CSS-drawn placeholder for the owner's example pictures (A-7): never a game image */
+/** a CSS-drawn placeholder for the owner's example pictures (A-7): never a game image. Large enough to see what makes
+    the picture right or wrong; the verdict is a lit mark on the picture and the first word of the caption. */
 function Example({ good }: { good: boolean }) {
+  const Mark = good ? CircleCheck : CircleX;
   return (
     <figure className="km-example" data-kind={good ? "good" : "bad"}>
       <div className="km-example__pic" aria-hidden="true">
@@ -46,24 +49,47 @@ function Example({ good }: { good: boolean }) {
           <span className="km-example__grid">{Array.from({ length: 36 }, (_, i) => <span key={i} data-on={[2, 5, 9, 14, 20, 23, 30].includes(i) || undefined} />)}</span>
         </div>
         {!good && <span className="km-example__cover" />}
+        <span className="km-example__mark"><Mark /></span>
       </div>
       <figcaption>
-        {good ? <CircleCheck aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}
-        {good ? "Correct: the whole key settings window, nothing over it" : "Incorrect: cut off, or covered by another window"}
+        <span className="km-example__verdict">{good ? "Correct" : "Incorrect"}</span>
+        {good ? "The whole key settings window, nothing over it" : "Cut off, or covered by another window"}
       </figcaption>
     </figure>
   );
 }
 
-/** the picture: a display copy in the product; here a mock drawn from the board (no picture exists) */
-function Picture({ label, keys, note }: { label: string; keys: ReadonlyMap<string, BoardKey>; note: string }) {
+/** one of the two picture sources: a large target with its own icon and a one-line description */
+function Source({ icon: Icon, title, sub, busyText, busy, disabled, onClick }: {
+  icon: LucideIcon; title: string; sub: string; busyText: string; busy: boolean; disabled: boolean; onClick: () => void;
+}) {
   return (
-    <figure className="km-mock-pic">
+    <button type="button" className="km-source" disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>
+      <span className="km-source__icon" aria-hidden="true">{busy ? <Hourglass /> : <Icon />}</span>
+      <span className="km-source__text">
+        <span className="km-source__title">{busy ? busyText : title}</span>
+        <span className="km-source__sub">{sub}</span>
+      </span>
+    </button>
+  );
+}
+
+/** the picture: a display copy in the product; here a mock drawn from the board (no picture exists). "Enlarge" gives
+    it the dialog's whole width (the keyboard or the review moves below it). */
+function Picture({ label, keys }: { label: string; keys: ReadonlyMap<string, BoardKey> }) {
+  const [big, setBig] = useState(false);
+  return (
+    <figure className="km-mock-pic" data-big={big ? "true" : undefined}>
       <div className="km-mock-pic__frame">
-        <div className="km-mock-pic__bar">Key settings <span>(mock picture)</span></div>
+        <div className="km-mock-pic__bar">
+          <span className="km-mock-pic__name">Key settings <span>(mock picture)</span></span>
+          <Button size="sm" variant="ghost" icon={big ? Minimize2 : Maximize2} aria-pressed={big} onClick={() => setBig(!big)}>
+            {big ? "Smaller" : "Enlarge"}
+          </Button>
+        </div>
         <KeyboardBoard variant="mini" keys={keys} sections={["main", "nav"]} label="Mock picture of the game's key settings window" />
       </div>
-      <figcaption><span className="km-mock-pic__label">{label}</span><span className="km-meta">{note}</span></figcaption>
+      <figcaption><span className="km-mock-pic__label">{label}</span></figcaption>
     </figure>
   );
 }
@@ -82,33 +108,27 @@ function pictureKeys(review: ImportReview | null, ids: Map<string, CatalogItem>)
 function SourceStep({ im }: { im: ImportState }) {
   const { picture } = useKeys();
   const busy = im.busy;
+  // the menu path (A-6) and the real example pictures (A-7) are the owner's: the drawings stand in for them
   return (
     <>
       <Steps at={busy ? 1 : 0} />
-      <p className="km-import__lead">
-        In the game, open the key settings window (‹menu path from the owner, A-6›). Keep the whole window visible.
-      </p>
+      <p className="km-import__lead">In the game, open the key settings window and keep all of it visible.</p>
       <div className="km-examples">
         <Example good />
         <Example good={false} />
       </div>
-      <p className="km-meta">The owner's example pictures go here (A-7); these drawings are placeholders, not game images.</p>
-      <div className="km-import__sources">
-        <Button variant="primary" icon={busy === "game" ? Hourglass : MonitorDot} disabled={!!busy} tip={busy ? "Waiting for the picture…" : null}
-          onClick={() => picture("game")}>{busy === "game" ? "Taking the picture…" : "Use the game window now"}</Button>
-        <Button icon={busy === "file" ? Hourglass : FileImage} disabled={!!busy} tip={busy ? "Waiting for the picture…" : null}
-          onClick={() => picture("file")}>{busy === "file" ? "Waiting for the file…" : "Open a screenshot file…"}</Button>
+      <div className="km-sources" role="group" aria-label="Where the picture comes from">
+        <Source icon={MonitorDot} title="Use the game window now" sub="The picture MS Farm Bot already holds" busyText="Taking the picture…"
+          busy={busy === "game"} disabled={!!busy} onClick={() => picture("game")} />
+        <Source icon={FileImage} title="Open a screenshot file…" sub="PNG, JPEG or BMP, up to 20 MB" busyText="Waiting for the file…"
+          busy={busy === "file"} disabled={!!busy} onClick={() => picture("file")} />
       </div>
-      <p className="km-meta">
-        "Use the game window now" uses the picture the bot already holds. "Open a screenshot file…" lets MS Farm Bot open the Windows Open
-        dialog (PNG, JPEG or BMP, up to 20 MB). The picture stays in memory and is dropped when you close this dialog. This preview
-        opens no dialog: it shows a mock picture.
-      </p>
       {im.error && (
         <AlertBanner icon={CircleAlert} role="alert">
           <span><span className="km-banner__title">{im.error.source === "game" ? "No game picture" : "File not used"}. </span>{im.error.text}</span>
         </AlertBanner>
       )}
+      <p className="km-meta">The picture stays in memory and is dropped when you close this dialog.</p>
     </>
   );
 }
@@ -122,7 +142,7 @@ function RowView({ row, ids }: { row: ImportRow; ids: Map<string, CatalogItem> }
   const k = codeText(row.code);
   const what = row.status === "empty" ? `Clear ${k}` : `${k}: ${x?.name ?? "no choice yet"}`;
   return (
-    <li className="km-irow" data-status={row.status}>
+    <li className="km-irow" data-status={row.status} data-ticked={row.ticked || undefined}>
       <Checkbox checked={row.ticked} disabled={locked} aria-label={`Apply ${what}`}
         onCheckedChange={(v) => dispatch({ type: "import/tick", code: row.code, on: v === true })} />
       <KeyCap code={row.code} />
@@ -160,7 +180,7 @@ function ReviewStep({ im }: { im: ImportState }) {
       <Steps at={2} />
       <p className="km-import__count"><ListChecks aria-hidden="true" />{countLine(countReview(review))}</p>
       <div className="km-import__review">
-        <Picture label={im.picture?.label ?? ""} keys={keys} note="Mock picture: no recognition runs in this preview. Outlines: green found, amber check, grey not applied." />
+        <Picture label={im.picture?.label ?? ""} keys={keys} />
         <div className="km-import__rows">
           {review.roles.length > 0 && (
             <section className="km-isec" aria-labelledby="km-isec-roles">
@@ -174,8 +194,10 @@ function ReviewStep({ im }: { im: ImportState }) {
                       {r.already ? <CircleCheck className="km-irow__ok" aria-hidden="true" />
                         : <Checkbox checked={r.use} aria-label={`Use ${codeText(r.code)} as ${ROLE_WORD[r.role]}`}
                             onCheckedChange={(v) => dispatch({ type: "import/role", index: i, on: v === true })} />}
+                      <KeyCap code={r.code} />
                       <span className="km-irow__main">
-                        <span>{x?.name ?? r.item} on <KeyCap code={r.code} /> - {r.already ? `already ${ROLE_WORD[r.role]}` : `Use as ${ROLE_WORD[r.role]}`}</span>
+                        {x ? <ItemName item={x} kind={false} /> : <span>{r.item}</span>}
+                        <span className="km-irow__note">{r.already ? `Already ${ROLE_WORD[r.role]}` : `Use as ${ROLE_WORD[r.role]}`}</span>
                       </span>
                     </li>
                   );
@@ -208,14 +230,14 @@ function Level1Step({ im }: { im: ImportState }) {
     <>
       <Steps at={2} />
       <AlertBanner tone="info" icon={Info} role="status">
-        <span>{im.notice ?? "Suggestions are not available for this picture."} Choose the items key by key: select a key, then choose what the
-          picture shows on it.</span>
+        <span>{im.notice ?? "Suggestions are not available for this picture."} Select a key, then choose what the picture shows on it.</span>
       </AlertBanner>
+      {/* the picture beside the keyboard's main block; the navigation keys and the keypad open on request (the shared
+          expandable sections), so the dialog's footer stays in view */}
       <div className="km-import__level1">
-        <Picture label={im.picture?.label ?? ""} keys={plain} note="Mock picture: your screenshot shows here, beside the keyboard." />
+        <Picture label={im.picture?.label ?? ""} keys={plain} />
         <div className="km-import__board">
-          <KeyboardBoard keys={views} selected={sel} onSelect={(code) => dispatch({ type: "import/select", code })} label="Keys: select one to choose its item"
-            defaultOpen />
+          <KeyboardBoard keys={views} selected={sel} onSelect={(code) => dispatch({ type: "import/select", code })} label="Keys: select one to choose its item" />
           <div className="km-import__pick">
             {!sel ? <span className="km-meta">Select a key on the keyboard.</span>
               : sel === RESERVED_CODE ? <><KeyCap code={sel} /><span className="km-muted">F12 is the bot's emergency stop; it never holds an item.</span></>

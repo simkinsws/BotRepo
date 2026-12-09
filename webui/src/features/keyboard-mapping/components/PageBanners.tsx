@@ -1,8 +1,11 @@
 /* The page-state messages of spec revision 3, 7.5 (loading, no map, running, keys unreadable, per-map keys,
-   calibration changed, out of date) and the save messages of 5.4 / 5.5, above the keyboard. Words only from the
-   spec; the save texts come from saveFlow.outcomeText so the page and the tests agree. */
-import type { ReactNode } from "react";
-import { CircleAlert, CircleCheck, Hourglass, Info, MapPinOff, Play, RefreshCw, TriangleAlert, UserRound, type LucideIcon } from "lucide-react";
+   calibration changed, out of date) and the save messages of 5.4 / 5.5, above the keyboard. Each is one short line
+   with the action it needs (the spec's meaning, shortened for the page); longer details open on request. The save
+   texts come from saveFlow.outcomeText so the page and the tests agree. */
+import { useState, type ReactNode } from "react";
+import {
+  ChevronDown, ChevronUp, CircleAlert, CircleCheck, Hourglass, Info, MapPinOff, Play, RefreshCw, TriangleAlert, UserRound, type LucideIcon,
+} from "lucide-react";
 import { AlertBanner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/ds-context";
@@ -28,6 +31,7 @@ function Banner({ tone, icon, title, children, action, live }: {
 export function PageBanners() {
   const { state, d, loadSaved } = useKeys();
   const { page, saved, save } = state;
+  const [maps, setMaps] = useState(false);
   const out: ReactNode[] = [];
   if (!page.loaded) {
     out.push(<Banner key="loading" tone="info" icon={Hourglass}>Waiting for the bot's data...</Banner>);
@@ -35,11 +39,11 @@ export function PageBanners() {
   }
   if (!page.mapOpen) {
     out.push(<Banner key="map" tone="info" icon={MapPinOff} title="Open your map first">
-      Your saved keys are shown; changing and saving them needs an open map in MS Farm Bot.</Banner>);
+      Your saved keys are shown; editing needs an open map in MS Farm Bot.</Banner>);
   }
   if (page.running) {
     out.push(<Banner key="run" tone="warning" icon={Play} title="Farming is running">
-      The keys cannot be changed while the bot farms. Stop farming to change them.</Banner>);
+      Editing is temporarily unavailable. Stop farming to change your keys.</Banner>);
   }
   if (d.outOfDate) out.push(<Banner key="old" tone="danger" title="Out of date">This page is out of date: close and reopen it.</Banner>);
   if (save.phase === "checking") {
@@ -56,15 +60,17 @@ export function PageBanners() {
       Your saved keys could not be read; farming will not start. Reset to defaults or correct the keys, then Save.</Banner>);
   }
   if (saved.rev === 0) {
-    out.push(<Banner key="permap" tone="info" title="Not saved for your character yet">
-      Taken from {saved.first_from ?? "your map"}. Saving makes them your character's keys for every map.
-      {page.differing.length > 0 && <> After you save, these maps use these keys too: {page.differing.map((m) => `${m.map} (${m.keys})`).join(", ")}.</>}
+    const n = page.differing.length;
+    out.push(<Banner key="permap" tone="info" title="Not saved for your character yet"
+      action={n > 0 ? <Button size="sm" variant="ghost" icon={maps ? ChevronUp : ChevronDown} aria-expanded={maps}
+        onClick={() => setMaps(!maps)}>{maps ? "Hide the maps" : `${n} other map${n === 1 ? "" : "s"} change`}</Button> : undefined}>
+      These keys come from {saved.first_from ?? "your map"}. Save to use them on every map.
+      {maps && n > 0 && <span className="km-banner__detail">After you save, these maps use these keys too: {page.differing.map((m) => `${m.map} (${m.keys})`).join(", ")}.</span>}
     </Banner>);
   }
   if (saved.calibration_changed) {
-    out.push(<Banner key="calib" tone="warning" icon={UserRound} title="Character calibrated again">
-      Your character was calibrated again on {saved.calibration_changed}, after these keys were saved. If this is a different
-      character, check the keys and Save. The previous keys are kept in the calibration backup.</Banner>);
+    out.push(<Banner key="calib" tone="warning" icon={UserRound} title={`Character calibrated again on ${saved.calibration_changed}`}>
+      If this is a different character, check the keys, then Save. The previous keys stay in the calibration backup.</Banner>);
   }
   return out.length ? <div className="km-banners">{out}</div> : null;
 }

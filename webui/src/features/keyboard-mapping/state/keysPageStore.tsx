@@ -16,7 +16,7 @@ export interface KeysDerived {
   blocked: string | null;
   /** the received layout table does not match this page's board */
   outOfDate: boolean;
-  /** Save is possible: a valid draft that differs from the stored set (or no saved set yet), editing allowed */
+  /** Save is possible: a valid draft that differs from the stored set (or no saved set yet, or a recalibration to confirm), editing allowed */
   canSave: boolean;
   saveBlocked: string | null;
 }
@@ -43,13 +43,15 @@ export function KeysPageProvider({ initial, backend, children }: { initial: Keys
   const views = useMemo(() => keyViews(draft, saved, page.rules, received.catalog, check), [draft, saved, page.rules, received.catalog, check]);
   const outOfDate = useMemo(() => layoutProblems(received.layout).length > 0, [received.layout]);
   const blocked = editBlock(state);
-  const firstSave = saved.rev <= 0;
+  // Save is possible without a change when nothing is saved for the character yet, and after a recalibration: saving
+  // confirms the keys for the character now and re-stamps them (spec 4.3), which ends the advisory
+  const saveUnchanged = saved.rev <= 0 || !!saved.calibration_changed;
   // after "changed elsewhere" another Save on the old base would be refused again: load the saved keys first (5.5)
   const stale = state.save.phase === "done" && state.save.outcome.kind === "changed_elsewhere";
   const saveBlocked = blocked ?? (outOfDate ? "This page is out of date: close and reopen it."
     : stale ? "The keys were changed in another place: load the saved keys first."
     : check.errors.length ? check.errors[0].text
-      : !changes.length && !firstSave ? "No unsaved changes." : null);
+      : !changes.length && !saveUnchanged ? "No unsaved changes." : null);
 
   const save = useCallback(() => {
     const s = ref.current;

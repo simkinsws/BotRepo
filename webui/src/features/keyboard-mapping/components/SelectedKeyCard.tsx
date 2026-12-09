@@ -1,14 +1,19 @@
 /* "Selected key" (spec revision 3, 7.1 / 7.4): what the selected key holds in the game (a reference label, chosen by
    name), what the bot does with that key (never a claim that an item or a skill is used), the role buttons for keys
-   the role allows, and the key's own errors and advisories. F12 never holds an item. */
+   the role allows, and the key's own item errors. A role's messages (its status, conflicts, advisories) show once, in
+   "The bot presses"; here a key in a conflict only turns its cap red. F12 never holds an item. */
 import { Bot, Eraser, Search, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { RESERVED_CODE, botUseText, codeText, roleOf } from "../state/characterKeys";
+import { type Problem, RESERVED_CODE, botUseText, codeText, roleOf } from "../state/characterKeys";
 import { backendOf } from "../state/backendKeys";
 import { itemsById } from "../state/itemCatalog";
 import { useKeys } from "../state/keysPageStore";
 import { ItemName, KeyCap, Note } from "./itemParts";
+
+/** the problems "The bot presses" shows (BotPressesCard): not repeated here */
+const ROLE_PROBLEM = (p: Problem) => ["attack-key", "hp-key", "hp-level", "role-conflict", "hp-on-other", "jump-key"].includes(p.code)
+  || p.code.startsWith("attack-on-");
 
 export function SelectedKeyCard() {
   const { state, dispatch, d } = useKeys();
@@ -16,7 +21,7 @@ export function SelectedKeyCard() {
   const block = d.blocked;
   if (!code) {
     return (
-      <Card as="section" className="km-selected" aria-labelledby="km-selected-title">
+      <Card as="section" className="km-selected" aria-labelledby="km-selected-title" data-loading={page.loaded ? undefined : "true"}>
         <h2 id="km-selected-title" className="km-card-label">Selected key</h2>
         <p className="km-selected__empty">Select a key on the keyboard: you see what it holds in your game and what the bot does with it.</p>
       </Card>
@@ -29,13 +34,15 @@ export function SelectedKeyCard() {
   const free = role !== "move" && role !== "jump" && !reserved;
   const canAttack = free && !!name && page.rules.allowedAttack.includes(name) && role !== "attack";
   const canHp = free && !!name && page.rules.allowedHp.includes(name) && role !== "hp_potion";
-  const errors = d.check.errors.filter((p) => p.keys.includes(code));
-  const advisories = d.check.advisories.filter((p) => p.keys.includes(code));
+  const mine = d.check.errors.filter((p) => p.keys.includes(code));
+  const errors = mine.filter((p) => !ROLE_PROBLEM(p));
+  const advisories = d.check.advisories.filter((p) => p.keys.includes(code) && !ROLE_PROBLEM(p));
   const k = codeText(code);
+  const roleKey = role === "attack" || role === "hp_potion";
   return (
     <Card as="section" className="km-selected" aria-labelledby="km-selected-title">
       <h2 id="km-selected-title" className="km-card-label">
-        Selected key <KeyCap code={code} tone={role === "attack" || role === "hp_potion" ? "bot" : undefined} />
+        Selected key <KeyCap code={code} tone={mine.length ? "conflict" : roleKey ? "bot" : undefined} />
       </h2>
       {/* what the key holds (left) and what the bot does with it (right) when the card is wide enough: the
           stylesheet sets the two parts side by side under the keyboard, one above the other in a narrow card */}
@@ -57,7 +64,7 @@ export function SelectedKeyCard() {
         </div>
         <div className="km-selected__does">
           <p className="km-selected__bot" data-role={role ?? "none"}>
-            <Bot aria-hidden="true" /><span>{botUseText(code, draft, page.rules, page.status, received.catalog)}</span>
+            <Bot aria-hidden="true" /><span>{botUseText(code, draft, page.rules, page.status, received.catalog, !roleKey)}</span>
           </p>
           {(canAttack || canHp) && (
             <div className="km-selected__roles">

@@ -144,7 +144,7 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
 export type MockPicture = "ok" | "other-scale" | "refused";
 export const GAME_NOT_CONNECTED = "The bot is not connected to the game. Open the game and your map in MS Farm Bot, then try again.";
 export const FILE_REFUSED = "This file is not a PNG, JPEG or BMP picture. Choose a screenshot of the game's key settings window.";
-export const OTHER_SCALE = "Suggestions need a screenshot at the game's normal size. Choose the items key by key.";
+export const OTHER_SCALE = "Suggestions need a screenshot at the game's normal size.";
 
 export function mockPicture(source: "game" | "file", page: KeysPageData, file: MockPicture): PictureResult {
   if (source === "game") {

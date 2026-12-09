@@ -255,15 +255,17 @@ export function whenUsed(role: "attack" | "hp_potion" | "mp_potion", s: RoleStat
 }
 
 /** What the bot does with one key, in words (the Selected key card). Never claims an item or a skill is used. */
-export function botUseText(code: string, d: KeyDraft, r: KeyRules, s: RoleStatus, catalog: ItemCatalog): string {
+export function botUseText(code: string, d: KeyDraft, r: KeyRules, s: RoleStatus, catalog: ItemCatalog, when = true): string {
   const k = codeText(code);
   const x = itemsById(catalog).get(d.items[code] ?? "");
+  // `when` false: without the "while ... is On" / "Not used now" part, for a place that shows it beside (the role card)
+  const used = (role: "attack" | "hp_potion") => (when ? ` ${whenUsed(role, s).text}.` : "");
   switch (roleOf(code, d, r)) {
     case "reserved": return "Emergency stop; never assignable. F12 never holds an item.";
     case "move": return "Fixed in this version: the bot moves with this key.";
     case "jump": return `Fixed in this version: the bot jumps with ${k}.`;
-    case "attack": return `The bot presses ${k} in bursts to attack. What ${k} does is set in your game. ${whenUsed("attack", s).text}.`;
-    case "hp_potion": return `The bot presses ${k} once when HP falls below ${d.hp_potion_pct} %. ${whenUsed("hp_potion", s).text}.`;
+    case "attack": return `The bot presses ${k} in bursts to attack. What ${k} does is set in your game.${used("attack")}`;
+    case "hp_potion": return `The bot presses ${k} once when HP falls below ${d.hp_potion_pct} %.${used("hp_potion")}`;
     default:
       if (!pressable(code, r)) return "The bot never presses this key.";
       if (x && (x.kind === "skill" || x.kind === "buff")) return `Reference only: the bot does not press ${k}. The bot never uses skills or buffs.`;

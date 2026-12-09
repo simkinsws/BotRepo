@@ -12,10 +12,10 @@ import { ActionIcon } from "./icons";
 function KeysLegend({ changed, advisory }: { changed: boolean; advisory: boolean }) {
   return (
     <ul className="km-legend km-keys-legend" aria-label="What the key marks mean">
-      <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--bot" aria-hidden="true"><Bot /></span>the bot presses this key</li>
+      <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--bot" aria-hidden="true"><Bot /></span>the bot presses it</li>
       <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--icon" aria-hidden="true"><ActionIcon iconId="skill-burst" /></span>your game's item (reference only)</li>
       <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--lock" aria-hidden="true"><Lock /></span>fixed / reserved</li>
-      <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--dim" aria-hidden="true">Aa</span>the bot never presses this key</li>
+      <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--dim" aria-hidden="true">Aa</span>the bot never presses it</li>
       {changed && <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--changed" aria-hidden="true" />unsaved change</li>}
       {advisory && <li className="km-legend__item"><span className="km-legend-mark km-legend-mark--advice" aria-hidden="true" />advisory</li>}
     </ul>
@@ -36,7 +36,8 @@ export function KeysBoardCard() {
     <Card as="section" className="km-board-card" aria-labelledby="km-board-title" data-loading={loaded ? undefined : "true"}>
       <div className="km-board-card__head">
         <h2 id="km-board-title" className="km-card-label">Keyboard</h2>
-        <span className="km-meta">{loaded ? "Select a key: what your game has on it, and what the bot does with it." : "Waiting for the bot's data..."}</span>
+        {/* while loading, the page banner alone says so (one message) */}
+        {loaded && <span className="km-meta">Select a key: what your game has on it, and what the bot does with it.</span>}
       </div>
       {loaded
         ? <KeyboardBoard keys={d.views} selected={state.selected} onSelect={onSelect} label="Your keyboard: select a key" />

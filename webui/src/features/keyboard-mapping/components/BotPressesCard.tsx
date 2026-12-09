@@ -34,6 +34,29 @@ export function BotPressesCard() {
   const onPct = (e: ChangeEvent<HTMLInputElement>) => dispatch({ type: "hp/pct", value: e.target.value === "" ? Number.NaN : Math.round(Number(e.target.value)) });
   const roleKey = (role: "attack" | "hp_potion") => dispatch({ type: "dialog", dialog: { kind: "roleKey", role } });
 
+  // before the bot's data arrives no value is shown (the draft holds the defaults, not your keys) and nothing is editable
+  if (!page.loaded) {
+    return (
+      <Card as="section" className="km-roles" aria-labelledby="km-roles-title" data-loading="true">
+        <h2 id="km-roles-title" className="km-card-label">The bot presses</h2>
+        <ul className="km-roles__list">
+          {["Attack", "HP potion"].map((label) => (
+            <li key={label} className="km-role">
+              <span className="km-role__label">{label}</span>
+              <span className="km-role__key"><span className="km-role__skeleton km-role__skeleton--key" aria-hidden="true" /></span>
+              <span className="km-role__actions"><Button size="sm" icon={Pencil} disabled tip={block}>Change</Button></span>
+              <div className="km-role__notes"><span className="km-role__skeleton" aria-hidden="true" /></div>
+            </li>
+          ))}
+          <li className="km-role km-role--static">
+            <span className="km-role__label">Reserved</span>
+            <span className="km-role__value"><Lock aria-hidden="true" />F12 emergency stop</span>
+          </li>
+        </ul>
+      </Card>
+    );
+  }
+
   return (
     <Card as="section" className="km-roles" aria-labelledby="km-roles-title">
       <h2 id="km-roles-title" className="km-card-label">The bot presses</h2>

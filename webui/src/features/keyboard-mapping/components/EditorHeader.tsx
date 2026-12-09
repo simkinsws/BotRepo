@@ -1,20 +1,22 @@
 /* The editor's heading (spec revision 3, 7.1 / 7.2): title, subtitle, "Import from game..." and the character
    calibration chip. In the wizard's Keys step the wizard owns the title, so only a lead line and the import button. */
-import { Import, Keyboard, UserRound } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Check, Import, Keyboard, TriangleAlert, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { tip } from "@/components/ui/ds-context";
 import { editBlock } from "../state/keysPage";
 import { useKeys } from "../state/keysPageStore";
 
+/** The CHARACTER calibration only: it says nothing about the keys (no "Ready" that reads as overall readiness beside
+    a keys error); the keys' own state is the page's banners and the action bar. */
 function CalibrationChip({ calibrated, loaded }: { calibrated: boolean; loaded: boolean }) {
   const text = !loaded ? "Character: waiting for data" : calibrated ? "Character calibrated" : "Character not calibrated";
+  const Mark = calibrated ? Check : TriangleAlert;
   return (
     <span className="km-calib" data-state={!loaded ? "loading" : calibrated ? "ready" : "missing"}
       {...tip("The head picture of your character calibration shows here (placeholder in this preview).")}>
       <span className="km-calib__head" aria-hidden="true"><UserRound /></span>
       <span className="km-calib__text">{text}</span>
-      {loaded && <Badge tone={calibrated ? "success" : "warning"} size="sm">{calibrated ? "Ready" : "Not ready"}</Badge>}
+      {loaded && <Mark className="km-calib__mark" aria-hidden="true" />}
     </span>
   );
 }

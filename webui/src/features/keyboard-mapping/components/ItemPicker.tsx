@@ -7,8 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { Ban, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/input";
-import { codeText } from "../state/characterKeys";
-import { itemNote, searchItems } from "../state/itemCatalog";
+import { ITEM_CAT, codeText } from "../state/characterKeys";
+import { type CatalogItem, itemNote, searchItems } from "../state/itemCatalog";
 import { useKeys } from "../state/keysPageStore";
 import { ActionIcon } from "./icons";
 
@@ -70,8 +70,9 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
           onChange={(e) => dispatch({ type: "picker/query", query: e.target.value })} />
       </div>
       <div className="km-picker__groups">
+        {/* each group in its category colour (the same as the keys on the keyboard): a lit title and icon tiles */}
         {groups.map((g) => (
-          <div key={g.key} className="km-picker__group" role="group" aria-label={g.title}>
+          <div key={g.key} className="km-picker__group" role="group" aria-label={g.title} data-cat={ITEM_CAT[g.key as CatalogItem["kind"]] ?? "other"}>
             <div className="km-picker__title">{g.title}</div>
             <div className="km-picker__items">
               {g.items.map((x) => {
@@ -79,7 +80,7 @@ export function ItemPicker({ inDialog = false }: { inDialog?: boolean }) {
                 const on = x.id === current;
                 return (
                   <button key={x.id} type="button" className="km-picker__item" aria-pressed={on} onClick={() => choose(x.id)}>
-                    <span className="km-picker__icon" aria-hidden="true"><ActionIcon iconId={x.icon} /></span>
+                    <span className="km-picker__icon" aria-hidden="true" data-cat={ITEM_CAT[x.kind]}><ActionIcon iconId={x.icon} /></span>
                     <span className="km-picker__name">{x.name}</span>
                     {note && <span className="km-picker__note">{note}</span>}
                     {on && <Check className="km-picker__on" aria-hidden="true" />}

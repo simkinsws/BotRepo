@@ -152,6 +152,10 @@ test("bot-use words: the attack key is a KEY, items never claim a use, WHEN come
   assert.equal(t("ControlLeft"), "The bot presses L Ctrl in bursts to attack. What L Ctrl does is set in your game. Pressed in bursts while Combat is On.");
   assert.match(t("ControlLeft", { ...s, attack: "off" }), /Not used now: Combat is Off \(Farming\)\.$/);
   assert.match(t("Delete", { ...s, hp_potion: "off" }), /Not used now: HP potions are Off \(Farming\)\.$/);
+  // without the when-part (the role card beside it shows it): never a second copy of the same status
+  assert.equal(K.botUseText("ControlLeft", d, rules, { ...s, attack: "off" }, cat, false),
+    "The bot presses L Ctrl in bursts to attack. What L Ctrl does is set in your game.");
+  assert.equal(K.botUseText("Delete", d, rules, s, cat, false), `The bot presses Delete once when HP falls below ${d.hp_potion_pct} %.`);
   assert.equal(t("KeyA"), "Reference only: the bot does not press A. The bot never uses skills or buffs.");
   assert.equal(t("KeyZ"), "Reference only: the bot does not press Z.");
   assert.equal(t("KeyI"), "The bot never presses this key.");
