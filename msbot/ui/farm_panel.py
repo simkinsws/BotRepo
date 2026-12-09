@@ -1264,7 +1264,8 @@ class FarmPanel(QGroupBox):
                            map_label=self._map_label(mid) if mid else None,
                            shown_label=self._map_label(shown) if shown else None,
                            request=self.sp_request() if res is None else res.request, resolved=res, rb8=rb8,
-                           native_fault=native_fault(), monster_catalog=self._rb8_dirs(), map_error=map_error)
+                           native_fault=native_fault(), monster_catalog=self._rb8_dirs(), map_error=map_error,
+                           keys_root=self.main.store.root)
 
     def _sp_not_ready(self, res, mid):
         """0.1.3 C1: the ONE readiness refusal of the Smart Patrol start (msbot.readiness.refusal): the first blocking

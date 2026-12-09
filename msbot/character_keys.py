@@ -584,7 +584,8 @@ def save(data_root, req, lay, cat, check=None, first_from=None, clock=time.time)
 def stored_set(data_root, lay, cat):
     """The stored set as read from disk, for keys.state (spec 5.2): rev 0 (no file) / -1 (EXACTLY when K-1 raises on
     the bytes read) / the file's rev; its roles; the full item map with marks; the page-only stamps; D-6's
-    calibration_changed. 'detail' is the parser's message, for the log only."""
+    calibration_changed. 'detail' is the parser's message, for the log only. lay / cat None (readiness reads only the
+    stamps, readiness.keys_advisory): no marks."""
     fp, at = calibration(data_root)
     out = {"rev": 0, "attack_key": None, "hp_potion_key": None, "hp_potion_pct": None, "items": {}, "marks": {},
            "items_unreadable": False, "layout": None, "catalog": None, "first_from": None,
@@ -599,7 +600,8 @@ def stored_set(data_root, lay, cat):
         return out
     items, lay_v, cat_v, cal, ok = page_fields(doc)
     out.update(rev=r.rev, attack_key=r.attack_key, hp_potion_key=r.hp_potion_key, hp_potion_pct=r.hp_potion_pct,
-               items=items, marks=marks(items, lay, cat), items_unreadable=not ok, layout=lay_v, catalog=cat_v,
+               items=items, marks=marks(items, lay, cat) if lay is not None and cat is not None else {},
+               items_unreadable=not ok, layout=lay_v, catalog=cat_v,
                first_from=doc.get("first_from") if isinstance(doc.get("first_from"), str) else None,
                calibration_changed=ok and calibration_changed(cal, fp))
     return out
