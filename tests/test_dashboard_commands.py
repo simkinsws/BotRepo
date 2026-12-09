@@ -215,12 +215,14 @@ class TestReadiness(unittest.TestCase):
         opening are untouched), no statistics session started or changed, the controller only read."""
         r = Rig()
         r.step(frame=False)                                              # the map's session object exists
-        r.c.farm.sp_readiness = lambda: REPORT
+        asked = []
+        r.c.farm.sp_readiness = lambda **kw: (asked.append(kw), REPORT)[1]
         before, pushes = r.snap(), list(r.ctx.pushes)
         self.assertEqual(r.h["dash.readiness"]({}), DC.readiness_reply(REPORT))
         self.assertEqual(json.loads(r.h["dash.readiness"]({}))["line"], DC.readiness_line(REPORT))
-        r.c.farm.sp_readiness = lambda: {**REPORT, "start_ok": True, "blocking": []}
+        r.c.farm.sp_readiness = lambda **kw: {**REPORT, "start_ok": True, "blocking": []}
         self.assertEqual(json.loads(r.h["dash.readiness"]({})), {"line": "", "fix": None, "caps": {}})
+        self.assertEqual(asked, [{"check_input": True}] * 2)              # review M-3: always with game input
         self.assertEqual(r.ctx.pushes, pushes)
         self.assertEqual(r.snap(), before)
         self.assertEqual(r.c.touched, [])
@@ -230,7 +232,7 @@ class TestReadiness(unittest.TestCase):
         state cannot be read. The readiness check is not run, nothing is pushed."""
         r = Rig(farming=True)
         asked = []
-        r.c.farm.sp_readiness = lambda: asked.append(1) or REPORT
+        r.c.farm.sp_readiness = lambda **kw: asked.append(1) or REPORT
         with self.assertRaisesRegex(Rejected, "farm run is active"):
             r.h["dash.readiness"]({})
         r.c.farm.loop.fail = True
@@ -278,10 +280,25 @@ class TestReadiness(unittest.TestCase):
         self.assertEqual(json.loads(DC.readiness_reply({"items": [], "start_ok": None, "blocking": []})),
                          {"line": DC.NOT_CHECKED, "fix": None, "caps": {}})
 
+    def test_m3_game_input_not_available(self):
+        """Review M-3 (2026-12-10) on a REAL report: where this build sends no game input, the line names it (never
+        "Ready to start"), no Fix this, and no capability reads ready."""
+        from msbot import readiness as RD
+        from tests import test_readiness_013 as T
+        case = T._Store("run")
+        case.setUp()
+        try:
+            rep = case.report(T.development(), rb8=T.LOADED, game_input=(False, T.CUSTOMER))
+        finally:
+            case.doCleanups()
+        got = json.loads(DC.readiness_reply(rep))
+        self.assertEqual((got["line"], got["fix"]), (f"Not ready to start: Game input — {RD.GAME_INPUT_OFF}", None))
+        self.assertTrue(all(v == {"status": RD.UNAVAILABLE, "reason": RD.CAP_NO_INPUT} for v in got["caps"].values()))
+
     def test_a_failed_check_reads_could_not_be_checked(self):
         r = Rig()
 
-        def boom():
+        def boom(**kw):
             raise RuntimeError("catalog unreadable")
         r.c.farm.sp_readiness = boom
         with self.assertLogs("msbot.ui.dashboard_commands", "ERROR"):

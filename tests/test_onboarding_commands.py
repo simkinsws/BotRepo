@@ -65,10 +65,16 @@ class _Base(unittest.TestCase):
         args.update(kw)
         return RD.evaluate(profile, **args)
 
-    def open_map(self, profile, **kw):
-        """Phase "main": a controller with this profile; its FarmPanel.sp_readiness returns the real report."""
-        c = SimpleNamespace(store=self.store, profile=profile)
-        c.farm = SimpleNamespace(sp_readiness=lambda: self.report(c.profile, **kw))
+    def open_map(self, profile, game_input=(True, None), **kw):
+        """Phase "main": a controller with this profile; its FarmPanel.sp_readiness returns the real report. Asked with
+        check_input=True (review M-3), it carries game_input - FarmPanel.sp_game_input's answer: (True, None), game
+        input available (the lab: no item, the report as before), by default; c.asked records each call's arguments."""
+        c = SimpleNamespace(store=self.store, profile=profile, game_input=game_input, asked=[])
+
+        def sp_readiness(**a):
+            c.asked.append(a)
+            return self.report(c.profile, **kw, **({"game_input": c.game_input} if a.get("check_input") else {}))
+        c.farm = SimpleNamespace(sp_readiness=sp_readiness)
         self.ctx.controller = c
         return c
 
@@ -337,13 +343,46 @@ class TestComplete(_Base):
 
     def test_a_failing_report_never_completes(self):
         c = self.open_map(development())
-        c.farm.sp_readiness = lambda: 1 / 0
+        c.farm.sp_readiness = lambda **a: 1 / 0
         with self.assertLogs("msbot.ui.onboarding", "ERROR"), self.assertRaises(Rejected):
             self.cmd("complete")
         self.assertIsNone(self.saved())
         with self.assertLogs("msbot.ui.onboarding", "ERROR"):
             s = self.state()
         self.assertFalse(s["can_finish"]); self.assertIn("readiness check failed", s["error"])
+
+
+class TestGameInput(_Base):
+    """Review M-3 (2026-12-10): the wizard's report asks with game input (sp_readiness(check_input=True)); where the
+    Start would be refused because the build sends no game input, the Final check never says "Setup complete" and
+    Finish is refused naming it; the first-run opening and the steps are unchanged (game input is no setup step)."""
+    OFF = (False, "Smart Patrol cannot send game input here: the signed-in account is not an administrator: lab input "
+                  "needs the administrator account. No input is sent.")
+
+    def test_the_lab_finishes_as_before(self):
+        c = self.open_map(development())
+        s = self.state()
+        self.assertTrue(s["can_finish"]); self.assertNotIn("game_input", [i["id"] for i in s["report"]["items"]])
+        self.assertEqual(c.asked[-1], {"check_input": True})
+        self.assertEqual(self.cmd("complete"), "setup complete")
+
+    def test_not_available_never_reads_setup_complete(self):
+        c = self.open_map(development())
+        lab = self.state()                                               # the same setup in the lab
+        c.game_input, c.asked = self.OFF, []
+        s = self.state()
+        self.assertEqual(c.asked, [{"check_input": True}])
+        self.assertFalse(s["can_finish"]); self.assertEqual(s["finish_blocking"], ["game_input"])
+        self.assertEqual((s["auto_open"], s["start"], s["steps"][:-1]), (lab["auto_open"], lab["start"],
+                                                                         lab["steps"][:-1]))
+        self.assertNotEqual(s["steps"][-1]["state"], "done")
+        with self.assertRaisesRegex(Rejected, "setup not complete - Game input: Not available in this version"):
+            self.cmd("complete")
+        self.assertIsNone(self.saved())
+        c.game_input = (None, "no game window is selected")             # before Connect: only the window checks left
+        s = self.state()
+        self.assertTrue(s["can_finish"], s["finish_blocking"])
+        self.assertEqual(next(i for i in s["report"]["items"] if i["id"] == "game_input")["status"], RD.NOT_VERIFIED)
 
 
 class TestHeadChange(_Base):
