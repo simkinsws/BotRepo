@@ -114,6 +114,22 @@ class Bridge(unittest.TestCase):
         self.assertTrue(self.cmd("settings.set", {"name": "attack_key", "value": "c"})["ok"])
         self.assertEqual(self.c.settings_model.attack_key, "c")
 
+    def test_nit6_the_k7_text_comes_before_the_unknown_key_text(self):
+        """Review NIT 6: where both apply (a keys file exists AND the key is not one the combo offers), settings.set
+        attack_key answers with the K-7 text; without a keys file the unknown key is refused as before."""
+        from msbot import character_keys as CK
+        self.b._later = lambda fn, *a: fn(*a)
+        before = self.c.settings_model.attack_key
+        r = self.cmd("settings.set", {"name": "attack_key", "value": "f13"}, rid=8)
+        self.assertEqual((r["ok"], r["id"], r["detail"]), (False, 8, "unknown attack key"))
+        p = CK.keys_path(self.d); p.parent.mkdir(parents=True)
+        for raw in (b'{"schema": 1, "rev": 1, "attack_key": "x", "hp_potion_key": "", "hp_potion_pct": 50}', b"{"):
+            p.write_bytes(raw)
+            for value, rid in (("f13", 9), (None, 10), ("z", 11)):      # unknown, not a key, and a valid one
+                r = self.cmd("settings.set", {"name": "attack_key", "value": value}, rid=rid)
+                self.assertEqual((r["ok"], r["id"], r["detail"]), (False, rid, CK.KEYS_PAGE), (raw, value))
+        self.assertEqual(self.c.settings_model.attack_key, before)
+
     def test_console_entry_point(self):
         self.assertFalse(self.b.handle_console("ordinary log line", True))          # not a command: ignored
         self.assertTrue(self.b.handle_console(CB.PREFIX + json.dumps({"id": 9, "cmd": "diag.copy"}), False))

@@ -510,11 +510,11 @@ class CommandBridge:
             raise Rejected("map geometry is not available in this setup")
         if name == "rb8_diagnostics" and getattr(c, "rb8_chk", None) is None:
             raise Rejected("R-B8 diagnostics are not available in this setup")
-        if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
-            raise Rejected("unknown attack key")
         why = _keys_refusal(c) if name == "attack_key" else None
         if why:                                         # K-7: one writer while the character's keys file is in force
-            raise Rejected(why)
+            raise Rejected(why)                         # (review NIT 6: before the key check, so it is the one text)
+        if name == "attack_key" and c.farm.attack_key.findData(value) < 0:
+            raise Rejected("unknown attack key")
         f = c.farm                       # watching: the start-time authorization never changes under a running session
         if f.loop is not None and f.loop.snapshot().running and name in self.RUN_LOCKED:
             raise Rejected("stop farming first")

@@ -271,22 +271,30 @@ class PageData:
                 fp = MS.folder(c.store, mid) / "farm.json"         # fallback state, never an error in the page
                 key = (mid, fp.stat().st_mtime_ns if fp.is_file() else None, CK.stamp(c.store.root))
                 if getattr(self, "_sp_key", None) != key:          # read once per map / per save (K-5: or keys file)
+                    self._sp_key = None
                     cfg, src = MS.load(c.store, mid)
-                    roles = CK.roles(c.store)                      # K-5: the character's keys while in force
-                    if roles is not None:
-                        cfg, src = CK.apply(cfg, roles), CK.SOURCE
-                    self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
-                                                       "attack_key": cfg.key_attack, "source": src}
-                potion = dict(self._sp_pot, map=mid, label=f._map_label(mid) if hasattr(f, "_map_label") else mid)
+                    try:
+                        roles = CK.roles(c.store)                  # K-5: the character's keys while in force
+                    except CK.CharacterKeysError as e:
+                        # review NIT 1: cached with its key, so an unreadable keys file is read and logged once per
+                        # change of either file (the key holds both stamps), not on every page tick
+                        log.warning("Smart Patrol: the character's keys are unreadable: %s", e)
+                        self._sp_key, self._sp_pot = key, None
+                    else:
+                        if roles is not None:
+                            cfg, src = CK.apply(cfg, roles), CK.SOURCE
+                        self._sp_key, self._sp_pot = key, {"key": cfg.hp_potion_key, "pct": cfg.hp_potion_pct,
+                                                           "attack_key": cfg.key_attack, "source": src}
+                if self._sp_pot is None:                           # the character's keys file is unreadable
+                    why = (f"Your character's keys could not be read ({CK.CharacterKeysError.__name__}); the HP potion "
+                           f"setting is not shown. Smart Patrol refuses to start until they can be read.")
+                else:
+                    potion = dict(self._sp_pot, map=mid, label=f._map_label(mid) if hasattr(f, "_map_label") else mid)
             except Exception as e:
                 log.warning("Smart Patrol map settings of %s unreadable: %s", mid, e)
                 self._sp_key = None; potion = None
-                if isinstance(e, CK.CharacterKeysError):
-                    why = (f"Your character's keys could not be read ({type(e).__name__}); the HP potion setting is not "
-                           f"shown. Smart Patrol refuses to start until they can be read.")
-                else:
-                    why = (f"The saved settings of this map could not be read ({type(e).__name__}); the HP potion "
-                           f"setting is not shown. Smart Patrol refuses to start until they can be read.")
+                why = (f"The saved settings of this map could not be read ({type(e).__name__}); the HP potion "
+                       f"setting is not shown. Smart Patrol refuses to start until they can be read.")
         loop = f.loop
         return {"minutes": v.get("sp_minutes"), "capabilities": caps, "potion": potion, "potion_keys": list(POTION_KEY_NAMES),
                 "map_refusal": why, "mp_potions": "not authorized (outstanding V1 requirement)",

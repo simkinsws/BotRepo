@@ -1244,6 +1244,41 @@ class TestPageAndBridge(_Panel):
         p.unlink()
         self.assertEqual(pd.smart_patrol()["potion"]["source"], "map settings")
 
+    def test_nit1_an_unreadable_keys_file_is_read_once_per_change(self):
+        """Review NIT 1: the section keeps its cache key on an unreadable keys file, so the 1 s page tick neither
+        re-reads nor re-logs it; a change of the keys file (its stamp) or of the map's settings reads again."""
+        from msbot import character_keys as CK
+        from msbot.ui.page_data import PageData
+        w = self.make()
+        pd = PageData(SimpleNamespace(classic=w), SimpleNamespace(catalog=SimpleNamespace(maps={})))
+        p = CK.keys_path(self.store.root); p.parent.mkdir(parents=True)
+        p.write_bytes(b"{")
+        with self.assertLogs("msbot.ui.page_data", "WARNING") as logs:
+            first = pd.smart_patrol()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsNone(first["potion"])
+        self.assertIn("Your character's keys could not be read (CharacterKeysError)", first["map_refusal"])
+        no_read = AssertionError("read again")
+        with mock.patch.object(CK, "roles_in", side_effect=no_read), \
+                mock.patch.object(MS, "load", side_effect=no_read), self.assertNoLogs("msbot.ui.page_data", "WARNING"):
+            for _ in range(3):                                          # cached: the same answer, no read, no log
+                again = pd.smart_patrol()
+                self.assertEqual((again["potion"], again["map_refusal"]), (None, first["map_refusal"]))
+        p.write_bytes(b"{{")                                            # still unreadable, but changed: read again
+        with mock.patch.object(CK, "roles_in", wraps=CK.roles_in) as read, \
+                self.assertLogs("msbot.ui.page_data", "WARNING"):
+            self.assertEqual(pd.smart_patrol()["map_refusal"], first["map_refusal"])
+        self.assertEqual(read.call_count, 1)
+        MS.save(self.store, FSOE, replace(FarmConfig(), hp_potion_key="end"), source="test")   # the map's settings
+        with mock.patch.object(CK, "roles_in", wraps=CK.roles_in) as read, \
+                self.assertLogs("msbot.ui.page_data", "WARNING"):
+            self.assertIsNone(pd.smart_patrol()["potion"])
+        self.assertEqual(read.call_count, 1)
+        p.write_bytes(b'{"schema": 1, "rev": 1, "attack_key": "z", "hp_potion_key": "x", "hp_potion_pct": 60}')
+        sp = pd.smart_patrol()                                          # repaired: shown at once
+        self.assertEqual((sp["potion"]["key"], sp["potion"]["source"], sp["map_refusal"]),
+                         ("x", "character keys", None))
+
     def test_minor6_unreadable_map_settings_show_a_fallback_state(self):
         from msbot.ui.page_data import PageData
         w = self.make()
