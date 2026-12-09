@@ -134,6 +134,8 @@ def client_text(client):
 NOT_IN_FRONT = ("game window is not in front", "game window not in front")   # farm loop / Smart Patrol pause reasons
 FOCUS_PAUSED = "Paused — MapleStory is not in focus"                      # V1 foreground safety (user, 2026-12-07)
 FOCUS_BEGIN = "Click the MapleStory window to begin. "                    # W1 (F7): after Start the run waits for it
+# (fix round item 6: only while the run has not started acting - SmartPatrolStatus.started is False; a focus pause
+# later in the run, or a snapshot without that fact, keeps the earlier pause text)
 FOCUS_CHECK = "Paused — checking MapleStory before resuming"
 # The manual recovery procedure's step 3 (stuck_key_20261208/RESIDUAL_RISK_AFTER_PART_A.md section 3), shown after a
 # stop whose note names a key that may still be down - the React detail only (the stop note and the phone push carry
@@ -305,7 +307,8 @@ def build(capturing, obs, snap, cfg, map_state, estop_reason="", labels=None, ta
         head, tone, det = "Stopped", BAD, (f"{first}. {pending}" if first else pending) + " " + STILL_MOVES
         kind = "key_pending"
     elif farming and (away or (not refocus and any(k in (snap.reason or "").lower() for k in NOT_IN_FRONT))):
-        head, tone, det = FOCUS_PAUSED, WARN, (FOCUS_BEGIN + "All keys are released. The bot resumes by itself when "
+        begin = FOCUS_BEGIN if getattr(snap, "started", None) is False else ""
+        head, tone, det = FOCUS_PAUSED, WARN, (begin + "All keys are released. The bot resumes by itself when "
                                                "MapleStory is in front again." if stuck is None else
                                                f"{stuck[0]} {remedy(stuck[1])} The bot resumes by itself when "
                                                f"MapleStory is in front again.")

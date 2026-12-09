@@ -73,8 +73,8 @@ class TestFocusStatus(unittest.TestCase):
     MapleStory is not in focus"; while the input mode still withholds keys after the window is back in front (F3) it is
     "Paused — checking MapleStory before resuming". Everything else is unchanged."""
     AWAY = ("Paused — MapleStory is not in focus", SV.WARN,
-            "Click the MapleStory window to begin. All keys are released. The bot resumes by itself when MapleStory "
-            "is in front again.")                                          # W1: the F7 text first
+            "All keys are released. The bot resumes by itself when MapleStory is in front again.")
+    BEGIN = (AWAY[0], AWAY[1], "Click the MapleStory window to begin. " + AWAY[2])   # W1 F7: before the run acted
     CHECK = ("Paused — checking MapleStory before resuming", SV.WARN, "No key is sent until the game is checked.")
 
     def head(self, *a, **k):
@@ -87,6 +87,20 @@ class TestFocusStatus(unittest.TestCase):
             self.assertEqual(self.head(True, None, farming(state="PAUSED", reason=reason), None, None), self.AWAY)
         self.assertEqual(self.head(True, obs(foreground=False), farming(), None, None, refocus=True), self.AWAY)
         self.assertEqual(self.head(True, obs(foreground=False), farming(mode="dry_run"), None, None), self.AWAY)
+
+    def test_begin_only_before_the_run_acted(self):
+        # W1 fix round item 6: "to begin" while the run has not started acting (SmartPatrolStatus.started False); a
+        # focus pause after it acted, or a snapshot without the fact (the farm loop), keeps the earlier text
+        for mode in ("smart_patrol", "smart_patrol_dry"):
+            reason = "game window not in front: paused, keys released"
+            self.assertEqual(self.head(True, obs(foreground=False), farming(mode=mode, started=False), None, None),
+                             self.BEGIN)
+            self.assertEqual(self.head(True, obs(), farming(mode=mode, state="PAUSED", reason=reason, started=False),
+                                       None, None), self.BEGIN)
+            self.assertEqual(self.head(True, obs(foreground=False), farming(mode=mode, started=True), None, None),
+                             self.AWAY)
+            self.assertEqual(self.head(True, obs(), farming(mode=mode, state="PAUSED", reason=reason, started=True),
+                                       None, None), self.AWAY)
 
     def test_checking_before_resuming(self):
         self.assertEqual(self.head(True, obs(), farming(), None, None, refocus=True), self.CHECK)
@@ -276,6 +290,22 @@ class TestDisplayHonesty(unittest.TestCase):
         run.mode, run._off_level = "smart_patrol_dry", (0.0, 50.0)                          # a no-key run: not filled
         AR.SmartPatrolRun._show(run, dict(state="FARM", reason="x", sent="-", funnel=dict(rec=1, own=0, ends=0, level=1)))
         self.assertIsNone(run.status.off_level_s)
+
+    def test_w1_fix_round_item6_the_run_started_fact(self):
+        """SmartPatrolStatus.started: False until a session row with an intent (the session's guards passed, so the
+        game was in front); a guard's pause (no state: focus, stale, missing) leaves it; it stays True afterwards."""
+        import threading
+        from msbot.smart_patrol import app_run as AR
+        for mode in (AR.INPUT_MODE, "smart_patrol_dry"):
+            run = SimpleNamespace(mode=mode, _native_t=0.0, clock=lambda: 100.0, _status_lock=threading.Lock(),
+                                  status=AR.SmartPatrolStatus(), session=SimpleNamespace(attack_gate=None, potion_gate=None),
+                                  _off_level=None, _native_text=lambda: "")
+            self.assertIs(run.status.started, False)
+            pause = dict(state=None, sent="game window not in front: paused, keys released")
+            AR.SmartPatrolRun._show(run, pause); self.assertIs(run.status.started, False, mode)
+            AR.SmartPatrolRun._show(run, dict(state="SEARCH", reason="x", sent="-")); self.assertIs(run.status.started, True)
+            AR.SmartPatrolRun._show(run, pause); self.assertIs(run.status.started, True, mode)
+            self.assertEqual(run.status.state, "PAUSED")
 
     def test_g8_smart_patrol_states_use_the_overlays_words(self):
         from msbot.ui import run_words

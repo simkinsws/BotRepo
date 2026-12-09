@@ -266,6 +266,8 @@ class SmartPatrolStatus(FarmStatus):
     held: tuple = ()            # keys held after the last tick
     off_level_s: float = None   # W1 C.5 (display only): seconds the planner's FARM decisions have recognised monsters,
                                 # none of them on the character's level (off_level_stretch); None: no such stretch
+    started: bool = False       # W1 fix round item 6 (display only): a decision of this run passed the session's guards
+                                # (the game in front, an intent) at least once; the status says "to begin" only before
 
 
 class SmartPatrolRun:
@@ -594,6 +596,7 @@ class SmartPatrolRun:
         with self._status_lock:
             s = self.status
             s.state, s.reason = state, str(reason or "")
+            s.started = s.started or bool(rec.get("state"))
             if inp:
                 held = tuple(rec.get("held") or ())
                 s.sent, s.held = str(rec.get("sent") or "-"), held
