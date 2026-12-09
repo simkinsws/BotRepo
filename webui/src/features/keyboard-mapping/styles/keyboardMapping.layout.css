@@ -13,7 +13,8 @@
 }
 .km-page__head { flex: none; width: 100%; max-width: 1920px; margin-inline: auto; padding: 14px 20px 0; }
 .km-page__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.km-page__panel { width: 100%; max-width: 1920px; margin-inline: auto; padding: 0 20px 20px; min-width: 0; }
+/* --km-fill-x: the side padding, for a filling editor's scrolling region (page stylesheet) */
+.km-page__panel { --km-fill-x: 20px; width: 100%; max-width: 1920px; margin-inline: auto; padding: 0 var(--km-fill-x) 20px; min-width: 0; }
 .km-stack { display: flex; flex-direction: column; gap: var(--ds-gap); min-width: 0; }
 .km-row-flex { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .km-spacer { flex: 1 1 auto; }

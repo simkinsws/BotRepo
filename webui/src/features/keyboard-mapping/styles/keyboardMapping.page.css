@@ -20,6 +20,8 @@
 /* ------------------------------------------------------------------------------------------------ editor */
 .km-editor { min-width: 0; }
 .km-editor__main { container-type: inline-size; container-name: kmeditor; display: flex; flex-direction: column; gap: var(--ds-gap); min-width: 0; }
+/* the content above the action bar: the heading, the page messages, the keyboard and the inspector */
+.km-editor__body { display: flex; flex-direction: column; gap: var(--ds-gap); min-width: 0; }
 .km-editor__head.km-heading { margin-bottom: 0; flex-wrap: wrap; row-gap: 10px; }
 .km-editor__title { flex: 1 1 260px; min-width: 0; }
 .km-editor__side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 14px; margin-left: auto; }
@@ -47,8 +49,25 @@
 .km-page__panel--editor > .km-editor { flex: 1 1 auto; display: flex; flex-direction: column; }
 .km-page__panel--editor .km-editor__main { flex: 1 1 auto; }
 .km-page__panel--editor .km-editor__grid { flex: 1 1 auto; }
-/* keyboard focus and "scroll into view" keep a control above the sticky action bar, never behind it */
-.km-page__scroll { scroll-padding-bottom: 96px; }
+/* The action bar never covers content (owner rule, 2026-12-09). Where the host gives the editor a bounded height (the
+   page; the wizard's Keys step), the editor fills it: its content scrolls in its own region (km-editor__body) and the
+   bar sits under that region, outside it, so no content is ever behind the bar (at the first view or after scrolling).
+   The region reaches over the host's side and top padding (--km-fill-x / --km-fill-top), so card glows and focus rings
+   are not cut at its edges; its bottom padding is the gap above the bar. */
+.km-editor.km-editor--fill { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.km-editor--fill > .km-editor__main { flex: 1 1 auto; min-height: 0; gap: 0; }
+.km-editor--fill .km-editor__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin: calc(-1 * var(--km-fill-top, 6px)) calc(-1 * var(--km-fill-x, 0px)) 0;
+  padding: var(--km-fill-top, 6px) var(--km-fill-x, 0px) var(--ds-gap);
+}
+.km-editor--fill .km-actionbar { flex: none; position: relative; }
+/* the page: its scrolling region is the editor's, so the page region itself does not scroll (also in short windows) */
+.km-page__scroll.km-page__scroll--editor { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.km-page__scroll--editor > .km-page__panel--editor { flex: 1 1 auto; min-height: 0; --km-fill-top: 14px; }
 
 /* the character calibration chip (header) */
 .km-calib {

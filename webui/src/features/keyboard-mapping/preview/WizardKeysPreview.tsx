@@ -50,7 +50,7 @@ export function WizardKeysPreview({ confirmNext }: { confirmNext: boolean }) {
         <section className="kmp-wizard__content" aria-labelledby="kmp-wizard-step">
           <div className="kmp-wizard__inner">
             <h2 id="kmp-wizard-step" className="kmp-wizard__step-title">Keys</h2>
-            <KeyboardMappingEditor variant="wizard" tooltips={false} />
+            <KeyboardMappingEditor variant="wizard" tooltips={false} fill />
           </div>
         </section>
       </div>

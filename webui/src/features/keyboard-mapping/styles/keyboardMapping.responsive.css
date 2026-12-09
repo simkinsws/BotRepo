@@ -33,7 +33,7 @@
 /* ------------------------------------------------------------------------------------------------ compact stacked */
 @media (max-width: 1099px) {
   .km-page__head { padding: 14px 14px 0; }
-  .km-page__panel { padding: 0 14px 14px; }
+  .km-page__panel { --km-fill-x: 14px; padding: 0 var(--km-fill-x) 14px; }
   .km-heading { margin-bottom: 12px; gap: 12px; }
   .km-heading__icon { width: 40px; height: 40px; }
 
@@ -99,7 +99,7 @@
 /* ------------------------------------------------------------------------------------------------ narrow fallback */
 @media (max-width: 899px) {
   .km-page__head { padding: 10px 10px 0; }
-  .km-page__panel { padding: 0 10px 10px; }
+  .km-page__panel { --km-fill-x: 10px; padding: 0 var(--km-fill-x) 10px; }
   .km-toolbar__select { width: 100%; }
   .km-toolbar__actions { margin-left: 0; }
   .km-insp__cats { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }

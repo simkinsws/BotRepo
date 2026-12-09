@@ -25,26 +25,31 @@ import { ImportDialog } from "./dialogs/ImportDialog";
 import { RoleKeyDialog } from "./dialogs/RoleKeyDialog";
 import { useKeys } from "./state/keysPageStore";
 
-/** The editor: the same component for the page and the wizard's Keys step (its own action bar in both). */
-export function KeyboardMappingEditor({ variant = "page", className, tooltips = true }: {
-  variant?: "page" | "wizard"; className?: string; tooltips?: boolean;
+/** The editor: the same component for the page and the wizard's Keys step (its own action bar in both). `fill`: the
+    host gives the editor a bounded height; the content then scrolls in its own region above the action bar, so the bar
+    never covers content (owner rule, page stylesheet). */
+export function KeyboardMappingEditor({ variant = "page", className, tooltips = true, fill = false }: {
+  variant?: "page" | "wizard"; className?: string; tooltips?: boolean; fill?: boolean;
 }) {
   const { state, dispatch } = useKeys();
   const dismiss = useCallback((id: number) => dispatch({ type: "toast/dismiss", id }), [dispatch]);
   return (
-    <DsScope className={cx("km-editor", className)} data-variant={variant} tooltips={tooltips}>
+    <DsScope className={cx("km-editor", fill && "km-editor--fill", className)} data-variant={variant} tooltips={tooltips}>
       <IconDefs />
       {/* the measured box of the compact layout (a CSS size query); the popover, the dialogs and the toasts stay outside it, so their
           fixed position keeps the window as its reference */}
       <div className="km-editor__main">
-        <EditorHeader variant={variant} />
-        <PageBanners />
-        {/* desktop: the keyboard with "Selected key" under it, "The bot presses" on the right; compact: the keyboard
-            full width, the two cards side by side under it (page stylesheet, grid areas) */}
-        <div className="km-editor__grid">
-          <KeysBoardCard />
-          <SelectedKeyCard />
-          <BotPressesCard />
+        {/* the content: with `fill` its own scrolling region, the action bar under it */}
+        <div className="km-editor__body">
+          <EditorHeader variant={variant} />
+          <PageBanners />
+          {/* desktop: the keyboard with "Selected key" under it, "The bot presses" on the right; compact: the keyboard
+              full width, the two cards side by side under it (page stylesheet, grid areas) */}
+          <div className="km-editor__grid">
+            <KeysBoardCard />
+            <SelectedKeyCard />
+            <BotPressesCard />
+          </div>
         </div>
         <KeysActionBar />
       </div>
@@ -56,14 +61,14 @@ export function KeyboardMappingEditor({ variant = "page", className, tooltips = 
   );
 }
 
-/** The page: the editor in the app's one scrolling content region. `tooltips={false}` when the host already runs a
+/** The page: the editor fills the app's content region; its content scrolls above the action bar. `tooltips={false}` when the host already runs a
     tooltip layer over an element that contains this page. */
 export function KeyboardMappingPage({ className, tooltips = true }: { className?: string; tooltips?: boolean }) {
   return (
     <div className={cx("km-page", className)}>
-      <div className="km-page__scroll">
+      <div className="km-page__scroll km-page__scroll--editor">
         <div className="km-page__panel km-page__panel--editor">
-          <KeyboardMappingEditor tooltips={tooltips} />
+          <KeyboardMappingEditor tooltips={tooltips} fill />
         </div>
       </div>
     </div>
