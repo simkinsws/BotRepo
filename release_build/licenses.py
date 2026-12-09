@@ -100,11 +100,14 @@ PINNED = {
                         "308028e93fcf84972523cdf6e616f73168546b4953895f516d01287f16fe7bee",
                         "https://raw.githubusercontent.com/feathericons/feather/main/LICENSE, fetched 2026-12-07"),
     "Python-incorporated-software.txt": ("Python: licenses and acknowledgements for incorporated software",
-                                         "10786818efccbce61d0540cc253fa9b256f18cda42e173c8439750545570bd8b",
-                                         "Python 3.14.4 Doc/html/_sources/license.rst.txt, that section to the end "
-                                         "(python_incorporated_section())"),
+                                         "c74c99c5c9815b9e2851dd8be25f031f30ec772ee48861dce3d51b95e667dc0a",
+                                         "Python 3.14.10 Doc/license.rst (python/cpython tag v3.14.10 = commit "
+                                         "b703b2c5e704341d61e367b9b940b77ed11dded0, the build's own interpreter commit; "
+                                         "git blob 56073c9118f672e29917f0eaea7073edf253d884; the text the installed "
+                                         "Doc/html/_sources/license.rst.txt carries), that section to the end "
+                                         "(python_incorporated_section()); fetched 2026-12-10"),
 }
-PYTHON_NOTICES, PYTHON_NOTICES_VERSION = "Python-incorporated-software.txt", "3.14.4"
+PYTHON_NOTICES, PYTHON_NOTICES_VERSION = "Python-incorporated-software.txt", "3.14.10"
 PY_SECTION = "Licenses and Acknowledgements for Incorporated Software"
 DRAFT_MARKER = "DRAFT - NOT FOR DISTRIBUTION"          # installer.iss checks the end-user terms for it as well
 DRAFT_FILES = ("END_USER_TERMS.txt", "SOURCE_OFFER.txt")             # the owner's texts: refused while DRAFT or
