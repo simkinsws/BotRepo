@@ -117,7 +117,7 @@
   background: var(--ds-cat-key-bg);
   box-shadow: var(--ds-cat-key-shadow);
 }
-.km-key[data-assigned="true"] .km-key__icon { width: 22px; height: 22px; color: var(--ds-cat-rim); filter: var(--ds-cat-icon-glow); }
+.km-key[data-assigned="true"] .km-key__icon { width: var(--ds-km-key-icon); height: var(--ds-km-key-icon); color: var(--ds-cat-rim); filter: var(--ds-cat-icon-glow); }
 .km-key[data-cat="reserved"] {
   border-color: var(--ds-km-key-reserved-border);
   color: var(--ds-text-muted);          /* the emergency-stop legend stays readable (>= 4.5:1, QA F8) */
@@ -308,14 +308,14 @@
   place-items: center;
   width: var(--slot, 52px);
   height: var(--slot, 52px);
-  border: 1px solid var(--ds-km-key-border);
+  border: 1px solid var(--ds-km-slot-frame-empty);
   border-radius: var(--ds-radius-md);
   background: var(--ds-km-slot-bg);
   box-shadow: var(--ds-km-slot-shadow);
   color: var(--ds-cat, var(--ds-text-secondary));
 }
 .km-slot__box[data-cat]:not([data-cat="unassigned"]) {
-  border-color: rgba(var(--ds-cat-rgb), 0.8);
+  border-color: var(--ds-km-slot-frame);
   background: var(--ds-cat-slot-bg);
   box-shadow: var(--ds-cat-slot-shadow);
 }
@@ -330,7 +330,8 @@
   background: var(--ds-km-slot-sheen);
   pointer-events: none;
 }
-.km-slot__box > svg { width: 84%; height: 84%; }
+/* the artwork fills the tile inside the frame (aspect kept by its square viewBox) */
+.km-slot__box > svg { width: calc(100% - 4px); height: calc(100% - 4px); }
 .km-slot__box > .km-slot__plus { width: 40%; height: 40%; color: var(--ds-km-slot-plus); }
 .km-slot__key { font-size: var(--ds-fs-lg); font-weight: var(--ds-fw-semibold); color: var(--ds-text-primary); line-height: 1; }
 /* "fit": ten slots that share the available width (side panels, Before / After) */

@@ -196,7 +196,7 @@ export function ProfilesTab() {
               return (
                 <button key={c} type="button" className="km-catcard" data-cat={c} onClick={() => ui.goTab("bindings")}
                   {...tip(`Open ${CATEGORY_BY_ID.get(c)?.title} in Actions & Bindings`)}>
-                  <span className="km-catcard__head"><Icon aria-hidden="true" />{CATEGORY_BY_ID.get(c)?.title}
+                  <span className="km-catcard__head"><Icon aria-hidden="true" /><span className="km-catcard__title">{CATEGORY_BY_ID.get(c)?.title}</span>
                     <ChevronRight className="km-catcard__chev" aria-hidden="true" /></span>
                   <span className="km-catcard__value">{on.length}<small>of {total} assigned</small></span>
                   <span className="km-catcard__keys">

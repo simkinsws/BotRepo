@@ -74,7 +74,9 @@ body { background: var(--ds-bg-app); }
 }
 .kmp-chip--demo { color: var(--ds-warning-text); border-color: rgba(var(--ds-warning-rgb), 0.5); background: rgba(var(--ds-warning-rgb), 0.08); }
 .kmp-dot { width: 8px; height: 8px; border-radius: var(--ds-radius-round); background: var(--ds-text-faint); }
-.kmp-content { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+/* the content surface (reference): one rounded panel behind the page heading, tabs and body */
+.kmp-content { flex: 1 1 auto; min-height: 0; overflow: hidden; margin: 8px 8px 8px 0; border: 1px solid var(--ds-panel-border);
+  border-radius: var(--ds-radius-2xl); background: var(--ds-panel-bg); box-shadow: var(--ds-panel-shadow); }
 
 @media (max-width: 1099px) {
   .kmp-sidebar { width: 148px; padding: 0 8px 10px; }

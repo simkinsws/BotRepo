@@ -56,7 +56,7 @@
   .km-insp .km-row { gap: 6px; padding: 0 3px; font-size: var(--ds-fs-sm); }
   .km-insp .km-row__icon { width: 14px; height: 14px; }
   .km-insp .km-row .km-pill { min-width: 34px; height: 21px; padding: 0 5px; font-size: var(--ds-fs-xs); }
-  .km-key__icon, .km-key[data-assigned="true"] .km-key__icon { width: 18px; height: 18px; }
+  .km-key__icon, .km-key[data-assigned="true"] .km-key__icon { width: min(18px, var(--ds-km-key-icon)); height: min(18px, var(--ds-km-key-icon)); }
   .km-slot { --slot: 46px; }
   .km-hotbar--wide .km-slot__box { max-width: 48px; }
 
@@ -107,7 +107,7 @@
   /* the secondary description gives way first (8.3); a conflict text moves under the row instead */
   .km-ab-row { grid-template-columns: 18px minmax(0, 1fr) 58px auto; }
   .km-ab-row__desc { display: none; }
-  .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; }
+  .km-ab-row__desc.km-ab-row__desc--conflict { display: flex; }
   .km-plib__list { grid-template-columns: minmax(0, 1fr); }
   .km-pdetails__form { grid-template-columns: minmax(0, 1fr); }
   .km-pdetails__cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -121,4 +121,10 @@
 @media (max-height: 640px) {
   .km-page { overflow-y: auto; }
   .km-page__scroll { flex: none; overflow: visible; }
+}
+
+/* four category cards need 4 x 140px (icon, "Movement", chevron, padding) plus 3 gaps of 10px = 590px inside the profile
+   details card; a narrower card (for example in a 1322px window) shows them two by two, so nothing overlaps */
+@container kmpdetails (width < 590px) {
+  .km-pdetails__cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
