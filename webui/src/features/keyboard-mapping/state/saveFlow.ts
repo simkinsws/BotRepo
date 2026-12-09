@@ -13,7 +13,7 @@
    - A revision refusal (`refused` with a `stored_rev` other than the draft's `base_rev`) is checked first too: the page's
      own earlier save may have landed after an unanswered Save (5.5, MINOR-C). */
 import { type KeyDraft, type StoredKeys, sameKeys } from "./characterKeys";
-import { type Received, decodeItems, encodeItems } from "./saveEncoding";
+import { type Received, decodeItems, encodeItems } from "./wire";
 
 /** `keys.save` and the follow-up `keys.state` wait at most this long (5.5: UI stalls of 1.1-2.4 s are a known open P0) */
 export const SAVE_TIMEOUT_MS = 10_000;

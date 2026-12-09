@@ -3,18 +3,22 @@
    the input layer. The allowed role keys mirror the backend's own lists at 6c2a34f (farm/config.py KEY_NAMES /
    POTION_KEY_NAMES); in the product they arrive as page data (`keys.state`), and the layout table and catalog arrive
    once per session (`keys.catalog`). The stored set follows the example of spec revision 3, 4.1. */
-import { PRESSABLE_NAMES } from "../state/backendKeys";
+import { BACKEND_TO_CODE, PRESSABLE_NAMES } from "../state/backendKeys";
 import { type KeyDraft, type KeyRules, type StoredKeys, draftOf } from "../state/characterKeys";
 import { MOCK_CATALOG } from "../state/itemCatalog";
 import { KEYS } from "../state/keyboardLayout";
 import type { ScanCell } from "../state/keysImport";
 import type { KeysBackend, KeysPageData, PictureResult } from "../state/keysPage";
-import { type Received, type SaveArgs, type WireLayout, encodeItems, parseSaveArgs } from "../state/saveEncoding";
+import { type Received, type SaveArgs, type WireLayout, encodeItems, parseSaveArgs } from "../state/wire";
 import { type ReadBack, type SaveReply, nextRev } from "../state/saveFlow";
 
 /** MOCK of the layout table `keys.catalog` pushes: the 103 codes in wire order (F12 is not a cell) */
 export const MOCK_LAYOUT: WireLayout = { version: "ansi104.1", codes: Object.freeze(KEYS.filter((k) => k.id !== "F12").map((k) => k.id)) };
-export const MOCK_RECEIVED: Received = { layout: MOCK_LAYOUT, catalog: MOCK_CATALOG };
+/** MOCK of the rest of that push: the backend name table and the D-7 (c) attack-label rule (as msbot/character_keys.py
+    BACKEND_CODE / ATTACK_LABEL_FUNCTIONS / ATTACK_LABEL_KINDS send them) */
+export const MOCK_RECEIVED: Received = {
+  layout: MOCK_LAYOUT, catalog: MOCK_CATALOG, codes: BACKEND_TO_CODE, attackLabel: { functions: ["attack"], kinds: ["skill"] },
+};
 
 export const MOCK_RULES: KeyRules = {
   allowedAttack: ["ctrl", "shift", "space", "z", "x", "c", "a", "s", "d"],

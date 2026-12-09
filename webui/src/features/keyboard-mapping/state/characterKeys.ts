@@ -57,6 +57,12 @@ export interface KeyRules {
   defaults: KeyRoles;
 }
 
+/** The attack key's label rule (owner decision D-7 (c)) as Python pushes it with `keys.catalog` ("attack_label";
+    msbot/character_keys.py ATTACK_LABEL_FUNCTIONS / ATTACK_LABEL_KINDS, the rule P0 applies): a label is allowed on the
+    attack key when it is none, a "function" entry whose id is listed, or an entry of a listed kind (an advisory). The
+    page keeps no list of its own. */
+export interface AttackLabelRule { functions: readonly string[]; kinds: readonly string[] }
+
 /** page data: what the bot uses NOW (Farming switches, approvals) */
 export interface RoleStatus {
   attack: "on" | "off" | "not_approved";

@@ -9,7 +9,7 @@ import {
 import type { GameClient } from "./itemCatalog";
 import { type ImportReview, type ScanCell, applyReview, buildReview, chooseRow, setRoleUse, tickRow } from "./keysImport";
 import { type SaveOutcome, type SaveReply, outcomeText } from "./saveFlow";
-import type { Received, SaveArgs } from "./saveEncoding";
+import type { Received, SaveArgs } from "./wire";
 
 /** page data (`keys.state` in the design): everything the page shows that it does not decide itself */
 export interface KeysPageData {

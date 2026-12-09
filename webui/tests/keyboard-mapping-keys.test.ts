@@ -11,7 +11,7 @@ import fs from "node:fs";
 const B = await import("../src/features/keyboard-mapping/state/backendKeys.ts");
 const C = await import("../src/features/keyboard-mapping/state/itemCatalog.ts");
 const K = await import("../src/features/keyboard-mapping/state/characterKeys.ts");
-const E = await import("../src/features/keyboard-mapping/state/saveEncoding.ts");
+const E = await import("../src/features/keyboard-mapping/state/wire.ts");
 const F = await import("../src/features/keyboard-mapping/state/saveFlow.ts");
 const I = await import("../src/features/keyboard-mapping/state/keysImport.ts");
 const P = await import("../src/features/keyboard-mapping/state/keysPage.ts");

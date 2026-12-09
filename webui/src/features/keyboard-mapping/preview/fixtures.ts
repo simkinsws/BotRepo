@@ -5,7 +5,7 @@
    (5.5's revision refusal whose check finds the page's own earlier save) is an addition beyond 7.7's list. */
 import { keptDraft } from "../state/characterKeys";
 import { type KeysAction, type KeysPageState, initialKeysState, keysReducer } from "../state/keysPage";
-import { buildSaveArgs } from "../state/saveEncoding";
+import { buildSaveArgs } from "../state/wire";
 import { type ReadBack, classifyRecheck, classifyReply, outcomeText, storedOf } from "../state/saveFlow";
 import * as M from "./mockData";
 

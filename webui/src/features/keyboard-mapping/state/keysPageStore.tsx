@@ -6,7 +6,7 @@ import {
   type BoardKeyView, type Change, type DraftCheck, type Unavailable, checkDraft, diffKeys, keptDraft, keyViews, sameKeys, unavailableItems,
 } from "./characterKeys";
 import { type ImportSource, type KeysAction, type KeysBackend, type KeysPageState, editBlock, keysReducer } from "./keysPage";
-import { buildSaveArgs, layoutProblems } from "./saveEncoding";
+import { buildSaveArgs, receivedProblems } from "./wire";
 import { type ReadBack, SAVE_TIMEOUT_MS, classifyRecheck, classifyReply, outcomeText, storedOf } from "./saveFlow";
 
 export interface KeysDerived {
@@ -22,7 +22,7 @@ export interface KeysDerived {
   views: Map<string, BoardKeyView>;
   /** why nothing can be edited (null = editable) */
   blocked: string | null;
-  /** the received layout table does not match this page's board */
+  /** the received tables do not fit this page (layout vs board, key names, catalog): Save is disabled */
   outOfDate: boolean;
   /** Save is possible: a valid draft that differs from the stored set (or no saved set yet, or a recalibration to confirm), editing allowed */
   canSave: boolean;
@@ -52,7 +52,7 @@ export function KeysPageProvider({ initial, backend, children }: { initial: Keys
   const edited = useMemo(() => !sameKeys(saved, draft), [saved, draft]);
   const views = useMemo(() => keyViews(draft, saved, page.rules, received.catalog, check, page.client),
     [draft, saved, page.rules, received.catalog, check, page.client]);
-  const outOfDate = useMemo(() => layoutProblems(received.layout).length > 0, [received.layout]);
+  const outOfDate = useMemo(() => receivedProblems(received).length > 0, [received]);
   const blocked = editBlock(state);
   // Save is possible without a change when nothing is saved for the character yet, after a recalibration (saving
   // confirms the keys for the character now and re-stamps them, spec 4.3, which ends the advisory) and when the stored
