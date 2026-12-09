@@ -30,7 +30,7 @@ from msbot.update.source import MANIFEST_NAME, LocalFileSource, NoUpdateSource
 from msbot.update.updater import Updater
 
 NAME = "MSFarmBot-1.0.1.zip"
-PAYLOAD_KEYS = {"state", "current_version", "available_version", "notes", "size", "progress", "error"}
+PAYLOAD_KEYS = {"state", "current_version", "available_version", "notes", "size", "progress", "updated_from", "error"}
 
 
 def package(exe=b"MZ new"):
@@ -285,8 +285,9 @@ class TestArguments(UpdateCase):
         self.assertEqual(self.state(), ("1.0.0", None, None))
         self.assertEqual(self.staging_left(), [])
 
-    def test_handlers_are_the_four_update_commands(self):
-        self.assertEqual(sorted(self.updates()), ["update.check", "update.dismiss", "update.install", "update.state"])
+    def test_handlers_are_the_five_update_commands(self):
+        self.assertEqual(sorted(self.updates()),
+                         ["update.check", "update.dismiss", "update.install", "update.ready", "update.state"])
 
 
 class TestCheck(UpdateCase):
@@ -609,20 +610,109 @@ class TestInstall(UpdateCase):
 
 
 class TestRolledBack(UpdateCase):
-    def test_a_rolled_back_newer_version_is_reported_at_start(self):
+    def failed_folder(self, v="1.0.1"):
+        d = self.root / L.VERSIONS_DIR / v
+        (d / L.BUNDLE_DIR).mkdir(parents=True)
+        (d / L.APP_EXE).write_bytes(b"MZ failed")
+
+    def test_a_rolled_back_newer_version_is_reported_at_the_first_start_after_the_rollback(self):
         S._record_failed(self.data, "1.0.1")
+        self.failed_folder()                                   # not yet removed: the first start since the rollback
         h = self.updates()
         h["update.state"]({})
         p = self.last()
         self.assertEqual((p["state"], p["error"]["code"]), ("failed", "rolled_back"))
         self.assertIn("1.0.1", p["error"]["message"])
+        self.assertIn("went back to version 1.0.0", p["error"]["message"])
+        self.assertIn("settings, profiles and calibration are kept", p["error"]["message"])
         self.assertEqual(h["update.dismiss"]({}), "dismissed")
         self.assertEqual(self.last()["state"], "idle")
 
+    def test_readiness_removes_the_failed_folder_so_the_notice_shows_once(self):
+        S._record_failed(self.data, "1.0.1")
+        self.failed_folder()
+        h = self.updates(ready=UC.application_ready)           # the real hook on the test install
+        self.assertEqual(h["update.ready"]({}), "ready")
+        self.pump()
+        self.assertFalse((self.root / L.VERSIONS_DIR / "1.0.1").exists())
+        self.assertEqual(S.failed_versions(self.data), {"1.0.1"})           # still withheld
+        self.ctx.pushed.clear()
+        self.updates()["update.state"]({})                     # the next start: no notice
+        self.assertEqual((self.last()["state"], self.last()["error"]), ("idle", None))
+
     def test_an_older_failed_version_is_not_reported(self):
         S._record_failed(self.data, "0.9.0")
+        self.failed_folder("0.9.0")
         self.updates()["update.state"]({})
         self.assertEqual((self.last()["state"], self.last()["error"]), ("idle", None))
+
+
+class TestReady(UpdateCase):
+    """update.ready: the application's readiness (msbot.update.startup, READINESS)."""
+
+    def pending(self):
+        """As right after an update to 1.0.1 and its relaunch: 1.0.1 runs, pending, 1.0.0 kept."""
+        new = self.root / L.VERSIONS_DIR / "1.0.1"
+        (new / L.BUNDLE_DIR).mkdir(parents=True)
+        (new / L.APP_EXE).write_bytes(b"MZ new")
+        L.write_state(self.root, L.InstallState("1.0.1", "1.0.0", "1.0.1"))
+        self.assertEqual(S.choose_version(self.root, self.data, running=False).attempt, 1)
+
+    def test_readiness_proves_the_pending_update_and_confirms_it(self):
+        self.pending()
+        h = self.updates(found=(self.root, "1.0.1"), ready=UC.application_ready)
+        h["update.state"]({})
+        self.assertEqual(self.last()["state"], "idle")
+        self.assertEqual(self.state(), ("1.0.1", "1.0.0", "1.0.1"))     # nothing proven before readiness
+        self.assertEqual(h["update.ready"]({}), "ready")
+        self.pump()
+        p = self.last()
+        self.assertEqual((p["state"], p["current_version"], p["updated_from"]), ("updated", "1.0.1", "1.0.0"))
+        self.assertEqual((p["available_version"], p["size"], p["error"]), (None, None, None))
+        self.assertEqual(self.state(), ("1.0.1", "1.0.0", None))
+        self.assertIsNone(S._start_record(self.data))
+        self.assertEqual(h["update.ready"]({}), "readiness already reported")   # once per session
+        self.assertIsNone(self.u.farm_start_blocked())
+        self.assertEqual(h["update.dismiss"]({}), "dismissed")
+        self.assertEqual((self.last()["state"], self.last()["updated_from"]), ("idle", None))
+
+    def test_a_normal_start_records_quietly(self):
+        calls = []
+        h = self.updates(ready=lambda found, data: calls.append((found, data)) or S.AppReady(self.root, "1.0.0", True))
+        h["update.ready"]({}); self.pump()
+        self.assertEqual(calls, [((self.root, "1.0.0"), self.data)])
+        self.assertEqual((self.last()["state"], self.last()["updated_from"]), ("idle", None))
+        self.assertFalse(self.u.ticker.running)
+
+    def test_readiness_that_is_not_recorded_claims_nothing(self):
+        for result in (None, S.AppReady(self.root, "1.0.1", False, None)):
+            with self.subTest(result=result):
+                self.ctx.pushed.clear()
+                h = self.updates(ready=lambda found, data: result)
+                h["update.ready"]({}); self.pump()
+                self.assertTrue(all(p["state"] != "updated" for c, p in self.ctx.pushed))
+
+    def test_a_failing_hook_never_reaches_the_page_or_the_bot(self):
+        def boom(found, data):
+            raise RuntimeError("boom")
+        h = self.updates(ready=boom)
+        with self.assertLogs("msbot.ui.update_commands", "ERROR"):
+            self.assertEqual(h["update.ready"]({}), "ready")
+            self.pump()
+        self.assertFalse(self.u.ticker.running)
+
+    def test_a_run_from_source_records_nothing_and_takes_no_arguments(self):
+        h = self.updates(found=None, ready=lambda *a: self.fail("no hook from source"))
+        with self.assertRaisesRegex(Rejected, "no arguments"):
+            h["update.ready"]({"x": 1})
+        self.assertIn("not an installed build", h["update.ready"]({}))
+
+    def test_the_confirmation_never_replaces_another_notice(self):
+        """An update proved while another state shows (here: a rollback notice of an even newer version) keeps it."""
+        h = self.updates(ready=lambda found, data: S.AppReady(self.root, "1.0.0", True, "0.9.0"))
+        self.u._s.update(state="failed", error=UC._err("rolled_back", "x"))
+        h["update.ready"]({}); self.pump()
+        self.assertEqual(self.last()["state"], "failed")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Bridge commands of the React update screen (V1 Auto Update, F-14 / M9; 2026-12-07).
 
-handlers(ctx) -> {"update.check", "update.state", "update.install", "update.dismiss"}: fn(args: dict) -> detail str.
+handlers(ctx) -> {"update.check", "update.state", "update.install", "update.dismiss", "update.ready"}: fn(args: dict) ->
+detail str.
 The React shell registers them with CommandBridge.extend (prefix "update"), as it registers
 msbot.ui.calibration_commands, so the bridge's checks (local page, size, rate limit, JSON shape, a map open, no open
 prompt) and its audit apply. Every handler checks its own arguments strictly and raises Rejected for anything else.
@@ -16,15 +17,22 @@ The update core (msbot.update) is used UNCHANGED, in the order its documentation
            so no farm start can slip in): the quiescence facts read from the open map's farm panel, Quiesced(...)
            and apply_update(...) (A2, A4, A7: apply removes the staging folder).
   outcome  "ready" = installed and pending its first start (current.json names the new version as pending).
+  ready    update.ready: the page sends it ONCE, when it has loaded and received the app state (webui/src/screens/
+           update/index.tsx). It is the application's READINESS (msbot.update.startup, READINESS): a background thread
+           runs startup.on_application_ready(), which records the start (mark_started) - only then is a pending update
+           proven and the previous version's folder removed. When that call proved a pending update, the page gets
+           state "updated" (updated_from: the replaced version): the successful update confirmation.
   relaunch Right after apply, this module starts the install root's launcher (install_layout.LAUNCHER_EXE) detached
            with AFTER_UPDATE <this process id>; the page then closes the application through the normal close
            (app.quit) after a short countdown. The launcher waits, bounded, until this process has exited and the
-           single-instance lock is free, then starts as usual: it counts the start of the pending version and rolls
-           back when it fails (startup.choose_version); the new version records its start (startup.
-           on_application_start, G-1 in msbot.modern_app). On its timeout the launcher starts nothing and asks the user
-           to start the app. When the launcher cannot be started, "ready" carries error code "relaunch" and the page
-           asks the user to start the app again. A rollback shows on the next start: a version newer than the running
-           one in startup.failed_versions() (state "failed", code "rolled_back").
+           single-instance lock is free, then starts as usual: it counts the start of the pending version, watches it
+           until it is ready, retries a failed start and rolls back when it keeps failing (startup.choose_version,
+           release_build/launcher.watch_pending); the new version records its start at readiness (update.ready
+           above). On its timeout the launcher starts nothing and asks the user to start the app. When the launcher
+           cannot be started, "ready" carries error code "relaunch" and the page asks the user to start the app again.
+           A rollback shows ONCE, at the first start of the version it went back to: a version newer than the running
+           one in startup.failed_versions() whose folder is still installed (readiness then removes that folder; state
+           "failed", code "rolled_back"). The launcher also says so in a message box.
 
 Farming: update.install is REFUSED while the farm loop runs, its keys are held or its key-release guard lives ("stop
 farming first"). This module never stops the bot itself: refusing leaves every stop decision with the user and the
@@ -44,7 +52,7 @@ or no user data folder. Nothing is faked; no key is defined here.
 
 Channel "update" (a full payload on every change, and on update.state):
   {state:             "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "installing" |
-                      "failed" | "up_to_date",
+                      "failed" | "up_to_date" | "updated",
    current_version:   the running version ("MAJOR.MINOR.PATCH"),
    available_version: the offered version, or null,
    notes:             the offer's release notes (plain text, signed with the manifest), or null,
@@ -53,6 +61,8 @@ Channel "update" (a full payload on every change, and on update.state):
                       verifying or installing; else null (idle, checking, up_to_date, ready, failed with any code -
                       also a failure after a confirmed install - and after a dismiss),
    progress:          0..1 while downloading, else null,
+   updated_from:      with state "updated" only: the version this start replaced (the update just proved itself at
+                      readiness); else null,
    error:             null or {code, message}; codes: unavailable, farming, signature, manifest, package, apply,
                       manual_required, changed, rolled_back, error; and, with state "ready", relaunch (installed, but
                       the launcher could not be started: the user starts the app)}
@@ -79,13 +89,14 @@ from .command_bridge import Rejected
 log = logging.getLogger("msbot.ui.update_commands")
 
 CHANNEL = "update"
-STATES = ("idle", "checking", "available", "downloading", "verifying", "ready", "installing", "failed", "up_to_date")
+STATES = ("idle", "checking", "available", "downloading", "verifying", "ready", "installing", "failed", "up_to_date",
+          "updated")
 BUSY = ("checking", "downloading", "verifying", "installing", "ready")    # no new check, install or dismiss
 POLL_MS = 200                        # the UI-thread timer that pushes a worker's progress
 APPLY_DELAY_MS = 300                 # lets the page show "installing" before the UI thread is busy with apply
 MESSAGE_MAX = 400
 NOT_AVAILABLE = "updates are not available in this build"
-COMMANDS = ("check", "state", "install", "dismiss")
+COMMANDS = ("check", "state", "install", "dismiss", "ready")
 AFTER_UPDATE = "--after-update"      # release_build.launcher.AFTER_UPDATE (release_build is never bundled: not imported)
 FARM_BLOCKED = {"downloading": "an update is being downloaded - wait until it is installed",
                 "verifying": "an update is being checked - wait until it is installed",
@@ -97,6 +108,12 @@ def production_updater(version, source, withheld):
     """The production Updater: the keys built into the application only (no verifiers argument; R4 section 6 item 10,
     pinned by tests.test_update_flow.ProductionVerifiers)."""
     return Updater(version, source, withheld=withheld)
+
+
+def application_ready(found, data):
+    """The readiness hook (msbot.update.startup.on_application_ready) for this build; None from source."""
+    from ..update.startup import on_application_ready
+    return on_application_ready(found=found, data=data) if found else None
 
 
 def spawn_detached(args, cwd):
@@ -114,13 +131,14 @@ class Build:
     install root and data root, a local file source, an updater factory with their own keys and a fake spawn."""
 
     def __init__(self, found=None, data=None, source=None, trusted=False, updater=production_updater,
-                 spawn=spawn_detached):
+                 spawn=spawn_detached, ready=application_ready):
         self.found = found          # (install root, running version), or None: a run from source
         self.data = data            # the user's data root (release.data_root()), or None
         self.source = source        # an msbot.update UpdateSource, or None / NoUpdateSource: none in this build
         self.trusted = bool(trusted)            # an update-signing key is built in
         self.updater = updater      # updater(version, source, withheld) -> Updater
         self.spawn = spawn          # spawn(args, cwd): starts the launcher after an install
+        self.ready = ready          # ready(found, data) -> startup.AppReady or None: records the start (readiness)
 
     @classmethod
     def current(cls):
@@ -255,12 +273,14 @@ class Updates:
         self.ticker = (ticker or _qt_ticker)(self._poll)
         self.start = start or _thread
         self._lock = threading.Lock()
-        self._s = {"state": "idle", "available_version": None, "notes": None, "progress": None, "error": None}
+        self._s = {"state": "idle", "available_version": None, "notes": None, "progress": None, "error": None,
+                   "updated_from": None}
         self._offer = None                  # the VerifiedManifest the page shows (update.check's result)
         self._job = False                   # a check, download or install runs
         self._handover = None               # a verified StagedPackage for the UI thread to install
         self._dirty = False
         self._read = 0
+        self._ready = None                  # update.ready: None (not yet), "running" (recording), "done"
         reason = self.build.unavailable()
         if reason:
             self._s["error"] = _err("unavailable", f"Updates are not available in this build ({reason}).")
@@ -276,6 +296,7 @@ class Updates:
         return {"state": s["state"], "current_version": self.build.version,
                 "available_version": s["available_version"], "notes": s["notes"],
                 "size": _offer_size(offer, s["available_version"], s["state"]), "progress": s["progress"],
+                "updated_from": s["updated_from"] if s["state"] == "updated" else None,
                 "error": dict(s["error"]) if s["error"] else None}
 
     def _set(self, **kw):
@@ -290,18 +311,23 @@ class Updates:
             log.exception("update state could not be sent to the page")
 
     def _rolled_back(self):
-        """A version newer than the running one that a rollback recorded as failed (A5): the last update could not
-        start and the launcher went back to this version."""
+        """A version newer than the running one that a rollback recorded as failed (A5) and whose folder is still
+        installed: the last update could not start and the launcher went back to this version, and this is the first
+        start since (readiness removes the failed folder: startup.mark_started -> cleanup.prune_versions). So the
+        notice shows once, not on every start until a newer version exists; the failed version stays withheld."""
         try:
             current = parse_version(self.build.version)
-            newer = [v for v in failed_versions(self.build.data) if parse_version(v) > current]
+            root = self.build.found[0]
+            newer = [v for v in failed_versions(self.build.data)
+                     if parse_version(v) > current and L.version_dir(root, v).is_dir()]
         except Exception as e:                                   # never into the shell's start
             log.warning("update: the failed-versions record could not be read (%s)", e)
             return
         if newer:
             v = max(newer, key=parse_version)
             self._s.update(state="failed", error=_err(
-                "rolled_back", f"Version {v} could not start, so MS Farm Bot went back to version {self.build.version}."))
+                "rolled_back", f"The update to version {v} could not start, so MS Farm Bot went back to version "
+                               f"{self.build.version}. Your settings, profiles and calibration are kept."))
             log.warning("update: %s was rolled back; running %s", v, self.build.version)
 
     def _poll(self):
@@ -309,7 +335,7 @@ class Updates:
         with self._lock:
             dirty, self._dirty = self._dirty, False
             staged, self._handover = self._handover, None
-            running = self._job
+            running = self._job or self._ready == "running"
         if dirty:
             self._push()
         if staged is not None:
@@ -326,6 +352,7 @@ class Updates:
                 raise Rejected("busy - wait for the current update step")
             self._job = True
             self._s.update(kw)
+            self._s["updated_from"] = None
             self._dirty = False
         self._push()
         self.ticker.start(POLL_MS)
@@ -420,9 +447,42 @@ class Updates:
             if state == "idle":
                 raise Rejected("nothing to dismiss")
             self._offer = None
-            self._s.update(state="idle", available_version=None, notes=None, progress=None, error=None)
+            self._s.update(state="idle", available_version=None, notes=None, progress=None, error=None,
+                           updated_from=None)
         self._push()
         return "dismissed"
+
+    def update_ready(self, a):
+        """The page is ready (module docstring, "ready"): record this version's start once, off the UI thread."""
+        _no_args(a)
+        with self._lock:
+            if self._ready is not None:
+                return "readiness already reported"
+            self._ready = "running"
+        if not self.build.found:
+            with self._lock:
+                self._ready = "done"
+            return "ready (not an installed build: nothing to record)"
+        self.ticker.start(POLL_MS)
+        self.start(self._mark_ready)
+        return "ready"
+
+    def _mark_ready(self):
+        """Background: startup.on_application_ready (mark_started may wait for the state lock and removes old version
+        folders). A pending update it proved becomes state "updated", only over an idle notice without an error."""
+        try:
+            r = self.build.ready(self.build.found, self.build.data)
+        except Exception:                                            # never into the bot
+            log.exception("update: the readiness hook failed")
+            r = None
+        with self._lock:
+            self._ready = "done"
+            self._dirty = True
+            frm = getattr(r, "updated_from", None) if r is not None and getattr(r, "recorded", False) else None
+            if frm and self._s["state"] == "idle" and not self._s["error"] and not self._job:
+                self._s.update(state="updated", updated_from=frm)
+        if frm:
+            log.info("update: %s replaced %s and is ready", self.build.version, frm)
 
     # ------------------------------------------------------------------ background: check and download
     def _updater(self, source):
