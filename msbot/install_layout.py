@@ -10,7 +10,7 @@ and the updater all depend on them. Do not rename one without a migration for in
                                      code finds the root of a running build from its own EXE (running_install()), never
                                      from this default.
   <root>\\MSFarmBot.exe               LAUNCHER_EXE: the stable start point (the Start-menu shortcut). It reads
-                                     STATE_FILE and starts the current version's APP_EXE, then exits. It keeps no state
+                                     STATE_FILE and starts the current APP_EXE (watching a pending one). It keeps no state
                                      and is never an input host (the key-release guard is the application EXE itself).
   <root>\\current.json                STATE_FILE: which version is active (format below). Written only atomically
                                      (write_state(): a temporary file in the same folder, then os.replace).
@@ -28,7 +28,7 @@ current.json, a UTF-8 JSON object with exactly these keys:
   current   the version the launcher starts. MAJOR.MINOR.PATCH in the update manifest's grammar
             (msbot.update.manifest.parse_version), so a version folder and a signed update name versions alike.
   previous  null, or the version kept for a rollback (never == current).
-  pending   null, or == current: current was just applied and has not yet reached readiness (msbot.update.startup).
+  pending   null, or == current: current was just applied and has not yet proven that it starts (R4 design A4 / A5).
             Set and cleared by the updater (M9); the installer writes null.
 
 USER DATA lives only under msbot.release.data_root() (release: %LOCALAPPDATA%\\<APP_DIR_NAME>): settings, profiles,
