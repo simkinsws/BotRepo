@@ -51,6 +51,8 @@
   /* ---------------------------------------------------------------------------------------------- accent (purple) */
   --ds-accent: #A855F7;
   --ds-accent-light: #C084FC;
+  /* the primary button's rim on hover (its fill stays unchanged under the white label) */
+  --ds-accent-rim-hover: #E9D5FF;
   --ds-accent-dark: #6D28D9;
   --ds-accent-pale: #D8B4FE;
   --ds-accent-text: #DDB8FF;
@@ -63,9 +65,9 @@
   --ds-accent-fill-inner: inset 0 1px 1px rgba(255, 255, 255, 0.35), inset 0 -2px 5px rgba(33, 4, 69, 0.45);
   --ds-accent-fill-inner-hover: inset 0 1px 1px rgba(255, 255, 255, 0.42);
   --ds-accent-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06) 70%, rgba(255, 255, 255, 0.02));
-  /* the active navigation item's reflection: the same bright lip, faded within the top 30 % of the upper half, so a label
-     wrapped onto two lines (compact sidebar) keeps >= 4.5:1 on its first line (README, "Text over the glow") */
-  --ds-accent-sheen-nav: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06) 30%, rgba(255, 255, 255, 0.02));
+  /* the reflection under a white label (every primary button, the active navigation item): the same bright lip,
+     faded within the top 30 % of the upper half, so the label keeps >= 4.5:1 (README, "Text over the glow") */
+  --ds-accent-sheen-lip: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06) 30%, rgba(255, 255, 255, 0.02));
   --ds-glow-accent: 0 0 14px rgba(168, 85, 247, 0.34), 0 0 2px rgba(216, 180, 254, 0.35);
   --ds-glow-accent-hover: 0 0 18px rgba(168, 85, 247, 0.48), 0 0 2px rgba(216, 180, 254, 0.45);
   --ds-glow-accent-tab: 0 0 16px rgba(168, 85, 247, 0.42), 0 0 2px rgba(216, 180, 254, 0.4);
@@ -74,7 +76,6 @@
   --ds-icon-glow: drop-shadow(0 0 6px color-mix(in srgb, currentColor 55%, transparent));
   --ds-glow-accent-soft: 0 0 10px rgba(168, 85, 247, 0.22);
   --ds-glow-accent-card: 0 0 14px rgba(168, 85, 247, 0.28);
-  --ds-hover-brightness: 1.1;
   --ds-press-brightness: 0.96;
 
   /* ---------------------------------------------------------------------------------------------- semantic colours */
