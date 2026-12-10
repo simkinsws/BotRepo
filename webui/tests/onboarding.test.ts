@@ -644,7 +644,7 @@ test("S2 UX 5: calibration confirmations in plain words (customer builds); the f
     assert.equal(calibText(flow, true), flow, "development builds: unchanged");
     assert.doesNotMatch(plain, /character_|template|offset|region|\(\d/);
   }
-  const other = "Name tag set (60x12 px, text only); it is used only when the head is not found or tracking disagrees.";
+  const other = "Last change undone.";
   assert.equal(calibText(other, false), other, "a text not listed is shown as it is");
   // the flow's texts these follow (msbot/calibration_flow.py): a change there must show up here
   const flow = readFileSync(new URL("../../msbot/calibration_flow.py", import.meta.url), "utf8");
@@ -688,4 +688,22 @@ test("S2 UX 7 (owner decision): the step's Save reads \"Save (stay here)\", the 
   assert.match(ch, /onClick=\{\(\) => void calibDo\("Save", "save"\)\}>\{SAVE_STAY\}<\/Button>/, "the manual minimap card");
   assert.doesNotMatch(ch, /Save the \{what\}|Save the minimap/);
   assert.match(wizardCode(), /c\.open && dirty\(c\) \? "Save and continue"/);
+});
+
+test("S2 UX 5 (review minor): no marker colour figures and no name-tag size in customer builds", () => {
+  const marker = "Marker colour HSV 30,200,250 -> range (22, 130, 180)..(38, 255, 255)";
+  const name = "Name tag set (60x12 px, text only); it is used only when the head is not found or tracking disagrees.";
+  assert.equal(calibText(marker, false), "Marker colour set.");
+  assert.equal(calibText(name, false),
+    "Name tag set (only its letters are kept, not the background); it is used only when the head is not found or tracking disagrees.");
+  for (const t of [marker, name]) {
+    assert.equal(calibText(t, true), t, "development builds: the flow's own text");
+    assert.doesNotMatch(calibText(t, false), /HSV|range|\d+x\d+|px/);
+  }
+  const flow = readFileSync(new URL("../../msbot/calibration_flow.py", import.meta.url), "utf8");
+  for (const src of ['return f"Marker colour HSV {hh},{ss},{vv} -> range {lo}..{hi}"',
+    'return (f"Name tag set ({t.shape[1]}x{t.shape[0]} px, text only); it is used only when the head is not "',
+    'f"found or tracking disagrees.")',
+    "lo, hi = (max(0, hh - 8), max(50, ss - 70), max(70, vv - 70)), (min(179, hh + 8), 255, 255)"])
+    assert.ok(flow.includes(src), src);
 });

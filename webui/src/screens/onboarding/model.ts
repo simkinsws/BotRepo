@@ -263,6 +263,10 @@ const CALIB_PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^Manual minimap rectangle \(.*\); minimap mode switched to manual\.$/, () => "Minimap area set by hand."],
   [/^Minimap fixed to \(.*\) \(manual mode\)\. Check the dashed box covers exactly the map picture\.$/,
     () => "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
+  // review minor: the marker's colour figures and the name tag's size are diagnostic detail
+  [/^Marker colour HSV \d+,\d+,\d+ -> range \(.*\)\.\.\(.*\)$/, () => "Marker colour set."],
+  [/^Name tag set \(\d+x\d+ px, text only\); (it is used only when the head is not found or tracking disagrees\.)$/,
+    (m) => `Name tag set (only its letters are kept, not the background); ${m[1]}`],
 ];
 export function calibText(text: string, dev: boolean): string {
   if (dev) return text;
