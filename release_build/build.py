@@ -5,12 +5,23 @@ Developer tool, run from the checkout with the build environment's Python:
     .venv-ui\\Scripts\\python.exe -m release_build.build                   an internal NOT-FOR-DISTRIBUTION installer
     .venv-ui\\Scripts\\python.exe -m release_build.build --distributable   only once the user recorded F-08 and
                                                                          the map data decision
+    .venv-ui\\Scripts\\python.exe -m release_build.build --no-installer    an internal NOT-FOR-DISTRIBUTION portable
+                                                                         build: the app folder and the launcher only
 
 It never downloads or installs anything. The React interface is built first: `npm run build` in webui/ (never `npm ci`:
 installing the web dependencies needs the user's approval), which writes msbot/ui/web, a build input of the bundle.
+
+--no-installer (owner, 2026-12-10): every step and gate below runs exactly as for an internal build, up to and including
+the post-build bundle verification and the licence check; then, instead of Inno Setup (never looked up, required or
+run), it writes into the --out folder PORTABLE_BUILD.txt (INTERNAL, NOT FOR DISTRIBUTION, not an installer, the git
+commit and whether the checkout was clean before AND after the build, VERSION) and bundle_sha256.txt (path, size and
+SHA-256 of every file under dist/MSFarmBot-app and of dist/MSFarmBot-launcher.exe, sorted, plus one tree hash over those
+lines). Both records are removed before PyInstaller runs (it replaces dist/), so only a build that passed every gate
+leaves them.
 It stops with a clear message, and builds nothing, when:
-  - PyInstaller (6.10 or later, in this Python) or Inno Setup 6 (ISCC.exe) is missing, or npm, webui/package.json
-    or webui/node_modules (the web dependencies) is missing                                           exit 2
+  - --no-installer together with --distributable (a portable folder is never a distributable artefact) exit 10
+  - PyInstaller (6.10 or later, in this Python) or Inno Setup 6 (ISCC.exe; not with --no-installer) is missing, or
+    npm, webui/package.json or webui/node_modules (the web dependencies) is missing                   exit 2
   - --distributable while F-08 (release_build/decisions.py F08_UI_LIBRARY_DECISION) is unrecorded      exit 3
   - --distributable while the map data decision (decisions.py MAP_DATA_DISTRIBUTION_DECISION) is open  exit 3
     (both list every open decision, decisions.open_gates())
@@ -29,10 +40,12 @@ It stops with a clear message, and builds nothing, when:
   - `npm run build` fails or writes no index.html                                                   exit 9
 Every installer is UNSIGNED (code signing: final build, M9)."""
 import argparse
+import hashlib
 import importlib.metadata as md
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +76,12 @@ MAP_DATA_REFUSAL = ("REFUSED: a DISTRIBUTABLE installer needs the user's map dat
                     "unrecorded: release_build/decisions.py MAP_DATA_DISTRIBUTION_DECISION is None. Nothing was built.")
 MAP_DATA_NOT_FOR_DISTRIBUTION = ("NOT FOR DISTRIBUTION: the map data distribution decision is unrecorded, so this "
                                  "build is an internal test build.")
+NO_INSTALLER_HELP = "build and verify the app folder and launcher only; no Setup EXE (internal, NOT FOR DISTRIBUTION)"
+NO_INSTALLER_REFUSAL = ("REFUSED: --no-installer cannot be combined with --distributable: a portable folder is never a "
+                        "distributable artefact. Nothing was built.")
+PORTABLE_NOT_FOR_DISTRIBUTION = ("NOT FOR DISTRIBUTION: a portable internal build (--no-installer): the app folder and "
+                                 "the launcher only, not an installer.")
+PORTABLE_RECORD, BUNDLE_HASHES = "PORTABLE_BUILD.txt", "bundle_sha256.txt"     # written into --out by --no-installer
 
 
 def default_rb8_catalog():
@@ -94,8 +113,9 @@ def pyinstaller_version():
         return (0, 0)
 
 
-def tool_problems(iscc=None):
-    """[message] for every missing tool (empty = ready). Nothing is downloaded or installed."""
+def tool_problems(iscc=None, need_iscc=True):
+    """[message] for every missing tool (empty = ready). Nothing is downloaded or installed. need_iscc False
+    (--no-installer): Inno Setup is not needed, so its absence is no problem; every other tool still is."""
     out = []
     if sys.platform != "win32" or sys.maxsize <= 2 ** 32:
         out.append("the build needs 64-bit Python on Windows (the customer build is Windows x64)")
@@ -105,7 +125,7 @@ def tool_problems(iscc=None):
                    "nothing was downloaded.")
     elif v < MIN_PYINSTALLER:
         out.append(f"PyInstaller {v[0]}.{v[1]} is too old: 6.10 or later is needed (the launcher resets the frozen environment).")
-    if iscc is None:
+    if iscc is None and need_iscc:
         out.append("Inno Setup 6 (ISCC.exe) was not found. Installing it needs the user's approval; "
                    "nothing was downloaded.")
     return out
@@ -182,6 +202,77 @@ def report_sizes(sizes, out=print):
         out(f"  {dest:<30} {n:>6} files {b:>12,} bytes ({b / 2 ** 20:7.2f} MiB)")
 
 
+# ------------------------------------------------------------------------------------------ --no-installer records
+def source_revision(run=subprocess.run, root=None):
+    """(commit, changed entries) of the checkout the build runs from, read-only: `git rev-parse HEAD` and
+    `git status --porcelain` (untracked files count; the build's own outputs, release_build/out and msbot/ui/web, are
+    in .gitignore). None for what git could not answer (no git, not a checkout, an unexpected answer)."""
+    root = release.SOURCE_ROOT if root is None else Path(root)
+    answers = []
+    for cmd in (["git", "rev-parse", "HEAD"], ["git", "status", "--porcelain"]):
+        try:
+            r = run(cmd, cwd=str(root), capture_output=True, encoding="utf-8", errors="replace")
+        except OSError:
+            return None, None
+        answers.append(r.stdout if r.returncode == 0 and isinstance(r.stdout, str) else None)
+    head, status = answers
+    commit = head.strip() if head is not None and re.fullmatch(r"[0-9a-f]{40}", head.strip()) else None
+    return commit, (None if status is None else len([ln for ln in status.splitlines() if ln.strip()]))
+
+
+def revision_record(start, end):
+    """(commit, clean tree 'yes' / 'no' / 'unknown', [note]) from source_revision() before and after the build. 'yes'
+    only when both reads name the same commit with no changed or untracked entry."""
+    (c0, n0), (c1, n1) = start, end
+    notes = []
+    if c0 and c1 and c0 != c1:
+        notes.append(f"HEAD changed during the build: {c0} before, {c1} after.")
+    if n0 or n1:
+        n0, n1 = ("unknown" if n is None else n for n in (n0, n1))
+        notes.append(f"Changed or untracked entries (git status --porcelain): {n0} before, {n1} after the build.")
+    if notes:
+        clean = "no"
+    elif None in (c0, c1, n0, n1):
+        clean = "unknown"
+        notes.append("git could not report the checkout's state (commit or status unknown).")
+    else:
+        clean = "yes"
+    return c0 or "an unknown commit", clean, notes
+
+
+def bundle_hash_lines(dist):
+    """'<path>\\t<size>\\t<sha256>' for every file under dist/APP_FOLDER and for dist/LAUNCHER: dist-relative with
+    "/", sorted by path (a tab: a Windows file name cannot hold one)."""
+    dist = Path(dist)
+    rels = sorted([f"{APP_FOLDER}/{r}" for r in BM.bundle_files(dist / APP_FOLDER)] + [LAUNCHER])
+    return [f"{rel}\t{(dist / rel).stat().st_size}\t{BM.sha256(dist / rel)}" for rel in rels]
+
+
+def tree_hash(lines):
+    """The SHA-256 of the file lines of bundle_sha256.txt, in order, each followed by LF, UTF-8."""
+    return hashlib.sha256("".join(line + "\n" for line in lines).encode("utf-8")).hexdigest()
+
+
+def write_portable_records(work, dist, start, end):
+    """bundle_sha256.txt, then PORTABLE_BUILD.txt (last: it marks a build that passed every gate) in `work`.
+    Returns (files, tree hash)."""
+    work, lines = Path(work), bundle_hash_lines(dist)
+    tree = tree_hash(lines)
+    head = [f"# MS Farm Bot {VERSION}, portable build (INTERNAL, NOT FOR DISTRIBUTION): every file under "
+            f"dist/{APP_FOLDER} and dist/{LAUNCHER}",
+            "# one line per file: <dist-relative path> TAB <size in bytes> TAB <SHA-256>, sorted by path",
+            "# tree: the SHA-256 of the file lines (not these '#' lines), in order, each followed by LF, UTF-8"]
+    (work / BUNDLE_HASHES).write_text("\n".join(head + lines + [f"# tree ({len(lines)} files): {tree}"]) + "\n",
+                                      encoding="utf-8", newline="\n")
+    commit, clean, notes = revision_record(start, end)
+    text = [f"INTERNAL. NOT FOR DISTRIBUTION. Not an installer. Built from {commit} (clean tree: {clean}), "
+            f"VERSION {VERSION}", *notes,
+            f"App folder: dist/{APP_FOLDER}; launcher: dist/{LAUNCHER}. UNSIGNED.",
+            f"Bundle: {len(lines)} files, tree SHA-256 {tree} ({BUNDLE_HASHES})."]
+    (work / PORTABLE_RECORD).write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")
+    return len(lines), tree
+
+
 def main(argv=None, out=print, run=subprocess.run):
     ap = argparse.ArgumentParser(prog="release_build.build", description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true", help="report only; build nothing")
@@ -189,9 +280,14 @@ def main(argv=None, out=print, run=subprocess.run):
                     help="refused while F-08 or the map data decision is unrecorded")
     ap.add_argument("--rb8-catalog", default=None, help="the R-B8 catalog folder (default: the development folder)")
     ap.add_argument("--out", default=str(HERE / "out"), help="work and output folder")
+    ap.add_argument("--no-installer", action="store_true", help=NO_INSTALLER_HELP)
     a = ap.parse_args(argv)
+    portable = a.no_installer
 
-    out(f"MS Farm Bot {VERSION}: release build ({'check only' if a.check else 'build'})")
+    out(f"MS Farm Bot {VERSION}: release build ({'check only' if a.check else 'build'}"
+        f"{', no installer' if portable else ''})")
+    if portable and a.distributable:
+        out(NO_INSTALLER_REFUSAL); return 10
     f08 = decisions.f08_recorded()
     out(f"F-08 UI library licence decision: {'recorded' if f08 else 'UNRECORDED'}")
     maps = decisions.map_data_recorded()
@@ -205,15 +301,17 @@ def main(argv=None, out=print, run=subprocess.run):
     if not maps:
         out(MAP_DATA_NOT_FOR_DISTRIBUTION)
 
-    iscc, npm = find_iscc(), find_npm()
-    missing = tool_problems(iscc) + web_problems(npm=npm)
+    iscc, npm = (None if portable else find_iscc()), find_npm()       # --no-installer: ISCC is never looked up
+    missing = tool_problems(iscc, need_iscc=not portable) + web_problems(npm=npm)
     for m in missing:
         out("MISSING: " + m)
     if not missing:
-        out(f"tools: PyInstaller {'.'.join(map(str, pyinstaller_version()))}, Inno Setup at {iscc}, npm at {npm}")
+        setup = "Inno Setup not needed (--no-installer)" if portable else f"Inno Setup at {iscc}"
+        out(f"tools: PyInstaller {'.'.join(map(str, pyinstaller_version()))}, {setup}, npm at {npm}")
 
     rb8 = Path(a.rb8_catalog) if a.rb8_catalog else default_rb8_catalog()
     external = {release.RB8_CATALOG: rb8, release.WEB_UI: WEB_OUT}
+    start = source_revision(run) if portable and not a.check and not missing else None   # the checkout built from
     if not a.check and not missing and not build_web(run, out, npm):
         return 9
     built = (WEB_OUT / "index.html").is_file()
@@ -235,6 +333,9 @@ def main(argv=None, out=print, run=subprocess.run):
     dist, build_dir = work / "dist", work / "work"
     for d in (dist, build_dir):
         d.mkdir(parents=True, exist_ok=True)
+    if portable:                                          # only this build's records count (written after every gate)
+        for name in (PORTABLE_RECORD, BUNDLE_HASHES):
+            (work / name).unlink(missing_ok=True)
     notices, rep = LIC.generate(VERSION, f08, extra_files=LIC.default_extra_files(web_ui=WEB_OUT))
     lic_problems = LIC.distributable_problems(rep)
     if lic_problems and a.distributable:
@@ -275,6 +376,16 @@ def main(argv=None, out=print, run=subprocess.run):
         return 5
     for p in bundle_lic:
         out("WARNING (licence check of the bundle): " + p)
+    if portable:                                       # every gate passed; no Setup EXE: record what was built
+        n, tree = write_portable_records(work, dist, start, source_revision(run))
+        out(f"portable build (NOT an installer; UNSIGNED): app folder {app}, launcher {dist / LAUNCHER}")
+        out(f"records: {work / PORTABLE_RECORD} and {work / BUNDLE_HASHES} ({n} files, tree SHA-256 {tree})")
+        out(PORTABLE_NOT_FOR_DISTRIBUTION)
+        if not f08:
+            out(NOT_FOR_DISTRIBUTION)
+        if not maps:
+            out(MAP_DATA_NOT_FOR_DISTRIBUTION)
+        return 0
     defines = [f"/DAppVersion={VERSION}", f"/DAppDir={app}", f"/DLauncherExe={dist / LAUNCHER}",
                f"/DOutputDir={work / 'installer'}"] + (["/DDistributable=1"] if a.distributable else [])
     r = run([str(iscc), *defines, str(ISS)], cwd=str(HERE))
