@@ -40,7 +40,7 @@ import { act } from "@/bridge/client";
 import { mapText, type Model, type Tile } from "./dashboard-model";
 import { mergeActivity, type ActivityEvent } from "./dashboard/activity";
 import { useEstopLift } from "./dashboard/estop-lift";
-import { DESKTOP_TILES, readinessHeadline, tileNotes } from "./dashboard/honesty";
+import { DESKTOP_TILES, mapSettingsText, readinessHeadline, tileNotes } from "./dashboard/honesty";
 import { UNKNOWN, characterView, kpiView, remainingView, withState, type KpiKey } from "./dashboard/stats";
 import { resourcesView } from "./dashboard/resources";
 import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
@@ -156,7 +156,7 @@ function CharacterCard({ s }: { s: Model }) {
 
 /* ------------------------------------------------------------------------------------------------ Current map */
 function MapCard({ snap, model: s, mapData, changeMap, compact }: { snap: ReceivedSnapshot; model: Model; mapData: MapPayload | null; changeMap: boolean; compact: boolean }) {
-  const { mapName, setupNote } = mapText(snap);                // the profile is in Session information (shown once)
+  const { mapName, setupNote } = mapText(snap);                // the map settings are in Session information (shown once)
   const check = s.tiles.find((t) => t.key === "map");
   return (
     <Card as="section" className="dashboard-card" aria-labelledby="dash-map">
@@ -197,7 +197,6 @@ function Row({ label, value, tone, sub }: { label: string; value: string; tone?:
 function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model }) {
   const pages = usePages(); const d = useDash(); const ready = useReadinessState(snap);
   const game = s.tiles.find((t) => t.key === "game");
-  const profile = typeof pages?.settings?.profile === "string" && pages.settings.profile.trim() ? pages.settings.profile.trim() : UNKNOWN;
   const limit = remainingView(d, snap.view.farming, snap.mode === "smart_patrol" ? pages?.farming?.smart_patrol?.minutes : null);
   const latched = !!snap.view.estop;
   const [rWord, rTone, rSub] = latched ? READY_LATCHED : READY[ready.state];
@@ -208,7 +207,8 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
       <CardHeader icon={ListChecks} id="dash-session" title="Session information" />
       <dl className="dashboard-rows">
         <Row label="Activity" value={head.title} tone={head.tone === "info" ? undefined : head.tone} sub={head.detail || null} />
-        <Row label="Profile" value={profile} />
+        {/* INV-70: whose farm settings the bot holds, by name; never the legacy setup profile ("unknown_map") */}
+        <Row label="Map settings" value={mapSettingsText(snap)} />
         <Row label="Game" value={game ? game.value : UNKNOWN} tone={game && game.tone !== "info" ? game.tone : undefined} sub={game?.sub || null} />
         <Row label="Time remaining" value={limit.value} sub={limit.sub} />
         <Row label="Readiness" value={rWord} tone={rTone} sub={rSub} />
@@ -240,7 +240,7 @@ const ResourcesCard = memo(function ResourcesCard() {
       <CardHeader icon={Gauge} id="dash-resources" title="System resources" description="This app and its page renderer" />
       <div className="dashboard-character__bars">
         <Meter kind="cpu" label="App CPU" value={v.cpu} progress={v.cpuBar} sub={v.cpuSub} />
-        <div className="dashboard-meter">
+        <div className="dashboard-meter" data-ds-tip={v.ramTip ?? undefined}>
           <div className="dashboard-meter__head">
             <span className="dashboard-meter__label">App RAM</span>
             <span className="dashboard-meter__value" data-unknown={v.ram === UNKNOWN || undefined}>{v.ram}</span>

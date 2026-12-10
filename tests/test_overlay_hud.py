@@ -1,9 +1,13 @@
 """Overlay V2 HUD (msbot.ui.overlay_hud + GameOverlay's normal / diagnostic views): the focused checks of
 OVERLAY_V2_PLAN.md section 6. Offscreen; the Windows calls are faked (tests.test_game_overlay.FakeU32)."""
 import inspect
+import json
 import os
+import subprocess
+import sys
 import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -24,6 +28,10 @@ app = QApplication.instance() or QApplication([])
 SIZES = [(560, 420), (640, 480), (800, 600), (1000, 750), (1200, 900), (1366, 768), (1708, 960), (2049, 1152)]
 COSMIC_MM = (0, 0, 205, 248)          # [M] the lab client's minimap on the recorded 800x600 Cosmic frames
 QUEST_HELPER_BOTTOM = 40              # [M] the Quest Helper bar spans y 23-40 there
+ROOT = Path(__file__).resolve().parents[1]
+HHG2_FRAME = ROOT / "tests/fixtures/real/marker_reference/hhg2_stall_frame_45.00.png"   # REAL 800x600 Cosmic, HHG II
+HHG2_WINDOW_RIGHT = 205               # [M] its minimap WINDOW ends at x 204 (border + shadow); the content at 161 (INV-68)
+SEGOE = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "segoeui.ttf")
 
 
 def snap(state="ATTACK", running=True, reason="Pig in range (54 <= 70 px)", stopped="", mode="smart_patrol"):
@@ -322,6 +330,41 @@ class TestLayout(unittest.TestCase):
         L = V.layout(800, 600, COSMIC_MM)
         self.assertEqual(L.y, 48); self.assertGreater(L.y - V.RIM, QUEST_HELPER_BOTTOM)
         self.assertGreaterEqual(L.x - V.RIM, COSMIC_MM[2])
+
+    @unittest.skipUnless(sys.platform == "win32" and os.path.exists(SEGOE), "Segoe UI (Windows)")
+    def test_the_hud_clears_the_minimap_window_not_only_its_content(self):
+        """INV-68: on a REAL 800x600 Cosmic frame (HHG II) the engine's minimap rect is the map CONTENT (right edge 161);
+        the minimap WINDOW reaches x 205 [M]. The HUD's rim must clear the window with the font the product draws
+        (Segoe UI), at 100 % and on the frame stretched to 125 / 150 % (a DPI-unaware client). The offscreen test
+        platform has no system fonts (its wider fallback makes the HUD compact, which would hide the defect), so the
+        layout is computed in a child process whose offscreen platform reads C:\\Windows\\Fonts."""
+        import cv2
+        from msbot.config import MinimapConfig
+        from msbot.perception.minimap import find_minimap_rect
+        frame = cv2.imread(str(HHG2_FRAME))
+        cases = []
+        for k in (1.0, 1.25, 1.5):
+            f = frame if k == 1.0 else cv2.resize(frame, None, fx=k, fy=k, interpolation=cv2.INTER_LINEAR)
+            rect, _ = find_minimap_rect(f, MinimapConfig())
+            cases.append((f.shape[1], f.shape[0], list(rect), HHG2_WINDOW_RIGHT * k))
+        self.assertEqual(cases[0][2][2], 161)                          # the content, not the window
+        code = ("import json, sys\nfrom PySide6.QtGui import QFontInfo, QGuiApplication\napp = QGuiApplication([])\n"
+                "from msbot.ui import overlay_hud as V\nout = []\n"
+                "for W, H, mm, _ in json.loads(sys.argv[1]):\n"
+                "    L = V.layout(W, H, tuple(mm))\n"
+                "    out.append(dict(x=L.x, w=L.w, compact=L.compact, slots=[s[0] for s in L.slots]))\n"
+                "print(json.dumps(dict(family=QFontInfo(V.font(13, 700)).family(), layouts=out)))\n")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QPA_FONTDIR=os.path.dirname(SEGOE))
+        r = subprocess.run([sys.executable, "-c", code, json.dumps(cases)], env=env, cwd=str(ROOT), capture_output=True,
+                           text=True, timeout=120)
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(got["family"], "Segoe UI")
+        for (W, H, mm, window_right), L in zip(cases, got["layouts"]):
+            self.assertFalse(L["compact"], (W, H))                    # the full HUD, every slot
+            self.assertIn("target", L["slots"])
+            self.assertGreaterEqual(L["x"] - V.RIM, window_right + 4, (W, H, mm, L))   # a visible gap, never over it
+            self.assertLessEqual(L["x"] + L["w"] + V.RIM, W)
+        self.assertLessEqual(got["layouts"][0]["w"], 540)             # "slightly" narrower: 576 -> 537 at 800x600
 
     def test_a_missed_minimap_does_not_move_the_hud(self):
         ov = overlay(); self.addCleanup(ov.deleteLater)

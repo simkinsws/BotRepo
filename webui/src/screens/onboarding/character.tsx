@@ -16,7 +16,7 @@ import { useApp } from "@/bridge/hooks";
 import type { CalibState } from "@/screens/calibration/model";
 import { CalibFrame } from "./CalibFrame";
 import { FacingChecks, LiveCheck, Refusal, TestCheck } from "./checks";
-import { PART_EXAMPLES, defaultHeadBox, boxText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, type ObState, type Overlay, type Pt,
+import { PART_EXAMPLES, SAVE_STAY, defaultHeadBox, boxText, calibText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, showFeetDetails, type ObState, type Overlay, type Pt,
   type Rect } from "./model";
 import { Busy, Examples, ItemList, Note, Steps } from "./parts";
 import { calibDo, calibSet, dirty, openSession, shownFrame, useCalib } from "./session";
@@ -43,6 +43,11 @@ export function useSession(target: string) {
   }, [c.open, c.saved]);                                                      // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (c.open && c.target !== target && !c.busy) void calibSet("What to set", "target", { key: target }); }, [c.open, target]);   // eslint-disable-line react-hooks/exhaustive-deps
   return { c, st, open };
+}
+
+/** A calibration confirmation in the customer's words (owner S2 UX 5; development builds: the flow's own text). */
+function Said({ text }: { text: string }) {
+  return <Note>{calibText(text, showFeetDetails(useApp()))}</Note>;
 }
 
 /** Keeps the latest calibration message on screen until the user retries (Retry hides it). */
@@ -116,10 +121,11 @@ function Bench({ c, mode, examples, highlight, box, onBox, onRect, onPoint, over
 
 const rectArgs = (r: Rect) => ({ x1: r[0], y1: r[1], x2: r[2], y2: r[3] });
 
-/** Save the step's changes (calib.save; it closes the session: the step then shows what was saved). Next saves too. */
-function SaveButton({ c, what }: { c: CalibState; what: string }) {
+/** Save the step's changes (calib.save; it closes the session: the step then shows what was saved). The footer's
+    "Save and continue" saves the same way, then goes on (owner decision, S2 UX item 7: clear labels, SAVE_STAY). */
+function SaveButton({ c }: { c: CalibState }) {
   return <Button size="sm" variant="success" icon={Save} disabled={!!c.busy || !dirty(c)} tip={!dirty(c) ? "Nothing to save yet." : null}
-    onClick={() => void calibDo("Save", "save")}>Save the {what}</Button>;
+    onClick={() => void calibDo("Save", "save")}>{SAVE_STAY}</Button>;
 }
 const hasTemplate = (c: CalibState, key: string) => !!c.templates?.some((t) => t.key === key);
 
@@ -174,10 +180,10 @@ export function HeadStep({ s, compact }: CalibStepProps) {
                 </>
                 : <Button size="sm" variant="ghost" disabled={busy} onClick={() => { hide(); setSide("left"); }}>Back to facing left</Button>}
               <Button size="sm" variant="ghost" disabled={busy || !box} onClick={() => box && setBox(resizeBox(box, HEAD_DEFAULT, HEAD_DEFAULT, W, H))}>Size {HEAD_DEFAULT} x {HEAD_DEFAULT}</Button>
-              <SaveButton c={c} what="head" />
+              <SaveButton c={c} />
             </div>
             {refused ? <Refusal msg={refused} example={refusalExample(c.target, refused)} onRetry={() => void retry()} />
-              : msg && !isTestMessage(msg) && <Note>{msg.text}</Note>}
+              : msg && !isTestMessage(msg) && <Said text={msg.text} />}
           </Card>
           <Bench c={c} mode="box" examples={PART_EXAMPLES.head} highlight={refused ? refusalExample(c.target, refused) : null} box={box} onBox={setBox}
             overlay={overlay} zoom={zoom} setZoom={setZoom} compact={compact} label="The game picture."
@@ -191,6 +197,7 @@ export function HeadStep({ s, compact }: CalibStepProps) {
 // ------------------------------------------------------------------------------------------------ feet
 export function FeetStep({ s, compact }: CalibStepProps) {
   const { c, st, open } = useSession("char_feet");
+  const details = showFeetDetails(useApp());                 // INV-71: the monster-height list, development builds only
   const { msg, hide } = useMessage(c);
   const [zoom, setZoom] = useState(2);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
@@ -208,14 +215,14 @@ export function FeetStep({ s, compact }: CalibStepProps) {
               <li>Click the point where your character's feet touch the ground.</li>
               <li>Press <b>Use this point</b>, then <b>Check</b>: the mark must sit at your feet.</li>
             </Steps>
-            <div className="ob-row"><span className="ob-meta">{c.feet}</span></div>
+            {details && <div className="ob-row"><span className="ob-meta">{c.feet}</span></div>}
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.point} tip={!c.point ? "Click the point first." : null}
                 onClick={() => { hide(); setOverlay(null); void calibDo("Use this point", "apply"); }}>Use this point</Button>
-              <SaveButton c={c} what="feet" />
+              <SaveButton c={c} />
             </div>
             {refused ? <Refusal msg={refused} example={refusalExample(c.target, refused)} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
-              : msg && !isTestMessage(msg) && <Note>{msg.text}</Note>}
+              : msg && !isTestMessage(msg) && <Said text={msg.text} />}
           </Card>
           <Bench c={c} mode="point" examples={PART_EXAMPLES.feet} onPoint={(p) => { hide(); void calibSet("Feet point", "point", { x: p[0], y: p[1] }); }}
             overlay={overlay} zoom={zoom} setZoom={setZoom} focus={c.point ?? null} compact={compact} label="The game picture. Click where the feet touch the ground."
@@ -255,10 +262,10 @@ export function NameStep({ s, compact }: CalibStepProps) {
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.selection} tip={!c.selection ? "Drag a box first." : null}
                 onClick={() => { hide(); setOverlay(null); void calibDo("Use this box", "apply"); }}>Use this box</Button>
-              <SaveButton c={c} what="name tag" />
+              <SaveButton c={c} />
             </div>
             {refused ? <Refusal msg={refused} example={refusalExample(c.target, refused)} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
-              : msg && !isTestMessage(msg) && <Note>{msg.text}</Note>}
+              : msg && !isTestMessage(msg) && <Said text={msg.text} />}
           </Card>
           <Bench c={c} mode="rect" examples={PART_EXAMPLES.name} highlight={refused ? refusalExample(c.target, refused) : null}
             onRect={async (r) => { hide(); return calibSet("Name tag box", "rect", rectArgs(r)); }}
@@ -297,10 +304,10 @@ export function BarsStep({ s, compact }: CalibStepProps) {
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.selection} tip={!c.selection ? "Drag a box first." : null}
                 onClick={() => { hide(); void calibDo(`Use this box (${name})`, "apply"); }}>Use this box ({name})</Button>
-              <SaveButton c={c} what="bars" />
+              <SaveButton c={c} />
             </div>
             {msg?.error ? <Refusal msg={msg} example={null} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
-              : msg && !isTestMessage(msg) && <Note>{msg.text}</Note>}
+              : msg && !isTestMessage(msg) && <Said text={msg.text} />}
             <ItemList items={itemsOf(s, "bars")} />
           </Card>
           <Bench c={c} mode="rect" examples={part === "hp" ? PART_EXAMPLES.hp : PART_EXAMPLES.mp}
@@ -340,10 +347,10 @@ export function MinimapFallback({ compact, notFound }: { compact: boolean; notFo
             <div className="ob-actions">
               {part === "minimap" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => { hide(); void calibDo("Detected rectangle", "fix_minimap"); }}>Use the detected rectangle</Button>}
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !(part === "minimap" ? c.selection : c.point)} onClick={() => { hide(); void calibDo("Use this selection", "apply"); }}>Use this selection</Button>
-              <Button size="sm" variant="success" icon={Save} disabled={busy || !dirty(c)} onClick={() => void calibDo("Save", "save")}>Save the minimap</Button>
+              <Button size="sm" variant="success" icon={Save} disabled={busy || !dirty(c)} onClick={() => void calibDo("Save", "save")}>{SAVE_STAY}</Button>
             </div>
             {msg?.error ? <Refusal msg={msg} example={refusalExample(c.target, msg)} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
-              : msg && !isTestMessage(msg) && <Note>{msg.text}</Note>}
+              : msg && !isTestMessage(msg) && <Said text={msg.text} />}
             <Bench c={c} mode={part === "minimap" ? "rect" : "point"} examples={part === "minimap" ? PART_EXAMPLES.minimap : PART_EXAMPLES.marker}
               onRect={async (r) => { hide(); return calibSet("Minimap box", "rect", rectArgs(r)); }}
               onPoint={(p) => { hide(); void calibSet("Marker", "point", { x: p[0], y: p[1] }); }}

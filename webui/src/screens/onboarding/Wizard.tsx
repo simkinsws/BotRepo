@@ -59,6 +59,7 @@ function StepButton({ id, s, current, compact, onGo }: { id: StepId; s: ObState 
 export function Wizard({ nav, onNav, s, error, compact }: { nav: Nav; onNav: (a: NavAction) => void; s: ObState | null; error: string | null; compact: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const content = useRef<HTMLElement>(null);
   const ctl = useCtl();
   const c = useCalib();
   const [moving, setMoving] = useState(false);
@@ -77,7 +78,10 @@ export function Wizard({ nav, onNav, s, error, compact }: { nav: Nav; onNav: (a:
     document.addEventListener("focusin", keep);
     return () => document.removeEventListener("focusin", keep);
   }, []);
-  useEffect(() => { heading.current?.focus(); }, [step]);
+  useEffect(() => {                                       // a new step starts at its top (owner S2 UX item 1)
+    if (content.current) content.current.scrollTop = 0;
+    heading.current?.focus();
+  }, [step]);
 
   /** Leave the step's calibration session: Next saves its changes (calib.save closes it); anything else asks before
       changes that are not saved are discarded. false = stay. */
@@ -149,7 +153,7 @@ export function Wizard({ nav, onNav, s, error, compact }: { nav: Nav; onNav: (a:
             <ol className="ob-rail__list">{STEP_IDS.map((id) => <StepButton key={id} id={id} s={s} current={id === step} compact={false} onGo={go} />)}</ol>
           </nav>
         )}
-        <section className="ob-content" aria-labelledby="ob-step-title">
+        <section ref={content} className="ob-content" aria-labelledby="ob-step-title">
           <div className="ob-content__inner">
             <div className="ob-step-head">
               <h2 id="ob-step-title" ref={heading} tabIndex={-1} className="ob-step-head__title">{STEP_TITLES[step]}</h2>

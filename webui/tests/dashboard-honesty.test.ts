@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READINESS_MODES, READING_SILENT_MS, ReadinessAsker,
-  SILENT_MS, SILENT_SUB, UNKNOWN, accountSituation, dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessAllowed,
+  SILENT_MS, SILENT_SUB, UNKNOWN, accountSituation, dashSilence, freshness, gameFooter, mapSettingsText, mapText, setupProfileText, miniNotes, miniSections, readinessAllowed,
   NOT_READY_HEADLINE, readinessDelay, readinessExtras, readinessHeadline, readinessKey, readinessReply, readinessShown,
   readinessStatus, readings, shownArea,
   shownTile, updatedText, wizardVerdict, type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
@@ -156,6 +156,28 @@ test("mapText: the one displayed map, the setup note, the start-up basis and the
     "Not connected - map not checked yet");
   assert.equal(mapText(snap({ map_identity: ident, setup: { id: "1", name: "X", unknown: true } })).setupNote,
     "No farming setup for this map - Practice only");
+});
+
+/* INV-70: Session information showed "Profile: unknown_map" (the legacy per-map setup profile) for a recognised map
+   without a legacy pack link (HHG II, 104040001). The row is "Map settings": the confirmed map's settings name. */
+test("mapSettingsText: the map whose settings the bot holds, by name; never the raw id 'unknown_map'", () => {
+  const hhg2 = { id: "104040001", name: "Henesys Hunting Ground II", unknown: false };     // _setup_for in Smart Patrol
+  assert.equal(mapSettingsText(snap({ setup: hhg2 })), "Henesys Hunting Ground II");
+  assert.equal(mapSettingsText(snap({ setup: { ...hhg2, name: "  Henesys Hunting Ground II " } })), "Henesys Hunting Ground II");
+  assert.equal(mapSettingsText(snap({ setup: null })), UNKNOWN);                           // no map settings held
+  assert.equal(mapSettingsText(snap()), UNKNOWN);
+  // the other modes: the selected legacy setup; its unknown-map setup is said in words
+  assert.equal(mapSettingsText(snap({ mode: "movement_only", setup: { id: "unknown_map", name: "Unknown map", unknown: true } })),
+    "No farming setup");
+  assert.equal(mapSettingsText(snap({ setup: { id: "unknown_map", name: "unknown_map", unknown: false } })), "No farming setup");
+  assert.equal(mapSettingsText(snap({ setup: { id: "x", name: "unknown_map", unknown: false } })), UNKNOWN);
+  assert.equal(mapSettingsText(snap({ setup: { id: "x", name: "  ", unknown: false } })), UNKNOWN);
+  for (const s of [hhg2, null, { id: "unknown_map", name: "unknown_map", unknown: true }])
+    assert.doesNotMatch(mapSettingsText(snap({ setup: s })), /unknown_map/);
+  // the Dashboard row uses it, labelled honestly; the legacy setup profile is no longer read there
+  const page = readFileSync(new URL("../src/screens/dashboard.tsx", import.meta.url), "utf8");
+  assert.match(page, /<Row label="Map settings" value=\{mapSettingsText\(snap\)\} \/>/);
+  assert.doesNotMatch(page, /label="Profile"|settings\?\.profile/);
 });
 
 /* ---------------------------------------------------------------- G19: the sidebar's game line */
@@ -567,4 +589,17 @@ test("W1 Dashboard: Fix this opens the first blocker's Setup step through onboar
   assert.equal((src.match(/"onboarding\./g) ?? []).length, 1, "one opener, no other onboarding command");
   const hook = readFileSync(new URL("../src/screens/dashboard/use-readiness.ts", import.meta.url), "utf8");
   assert.match(hook, /\.\.\.readinessExtras\(status\.state, key, got\)/);
+});
+
+/* INV-70 addition (coordinator, 2026-12-10): the customer Settings page's display-only "Setup (profile)" row showed the
+   raw legacy setup id (page_data.py settings "profile"), "unknown_map" for HHG II. Same naming rule as the Dashboard. */
+test("Settings 'Setup (profile)': the Dashboard's naming rule; never the raw id 'unknown_map'", () => {
+  assert.equal(setupProfileText("unknown_map"), "No farming setup");
+  assert.equal(setupProfileText(" unknown_map "), "No farming setup");
+  assert.equal(setupProfileText("default"), "default");
+  assert.equal(setupProfileText("henesys_hg1"), "henesys_hg1");
+  for (const none of [null, undefined, "", "   ", 7]) assert.equal(setupProfileText(none), UNKNOWN);
+  const src = readFileSync(new URL("../src/screens/settings.tsx", import.meta.url), "utf8");
+  assert.match(src, /\["Setup \(profile\)", setupProfileText\(d\.profile\)\]/);
+  assert.doesNotMatch(src, /\["Setup \(profile\)", d\.profile\]/);
 });

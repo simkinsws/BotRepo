@@ -207,7 +207,15 @@ class Layout:
 REF_W, REF_H = 800, 600                 # the owner's visual reference size (NOT a hard-coded layout)
 TOP_FRAC = 48 / 600     # [M] the HUD's top edge: just under the Quest Helper bar (y 23-40 on the recorded 800x600 Cosmic
                         # frames) and under the game's top notices ('Welcome to Scania!', y 8-20)
-NOMINAL = dict(pad=10.5, brand=29, gap=6.5, state=98, target=88, mon=62, age=50, vit=84, f12=44, h=44, radius=20,
+# INV-68 (owner 2026-12-10: "slightly reduce the Overlay width so it does not overlap the Cosmic minimap; preserve its
+# design"): the HUD clears the engine's minimap rect (obs.minimap.rect), which is the map CONTENT. The minimap WINDOW
+# can be wider: on Henesys Hunting Ground II at 800x600 the content ends at x 161 but the window (its title, the map
+# name) at x 205 [M, tests/fixtures/real/marker_reference/hhg2_stall_frame_45.00.png], so the 576 px HUD, centred in the
+# band right of the content, covered the window's right edge (body from x 194). Only the spacing without text is
+# narrower (pad 10.5 -> 9, separator gap 6.5 -> 5, the target / monster slots' nominal slack 88 / 62 -> 80 / 60, the
+# HP / MP column 84 -> 76): 537 px at 800x600, body from x 213 there. Type, height, radius, icons, colours, every
+# worst-case text (each slot is still at least as wide as it) and the placement rule are unchanged.
+NOMINAL = dict(pad=9.0, brand=29, gap=5.0, state=98, target=80, mon=60, age=50, vit=76, f12=44, h=44, radius=20,
                primary=13, secondary=11, small=10)
 FLOOR = dict(primary=12, secondary=10, small=9)     # the readable minimum (physical px)
 RIM = 3                                             # the rim rings outside the body (px)

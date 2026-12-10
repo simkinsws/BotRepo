@@ -11,6 +11,7 @@ import { act } from "@/bridge/client";
 import { Choice } from "@/screens/calibration/shared";
 import { cn } from "@/lib/utils";
 import { EDIT_HINT, type KeysRow, attackRow, potionRow } from "./keyboard";
+import { setupProfileText } from "./dashboard/honesty";
 
 const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack",
   smart_patrol: "Smart Patrol", smart_patrol_dry: "Smart Patrol - no keys (internal)" };
@@ -143,7 +144,7 @@ export function SettingsScreen({ d, potion = null, release = false }: { d: any; 
       <GameClientCard choice={b.game_client} c={d.client} />
       <Section title="Capture and setup" icon={Plug}>
         <KV rows={[["Source", d.capture.source], ["Window title", d.capture.window_title || "-"], ["Screenshot file", yes(d.capture.file, "Chosen", "None")],
-          ["Setup (profile)", d.profile]]} />
+          ["Setup (profile)", setupProfileText(d.profile)]]} />
       </Section>
       <Section title="Farming settings (saved with the setup)" icon={ScrollText}>
         <KV rows={Object.entries(d.farm).map(([k, v]) => [human(k), num(v)] as [string, ReactNode])} />

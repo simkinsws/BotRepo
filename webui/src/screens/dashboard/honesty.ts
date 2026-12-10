@@ -90,7 +90,9 @@ export function shownArea(a: Area, t: Pick<PyTile, "kind">): Area {
 
 /* ------------------------------------------------------------------------------------------ the map line (G15) */
 /* The ONE displayed map (live title check, or the start-up identity while not connected) and the selected setup.
-   profile: the character profile's name (pages.settings.profile; G13), added to the setup note when known. */
+   profile: an optional name added to the setup note when given. No production caller passes one (INV-70): the old
+   pages.settings.profile is NOT the character profile but the legacy per-map setup profile (active_profile), which
+   reads "unknown_map" for a recognised map without a legacy pack link. Session information shows mapSettingsText. */
 export function mapText(snap: ReceivedSnapshot, profile?: string | null) {
   const ident = snap.map_identity ?? null;
   const observed = ident?.id ? ident : null;
@@ -106,6 +108,28 @@ export function mapText(snap: ReceivedSnapshot, profile?: string | null) {
   const profileNote = typeof profile === "string" && profile.trim() ? `Profile: ${profile.trim()}` : null;
   const setupNote = [startNote, setupText, profileNote].filter(Boolean).join(" · ") || null;
   return { mapName, setupNote, mapShort: mapName.replace(/ \(.*$/, "") };
+}
+
+/* ------------------------------------------------------------------------------------------ the map settings row (INV-70) */
+const UNKNOWN_MAP_ID = "unknown_map";     // msbot/config.py UNKNOWN_MAP_ID: the legacy setup of a map without a pack
+/** Session information's "Map settings" row: whose farm settings the bot holds, by NAME. In Smart Patrol the snapshot's
+    setup is the map whose settings the window holds (msbot/ui/status_service.py _setup_for: the confirmed map; the
+    legacy setup is never shown there). In the other modes it is the selected legacy setup, and its unknown-map setup
+    reads "No farming setup". Never the raw id "unknown_map"; nothing known reads "—". */
+export function mapSettingsText(snap: Pick<ReceivedSnapshot, "setup">): string {
+  const s = snap.setup;
+  if (!s) return UNKNOWN;
+  if (s.unknown || s.id === UNKNOWN_MAP_ID) return "No farming setup";
+  const name = typeof s.name === "string" ? s.name.trim() : "";
+  return name && name !== UNKNOWN_MAP_ID ? name : UNKNOWN;
+}
+
+/** Settings' "Setup (profile)" row (INV-70, owner 2026-12-10): the legacy setup profile the window holds (the settings
+    page's "profile", msbot/ui/page_data.py: the classic profile's name, its map pack id), named by mapSettingsText's
+    rule: "unknown_map" reads "No farming setup", nothing reads "—", never the raw id "unknown_map". Display only. */
+export function setupProfileText(profile: unknown): string {
+  const name = typeof profile === "string" ? profile.trim() : "";
+  return mapSettingsText({ setup: name ? { id: name, name, unknown: false } : null });
 }
 
 /* ------------------------------------------------------------------------------------------ the sidebar line (G19) */

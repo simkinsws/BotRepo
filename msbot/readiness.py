@@ -117,6 +117,21 @@ NATIVE_FAULT = "Off: a native recognition fault happened - restart the applicati
 _WINDOW_STATE = {"WINDOW_NOT_FOUND": "MapleStory window not found - start the game",
                  "WINDOW_MINIMIZED": "MapleStory is minimized - restore its window"}
 _WRONG_SIZE = "The game window has an unsupported size"
+# Owner S2 UX item 6 (2026-12-10; review fix): the capture reads the SCREEN (capture.py: "overlapping windows will
+# appear in the capture"), and the game counts as not in front whenever ANY other window is, this app included. The
+# title check keeps running on those pictures, so nothing is paused and a finding may be real: the reason of a title
+# not seen / a minimap or marker not found keeps its text EXACTLY and only gets this qualifier appended (a verified
+# other map is never relabelled). Display text only: the item's status, level and fix - and so Start's blocking
+# decision - are exactly what they would be otherwise.
+NOT_IN_FRONT_NOTE = " (The game is not in front: if this window covers the minimap, return to the game to check again.)"
+
+
+def _behind(item, behind):
+    """item, or the same item with NOT_IN_FRONT_NOTE appended to its reason when `behind` (the picture was taken while
+    the game was not in front) and it is not ready. Only the reason text changes."""
+    if not behind or item["status"] == READY:
+        return item
+    return dict(item, reason=item["reason"] + NOT_IN_FRONT_NOTE)
 
 
 def _item(id, label, level, status, reason, evidence, fix):
@@ -209,11 +224,12 @@ def native_selftest():
         return None
 
 
-def _map(map_id, geometry, status, label, shown, picture, error=None):
+def _map(map_id, geometry, status, label, shown, picture, error=None, behind=False):
     """picture: (usable, why not) of the latest picture (_picture). The title's 'wrong' / 'unseen' refuse only on a
     current, usable picture; a minimized window, an empty frame or no picture is not_verified (the module rule).
     error: the map identity could not be read (its exception) - shown, not_verified (the start chain's own map check
-    refuses on it before readiness)."""
+    refuses on it before readiness). behind: that picture was taken while the game was not in front - a title not
+    seen on it gets NOT_IN_FRONT_NOTE appended (_behind: text only, the status is unchanged; 'wrong' never)."""
     name = label or map_id
     if error:
         return _item("map", "Map", MANDATORY, NOT_VERIFIED, "The map could not be checked (error)",
@@ -229,9 +245,9 @@ def _map(map_id, geometry, status, label, shown, picture, error=None):
         return _item("map", "Map", MANDATORY, ACTION, f"The game shows {shown or 'another map'}, not {name}",
                      "minimap title verified for another map", "map")
     if status == "unseen":
-        return _item("map", "Map", MANDATORY, ACTION,
-                     f"The minimap title of {name} is not visible - open the minimap in the game (M)",
-                     "map has a title, title not seen", "map")
+        return _behind(_item("map", "Map", MANDATORY, ACTION,
+                             f"The minimap title of {name} is not visible - open the minimap in the game (M)",
+                             "map has a title, title not seen", "map"), behind)
     if status == "ok":
         return _item("map", "Map", MANDATORY, READY, f"{name}", "verified by the minimap title; map data present",
                      None)
@@ -263,9 +279,10 @@ def _minimap(p, obs, now):
         return _item("minimap", "Minimap and marker", MANDATORY, READY, "Minimap and your marker found",
                      f"minimap ({src}) and marker found on the latest picture", None)
     detail = f"minimap {st} {obs.minimap_detail}".strip() + f"; marker {mk} {obs.marker_detail}".rstrip()
-    return _item("minimap", "Minimap and marker", MANDATORY, NOT_VERIFIED,
-                 "Minimap or marker not found on the latest picture - keep the minimap open in the game (M)",
-                 f"{detail}; the start gate checks it on new pictures before any key", "map")
+    return _behind(_item("minimap", "Minimap and marker", MANDATORY, NOT_VERIFIED,
+                         "Minimap or marker not found on the latest picture - keep the minimap open in the game (M)",
+                         f"{detail}; the start gate checks it on new pictures before any key", "map"),
+                   obs.foreground is False)
 
 
 def _head(p):
@@ -665,7 +682,8 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
     gi = _game_input(game_input)                        # review M-3: after the capture, as in the Start chain
     if gi is not None:
         items.append(gi)
-    items += [_map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
+    behind = obs is not None and getattr(obs, "foreground", None) is False    # owner S2 UX 6: display text only
+    items += [_map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error, behind),
               _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
               _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
               _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),

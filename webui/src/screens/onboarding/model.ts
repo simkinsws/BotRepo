@@ -158,7 +158,9 @@ export function navigate(nav: Nav, a: NavAction, s: ObState | null): Nav {
       const want = a.step ?? s?.start ?? "welcome";
       const l = landing(s, want);
       const note = a.note ?? (a.step === undefined ? s?.startNote ?? null : null) ?? l.note;
-      return { ...nav, open: true, step: l.step, note };
+      // owner S2 UX item 2: the Welcome screen shows no step's warning (e.g. "Character head needs your map open"):
+      // the readiness blockers belong to the later steps, which show them with their own items
+      return { ...nav, open: true, step: l.step, note: l.step === "welcome" && s ? null : note };
     }
     case "go": {
       const l = landing(s, a.step);
@@ -226,6 +228,65 @@ export const STATE_TEXT: Record<StepState, string> = {
   done: "Done", failing: "Needs attention", recommended: "Not set yet", skipped: "Skipped", todo: "Not done yet",
 };
 
+/** INV-71: the Character feet step's technical line (the session's feet_text(): the character's and every monster's
+    feet offset in px) is diagnostic information, shown in development builds only. Fail closed like the app's other
+    developer-only parts (App.tsx): hidden unless the app info says development (release false). */
+export const showFeetDetails = (app: { release?: boolean } | null | undefined): boolean => app?.release === false;
+
+/** The Map step's identity line (owner S2 UX item 4): plain words for the snapshot's map_identity (main_window
+    map_identity: an id only when the minimap title check VERIFIED it, or the start-up identity). Development builds
+    (release false, as showFeetDetails) keep the title check's technical reason after it, as it was shown before
+    (msbot/title_check.py, e.g. "title 1.00, confirmed 15x"). null: nothing to show. */
+export function mapIdentityText(ident: { id?: string | null; label?: string | null; status?: string; reason?: string; basis?: string | null } | null | undefined,
+  dev: boolean): string | null {
+  if (!ident) return null;
+  const name = ident.label || ident.id || null;
+  const startup = ident.basis === "startup";
+  const plain = startup && name ? `${name} - ${ident.reason || "recognised when the bot started, not observed live"}`
+    : ident.id && name ? `Map recognised: ${name}`
+    : ident.status === "PENDING" ? "Recognising the map..." : "Map not recognised yet";
+  return dev && !startup && ident.reason ? `${plain} - ${ident.reason}` : plain;
+}
+
+/* Owner S2 UX item 5: the calibration flow's confirmations in plain words for the wizard. The texts come from
+   msbot/calibration_flow.py; they are not changed there, because the flow must reproduce the pre-refactor dialog's
+   step logs exactly (tests/test_calibration_flow.py GOLDEN). Development builds (release false) keep the flow's own
+   text; a text not listed here is shown as it is (nothing is hidden). */
+const CALIB_PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^character_right = mirrored character_left\. Verify it in game if the sprite is not symmetric\.$/,
+    () => "Right-facing picture: made automatically from the left one. If your character looks different facing right, "
+      + "use \"Select facing right myself\"."],
+  [/^Character (left|right) template set \(\d+x\d+\)\. Now set the feet point\.$/, (m) => `Facing ${m[1]}: head picture set.`],
+  [/^Character feet offset = -?\d+px below the head template\.( The name tag keeps its place \([+-]\d+ px from the new feet\)\.)?$/,
+    (m) => `Feet point set.${m[1] ? " The name tag keeps its place." : ""}`],
+  [/^(HP|MP) bar region set to \(.*\)\.$/, (m) => `${m[1]} bar area set.`],
+  [/^Manual minimap rectangle \(.*\); minimap mode switched to manual\.$/, () => "Minimap area set by hand."],
+  [/^Minimap fixed to \(.*\) \(manual mode\)\. Check the dashed box covers exactly the map picture\.$/,
+    () => "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
+  // review minor: the marker's colour figures and the name tag's size are diagnostic detail
+  [/^Marker colour HSV \d+,\d+,\d+ -> range \(.*\)\.\.\(.*\)$/, () => "Marker colour set."],
+  [/^Name tag set \(\d+x\d+ px, text only\); (it is used only when the head is not found or tracking disagrees\.)$/,
+    (m) => `Name tag set (only its letters are kept, not the background); ${m[1]}`],
+];
+export function calibText(text: string, dev: boolean): string {
+  if (dev) return text;
+  for (const [re, plain] of CALIB_PLAIN) {
+    const m = text.match(re);
+    if (m) return plain(m);
+  }
+  return text;
+}
+
+/** The calibration steps' own Save (it stays on the step; the footer's "Save and continue" saves and goes on). Owner
+    decision (S2 UX item 7): "prefer clear labels: "Save (stay here)" and "Save and continue". No structural redesign." */
+export const SAVE_STAY = "Save (stay here)";
+
+/** The Game connection step's picture badge, by the status freshness kind (components/status freshness). Owner S2 UX
+    item 3: none while the game is not connected - the connection badge beside it already says "Not connected". */
+export const FRESH_TEXT: Record<string, string> = { live: "Live picture", stale: "Stale picture", silent: "No update", not_connected: "Not connected", no_data: "Waiting for a picture" };
+export const pictureBadge = (kind: string | null | undefined): string | null =>
+  !kind || kind === "not_connected" ? null : FRESH_TEXT[kind] ?? kind;
+
 // ------------------------------------------------------------------------------------------------ examples (W1)
 export interface Example { id: string; ok: boolean; caption: string }
 /** the page path of an example (Vite copies webui/public/onboarding to the build; GAME IMAGES, see ASSETS.md) */
@@ -241,7 +302,7 @@ export const EXAMPLES: Record<string, Example> = Object.fromEntries(([
   ["feet_bad_head", false, "At the head: the feet would be read far too high"],
   ["feet_bad_below", false, "Below the feet: monsters on your level look lower"],
   ["name_ok", true, "A box around YOUR name tag under the character"],
-  ["name_bad_whole_character", false, "The whole character: only the eyes would be kept"],
+  ["name_bad_whole_character", false, "The whole character: the box must hold only your name tag, not your body"],
   ["name_bad_below_tag", false, "Below the tag: there is no name text inside"],
   ["hp_ok", true, "Exactly over the red HP bar"],
   ["hp_bad_label_and_numbers", false, "With the HP label and the numbers"],

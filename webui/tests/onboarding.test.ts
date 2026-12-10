@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, SAVE_STAY, calibText, customerItem, mapIdentityText, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -60,10 +60,10 @@ test("first-run rule: it starts at the step Python names (the first failing one)
   const n = navigate(CLOSED, { type: "open" }, s);
   assert.deepEqual([n.open, n.step], [true, "appearance"]);
   for (const id of ["connection", "map", "bars", "keys"]) assert.equal(s.steps.find((x) => x.id === id)?.state, "done", id);
-  // at the map chooser Python names a pre-map step and the reason
+  // at the map chooser Python names a pre-map step and the reason; on Welcome the reason is not shown (owner S2 UX 2)
   const pre = S({ phase: "pre_main", start: "welcome", startNote: "Character head needs your map open: choose your map in the Map step first." });
   const p = navigate(CLOSED, { type: "open" }, pre);
-  assert.deepEqual([p.step, p.note], ["welcome", "Character head needs your map open: choose your map in the Map step first."]);
+  assert.deepEqual([p.step, p.note], ["welcome", null]);
 });
 
 test("requests (Open setup, Fix this): each is handled once", () => {
@@ -543,4 +543,167 @@ test("W1 R-10: Settings 'Calibrate character...' opens the setup at the head ste
   assert.match(s, /<CharacterCard ch=\{d\.character\} keys=\{attackRow\(b\.attack_key, b\.keys_note\)\} hp=\{potionRow\(potion\)\} release=\{release\} \/>/);
   assert.match(src("screens/index.tsx"), /<SettingsScreen d=\{d\} potion=\{[^}]*\} release=\{release\} \/>/);
   assert.equal((s.match(/cmd="calib\.open"/g) ?? []).length, 1, "the developer panel only on the development branch");
+});
+
+test("INV-71: the Character feet step's monster-height list only in a development build (fail closed)", () => {
+  assert.equal(showFeetDetails({ release: false }), true);                 // development / diagnostics
+  for (const app of [{ release: true }, {}, null, undefined]) assert.equal(showFeetDetails(app), false);   // customer / unknown
+  const ch = src("screens/onboarding/character.tsx");
+  const feet = ch.slice(ch.indexOf("export function FeetStep"), ch.indexOf("export function NameStep"));
+  assert.match(feet, /const details = showFeetDetails\(useApp\(\)\);/);
+  assert.match(feet, /\{details && <div className="ob-row"><span className="ob-meta">\{c\.feet\}<\/span><\/div>\}/);
+  assert.equal((ch.match(/\{c\.feet\}/g) ?? []).length, 1, "the list is shown nowhere else in the wizard");
+});
+
+test("INV-72: the name tag examples say what a correct and a wrong name tag box contain; the images are kept", async () => {
+  const { EXAMPLES, PART_EXAMPLES } = await import("../src/screens/onboarding/model.ts");
+  assert.deepEqual(PART_EXAMPLES.name, ["name_ok", "name_bad_whole_character", "name_bad_below_tag"]);
+  assert.equal(EXAMPLES.name_ok.caption, "A box around YOUR name tag under the character");
+  assert.equal(EXAMPLES.name_bad_whole_character.caption, "The whole character: the box must hold only your name tag, not your body");
+  assert.doesNotMatch(src("screens/onboarding/model.ts"), /only the eyes/);
+  for (const id of PART_EXAMPLES.name) assert.ok(readFileSync(new URL(`../public/onboarding/${id}.png`, import.meta.url)).length > 0, id);
+});
+
+/* Owner S2 fresh-user UX findings (2026-12-10; minor, no Wizard redesign). */
+const wizardCode = () => readFileSync(new URL("../src/screens/onboarding/Wizard.tsx", import.meta.url), "utf8");
+
+test("S2 UX 1: entering a step resets the step's scroll position to the top", () => {
+  const w = wizardCode();
+  assert.match(w, /<section ref=\{content\} className="ob-content"/, "the scrolling element (.ob-content) is the one reset");
+  assert.match(w, /useEffect\(\(\) => \{[^]*?if \(content\.current\) content\.current\.scrollTop = 0;\s*heading\.current\?\.focus\(\);\s*\}, \[step\]\);/,
+    "on every step change, before the step heading takes the focus");
+});
+
+test("S2 UX 2: the Welcome screen shows no premature character-head / map warning; later steps keep their notes", () => {
+  const HEAD_NOTE = "Character head needs your map open: choose your map in the Map step first.";
+  const pre = S({ phase: "pre_main", start: "welcome", startNote: HEAD_NOTE });
+  assert.equal(navigate(CLOSED, { type: "open" }, pre).note, null, "the first-run open at Welcome");
+  assert.equal(navigate(CLOSED, { type: "open", step: "welcome", note: HEAD_NOTE }, pre).note, null, "Open setup at Welcome");
+  // the same note still shows where it belongs: a step the user asked for lands on Map with the reason
+  const atMap = navigate(CLOSED, { type: "open", step: "appearance" }, pre);
+  assert.deepEqual([atMap.step, atMap.note], ["map", `Character head: ${NEEDS_MAP_NOTE}`]);
+  const started = navigate(CLOSED, { type: "open" }, S({ phase: "pre_main", start: "map", startNote: HEAD_NOTE }));
+  assert.deepEqual([started.step, started.note], ["map", HEAD_NOTE]);
+  // without any state yet the loading reason stays (not a readiness warning)
+  assert.equal(navigate(CLOSED, { type: "open", step: "feet" }, null).note, "The setup state is not available yet.");
+});
+
+test("S2 UX 3: the Game connection step says \"Not connected\" once (no second, picture badge with the same words)", () => {
+  assert.equal(pictureBadge("not_connected"), null);
+  assert.equal(pictureBadge(null), null);
+  assert.equal(pictureBadge(undefined), null);
+  assert.equal(pictureBadge("live"), "Live picture");
+  assert.equal(pictureBadge("stale"), "Stale picture");
+  assert.equal(pictureBadge("silent"), "No update");
+  assert.equal(pictureBadge("no_data"), "Waiting for a picture");
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  assert.match(steps, /const picture = pictureBadge\(fresh\?\.kind\);/);
+  assert.match(steps, /\{picture && <StatusBadge tone=\{tone\}>\{picture\}<\/StatusBadge>\}/);
+  assert.equal((steps.match(/"Not connected"/g) ?? []).length, 1, "only the connection badge says it");
+});
+
+test("S2 UX 4: the Map step names the recognised map in plain words; the title check's figures only in development builds", () => {
+  const hhg2 = { client: "cosmic", id: "104040001", label: "Henesys Hunting Ground II", status: "VERIFIED", reason: "title 1.00, confirmed 15x",
+    geometry: "VALID", basis: "live" as const, live: true };
+  assert.equal(mapIdentityText(hhg2, false), "Map recognised: Henesys Hunting Ground II");
+  assert.equal(mapIdentityText(hhg2, true), "Map recognised: Henesys Hunting Ground II - title 1.00, confirmed 15x");
+  const pending = { ...hhg2, id: null, label: null, status: "PENDING", reason: "title 1.00, check 1/2", basis: null };
+  assert.equal(mapIdentityText(pending, false), "Recognising the map...");
+  for (const [status, reason] of [["NONE", "minimap not found"], ["NONE", "title 104040001 0.61 rejected: below 0.80"],
+    ["UNRELIABLE", "title dimmed (peak 180 < 200): screen transition"], ["AMBIGUOUS", "two titles match"]]) {
+    const t = mapIdentityText({ ...pending, status, reason }, false);
+    assert.equal(t, "Map not recognised yet", status);
+    assert.equal(mapIdentityText({ ...pending, status, reason }, true), `Map not recognised yet - ${reason}`);
+  }
+  const startup = { ...hhg2, status: "STARTUP", reason: "Recognised when the bot started - not observed live (Connect to check)", basis: "startup" as const, live: false };
+  assert.equal(mapIdentityText(startup, false), "Henesys Hunting Ground II - Recognised when the bot started - not observed live (Connect to check)");
+  assert.equal(mapIdentityText(startup, true), mapIdentityText(startup, false), "no technical figures to add");
+  assert.equal(mapIdentityText(null, true), null);
+  for (const t of [mapIdentityText(hhg2, false), mapIdentityText(pending, false)]) assert.doesNotMatch(t ?? "", /\d\.\d\d|confirmed \d+x|check \d\/\d/);
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  assert.match(steps, /const identText = mapIdentityText\(snap\?\.map_identity, showFeetDetails\(app\)\);/);
+  assert.doesNotMatch(steps, /ident\.reason/);
+});
+
+test("S2 UX 5: calibration confirmations in plain words (customer builds); the flow's own text in development builds", () => {
+  const MIRROR = "character_right = mirrored character_left. Verify it in game if the sprite is not symmetric.";
+  const cases: [string, string][] = [
+    [MIRROR, "Right-facing picture: made automatically from the left one. If your character looks different facing right, use \"Select facing right myself\"."],
+    ["Character left template set (18x18). Now set the feet point.", "Facing left: head picture set."],
+    ["Character right template set (20x16). Now set the feet point.", "Facing right: head picture set."],
+    ["Character feet offset = 60px below the head template.", "Feet point set."],
+    ["Character feet offset = 58px below the head template. The name tag keeps its place (+13 px from the new feet).", "Feet point set. The name tag keeps its place."],
+    ["HP bar region set to (100, 580, 300, 590).", "HP bar area set."],
+    ["MP bar region set to (310, 580, 510, 590).", "MP bar area set."],
+    ["Manual minimap rectangle (5, 72, 161, 196); minimap mode switched to manual.", "Minimap area set by hand."],
+    ["Minimap fixed to (5, 72, 161, 196) (manual mode). Check the dashed box covers exactly the map picture.",
+      "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
+  ];
+  for (const [flow, plain] of cases) {
+    assert.equal(calibText(flow, false), plain, flow);
+    assert.equal(calibText(flow, true), flow, "development builds: unchanged");
+    assert.doesNotMatch(plain, /character_|template|offset|region|\(\d/);
+  }
+  const other = "Last change undone.";
+  assert.equal(calibText(other, false), other, "a text not listed is shown as it is");
+  // the flow's texts these follow (msbot/calibration_flow.py): a change there must show up here
+  const flow = readFileSync(new URL("../../msbot/calibration_flow.py", import.meta.url), "utf8");
+  for (const src of ['return self._say(f"{keys[1]} = mirrored {keys[0]}. Verify it in game if the sprite is not symmetric.")',
+    'return f"Character {facing} template set ({t.shape[1]}x{t.shape[0]}). Now set the feet point."',
+    'return f"Character feet offset = {off}px below the head template." + note',
+    'note = f" The name tag keeps its place ({c.name_dy:+d} px from the new feet)."',
+    'return f"{key.upper()} bar region set to {self.sel}."',
+    'return f"Manual minimap rectangle {self.sel}; minimap mode switched to manual."',
+    'return self._say(f"Minimap fixed to {rect} (manual mode). Check the dashed box covers exactly the map picture.")'])
+    assert.ok(flow.includes(src), src);
+  // keys[0] / keys[1] of the character are character_key("left" / "right") (msbot/config.py)
+  assert.ok(readFileSync(new URL("../../msbot/config.py", import.meta.url), "utf8").includes('return f"character_{facing}"'));
+  const ch = readFileSync(new URL("../src/screens/onboarding/character.tsx", import.meta.url), "utf8");
+  assert.equal((ch.match(/<Said text=\{msg\.text\} \/>/g) ?? []).length, 5, "every calibration step's confirmation");
+  assert.doesNotMatch(ch, /<Note>\{msg\.text\}<\/Note>/);
+});
+
+test("S2 UX 6 (review fix): a not-in-front 'minimap not found' reason still offers the manual-minimap card", () => {
+  const py = readFileSync(new URL("../../msbot/readiness.py", import.meta.url), "utf8");
+  const note = /^NOT_IN_FRONT_NOTE = "([^"]+)"$/m.exec(py)?.[1];
+  assert.ok(note, "readiness.py appends NOT_IN_FRONT_NOTE");
+  const found = "Minimap or marker not found on the latest picture - keep the minimap open in the game (M)";
+  assert.ok(py.includes(`"${found}",`), "the minimap item's reason (readiness._minimap)");
+  assert.match(found + note, MINIMAP_NOT_FOUND, "the qualifier is appended, so the prefix still matches");
+  assert.match(found, MINIMAP_NOT_FOUND);
+  // the Map step decides on that reason: the card shows for not_verified + connected + this prefix (R-11)
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  assert.match(steps, /const notFound = minimap\?\.status === "not_verified" && connected && MINIMAP_NOT_FOUND\.test\(minimap\.reason\);/);
+  assert.match(steps, /\(minimap\?\.status === "action_required" \|\| notFound\) &&\s*<MinimapFallback/);
+  // and the Final check's customer wording keeps the reason with its qualifier
+  const item = { id: "minimap", label: "Minimap and marker", level: "mandatory", status: "not_verified", reason: found + note,
+    evidence: "minimap NOT_FOUND", fix: "map", advisory: null, scope: null } as never;
+  assert.ok(customerItem(item).reason.startsWith(found));
+});
+
+test("S2 UX 7 (owner decision): the step's Save reads \"Save (stay here)\", the footer keeps \"Save and continue\"", () => {
+  const ch = readFileSync(new URL("../src/screens/onboarding/character.tsx", import.meta.url), "utf8");
+  assert.equal(SAVE_STAY, "Save (stay here)");
+  assert.equal((ch.match(/<SaveButton c=\{c\} \/>/g) ?? []).length, 4, "head, feet, name tag, bars");
+  assert.match(ch, /onClick=\{\(\) => void calibDo\("Save", "save"\)\}>\{SAVE_STAY\}<\/Button>/, "the manual minimap card");
+  assert.doesNotMatch(ch, /Save the \{what\}|Save the minimap/);
+  assert.match(wizardCode(), /c\.open && dirty\(c\) \? "Save and continue"/);
+});
+
+test("S2 UX 5 (review minor): no marker colour figures and no name-tag size in customer builds", () => {
+  const marker = "Marker colour HSV 30,200,250 -> range (22, 130, 180)..(38, 255, 255)";
+  const name = "Name tag set (60x12 px, text only); it is used only when the head is not found or tracking disagrees.";
+  assert.equal(calibText(marker, false), "Marker colour set.");
+  assert.equal(calibText(name, false),
+    "Name tag set (only its letters are kept, not the background); it is used only when the head is not found or tracking disagrees.");
+  for (const t of [marker, name]) {
+    assert.equal(calibText(t, true), t, "development builds: the flow's own text");
+    assert.doesNotMatch(calibText(t, false), /HSV|range|\d+x\d+|px/);
+  }
+  const flow = readFileSync(new URL("../../msbot/calibration_flow.py", import.meta.url), "utf8");
+  for (const src of ['return f"Marker colour HSV {hh},{ss},{vv} -> range {lo}..{hi}"',
+    'return (f"Name tag set ({t.shape[1]}x{t.shape[0]} px, text only); it is used only when the head is not "',
+    'f"found or tracking disagrees.")',
+    "lo, hi = (max(0, hh - 8), max(50, ss - 70), max(70, vv - 70)), (min(179, hh + 8), 255, 255)"])
+    assert.ok(flow.includes(src), src);
 });
