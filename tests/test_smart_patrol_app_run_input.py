@@ -336,15 +336,17 @@ class TestTheValidatedConfiguration(unittest.TestCase):
         fc = run.ctl.farm_cfg
         self.assertEqual((fc.key_attack, fc.hp_potion_key, fc.hp_potion_pct, fc.mp_potion_key), ("z", "delete", 50.0, ""))
         self.assertIsNotNone(ses.potion_gate); self.assertIsNotNone(ses.attack_gate)
-        self.assertEqual(ses.lim, SessionLimits(max_seconds=300.0))     # every other guard at its default
-        self.assertEqual((ses.lim.max_climb_attempts, ses.lim.no_move_s, ses.lim.no_progress_s), (10, 3.0, 120.0))
+        self.assertEqual(ses.lim, SessionLimits(max_seconds=300.0, max_climb_attempts=None))   # every other guard at its default
+        self.assertEqual((ses.lim.max_climb_attempts, ses.lim.no_move_s, ses.lim.no_progress_s), (None, 3.0, 120.0))
+        self.assertEqual((ses.lim.lost_stop_s, ses.lim.min_hp_pct, ses.lim.hp_unreadable_s, ses.lim.stale_s,
+                          ses.lim.perception_stall_s), (3.0, 30.0, 1.0, 0.8, 30.0))   # the safety stops, unchanged
         snap = run.snapshot()
         self.assertEqual((snap.mode, snap.native, snap.features["combat"], snap.features["mp_potions"]),
                          (AR.INPUT_MODE, "active", True, False))
 
-    def test_a_long_session_keeps_the_climb_cap_rate_and_movement_only_has_no_combat(self):
+    def test_a_long_session_has_its_time_limit_and_no_climb_cap_and_movement_only_has_no_combat(self):
         run, res, _ = self.prepared(replace(AC.RunRequest(), seconds=2400.0))
-        self.assertEqual((run.session.lim.max_seconds, run.session.lim.max_climb_attempts), (2400.0, 80))
+        self.assertEqual(run.session.lim, SessionLimits(max_seconds=2400.0, max_climb_attempts=None))
         run2, _, _ = self.prepared(replace(AC.RunRequest(), combat=False, hp_potions=False), rb8=False)
         self.assertTrue(run2.ctl.cfg.movement_only); self.assertFalse(run2.session.ex.cfg.allow_attack)
         self.assertFalse(run2.ctl._goals_on()); self.assertIsNone(run2.session.potion_gate)
@@ -467,16 +469,22 @@ class TestStops(unittest.TestCase):
         lab.g.apply = frozen
         lab.go(); lab.assert_clean_stop("no movement for 3 s while walking")
 
-    def test_climb_cap(self):
-        """the cap is lowered to 1 TEST-SIDE (the same patch for resolve and the run, so they agree): the stop itself is
-        the executor's unchanged one."""
-        with mock.patch("msbot.smart_patrol.assembly.session_limits",
-                        lambda lim, s: replace(lim, max_climb_attempts=1)):
-            lab = self.lab(seconds=300.0)
-            self.assertEqual(lab.res.climb_cap, 1)
-            snap = lab.go()
-        lab.assert_clean_stop("climb attempt limit 1")
-        self.assertEqual(snap.stopped_reason, "climb attempt limit 1")
+    def test_no_climb_cap(self):
+        """owner decision 2026-12-10 (option A): the app run has NO session-wide climb test cap. SIMULATOR SCENARIO: the
+        executor's climb counter is set far beyond any cap early in the run; the run keeps climbing and ends by its own
+        time limit with every key released (never 'climb attempt limit')."""
+        start = 10 ** 6
+
+        def hook(lab):
+            ses = lab.run.session
+            if ses is not None and lab.g.t >= 1.0 and not getattr(lab, "_set", False):
+                ses.attempts = start; lab._set = True
+        lab = self.lab(hook=hook)
+        snap = lab.go()
+        lab.assert_clean_stop("session time limit 60 s")
+        self.assertEqual(snap.stopped_reason, "session time limit 60 s")
+        self.assertIsNone(lab.run.session.lim.max_climb_attempts)
+        self.assertGreater(lab.run.session.attempts, start)            # climbs were counted after it: not vacuous
 
     def test_native_fault_during_the_run(self):
         def fault(lab):

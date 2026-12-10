@@ -27,6 +27,13 @@ APP_LOCATED_WALK_APPROVED = True
 MAX_SECONDS = 2400.0                     # P4: the longest app session (40 minutes; holds a >= 1,830 s long session)
 DEFAULT_SECONDS = 300.0                  # P4: the default length = the validated lab sessions' length
 MIN_SECONDS = 60.0                       # the shortest: shorter requests are raised to it (named in the notes)
+# The session-wide climb-attempt cap (SessionLimits.max_climb_attempts) is a SUPERVISED TEST bound of the lab tool, not a
+# safety stop (executor.SessionLimits: "None = product behaviour"). It counted every climb, successful or not, so it
+# ended a long app run that was not stuck (RC2, 2026-12-10: 32.3 of 40 min). Owner decision 2026-12-10 (option A): app
+# runs use product behaviour. Every other limit stays: the session time limit, character lost, HP stop, HP unreadable,
+# stale data, no movement, no progress, perception stall, F12, focus, Lie Detector, lab verification. The lab session
+# tool (tools/smart_patrol_session.py) keeps its cap.
+APP_CLIMB_CAP = None
 
 # (request / Resolved field, approval constant, the name shown to the user)
 CAPABILITIES = (("combat", "APP_COMBAT_APPROVED", "combat"),
@@ -60,7 +67,7 @@ class Resolved:
     stand_jump_grab: bool
     located_walk: bool
     seconds: float
-    climb_cap: object                    # the supervised climb test cap of this length (assembly.session_limits)
+    climb_cap: object                    # always None: an app run has NO session-wide climb TEST cap (APP_CLIMB_CAP)
     session_keys: tuple                  # every key this configuration can press (sorted)
     notes: tuple                         # every capability that is off and why; MP potions always named
     refusal: object = None               # str: the Start is refused with it
@@ -114,7 +121,7 @@ def resolve(store, map_id, request, attack_key, guard_keys):
       3. a capability requested and approved that cannot run REFUSES the Start: the attack key is the jump key, the
          potion key is the attack key, the HP potion level is at or below the HP safety stop, the React attack key
          differs from the map's SAVED attack key, no HP potion key is saved, a key the guard would not release;
-      4. the length clamped to [MIN_SECONDS, MAX_SECONDS]; the climb test cap of that length (assembly.session_limits).
+      4. the length clamped to [MIN_SECONDS, MAX_SECONDS]; no climb test cap (APP_CLIMB_CAP: product behaviour).
     MP potions are always off and named."""
     from dataclasses import replace
     from . import assembly
@@ -155,7 +162,7 @@ def resolve(store, map_id, request, attack_key, guard_keys):
     clamped = min(MAX_SECONDS, max(MIN_SECONDS, seconds))
     if clamped != seconds:
         notes.append(f"session length {seconds:g} s set to {clamped:g} s (allowed {MIN_SECONDS:g}-{MAX_SECONDS:g} s)")
-    cap = assembly.session_limits(SessionLimits(max_seconds=clamped), clamped).max_climb_attempts
+    cap = APP_CLIMB_CAP
     return Resolved(farm_cfg=cfg, combat=combat, hp_potions=potions, native=on["native"],
                     stand_jump_grab=on["stand_jump_grab"], located_walk=on["located_walk"], seconds=clamped,
                     climb_cap=cap, session_keys=tuple(keys), notes=tuple(notes),

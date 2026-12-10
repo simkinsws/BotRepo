@@ -18,8 +18,8 @@ INPUT_MODE "smart_patrol" (F-13 completion, package A3): the VALIDATED lab confi
     prepare / start raise and build nothing. This module never imports or names the real keyboard, the key-release
     guard, the F12 poller or an input owner (a static test checks its imports and names).
   - The session: profile.product with the resolved capabilities (combat, J2, the located walk), the REAL limits
-    (assembly.session_limits: the time cap = the session length, the climb test cap at its rate, no movement, no
-    progress - the no-key relief D3 never applies to input), the resolved farm settings (the React attack key, HP
+    (the time cap = the session length, no movement, no progress - the no-key relief D3 never applies to input; NO
+    session-wide climb test cap: app_config.APP_CLIMB_CAP), the resolved farm settings (the React attack key, HP
     potions only; MP potions never).
   - On the run thread, BEFORE the first tick: the registration START gate (assembly.registration_gate, the lab
     tool's, on the run's own frames: the capture's newest result + assembly.register; FLOOR_OK). Refused: the run ends
@@ -357,12 +357,14 @@ class SmartPatrolRun:
             raise ValueError("combat needs R-B8 (its monster source) - nothing was built")
         if rb8 is not None and getattr(rb8, "fatal", None):
             raise ValueError(f"{NATIVE_FAULT_STOP} before the start ({rb8.fatal}) - nothing was built")
+        from . import app_config as AC
         from . import profile as PROFILE
         from ..stage_profile import StageProfiler
         _, reg = assembly.registration(self.catalog, self.map_id)
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
                                                  located_walk=resolved.located_walk, seconds=resolved.seconds)
         ex_cfg = replace(ex_cfg, key_attack=resolved.farm_cfg.key_attack)   # the React key (resolve checked it)
+        limits = replace(limits, max_climb_attempts=AC.APP_CLIMB_CAP)       # product behaviour: no climb TEST cap
         limits = assembly.session_limits(limits, resolved.seconds)          # REAL limits: no no-key relief
         if limits.max_climb_attempts != resolved.climb_cap or limits.max_seconds != resolved.seconds:
             raise ValueError("the session limits differ from the resolved configuration - nothing was built")

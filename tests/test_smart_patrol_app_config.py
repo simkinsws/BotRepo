@@ -55,7 +55,7 @@ class TestValidatedConfiguration(_Store):
             r = self.resolve()
         self.assertIsNone(r.refusal, r.notes)
         self.assertEqual((r.combat, r.hp_potions, r.native, r.stand_jump_grab, r.located_walk), (True,) * 5)
-        self.assertEqual((r.seconds, r.climb_cap), (300.0, 10))
+        self.assertEqual((r.seconds, r.climb_cap), (300.0, None))      # product behaviour: no climb test cap
         self.assertEqual((r.farm_cfg.key_attack, r.farm_cfg.hp_potion_key, r.farm_cfg.hp_potion_pct,
                           r.farm_cfg.mp_potion_key), ("z", "delete", 50.0, ""))
         self.assertEqual(r.session_keys, ("alt", "delete", "down", "left", "right", "up", "z"))
@@ -65,7 +65,7 @@ class TestValidatedConfiguration(_Store):
         want = dict(combat_requested=True, potions_requested=True, native_requested=True, combat=True, potions=True,
                     native=True, combat_live_approved=True, potions_live_approved=True, native_live_approved=True,
                     stand_jump_grab_requested=True, stand_jump_grab=True, located_walk_requested=True,
-                    located_walk=True, hp_potions=True, mp_potions=False, attack_key="z", seconds=300.0, climb_cap=10,
+                    located_walk=True, hp_potions=True, mp_potions=False, attack_key="z", seconds=300.0, climb_cap=None,
                     refusal=None, session_keys=list(r.session_keys), release_keys=GUARD,
                     approvals={c: True for c in CONSTS})
         self.assertEqual({k: f[k] for k in want}, want)
@@ -178,12 +178,16 @@ class TestMpPotionsAndLength(_Store):
             self.assertFalse(r.as_features()["mp_potions"])
             self.assertEqual(any("the map's MP key 'end' is not used" in n for n in r.notes), value)   # HP potions on
 
-    def test_length_clamped_and_the_climb_cap_at_its_rate(self):
-        for asked, want, cap in ((10, 60.0, 10), (300, 300.0, 10), (1830, 1830.0, 70), (2400, 2400.0, 80),
-                                 (5000, 2400.0, 80), (float("nan"), 300.0, 10), (float("inf"), 2400.0, 80)):
+    def test_length_clamped_and_no_climb_cap_at_any_length(self):
+        """owner decision 2026-12-10 (option A): an app run has no session-wide climb TEST cap at any length (it ended a
+        long run that was not stuck); the lab tool keeps its own (executor.SessionLimits default, assembly.session_limits)"""
+        self.assertIsNone(AC.APP_CLIMB_CAP)
+        for asked, want in ((10, 60.0), (300, 300.0), (1830, 1830.0), (2400, 2400.0), (5000, 2400.0),
+                            (float("nan"), 300.0), (float("inf"), 2400.0)):
             with self.subTest(asked=asked), approvals(True):
                 r = self.resolve(request=AC.RunRequest(seconds=asked))
-            self.assertEqual((r.seconds, r.climb_cap), (want, cap))
+            self.assertEqual((r.seconds, r.climb_cap), (want, None))
+            self.assertIsNone(r.as_features()["climb_cap"])
             if not (isinstance(asked, float) and math.isnan(asked)) and asked != want:
                 self.assertTrue(any(n.startswith("session length") for n in r.notes), r.notes)
 
