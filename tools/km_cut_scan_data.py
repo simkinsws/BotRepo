@@ -192,7 +192,8 @@ def cut(shot1, shot9, out=OUT):
     bad = KS.data_problems(doc)
     if bad:
         raise SystemExit("; ".join(bad))
-    (out / "scan.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    (out / "scan.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8",
+                                   newline="\r\n")              # the committed bytes, on every system
     print(f"cut {len(CELLS)} cells; anchor {aw}x{ah}; label mask {int(excl.sum())} px; count band rows "
           f"{band_y}-{band_y + band_h - 1} ({npx} count pixels)")
     return doc

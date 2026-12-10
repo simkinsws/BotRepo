@@ -55,9 +55,17 @@ class TestHarness(TS._Scan):
         text = json.dumps(r)
         self.assertNotIn(str(self.d), text)                                 # no path
         self.assertNotIn("data:image", text)
-        self.assertEqual(set(r["hashes"]), {"harness", "key_scan", "manifest", "data", "T"})
+        self.assertEqual(set(r["hashes"]), {"harness", "key_scan", "manifest", "data", "T", "catalog", "pack", "notes"})
         self.assertEqual(set(r["hashes"]["data"]), {"scan.json", "anchor.png", "empty.png"})
         self.assertEqual(r["hashes"]["T"], {"t1": r["shots"][0]["sha256"]})
+        self.assertEqual(r["hashes"]["notes"], {x["id"]: EV.sha256(self.d / f"{x['id']}.txt") for x in r["shots"]
+                                                if x["set"] != "N"})                     # M-4 (review)
+        self.assertEqual(r["hashes"]["catalog"], EV.sha256(TS.ROOT / "msbot/assets/keys/catalog.json"))
+        self.assertIsNone(r["hashes"]["pack"])                             # the test pack is not bundled
+        mine = self.run_eval([t] + [self.good(i) for i in range(4)] + self.negatives(),
+                             inputs={"catalog": None, "pack": self.t / "icons/testpack/pack.json"})
+        self.assertEqual((mine["hashes"]["catalog"], mine["hashes"]["pack"]),
+                         (None, EV.sha256(self.t / "icons/testpack/pack.json")))
 
     def test_identical_icons_cost_coverage_and_a_wrong_found_fails_g1(self):
         twins = [dict(self.shot(f"w{i}", {"KeyA": self.icons["skill/a"], "KeyD": self.icons["skill/twin1"]},

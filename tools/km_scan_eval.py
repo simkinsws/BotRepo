@@ -181,9 +181,11 @@ def data_hashes(folder):
 
 
 def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=None, clock=time.perf_counter,
-             folder=None):
+             folder=None, inputs=None):
     """The report dict for a manifest file (module docstring). data: msbot.key_scan.ScanData; tp: the item pictures
-    (default: key_scan.templates of the data's pack); folder: the data's folder (its files are hashed into the report)."""
+    (default: key_scan.templates of the data's pack); folder: the data's folder (its files are hashed into the report);
+    inputs: {"catalog": file, "pack": file} the catalog and the icon pack's pack.json used (default: the bundled ones),
+    hashed into the report (M-4, review; pack.json pins every picture's SHA-256), as is each notes file."""
     from msbot import key_scan as KS
     from msbot.ui import keys_commands as KC
     manifest = Path(manifest)
@@ -201,6 +203,11 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
     if tp is None:
         tp = KS.templates(data.pack, data.thresholds["mask_alpha"], data.client)
     files, sources = data_hashes(folder) if folder is not None else ({}, set())
+    if inputs is None:
+        from msbot import release
+        inputs = {"catalog": release.resource_path("msbot/assets/keys/catalog.json"),
+                  "pack": release.resource_path("msbot/assets/keys/icons") / data.pack / "pack.json"}
+    used = {k: sha256(v) if v is not None and Path(v).is_file() else None for k, v in sorted(inputs.items())}
     t_hashes = {sha256(manifest.parent / s["file"]) for s in doc["shots"]
                 if isinstance(s, dict) and s.get("set") == "T" and isinstance(s.get("file"), str)
                 and (manifest.parent / s["file"]).is_file()}
@@ -237,6 +244,7 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
                       "anchor_score": round(r.anchor_score, 4), "ms": ms, "size": [w, h],
                       "format": "jpeg (lossy)" if head[:2] == b"\xff\xd8" else "png" if head == b"\x89PNG" else "bmp",
                       "sha256": sha256(path), "counts": r.counts() if r.status == "done" else None,
+                      "notes_sha256": sha256(manifest.parent / s["notes"]) if s["set"] != "N" else None,
                       "score": score(r, notes, idx, kinds) if s["set"] != "N" else None})
     for x in shots:
         if x["score"] is not None:
@@ -258,7 +266,8 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
         "by_kind": {k: dict(v, coverage=ratio(v["FC"], v["C"])) for k, v in sorted(by_kind.items())},
         "not_gated": {"T": [x["id"] for x in shots if x["set"] == "T"]},
         "hashes": {"harness": sha256(__file__), "key_scan": sha256(KS.__file__), "manifest": sha256(manifest),
-                   "data": files, "T": {x["id"]: x["sha256"] for x in shots if x["set"] == "T"}},
+                   "data": files, "T": {x["id"]: x["sha256"] for x in shots if x["set"] == "T"}, **used,
+                   "notes": {x["id"]: x["notes_sha256"] for x in shots if x["notes_sha256"] is not None}},
     }
     if not representative:
         report["gates"]["verdict"] = "NOT REPRESENTATIVE (" + report["gates"]["verdict"] + ")"
