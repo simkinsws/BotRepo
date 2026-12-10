@@ -169,7 +169,7 @@ class TestHostHelpers(unittest.TestCase):
         shell = SimpleNamespace(map=None, push=lambda c, p: sent.append((c, p)))
         ctx = H.ExtensionContext(shell)
         self.assertIsNone(ctx.controller); self.assertIs(ctx.prompts, P)
-        self.assertIs(ctx.window, shell)                                      # a dialog's owner (C-7)
+        self.assertIs(ctx.window, shell)                                      # a dialog's owner (none opens one now)
         shell.map = SimpleNamespace(classic="controller")
         self.assertEqual(ctx.controller, "controller")                        # read on every call (Change map)
         ctx.push("calib", {"step": 1})

@@ -462,20 +462,23 @@ test("C-9 flow: a scannable picture waits for the scan ('scan' busy), then the r
 });
 
 test("C-9 flow: no scan data, a picture the bot cannot scan or a backend without scan -> Level 1 with the bot's notice", async () => {
-  for (const [page, shot] of [[{ ...M.MOCK_PAGE, suggestions: false }, { ...SHOT, suggestions: true }], [M.MOCK_PAGE, SHOT]] as const) {
+  // the picture offers suggestions (so it carries no notice) but keys.state says this client has none: the bot's text
+  for (const [page, shot, notice] of [[{ ...M.MOCK_PAGE, suggestions: false }, { ...SHOT, suggestions: true, notice: null }, F.NO_SUGGESTIONS],
+                                      [M.MOCK_PAGE, SHOT, SHOT.notice]] as const) {
     const h = host(page);
     h.dispatch({ type: "import/open" });
     h.flow.picture("game");
     h.settle(shot); await flush();
     assert.equal(h.calls.scan, 0);
-    assert.deepEqual([h.s.importing!.step, h.s.importing!.notice], ["level1", shot.notice]);
+    assert.deepEqual([h.s.importing!.step, h.s.importing!.notice], ["level1", notice]);
   }
+  assert.equal(F.NO_SUGGESTIONS, NOTICE);                                       // the bot's own Level 1 text
   const h = host();
   delete (h.backend as { scan?: unknown }).scan;
   h.dispatch({ type: "import/open" });
   h.flow.picture("game");
   h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
-  assert.equal(h.s.importing!.step, "level1");
+  assert.deepEqual([h.s.importing!.step, h.s.importing!.notice], ["level1", F.NO_SUGGESTIONS]);
 });
 
 test("C-9 flow: a failed scan is Level 1 with its notice; a scan answered after Cancel, a clear or a newer picture is not shown", async () => {

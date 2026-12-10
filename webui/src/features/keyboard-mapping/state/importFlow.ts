@@ -15,6 +15,9 @@ import type { ScanCell } from "./keysImport";
 
 /** a backend promise that failed (the bridge never throws; this is the fallback text) */
 export const NO_ANSWER = "the bot did not answer";
+/** Level 1 without a scan where the picture itself came without a notice (the page or the backend offers no
+    suggestions although the bot's picture did): the bot's own Level 1 text (msbot/ui/keys_commands.py NOTICE) */
+export const NO_SUGGESTIONS = "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture.";
 /** Level 1 after a scan that gave no answer the page can use (msbot/ui/keys_commands.py SCAN_NOTICES "failed") */
 export const SCAN_FAILED = "Automatic suggestions could not be made for this picture. Choose each key's item yourself while you look at the picture.";
 
@@ -39,7 +42,7 @@ export function createImportFlow(backend: KeysBackend, dispatch: (a: KeysAction)
     if (!r.ok) { dispatch({ type: "import/error", source, error: r.error }); return; }
     const show = (cells: ScanCell[] | null, notice: string | null) => dispatch({ type: "import/picture", source,
       label: r.label, image: r.image, width: r.width, height: r.height, cells, notice });
-    if (!(r.suggestions && current().page.suggestions && backend.scan)) { show(null, r.notice); return; }
+    if (!(r.suggestions && current().page.suggestions && backend.scan)) { show(null, r.notice ?? NO_SUGGESTIONS); return; }
     // C-9: the held picture is scanned; the answer counts only while this request is current and the dialog waits for it
     dispatch({ type: "import/scanning" });
     const scanned = (cells: ScanCell[] | null, notice: string | null) => {
