@@ -2,7 +2,10 @@
    the "resources" channel (msbot/ui/dashboard_commands.py resources_payload, sampled by msbot/ui/app_resources.py at
    most every 5 s on a background thread, only while the Desktop / Compact Dashboard's card is shown).
    - CPU: the app's process and its Qt WebEngine processes, CPU time used between two samples / the time between them /
-     the number of logical processors (the Task Manager convention: 100 % = the whole machine).
+     the number of logical processors (the Task Manager convention: 100 % = the whole machine). An AVERAGE over the
+     sampling interval (5 s), said in the sub-label (INV-69): Task Manager refreshes about every second, so compare
+     averaged readings of the same processes. Offline check against an independent reading of the same processes'
+     CPU time: poc_readiness/poc_out/visual_fixes_2026-12-10/resource_check.json (no defect).
    - RAM (INV-66): the sum of their PHYSICAL memory, the private working set: the counter of Task Manager's "Memory"
      column, over the same processes (Details tab: the app's MSFarmBot row + its QtWebEngineProcess rows added up;
      Processes tab: the app's grouped row, which during a run also holds the key-release guard). Shared pages are not counted, so nothing is counted twice. In MiB (2^20 bytes),
@@ -94,7 +97,7 @@ export function resourcesView(r: ResourcesState | null): ResourcesView {
   const cpus = r.cpus !== null ? `${r.cpus} logical processors` : "the whole processor";
   return {
     cpu: r.cpu_pct === null ? MEASURING : `${r.cpu_pct.toFixed(1)}%`,
-    cpuSub: `Share of all ${cpus}`,
+    cpuSub: `Share of all ${cpus}, average of the last ${Math.round(r.interval_s ?? 5)} s`,
     cpuBar: r.cpu_pct === null ? null : Math.max(0, Math.min(1, r.cpu_pct / 100)),
     ram: r.ram_mb === null ? "—" : memoryText(r.ram_mb),
     ramSub: r.ram_mb === null ? `${RAM_WHAT}: not available, Windows did not report it for every app process`
