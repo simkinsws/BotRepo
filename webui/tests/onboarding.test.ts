@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem, mapIdentityText, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, calibText, customerItem, mapIdentityText, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -623,4 +623,42 @@ test("S2 UX 4: the Map step names the recognised map in plain words; the title c
   const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
   assert.match(steps, /const identText = mapIdentityText\(snap\?\.map_identity, showFeetDetails\(app\)\);/);
   assert.doesNotMatch(steps, /ident\.reason/);
+});
+
+test("S2 UX 5: calibration confirmations in plain words (customer builds); the flow's own text in development builds", () => {
+  const MIRROR = "character_right = mirrored character_left. Verify it in game if the sprite is not symmetric.";
+  const cases: [string, string][] = [
+    [MIRROR, "Right-facing picture: made automatically from the left one. If your character looks different facing right, use \"Select facing right myself\"."],
+    ["Character left template set (18x18). Now set the feet point.", "Facing left: head picture set."],
+    ["Character right template set (20x16). Now set the feet point.", "Facing right: head picture set."],
+    ["Character feet offset = 60px below the head template.", "Feet point set."],
+    ["Character feet offset = 58px below the head template. The name tag keeps its place (+13 px from the new feet).", "Feet point set. The name tag keeps its place."],
+    ["HP bar region set to (100, 580, 300, 590).", "HP bar area set."],
+    ["MP bar region set to (310, 580, 510, 590).", "MP bar area set."],
+    ["Manual minimap rectangle (5, 72, 161, 196); minimap mode switched to manual.", "Minimap area set by hand."],
+    ["Minimap fixed to (5, 72, 161, 196) (manual mode). Check the dashed box covers exactly the map picture.",
+      "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
+  ];
+  for (const [flow, plain] of cases) {
+    assert.equal(calibText(flow, false), plain, flow);
+    assert.equal(calibText(flow, true), flow, "development builds: unchanged");
+    assert.doesNotMatch(plain, /character_|template|offset|region|\(\d/);
+  }
+  const other = "Name tag set (60x12 px, text only); it is used only when the head is not found or tracking disagrees.";
+  assert.equal(calibText(other, false), other, "a text not listed is shown as it is");
+  // the flow's texts these follow (msbot/calibration_flow.py): a change there must show up here
+  const flow = readFileSync(new URL("../../msbot/calibration_flow.py", import.meta.url), "utf8");
+  for (const src of ['return self._say(f"{keys[1]} = mirrored {keys[0]}. Verify it in game if the sprite is not symmetric.")',
+    'return f"Character {facing} template set ({t.shape[1]}x{t.shape[0]}). Now set the feet point."',
+    'return f"Character feet offset = {off}px below the head template." + note',
+    'note = f" The name tag keeps its place ({c.name_dy:+d} px from the new feet)."',
+    'return f"{key.upper()} bar region set to {self.sel}."',
+    'return f"Manual minimap rectangle {self.sel}; minimap mode switched to manual."',
+    'return self._say(f"Minimap fixed to {rect} (manual mode). Check the dashed box covers exactly the map picture.")'])
+    assert.ok(flow.includes(src), src);
+  // keys[0] / keys[1] of the character are character_key("left" / "right") (msbot/config.py)
+  assert.ok(readFileSync(new URL("../../msbot/config.py", import.meta.url), "utf8").includes('return f"character_{facing}"'));
+  const ch = readFileSync(new URL("../src/screens/onboarding/character.tsx", import.meta.url), "utf8");
+  assert.equal((ch.match(/<Said text=\{msg\.text\} \/>/g) ?? []).length, 5, "every calibration step's confirmation");
+  assert.doesNotMatch(ch, /<Note>\{msg\.text\}<\/Note>/);
 });

@@ -248,6 +248,31 @@ export function mapIdentityText(ident: { id?: string | null; label?: string | nu
   return dev && !startup && ident.reason ? `${plain} - ${ident.reason}` : plain;
 }
 
+/* Owner S2 UX item 5: the calibration flow's confirmations in plain words for the wizard. The texts come from
+   msbot/calibration_flow.py; they are not changed there, because the flow must reproduce the pre-refactor dialog's
+   step logs exactly (tests/test_calibration_flow.py GOLDEN). Development builds (release false) keep the flow's own
+   text; a text not listed here is shown as it is (nothing is hidden). */
+const CALIB_PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^character_right = mirrored character_left\. Verify it in game if the sprite is not symmetric\.$/,
+    () => "Right-facing picture: made automatically from the left one. If your character looks different facing right, "
+      + "use \"Select facing right myself\"."],
+  [/^Character (left|right) template set \(\d+x\d+\)\. Now set the feet point\.$/, (m) => `Facing ${m[1]}: head picture set.`],
+  [/^Character feet offset = -?\d+px below the head template\.( The name tag keeps its place \([+-]\d+ px from the new feet\)\.)?$/,
+    (m) => `Feet point set.${m[1] ? " The name tag keeps its place." : ""}`],
+  [/^(HP|MP) bar region set to \(.*\)\.$/, (m) => `${m[1]} bar area set.`],
+  [/^Manual minimap rectangle \(.*\); minimap mode switched to manual\.$/, () => "Minimap area set by hand."],
+  [/^Minimap fixed to \(.*\) \(manual mode\)\. Check the dashed box covers exactly the map picture\.$/,
+    () => "Minimap area set from the detected rectangle. Check that the dashed box covers exactly the map picture."],
+];
+export function calibText(text: string, dev: boolean): string {
+  if (dev) return text;
+  for (const [re, plain] of CALIB_PLAIN) {
+    const m = text.match(re);
+    if (m) return plain(m);
+  }
+  return text;
+}
+
 /** The Game connection step's picture badge, by the status freshness kind (components/status freshness). Owner S2 UX
     item 3: none while the game is not connected - the connection badge beside it already says "Not connected". */
 export const FRESH_TEXT: Record<string, string> = { live: "Live picture", stale: "Stale picture", silent: "No update", not_connected: "Not connected", no_data: "Waiting for a picture" };
