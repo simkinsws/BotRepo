@@ -1,11 +1,12 @@
 /* "Import keys from the game" (spec revision 3.3, 9.1 / 9.4; C-7 contract "Page"). Prepare, then ONE picture: "Use the
    game window now" (the picture the bot holds; INV-67, owner 2026-12-10: the customer From file source is removed; the
-   page has NO file input, no drop and no paste). Then Review (Level 2 suggestions: Found / Check /
-   Empty / Not applied, bot keys found only from items that suggest a role, never pre-selected; C-9, not in this
-   version) or Level 1 (the picture beside the keyboard, items chosen with the picker). "Apply to keys" changes the
-   DRAFT only; Save writes it. Closing the dialog (Cancel, Apply, its own close) drops the picture (keysPageStore). The
-   picture is the bot's display copy (a data URL pushed by Python), never read from a file by the page. No recognition
-   runs. */
+   page has NO file input, no drop and no paste). Where the bot has this client's scan data (C-9) the held picture is
+   then scanned by the bot (keys.scan; the dialog waits, "Reading the keys…") and Review shows its suggestions (Found /
+   Check / Empty / Not applied, bot keys found only from items that suggest a role, never pre-selected); otherwise, or
+   when the scan has no answer, Level 1 (the picture beside the keyboard, items chosen with the picker) with the bot's
+   notice. "Apply to keys" changes the DRAFT only; Save writes it. Closing the dialog (Cancel, Apply, its own close)
+   drops the picture (keysPageStore). The picture is the bot's display copy (a data URL pushed by Python), never read
+   from a file by the page. No recognition runs in the page. */
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft, CircleAlert, CircleCheck, CircleX, Eraser, Hourglass, Info, ListChecks, Maximize2, Minimize2, MonitorDot, Search,
@@ -142,8 +143,9 @@ function SourceStep({ im }: { im: ImportState }) {
         <Example good={false} />
       </div>
       <div className="km-sources" role="group" aria-label="Where the picture comes from">
-        <Source icon={MonitorDot} title="Use the game window now" sub="The picture MS Farm Bot already holds" busyText="Taking the picture…"
-          busy={busy === "game"} disabled={!!busy} onClick={() => picture("game")} />
+        <Source icon={MonitorDot} title="Use the game window now" sub="The picture MS Farm Bot already holds"
+          busyText={busy === "scan" ? "Reading the keys…" : "Taking the picture…"}
+          busy={busy === "game" || busy === "scan"} disabled={!!busy} onClick={() => picture("game")} />
       </div>
       {im.cleared && <AlertBanner tone="info" icon={Info} role="status"><span>{im.cleared}</span></AlertBanner>}
       {im.error && (

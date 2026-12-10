@@ -1,5 +1,6 @@
-/* Import from the game: the review step (spec revision 3, 9.1 and 9.2). PREVIEW: pure functions over MOCK scan results;
-   no picture is captured, read, written or sent anywhere, and no recognition runs.
+/* Import from the game: the review step (spec revision 3, 9.1 and 9.2). Pure functions over the scan results the bot
+   sends (keys.scan, C-9; the preview's are mock); no picture is captured, read, written or sent anywhere here, and no
+   recognition runs in the page.
 
    What never happens automatically (9.2): nothing is applied without review; a bot key is never set by a scan ("Use as"
    is never pre-selected and is offered only for items whose `suggests` is a role, never for a skill or a buff); an
@@ -10,7 +11,7 @@ import { backendOf } from "./backendKeys";
 import { type KeyDraft, type KeyRules, RESERVED_CODE, codeText, roleOf, withItem } from "./characterKeys";
 import { type ItemCatalog, itemsById } from "./itemCatalog";
 
-/** one scanned key cell (Level 2 suggestions; mock in this preview) */
+/** one scanned key cell (Level 2 suggestions: msbot/key_scan.py; identical icons are always "check", never "found") */
 export type ScanCell =
   | { code: string; status: "found"; item: string }
   | { code: string; status: "check"; candidates: string[] }      // [] = an icon the catalog does not know

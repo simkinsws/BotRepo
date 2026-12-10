@@ -112,6 +112,7 @@ export function cases(): Record<string, string> {
     "km import, cleared": importing(PICTURE, { type: "import/cleared", reason: "timeout" }),
     "km import, game refused": importing({ type: "import/busy", source: "game" }, { type: "import/error", source: "game", error: "stop farming first" }),
     "km import, busy game": importing({ type: "import/busy", source: "game" }),
+    "km import, scanning": importing({ type: "import/busy", source: "game" }, { type: "import/scanning" }),
     "km import, no image": importing(NO_IMAGE),
     "km import, no image, preview stand-in": html(
       <PictureStandInContext.Provider value={MOCK_PICTURE}>

@@ -66,15 +66,15 @@ test("realBackend offers Import; capture sends keys.capture with args exactly {}
   f.respond = () => ({ push: [pic(1)], reply: { ok: true, detail: "picture held" } });
   const b = RB.realBackend(f.io);
   assert.equal(b.importAvailable, true);
-  assert.deepEqual(await b.capture(), { ok: true, label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, cells: null, notice: NOTICE });
+  assert.deepEqual(await b.capture(), { ok: true, label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, suggestions: false, notice: NOTICE });
   assert.deepEqual(f.sent, [{ cmd: "keys.capture", args: {}, timeoutMs: RB.IMPORT_REPLY_MS }]);
   assert.equal(Object.keys(f.sent[0].args).length, 0);
   assert.equal(f.listeners(), 0);                                             // nothing left subscribed
-  // no notice pushed: none shown (Level 1's own words); cells are never taken from a push (no scan in C-7)
-  f.respond = () => ({ push: [pic(2, "game", { notice: undefined, cells: [{ code: "KeyQ", status: "found", item: "haste" }] })], reply: OK });
+  // no notice pushed: none shown (Level 1's own words); cells are never taken from a picture push (only keys.scan's)
+  f.respond = () => ({ push: [pic(2, "game", { notice: undefined, suggestions: true, cells: [{ code: "KeyQ", status: "found", item: "haste" }] })], reply: OK });
   const r = await b.capture();
   assert.ok(r.ok);
-  if (r.ok) { assert.equal(r.notice, null); assert.equal(r.cells, null); }
+  if (r.ok) { assert.equal(r.notice, null); assert.equal(r.suggestions, true); assert.equal("cells" in r, false); }
 });
 
 test("capture: after ok:true the picture may still come, within 5 s; none in 5 s is the page's error; nothing stays subscribed", async (t) => {
@@ -161,6 +161,74 @@ test("INV-67: no file source - the backend has no importFile, keys.import_file i
     const src = fs.readFileSync(new URL(`../src/features/keyboard-mapping/${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(src, /importFile|"keys\.import_file"|Open a screenshot file|picture\("file"\)|source === "file"/, file);
   }
+});
+
+// ------------------------------------------------------------------------------------------------ C-9: keys.scan
+const CELLS = [{ code: "KeyQ", status: "found", item: "haste" }, { code: "KeyW", status: "check", candidates: ["red_potion", "orange_potion"] },
+  { code: "KeyE", status: "empty" }];
+const scanMsg = (seq: number, picture: number, extra: Record<string, unknown> = {}) =>
+  ({ kind: "scan", seq, picture, status: "done", cells: CELLS, notice: null, ms: 40, ...extra });
+
+test("C-9 decodeImport: a scan's cells only when EVERY cell is well formed; otherwise Level 1 with the bot's notice", () => {
+  assert.deepEqual(RB.decodeImport(scanMsg(5, 4)), { kind: "scan", seq: 5, picture: 4, scan: { ok: true, cells: CELLS } });
+  const bad = [[...CELLS, { code: "KeyR", status: "found" }], [...CELLS, { code: "KeyR", status: "guess", item: "x" }],
+    [{ code: "", status: "empty" }], [{ code: "KeyR", status: "check", candidates: [1] }], [], "cells"];
+  for (const cells of bad) assert.deepEqual(RB.decodeImport(scanMsg(5, 4, { cells })), { kind: "scan", seq: 5, picture: 4, scan: { ok: false, notice: F.SCAN_FAILED } });
+  for (const status of ["not_found", "cut_off", "failed", "cancelled"]) {
+    assert.deepEqual(RB.decodeImport(scanMsg(6, 4, { status, cells: null, notice: `why ${status}` })),
+      { kind: "scan", seq: 6, picture: 4, scan: { ok: false, notice: `why ${status}` } });
+  }
+  // cells on a status other than done are never taken
+  assert.deepEqual(RB.decodeImport(scanMsg(7, 4, { status: "failed", notice: "" })).scan, { ok: false, notice: F.SCAN_FAILED });
+  for (const x of [{ status: "maybe" }, { picture: "4" }, { picture: undefined }]) assert.equal(RB.decodeImport(scanMsg(8, 4, x)), null);
+});
+
+test("C-9 scan sends keys.scan {} and takes the first scan naming the picture this backend gave the page", async () => {
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  f.respond = () => ({ push: [pic(10, "game", { suggestions: true, notice: null })], reply: OK });
+  const shot = await b.capture();
+  assert.ok(shot.ok && shot.suggestions);
+  f.respond = () => ({ push: [scanMsg(11, 9, { cells: [{ code: "KeyA", status: "empty" }] }), scanMsg(12, 10)], reply: { ok: true, detail: "scan started" } });
+  assert.deepEqual(await b.scan!(), { ok: true, cells: CELLS });                  // another picture's scan is not taken
+  assert.deepEqual(f.sent.at(-1), { cmd: "keys.scan", args: {}, timeoutMs: RB.IMPORT_REPLY_MS });
+  // the result may come after the reply (the scan runs off the Qt thread)
+  f.respond = () => ({ reply: OK });
+  const w = watch(b.scan!());
+  await flush();
+  assert.equal(w.v, "pending");
+  f.push(scanMsg(13, 10, { status: "not_found", cells: null, notice: "not found" })); await flush();
+  assert.deepEqual(w.v, { ok: false, notice: "not found" });
+  // a refusal is Level 1 with the page's notice; nothing stays subscribed; capture's picture is still the held one
+  f.respond = () => ({ reply: { ok: false, detail: "automatic suggestions are not available for this game" } });
+  assert.deepEqual(await b.scan!(), { ok: false, notice: F.SCAN_FAILED });
+  assert.equal(f.listeners(), 0);
+  assert.equal(RB.SCAN_CMD, "keys.scan");
+});
+
+test("C-9 scan: no result within SCAN_WAIT_MS after ok:true is Level 1, never a wait forever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fakeIo();
+  const b = RB.realBackend(f.io);
+  f.respond = () => ({ push: [pic(20, "game", { suggestions: true })], reply: OK });
+  await b.capture();
+  f.respond = () => ({ reply: OK });
+  const w = watch(b.scan!());
+  await flush();
+  t.mock.timers.tick(RB.SCAN_WAIT_MS - 1); await flush();
+  assert.equal(w.v, "pending");
+  t.mock.timers.tick(1); await flush();
+  assert.deepEqual(w.v, { ok: false, notice: F.SCAN_FAILED });
+  assert.equal(f.listeners(), 0);
+  assert.ok(RB.SCAN_WAIT_MS > 22_000);                                              // the bot gives up after 20 + 2 s
+});
+
+test("C-9 pageDataOf: suggestions only where keys.state says this client has scan data", () => {
+  const view = { stored: M.MOCK_SAVED, status: { attack: "on", hp_potion: "on", mp_potion: "not_authorized" }, rules: M.MOCK_PAGE.rules,
+    profile: true, running: false, differing: [] } as never;
+  const host = { connected: true, client: "cosmic" as const, calibrated: true };
+  assert.equal(RB.pageDataOf({ ...(view as object), suggestions: true } as never, M.MOCK_RECEIVED, host).suggestions, true);
+  assert.equal(RB.pageDataOf({ ...(view as object), suggestions: false } as never, M.MOCK_RECEIVED, host).suggestions, false);
 });
 
 test("drop sends keys.import_drop {}; `cleared` reaches the page only for the picture this backend gave it, not after its own drop", async () => {
@@ -263,19 +331,20 @@ test("reducer: `cleared` with no picture shown changes nothing (source step, bus
 // ------------------------------------------------------------------------------------------------ the import flow
 /** a backend whose capture waits for the test; drop and the cleared listener are counted */
 function fakeBackend() {
-  const calls = { drop: 0, capture: 0 };
+  const calls = { drop: 0, capture: 0, scan: 0 };
   const open: ((r: unknown) => void)[] = [];
   let listener: ((reason: string) => void) | null = null;
   const backend = {
     importAvailable: true,
     save: async () => null, state: async () => null,
     capture: () => { calls.capture++; return new Promise((r) => open.push(r)); },
+    scan: () => { calls.scan++; return new Promise((r) => open.push(r)); },
     drop: () => { calls.drop++; },
     cleared: (cb: (reason: string) => void) => { listener = cb; return () => { listener = null; }; },
   };
   return { backend, calls, settle: (r: unknown) => open.shift()!(r), clear: (reason: string) => listener?.(reason), listening: () => listener !== null };
 }
-const SHOT = { ok: true, label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, cells: null, notice: NOTICE };
+const SHOT = { ok: true, label: "Game window, 14:05:09", image: PNG, width: 1600, height: 1200, suggestions: false, notice: NOTICE };
 
 /** KeysPageProvider without React: its reducer, and its two effects (flow.open after every change; listen / left) */
 function host(page = M.MOCK_PAGE) {
@@ -377,6 +446,79 @@ test("flow: a stale result never reaches a new dialog; a refusal -> its error; c
   assert.equal(h.calls.drop, 1);                                               // the bot cleared it: no drop needed
 });
 
+test("C-9 flow: a scannable picture waits for the scan ('scan' busy), then the review; nothing is applied or ticked uncertain", async () => {
+  const h = host();
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
+  assert.equal(h.calls.scan, 1);
+  assert.deepEqual([h.s.importing!.step, h.s.importing!.busy, h.s.importing!.picture], ["source", "scan", null]);
+  h.settle({ ok: true, cells: M.MOCK_SCAN }); await flush();
+  const im = h.s.importing!;
+  assert.deepEqual([im.step, im.busy, im.picture!.image], ["review", null, PNG]);
+  assert.ok(im.review!.rows.every((r) => r.status !== "check" || !r.ticked));
+  assert.ok(im.review!.roles.every((r) => !r.use));
+  assert.ok(K.sameKeys(h.s.draft, M.MOCK_SAVED));                              // nothing applied before Apply
+});
+
+test("C-9 flow: no scan data, a picture the bot cannot scan or a backend without scan -> Level 1 with the bot's notice", async () => {
+  for (const [page, shot] of [[{ ...M.MOCK_PAGE, suggestions: false }, { ...SHOT, suggestions: true }], [M.MOCK_PAGE, SHOT]] as const) {
+    const h = host(page);
+    h.dispatch({ type: "import/open" });
+    h.flow.picture("game");
+    h.settle(shot); await flush();
+    assert.equal(h.calls.scan, 0);
+    assert.deepEqual([h.s.importing!.step, h.s.importing!.notice], ["level1", shot.notice]);
+  }
+  const h = host();
+  delete (h.backend as { scan?: unknown }).scan;
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
+  assert.equal(h.s.importing!.step, "level1");
+});
+
+test("C-9 flow: a failed scan is Level 1 with its notice; a scan answered after Cancel, a clear or a newer picture is not shown", async () => {
+  const h = host();
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
+  h.settle({ ok: false, notice: "The key settings window was not found." }); await flush();
+  assert.deepEqual([h.s.importing!.step, h.s.importing!.notice, h.s.importing!.review], ["level1", "The key settings window was not found.", null]);
+  // Cancel while scanning: the picture is dropped (the bot cancels its scan); the late answer is not shown
+  h.dispatch({ type: "import/cancel" });
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
+  const drops = h.calls.drop;
+  h.dispatch({ type: "import/cancel" });
+  assert.equal(h.calls.drop, drops + 1);
+  h.settle({ ok: true, cells: M.MOCK_SCAN }); await flush();
+  assert.equal(h.s.importing, null);
+  // the bot cleared the picture while scanning: back to 'Choose the picture'; the late answer changes nothing
+  h.dispatch({ type: "import/open" });
+  h.flow.picture("game");
+  h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
+  h.dispatch({ type: "import/cleared", reason: "map" });
+  assert.deepEqual([h.s.importing!.step, h.s.importing!.busy, h.s.importing!.picture], ["source", null, null]);
+  assert.equal(h.s.importing!.cleared, P.clearedText("map"));
+  h.settle({ ok: true, cells: M.MOCK_SCAN }); await flush();
+  assert.deepEqual([h.s.importing!.step, h.s.importing!.review], ["source", null]);
+  // a newer picture while the first is scanned: only the newer one's scan counts
+  h.flow.picture("game");
+  h.settle({ ...SHOT, suggestions: true, notice: null }); await flush();         // picture 1 -> scanning
+  h.flow.picture("game");                                                       // a newer request
+  h.settle({ ok: true, cells: M.MOCK_SCAN }); await flush();                   // picture 1's scan: stale
+  assert.equal(h.s.importing!.review, null);
+  // a rejected scan promise: Level 1 with the page's own notice
+  const g = host();
+  (g.backend as { scan: () => Promise<never> }).scan = () => Promise.reject(new Error("bridge gone"));
+  g.dispatch({ type: "import/open" });
+  g.flow.picture("game");
+  g.settle({ ...SHOT, suggestions: true, notice: null }); await flush();
+  assert.deepEqual([g.s.importing!.step, g.s.importing!.notice], ["level1", F.SCAN_FAILED]);
+});
+
 test("the provider drives the flow: one per backend, open() after every change, listen() and left() in one effect; Apply / Cancel only dispatch", () => {
   const store = fs.readFileSync(new URL("../src/features/keyboard-mapping/state/keysPageStore.tsx", import.meta.url), "utf8");
   assert.match(store, /const flow = useMemo\(\(\) => createImportFlow\(backend, dispatch, \(\) => ref\.current\), \[backend\]\);/);
@@ -438,6 +580,9 @@ test("render: the cleared text at 'Choose the picture'; refusals as '<title>: <r
   assert.match(text(dialogOf(c["km import, game refused"])), /No game picture: stop farming first\./);
   const busy = dec(dialogOf(c["km import, busy game"]));
   assert.match(busy, /aria-busy="true"[^>]*>.*Taking the picture…/);
+  const scanning = dec(dialogOf(c["km import, scanning"]));                         // C-9: the bot reads the keys
+  assert.match(scanning, /aria-busy="true"[^>]*>.*Reading the keys…/);
+  assert.match(scanning, /<button[^>]*disabled[^>]*class="km-source"|<button[^>]*class="km-source"[^>]*disabled/);
   const foot = busy.slice(busy.indexOf("ds-dialog__foot"));
   assert.match(foot, /<button[^>]*>(<[^>]+>)*Cancel/);
   // (the footer starts with the emergency stop since 2026-12-09: the Cancel button itself is checked)

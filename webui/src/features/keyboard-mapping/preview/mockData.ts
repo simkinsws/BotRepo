@@ -8,7 +8,7 @@ import { type KeyDraft, type KeyRules, type StoredKeys, draftOf } from "../state
 import { MOCK_CATALOG } from "./mockCatalog";
 import { KEYS } from "../state/keyboardLayout";
 import type { ScanCell } from "../state/keysImport";
-import type { KeysBackend, KeysPageData, PictureResult } from "../state/keysPage";
+import type { KeysBackend, KeysPageData, PictureResult, ScanOutcome } from "../state/keysPage";
 import { type Received, type SaveArgs, type WireLayout, encodeItems, parseSaveArgs } from "../state/wire";
 import { type ReadBack, type SaveReply, nextRev } from "../state/saveKeys";
 
@@ -157,18 +157,24 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
 export type MockPicture = "ok" | "not-found";
 /** one of the bot's refusal reasons, as Python sends it (C-7 contract) */
 export const GAME_NOT_CONNECTED = "the bot has no current game picture";
-/** the bot's Level 1 notices (msbot/ui/keys_commands.py): no suggestions for this client yet; the window not found */
+/** the bot's Level 1 notices (msbot/ui/keys_commands.py NOTICE / SCAN_NOTICES): no suggestions for this client yet; the
+    window not found */
 export const LEVEL1_NOTICE = "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture.";
-export const NOT_FOUND_NOTICE = "The key settings window was not found in the picture. Keep the whole window visible and uncovered, then choose another picture - or choose each key's item yourself.";
+export const NOT_FOUND_NOTICE = "The key settings window was not found in the picture. Open it in the game, keep it fully visible and uncovered, and take the picture again - or choose each key's item yourself.";
 /** the label as Python words it (C-7 contract) */
 export const MOCK_GAME_LABEL = "Game window, 14:05:09 (mock picture)";
 
-/** a mock picture: no image (the preview's frame shows its stand-in, preview/MockPicture.tsx) */
-export function mockPicture(page: KeysPageData, mode: MockPicture): PictureResult {
+/** a mock picture: no image (the preview's frame shows its stand-in, preview/MockPicture.tsx); scannable where the page
+    offers suggestions */
+export function mockPicture(page: KeysPageData): PictureResult {
   if (!page.connected) return { ok: false, error: GAME_NOT_CONNECTED };
-  return mode === "not-found" ? { ok: true, label: MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: null, notice: NOT_FOUND_NOTICE }
-    : { ok: true, label: MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: MOCK_SCAN, notice: null };
+  return { ok: true, label: MOCK_GAME_LABEL, image: null, width: 800, height: 600, suggestions: page.suggestions,
+    notice: page.suggestions ? null : LEVEL1_NOTICE };
 }
+
+/** the mock scan of that picture: the mock cells, or the window not found */
+export const mockScan = (mode: MockPicture): ScanOutcome =>
+  (mode === "not-found" ? { ok: false, notice: NOT_FOUND_NOTICE } : { ok: true, cells: MOCK_SCAN });
 
 const wait = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
 
@@ -188,7 +194,8 @@ export function createMockBackend(opts: { save: () => MockSave; picture: () => M
       return r.reply;
     },
     async state(timeoutMs) { const r = next; await wait(r === null ? timeoutMs : 400); next = stored; return r; },
-    async capture() { await wait(500); return mockPicture(opts.page(), opts.picture()); },
+    async capture() { await wait(500); return mockPicture(opts.page()); },
+    async scan() { await wait(700); return mockScan(opts.picture()); },
     drop() { /* the mock holds no picture */ },
     cleared() { return () => undefined; },   // the mock never clears one
   };
