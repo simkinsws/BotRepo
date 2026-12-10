@@ -18,8 +18,8 @@ Notes: one line per key, "<key>: <item name>" | "<key>: empty" | "<key>: ?" (an 
   starts a comment. <key> = a layout code (KeyQ, Digit1, ControlLeft, F12, ...) or an alias in KEY_ALIASES; anything
   else is an error (never guessed). Keys the notes do not name are not scored; a key the notes name but the scan data
   has no cell for is scored as not reported (not covered / not Empty).
-An E or N picture identical (SHA-256) to a T picture of the manifest or to the T picture the data was cut from (scan.json
-  `source`) stops the run: the template source is never evaluated as if unseen.
+An E or N picture identical (SHA-256) to a T picture of the manifest or to a T picture the data was cut from (scan.json
+  `sources`) stops the run: the template source is never evaluated as if unseen.
 
 PRE-REGISTERED rules (fixed before any owner picture is seen; RULES_VERSION):
 - an item name matches the catalog's non-retired items of the client by exact name after case folding and collapsing
@@ -167,15 +167,17 @@ def sha256(path):
 
 
 def data_hashes(folder):
-    """{file name: SHA-256} of a scan data folder's scan.json and every picture it names (anchor, empty, source)."""
+    """({file name: SHA-256} of a scan data folder's scan.json and every picture in it that it names (anchor, empty,
+    mask), {the SHA-256 of each T picture the data was cut from (scan.json `sources`)})."""
     folder = Path(folder)
     doc = json.loads((folder / "scan.json").read_bytes().decode("utf-8"))
     out = {"scan.json": sha256(folder / "scan.json")}
-    for k in ("anchor", "empty", "source"):
+    for k in ("anchor", "empty", "mask"):
         rec = doc.get(k)
         if isinstance(rec, dict) and isinstance(rec.get("file"), str) and (folder / rec["file"]).is_file():
             out[rec["file"]] = sha256(folder / rec["file"])
-    return out, (doc.get("source") or {}).get("sha256")
+    src = doc.get("sources") if isinstance(doc.get("sources"), list) else []
+    return out, {r["sha256"] for r in src if isinstance(r, dict) and isinstance(r.get("sha256"), str)}
 
 
 def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=None, clock=time.perf_counter,
@@ -198,11 +200,11 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
     kinds = {x.id: x.kind for x in catalog.items}
     if tp is None:
         tp = KS.templates(data.pack, data.thresholds["mask_alpha"], data.client)
-    files, source = data_hashes(folder) if folder is not None else ({}, None)
+    files, sources = data_hashes(folder) if folder is not None else ({}, set())
     t_hashes = {sha256(manifest.parent / s["file"]) for s in doc["shots"]
                 if isinstance(s, dict) and s.get("set") == "T" and isinstance(s.get("file"), str)
                 and (manifest.parent / s["file"]).is_file()}
-    t_hashes |= {source} if isinstance(source, str) else set()
+    t_hashes |= sources
     ids, shots, representative = set(), [], True
     for i, s in enumerate(doc["shots"]):
         if not isinstance(s, dict) or not isinstance(s.get("id"), str) or s.get("set") not in ("T", "E", "N") \

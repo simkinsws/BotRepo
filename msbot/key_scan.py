@@ -11,28 +11,39 @@ Generic code, per-client reference DATA (never per-client code):
     cell's box in the empty reference shows that key empty;
   - empty {file, sha256}: a window-sized picture whose `empty` cells are the empty-cell references (required: a cell
     without one is never Found);
+  - mask {file, sha256} (optional): a window-sized black / white picture; white pixels (the keys' drawn labels) are
+    never compared - fixed to the cell while the icon slides;
+  - count {y, h, folders, provisional} (optional, PROVISIONAL): the stack-count band, rows y .. y + h - 1 of every cell
+    over its full width, never compared for a picture of one of the pack `folders` (consumables carry a count there);
+  - sources [{file, sha256}] (optional): the pictures the data was cut from (never evaluated as unseen: km_scan_eval);
   - thresholds: every one PROVISIONAL until the D-4 gate (tools/km_scan_eval.py) measured it on the owner's pictures.
   No data for a client (or data that fails a check) = no suggestions ("unavailable"); Level 1 is unaffected.
 
-GAME IMAGES (owner O-3 / O-4, 2026-12-10): the anchor and the empty reference are cut from the owner's lab screenshots
-of the game. They are NOT in the release bundle (release_build/bundle_manifest.py takes keys/catalog.json,
-keys/layout.json and keys/icons/** only), so an installed build has no suggestions until the owner's INV-46
-distribution decision adds them. The item pictures are the catalog's icon pack (character_keys, C-6).
+GAME IMAGES (owner O-3 / O-4, 2026-12-10): the anchor, the empty reference and the mask are cut from the owner's lab
+screenshots of the game (tools/km_cut_scan_data.py). They are NOT in the release bundle (release_build/bundle_manifest.py
+takes keys/catalog.json, keys/layout.json and keys/icons/** only), so an installed build has no suggestions until the
+owner's INV-46 distribution decision adds them. The item pictures are the catalog's icon pack (character_keys, C-6).
 
 Per cell, never guessed (O-2: identical icons are ALWAYS Check):
 - each picture is cut to the bounding box of its opaque pixels (alpha >= mask_alpha); pictures whose cut-outs are
   identical form ONE group (several items: never found), whatever their canvas sizes;
-- a shortlist: the `shortlist` groups whose colours best agree with the cell's foreground (its pixels that differ from
-  the empty reference by more than diff_px; without one, all its pixels) - a colour histogram, placement-free; then each
-  shortlisted group's opaque pixels are compared with the picture at every placement within the cell box +- search_px
-  (OpenCV's masked TM_SQDIFF through perception.matching.score_map; similarity = 1 - rms / 255). A group left off the
-  shortlist is never named: at worst the cell is Check. Groups scoring exactly as the last shortlisted one are compared
-  too (up to `shortlist` more). No Found when a shortlisted group could not be compared (larger than the searched
-  region; its items are offered) or an equal-scoring group was still left off;
-- found {item}: the best group scores >= found_score, beats every other group by found_margin, names exactly ONE
-  selectable item, has >= min_pixels opaque pixels, and the cell has an empty reference that it explains (at most
-  max_unexplained of the cell's pixels differ from the empty cell by more than diff_px outside the icon's footprint);
-- empty: the cell equals its empty reference (rms <= empty_rms) and no group reaches check_score;
+- the compared pixels: a group's opaque pixels, less the data mask and (for a counted picture) the count band;
+- a shortlist: the `shortlist` groups whose colours best agree with the cell's foreground (its compared pixels that
+  differ from the empty reference by more than diff_px; without one, all of them; for a counted picture, less the
+  band) - a colour histogram, placement-free; then each shortlisted group is compared with the picture at every
+  placement within the cell box +- search_px (similarity = 1 - rms / 255 over the pixels compared there; without a
+  mask or band, OpenCV's masked TM_SQDIFF through perception.matching.score_map, else an exact float64 sum). A group
+  left off the shortlist is never named: at worst the cell is Check. Groups scoring exactly as the last shortlisted one
+  are compared too (up to `shortlist` more). No Found when a shortlisted group could not be compared (larger than the
+  searched region; its items are offered) or an equal-scoring group was still left off;
+- O-2 under the mask: groups whose compared pixels are identical score exactly alike; groups tied with the best are
+  ONE group (all their items offered, never Found);
+- found {item}: the best group (alone) scores >= found_score, beats every other group by found_margin, names exactly
+  ONE selectable item, compares >= min_pixels pixels, and the cell has an empty reference that it explains (at most
+  max_unexplained of the cell's compared pixels differ from the empty cell by more than diff_px outside the icon's
+  footprint);
+- empty: the cell equals its empty reference (rms over the compared pixels <= empty_rms) and no group reaches
+  check_score;
 - check {candidates}: everything else; candidates = the items of the groups within check_band of the best and
   >= check_score (the best group's items always all listed), [] = no catalog icon matched.
 """
@@ -58,6 +69,7 @@ log = logging.getLogger("msbot.keys.scan")
 SCHEMA = "keyscan.1"
 CLIENT_RULE = re.compile(r"[a-z][a-z0-9_]{0,23}")
 FILE_RULE = re.compile(r"[a-z0-9_]{1,40}\.png")
+FOLDER_RULE = re.compile(r"[a-z0-9_]{1,24}")         # an icon pack folder ("consume")
 MAX_PICTURE_BYTES = 4 * 1024 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
 RESERVED = "F12"                    # the emergency stop: a cell may show it, the review never applies it
@@ -71,6 +83,7 @@ THRESHOLDS = {
     "empty_rms": (float, 0.0, 255.0), "diff_px": (int, 0, 255), "max_unexplained": (float, 0.0, 1.0),
 }
 LEVELS = 8                          # colour histogram: 8 levels per channel (512 bins)
+MARGIN = 8                          # Cell.excl reaches this far around the cell (the largest search_px)
 
 
 class Cancelled(Exception):
@@ -89,6 +102,17 @@ class Cell:
     w: int
     h: int
     empty: object = None            # the empty reference of this cell (h x w x 3 uint8) or None
+    excl: object = None             # bool (h + 2 MARGIN) x (w + 2 MARGIN): the data mask around the cell (True = never
+                                    # compared: the key's drawn label), or None (no mask)
+
+
+@dataclass(frozen=True)
+class Count:
+    """The stack-count band (PROVISIONAL): rows y .. y + h - 1 of every cell, its full width, are never compared for a
+    picture from one of `folders` (the pack's consumable pictures: the game draws their count there)."""
+    y: int
+    h: int
+    folders: frozenset
 
 
 @dataclass(frozen=True)
@@ -102,6 +126,7 @@ class ScanData:
     cells: tuple
     thresholds: dict
     provisional: str
+    count: object = None            # Count or None
 
 
 @dataclass(frozen=True)
@@ -114,6 +139,7 @@ class Group:
     foot: object                    # bool (alpha > 0 in any member): the pixels the icon covers, ...
     pixels: int
     foot_at: tuple = (0, 0)         # ... its top-left (y, x) relative to bgr's (<= 0: soft edges outside the box)
+    folders: frozenset = frozenset()    # the pack folders of its pictures ("consume", "skill", ...)
 
 
 @dataclass(frozen=True)
@@ -172,6 +198,19 @@ def data_problems(doc, codes=None):
     if not isinstance(e, dict) or not _file_rec(e):
         out.append("empty {file, sha256} missing or malformed: without it nothing is ever Found")
         e = None
+    m = doc.get("mask")
+    if m is not None and (not isinstance(m, dict) or not _file_rec(m)):
+        out.append("mask {file, sha256} malformed")
+    c = doc.get("count")
+    if c is not None and not (isinstance(c, dict) and _int(c.get("y"), 0, 63) and _int(c.get("h"), 1, 64)
+                              and isinstance(c.get("folders"), list) and c["folders"]
+                              and all(isinstance(f, str) and FOLDER_RULE.fullmatch(f) for f in c["folders"])
+                              and isinstance(c.get("provisional"), str) and c["provisional"].strip()):
+        out.append("count {y (0-63), h (1-64), folders, provisional} malformed")
+    src = doc.get("sources")
+    if src is not None and not (isinstance(src, list) and src
+                                and all(isinstance(r, dict) and _file_rec(r) for r in src)):
+        out.append("sources [{file, sha256}] malformed")
     cells = doc.get("cells")
     if not isinstance(cells, list) or not cells:
         out.append("cells missing")
@@ -267,11 +306,31 @@ def load_from(folder, codes=None):
     if float(anchor.std()) < 4.0:
         raise ScanDataError(f"{a['file']}: the anchor has too little detail to locate the window")
     empty = _picture(folder, doc["empty"], win)
+    excl = None
+    if doc.get("mask") is not None:
+        img = _picture(folder, doc["mask"], win)
+        if not np.isin(img, (0, 255)).all() or (img.max(2) != img.min(2)).any():
+            raise ScanDataError(f"{doc['mask']['file']}: a mask is black (compared) and white (left out) only")
+        excl = img[:, :, 0] > 0
     cells = tuple(Cell(c["code"], c["x"], c["y"], c["w"], c["h"],
                        np.ascontiguousarray(empty[c["y"]:c["y"] + c["h"], c["x"]:c["x"] + c["w"]])
-                       if c.get("empty") is True else None) for c in doc["cells"])
+                       if c.get("empty") is True else None, _around(excl, c)) for c in doc["cells"])
+    cnt = doc.get("count")
+    count = None if cnt is None else Count(cnt["y"], cnt["h"], frozenset(cnt["folders"]))
     return ScanData(doc["client"], doc["version"], doc["pack"], win, anchor, (a["x"], a["y"]), cells,
-                    dict(doc["thresholds"]), doc["provisional"])
+                    dict(doc["thresholds"]), doc["provisional"], count)
+
+
+def _around(excl, c):
+    """The window mask cut to the cell +- MARGIN (outside the window: compared), or None."""
+    if excl is None:
+        return None
+    out = np.zeros((c["h"] + 2 * MARGIN, c["w"] + 2 * MARGIN), bool)
+    y0, x0 = c["y"] - MARGIN, c["x"] - MARGIN
+    ya, xa = max(0, y0), max(0, x0)
+    yb, xb = min(excl.shape[0], c["y"] + c["h"] + MARGIN), min(excl.shape[1], c["x"] + c["w"] + MARGIN)
+    out[ya - y0:yb - y0, xa - x0:xb - x0] = excl[ya:yb, xa:xb]
+    return out
 
 
 def data_folder(client):
@@ -343,13 +402,14 @@ def build_templates(pack, mask_alpha, client=None, catalog=None, icons_root=None
             g = groups[at[k]]
             g["items"] += users.get(key, [])
             g["foot"], g["foot_at"] = _union(g["foot"], g["foot_at"], foot, foot_at)
+            g["folders"].add(key.split("/")[0])
         else:
             at[k] = len(groups)
             groups.append({"items": list(users.get(key, [])), "bgr": bgr, "mask": mask, "foot": foot,
-                           "foot_at": foot_at, "pixels": int(sel.sum())})
+                           "foot_at": foot_at, "pixels": int(sel.sum()), "folders": {key.split("/")[0]}})
     order = {x.id: i for i, x in enumerate(catalog.items)}
     out = tuple(Group(tuple(sorted(dict.fromkeys(g["items"]), key=order.get)), g["bgr"], g["mask"], g["foot"],
-                      g["pixels"], g["foot_at"]) for g in groups)
+                      g["pixels"], g["foot_at"], frozenset(g["folders"])) for g in groups)
     hist = np.stack([_hist(g.bgr, g.mask > 0) for g in out]) if out else np.zeros((0, LEVELS ** 3), np.float32)
     return Templates(out, hist, hist.sum(1))
 
@@ -368,6 +428,13 @@ def _union(a, a_at, b, b_at):
     for f, (fy, fx) in ((a, a_at), (b, b_at)):
         out[fy - y0:fy - y0 + f.shape[0], fx - x0:fx - x0 + f.shape[1]] |= f
     return out, (y0, x0)
+
+
+def _agree(own, fg, tp):
+    """Each group's colour agreement with the foreground `fg` of the cell picture `own` (_shortlist)."""
+    hc = _hist(own, fg)
+    common = np.minimum(tp.hist, hc[None, :]).sum(1)
+    return common / np.maximum(tp.mass, 1.0) + common / max(float(hc.sum()), 1.0)
 
 
 def _hist(bgr, sel):
@@ -419,20 +486,32 @@ def _similarity(ssd, pixels):
     return 1.0 - float(np.sqrt(max(float(ssd), 0.0) / (3.0 * pixels))) / 255.0
 
 
-def _shortlist(own, cell, tp, th):
+def _shortlist(own, cell, tp, th, keep=None, band=None, counted=None):
     """(indexes, tied): the `shortlist` groups whose colours best agree with the cell's foreground (the share of the
     group's opaque pixels whose colour the foreground holds plus the share of the foreground the group's colours hold).
     Groups scoring exactly as the last one taken are taken too (equal colours, different pictures: the exact comparison
-    decides), up to `shortlist` more; tied = equals still left off beyond that (no Found)."""
+    decides), up to `shortlist` more; tied = equals still left off beyond that (no Found). keep: the cell's pixels the
+    data mask leaves compared (None: all). band / counted: the cell's pixels outside the count band and the groups it
+    applies to; those are ranked apart (`shortlist` of them, on the foreground less the band, as they are compared), so
+    neither kind can crowd the other out."""
     if cell.empty is not None and own.shape == cell.empty.shape:
         fg = np.abs(own.astype(np.int16) - cell.empty.astype(np.int16)).max(2) > th["diff_px"]
     else:
         fg = np.ones(own.shape[:2], bool)
-    hc = _hist(own, fg)
-    common = np.minimum(tp.hist, hc[None, :]).sum(1)
-    score = common / np.maximum(tp.mass, 1.0) + common / max(float(hc.sum()), 1.0)
-    order = np.argsort(-score, kind="stable")
-    n = min(th["shortlist"], len(order))
+    if keep is not None:
+        fg &= keep
+    if band is None or counted is None or not counted.any():
+        return _take(_agree(own, fg, tp), np.arange(len(tp.groups)), th["shortlist"])
+    a, ta = _take(_agree(own, fg, tp), np.nonzero(~counted)[0], th["shortlist"])
+    b, tb = _take(_agree(own, fg & band, tp), np.nonzero(counted)[0], th["shortlist"])
+    return np.concatenate([a, b]), ta or tb
+
+
+def _take(score, among, n):
+    """(indexes, tied): the n best of the groups `among` by score, with those scoring exactly as the last one taken (up
+    to n more); tied = equals still left off."""
+    order = among[np.argsort(-score[among], kind="stable")]
+    n = min(n, len(order))
     cap = min(2 * n, len(order))
     while n < cap and score[order[n]] == score[order[n - 1]]:
         n += 1
@@ -440,68 +519,141 @@ def _shortlist(own, cell, tp, th):
 
 
 def _exact(region, g):
-    """(similarity, (y, x)) of one group by OpenCV's masked TM_SQDIFF (matching.score_map)."""
+    """(similarity, (y, x), pixels) of one group by OpenCV's masked TM_SQDIFF (matching.score_map): no data mask."""
     s = matching.score_map(region, g.bgr, cv2.TM_SQDIFF, mask=None if g.pixels == g.mask.size else g.mask)
     lo, _, (x, y), _ = cv2.minMaxLoc(s)
-    return _similarity(lo, g.pixels), (y, x)
+    return _similarity(lo, g.pixels), (y, x), g.pixels
 
 
-def scan_cell(picture, box, cell, tp, th, cancel=None):
-    """The wire dict of one cell (module docstring). `box`: the window's (x, y, w, h) in the picture."""
+class _Planes:
+    """One searched region under a mask fixed to the CELL (the data mask, the count band), where the icon slides: the
+    squared difference over the pixels both the icon's opaque mask and `keep` select, at every placement. Exact on 8-bit
+    pictures (float64 sums of integers): equal compared pixels give exactly equal results. Built once per cell and
+    keep."""
+
+    def __init__(self, region, keep):
+        k = keep.astype(np.float64)
+        i = region.astype(np.float64)
+        self._p = np.concatenate([(k * (i * i).sum(2))[:, :, None], k[:, :, None] * i, k[:, :, None]], 2)
+
+    def compare(self, g):
+        """(similarity, (y, x), pixels) at the best placement (the most similar; the first in row order); pixels = the
+        pixels compared there (0: similarity 0)."""
+        h, w = g.mask.shape
+        v = np.lib.stride_tricks.sliding_window_view(self._p, (h, w), axis=(0, 1))       # P, Q, 5, h, w (a view)
+        m = (g.mask > 0).astype(np.float64)
+        t = g.bgr.astype(np.float64).transpose(2, 0, 1) * m
+        ssd = np.einsum("pqchw,chw->pq", v, np.concatenate([m[None], -2.0 * t, (t * t).sum(0)[None]]))
+        n = np.einsum("pqhw,hw->pq", v[:, :, 4], m)
+        sim = np.where(n > 0, 1.0 - np.sqrt(np.maximum(ssd, 0.0) / (3.0 * np.maximum(n, 1.0))) / 255.0, 0.0)
+        i = int(np.argmax(sim))
+        return float(sim.flat[i]), divmod(i, sim.shape[1]), int(n.flat[i])
+
+
+def scan_cell(picture, box, cell, tp, th, cancel=None, count=None):
+    """The wire dict of one cell (module docstring). `box`: the window's (x, y, w, h) in the picture; count: the data's
+    Count or None."""
     sp = th["search_px"]
     cx, cy = box[0] + cell.x, box[1] + cell.y
     x0, y0 = max(0, cx - sp), max(0, cy - sp)
     region = picture[y0:min(picture.shape[0], cy + cell.h + sp), x0:min(picture.shape[1], cx + cell.w + sp)]
     own = picture[cy:cy + cell.h, cx:cx + cell.w]
+    rh, rw = region.shape[:2]
+    oy, ox = cy - y0, cx - x0                             # the cell in the region
+    base = None if cell.excl is None else \
+        ~cell.excl[y0 - cy + MARGIN:y0 - cy + MARGIN + rh, x0 - cx + MARGIN:x0 - cx + MARGIN + rw]
+    band = None
+    if count is not None:
+        band = np.ones((rh, rw), bool)
+        band[max(0, oy + count.y):max(0, oy + count.y + count.h)] = False
+    planes = {}
+
+    def keep_of(t):
+        if band is not None and t.folders & count.folders:
+            return True, band if base is None else base & band
+        return False, base
+
+    def compare(t):
+        counted, k = keep_of(t)
+        if k is None:
+            return _exact(region, t)
+        if counted not in planes:
+            planes[counted] = _Planes(region, k)
+        return planes[counted].compare(t)
+
+    own_keep = None if base is None else base[oy:oy + cell.h, ox:ox + cell.w]
+    counted = None if band is None else np.fromiter((bool(t.folders & count.folders) for t in tp.groups), bool,
+                                                    len(tp.groups))
     exact, skipped = [], []
-    short, tied = _shortlist(own, cell, tp, th)
+    short, tied = _shortlist(own, cell, tp, th, own_keep, None if band is None else band[oy:oy + cell.h, ox:ox + cell.w],
+                             counted)
     for i, g in enumerate(short):
         if cancel is not None and i % 8 == 0 and cancel():
             raise Cancelled()
         t = tp.groups[g]
-        if t.bgr.shape[0] <= region.shape[0] and t.bgr.shape[1] <= region.shape[1]:
-            exact.append((*_exact(region, t), int(g)))
+        if t.bgr.shape[0] <= rh and t.bgr.shape[1] <= rw:
+            exact.append((*compare(t), int(g)))
         else:
             skipped.append(int(g))                        # not compared: it can be neither ruled out nor named
     exact.sort(key=lambda e: -e[0])
-    best = exact[0] if exact else (0.0, (0, 0), None)
-    second = exact[1][0] if len(exact) > 1 else 0.0
-    empty_like = (cell.empty is not None and own.shape == cell.empty.shape and float(
-        np.sqrt(np.mean((own.astype(np.float32) - cell.empty.astype(np.float32)) ** 2))) <= th["empty_rms"])
+    best = exact[0] if exact else (0.0, (0, 0), 0, None)
+    # O-2 under the mask: groups whose compared pixels are identical score exactly alike - ONE group, never Found
+    same = [e for e in exact if e[0] == best[0]] if exact else []
+    second = exact[len(same)][0] if len(exact) > len(same) else 0.0
+    empty_like = cell.empty is not None and own.shape == cell.empty.shape and _rms(own, cell.empty, own_keep) <= \
+        th["empty_rms"]
     if empty_like and best[0] < th["check_score"]:
         return {"code": cell.code, "status": "empty"}
-    g = tp.groups[best[2]] if best[2] is not None else None
-    if (g is not None and not empty_like and not skipped and not tied and best[0] >= th["found_score"]
-            and best[0] - second >= th["found_margin"] and len(g.items) == 1 and g.pixels >= th["min_pixels"]
-            and _explained(own, cell, g, (y0 + best[1][0] - cy, x0 + best[1][1] - cx), th)):
-        return {"code": cell.code, "status": "found", "item": g.items[0]}
+    g = tp.groups[best[3]] if best[3] is not None else None
+    if (g is not None and not empty_like and not skipped and not tied and len(same) == 1
+            and best[0] >= th["found_score"] and best[0] - second >= th["found_margin"] and len(g.items) == 1
+            and best[2] >= th["min_pixels"]):
+        k = keep_of(g)[1]
+        at = (y0 + best[1][0] - cy, x0 + best[1][1] - cx)
+        if _explained(own, cell, g, at, th, None if k is None else k[oy:oy + cell.h, ox:ox + cell.w]):
+            return {"code": cell.code, "status": "found", "item": g.items[0]}
     cands, keep = [], 0
     if g is not None and best[0] >= th["check_score"]:
-        cands += g.items                                  # an identical-picture group: every member, never one
-        keep = len(g.items)
-        for s, _, j in exact[1:]:
-            if s >= th["check_score"] and s >= best[0] - th["check_band"]:
-                cands += tp.groups[j].items
+        for e in same:                                    # identical pictures: every member, never one
+            cands += tp.groups[e[3]].items
+        keep = len(cands)
+        for e in exact[len(same):]:
+            if e[0] >= th["check_score"] and e[0] >= best[0] - th["check_band"]:
+                cands += tp.groups[e[3]].items
     for j in skipped:                                     # not compared: offered, never ruled out
         cands += tp.groups[j].items
     cands = list(dict.fromkeys(cands))[:max(th["max_candidates"], keep)]
     return {"code": cell.code, "status": "check", "candidates": cands}
 
 
-def _explained(own, cell, g, at, th):
+def _rms(a, b, keep=None):
+    """The rms difference of two same-sized BGR pictures over the kept pixels (None: all; none kept: infinite)."""
+    d = (a.astype(np.float32) - b.astype(np.float32)) ** 2
+    if keep is not None:
+        if not keep.any():
+            return float("inf")
+        d = d[keep]
+    return float(np.sqrt(np.mean(d)))
+
+
+def _explained(own, cell, g, at, th, keep=None):
     """False without the cell's empty reference (B (review): Found needs it); else True when at most max_unexplained of
-    the cell's pixels differ from the empty cell by more than diff_px outside the footprint of the icon placed at `at`
-    (y, x of its cut-out relative to the cell)."""
+    the cell's compared pixels (`keep`; None: all) differ from the empty cell by more than diff_px outside the footprint
+    of the icon placed at `at` (y, x of its cut-out relative to the cell)."""
     if cell.empty is None or own.shape != cell.empty.shape:
         return False
     diff = np.abs(own.astype(np.int16) - cell.empty.astype(np.int16)).max(2) > th["diff_px"]
+    total = diff.size
+    if keep is not None:
+        diff &= keep
+        total = int(keep.sum())
     cover = np.zeros(diff.shape, bool)
     y, x = at[0] + g.foot_at[0], at[1] + g.foot_at[1]
     h, w = g.foot.shape
     ya, xa, yb, xb = max(0, y), max(0, x), min(diff.shape[0], y + h), min(diff.shape[1], x + w)
     if ya < yb and xa < xb:
         cover[ya:yb, xa:xb] = g.foot[ya - y:yb - y, xa - x:xb - x]
-    return float((diff & ~cover).mean()) <= th["max_unexplained"]
+    return total > 0 and float((diff & ~cover).sum()) <= th["max_unexplained"] * total
 
 
 def scan(picture, data, tp=None, cancel=None, clock=time.monotonic):
@@ -520,5 +672,5 @@ def scan(picture, data, tp=None, cancel=None, clock=time.monotonic):
     for c in data.cells:
         if cancel is not None and cancel():
             raise Cancelled()
-        cells.append(scan_cell(picture, box, c, tp, data.thresholds, cancel))
+        cells.append(scan_cell(picture, box, c, tp, data.thresholds, cancel, data.count))
     return ScanResult("done", tuple(cells), box, score, int((clock() - t0) * 1000))

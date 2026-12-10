@@ -83,13 +83,13 @@ class _Tmp(unittest.TestCase):
         self.t = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.t, True)
 
-    def write_data(self, folder, d=None, anchor=None, empty=None):
+    def write_data(self, folder, d=None, anchor=None, empty=None, mask=None):
         folder.mkdir(parents=True, exist_ok=True)
         win = window_picture()
         anchor = win[0:20, 0:60] if anchor is None else anchor
         empty = win if empty is None else empty
         d = doc() if d is None else d
-        for k, img in (("anchor", anchor), ("empty", empty)):
+        for k, img in (("anchor", anchor), ("empty", empty), ("mask", mask)):
             if d.get(k):
                 data = png(img)
                 (folder / d[k]["file"]).write_bytes(data)
@@ -102,6 +102,9 @@ class _Tmp(unittest.TestCase):
 class TestData(_Tmp):
     def test_a_valid_document_has_no_problem(self):
         self.assertEqual(KS.data_problems(doc(), CODES), [])
+        full = doc(mask={"file": "mask.png", "sha256": "0" * 64}, sources=[{"file": "shot1.png", "sha256": "0" * 64}],
+                   count={"y": 19, "h": 11, "folders": ["consume"], "provisional": "one sample"})
+        self.assertEqual(KS.data_problems(full, CODES), [])
 
     def test_each_problem_is_named(self):
         cases = [
@@ -124,6 +127,13 @@ class TestData(_Tmp):
             (dict(thresholds=dict(TH, search_px=2.5)), "search_px"),
             (dict(thresholds=dict(TH, guess=1)), "unknown thresholds"),
             (dict(thresholds=dict(TH, check_score=0.97)), "check_score is above"),
+            (dict(mask={"file": "m.png"}), "mask"),
+            (dict(count={"y": 19, "h": 11, "folders": ["consume"]}), "count"),
+            (dict(count={"y": 19, "h": 0, "folders": ["consume"], "provisional": "x"}), "count"),
+            (dict(count={"y": 19, "h": 11, "folders": [], "provisional": "x"}), "count"),
+            (dict(count={"y": 19, "h": 11, "folders": ["Consume/"], "provisional": "x"}), "count"),
+            (dict(sources=[]), "sources"),
+            (dict(sources=[{"file": "shot1.png"}]), "sources"),
         ]
         for over, word in cases:
             bad = KS.data_problems(doc(**over), CODES)
@@ -414,6 +424,139 @@ class TestNoGuessAcrossTheShortlist(_Tmp):
             else:
                 self.assertEqual(c["status"], "check", shortlist)         # equals still left off: never Found
                 self.assertIn("t0", c["candidates"])
+
+
+LABEL = (slice(4, 15), slice(4, 15))                # a drawn key label in the cell (rows, columns)
+
+
+def label(win, x, y):
+    """Draw a red key label with a white outline into the cell at (x, y), as the game does on every slot."""
+    win[y + 3:y + 16, x + 3:x + 16] = (255, 255, 255)
+    win[y + 4:y + 15, x + 4:x + 15] = (34, 34, 255)
+
+
+def label_mask():
+    """The window mask of the labels of every slot: the label +- 1 px (white = never compared)."""
+    m = np.zeros((WIN[1], WIN[0]), np.uint8)
+    for _, x, y in SLOTS:
+        m[y + 3:y + 16, x + 3:x + 16] = 255
+    return m
+
+
+class TestMasks(_Tmp):
+    """The data mask (the key's drawn label, fixed to the cell while the icon slides), the stack-count band (consumable
+    pictures only) and O-2 under the mask: icons identical on the compared pixels are ONE group, always Check."""
+
+    def setUp(self):
+        super().setUp()
+        self.a, self.b = icon(3, 32, 32), icon(4, 32, 32)
+        self.a_twin = self.a.copy()                               # differs from 'a' ONLY under the label
+        self.a_twin[6:12, 6:12, :3] = 255 - self.a_twin[6:12, 6:12, :3]
+        self.potion = icon(8, 30, 27)
+        make_pack(self.t / "icons", {"skill/a": self.a, "skill/b": self.b, "skill/twin": self.a_twin,
+                                     "consume/p": self.potion})
+        self.catalog = CK.Catalog("t.1", (item(1, "a", "skill/a"), item(2, "b", "skill/b"), item(3, "twin", "skill/twin"),
+                                          item(4, "potion", "consume/p")), "")
+        self.tp = KS.build_templates("testpack", TH["mask_alpha"], "testc", self.catalog, self.t / "icons")
+
+    def data(self, mask=True, count=True, **over):
+        empty = window_picture()
+        for _, x, y in SLOTS:
+            label(empty, x, y)
+        d = doc(**over)
+        if mask:
+            d["mask"] = {"file": "mask.png", "sha256": ""}
+        if count:
+            d["count"] = {"y": 19, "h": 11, "folders": ["consume"], "provisional": "test"}
+        name = f"d{len(list(self.t.iterdir()))}"
+        self.write_data(self.t / name, d, anchor=empty[0:20, 0:60], empty=empty, mask=label_mask() if mask else None)
+        return KS.load_from(self.t / name, CODES)
+
+    def scan(self, data, draws, digits=()):
+        pic = np.random.default_rng(11).integers(0, 60, (600, 800, 3)).astype(np.uint8)
+        win = window_picture()
+        for code, a in draws.items():
+            _, x, y = next(s for s in SLOTS if s[0] == code)
+            draw(win, a, x, y)
+        for code in digits:                                       # a stack count over rows 20-28 of the cell
+            _, x, y = next(s for s in SLOTS if s[0] == code)
+            win[y + 20:y + 29, x + 9:x + 24] = 0
+            win[y + 22:y + 27, x + 11:x + 22] = 255
+        for _, x, y in SLOTS:
+            label(win, x, y)
+        pic[200:200 + WIN[1], 300:300 + WIN[0]] = win
+        r = KS.scan(pic, data, self.tp)
+        self.assertEqual(r.status, "done")
+        return {c["code"]: c for c in r.cells}
+
+    def test_the_mask_is_loaded_and_checked(self):
+        d = self.data()
+        c = d.cells[0]
+        self.assertEqual(c.excl.shape, (CELL + 2 * KS.MARGIN, CELL + 2 * KS.MARGIN))
+        m = KS.MARGIN
+        self.assertTrue(c.excl[m + 3:m + 16, m + 3:m + 16].all())
+        self.assertEqual(int(c.excl.sum()), 13 * 13)
+        self.assertEqual(d.count, KS.Count(19, 11, frozenset({"consume"})))
+        grey = label_mask()
+        grey[0, 0] = 128
+        dd = doc(mask={"file": "mask.png", "sha256": ""})
+        self.write_data(self.t / "grey", dd, mask=grey)
+        with self.assertRaisesRegex(KS.ScanDataError, "black .* and white"):
+            KS.load_from(self.t / "grey", CODES)
+        self.assertIsNone(self.data(mask=False).cells[0].excl)
+
+    def test_a_label_over_the_icon_is_left_out(self):
+        with_mask = self.scan(self.data(), {"KeyS": self.b})
+        self.assertEqual(with_mask["KeyS"], {"code": "KeyS", "status": "found", "item": "b"})
+        self.assertEqual(with_mask["KeyG"], {"code": "KeyG", "status": "empty"})
+        without = self.scan(self.data(mask=False), {"KeyS": self.b})
+        self.assertEqual(without["KeyS"]["status"], "check")             # the label spoils the comparison: no guess
+
+    def test_icons_identical_under_the_mask_are_one_group(self):
+        """O-2 recomputed under the mask: 'a' and 'twin' differ only under the label -> Check with both."""
+        c = self.scan(self.data(), {"KeyA": self.a, "KeyD": self.a_twin})
+        for code in ("KeyA", "KeyD"):
+            self.assertEqual(c[code]["status"], "check", code)
+            self.assertEqual(set(c[code]["candidates"][:2]), {"a", "twin"}, code)
+        alone = self.scan(self.data(), {"KeyA": self.b})                  # control: 'b' has no twin under the mask
+        self.assertEqual(alone["KeyA"], {"code": "KeyA", "status": "found", "item": "b"})
+        self.assertEqual(len([g for g in self.tp.groups if set(g.items) & {"a", "twin"}]), 2)   # two pictures
+
+    def test_the_count_band_only_for_consumable_pictures(self):
+        c = self.scan(self.data(), {"KeyA": self.potion, "KeyS": self.b}, digits=("KeyA", "KeyS"))
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "found", "item": "potion"})
+        self.assertEqual(c["KeyS"]["status"], "check")                   # a skill picture: its count rows compared
+        no_band = self.scan(self.data(count=False), {"KeyA": self.potion}, digits=("KeyA",))
+        self.assertEqual(no_band["KeyA"]["status"], "check")
+
+    def test_too_few_compared_pixels_is_never_found(self):
+        data = self.data()
+        data = KS.ScanData(**{**data.__dict__, "thresholds": dict(data.thresholds, min_pixels=32 * 32 - 13 * 13 + 1)})
+        self.assertEqual(self.scan(data, {"KeyS": self.b})["KeyS"], {"code": "KeyS", "status": "check",
+                                                                    "candidates": ["b"]})
+
+    def test_the_masked_comparison_is_exact(self):
+        """_Planes against a direct sum at every placement; with nothing left out it equals OpenCV's masked TM_SQDIFF."""
+        r = np.random.default_rng(5)
+        region = r.integers(0, 256, (38, 40, 3)).astype(np.uint8)
+        keep = r.random((38, 40)) > 0.3
+        for g in self.tp.groups:
+            h, w = g.mask.shape
+            sims = np.zeros((39 - h, 41 - w))
+            for y in range(39 - h):
+                for x in range(41 - w):
+                    m = keep[y:y + h, x:x + w] & (g.mask > 0)
+                    d = region[y:y + h, x:x + w].astype(np.float64) - g.bgr
+                    sims[y, x] = 1 - np.sqrt((d[m] ** 2).sum() / (3 * m.sum())) / 255
+            s, at, n = KS._Planes(region, keep).compare(g)
+            self.assertAlmostEqual(s, sims.max(), places=12)
+            self.assertEqual(at, tuple(int(v) for v in np.unravel_index(np.argmax(sims), sims.shape)))
+            y, x = at
+            self.assertEqual(n, int((keep[y:y + h, x:x + w] & (g.mask > 0)).sum()))
+            s2, at2, n2 = KS._Planes(region, np.ones((38, 40), bool)).compare(g)
+            s3, at3, n3 = KS._exact(region, g)
+            self.assertAlmostEqual(s2, s3, places=4)
+            self.assertEqual((at2, n2), (at3, n3))
 
 
 class TestRealPack(unittest.TestCase):

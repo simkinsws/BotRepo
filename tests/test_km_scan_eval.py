@@ -126,8 +126,9 @@ class TestHarness(TS._Scan):
         same = {"id": "e9", "set": "E", "file": "t1.png", "notes": "t1.txt"}
         with self.assertRaisesRegex(EV.EvalError, "same file as a T picture"):
             self.run_eval([t, same])
-        # the data's own source picture (scan.json `source`), even when the manifest does not list it
-        d = TS.doc(source={"file": "t_source.png", "sha256": EV.sha256(self.d / "t1.png")})
+        # a picture the data was cut from (scan.json `sources`), even when the manifest does not list it
+        d = TS.doc(sources=[{"file": "shot9.png", "sha256": "0" * 64},
+                            {"file": "shot1.png", "sha256": EV.sha256(self.d / "t1.png")}])
         self.write_data(self.t / "data2", d)
         with self.assertRaisesRegex(EV.EvalError, "same file as a T picture"):
             self.run_eval([same], folder=self.t / "data2")
