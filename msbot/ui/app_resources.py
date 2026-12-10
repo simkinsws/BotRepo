@@ -9,8 +9,11 @@ the game client and the key-release guard process are not counted.
 How (Windows only; elsewhere every reading is "not available"):
 - one Toolhelp32 process snapshot per sample (the same ctypes code as msbot/stage_profile.py: _process_api,
   _ProcessEntry), then each process of the app is opened ONLY with PROCESS_QUERY_LIMITED_INFORMATION for
-  GetProcessTimes and K32GetProcessMemoryInfo and closed at once. Read-only; a process that cannot be opened is left
-  out. No psutil, no new dependency;
+  GetProcessTimes and K32GetProcessMemoryInfo and closed at once. Read-only. A process that has ENDED since the
+  snapshot (OpenProcess: no such process, or its exit code is set) is left out. A LIVE app process that cannot be
+  opened or read is still listed, without figures: the RAM figure is then not available (review fix: never a partial
+  sum); its CPU time cannot be counted (the CPU figure covers the processes that could be read). No psutil, no new
+  dependency;
 - CPU % = the increase of (user + kernel) CPU time of those processes / the wall time between two samples / the logical
   processors (os.cpu_count()) x 100: the Task Manager convention, so 100 % = every logical processor busy. A process
   counts only between two samples it was seen in, by (pid, creation time): one first seen in a sample counts from the
@@ -26,8 +29,8 @@ How (Windows only; elsewhere every reading is "not available"):
   pages (DLLs, shared sections, the file cache) are not private, so nothing is counted twice across the processes.
   Committed memory that is not in RAM (paged out, or reserved and never touched) is not counted: that is "Commit size",
   the figure shown up to 0.1.5 (PrivateUsage), which is always >= this one. Bytes / 2**20 = MiB (Task Manager writes
-  it as "MB"). Where Windows does not fill PrivateWorkingSetSize (an older version) or a process's memory cannot be
-  read, the RAM figure is NOT AVAILABLE: no other counter is shown in its place, and no partial sum is shown;
+  it as "MB"). Where Windows does not fill PrivateWorkingSetSize (an older version), or a live app process cannot be
+  opened or read, the RAM figure is NOT AVAILABLE: no other counter is shown in its place, and no partial sum is shown;
 
 When: a ResourceSampler runs ONE background thread ("dashboard-resources"), and only while it is switched on (the
 Dashboard's resource card is mounted and the page visible: dash.resources, msbot/ui/dashboard_commands.py). It samples
@@ -59,6 +62,8 @@ class _MemoryCounters(ctypes.Structure):
 
 
 _UNSET = ctypes.c_size_t(-1).value   # PrivateWorkingSetSize before the call: still this afterwards = not filled in
+_STILL_ACTIVE = 259                  # GetExitCodeProcess of a process that has not ended
+_NO_SUCH_PROCESS = 87                # OpenProcess's last error (ERROR_INVALID_PARAMETER) for a pid that no longer exists
 
 
 _MEM_API = []                    # [kernel32] once K32GetProcessMemoryInfo has its signature
@@ -72,15 +77,20 @@ def _api():
     if not _MEM_API:
         f = k.K32GetProcessMemoryInfo
         f.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MemoryCounters), ctypes.c_uint32]; f.restype = ctypes.c_int
+        g = k.GetExitCodeProcess
+        g.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]; g.restype = ctypes.c_int
         _MEM_API.append(k)
     return _MEM_API[0]
 
 
 def app_processes(root=None, exe_name=WEBENGINE_EXE):
     """[(pid, creation time, CPU seconds (user + kernel), private working set bytes or None)] of the app process `root`
-    (default: this process) and every live `exe_name` process below it (a child, or a child of a counted child, created after its
-    parent: a reused parent pid never adds a stranger). None where it cannot be read at all (not Windows, the snapshot
-    failed, this process itself unreadable). Read-only, fail-soft: it never raises."""
+    (default: this process) and every live `exe_name` process below it (a child, or a child of a counted child, created
+    after its parent: a reused parent pid never adds a stranger). A live child that cannot be opened or read is listed
+    as (pid, None, None, None): no RAM figure then (its creation time cannot be checked either, so the fail-safe side is
+    "not available", never a partial sum); its own children are not walked. A child that has ended is left out. None
+    where it cannot be read at all (not Windows, the snapshot failed, this process itself unreadable). Read-only,
+    fail-soft: it never raises."""
     try:
         k = _api()
         if k is None:
@@ -102,7 +112,7 @@ def app_processes(root=None, exe_name=WEBENGINE_EXE):
         finally:
             k.CloseHandle(ctypes.c_void_p(snap))
         root_row = _read(k, me)
-        if root_row is None:
+        if root_row is None or root_row is _UNREADABLE:
             return None
         out, todo, seen = [root_row], [root_row], {me}
         while todo:
@@ -112,24 +122,35 @@ def app_processes(root=None, exe_name=WEBENGINE_EXE):
                     continue
                 seen.add(cp)
                 row = _read(k, cp)
-                if row is not None and row[1] >= parent[1]:   # created after its parent: not a reused parent pid
+                if row is None:                               # ended since the snapshot: left out
+                    continue
+                if row is _UNREADABLE:                        # live but unreadable: listed without figures
+                    out.append((cp, None, None, None))
+                elif row[1] >= parent[1]:                     # created after its parent: not a reused parent pid
                     out.append(row); todo.append(row)
         return out
     except Exception:
         return None
 
 
+_UNREADABLE = object()          # _read(): the process is there, but it could not be opened or read
+
+
 def _read(k, pid):
     """(pid, creation time, CPU s, private working set bytes or None) of one process, opened with the limited query
-    right only and closed at once; None when it cannot be opened or its times cannot be read. The memory is None when
+    right only and closed at once. None: it has ENDED (OpenProcess: no such process, or its exit code is set).
+    _UNREADABLE: it could not be opened (any other refusal) or its times could not be read. The memory is None when
     Windows refuses the call or does not fill PrivateWorkingSetSize (the module text: not available, no substitute)."""
     h = k.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, int(pid))
     if not h:
-        return None
+        return None if ctypes.get_last_error() == _NO_SUCH_PROCESS else _UNREADABLE
     try:
+        code = ctypes.c_uint32(_STILL_ACTIVE)
+        if k.GetExitCodeProcess(h, ctypes.byref(code)) and code.value != _STILL_ACTIVE:
+            return None                                       # ended (its handle is still open somewhere)
         c, x, kt, ut = (ctypes.c_uint64() for _ in range(4))
         if not k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
-            return None
+            return _UNREADABLE
         return int(pid), int(c.value), (kt.value + ut.value) * 1e-7, _private_ws(k, h)
     finally:
         k.CloseHandle(ctypes.c_void_p(h))
@@ -163,7 +184,7 @@ class ResourceMeter:
             self._prev = None
             return {"available": False, "cpu_pct": None, "ram_mb": None, "processes": None, "cpus": self.cpus,
                     "reason": "the app's processes could not be read"}
-        cur = {(pid, created): cpu for pid, created, cpu, _ in rows}
+        cur = {(pid, created): cpu for pid, created, cpu, _ in rows if cpu is not None}   # unreadable: no CPU
         cpu_pct = None
         if self._prev is not None and now > self._prev[0]:
             t0, before = self._prev

@@ -19,6 +19,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -151,6 +152,64 @@ class TestRealProcess(unittest.TestCase):
         self.assertIsNone(AR._private_ws(Unfilled(), None))
         self.assertIsNone(AR._private_ws(Refused(), None))
         self.assertNotIn("m.PrivateUsage", (ROOT / "msbot/ui/app_resources.py").read_text(encoding="utf-8"))
+
+    def test_a_live_unreadable_child_makes_ram_not_available_an_ended_one_is_left_out(self):
+        """Review fix (INV-66): a LIVE WebEngine child that cannot be opened (access refused) is listed without figures,
+        so the RAM figure is "not available", never the partial sum of the others; a child that ended after the
+        snapshot (no such process / exit code set) is left out and the figure stays."""
+        class FakeK:                                         # the kernel32 calls app_processes makes, scripted
+            def __init__(self, procs, denied=(), gone=(), ended=()):
+                self.procs, self.denied, self.gone, self.ended, self.i = procs, denied, gone, ended, 0
+
+            def CreateToolhelp32Snapshot(self, flags, pid):
+                return 4242
+
+            def _fill(self, ref):
+                if self.i >= len(self.procs):
+                    return 0
+                e = ref._obj
+                e.th32ProcessID, e.th32ParentProcessID, e.szExeFile = self.procs[self.i]
+                return 1
+
+            def Process32FirstW(self, snap, ref):
+                self.i = 0
+                return self._fill(ref)
+
+            def Process32NextW(self, snap, ref):
+                self.i += 1
+                return self._fill(ref)
+
+            def CloseHandle(self, h):
+                return 1
+
+            def OpenProcess(self, access, inherit, pid):
+                if pid in self.denied or pid in self.gone:
+                    ctypes.set_last_error(5 if pid in self.denied else 87)
+                    return 0
+                return 100000 + pid
+
+            def GetExitCodeProcess(self, h, ref):
+                ref._obj.value = 0 if h - 100000 in self.ended else 259
+                return 1
+
+            def GetProcessTimes(self, h, c, x, kt, ut):
+                c._obj.value, ut._obj.value = 1000 + h - 100000, 10_000_000
+                return 1
+
+            def K32GetProcessMemoryInfo(self, h, ref, cb):
+                m = ref._obj
+                m.WorkingSetSize, m.PrivateWorkingSetSize = 200 * MB, 100 * MB
+                return 1
+
+        tree = [(10, 1, "app.exe"), (11, 10, "QtWebEngineProcess.exe"), (12, 10, "QtWebEngineProcess.exe")]
+        cases = {"all readable": (FakeK(tree), 300, 3), "one ended (gone)": (FakeK(tree, gone=(12,)), 200, 2),
+                 "one ended (exit code)": (FakeK(tree, ended=(12,)), 200, 2),
+                 "one live, access refused": (FakeK(tree, denied=(12,)), None, 3)}
+        for name, (k, ram, n) in cases.items():
+            with mock.patch.object(AR, "_api", lambda k=k: k):
+                rows = AR.app_processes(root=10)
+                r = AR.ResourceMeter(reader=lambda: rows, cpus=1).sample()
+            self.assertEqual((r["available"], r["ram_mb"], r["processes"]), (True, ram, n), name)
 
     def test_only_the_limited_query_right_is_asked_for(self):
         src = (ROOT / "msbot/ui/app_resources.py").read_text(encoding="utf-8")
