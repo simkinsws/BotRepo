@@ -246,7 +246,7 @@ export const EXAMPLES: Record<string, Example> = Object.fromEntries(([
   ["feet_bad_head", false, "At the head: the feet would be read far too high"],
   ["feet_bad_below", false, "Below the feet: monsters on your level look lower"],
   ["name_ok", true, "A box around YOUR name tag under the character"],
-  ["name_bad_whole_character", false, "The whole character: only the eyes would be kept"],
+  ["name_bad_whole_character", false, "The whole character: the box must hold only your name tag, not your body"],
   ["name_bad_below_tag", false, "Below the tag: there is no name text inside"],
   ["hp_ok", true, "Exactly over the red HP bar"],
   ["hp_bad_label_and_numbers", false, "With the HP label and the numbers"],

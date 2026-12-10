@@ -554,3 +554,12 @@ test("INV-71: the Character feet step's monster-height list only in a developmen
   assert.match(feet, /\{details && <div className="ob-row"><span className="ob-meta">\{c\.feet\}<\/span><\/div>\}/);
   assert.equal((ch.match(/\{c\.feet\}/g) ?? []).length, 1, "the list is shown nowhere else in the wizard");
 });
+
+test("INV-72: the name tag examples say what a correct and a wrong name tag box contain; the images are kept", async () => {
+  const { EXAMPLES, PART_EXAMPLES } = await import("../src/screens/onboarding/model.ts");
+  assert.deepEqual(PART_EXAMPLES.name, ["name_ok", "name_bad_whole_character", "name_bad_below_tag"]);
+  assert.equal(EXAMPLES.name_ok.caption, "A box around YOUR name tag under the character");
+  assert.equal(EXAMPLES.name_bad_whole_character.caption, "The whole character: the box must hold only your name tag, not your body");
+  assert.doesNotMatch(src("screens/onboarding/model.ts"), /only the eyes/);
+  for (const id of PART_EXAMPLES.name) assert.ok(readFileSync(new URL(`../public/onboarding/${id}.png`, import.meta.url)).length > 0, id);
+});
