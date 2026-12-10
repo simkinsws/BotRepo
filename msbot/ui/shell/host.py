@@ -41,8 +41,8 @@ ANY_PHASE). ctx is an ExtensionContext:
   in fn is logged, never raised into Qt. Extensions may also run their own QTimer on the UI thread (periodic pushes);
 - ctx.prompts: the msbot.ui.prompts module (info / warning / error / confirm / choice / text_input / notify), answered
   by the page; a question blocks in a nested event loop until it is answered (ask from ctx.later, not in a handler);
-- ctx.window: the React shell window, the owner of a dialog an extension opens (only Keyboard Mapping C-7's file
-  dialog, D-3 (b));
+- ctx.window: the React shell window, the owner of a dialog an extension opens (no extension opens one now: Keyboard
+  Mapping's file dialog, C-7 / D-3 (b), was removed with the From PC source, INV-67, owner 2026-12-10);
 - a handler object's optional map_closed() is called when the open map closes (Change map) and when the shell closes
   (e.g. the keys import drops the picture it holds in RAM).
 The farm start is refused while the account does not allow it, or an extension's screen is open (farm_blocked(): the
@@ -203,8 +203,9 @@ class ExtensionContext:
 
     @property
     def window(self):
-        """The React shell window (the visible customer window): the owner of a dialog an extension opens (Keyboard
-        Mapping C-7's file dialog, D-3 (b): the ONE dialog on the customer path)."""
+        """The React shell window (the visible customer window): the owner of a dialog an extension opens. No extension
+        opens one now (Keyboard Mapping's C-7 file dialog, D-3 (b), was removed with the From PC source: INV-67, owner
+        2026-12-10)."""
         return self._shell
 
     def push(self, channel, payload):

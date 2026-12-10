@@ -6,8 +6,10 @@
    Loading: keys.catalog then keys.state (each answered by its push). Until both arrived the page shows the editor's
    own loading state; a refusal or no answer shows why, with Try again. Every later keys_state push (Python sends one
    after a verified Save, and on every keys.state) refreshes the page data; the stored set itself changes only through
-   the editor's Save flow or "Load the saved keys". Import from the game (C-7) goes through the same real backend:
-   keys.capture / keys.import_file / keys.import_drop and the `keys_import` push; Level 1 only (suggestions are C-9).
+   the editor's Save flow or "Load the saved keys". Import from the game goes through the same real backend:
+   keys.capture / keys.scan / keys.import_drop and the `keys_import` push (C-7 picture + manual mapping; C-9 automatic
+   suggestions, confirmed by the user). The From PC / file source (keys.import_file) is removed (INV-67, owner
+   2026-12-10).
 
    Leaving the screen unmounts the editor: its unsaved draft stays in draftKeeper and comes back when the editor opens
    again, in the page or in the wizard's Keys step (MAJOR-2). Each host is its own keeper owner (N-1): it notes its
