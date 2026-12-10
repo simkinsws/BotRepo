@@ -23,8 +23,15 @@ Rules (owner decisions 2026-12-09; lead brief C-6):
 - Items of another client in the previous catalog are carried over untouched; a new id that collides is an error.
 - The catalog version items.N is bumped only when the item list changes; the pack version icons.N only when its icon
   table changes. Both record the client and the data they were built from.
-- The pack folder holds pack.json and ONLY the PNGs the offered items name, copied byte for byte (SHA-256 and PNG size
-  checked against the source pack); other files in that one folder are removed.
+- The pack folder holds pack.json and ONLY the PNGs the offered items and their aliases name, copied byte for byte
+  (SHA-256 and PNG size checked against the source pack); other files in that one folder are removed.
+- Consolidation (owner, 2026-12-10, catalog cleanup): the offered items of this client with the SAME customer-facing
+  label - name, kind, suggestion and classification certainty all equal - are ONE entry. The lowest n stays offered
+  (the canonical entry); every other one is kept with its n, id, source, art and job, marked retired, with `alias_of`
+  naming the canonical id (several jobs' "Haste", two item ids named "White Potion"). Saved keys and Import resolve an
+  alias to its canonical entry. A provisional retired item with exactly one canonical entry of its name, kind and
+  suggestion becomes its alias too. Never merged: different names (even with identical icons), another kind or
+  suggestion ("Russellon's Potion" potion / other), a certain with an uncertain classification, another client's items.
 """
 import argparse
 import hashlib
@@ -111,7 +118,7 @@ def refresh(x, e, client):
     x = dict(x, name=e["name"], kind=e["product_kind"], suggests=e.get("suggests"), retired=False, source=e["key"],
              art=f"{client}/{e['icon_key']}")
     job = e.get("job")
-    x.pop("job", None); x.pop("confirmed", None)
+    x.pop("job", None); x.pop("confirmed", None); x.pop("alias_of", None)      # consolidate() decides aliases again
     if isinstance(job, dict) and isinstance(job.get("book"), str) and job["book"].strip():
         x["job"] = job["book"]
     if e.get("confidence") != "certain":
@@ -121,8 +128,47 @@ def refresh(x, e, client):
 
 def retire(x):
     x = dict(x, retired=True)
-    x.pop("art", None)
+    x.pop("art", None); x.pop("alias_of", None)
     return x
+
+
+def label(x):
+    """The customer-facing label of an item: equal labels are one entry (consolidate)."""
+    return (x["name"], x["kind"], x.get("suggests"), x.get("confirmed", True))
+
+
+def consolidate(items, client):
+    """(items, rows): this client's offered items with one label become one entry - the lowest n stays offered, the
+    others are retired aliases that keep n, id, source, art and job (`alias_of` = the canonical id); then a provisional
+    retired item (no source) whose name, kind and suggestion name exactly one canonical entry becomes its alias. Other
+    clients' items are never touched."""
+    items = [dict(x) for x in items]
+    groups = {}
+    for x in items:
+        if client in x["clients"] and not x.get("retired") and x.get("source"):
+            groups.setdefault((tuple(x["clients"]),) + label(x), []).append(x)
+    rows = []
+    for key, g in groups.items():
+        if len(g) < 2:
+            continue
+        g.sort(key=lambda x: x["n"])
+        for x in g[1:]:
+            x["retired"], x["alias_of"] = True, g[0]["id"]
+        rows.append({"canonical": g[0]["id"], "name": g[0]["name"], "kind": g[0]["kind"],
+                     "aliases": [x["id"] for x in g[1:]], "jobs": [x.get("job") for x in g]})
+    live = {}
+    for x in items:
+        if client in x["clients"] and not x.get("retired"):
+            live.setdefault((tuple(x["clients"]), x["name"], x["kind"], x.get("suggests")), []).append(x)
+    for x in items:
+        if (client in x["clients"] and x.get("retired") and not x.get("source") and not x.get("alias_of")
+                and x["id"] not in GENERIC_IDS):
+            same = live.get((tuple(x["clients"]), x["name"], x["kind"], x.get("suggests")), [])
+            if len(same) == 1:
+                x["alias_of"] = same[0]["id"]
+                rows.append({"canonical": same[0]["id"], "name": x["name"], "kind": x["kind"], "aliases": [x["id"]],
+                             "jobs": [], "provisional": True})
+    return items, rows
 
 
 def build_items(prev_items, offered, client):
@@ -179,13 +225,13 @@ def build_items(prev_items, offered, client):
 
 
 def check_icons(items, src_pack, pack_dir, client):
-    """{key: (bytes, record)} of every offered item's art from the source pack, each checked."""
+    """{key: (bytes, record)} of every offered item's and alias's art from the source pack, each checked."""
     out = {}
     icons = src_pack.get("icons")
     if not isinstance(icons, dict):
         raise ExportError("the source pack has no icon table")
     for x in items:
-        if x.get("retired") or not x.get("art"):
+        if (x.get("retired") and not x.get("alias_of")) or not x.get("art"):
             continue
         key = x["art"][len(client) + 1:]
         r = icons.get(key)
@@ -204,7 +250,8 @@ def check_icons(items, src_pack, pack_dir, client):
     return out
 
 
-FIELDS = ("n", "id", "name", "kind", "icon", "suggests", "clients", "retired", "source", "art", "job", "confirmed")
+FIELDS = ("n", "id", "name", "kind", "icon", "suggests", "clients", "retired", "source", "art", "job", "confirmed",
+          "alias_of")
 
 
 def dump_catalog(doc):
@@ -236,6 +283,7 @@ def plan(args):
     prev = load_json(prev_path) if prev_path.exists() else {"version": "items.0", "items": []}
     offered, excluded = offered_entries(src)
     items, rows = build_items(prev.get("items", []), offered, client)
+    items, merged = consolidate(items, client)
     icons = check_icons(items, src_pack, pack_dir, client)
     for x in items:                                          # every offered art key is in this pack
         if not x.get("retired") and x.get("art") and x["art"].split("/", 1)[0] == client:
@@ -275,6 +323,7 @@ def plan(args):
         "offered_by_source": count(lambda x: x.get("source", "generic/").split("/")[0]),
         "unconfirmed": sum(1 for x in active if x.get("confirmed") is False),
         "with_art": sum(1 for x in active if x.get("art")), "retired": sum(1 for x in items if x.get("retired")),
+        "aliases": sum(1 for x in items if x.get("alias_of")), "consolidated": merged,
         "new_n": [min((x["n"] for x in items if x["n"] > max([y["n"] for y in prev.get("items", [])], default=0)),
                       default=None), max(x["n"] for x in items)],
         "icon_files": len(icons), "icon_bytes": sum(len(d) for d, _ in icons.values()),

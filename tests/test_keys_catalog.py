@@ -160,8 +160,43 @@ class TestExporterRules(_Source):
         rows = {x["id"]: x["outcome"] for x in r["provisional_mapping"]}
         self.assertEqual(rows["double_stab"], "mapped (was retired)")
         self.assertIn("2 entries named 'Haste'", next(x for x in r["provisional_mapping"] if x["id"] == "haste")["reason"])
+        # catalog cleanup (2026-12-10): one entry per label; the duplicates are retired aliases that keep their data
+        self.assertEqual({i: (x["retired"], x.get("alias_of")) for i, x in by.items() if x.get("alias_of")}, {
+            "consume_2000016": (True, "consume_2000002"), "skill_4201003": (True, "skill_4101004"),
+            "white_potion": (True, "consume_2000002"), "haste": (True, "skill_4101004")})
+        self.assertEqual((by["skill_4201003"]["source"], by["skill_4201003"]["art"]),
+                         ("skill/4201003", "cosmic/skill/4201003"))
+        self.assertEqual((by["consume_2000002"]["retired"], by["skill_4101004"]["retired"]), (False, False))
+        self.assertNotIn("alias_of", by["dark_sight"])            # another kind: a notice, never another item
+        self.assertEqual(r["aliases"], 4)
+        self.assertEqual({(x["canonical"], tuple(x["aliases"])) for x in r["consolidated"]}, {
+            ("consume_2000002", ("consume_2000016",)), ("skill_4101004", ("skill_4201003",)),
+            ("consume_2000002", ("white_potion",)), ("skill_4101004", ("haste",))})
 
-    def test_icons_are_byte_identical_and_only_the_named_ones(self):
+    def test_consolidation_merges_one_label_only(self):
+        """Never merged: another name, kind or suggestion, a certain with an uncertain classification, another client's
+        item (Classic stays separate and untouched)."""
+        prev = json.loads(json.dumps(PREVIOUS))
+        prev["items"].append({"n": 10, "id": "red_potion_c", "name": "Red Potion", "kind": "potion", "icon": "potion-red",
+                              "suggests": "hp_potion", "clients": ["classic"], "retired": False})
+        (self.d / "previous.json").write_text(json.dumps(prev), "utf-8")
+        self.write_source(ENTRIES + [
+            ("consume/2022199", "Russellon's Potion", "potion", None, True, None, True),
+            ("consume/2022225", "Russellon's Potion", "other", None, True, None, True),       # another kind
+            ("consume/2022004", "Song Pyun", "potion", "hp_potion", True, None, True),
+            ("consume/2022100", "Song Pyun", "potion", None, True, None, True),              # another suggestion
+            ("skill/5111004", "Energy Drain", "skill", None, True, "Marauder", True),
+            ("skill/15111001", "Energy Drain", "skill", None, False, "Thunder Breaker", True),  # certain vs uncertain
+            ("consume/2000001", "Orange Potion", "potion", "hp_potion", True, None, True),
+            ("consume/2000013", "Orange Potion for Beginners", "potion", "hp_potion", True, None, True)])  # another name
+        r = self.run_export()
+        doc, by = self.out()
+        self.assertEqual(CK.catalog_problems(doc), [])
+        for i in ("consume_2022199", "consume_2022225", "consume_2022004", "consume_2022100", "skill_5111004",
+                  "skill_15111001", "consume_2000001", "consume_2000013", "red_potion"):
+            self.assertEqual((by[i]["retired"], by[i].get("alias_of")), (False, None), i)
+        self.assertEqual(by["red_potion_c"], prev["items"][9])                    # Classic: carried over untouched
+        self.assertEqual(r["aliases"], 4)                                         # only the four of the base entries
         self.run_export()
         doc, by = self.out()
         pack = json.loads((self.d / "out" / "icons" / "cosmic" / "pack.json").read_text("utf-8"))
@@ -224,7 +259,7 @@ class TestBundledCatalogAndPack(unittest.TestCase):
         doc = json.loads((KEYS / "catalog.json").read_text("utf-8"))
         b = doc["built_from"]["cosmic"]
         self.assertEqual((doc["version"], b["game"], b["source_catalog"], b["pack"]),
-                         ("items.4", "cosmic (v83)", "km-catalog.1", "icons/cosmic"))
+                         ("items.5", "cosmic (v83)", "km-catalog.1", "icons/cosmic"))
         self.assertEqual(set(b["wz_versions"].values()), {83})
         pack = json.loads((KEYS / "icons" / "cosmic" / "pack.json").read_text("utf-8"))
         self.assertEqual((pack["version"], pack["client"], pack["built_from"]["game"], pack["built_from"]["source_pack"]),
@@ -334,7 +369,7 @@ class TestRealExportIsReproducible(unittest.TestCase):
         self.assertEqual(shipped, {name for _, name in icons.values()})
         for key, (data, name) in icons.items():
             self.assertEqual(data, (pdir / name).read_bytes(), key)
-        self.assertEqual((r["offered"], r["with_art"], r["unconfirmed"], r["retired"]), (874, 871, 82, 9))
+        self.assertEqual((r["offered"], r["with_art"], r["unconfirmed"], r["retired"]), (738, 735, 61, 145))
 
 
 if __name__ == "__main__":

@@ -176,7 +176,7 @@ class TestCatalogAndLayout(unittest.TestCase):
         """C-6 (tools/km_catalog_export.py): the 20 provisional entries keep their n, id, name and kind - mapped to the
         ONE offered entry with exactly their name and kind, else retired (kept for their index and name); the generic
         entries stay offered without art. New entries follow from n 21, ids "<source>_<number>", append-only."""
-        self.assertEqual(CAT.version, "items.4")
+        self.assertEqual(CAT.version, "items.5")
         self.assertEqual(CAT.provisional, "")
         self.assertEqual([(x.n, x.id, x.kind, x.suggests, x.retired, x.source) for x in CAT.items[:20]], [
             (1, "attack", "function", "attack", False, "function/52"), (2, "jump", "function", None, False, "function/53"),
@@ -193,10 +193,12 @@ class TestCatalogAndLayout(unittest.TestCase):
             (19, "other_potion", "potion", None, False, None), (20, "elixir", "other", None, True, None)])
         self.assertEqual([x.n for x in CAT.items], list(range(1, len(CAT.items) + 1)))          # append-only, no gap
         offered = [x for x in CAT.items if not x.retired]
-        self.assertEqual((len(CAT.items), len(offered)), (883, 874))        # 871 named source entries + 3 generic
+        # 871 named source entries + 3 generic = 874 before the catalog cleanup (2026-12-10): 136 duplicates of a label
+        # are aliases now, so 735 + 3 generic are offered
+        self.assertEqual((len(CAT.items), len(offered)), (883, 738))
         self.assertTrue(all(x.clients == ("cosmic",) for x in CAT.items))   # built from Cosmic data: Cosmic only
-        self.assertTrue(all(x.art == f"cosmic/{x.source}" for x in offered if x.source))
-        self.assertTrue(all(x.art is None for x in CAT.items if x.retired or x.source is None))
+        self.assertTrue(all(x.art == f"cosmic/{x.source}" for x in CAT.items if x.source and (not x.retired or x.alias_of)))
+        self.assertTrue(all(x.art is None for x in CAT.items if (x.retired and not x.alias_of) or x.source is None))
         self.assertTrue(all(x.id == x.source.replace("/", "_") for x in CAT.items if x.n > 20))
         functions = [x for x in offered if x.kind == "function"]
         self.assertEqual(len(functions), 40)                                # 11 + the 29 the owner named
@@ -205,11 +207,38 @@ class TestCatalogAndLayout(unittest.TestCase):
                          ("Shortcut", "Face Expression 1 (F1)"))
         self.assertEqual(CAT.by_id["red_potion"].name, "Red Potion"); self.assertEqual(CAT.by_n[12].name, "Lucky Seven")
         self.assertEqual((CAT.by_id[LUCKY7].job, CAT.by_id[LUCKY7].confirmed), ("Thief Skills", True))
-        self.assertEqual(sum(1 for x in offered if not x.confirmed), 82)    # uncertain classifications, flagged
+        self.assertEqual(sum(1 for x in offered if not x.confirmed), 61)    # uncertain classifications, flagged
         self.assertEqual(json.loads(json.dumps(CAT.items[0].to_json())),
                          {"n": 1, "id": "attack", "name": "Attack", "kind": "function", "icon": "sword",
                           "suggests": "attack", "clients": ["cosmic"], "retired": False, "source": "function/52",
-                          "job": None, "confirmed": True})
+                          "job": None, "confirmed": True, "alias_of": None})
+
+    def test_the_cleanup_keeps_one_entry_per_label_and_every_id(self):
+        """Catalog cleanup (owner, 2026-12-10): one offered entry per customer-facing label (name, kind, suggestion,
+        certainty); every other id is kept as a retired alias with its source, art and job, and resolves to it."""
+        offered = [x for x in CAT.items if not x.retired]
+        labels = [(x.name, x.kind, x.suggests, x.confirmed) for x in offered]
+        self.assertEqual(len(labels), len(set(labels)))
+        aliases = [x for x in CAT.items if x.alias_of]
+        self.assertEqual((len(aliases), sum(1 for x in aliases if x.source)), (142, 136))
+        for x in aliases:
+            c = CAT.by_id[x.alias_of]
+            self.assertTrue(x.retired and not c.retired and c.alias_of is None, x.id)
+            self.assertEqual((x.name, x.kind, x.suggests, x.clients), (c.name, c.kind, c.suggests, c.clients), x.id)
+            self.assertIs(CAT.canonical(x.id), c)
+        for name, canon, others in (("Haste", HASTE, ["skill_4201003", "skill_14101003", "haste"]),
+                                    ("Lucky Seven", LUCKY7, ["skill_14001004", "lucky_seven"]),
+                                    ("Claw Booster", "skill_4101003", ["skill_14101002", "claw_booster"]),
+                                    ("White Potion", WHITE, ["consume_2000016", "white_potion"])):
+            self.assertEqual([x.id for x in offered if x.name == name], [canon])
+            self.assertEqual(sorted(x.id for x in aliases if x.alias_of == canon), sorted(others))
+        self.assertEqual((CAT.by_id["skill_14101003"].job, CAT.by_id["skill_14101003"].art),
+                         ("Night Walker Guide", "cosmic/skill/14101003"))           # the source data is kept
+        shared = {n for n in (x.name for x in offered) if sum(1 for y in offered if y.name == n) > 1}
+        self.assertEqual(shared, {"Song Pyun", "Han Gwa", "Cookie", "Russellon's Potion", "Sweet Rice Cake",
+                                  "Energy Drain", "Speed Infusion"})   # another kind / suggestion or certainty: kept
+        self.assertEqual(CAT.canonical("gone"), None)
+        self.assertIs(CAT.canonical("npc_chat"), CAT.by_id["npc_chat"])              # a plain retired id: itself
 
     def test_the_checks_catch_a_broken_catalog_or_layout(self):
         good = json.loads((Path(CK.release.resource_path("msbot/assets/keys/catalog.json"))).read_text("utf-8"))
@@ -232,6 +261,19 @@ class TestCatalogAndLayout(unittest.TestCase):
                        lambda d: d["items"][1].update(job=None, confirmed=False)):
             d = json.loads(json.dumps(good)); change(d)
             self.assertEqual(CK.catalog_problems(d), [], d)
+        at = {x["id"]: i for i, x in enumerate(good["items"])}
+        a, c = at["skill_4201003"], at[HASTE]                       # catalog cleanup: an alias and its canonical entry
+        for change in (lambda d: d["items"][a].update(alias_of="nothing"), lambda d: d["items"][a].update(alias_of=5),
+                       lambda d: d["items"][a].update(alias_of="skill_4201003"),               # itself
+                       lambda d: d["items"][a].update(retired=False),                          # an alias is not offered
+                       lambda d: d["items"][c].update(retired=True),                           # its entry is offered
+                       lambda d: d["items"][a].update(alias_of="npc_chat"),                    # a retired one is not
+                       lambda d: d["items"][a].update(alias_of=LUCKY7),                        # another label
+                       lambda d: d["items"][a].update(alias_of="skill_14101003"),              # an alias of an alias
+                       lambda d: d["items"][a].update(suggests="hp_potion"), lambda d: d["items"][a].update(name="Haste II"),
+                       lambda d: d["items"][a].update(clients=["classic"])):                  # never across clients
+            d = json.loads(json.dumps(good)); change(d)
+            self.assertTrue(CK.catalog_problems(d), d)
         lay = {"version": "x", "codes": list(LAY.codes)}
         self.assertEqual(CK.layout_problems(lay), [])
         self.assertTrue(CK.layout_problems({"version": "x", "codes": list(LAY.codes) + ["F12"]}))
@@ -387,7 +429,10 @@ class TestWire(unittest.TestCase):
         for v in (True, 1.0, -1, 10000, "1", None, CAT.items[-1].n + 1, N["lucky_seven"], N["elixir"]):
             it = [0] * 103; it[5] = v
             self.refused(args(items=it), "items")
-        it = [0] * 103; it[0], it[102] = CAT.items[-1].n, 1
+        for v in (N["skill_4201003"], N["skill_14001004"]):           # catalog cleanup: an alias is never sent
+            it = [0] * 103; it[5] = v
+            self.refused(args(items=it), "items")
+        it = [0] * 103; it[0], it[102] = max(x.n for x in CAT.items if not x.retired), 1
         CK.check_args(args(items=it), LAY, CAT)
 
     def test_worst_case_size_is_far_below_the_bridge_limit(self):
@@ -413,12 +458,12 @@ class TestSave(_Root):
         a = args(attack_key="z", hp_potion_key="end", hp_potion_pct=45,
                  items=items(KeyZ=LUCKY7, End="red_potion", AltLeft="jump", KeyH=HASTE))
         out = self.save(a, first_from="map settings 100040000")
-        self.assertEqual(out, {"outcome": "verified", "rev": 1, "layout": "ansi104.1", "catalog": "items.4",
+        self.assertEqual(out, {"outcome": "verified", "rev": 1, "layout": "ansi104.1", "catalog": "items.5",
                                "attack_key": "z", "hp_potion_key": "end", "hp_potion_pct": 45.0, "items": a["items"],
                                "calibration_changed": False})
         self.assertEqual(json.loads(self.path.read_text("utf-8")), {
             "schema": 1, "rev": 1, "saved_at": 1000.0, "attack_key": "z", "hp_potion_key": "end", "hp_potion_pct": 45.0,
-            "layout": "ansi104.1", "catalog": "items.4", "calibration": None, "first_from": "map settings 100040000",
+            "layout": "ansi104.1", "catalog": "items.5", "calibration": None, "first_from": "map settings 100040000",
             "items": {"KeyZ": LUCKY7, "End": "red_potion", "AltLeft": "jump", "KeyH": HASTE}})
         self.assertEqual(CK.roles_in(self.root), CK.Roles("z", "end", 45.0, 1))
         self.assertLess(len(json.dumps(out)), 800)
@@ -433,7 +478,7 @@ class TestSave(_Root):
         s = CK.stored_set(Path(str(self.root)), lay, cat)
         self.assertEqual((s["rev"], s["attack_key"], s["hp_potion_key"], s["hp_potion_pct"]), (1, "x", "", 70.0))
         self.assertEqual(CK.encode(s["items"], lay, cat), a["items"])
-        self.assertEqual((s["layout"], s["catalog"], s["marks"], s["items_unreadable"]), ("ansi104.1", "items.4", {}, False))
+        self.assertEqual((s["layout"], s["catalog"], s["marks"], s["items_unreadable"]), ("ansi104.1", "items.5", {}, False))
 
     def test_every_value_is_read_back_never_a_count(self):
         """A file whose values differ from the intended set - one role, one item, a stamp, the revision - is
@@ -585,7 +630,7 @@ class TestSave(_Root):
             self.assertIn(raw, [q.read_bytes() for q in self.path.parent.glob("keys.json.corrupt-*")])
 
     def test_marks_for_items_the_page_shows_as_notices(self):
-        self.put(doc(items={"KeyA": HASTE, "KeyS": "haste", "KeyD": "gone", "F12": "attack", "Numpad9": "jump"}))
+        self.put(doc(items={"KeyA": HASTE, "KeyS": "elixir", "KeyD": "gone", "F12": "attack", "Numpad9": "jump"}))
         s = CK.stored_set(self.root, LAY, CAT)
         self.assertEqual(s["marks"], {"KeyS": "no_longer_available", "KeyD": "no_longer_available",
                                       "F12": "not_on_this_keyboard"})
@@ -593,20 +638,35 @@ class TestSave(_Root):
         self.assertEqual(sum(1 for n in enc if n), 2)                          # the notices are dropped by the next Save
         CK.check_args(args(base_rev=3, items=enc), LAY, CAT)
 
+    def test_an_alias_label_resolves_to_its_entry(self):
+        """Catalog cleanup (owner, 2026-12-10): a stored duplicate id (another job's Haste, the second White Potion,
+        the provisional 'haste') is its canonical entry on the page - no notice, kept by the next Save as that entry;
+        loading never rewrites the file."""
+        stored = {"KeyA": "skill_14101003", "KeyS": "haste", "KeyD": "consume_2000016", "KeyF": "skill_14001004"}
+        raw = self.put(doc(items=stored))
+        s = CK.stored_set(self.root, LAY, CAT)
+        self.assertEqual((s["items"], s["marks"]), ({"KeyA": HASTE, "KeyS": HASTE, "KeyD": WHITE, "KeyF": LUCKY7}, {}))
+        self.assertEqual(self.path.read_bytes(), raw)
+        enc = CK.encode(stored, LAY, CAT)
+        self.assertEqual(enc, CK.encode(s["items"], LAY, CAT))
+        self.assertEqual({LAY.codes[i]: CAT.by_n[n].id for i, n in enumerate(enc) if n}, s["items"])
+        self.assertEqual(CK.marks(stored, LAY, CAT), {})
+        CK.check_args(args(base_rev=3, items=enc), LAY, CAT)
+
     def test_an_unknown_or_retired_label_is_kept_on_load(self):
         """Owner requirement (C-6, 2026-12-09): every saved label still resolves. An id the loaded catalog does not
         know (another client's catalog, a newer catalog) or a retired one is marked unavailable and KEPT: loading never
         rewrites the file and the item map carries the id unchanged to the page; a retired label keeps its name. Only
         the user's next Save drops it, which the page announces (spec 7.4)."""
-        stored = {"KeyA": "classic_skill_1001", "KeyS": "lucky_seven", "KeyD": LUCKY7, "KeyF": "skill_99999999",
-                  "KeyG": "npc_chat"}
+        stored = {"KeyA": "classic_skill_1001", "KeyS": "dark_sight", "KeyD": LUCKY7, "KeyF": "skill_99999999",
+                  "KeyG": "npc_chat"}               # (an alias resolves instead: test_an_alias_label_resolves_to_its_entry)
         raw = self.put(doc(items=stored, catalog="items.99"))
         s = CK.stored_set(self.root, LAY, CAT)
         self.assertEqual((s["items"], s["catalog"], s["items_unreadable"]), (stored, "items.99", False))
         self.assertEqual(s["marks"], {c: "no_longer_available" for c in ("KeyA", "KeyS", "KeyF", "KeyG")})
         self.assertEqual(CK.roles_in(self.root), CK.Roles("ctrl", "delete", 50.0, 3))   # the run is unaffected
         self.assertEqual(self.path.read_bytes(), raw)                                     # nothing rewritten on load
-        self.assertEqual((CAT.by_id["lucky_seven"].name, CAT.by_id["npc_chat"].name), ("Lucky Seven", "NPC / Chat"))
+        self.assertEqual((CAT.by_id["dark_sight"].name, CAT.by_id["npc_chat"].name), ("Dark Sight", "NPC / Chat"))
         enc = CK.encode(stored, LAY, CAT)
         self.assertEqual({LAY.codes[i]: CAT.by_n[n].id for i, n in enumerate(enc) if n}, {"KeyD": LUCKY7})
 

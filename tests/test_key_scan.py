@@ -2,6 +2,7 @@
 window search and the per-cell decision on SYNTHETIC pictures (no game picture, no window, no input). The owner's
 screenshots and the D-4 gate (tools/km_scan_eval.py) are what measure it; nothing here is evidence of accuracy on the
 game. Identical pictures are ALWAYS Check (owner O-2); nothing is ever applied here."""
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -274,6 +275,22 @@ class TestTemplates(_Scan):
         g = by[("a",)]
         self.assertEqual(g.pixels, 30 * 28 - 3 * 9 - 3)                  # alpha >= mask_alpha only
         self.assertTrue(g.foot[3, 3] and not g.foot[0, 0])               # the soft edge is in the footprint
+
+    def test_an_alias_picture_counts_for_its_canonical_entry(self):
+        """Catalog cleanup (2026-12-10): identical pictures of ONE label are one candidate; an alias's own picture
+        names its entry; an alias of nothing or of a retired entry adds no candidate (its picture still competes)."""
+        alias = lambda x, of: dataclasses.replace(x, alias_of=of)
+        cat = CK.Catalog("t.2", (
+            item(1, "twin_one", "skill/twin1"), alias(item(2, "twin_two", "skill/twin2", retired=True), "twin_one"),
+            item(3, "solo", "skill/solo"), alias(item(4, "old", "skill/old", retired=True), "solo"),
+            alias(item(5, "a", "skill/a", retired=True), "gone"), item(6, "part", "skill/part", retired=True),
+            alias(item(7, "b", "skill/b", retired=True), "part"),
+            alias(item(8, "near_one", "skill/near1", retired=True, clients=("otherc",)), "solo")), "")
+        tp = KS.build_templates("testpack", TH["mask_alpha"], "testc", cat, self.t / "icons")
+        items = [g.items for g in tp.groups]
+        self.assertIn(("twin_one",), items)                              # was ("twin_one", "twin_two"): one label
+        self.assertEqual(items.count(("solo",)), 2)                       # its own picture and its alias's picture
+        self.assertEqual(items.count(()), 5)                              # a, part, b, near1 (other client), near2
 
     def test_a_broken_pack_is_an_error_and_a_broken_icon_is_left_out(self):
         with self.assertRaises(KS.ScanDataError):
@@ -644,12 +661,19 @@ class TestCosmicData(unittest.TestCase):
         self.assertEqual(c["ControlLeft"], {"code": "ControlLeft", "status": "found", "item": "attack"})
         self.assertEqual(c["KeyQ"], {"code": "KeyQ", "status": "found", "item": "red_potion"})      # under its count
         self.assertEqual(c["KeyZ"], {"code": "KeyZ", "status": "found", "item": "red_potion"})      # no count drawn
-        # O-2: Haste (three identical pictures) and White Potion (two) are Check with every member
-        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "check",
-                                     "candidates": ["skill_4101004", "skill_4201003", "skill_14101003"]})
-        self.assertEqual(c["Delete"], {"code": "Delete", "status": "check",
-                                       "candidates": ["consume_2000002", "consume_2000016"]})
-        self.assertEqual(r.counts(), {"found": 3, "check": 2, "empty": 66})
+        # catalog cleanup (2026-12-10): Haste (three jobs' identical pictures) and White Potion (two item ids) are ONE
+        # label each, so they are found as that entry; a genuine twin of two names stays Check (test below)
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "found", "item": "skill_4101004"})
+        self.assertEqual(c["Delete"], {"code": "Delete", "status": "found", "item": "consume_2000002"})
+        self.assertEqual(r.counts(), {"found": 5, "check": 0, "empty": 66})
+
+    def test_identical_pictures_of_different_names_stay_check(self):
+        """Genuine ambiguity is kept: Orange Potion and Orange Potion for Beginners share one picture."""
+        r = self.compose([("KeyQ", "consume/2000001", (3, 2), False)])
+        c = {x["code"]: x for x in r.cells}
+        self.assertEqual(c["KeyQ"]["status"], "check")
+        self.assertEqual({CK.catalog().by_id[i].name for i in c["KeyQ"]["candidates"]},
+                         {"Orange Potion", "Orange Potion for Beginners"})
 
 
 class TestRealPack(unittest.TestCase):
@@ -659,7 +683,8 @@ class TestRealPack(unittest.TestCase):
     def test_the_pack_on_synthetic_cells(self):
         tp = KS.build_templates("cosmic", TH["mask_alpha"], "cosmic")
         multi = [g for g in tp.groups if len(g.items) > 1]
-        self.assertEqual((len(multi), sum(len(g.items) for g in multi)), (100, 296))   # O-2's identical groups
+        # O-2's identical groups of DIFFERENT labels (100 groups / 296 ids before the catalog cleanup of 2026-12-10)
+        self.assertEqual((len(multi), sum(len(g.items) for g in multi)), (42, 117))
         bg = slot_background()
         cell = KS.Cell("KeyA", 0, 0, CELL, CELL, bg)
         pack = KS._Pack(tp)                                               # shared, as scan() shares it

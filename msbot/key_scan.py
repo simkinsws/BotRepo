@@ -367,8 +367,9 @@ def load(client):
 # ------------------------------------------------------------------------------------------ the item pictures
 def build_templates(pack, mask_alpha, client=None, catalog=None, icons_root=None, cancel=None):
     """The pack's pictures grouped by identical opaque pixels, with the selectable catalog items of each group (not
-    retired, for `client` - default: the pack's name - and whose art is in this pack). Pictures that fail their pack
-    checks (character_keys._icon) are left out."""
+    retired, for `client` - default: the pack's name - and whose art is in this pack; an alias's picture counts for its
+    canonical entry, catalog cleanup 2026-12-10). Pictures that fail their pack checks (character_keys._icon) are left
+    out."""
     client = pack if client is None else client
     catalog = CK.catalog() if catalog is None else catalog
     root = Path(release.resource_path("msbot/assets/keys/icons") if icons_root is None else icons_root) / pack
@@ -378,10 +379,14 @@ def build_templates(pack, mask_alpha, client=None, catalog=None, icons_root=None
             raise ValueError("no icon table")
     except Exception as e:
         raise ScanDataError(f"icon pack {pack} is not usable ({type(e).__name__})") from None
-    users = {}
+    users, by_id = {}, {x.id: x for x in catalog.items}
     for x in catalog.items:
-        if x.art and not x.retired and client in x.clients and x.art.startswith(pack + "/"):
-            users.setdefault(x.art[len(pack) + 1:], []).append(x.id)
+        if not (x.art and client in x.clients and x.art.startswith(pack + "/")):
+            continue
+        alias = getattr(x, "alias_of", None)
+        y = x if not x.retired else by_id.get(alias) if alias else None
+        if y is not None and not y.retired and client in y.clients:
+            users.setdefault(x.art[len(pack) + 1:], []).append(y.id)
     groups, at = [], {}
     for i, (key, rec) in enumerate(sorted(icons.items())):
         if cancel is not None and i % 64 == 0 and cancel():

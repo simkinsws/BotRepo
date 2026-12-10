@@ -263,11 +263,12 @@ class Item:
     art: object = None          # C-6: the icon pack key ("cosmic/skill/4001334"); None = the page's generic icon
     job: object = None          # C-6: the in-game skill book title (skills and buffs), for names several jobs share
     confirmed: bool = True      # C-6: False = an uncertain classification (CATALOG_REPORT.md), shown as a label only
+    alias_of: object = None     # catalog cleanup (2026-12-10): a retired duplicate of this canonical id (same label)
 
     def to_json(self):
         return {"n": self.n, "id": self.id, "name": self.name, "kind": self.kind, "icon": self.icon,
                 "suggests": self.suggests, "clients": list(self.clients), "retired": self.retired,
-                "source": self.source, "job": self.job, "confirmed": self.confirmed}
+                "source": self.source, "job": self.job, "confirmed": self.confirmed, "alias_of": self.alias_of}
 
 
 @dataclass(frozen=True)
@@ -283,6 +284,12 @@ class Catalog:
     @functools.cached_property
     def by_id(self):
         return {x.id: x for x in self.items}
+
+    def canonical(self, i):
+        """The entry a stored id stands for: itself, or the canonical entry of an alias (catalog cleanup); None for an
+        unknown id."""
+        x = self.by_id.get(i)
+        return self.by_id.get(x.alias_of) if x is not None and x.alias_of else x
 
 
 @dataclass(frozen=True)
@@ -340,6 +347,17 @@ def catalog_problems(doc):
             out.append(f"item {i!r}: job must be a text")
         if not isinstance(x.get("confirmed", True), bool):
             out.append(f"item {i!r}: confirmed must be true or false")
+    by = {x.get("id"): x for x in doc["items"] if isinstance(x, dict)}
+    for x in by.values():                                # catalog cleanup: an alias names a live entry of its label
+        a = x.get("alias_of")
+        if a is None:
+            continue
+        c = by.get(a) if isinstance(a, str) else None
+        if (c is None or c is x or x.get("retired") is not True or c.get("retired") is not False
+                or c.get("alias_of") is not None
+                or any(x.get(k) != c.get(k) for k in ("name", "kind", "suggests", "clients"))):
+            out.append(f"item {x.get('id')!r}: alias_of {a!r} is not a live entry with the same name, kind, "
+                       "suggestion and clients (and the alias must be retired)")
     return out
 
 
@@ -373,7 +391,8 @@ def catalog():
         raise CharacterKeysError("the bundled item catalog is not usable: " + "; ".join(bad))
     return Catalog(doc["version"], tuple(Item(x["n"], x["id"], x["name"], x["kind"], x["icon"], x["suggests"],
                                               tuple(x["clients"]), x["retired"], x.get("source"), x.get("art"),
-                                              x.get("job"), x.get("confirmed", True)) for x in doc["items"]),
+                                              x.get("job"), x.get("confirmed", True), x.get("alias_of"))
+                                         for x in doc["items"]),
                    str(doc.get("provisional") or ""))
 
 
@@ -558,10 +577,21 @@ def item_map(items, lay, cat):
     return {lay.codes[i]: cat.by_n[n].id for i, n in enumerate(items) if n}
 
 
+def _live(i, cat):
+    """The offered entry a stored id stands for (an alias: its canonical entry), or None."""
+    x = cat.canonical(i) if isinstance(i, str) else None
+    return x if x is not None and not x.retired else None
+
+
 def encode(stored, lay, cat):
-    """The 103 item indexes of a stored {code: id} map (an unknown or retired id, or a foreign code: 0)."""
-    return [cat.by_id[stored[c]].n if c in stored and stored[c] in cat.by_id and not cat.by_id[stored[c]].retired
-            else 0 for c in lay.codes]
+    """The 103 item indexes of a stored {code: id} map (an alias: its canonical entry; an unknown or retired id, or a
+    foreign code: 0)."""
+    return [_live(stored[c], cat).n if c in stored and _live(stored[c], cat) is not None else 0 for c in lay.codes]
+
+
+def resolve(stored, cat):
+    """A stored {code: id} map with every alias replaced by its canonical id (other ids unchanged)."""
+    return {c: (_live(i, cat).id if _live(i, cat) is not None else i) for c, i in stored.items()}
 
 
 def marks(stored, lay, cat):
@@ -570,7 +600,7 @@ def marks(stored, lay, cat):
     for c, i in stored.items():
         if c not in lay.index:
             out[c] = "not_on_this_keyboard"
-        elif i not in cat.by_id or cat.by_id[i].retired:
+        elif _live(i, cat) is None:
             out[c] = "no_longer_available"
     return out
 
@@ -705,6 +735,8 @@ def stored_set(data_root, lay, cat):
         out.update(rev=-1, detail=str(e))
         return out
     items, lay_v, cat_v, _, ok = page_fields(doc)
+    if cat is not None:
+        items = resolve(items, cat)                # catalog cleanup: the page sees an alias as its canonical entry
     out.update(rev=r.rev, attack_key=r.attack_key, hp_potion_key=r.hp_potion_key, hp_potion_pct=r.hp_potion_pct,
                items=items, marks=marks(items, lay, cat) if lay is not None and cat is not None else {},
                items_unreadable=not ok, layout=lay_v, catalog=cat_v,

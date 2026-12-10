@@ -111,11 +111,11 @@ class TestRegistration(_Base):
 class TestCatalog(_Base):
     def test_the_single_source_the_page_encodes_with(self):
         r = self.cmd("keys.catalog"); self.assertTrue(r["ok"], r)
-        self.assertEqual(r["detail"], "catalog sent (ansi104.1, items.4, 871 icons)")  # pushed, never in the reply
+        self.assertEqual(r["detail"], "catalog sent (ansi104.1, items.5, 871 icons)")  # pushed, never in the reply
         p = self.last(KC.CATALOG_CHANNEL)
         self.assertEqual(p["layout"], {"version": "ansi104.1", "codes": list(LAY.codes)})
         self.assertEqual(len(p["layout"]["codes"]), 103); self.assertNotIn("F12", p["layout"]["codes"])
-        self.assertEqual(p["catalog"]["version"], "items.4")
+        self.assertEqual(p["catalog"]["version"], "items.5")
         self.assertEqual([x["id"] for x in p["catalog"]["items"]], [x.id for x in CAT.items])
         self.assertEqual(p["codes"], CK.BACKEND_CODE); self.assertEqual(p["reserved"], ["F12"])
         self.assertEqual(p["attack_label"]["functions"], ["attack"]); self.assertEqual(p["attack_label"]["kinds"], ["skill"])
@@ -143,7 +143,7 @@ class TestCatalog(_Base):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         with mock.patch.object(CK, "icon_art", lambda: CK.load_icon_art(d / "no_icons")):
             r = self.cmd("keys.catalog")
-        self.assertEqual((r["ok"], r["detail"]), (True, "catalog sent (ansi104.1, items.4, 0 icons)"))
+        self.assertEqual((r["ok"], r["detail"]), (True, "catalog sent (ansi104.1, items.5, 0 icons)"))
         items = self.last(KC.CATALOG_CHANNEL)["catalog"]["items"]
         self.assertEqual(([x["id"] for x in items], {x["art"] for x in items}), ([x.id for x in CAT.items], {None}))
 
@@ -233,12 +233,13 @@ class TestState(_Base):
         """Owner requirement (C-6): an id this catalog does not know (another client's or a newer catalog) or a retired
         one is pushed as stored, marked, and the file is not rewritten by keys.state."""
         p = CK.keys_path(self.root); p.parent.mkdir(parents=True)
-        stored = {"KeyA": "classic_skill_1001", "KeyS": "lucky_seven", "KeyD": LUCKY7}
+        stored = {"KeyA": "classic_skill_1001", "KeyS": "dark_sight", "KeyD": LUCKY7, "KeyF": "lucky_seven"}
         p.write_text(json.dumps({"schema": 1, "rev": 2, "attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": 50,
                                  "layout": "ansi104.1", "catalog": "items.99", "items": stored}), "utf-8")
         raw = p.read_bytes()
         s = self.state()
-        self.assertEqual((s["rev"], s["items"]), (2, stored))
+        # catalog cleanup (2026-12-10): an alias ("lucky_seven") reaches the page as its entry, unmarked
+        self.assertEqual((s["rev"], s["items"]), (2, dict(stored, KeyF=LUCKY7)))
         self.assertEqual(s["marks"], {"KeyA": "no_longer_available", "KeyS": "no_longer_available"})
         self.assertEqual(p.read_bytes(), raw)
 
