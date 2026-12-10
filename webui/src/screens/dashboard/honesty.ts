@@ -124,6 +124,14 @@ export function mapSettingsText(snap: Pick<ReceivedSnapshot, "setup">): string {
   return name && name !== UNKNOWN_MAP_ID ? name : UNKNOWN;
 }
 
+/** Settings' "Setup (profile)" row (INV-70, owner 2026-12-10): the legacy setup profile the window holds (the settings
+    page's "profile", msbot/ui/page_data.py: the classic profile's name, its map pack id), named by mapSettingsText's
+    rule: "unknown_map" reads "No farming setup", nothing reads "—", never the raw id "unknown_map". Display only. */
+export function setupProfileText(profile: unknown): string {
+  const name = typeof profile === "string" ? profile.trim() : "";
+  return mapSettingsText({ setup: name ? { id: name, name, unknown: false } : null });
+}
+
 /* ------------------------------------------------------------------------------------------ the sidebar line (G19) */
 /** The sidebar's game line: the Game tile's own value and tone (not "Connected" whenever the capture runs). */
 export function gameFooter(snap: ReceivedSnapshot): { tone: Tone; text: string } {

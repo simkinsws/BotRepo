@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READINESS_MODES, READING_SILENT_MS, ReadinessAsker,
-  SILENT_MS, SILENT_SUB, UNKNOWN, accountSituation, dashSilence, freshness, gameFooter, mapSettingsText, mapText, miniNotes, miniSections, readinessAllowed,
+  SILENT_MS, SILENT_SUB, UNKNOWN, accountSituation, dashSilence, freshness, gameFooter, mapSettingsText, mapText, setupProfileText, miniNotes, miniSections, readinessAllowed,
   NOT_READY_HEADLINE, readinessDelay, readinessExtras, readinessHeadline, readinessKey, readinessReply, readinessShown,
   readinessStatus, readings, shownArea,
   shownTile, updatedText, wizardVerdict, type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
@@ -589,4 +589,17 @@ test("W1 Dashboard: Fix this opens the first blocker's Setup step through onboar
   assert.equal((src.match(/"onboarding\./g) ?? []).length, 1, "one opener, no other onboarding command");
   const hook = readFileSync(new URL("../src/screens/dashboard/use-readiness.ts", import.meta.url), "utf8");
   assert.match(hook, /\.\.\.readinessExtras\(status\.state, key, got\)/);
+});
+
+/* INV-70 addition (coordinator, 2026-12-10): the customer Settings page's display-only "Setup (profile)" row showed the
+   raw legacy setup id (page_data.py settings "profile"), "unknown_map" for HHG II. Same naming rule as the Dashboard. */
+test("Settings 'Setup (profile)': the Dashboard's naming rule; never the raw id 'unknown_map'", () => {
+  assert.equal(setupProfileText("unknown_map"), "No farming setup");
+  assert.equal(setupProfileText(" unknown_map "), "No farming setup");
+  assert.equal(setupProfileText("default"), "default");
+  assert.equal(setupProfileText("henesys_hg1"), "henesys_hg1");
+  for (const none of [null, undefined, "", "   ", 7]) assert.equal(setupProfileText(none), UNKNOWN);
+  const src = readFileSync(new URL("../src/screens/settings.tsx", import.meta.url), "utf8");
+  assert.match(src, /\["Setup \(profile\)", setupProfileText\(d\.profile\)\]/);
+  assert.doesNotMatch(src, /\["Setup \(profile\)", d\.profile\]/);
 });
