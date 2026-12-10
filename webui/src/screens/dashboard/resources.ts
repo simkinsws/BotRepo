@@ -8,6 +8,7 @@
      CPU time: poc_readiness/poc_out/visual_fixes_2026-12-10/resource_check.json (no defect).
    - RAM (INV-66): the sum of their PHYSICAL memory, the private working set: the counter of Task Manager's "Memory"
      column, over the same processes (Details tab: the app's MSFarmBot row + its QtWebEngineProcess rows added up;
+     during a run the frozen build's key-release guard is a SECOND MSFarmBot.exe row (release_guard.command), left out;
      Processes tab: the app's grouped row, which during a run also holds the key-release guard). Shared pages are not counted, so nothing is counted twice. In MiB (2^20 bytes),
      the unit Task Manager writes as "MB". null with a reading available: Windows did not report it for every process
      (an older Windows version or an unreadable process): shown as not available, never replaced by another counter.
@@ -75,8 +76,9 @@ export function memoryText(mib: number): string {
 
 /** What the RAM figure is and where Task Manager shows the same figure (INV-66). */
 export const RAM_WHAT = "Physical memory (private working set)";
-export const RAM_TASK_MANAGER = "Task Manager's Memory column counts the same: the app's row on Processes (during a "
-  + "run it also holds the key-release guard), or MSFarmBot + QtWebEngineProcess rows added up on Details. Its \"MB\" is MiB";
+export const RAM_TASK_MANAGER = "Task Manager's Memory column counts the same. Details tab: add up the app's MSFarmBot "
+  + "row and its QtWebEngineProcess rows; during a run leave out the second MSFarmBot row (the key-release guard). "
+  + "Processes tab: the app's row, which during a run also holds the key-release guard. Its \"MB\" is MiB";
 
 /** The card's text. r null: nothing from the app yet (the card has just asked). */
 export function resourcesView(r: ResourcesState | null): ResourcesView {

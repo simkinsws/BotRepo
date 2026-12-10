@@ -195,7 +195,8 @@ test("System Resources: the app's measured CPU and RAM; 'Measuring...' before tw
 test("System Resources: the RAM figure says what it is, which Task Manager column matches, and MiB", () => {
   assert.equal(RAM_WHAT, "Physical memory (private working set)");
   assert.match(RAM_TASK_MANAGER, /Memory column/); assert.match(RAM_TASK_MANAGER, /Processes/);
-  assert.match(RAM_TASK_MANAGER, /MSFarmBot \+ QtWebEngineProcess rows added up on Details/);
+  assert.match(RAM_TASK_MANAGER, /Details tab: add up the app's MSFarmBot row and its QtWebEngineProcess rows/);
+  assert.match(RAM_TASK_MANAGER, /during a run leave out the second MSFarmBot row \(the key-release guard\)/);
   assert.match(RAM_TASK_MANAGER, /"MB" is MiB/); assert.match(RAM_TASK_MANAGER, /key-release guard/);
   const none = resourcesView(normalizeResources({ on: true, available: true, cpu_pct: 2, ram_mb: null, processes: 3, cpus: 8 }));
   assert.deepEqual([none.cpu, none.ram], ["2.0%", UNKNOWN]);
