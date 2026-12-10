@@ -107,7 +107,7 @@ export function resourcesView(r: ResourcesState | null): ResourcesView {
   const cpus = r.cpus !== null ? `${r.cpus} logical processors` : "the whole processor";
   return {
     cpu: r.cpu_pct === null ? MEASURING : `${r.cpu_pct.toFixed(1)}%`,
-    cpuSub: `Share of all ${cpus}, average of the last ${Math.round(r.interval_s ?? 5)} s`,
+    cpuSub: `Share of all ${cpus}, about a ${Math.round(r.interval_s ?? 5)} s average`,   // between two samples, >= 5 s apart
     cpuBar: r.cpu_pct === null ? null : Math.max(0, Math.min(1, r.cpu_pct / 100)),
     ram: r.ram_mb === null ? "—" : memoryText(r.ram_mb),
     ramSub: r.ram_mb === null ? "Not available: not reported for every app process" : `${RAM_WHAT}, ${procs}`,

@@ -184,7 +184,7 @@ test("System Resources: the app's measured CPU and RAM; 'Measuring...' before tw
   assert.ok(v1.ramSub.length <= 60, "about one line: the Task Manager mapping is in the tooltip");
   assert.equal(v1.note, "Sampled every 5 s while this card is shown");
   const v2 = resourcesView({ ...first!, cpu_pct: 3.25 });
-  assert.equal(v2.cpu, "3.3%"); assert.equal(v2.cpuSub, "Share of all 16 logical processors, average of the last 5 s"); assert.ok(Math.abs(v2.cpuBar! - 0.0325) < 1e-9);
+  assert.equal(v2.cpu, "3.3%"); assert.equal(v2.cpuSub, "Share of all 16 logical processors, about a 5 s average"); assert.ok(Math.abs(v2.cpuBar! - 0.0325) < 1e-9);
   const na = resourcesView(normalizeResources({ on: true, available: false, reason: "the app's processes could not be read" }));
   assert.deepEqual([na.cpu, na.ram, na.cpuSub], [UNKNOWN, UNKNOWN, "Not available: the app's processes could not be read"]);
   assert.equal(resourcesView(normalizeResources({ on: false, available: null })).cpu, MEASURING);
