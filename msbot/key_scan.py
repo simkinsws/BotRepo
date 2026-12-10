@@ -1,0 +1,481 @@
+"""Keyboard Mapping Import, Level 2 (C-9; spec revision 3.3, 9.2 / 9.3; owner decisions 2026-12-10): automatic
+SUGGESTIONS from ONE game-window picture held in RAM. Offline image matching only: no OCR, no training, no dataset, no
+game input, nothing written. Nothing here applies a key: the page shows a review and the user confirms every row.
+
+Generic code, per-client reference DATA (never per-client code):
+  msbot/assets/keys/scan/<client>/scan.json (schema keyscan.1, `data_problems`) and the pictures it names:
+  - window {w, h}: the key settings window's size; anchor {file, sha256, x, y, w, h}: an opaque cut-out of the window
+    (its place in the window) that locates it in the picture (TM_CCOEFF_NORMED, unique by a margin, the whole window
+    inside the picture);
+  - cells [{code, x, y, w, h, empty}]: the key cells in the window (a layout code or F12, each once); `empty` = the
+    cell's box in the empty reference shows that key empty;
+  - empty {file, sha256} (optional): a window-sized picture whose `empty` cells are the empty-cell references;
+  - thresholds: every one PROVISIONAL until the D-4 gate (tools/km_scan_eval.py) measured it on the owner's pictures.
+  No data for a client (or data that fails a check) = no suggestions ("unavailable"); Level 1 is unaffected.
+
+GAME IMAGES (owner O-3 / O-4, 2026-12-10): the anchor and the empty reference are cut from the owner's lab screenshots
+of the game. They are NOT in the release bundle (release_build/bundle_manifest.py takes keys/catalog.json,
+keys/layout.json and keys/icons/** only), so an installed build has no suggestions until the owner's INV-46
+distribution decision adds them. The item pictures are the catalog's icon pack (character_keys, C-6).
+
+Per cell, never guessed (O-2: identical icons are ALWAYS Check):
+- pictures whose opaque pixels (alpha >= mask_alpha) are identical form ONE group (several items: never found);
+- a shortlist: the `shortlist` groups whose colours best agree with the cell's foreground (its pixels that differ from
+  the empty reference by more than diff_px; without one, all its pixels) - a colour histogram, placement-free; then each
+  shortlisted group's opaque pixels are compared with the picture at every placement within the cell box +- search_px
+  (OpenCV's masked TM_SQDIFF through perception.matching.score_map; similarity = 1 - rms / 255). A group left off the
+  shortlist is never named: at worst the cell is Check;
+- found {item}: the best group scores >= found_score, beats every other group by found_margin, names exactly ONE
+  selectable item, has >= min_pixels opaque pixels and - where the cell has an empty reference - explains the cell
+  (at most max_unexplained of its pixels differ from the empty cell by more than diff_px outside the icon);
+- empty: the cell equals its empty reference (rms <= empty_rms) and no group reaches check_score;
+- check {candidates}: everything else; candidates = the items of the groups within check_band of the best and
+  >= check_score (the best group's items always all listed), [] = no catalog icon matched.
+"""
+import functools
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from . import character_keys as CK
+from . import release
+from .perception import matching
+
+log = logging.getLogger("msbot.keys.scan")
+
+SCHEMA = "keyscan.1"
+CLIENT_RULE = re.compile(r"[a-z][a-z0-9_]{0,23}")
+FILE_RULE = re.compile(r"[a-z0-9_]{1,40}\.png")
+MAX_PICTURE_BYTES = 4 * 1024 * 1024
+_PNG = b"\x89PNG\r\n\x1a\n"
+RESERVED = "F12"                    # the emergency stop: a cell may show it, the review never applies it
+# name -> (type, low, high); every value is PROVISIONAL (the data file says so in `provisional`)
+THRESHOLDS = {
+    "anchor_score": (float, 0.0, 1.0), "anchor_margin": (float, 0.0, 1.0),
+    "search_px": (int, 0, 8), "mask_alpha": (int, 1, 255), "min_pixels": (int, 1, 4096),
+    "found_score": (float, 0.0, 1.0), "found_margin": (float, 0.0, 1.0),
+    "check_score": (float, 0.0, 1.0), "check_band": (float, 0.0, 1.0), "max_candidates": (int, 1, 20),
+    "shortlist": (int, 2, 200),
+    "empty_rms": (float, 0.0, 255.0), "diff_px": (int, 0, 255), "max_unexplained": (float, 0.0, 1.0),
+}
+LEVELS = 8                          # colour histogram: 8 levels per channel (512 bins)
+
+
+class Cancelled(Exception):
+    """The caller's cancel() turned true (a newer picture, the picture dropped, the time limit)."""
+
+
+class ScanDataError(ValueError):
+    """The client's reference data is missing or fails a check: no suggestions."""
+
+
+@dataclass(frozen=True)
+class Cell:
+    code: str
+    x: int
+    y: int
+    w: int
+    h: int
+    empty: object = None            # the empty reference of this cell (h x w x 3 uint8) or None
+
+
+@dataclass(frozen=True)
+class ScanData:
+    client: str
+    version: str
+    pack: str
+    window: tuple                   # (w, h)
+    anchor: object                  # h x w x 3 uint8
+    anchor_at: tuple                # (x, y) in the window
+    cells: tuple
+    thresholds: dict
+    provisional: str
+
+
+@dataclass(frozen=True)
+class Group:
+    """Pack pictures with identical opaque pixels (O-2): one or more catalog items (none: a picture no selectable item
+    uses, which still competes)."""
+    items: tuple
+    bgr: object                     # h x w x 3 uint8, transparent pixels 0
+    mask: object                    # h x w uint8 0 / 255 (alpha >= mask_alpha)
+    foot: object                    # h x w bool (alpha > 0 in any member): the pixels the icon covers
+    pixels: int
+
+
+@dataclass(frozen=True)
+class Templates:
+    groups: tuple
+    hist: object                    # (G, 512) float32: each group's opaque-pixel colour histogram
+    mass: object                    # (G,) float32: its opaque pixel count
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    status: str                     # "done" | "not_found" | "cut_off"
+    cells: tuple = ()               # wire dicts: {code, status: found, item} | {code, status: check, candidates} | ...
+    window: object = None           # (x, y, w, h) in the picture
+    anchor_score: float = 0.0
+    ms: int = 0
+
+    def counts(self):
+        out = {"found": 0, "check": 0, "empty": 0}
+        for c in self.cells:
+            out[c["status"]] += 1
+        return out
+
+
+# ------------------------------------------------------------------------------------------ the reference data
+def data_problems(doc, codes=None):
+    """Every problem of a keyscan.1 document (no files read); [] = usable. `codes`: the allowed cell codes (the layout's
+    codes + F12; default: character_keys.layout())."""
+    out = []
+    if not isinstance(doc, dict):
+        return ["not a JSON object"]
+    if codes is None:
+        codes = set(CK.layout().codes) | {RESERVED}
+    if doc.get("schema") != SCHEMA:
+        out.append(f"schema is not {SCHEMA}")
+    for k in ("client", "pack"):
+        if not isinstance(doc.get(k), str) or not CLIENT_RULE.fullmatch(doc[k]):
+            out.append(f"{k} missing or malformed")
+    if not isinstance(doc.get("version"), str) or not doc["version"]:
+        out.append("version missing")
+    if not isinstance(doc.get("provisional"), str) or not doc["provisional"].strip():
+        out.append("provisional missing: every threshold is PROVISIONAL until the D-4 gate measured it")
+    if not isinstance(doc.get("game_image"), str) or not doc["game_image"].strip():
+        out.append("game_image missing: the anchor and empty pictures are game images (INV-46)")
+    win = doc.get("window")
+    ok_win = isinstance(win, dict) and all(_int(win.get(k), 32, 2000) for k in ("w", "h"))
+    if not ok_win:
+        out.append("window {w, h} missing or out of range")
+    a = doc.get("anchor")
+    if not isinstance(a, dict) or not _file_rec(a) or not all(_int(a.get(k), 0, 2000) for k in ("x", "y")) \
+            or not all(_int(a.get(k), 8, 2000) for k in ("w", "h")):
+        out.append("anchor {file, sha256, x, y, w, h} missing or malformed")
+    elif ok_win and (a["x"] + a["w"] > win["w"] or a["y"] + a["h"] > win["h"]):
+        out.append("anchor is not inside the window")
+    e = doc.get("empty")
+    if e is not None and (not isinstance(e, dict) or not _file_rec(e)):
+        out.append("empty {file, sha256} malformed")
+    cells = doc.get("cells")
+    if not isinstance(cells, list) or not cells:
+        out.append("cells missing")
+        cells = []
+    seen = set()
+    for i, c in enumerate(cells):
+        if not isinstance(c, dict) or not all(_int(c.get(k), 0, 2000) for k in ("x", "y")) \
+                or not all(_int(c.get(k), 16, 64) for k in ("w", "h")):
+            out.append(f"cell {i}: x, y, w (16-64), h (16-64) missing or out of range")
+            continue
+        if c.get("code") not in codes:
+            out.append(f"cell {i}: code {c.get('code')!r} is not a layout code or F12")
+        elif c["code"] in seen:
+            out.append(f"cell {i}: code {c['code']} twice")
+        seen.add(c.get("code"))
+        if ok_win and (c["x"] + c["w"] > win["w"] or c["y"] + c["h"] > win["h"]):
+            out.append(f"cell {i}: not inside the window")
+        if "empty" in c and not isinstance(c["empty"], bool):
+            out.append(f"cell {i}: empty is not true / false")
+        if c.get("empty") is True and e is None:
+            out.append(f"cell {i}: empty without an empty picture")
+    th = doc.get("thresholds")
+    if not isinstance(th, dict):
+        out.append("thresholds missing")
+        th = {}
+    for k, (t, lo, hi) in THRESHOLDS.items():
+        v = th.get(k)
+        good = (_int(v, lo, hi) if t is int else
+                isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi)
+        if not good:
+            out.append(f"threshold {k} missing or outside {lo}..{hi}")
+    extra = sorted(set(th) - set(THRESHOLDS))
+    if extra:
+        out.append(f"unknown thresholds {extra}")
+    if not out and th["check_score"] > th["found_score"]:
+        out.append("check_score is above found_score")
+    return out
+
+
+def _int(v, lo, hi):
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def _file_rec(r):
+    return (isinstance(r.get("file"), str) and FILE_RULE.fullmatch(r["file"]) is not None
+            and isinstance(r.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", r["sha256"]) is not None)
+
+
+def _picture(folder, rec, size):
+    """The opaque BGR picture of a data record: a plain file name, at most MAX_PICTURE_BYTES, its SHA-256, a PNG whose
+    size is `size` (w, h) and with no transparent pixel."""
+    try:
+        with open(Path(folder) / rec["file"], "rb") as f:
+            data = f.read(MAX_PICTURE_BYTES + 1)
+    except OSError as e:
+        raise ScanDataError(f"{rec['file']}: cannot be read ({type(e).__name__})") from None
+    if len(data) > MAX_PICTURE_BYTES or hashlib.sha256(data).hexdigest() != rec["sha256"]:
+        raise ScanDataError(f"{rec['file']}: too large or not the recorded file (SHA-256)")
+    if not data.startswith(_PNG) or data[12:16] != b"IHDR" \
+            or (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")) != tuple(size):
+        raise ScanDataError(f"{rec['file']}: not a PNG of {size[0]} x {size[1]}")
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None or img.shape[1::-1] != tuple(size):
+        raise ScanDataError(f"{rec['file']}: could not be decoded")
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    elif img.shape[2] == 4:
+        if (img[:, :, 3] != 255).any():
+            raise ScanDataError(f"{rec['file']}: has transparent pixels")
+        img = np.ascontiguousarray(img[:, :, :3])
+    if img.dtype != np.uint8:
+        raise ScanDataError(f"{rec['file']}: not 8 bits per channel")
+    return img
+
+
+def load_from(folder, codes=None):
+    """The ScanData of one client folder (scan.json + its pictures). Raises ScanDataError with the first problem."""
+    folder = Path(folder)
+    try:
+        doc = json.loads((folder / "scan.json").read_bytes().decode("utf-8"))
+    except FileNotFoundError:
+        raise ScanDataError("no reference data") from None
+    except Exception as e:
+        raise ScanDataError(f"scan.json is not readable JSON ({type(e).__name__})") from None
+    bad = data_problems(doc, codes)
+    if bad:
+        raise ScanDataError("; ".join(bad))
+    win = (doc["window"]["w"], doc["window"]["h"])
+    a = doc["anchor"]
+    anchor = _picture(folder, a, (a["w"], a["h"]))
+    if float(anchor.std()) < 4.0:
+        raise ScanDataError(f"{a['file']}: the anchor has too little detail to locate the window")
+    empty = _picture(folder, doc["empty"], win) if doc.get("empty") is not None else None
+    cells = tuple(Cell(c["code"], c["x"], c["y"], c["w"], c["h"],
+                       np.ascontiguousarray(empty[c["y"]:c["y"] + c["h"], c["x"]:c["x"] + c["w"]])
+                       if c.get("empty") is True else None) for c in doc["cells"])
+    return ScanData(doc["client"], doc["version"], doc["pack"], win, anchor, (a["x"], a["y"]), cells,
+                    dict(doc["thresholds"]), doc["provisional"])
+
+
+def data_folder(client):
+    """The bundled reference folder of a client (it may not exist: see GAME IMAGES above)."""
+    return release.resource_path("msbot/assets/keys") / "scan" / client     # NOT bundled today (INV-46)
+
+
+@functools.lru_cache(maxsize=4)
+def load(client):
+    """(ScanData, None) or (None, reason) for a client name; read once per process. Never raises."""
+    if not isinstance(client, str) or not CLIENT_RULE.fullmatch(client):
+        return None, "the game client is not known"
+    try:
+        d = load_from(data_folder(client))
+    except ScanDataError as e:
+        if str(e) != "no reference data":
+            log.warning("key scan: the %s reference data is not usable (%s)", client, e)
+        return None, str(e)
+    except Exception as e:
+        log.warning("key scan: the %s reference data could not be read (%s)", client, type(e).__name__)
+        return None, type(e).__name__
+    if d.client != client:
+        log.warning("key scan: the %s folder holds data for %s", client, d.client)
+        return None, "the reference data names another client"
+    return d, None
+
+
+# ------------------------------------------------------------------------------------------ the item pictures
+def build_templates(pack, mask_alpha, client=None, catalog=None, icons_root=None, cancel=None):
+    """The pack's pictures grouped by identical opaque pixels, with the selectable catalog items of each group (not
+    retired, for `client` - default: the pack's name - and whose art is in this pack). Pictures that fail their pack
+    checks (character_keys._icon) are left out."""
+    client = pack if client is None else client
+    catalog = CK.catalog() if catalog is None else catalog
+    root = Path(release.resource_path("msbot/assets/keys/icons") if icons_root is None else icons_root) / pack
+    try:
+        icons = json.loads((root / "pack.json").read_bytes().decode("utf-8"))["icons"]
+        if not isinstance(icons, dict):
+            raise ValueError("no icon table")
+    except Exception as e:
+        raise ScanDataError(f"icon pack {pack} is not usable ({type(e).__name__})") from None
+    users = {}
+    for x in catalog.items:
+        if x.art and not x.retired and client in x.clients and x.art.startswith(pack + "/"):
+            users.setdefault(x.art[len(pack) + 1:], []).append(x.id)
+    groups, at = [], {}
+    for i, (key, rec) in enumerate(sorted(icons.items())):
+        if cancel is not None and i % 64 == 0 and cancel():
+            raise Cancelled()
+        data = CK._icon(root, rec) if isinstance(key, str) and CK.ICON_KEY_RULE.fullmatch(key) else None
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) if data else None
+        if img is None or img.dtype != np.uint8:
+            continue
+        if img.ndim == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
+        elif img.shape[2] == 3:
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+        mask = np.where(img[:, :, 3] >= mask_alpha, 255, 0).astype(np.uint8)
+        bgr = np.ascontiguousarray(img[:, :, :3]) * (mask[:, :, None] > 0)
+        k = (img.shape[:2], mask.tobytes(), bgr.tobytes())
+        if k in at:
+            g = groups[at[k]]
+            g["items"] += users.get(key, [])
+            g["foot"] |= img[:, :, 3] > 0
+        else:
+            at[k] = len(groups)
+            groups.append({"items": list(users.get(key, [])), "bgr": bgr.astype(np.uint8), "mask": mask,
+                           "foot": img[:, :, 3] > 0, "pixels": int((mask > 0).sum())})
+    order = {x.id: i for i, x in enumerate(catalog.items)}
+    out = tuple(Group(tuple(sorted(dict.fromkeys(g["items"]), key=order.get)), g["bgr"], g["mask"], g["foot"],
+                      g["pixels"]) for g in groups if g["pixels"] > 0)
+    hist = np.stack([_hist(g.bgr, g.mask > 0) for g in out]) if out else np.zeros((0, LEVELS ** 3), np.float32)
+    return Templates(out, hist, hist.sum(1))
+
+
+def _hist(bgr, sel):
+    """The colour histogram (LEVELS per channel) of the selected pixels."""
+    q = (bgr[sel] // (256 // LEVELS)).astype(np.int32)
+    return np.bincount((q[:, 0] * LEVELS + q[:, 1]) * LEVELS + q[:, 2], minlength=LEVELS ** 3).astype(np.float32)
+
+
+_LOCK = threading.Lock()
+
+
+@functools.lru_cache(maxsize=2)
+def _templates(pack, mask_alpha, client):
+    return build_templates(pack, mask_alpha, client)
+
+
+def templates(pack, mask_alpha, client):
+    """build_templates of the bundled pack and catalog, once per process (built at the first scan, off the UI thread;
+    about 0.3 s on the lab desktop, not cancellable)."""
+    with _LOCK:
+        return _templates(pack, mask_alpha, client)
+
+
+# ------------------------------------------------------------------------------------------ the scan
+def locate(picture, data):
+    """(status, (x, y, w, h) or None, score): the key settings window in the picture by the anchor - "done" when the
+    best place scores >= anchor_score, every other place (outside the best one's footprint) is anchor_margin lower and
+    the whole window is inside the picture; "cut_off" when it is not; else "not_found"."""
+    th = data.thresholds
+    s = matching.score_map(picture, data.anchor, cv2.TM_CCOEFF_NORMED)
+    if s is None:
+        return "not_found", None, 0.0
+    _, best, _, (bx, by) = cv2.minMaxLoc(s)
+    ah, aw = data.anchor.shape[:2]
+    rest = s.copy()
+    rest[max(0, by - ah + 1):by + ah, max(0, bx - aw + 1):bx + aw] = -1.0
+    second = cv2.minMaxLoc(rest)[1] if rest.size else -1.0
+    if best < th["anchor_score"] or best - second < th["anchor_margin"]:
+        return "not_found", None, float(best)
+    x, y = bx - data.anchor_at[0], by - data.anchor_at[1]
+    w, h = data.window
+    box = (int(x), int(y), int(w), int(h))
+    if x < 0 or y < 0 or x + w > picture.shape[1] or y + h > picture.shape[0]:
+        return "cut_off", box, float(best)
+    return "done", box, float(best)
+
+
+def _similarity(ssd, pixels):
+    return 1.0 - float(np.sqrt(max(float(ssd), 0.0) / (3.0 * pixels))) / 255.0
+
+
+def _shortlist(own, cell, tp, th):
+    """The indexes of the `shortlist` groups whose colours best agree with the cell's foreground: the share of the
+    group's opaque pixels whose colour the foreground holds plus the share of the foreground the group's colours hold."""
+    if cell.empty is not None and own.shape == cell.empty.shape:
+        fg = np.abs(own.astype(np.int16) - cell.empty.astype(np.int16)).max(2) > th["diff_px"]
+    else:
+        fg = np.ones(own.shape[:2], bool)
+    hc = _hist(own, fg)
+    common = np.minimum(tp.hist, hc[None, :]).sum(1)
+    score = common / np.maximum(tp.mass, 1.0) + common / max(float(hc.sum()), 1.0)
+    n = min(th["shortlist"], len(tp.groups))
+    return np.argsort(-score, kind="stable")[:n]
+
+
+def _exact(region, g):
+    """(similarity, (y, x)) of one group by OpenCV's masked TM_SQDIFF (matching.score_map)."""
+    s = matching.score_map(region, g.bgr, cv2.TM_SQDIFF, mask=None if g.pixels == g.mask.size else g.mask)
+    lo, _, (x, y), _ = cv2.minMaxLoc(s)
+    return _similarity(lo, g.pixels), (y, x)
+
+
+def scan_cell(picture, box, cell, tp, th, cancel=None):
+    """The wire dict of one cell (module docstring). `box`: the window's (x, y, w, h) in the picture."""
+    sp = th["search_px"]
+    cx, cy = box[0] + cell.x, box[1] + cell.y
+    x0, y0 = max(0, cx - sp), max(0, cy - sp)
+    region = picture[y0:min(picture.shape[0], cy + cell.h + sp), x0:min(picture.shape[1], cx + cell.w + sp)]
+    own = picture[cy:cy + cell.h, cx:cx + cell.w]
+    exact = []
+    for i, g in enumerate(_shortlist(own, cell, tp, th)):
+        if cancel is not None and i % 8 == 0 and cancel():
+            raise Cancelled()
+        t = tp.groups[g]
+        if t.bgr.shape[0] <= region.shape[0] and t.bgr.shape[1] <= region.shape[1]:
+            exact.append((*_exact(region, t), int(g)))
+    exact.sort(key=lambda e: -e[0])
+    best = exact[0] if exact else (0.0, (0, 0), None)
+    second = exact[1][0] if len(exact) > 1 else 0.0
+    empty_like = (cell.empty is not None and own.shape == cell.empty.shape and float(
+        np.sqrt(np.mean((own.astype(np.float32) - cell.empty.astype(np.float32)) ** 2))) <= th["empty_rms"])
+    if empty_like and best[0] < th["check_score"]:
+        return {"code": cell.code, "status": "empty"}
+    g = tp.groups[best[2]] if best[2] is not None else None
+    if (g is not None and not empty_like and best[0] >= th["found_score"] and best[0] - second >= th["found_margin"]
+            and len(g.items) == 1 and g.pixels >= th["min_pixels"]
+            and _explained(own, cell, g, (y0 + best[1][0] - cy, x0 + best[1][1] - cx), th)):
+        return {"code": cell.code, "status": "found", "item": g.items[0]}
+    cands = []
+    if g is not None and best[0] >= th["check_score"]:
+        cands += g.items                                  # an identical-picture group: every member, never one
+        for s, _, j in exact[1:]:
+            if s >= th["check_score"] and s >= best[0] - th["check_band"]:
+                cands += tp.groups[j].items
+        cands = list(dict.fromkeys(cands))
+        cands = cands[:max(th["max_candidates"], len(g.items))]
+    return {"code": cell.code, "status": "check", "candidates": cands}
+
+
+def _explained(own, cell, g, at, th):
+    """True without an empty reference; else at most max_unexplained of the cell's pixels differ from the empty cell by
+    more than diff_px outside the icon placed at `at` (y, x relative to the cell)."""
+    if cell.empty is None or own.shape != cell.empty.shape:
+        return cell.empty is None
+    diff = np.abs(own.astype(np.int16) - cell.empty.astype(np.int16)).max(2) > th["diff_px"]
+    cover = np.zeros(diff.shape, bool)
+    y, x = at
+    h, w = g.foot.shape
+    ya, xa, yb, xb = max(0, y), max(0, x), min(diff.shape[0], y + h), min(diff.shape[1], x + w)
+    if ya < yb and xa < xb:
+        cover[ya:yb, xa:xb] = g.foot[ya - y:yb - y, xa - x:xb - x]
+    return float((diff & ~cover).mean()) <= th["max_unexplained"]
+
+
+def scan(picture, data, tp=None, cancel=None, clock=time.monotonic):
+    """The ScanResult of one BGR uint8 picture (never kept, never changed). cancel(): checked between cells and within
+    each cell's shortlist (raises Cancelled). tp: the item pictures (default: templates(data.pack, mask_alpha))."""
+    t0 = clock()
+    if not (isinstance(picture, np.ndarray) and picture.ndim == 3 and picture.shape[2] == 3
+            and picture.dtype == np.uint8):
+        raise ValueError("a BGR uint8 picture is needed")
+    status, box, score = locate(picture, data)
+    if status != "done":
+        return ScanResult(status, (), box, score, int((clock() - t0) * 1000))
+    if tp is None:
+        tp = templates(data.pack, data.thresholds["mask_alpha"], data.client)
+    cells = []
+    for c in data.cells:
+        if cancel is not None and cancel():
+            raise Cancelled()
+        cells.append(scan_cell(picture, box, c, tp, data.thresholds, cancel))
+    return ScanResult("done", tuple(cells), box, score, int((clock() - t0) * 1000))

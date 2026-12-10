@@ -1,0 +1,390 @@
+"""Keyboard Mapping Import Level 2 (C-9), msbot.key_scan: the per-client reference data (schema, loader, checks), the
+window search and the per-cell decision on SYNTHETIC pictures (no game picture, no window, no input). The owner's
+screenshots and the D-4 gate (tools/km_scan_eval.py) are what measure it; nothing here is evidence of accuracy on the
+game. Identical pictures are ALWAYS Check (owner O-2); nothing is ever applied here."""
+import hashlib
+import json
+import shutil
+import tempfile
+import time
+import unittest
+from pathlib import Path, PurePosixPath
+
+import cv2
+import numpy as np
+
+from msbot import character_keys as CK
+from msbot import key_scan as KS
+
+ROOT = Path(__file__).resolve().parent.parent
+TH = {"anchor_score": 0.9, "anchor_margin": 0.1, "search_px": 3, "mask_alpha": 250, "min_pixels": 60,
+      "found_score": 0.95, "found_margin": 0.03, "check_score": 0.85, "check_band": 0.05, "max_candidates": 6,
+      "shortlist": 24, "empty_rms": 6.0, "diff_px": 24, "max_unexplained": 0.02}
+CODES = {"KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "Digit1", "F12"}
+WIN = (220, 120)
+CELL = 34
+SLOTS = (("KeyA", 10, 40), ("KeyS", 50, 40), ("KeyD", 90, 40), ("KeyF", 130, 40), ("KeyG", 170, 40),
+         ("KeyH", 10, 80), ("Digit1", 50, 80), ("F12", 90, 80))
+
+
+def png(img):
+    return cv2.imencode(".png", img)[1].tobytes()
+
+
+def icon(seed, h=30, w=28, corner=True):
+    """A textured BGRA icon with transparent corners (like the game's)."""
+    r = np.random.default_rng(seed)
+    a = np.zeros((h, w, 4), np.uint8)
+    a[:, :, :3] = r.integers(20, 236, (h, w, 3))
+    a[:, :, 3] = 255
+    if corner:
+        a[:3, :3, 3] = a[:3, -3:, 3] = a[-3:, :3, 3] = 0
+        a[3, 3:6, 3] = 128                              # a soft edge pixel: below mask_alpha
+    return a
+
+
+def slot_background():
+    y, x = np.mgrid[0:CELL, 0:CELL]
+    return np.dstack([40 + x, 50 + y, 60 + (x + y) // 2]).astype(np.uint8)
+
+
+def window_picture():
+    r = np.random.default_rng(7)
+    win = r.integers(0, 255, (WIN[1], WIN[0], 3)).astype(np.uint8)
+    for _, x, y in SLOTS:
+        win[y:y + CELL, x:x + CELL] = slot_background()
+    return win
+
+
+def draw(win_or_pic, a, x, y, oy=None, ox=None):
+    """Alpha-blend icon `a` into the cell at (x, y): bottom-aligned, centred (the game's own placement is unknown)."""
+    h, w = a.shape[:2]
+    oy = max(0, CELL - h - 1) if oy is None else oy
+    ox = (CELL - w) // 2 if ox is None else ox
+    reg = win_or_pic[y + oy:y + oy + h, x + ox:x + ox + w].astype(np.float32)
+    al = a[:, :, 3:4].astype(np.float32) / 255.0
+    win_or_pic[y + oy:y + oy + h, x + ox:x + ox + w] = (a[:, :, :3] * al + reg * (1 - al) + 0.5).astype(np.uint8)
+
+
+def doc(**over):
+    d = {"schema": KS.SCHEMA, "client": "testc", "pack": "testpack", "version": "test.1",
+         "provisional": "PROVISIONAL: synthetic test data", "game_image": "synthetic: not a game image",
+         "window": {"w": WIN[0], "h": WIN[1]},
+         "anchor": {"file": "anchor.png", "sha256": "0" * 64, "x": 0, "y": 0, "w": 60, "h": 20},
+         "empty": {"file": "empty.png", "sha256": "0" * 64},
+         "cells": [{"code": c, "x": x, "y": y, "w": CELL, "h": CELL, "empty": True} for c, x, y in SLOTS],
+         "thresholds": dict(TH)}
+    d.update(over)
+    return d
+
+
+class _Tmp(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+
+    def write_data(self, folder, d=None, anchor=None, empty=None):
+        folder.mkdir(parents=True, exist_ok=True)
+        win = window_picture()
+        anchor = win[0:20, 0:60] if anchor is None else anchor
+        empty = win if empty is None else empty
+        d = doc() if d is None else d
+        for k, img in (("anchor", anchor), ("empty", empty)):
+            if d.get(k):
+                data = png(img)
+                (folder / d[k]["file"]).write_bytes(data)
+                d[k]["sha256"] = hashlib.sha256(data).hexdigest()
+        (folder / "scan.json").write_text(json.dumps(d), encoding="utf-8")
+        return win
+
+
+# ------------------------------------------------------------------------------------------ the reference data
+class TestData(_Tmp):
+    def test_a_valid_document_has_no_problem(self):
+        self.assertEqual(KS.data_problems(doc(), CODES), [])
+
+    def test_each_problem_is_named(self):
+        cases = [
+            (dict(schema="keyscan.0"), "schema"), (dict(provisional=""), "provisional"),
+            (dict(game_image=None), "game_image"), (dict(client="Cosmic"), "client"),
+            (dict(window={"w": 10, "h": 120}), "window"),
+            (dict(anchor={"file": "../a.png", "sha256": "0" * 64, "x": 0, "y": 0, "w": 60, "h": 20}), "anchor"),
+            (dict(anchor={"file": "a.png", "sha256": "0" * 64, "x": 200, "y": 0, "w": 60, "h": 20}), "not inside"),
+            (dict(cells=[]), "cells missing"),
+            (dict(cells=[{"code": "KeyA", "x": 0, "y": 0, "w": 34, "h": 34}] * 2), "twice"),
+            (dict(cells=[{"code": "Pause", "x": 0, "y": 0, "w": 34, "h": 34}]), "not a layout code"),
+            (dict(cells=[{"code": "KeyA", "x": 200, "y": 0, "w": 34, "h": 34}]), "not inside the window"),
+            (dict(cells=[{"code": "KeyA", "x": 0, "y": 0, "w": 34, "h": 34, "empty": 1}]), "true / false"),
+            (dict(empty=None), "empty without an empty picture"),
+            (dict(thresholds=dict(TH, found_score=1.5)), "found_score"),
+            (dict(thresholds={k: v for k, v in TH.items() if k != "shortlist"}), "shortlist"),
+            (dict(thresholds=dict(TH, search_px=2.5)), "search_px"),
+            (dict(thresholds=dict(TH, guess=1)), "unknown thresholds"),
+            (dict(thresholds=dict(TH, check_score=0.97)), "check_score is above"),
+        ]
+        for over, word in cases:
+            bad = KS.data_problems(doc(**over), CODES)
+            self.assertTrue(any(word in b for b in bad), (over, bad))
+        self.assertEqual(KS.data_problems([], CODES), ["not a JSON object"])
+
+    def test_the_default_codes_are_the_layout_and_f12(self):
+        cells = [{"code": c, "x": 0, "y": 0, "w": 34, "h": 34} for c in ("KeyA", "F12", "ControlLeft")]
+        self.assertEqual(KS.data_problems(doc(cells=cells, empty=None)), [])
+        self.assertIn("F12", {c["code"] for c in cells})
+
+    def test_load_from_reads_and_checks_the_pictures(self):
+        win = self.write_data(self.t / "ok")
+        d = KS.load_from(self.t / "ok", CODES)
+        self.assertEqual((d.client, d.pack, d.window, d.anchor_at, len(d.cells)), ("testc", "testpack", WIN, (0, 0), 8))
+        self.assertTrue(np.array_equal(d.anchor, win[0:20, 0:60]))
+        self.assertTrue(np.array_equal(d.cells[0].empty, win[40:74, 10:44]))
+        self.assertEqual(d.thresholds, TH)
+        d2 = doc(cells=[{"code": "KeyA", "x": 10, "y": 40, "w": CELL, "h": CELL}])         # no empty flag: no reference
+        self.write_data(self.t / "noref", d2)
+        self.assertIsNone(KS.load_from(self.t / "noref", CODES).cells[0].empty)
+
+    def test_load_from_refuses(self):
+        flat = np.full((20, 60, 3), 90, np.uint8)
+        alpha = np.dstack([window_picture()[0:20, 0:60], np.full((20, 60), 200, np.uint8)])
+        for name, kw, word in (("flat", dict(anchor=flat), "too little detail"),
+                               ("alpha", dict(anchor=alpha), "transparent"),
+                               ("size", dict(empty=np.zeros((10, 10, 3), np.uint8)), "not a PNG of 220 x 120"),
+                               ("bad", dict(d=doc(window={"w": 10})), "window")):
+            self.write_data(self.t / name, **kw)
+            with self.assertRaises(KS.ScanDataError) as e:
+                KS.load_from(self.t / name, CODES)
+            self.assertIn(word, str(e.exception), name)
+        self.write_data(self.t / "hash")
+        (self.t / "hash" / "anchor.png").write_bytes(png(np.zeros((20, 60, 3), np.uint8)))
+        with self.assertRaisesRegex(KS.ScanDataError, "SHA-256"):
+            KS.load_from(self.t / "hash", CODES)
+        (self.t / "json").mkdir()
+        (self.t / "json" / "scan.json").write_text("{", encoding="utf-8")
+        with self.assertRaisesRegex(KS.ScanDataError, "not readable JSON"):
+            KS.load_from(self.t / "json", CODES)
+        with self.assertRaisesRegex(KS.ScanDataError, "^no reference data$"):
+            KS.load_from(self.t / "missing", CODES)
+
+    def test_load_never_raises_and_cosmic_has_no_data_yet(self):
+        KS.load.cache_clear()
+        self.addCleanup(KS.load.cache_clear)
+        self.assertEqual(KS.load(None), (None, "the game client is not known"))
+        self.assertEqual(KS.load("../x"), (None, "the game client is not known"))
+        # no owner screenshot yet: no Cosmic reference data; suggestions are "not available", Level 1 unaffected
+        self.assertEqual(KS.load("cosmic"), (None, "no reference data"))
+        self.assertEqual(KS.data_folder("cosmic"), ROOT / "msbot" / "assets" / "keys" / "scan" / "cosmic")
+
+    def test_the_reference_data_is_not_in_the_release_bundle(self):
+        """GAME IMAGES (O-4, INV-46): keys/scan/** is outside the bundle's msbot/assets patterns; adding it is the
+        owner's distribution decision, never a side effect."""
+        from release_build import bundle_manifest as BM
+        entry = next(e for e in BM.ENTRIES if e.dest == "msbot/assets")
+        for rel in ("keys/scan/cosmic/scan.json", "keys/scan/cosmic/anchor.png", "keys/scan/cosmic/empty.png",
+                    "keys/scan/README.md"):
+            self.assertFalse(any(PurePosixPath(rel).full_match(p) for p in entry.include), rel)
+        self.assertIn("keys/icons/*/*/*.png", entry.include)          # the item pictures themselves are C-6's
+        readme = (ROOT / "msbot" / "assets" / "keys" / "scan" / "README.md").read_text(encoding="utf-8")
+        for word in ("GAME IMAGE", "INV-46", "PROVISIONAL", "not in the release bundle"):
+            self.assertIn(word, readme)
+
+
+# ------------------------------------------------------------------------------------------ a synthetic pack
+def make_pack(root, icons):
+    """root/testpack/pack.json + PNGs for {key: BGRA}; returns the pack root."""
+    p = root / "testpack"
+    recs = {}
+    for key, a in icons.items():
+        f = p / f"{key}.png"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        data = png(a)
+        f.write_bytes(data)
+        recs[key] = {"file": f"{key}.png", "sha256": hashlib.sha256(data).hexdigest(), "width": a.shape[1],
+                     "height": a.shape[0]}
+    (p / "pack.json").write_text(json.dumps({"icons": recs}), encoding="utf-8")
+    return root
+
+
+def item(n, id_, art, retired=False, clients=("testc",)):
+    return CK.Item(n, id_, id_, "skill", "sword", None, clients, retired, None, art and f"testpack/{art}")
+
+
+class _Scan(_Tmp):
+    def setUp(self):
+        super().setUp()
+        big = icon(1, 32, 32)
+        near = icon(2)
+        near2 = near.copy()
+        near2[10, 10, :3] = (near2[10, 10, :3].astype(int) + 60) % 256   # one pixel differs: a near tie
+        self.icons = {"skill/a": icon(3), "skill/b": icon(4, 32, 32), "skill/twin1": icon(5), "skill/twin2": icon(5),
+                      "skill/near1": near, "skill/near2": near2, "skill/part": big[0:16, 0:16].copy(),
+                      "skill/old": icon(6), "skill/solo": icon(9, 26, 24)}
+        self.big = big
+        make_pack(self.t / "icons", self.icons)
+        self.catalog = CK.Catalog("t.1", (
+            item(1, "a", "skill/a"), item(2, "b", "skill/b"), item(3, "twin_one", "skill/twin1"),
+            item(4, "twin_two", "skill/twin2"), item(5, "near_one", "skill/near1"), item(6, "near_two", "skill/near2"),
+            item(7, "part", "skill/part"), item(8, "old", "skill/old", retired=True), item(9, "solo", "skill/solo"),
+            item(10, "other_client", "skill/solo", clients=("otherc",)), item(11, "no_art", None)), "")
+        self.tp = KS.build_templates("testpack", TH["mask_alpha"], "testc", self.catalog, self.t / "icons")
+        self.write_data(self.t / "data")
+        self.data = KS.load_from(self.t / "data", CODES)
+
+    def picture(self, draws, at=(300, 200)):
+        pic = np.random.default_rng(11).integers(0, 60, (600, 800, 3)).astype(np.uint8)
+        win = window_picture()
+        for code, a in draws.items():
+            _, x, y = next(s for s in SLOTS if s[0] == code)
+            draw(win, a, x, y)
+        x, y = at
+        x0, y0 = max(0, x), max(0, y)
+        pic[y0:y + WIN[1], x0:x + WIN[0]] = win[y0 - y:600 - y, x0 - x:800 - x]
+        return pic
+
+    def cells(self, pic):
+        r = KS.scan(pic, self.data, self.tp)
+        self.assertEqual(r.status, "done")
+        return {c["code"]: c for c in r.cells}
+
+
+class TestTemplates(_Scan):
+    def test_groups_by_identical_opaque_pixels_with_the_selectable_items(self):
+        by = {g.items: g for g in self.tp.groups}
+        self.assertIn(("twin_one", "twin_two"), by)                       # identical pixels: ONE group, both items
+        self.assertIn((), by)                                             # the retired item's picture still competes
+        self.assertIn(("solo",), by)                                      # another client's item is not offered
+        self.assertEqual(len(self.tp.groups), 8)
+        self.assertEqual(self.tp.hist.shape, (8, 512))
+        g = by[("a",)]
+        self.assertEqual(g.pixels, 30 * 28 - 3 * 9 - 3)                  # alpha >= mask_alpha only
+        self.assertTrue(g.foot[3, 3] and not g.foot[0, 0])               # the soft edge is in the footprint
+
+    def test_a_broken_pack_is_an_error_and_a_broken_icon_is_left_out(self):
+        with self.assertRaises(KS.ScanDataError):
+            KS.build_templates("nopack", 250, "testc", self.catalog, self.t / "icons")
+        pj = self.t / "icons" / "testpack" / "pack.json"
+        doc_ = json.loads(pj.read_text(encoding="utf-8"))
+        doc_["icons"]["skill/a"]["sha256"] = "0" * 64
+        pj.write_text(json.dumps(doc_), encoding="utf-8")
+        tp = KS.build_templates("testpack", 250, "testc", self.catalog, self.t / "icons")
+        self.assertNotIn(("a",), {g.items for g in tp.groups})
+
+
+class TestLocate(_Scan):
+    def test_found_cut_off_not_found_and_not_unique(self):
+        self.assertEqual(KS.locate(self.picture({}), self.data)[:2], ("done", (300, 200, WIN[0], WIN[1])))
+        st, box, _ = KS.locate(self.picture({}, at=(700, 200)), self.data)
+        self.assertEqual((st, box), ("cut_off", (700, 200, WIN[0], WIN[1])))
+        blank = np.random.default_rng(3).integers(0, 255, (600, 800, 3)).astype(np.uint8)
+        self.assertEqual(KS.locate(blank, self.data)[0], "not_found")
+        self.assertEqual(KS.locate(np.zeros((600, 800, 3), np.uint8), self.data)[0], "not_found")
+        two = self.picture({})
+        two[400:400 + WIN[1], 20:20 + WIN[0]] = window_picture()
+        self.assertEqual(KS.locate(two, self.data)[0], "not_found")       # two windows: never a guess
+        self.assertEqual(KS.locate(np.zeros((10, 10, 3), np.uint8), self.data)[0], "not_found")
+
+    def test_a_result_without_the_window_has_no_cells(self):
+        r = KS.scan(np.zeros((600, 800, 3), np.uint8), self.data, self.tp)
+        self.assertEqual((r.status, r.cells, r.window), ("not_found", (), None))
+        r = KS.scan(self.picture({}, at=(650, 200)), self.data, self.tp)
+        self.assertEqual((r.status, r.cells), ("cut_off", ()))
+
+
+class TestCells(_Scan):
+    def test_found_check_and_empty(self):
+        c = self.cells(self.picture({"KeyA": self.icons["skill/a"], "KeyS": self.icons["skill/b"],
+                                     "KeyD": self.icons["skill/twin1"], "KeyF": self.icons["skill/near1"],
+                                     "Digit1": self.icons["skill/solo"], "F12": self.icons["skill/a"]}))
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "found", "item": "a"})
+        self.assertEqual(c["KeyS"], {"code": "KeyS", "status": "found", "item": "b"})
+        self.assertEqual(c["Digit1"], {"code": "Digit1", "status": "found", "item": "solo"})
+        # O-2: identical pictures are ALWAYS Check, every member offered, none chosen
+        self.assertEqual(c["KeyD"], {"code": "KeyD", "status": "check", "candidates": ["twin_one", "twin_two"]})
+        # a near tie (one pixel differs): Check with both
+        self.assertEqual(c["KeyF"]["status"], "check")
+        self.assertEqual(set(c["KeyF"]["candidates"]), {"near_one", "near_two"})
+        self.assertEqual(c["KeyG"], {"code": "KeyG", "status": "empty"})
+        self.assertEqual(c["KeyH"], {"code": "KeyH", "status": "empty"})
+        # F12 is reported as seen; the page's review never applies it (keysImport.buildReview: "not applied")
+        self.assertEqual(c["F12"], {"code": "F12", "status": "found", "item": "a"})
+
+    def test_never_a_guess(self):
+        unknown = icon(42)                                                # not in the pack at all
+        c = self.cells(self.picture({"KeyA": unknown, "KeyS": self.icons["skill/old"], "KeyD": self.big}))
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "check", "candidates": []})
+        self.assertEqual(c["KeyS"], {"code": "KeyS", "status": "check", "candidates": []})   # retired: never offered
+        # the big icon is not in the pack; its top-left quarter is ('part'): a perfect partial match that does not
+        # explain the cell -> Check, never 'found part'
+        self.assertEqual(c["KeyD"]["status"], "check")
+        self.assertIn("part", c["KeyD"]["candidates"])
+
+    def test_without_an_empty_reference_no_empty_and_no_explanation(self):
+        d = doc(empty=None, cells=[{"code": c, "x": x, "y": y, "w": CELL, "h": CELL} for c, x, y in SLOTS])
+        self.write_data(self.t / "noempty", d)
+        data = KS.load_from(self.t / "noempty", CODES)
+        r = KS.scan(self.picture({"KeyA": self.icons["skill/a"]}), data, self.tp)
+        c = {x["code"]: x for x in r.cells}
+        self.assertEqual(c["KeyA"]["status"], "found")
+        self.assertEqual(c["KeyG"], {"code": "KeyG", "status": "check", "candidates": []})     # blank: not 'empty'
+
+    def test_an_icon_where_the_reference_says_empty_is_check(self):
+        th = dict(self.data.thresholds, empty_rms=255.0)                  # every cell 'looks empty'
+        data = KS.ScanData(**{**self.data.__dict__, "thresholds": th})
+        r = KS.scan(self.picture({"KeyA": self.icons["skill/a"]}), data, self.tp)
+        c = {x["code"]: x for x in r.cells}
+        self.assertEqual(c["KeyA"]["status"], "check")                    # a conflict is never resolved by a guess
+        self.assertEqual(c["KeyG"]["status"], "empty")
+
+    def test_a_tiny_icon_is_never_found(self):
+        th = dict(self.data.thresholds, min_pixels=2000)
+        data = KS.ScanData(**{**self.data.__dict__, "thresholds": th})
+        c = {x["code"]: x for x in KS.scan(self.picture({"KeyA": self.icons["skill/a"]}), data, self.tp).cells}
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "check", "candidates": ["a"]})
+
+    def test_the_picture_is_not_changed_and_cancel_stops(self):
+        pic = self.picture({"KeyA": self.icons["skill/a"]})
+        before = pic.copy()
+        r = KS.scan(pic, self.data, self.tp)
+        self.assertTrue(np.array_equal(pic, before))
+        self.assertEqual(r.counts(), {"found": 1, "check": 0, "empty": 7})
+        self.assertGreaterEqual(r.ms, 0)
+        calls = []
+        with self.assertRaises(KS.Cancelled):
+            KS.scan(pic, self.data, self.tp, cancel=lambda: calls.append(1) or len(calls) > 3)
+        with self.assertRaises(ValueError):
+            KS.scan(pic[:, :, 0], self.data, self.tp)
+
+
+class TestRealPack(unittest.TestCase):
+    """The bundled Cosmic pack on SYNTHETIC lossless cells (every 5th group): single-item pictures found, identical
+    groups Check, nothing wrong. Synthetic placement and background: NOT evidence for the game's own window."""
+
+    def test_the_pack_on_synthetic_cells(self):
+        tp = KS.build_templates("cosmic", TH["mask_alpha"], "cosmic")
+        multi = [g for g in tp.groups if len(g.items) > 1]
+        self.assertEqual((len(multi), sum(len(g.items) for g in multi)), (100, 296))   # O-2's identical groups
+        bg = slot_background()
+        cell = KS.Cell("KeyA", 0, 0, CELL, CELL, bg)
+        right = wrong = check_all = 0
+        groups = [g for g in tp.groups if g.items and max(g.bgr.shape[:2]) <= CELL][::5]   # larger ones: not here
+        t0 = time.perf_counter()
+        for g in groups:
+            pic = np.zeros((CELL + 10, CELL + 10, 3), np.uint8)
+            pic[5:5 + CELL, 5:5 + CELL] = bg
+            a = np.dstack([g.bgr, g.mask])
+            draw(pic[5:5 + CELL, 5:5 + CELL], a, 0, 0)
+            out = KS.scan_cell(pic, (5, 5, CELL, CELL), cell, tp, TH)
+            if out["status"] == "found":
+                right += out["item"] == g.items[0] and len(g.items) == 1
+                wrong += out["item"] != g.items[0] or len(g.items) != 1
+            else:
+                self.assertEqual(out["status"], "check")
+                check_all += len(g.items) > 1 and set(g.items) <= set(out["candidates"])
+        ms = (time.perf_counter() - t0) / len(groups) * 1000
+        self.assertEqual(wrong, 0)
+        self.assertEqual(right + check_all, len(groups), (right, check_all, len(groups)))
+        print(f"\n  real pack, synthetic cells: {len(groups)} cells, {right} found, {check_all} identical-group "
+              f"checks, 0 wrong, {ms:.1f} ms per cell (lab desktop; not a gate)")
+
+
+if __name__ == "__main__":
+    unittest.main()
