@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem, mapIdentityText, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -600,4 +600,27 @@ test("S2 UX 3: the Game connection step says \"Not connected\" once (no second, 
   assert.match(steps, /const picture = pictureBadge\(fresh\?\.kind\);/);
   assert.match(steps, /\{picture && <StatusBadge tone=\{tone\}>\{picture\}<\/StatusBadge>\}/);
   assert.equal((steps.match(/"Not connected"/g) ?? []).length, 1, "only the connection badge says it");
+});
+
+test("S2 UX 4: the Map step names the recognised map in plain words; the title check's figures only in development builds", () => {
+  const hhg2 = { client: "cosmic", id: "104040001", label: "Henesys Hunting Ground II", status: "VERIFIED", reason: "title 1.00, confirmed 15x",
+    geometry: "VALID", basis: "live" as const, live: true };
+  assert.equal(mapIdentityText(hhg2, false), "Map recognised: Henesys Hunting Ground II");
+  assert.equal(mapIdentityText(hhg2, true), "Map recognised: Henesys Hunting Ground II - title 1.00, confirmed 15x");
+  const pending = { ...hhg2, id: null, label: null, status: "PENDING", reason: "title 1.00, check 1/2", basis: null };
+  assert.equal(mapIdentityText(pending, false), "Recognising the map...");
+  for (const [status, reason] of [["NONE", "minimap not found"], ["NONE", "title 104040001 0.61 rejected: below 0.80"],
+    ["UNRELIABLE", "title dimmed (peak 180 < 200): screen transition"], ["AMBIGUOUS", "two titles match"]]) {
+    const t = mapIdentityText({ ...pending, status, reason }, false);
+    assert.equal(t, "Map not recognised yet", status);
+    assert.equal(mapIdentityText({ ...pending, status, reason }, true), `Map not recognised yet - ${reason}`);
+  }
+  const startup = { ...hhg2, status: "STARTUP", reason: "Recognised when the bot started - not observed live (Connect to check)", basis: "startup" as const, live: false };
+  assert.equal(mapIdentityText(startup, false), "Henesys Hunting Ground II - Recognised when the bot started - not observed live (Connect to check)");
+  assert.equal(mapIdentityText(startup, true), mapIdentityText(startup, false), "no technical figures to add");
+  assert.equal(mapIdentityText(null, true), null);
+  for (const t of [mapIdentityText(hhg2, false), mapIdentityText(pending, false)]) assert.doesNotMatch(t ?? "", /\d\.\d\d|confirmed \d+x|check \d\/\d/);
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  assert.match(steps, /const identText = mapIdentityText\(snap\?\.map_identity, showFeetDetails\(app\)\);/);
+  assert.doesNotMatch(steps, /ident\.reason/);
 });

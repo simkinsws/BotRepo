@@ -233,6 +233,21 @@ export const STATE_TEXT: Record<StepState, string> = {
     developer-only parts (App.tsx): hidden unless the app info says development (release false). */
 export const showFeetDetails = (app: { release?: boolean } | null | undefined): boolean => app?.release === false;
 
+/** The Map step's identity line (owner S2 UX item 4): plain words for the snapshot's map_identity (main_window
+    map_identity: an id only when the minimap title check VERIFIED it, or the start-up identity). Development builds
+    (release false, as showFeetDetails) keep the title check's technical reason after it, as it was shown before
+    (msbot/title_check.py, e.g. "title 1.00, confirmed 15x"). null: nothing to show. */
+export function mapIdentityText(ident: { id?: string | null; label?: string | null; status?: string; reason?: string; basis?: string | null } | null | undefined,
+  dev: boolean): string | null {
+  if (!ident) return null;
+  const name = ident.label || ident.id || null;
+  const startup = ident.basis === "startup";
+  const plain = startup && name ? `${name} - ${ident.reason || "recognised when the bot started, not observed live"}`
+    : ident.id && name ? `Map recognised: ${name}`
+    : ident.status === "PENDING" ? "Recognising the map..." : "Map not recognised yet";
+  return dev && !startup && ident.reason ? `${plain} - ${ident.reason}` : plain;
+}
+
 /** The Game connection step's picture badge, by the status freshness kind (components/status freshness). Owner S2 UX
     item 3: none while the game is not connected - the connection badge beside it already says "Not connected". */
 export const FRESH_TEXT: Record<string, string> = { live: "Live picture", stale: "Stale picture", silent: "No update", not_connected: "Not connected", no_data: "Waiting for a picture" };

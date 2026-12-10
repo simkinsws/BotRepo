@@ -16,8 +16,8 @@ import type { AppInfo } from "@/bridge/types";
 import { MapChooser } from "@/screens/chooser";
 import { KeysEditorHost, useLeaveWithoutSaving } from "@/screens/keyboard";
 import { useKeys } from "@/features/keyboard-mapping/state/keysPageStore";
-import { F12_RESERVED, MINIMAP_NOT_FOUND, PART_EXAMPLES, STEP_IDS, STEP_TITLES, customerItem, itemsOf, pictureBadge, type ObState,
-  type StepId } from "./model";
+import { F12_RESERVED, MINIMAP_NOT_FOUND, PART_EXAMPLES, STEP_IDS, STEP_TITLES, customerItem, itemsOf, mapIdentityText, pictureBadge,
+  showFeetDetails, type ObState, type StepId } from "./model";
 import { Examples, ItemList, Note } from "./parts";
 import { MinimapFallback } from "./character";
 
@@ -123,7 +123,7 @@ export function MapStep({ s, compact }: StepProps) {
       </div>
     );
   }
-  const ident = snap?.map_identity ?? null;
+  const identText = mapIdentityText(snap?.map_identity, showFeetDetails(app));   // owner S2 UX 4: plain words
   const minimap = itemsOf(s, "map").find((i) => i.id === "minimap");
   const connected = !!snap?.view.capturing;
   // fix round item 5: the card for a NOT-FOUND minimap only (readiness._minimap's reason on a current picture), never
@@ -138,7 +138,7 @@ export function MapStep({ s, compact }: StepProps) {
       </Note>}
       <Section title="Your map" icon={MapPin} description="The bot reads the map from the minimap's title. The minimap must stay open."
         actions={<Button size="sm" variant="secondary" onClick={() => void act("Change map", "map.change")}>Change map</Button>}>
-        {ident && <p className="ob-fact">{ident.label ?? "Not recognised"}{ident.reason ? ` - ${ident.reason}` : ""}</p>}
+        {identText && <p className="ob-fact">{identText}</p>}
         <ItemList items={itemsOf(s, "map")} />
       </Section>
       {/* R-11 (W1): also when the automatic detection did not find it on a picture of the connected game */}
