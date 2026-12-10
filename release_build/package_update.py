@@ -165,10 +165,14 @@ def licence_refusal(problems):
                         f"{LIC.LICENCES_FOLDER} folder into the build folder")
 
 
+class DistributionRefused(PackageError):
+    """The package may not be distributed (INV-46): the command line's exit 5."""
+
+
 def distribution_refusal(problems):
-    """The PackageError of a package that may not be distributed (at most five problems named)."""
+    """The DistributionRefused of a package that may not be distributed (at most five problems named)."""
     more = f" (and {len(problems) - 5} more)" if len(problems) > 5 else ""
-    return PackageError("the update package is not prepared: it would be a public distribution, and "
+    return DistributionRefused("the update package is not prepared: it would be a public distribution, and "
                         + "; ".join(problems[:5]) + more + ". Record the decisions in release_build/decisions.py "
                         "(the owner, by a reviewed commit) and package a release_build/build.py --distributable build")
 
@@ -266,6 +270,9 @@ def main(argv=None, out=print):
     except release_key.ReleaseKeyError as e:
         out(f"REFUSED: {e}")
         return 2
+    except DistributionRefused as e:                         # the package re-check (INV-46)
+        out(f"REFUSED: {e}")
+        return 5
     except UpdateError as e:
         out(f"REFUSED: {e}")
         return 4

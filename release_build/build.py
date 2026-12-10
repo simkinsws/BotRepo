@@ -42,7 +42,10 @@ Every installer is UNSIGNED (code signing: final build, M9).
 
 DISTRIBUTABLE RECORD (INV-46, 2026-12-10): only a --distributable build that passed every gate above, up to and
 including the bundle licence check, writes licenses.DISTRIBUTABLE_RECORD into the app folder. Every other build removes
-it. release_build/package_update.py packages nothing without it (licenses.app_folder_distribution_problems)."""
+it (and removes it before PyInstaller runs, so a refused or failed build never keeps an earlier one).
+release_build/package_update.py packages nothing without it (licenses.app_folder_distribution_problems). The record is a
+fixed text, not a hash of the folder: it guards against packaging an internal or portable build by mistake, not against
+someone writing it by hand; the owner's decisions are checked again at packaging time either way."""
 import argparse
 import hashlib
 import importlib.metadata as md
@@ -340,6 +343,7 @@ def main(argv=None, out=print, run=subprocess.run):
     if portable:                                          # only this build's records count (written after every gate)
         for name in (PORTABLE_RECORD, BUNDLE_HASHES):
             (work / name).unlink(missing_ok=True)
+    (dist / APP_FOLDER / LIC.DISTRIBUTABLE_RECORD).unlink(missing_ok=True)   # likewise: only this build may write it
     notices, rep = LIC.generate(VERSION, f08, extra_files=LIC.default_extra_files(web_ui=WEB_OUT))
     lic_problems = LIC.distributable_problems(rep)
     if lic_problems and a.distributable:

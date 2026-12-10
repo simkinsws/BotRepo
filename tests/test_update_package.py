@@ -365,12 +365,13 @@ class TestCommandLine(PackageCase):
         for name, change, code, why in (
                 ("no key file", lambda: self.key.unlink(), 2, "could not be read"),
                 ("no notes", lambda: self.notes.unlink(), 2, "notes file"),
-                ("bad version", None, 5, "distributable build of version 1.0")):     # refused first (INV-46)
+                ("bad version", lambda: distributable_build(self.build, "1.0"), 4, "version"),   # an UpdateError
+                ("not distributable as 1.0", None, 5, "distributable build of version 1.0")):    # INV-46, first
             with self.subTest(name=name):
                 self.setUp()
                 if change:
                     change()
-                rc, text = self.cli(*(["--version", "1.0"] if name == "bad version" else []))
+                rc, text = self.cli(*(["--version", "1.0"] if "1.0" in name or name == "bad version" else []))
                 self.assertEqual(rc, code, text)
                 self.assertIn(why, text)
                 left = sorted(p.name for p in self.out.iterdir()) if self.out.exists() else []
@@ -456,6 +457,18 @@ class TestDistributionGate(PackageCase):
         with mock.patch.object(LIC, "package_distribution_problems", return_value=["the package lost its record"]) as c:
             self.refused("the package lost its record")
         self.assertEqual((c.call_args[0][0].name, c.call_args[0][1]), ("MSFarmBot-1.0.1.zip.part", "1.0.1"))
+        from release_build import release_key                              # the command line: exit 5 there too
+        key, notes = self.t / "owner.key", self.t / "notes.txt"
+        public = release_key.generate(key)
+        notes.write_text("Fixes.", encoding="utf-8")
+        lines = []
+        with mock.patch.object(LIC, "package_distribution_problems", return_value=["the package lost its record"]), \
+                mock.patch.object(K, "TRUSTED_PUBLIC_KEYS", (public.hex(),)), \
+                mock.patch.object(LIC, "NOTICES_DIR", self.notices):
+            rc = P.main(["--app-dir", str(self.build), "--out", str(self.out), "--key", str(key), "--min-version",
+                         "1.0.0", "--notes-file", str(notes), "--version", "1.0.1"], out=lines.append)
+        self.assertEqual(rc, 5, lines); self.assertIn("the package lost its record", lines[0])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [])
 
     def test_the_command_line_refuses_before_the_notes_or_the_key_are_read(self):
         from release_build import release_key

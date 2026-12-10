@@ -446,6 +446,14 @@ class TestBuildScript(_Tmp):
         rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
                                  run=run)
         self.assertEqual(rc, 5, text); self.assertFalse(record.exists())
+        record.write_text(LIC.distributable_record(VERSION), encoding="utf-8")   # an earlier distributable build's
+        run = self.fake_run(extra={"PySide6/Qt6Unknown.dll": b"MZ"})        # (the fake PyInstaller keeps the folder)
+        rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
+                                 run=run)
+        self.assertEqual(rc, 5, text); self.assertFalse(record.exists())   # removed before PyInstaller runs
+        rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
+                                 run=self.fake_run(pyinstaller_rc=1))
+        self.assertEqual(rc, 6, text); self.assertFalse(record.exists())   # a failed PyInstaller keeps no record
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(LIC.distributable_record(VERSION), encoding="utf-8")   # left over from an earlier build
         rc, text, _ = self.build([], f08=decided, notices_ok=True, maps=decided, licensing=decided)

@@ -249,7 +249,7 @@ class TestNotices(unittest.TestCase):
         self.assertEqual(len(LIC.decision_problems()), len(decisions.open_gates()))
         self.assertEqual(problems[-len(LIC.decision_problems()):] if LIC.decision_problems() else [],
                          LIC.decision_problems())
-        self.assertIn(LIC.NOT_DISTRIBUTABLE_HEAD, self.text.split("== Qt and the GNU LGPL")[0])
+        self.assertEqual(LIC.NOT_DISTRIBUTABLE_HEAD in self.text.split("== Qt and the GNU LGPL")[0], bool(problems))
         with mock.patch.multiple(decisions, **{name: "TEST ONLY" for name, _ in decisions.GATES}):
             self.assertEqual(LIC.decision_problems(), [])
 
