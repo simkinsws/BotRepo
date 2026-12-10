@@ -662,3 +662,21 @@ test("S2 UX 5: calibration confirmations in plain words (customer builds); the f
   assert.equal((ch.match(/<Said text=\{msg\.text\} \/>/g) ?? []).length, 5, "every calibration step's confirmation");
   assert.doesNotMatch(ch, /<Note>\{msg\.text\}<\/Note>/);
 });
+
+test("S2 UX 6 (review fix): a not-in-front 'minimap not found' reason still offers the manual-minimap card", () => {
+  const py = readFileSync(new URL("../../msbot/readiness.py", import.meta.url), "utf8");
+  const note = /^NOT_IN_FRONT_NOTE = "([^"]+)"$/m.exec(py)?.[1];
+  assert.ok(note, "readiness.py appends NOT_IN_FRONT_NOTE");
+  const found = "Minimap or marker not found on the latest picture - keep the minimap open in the game (M)";
+  assert.ok(py.includes(`"${found}",`), "the minimap item's reason (readiness._minimap)");
+  assert.match(found + note, MINIMAP_NOT_FOUND, "the qualifier is appended, so the prefix still matches");
+  assert.match(found, MINIMAP_NOT_FOUND);
+  // the Map step decides on that reason: the card shows for not_verified + connected + this prefix (R-11)
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  assert.match(steps, /const notFound = minimap\?\.status === "not_verified" && connected && MINIMAP_NOT_FOUND\.test\(minimap\.reason\);/);
+  assert.match(steps, /\(minimap\?\.status === "action_required" \|\| notFound\) &&\s*<MinimapFallback/);
+  // and the Final check's customer wording keeps the reason with its qualifier
+  const item = { id: "minimap", label: "Minimap and marker", level: "mandatory", status: "not_verified", reason: found + note,
+    evidence: "minimap NOT_FOUND", fix: "map", advisory: null, scope: null } as never;
+  assert.ok(customerItem(item).reason.startsWith(found));
+});

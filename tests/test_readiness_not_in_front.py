@@ -1,8 +1,9 @@
-"""Owner S2 fresh-user UX item 6 (2026-12-10): a temporary loss of the game's focus is told apart from a map or
-calibration problem in the DISPLAYED readiness text, without changing the safety logic. The capture reads the screen,
-so while another window is in front the map title / minimap can be hidden; the map and minimap items then say
-"Game not in front - map check paused until you return to the game". The DECISION - every item's status, level and
-fix, start_ok and the blocking list - must be exactly what it is with the game in front.
+"""Owner S2 fresh-user UX item 6 (2026-12-10; review fix): a temporary loss of the game's focus is told apart from a
+map or calibration problem in the DISPLAYED readiness text, without changing the safety logic. The capture reads the
+screen, and the game is "not in front" whenever any other window is (this app included) while the title check keeps
+running, so a finding may be real: a title not seen / a minimap or marker not found keeps its reason EXACTLY and gets
+NOT_IN_FRONT_NOTE appended; a verified other map ('wrong') is never relabelled. The DECISION - every item's status,
+level and fix, start_ok and the blocking list - must be exactly what it is with the game in front.
 
 OFFLINE ONLY: synthetic profiles and observations (tests/test_readiness_013.py fixtures); no window, no input."""
 import json
@@ -45,31 +46,41 @@ class TestNotInFront(_Store):
                 self.assertEqual(decision(behind), decision(front))
                 self.assertEqual(RD.refusal(behind) and RD.refusal(behind)[1], RD.refusal(front) and RD.refusal(front)[1])
 
-    def test_the_displayed_text_says_the_game_is_not_in_front(self):
-        for kw, iid, old in ((dict(map_status="unseen"), "map", "The minimap title of"),
-                             (dict(map_status="wrong", shown_label="Henesys Hunting Ground I"), "map", "The game shows"),
-                             (dict(map_status="none"), "map", "the map is not confirmed yet"),
-                             (dict(o=dict(minimap=None, minimap_status=Status.NOT_FOUND)), "minimap",
-                              "Minimap or marker not found")):
+    def test_the_original_reason_is_kept_and_only_a_qualifier_is_appended(self):
+        title = "The minimap title of The Forest South of Ellinia (100040000) is not visible - open the minimap in the game (M)"
+        found = "Minimap or marker not found on the latest picture - keep the minimap open in the game (M)"
+        for kw, iid, old in ((dict(map_status="unseen"), "map", title),
+                             (dict(o=dict(minimap=None, minimap_status=Status.NOT_FOUND)), "minimap", found),
+                             (dict(o=dict(marker=None, marker_status=Status.AMBIGUOUS)), "minimap", found)):
             with self.subTest(kw):
                 front, behind = self.pair(**kw)
-                self.assertIn(old, item(front, iid)["reason"])                  # in front: exactly as before
-                self.assertEqual(item(behind, iid)["reason"], RD.NOT_IN_FRONT)
-                self.assertIn(item(front, iid)["evidence"], item(behind, iid)["evidence"])   # the finding is kept
-                self.assertIn("the game is not in front", item(behind, iid)["evidence"])
+                self.assertEqual(item(front, iid)["reason"], old)                # in front: exactly as before
+                self.assertEqual(item(behind, iid)["reason"], old + RD.NOT_IN_FRONT_NOTE)
+                self.assertEqual(item(behind, iid)["evidence"], item(front, iid)["evidence"])
+        self.assertEqual(RD.NOT_IN_FRONT_NOTE, " (The game is not in front: if this window covers the minimap, return to "
+                                               "the game to check again.)")
         front, behind = self.pair(map_status="unseen")
-        self.assertEqual(RD.refusal(behind)[0], "Smart Patrol cannot start: Game not in front - map check paused until "
-                                                "you return to the game - open Setup > Map. No input is sent.")
+        self.assertEqual(RD.refusal(behind)[0], f"Smart Patrol cannot start: {title}{RD.NOT_IN_FRONT_NOTE} - open Setup > "
+                                                "Map. No input is sent.")
+
+    def test_a_verified_other_map_is_never_relabelled(self):
+        front, behind = self.pair(map_status="wrong", shown_label="Henesys Hunting Ground I")
+        want = "The game shows Henesys Hunting Ground I, not The Forest South of Ellinia (100040000)"
+        self.assertEqual(item(front, "map")["reason"], want)
+        self.assertEqual(item(behind, "map")["reason"], want)
+        self.assertEqual(item(behind, "map")["evidence"], item(front, "map")["evidence"])
+        self.assertEqual(RD.refusal(behind), RD.refusal(front))
 
     def test_findings_that_do_not_come_from_the_picture_keep_their_text(self):
         for kw, iid in ((dict(map_status="ok"), "map"),                            # ready: never replaced
                         (dict(map_status="off"), "map"),                           # no title to check
+                        (dict(map_status="none"), "map"),                          # not confirmed yet
                         (dict(map_id=None, map_geometry=False, map_status="none", resolved=None), "map"),   # no data
                         (dict(map_status="unseen", o=dict(t=1000.0 - 5.0)), "map")):   # picture too old: not this
             with self.subTest(kw):
                 front, behind = self.pair(**kw)
                 self.assertEqual(item(behind, iid)["reason"], item(front, iid)["reason"])
-                self.assertNotEqual(item(behind, iid)["reason"], RD.NOT_IN_FRONT)
+                self.assertNotIn(RD.NOT_IN_FRONT_NOTE, item(behind, iid)["reason"])
         for name, (front, behind) in (("connection", self.pair()), ("hp_bar", self.pair())):
             self.assertEqual(item(behind, name)["reason"], item(front, name)["reason"])
 
