@@ -20,9 +20,10 @@ Generic code, per-client reference DATA (never per-client code):
   No data for a client (or data that fails a check) = no suggestions ("unavailable"); Level 1 is unaffected.
 
 GAME IMAGES (owner O-3 / O-4, 2026-12-10): the anchor, the empty reference and the mask are cut from the owner's lab
-screenshots of the game (tools/km_cut_scan_data.py). They are NOT in the release bundle (release_build/bundle_manifest.py
-takes keys/catalog.json, keys/layout.json and keys/icons/** only), so an installed build has no suggestions until the
-owner's INV-46 distribution decision adds them. The item pictures are the catalog's icon pack (character_keys, C-6).
+screenshots of the game (tools/km_cut_scan_data.py). Owner Option A (2026-12-10): release_build/bundle_manifest.py takes
+keys/scan/*/scan.json and keys/scan/*/*.png into the INTERNAL portable candidate for testing, so it offers suggestions on
+Cosmic; they are listed under the game-asset gate (release_build/decisions.py), which refuses every distributable build
+while the owner's INV-46 decision is open. The item pictures are the catalog's icon pack (character_keys, C-6).
 
 Per cell, never guessed (O-2: identical icons are ALWAYS Check):
 - each picture is cut to the bounding box of its opaque pixels (alpha >= mask_alpha); pictures whose cut-outs are
@@ -341,7 +342,7 @@ def _around(excl, c):
 
 def data_folder(client):
     """The bundled reference folder of a client (it may not exist: see GAME IMAGES above)."""
-    return release.resource_path("msbot/assets/keys") / "scan" / client     # NOT bundled today (INV-46)
+    return release.resource_path("msbot/assets/keys") / "scan" / client     # bundled for internal builds (Option A)
 
 
 @functools.lru_cache(maxsize=4)
