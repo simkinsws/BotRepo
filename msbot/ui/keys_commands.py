@@ -400,21 +400,48 @@ class KeysCommands:
                         else None})
         return out
 
+    NO_INPUT = "not used now: not available in this version (Smart Patrol presses game keys only in authorized testing)"
+
     @staticmethod
-    def statuses(c):
-        """When each role is used, from the session settings and the app approvals (spec 3)."""
+    def _no_game_input(c):
+        """Review INV-55 m-2 (display only): True where game input is not available IN THIS VERSION - the case the
+        Dashboard / Farming capability rows read "On - not available in this version" (readiness.CAP_NO_INPUT):
+        FarmPanel.sp_game_input() refuses WITHOUT the game window (V0-V2, S1's environment). A refusal by the window
+        checks (minimized, the client size, ...) or "no window yet" changes nothing here, exactly as in readiness.
+        A failed check never lets the page claim the key is pressed (fails closed). Nothing is begun, armed or sent."""
+        probe = getattr(c.farm, "sp_game_input", None)
+        if probe is None:
+            return True
+        try:
+            ok = probe()[0]
+        except Exception:
+            log.exception("keys: the game input check failed")
+            return True
+        return ok is False
+
+    @classmethod
+    def statuses(cls, c):
+        """When each role is used, from the session settings, the app approvals (spec 3) and whether this version can
+        send game input at all (review INV-55 m-2: never claim an execution capability the build lacks)."""
         from ..smart_patrol import app_config as AC
         s = c.settings_model
+        combat = getattr(s, "sp_combat", False) and AC.approved("APP_COMBAT_APPROVED")
+        potions = getattr(s, "sp_hp_potions", False) and AC.approved("APP_POTIONS_APPROVED")
+        no_input = (combat or potions) and cls._no_game_input(c)
         if not getattr(s, "sp_combat", False):
             attack = {"status": "off", "when": "not used now: Combat is Off (Farming)"}
         elif not AC.approved("APP_COMBAT_APPROVED"):
             attack = {"status": "not_approved", "when": "not used: combat is not approved in this version"}
+        elif no_input:
+            attack = {"status": "no_input", "when": cls.NO_INPUT}
         else:
             attack = {"status": "on", "when": "pressed in bursts while Combat is On"}
         if not getattr(s, "sp_hp_potions", False):
             hp = {"status": "off", "when": "not used now: HP potions are Off (Farming)"}
         elif not AC.approved("APP_POTIONS_APPROVED"):
             hp = {"status": "not_approved", "when": "not used: HP potions are not approved in this version"}
+        elif no_input:
+            hp = {"status": "no_input", "when": cls.NO_INPUT}
         else:
             hp = {"status": "on", "when": "pressed once when HP is below the level (no key: not used)"}
         return {"attack": attack, "hp_potion": hp,

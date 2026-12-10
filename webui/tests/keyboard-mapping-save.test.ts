@@ -127,6 +127,15 @@ test("keys.state: D-6 (a) calibration_changed with its time; statuses incl. not 
     assert.deepEqual(na.value.status, { attack: "not_approved", hp_potion: "not_approved", mp_potion: "not_authorized" });
     assert.deepEqual(K.whenUsed("hp_potion", na.value.status), { used: false, text: "Not used now: HP potions are not approved" });
   }
+  // review INV-55 m-2: switched on and approved, but this version sends no game input: never "pressed"
+  const ni = RB.decodeState(statePush({ roles: { attack: { status: "no_input" }, hp_potion: { status: "no_input" } } }));
+  assert.ok(ni.ok);
+  if (ni.ok) {
+    assert.deepEqual(ni.value.status, { attack: "no_input", hp_potion: "no_input", mp_potion: "not_authorized" });
+    for (const role of ["attack", "hp_potion"] as const)
+      assert.deepEqual(K.whenUsed(role, ni.value.status), { used: false, text: "Not used now: not available in this version" });
+  }
+  assert.equal(RB.decodeState(statePush({ roles: { attack: { status: "pressed" }, hp_potion: { status: "on" } } })).ok, false);
   const { running: _r, profile: _p, ...rest } = statePush(); void _r; void _p;
   const fc = RB.decodeState(rest);
   assert.ok(fc.ok && fc.value.running === true && fc.value.profile === false);

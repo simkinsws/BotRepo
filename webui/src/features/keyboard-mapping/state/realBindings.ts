@@ -79,7 +79,7 @@ export function mapKeysText(m: Record<string, unknown>): string {
   return `${atk}, ${hp}`;
 }
 
-const ATTACK_STATUS: readonly string[] = ["on", "off", "not_approved"];
+const ATTACK_STATUS: readonly string[] = ["on", "off", "not_approved", "no_input"];
 
 /** One `keys_state` push (msbot/ui/keys_commands.py KeysCommands.state). A wrong shape is an error: the page shows
     nothing it cannot read. */
@@ -98,7 +98,7 @@ export function decodeState(p: unknown): Decoded<KeysStateView> {
   const status = isObj(p.roles) ? p.roles : {};
   const st = (role: string): string | null => (isObj(status[role]) ? str((status[role] as Record<string, unknown>).status) : null);
   const attack = st("attack"), hp = st("hp_potion");
-  if (!attack || !ATTACK_STATUS.includes(attack) || !hp || !ATTACK_STATUS.includes(hp)) return bad("the role statuses are not on / off / not_approved");
+  if (!attack || !ATTACK_STATUS.includes(attack) || !hp || !ATTACK_STATUS.includes(hp)) return bad("the role statuses are not on / off / not_approved / no_input");
   const allowed = isObj(p.allowed) ? p.allowed : {};
   const fixed = isObj(p.fixed) ? p.fixed : {};
   if (!isStrList(allowed.attack) || !isStrList(allowed.hp_potion)) return bad("the allowed keys are missing");

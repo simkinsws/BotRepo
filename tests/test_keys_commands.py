@@ -41,6 +41,12 @@ def args(**kw):
 class FakeFarm:
     def __init__(self):
         self.cfg, self.loop, self.sp_map = FarmConfig(), None, (None, "no Smart Patrol map")
+        self.game_input = (True, None)                  # FarmPanel.sp_game_input: available (the lab, connected)
+
+    def sp_game_input(self):
+        if isinstance(self.game_input, Exception):
+            raise self.game_input
+        return self.game_input
 
     def window_cfg(self):
         return self.cfg
@@ -180,6 +186,40 @@ class TestState(_Base):
         self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("not_approved", "not_approved"))
         for r in s.values():
             self.assertNotIn("never uses skills", r["when"])
+
+    def test_no_game_input_in_this_version_is_never_claimed_as_pressed(self):
+        """Review INV-55 m-2: where this version sends no game input (sp_game_input refuses WITHOUT the window, the
+        Dashboard's "On - not available in this version"), a switched-on, approved role is not "pressed"."""
+        from msbot import readiness as RD
+        self.c.farm.game_input = (False, "game input is refused in this version")
+        s = self.state()["roles"]
+        self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("no_input", "no_input"))
+        for role in ("attack", "hp_potion"):
+            self.assertIn("not available in this version", s[role]["when"])
+            self.assertNotIn("pressed", s[role]["when"])
+        self.assertEqual(s["mp_potion"]["status"], "not_authorized")
+        # off by choice / not approved keep their own reason
+        self.model.sp_combat = False
+        with mock.patch("msbot.smart_patrol.app_config.APP_POTIONS_APPROVED", False):
+            s = self.state()["roles"]
+        self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("off", "not_approved"))
+        self.model.sp_combat = True
+        # transient window states and "no window yet" change nothing, exactly as in readiness (review R-m1)
+        for state in ((RD.GAME_INPUT_WINDOW, "the game window is minimized"), (None, "no game window is selected"),
+                      (True, None)):
+            self.c.farm.game_input = state
+            s = self.state()["roles"]
+            self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("on", "on"), state)
+        # a failed check never lets the page claim a key is pressed
+        self.c.farm.game_input = RuntimeError("boom")
+        with self.assertLogs("msbot.ui.keys", "ERROR"):
+            s = self.state()["roles"]
+        self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("no_input", "no_input"))
+        # nothing to check while both roles are off: the check is not asked
+        self.model.sp_combat = False; self.model.sp_hp_potions = False
+        self.c.farm.game_input = AssertionError("not asked")
+        s = self.state()["roles"]
+        self.assertEqual((s["attack"]["status"], s["hp_potion"]["status"]), ("off", "off"))
 
     def test_a_stored_file(self):
         self.assertEqual(self.save(attack_key="z", items=items(KeyZ=LUCKY7))[1]["outcome"], "verified")

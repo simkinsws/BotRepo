@@ -67,10 +67,11 @@ export interface KeyRules {
     page keeps no list of its own. */
 export interface AttackLabelRule { functions: readonly string[]; kinds: readonly string[] }
 
-/** page data: what the bot uses NOW (Farming switches, approvals) */
+/** page data: what the bot uses NOW (Farming switches, approvals; "no_input": switched on and approved, but this
+    version sends no game input - review INV-55 m-2, the Dashboard's "On - not available in this version") */
 export interface RoleStatus {
-  attack: "on" | "off" | "not_approved";
-  hp_potion: "on" | "off" | "not_approved";
+  attack: "on" | "off" | "not_approved" | "no_input";
+  hp_potion: "on" | "off" | "not_approved" | "no_input";
   mp_potion: "not_authorized";
 }
 
@@ -302,18 +303,23 @@ export const pressable = (code: string, r: KeyRules): boolean => {
   return !!name && r.pressable.includes(name);
 };
 
+/** Review INV-55 m-2: the role is switched on and approved, but this version sends no game input. */
+export const NO_INPUT_TEXT = "Not used now: not available in this version";
+
 /** WHEN a role is used, from page data (spec 3: "pressed in bursts while Combat is On", "not used now: HP potions are
     Off (Farming)", "not authorized"). */
 export function whenUsed(role: "attack" | "hp_potion" | "mp_potion", s: RoleStatus): { used: boolean; text: string } {
   if (role === "attack") {
     return s.attack === "on" ? { used: true, text: "Pressed in bursts while Combat is On" }
       : s.attack === "off" ? { used: false, text: "Not used now: Combat is Off (Farming)" }
-        : { used: false, text: "Not used now: combat is not approved" };
+        : s.attack === "no_input" ? { used: false, text: NO_INPUT_TEXT }
+          : { used: false, text: "Not used now: combat is not approved" };
   }
   if (role === "hp_potion") {
     return s.hp_potion === "on" ? { used: true, text: "Used while HP potions are On" }
       : s.hp_potion === "off" ? { used: false, text: "Not used now: HP potions are Off (Farming)" }
-        : { used: false, text: "Not used now: HP potions are not approved" };
+        : s.hp_potion === "no_input" ? { used: false, text: NO_INPUT_TEXT }
+          : { used: false, text: "Not used now: HP potions are not approved" };
   }
   return { used: false, text: "Not authorized" };
 }
