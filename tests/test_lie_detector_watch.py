@@ -149,7 +149,9 @@ class FakeWatch:
 
 def panel(loop=None, watch=None, now=100.0):
     f = SimpleNamespace(loop=loop, _ld_watch=watch, clock=lambda: now, on_lie_detector=mock.Mock(),
-                        _run_lie_detector=mock.Mock(return_value=None), _ld_frame=lambda: None)
+                        _run_lie_detector=mock.Mock(return_value=None), _ld_frame=lambda: None,
+                        start_blocked=None, warn=mock.Mock())
+    f._vetoed = lambda: FarmPanel._vetoed(f)        # M3 (eb9e094): the real start veto, first in _start_farm
     return f
 
 
@@ -199,6 +201,18 @@ class TestPanelCheck(unittest.TestCase):
         self.assertTrue(watch.stopped); self.assertIsNone(f._ld_watch)
         self.assertEqual(watch.waited, FP.LD_JOIN_S)
         f.loop.stop.assert_not_called()
+
+    def test_a_vetoed_start_keeps_a_pending_detection_for_the_next_check(self):
+        """M3 (eb9e094) puts the start veto first: a refused start stops, takes and builds nothing, so a detection the
+        UI has not acted on yet is still alerted by the panel's next check."""
+        watch = FakeWatch(hit=(IMG, 0.99, (1, 2)))
+        f = panel(run(), watch); f.start_blocked = lambda: "an update is being installed"
+        FarmPanel._start_farm(f)
+        f.warn.assert_called_once_with("an update is being installed")
+        self.assertIs(f._ld_watch, watch); self.assertFalse(watch.stopped)
+        f.on_lie_detector.assert_not_called(); f.loop.stop.assert_not_called()
+        self.assertTrue(FarmPanel.check_lie_detector(f))                       # the next check alerts it, once
+        f.on_lie_detector.assert_called_once_with(IMG, 0.99, (1, 2))
 
     def test_the_heartbeat_is_capped_by_the_check(self):
         f = panel(watch=FakeWatch(beat=99.0), now=100.0)
