@@ -158,7 +158,9 @@ export function navigate(nav: Nav, a: NavAction, s: ObState | null): Nav {
       const want = a.step ?? s?.start ?? "welcome";
       const l = landing(s, want);
       const note = a.note ?? (a.step === undefined ? s?.startNote ?? null : null) ?? l.note;
-      return { ...nav, open: true, step: l.step, note };
+      // owner S2 UX item 2: the Welcome screen shows no step's warning (e.g. "Character head needs your map open"):
+      // the readiness blockers belong to the later steps, which show them with their own items
+      return { ...nav, open: true, step: l.step, note: l.step === "welcome" && s ? null : note };
     }
     case "go": {
       const l = landing(s, a.step);

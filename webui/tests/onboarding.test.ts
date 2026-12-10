@@ -60,10 +60,10 @@ test("first-run rule: it starts at the step Python names (the first failing one)
   const n = navigate(CLOSED, { type: "open" }, s);
   assert.deepEqual([n.open, n.step], [true, "appearance"]);
   for (const id of ["connection", "map", "bars", "keys"]) assert.equal(s.steps.find((x) => x.id === id)?.state, "done", id);
-  // at the map chooser Python names a pre-map step and the reason
+  // at the map chooser Python names a pre-map step and the reason; on Welcome the reason is not shown (owner S2 UX 2)
   const pre = S({ phase: "pre_main", start: "welcome", startNote: "Character head needs your map open: choose your map in the Map step first." });
   const p = navigate(CLOSED, { type: "open" }, pre);
-  assert.deepEqual([p.step, p.note], ["welcome", "Character head needs your map open: choose your map in the Map step first."]);
+  assert.deepEqual([p.step, p.note], ["welcome", null]);
 });
 
 test("requests (Open setup, Fix this): each is handled once", () => {
@@ -572,4 +572,18 @@ test("S2 UX 1: entering a step resets the step's scroll position to the top", ()
   assert.match(w, /<section ref=\{content\} className="ob-content"/, "the scrolling element (.ob-content) is the one reset");
   assert.match(w, /useEffect\(\(\) => \{[^]*?if \(content\.current\) content\.current\.scrollTop = 0;\s*heading\.current\?\.focus\(\);\s*\}, \[step\]\);/,
     "on every step change, before the step heading takes the focus");
+});
+
+test("S2 UX 2: the Welcome screen shows no premature character-head / map warning; later steps keep their notes", () => {
+  const HEAD_NOTE = "Character head needs your map open: choose your map in the Map step first.";
+  const pre = S({ phase: "pre_main", start: "welcome", startNote: HEAD_NOTE });
+  assert.equal(navigate(CLOSED, { type: "open" }, pre).note, null, "the first-run open at Welcome");
+  assert.equal(navigate(CLOSED, { type: "open", step: "welcome", note: HEAD_NOTE }, pre).note, null, "Open setup at Welcome");
+  // the same note still shows where it belongs: a step the user asked for lands on Map with the reason
+  const atMap = navigate(CLOSED, { type: "open", step: "appearance" }, pre);
+  assert.deepEqual([atMap.step, atMap.note], ["map", `Character head: ${NEEDS_MAP_NOTE}`]);
+  const started = navigate(CLOSED, { type: "open" }, S({ phase: "pre_main", start: "map", startNote: HEAD_NOTE }));
+  assert.deepEqual([started.step, started.note], ["map", HEAD_NOTE]);
+  // without any state yet the loading reason stays (not a readiness warning)
+  assert.equal(navigate(CLOSED, { type: "open", step: "feet" }, null).note, "The setup state is not available yet.");
 });
