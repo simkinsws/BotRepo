@@ -29,6 +29,8 @@ from release_build import decisions, launcher
 from release_build import licenses as LIC
 from tests.test_release_bundle import fake_rb8_catalog, fake_web_build
 
+GAP = "PySide6/Example.dll needs the notices of example, which are missing"   # an injected bundle licence gap
+
 HERE = release.SOURCE_ROOT / "release_build"
 LICENSING_GATES = ("LGPL_SOURCE_DECISION", "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION")
 
@@ -417,7 +419,8 @@ class TestBuildScript(_Tmp):
         self.assertNotIn("/DDistributable=1", run.calls[-1][0])
 
     def test_an_internal_build_is_labelled_not_for_distribution(self):
-        rc, text, run = self.build([])
+        with mock.patch.object(LIC, "bundle_problems", return_value=[GAP]):  # INV-50: the real notices are exact now
+            rc, text, run = self.build([])
         self.assertEqual(rc, 0, text)
         self.assertIn(B.NOT_FOR_DISTRIBUTION, text); self.assertIn("UNSIGNED", text)
         npm, pyi, iscc = run.calls                                         # the React build first
@@ -425,7 +428,7 @@ class TestBuildScript(_Tmp):
         self.assertEqual(pyi[0][1:4], ["-m", "PyInstaller", str(B.SPEC)])
         inputs = json.loads(Path(pyi[1]["env"]["MSBOT_BUILD_INPUTS"]).read_text(encoding="utf-8"))
         self.assertEqual(inputs, {"rb8_catalog": str(self.rb8), "web_ui": str(self.web_out), "version": VERSION})
-        self.assertIn("WARNING (licence check of the bundle)", text)        # internal: the notices only warn
+        self.assertIn(f"WARNING (licence check of the bundle): {GAP}", text)   # internal: a gap only warns
         app = self.t / "out" / "dist" / B.APP_FOLDER / L.BUNDLE_DIR
         self.assertTrue((app / "msbot/ui/web/index.html").is_file())
         self.assertTrue((app / LIC.REACT_NOTICES).is_file())
@@ -680,7 +683,8 @@ class TestPortableBuild(_Tmp):
 
     def test_every_build_step_runs_and_inno_setup_is_never_looked_up_or_run(self):
         for iscc in (False, True):                                       # absent, or installed: never used
-            rc, text, run, find = self.build(["--no-installer"], iscc=iscc)
+            with mock.patch.object(LIC, "bundle_problems", return_value=[GAP]):   # INV-50: the notices are exact
+                rc, text, run, find = self.build(["--no-installer"], iscc=iscc)
             self.assertEqual(rc, 0, text)
             self.assert_no_setup(run, find)
             kinds = ["git " + c[0][1] if c[0][0] == "git" else "npm" if c[0][1:] == ["run", "build"] else c[0][2]
@@ -692,7 +696,7 @@ class TestPortableBuild(_Tmp):
             self.assertTrue(all(c[1]["cwd"] == str(release.SOURCE_ROOT) for c in git_calls(run)))
             self.assertNotIn("MISSING", text); self.assertIn("Inno Setup not needed (--no-installer)", text)
             self.assertIn(B.PORTABLE_NOT_FOR_DISTRIBUTION, text); self.assertIn(B.NOT_FOR_DISTRIBUTION, text)
-            self.assertIn("WARNING (licence check of the bundle)", text)   # the internal licence check still ran
+            self.assertIn(f"WARNING (licence check of the bundle): {GAP}", text)   # the internal check still ran
             app = self.out / "dist" / B.APP_FOLDER
             self.assertTrue((app / L.BUNDLE_DIR / "msbot/ui/web/index.html").is_file())
             self.assertEqual(LIC.app_folder_problems(app), [])           # the notices and licence texts are there
