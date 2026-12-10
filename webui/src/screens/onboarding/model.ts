@@ -233,6 +233,12 @@ export const STATE_TEXT: Record<StepState, string> = {
     developer-only parts (App.tsx): hidden unless the app info says development (release false). */
 export const showFeetDetails = (app: { release?: boolean } | null | undefined): boolean => app?.release === false;
 
+/** The Game connection step's picture badge, by the status freshness kind (components/status freshness). Owner S2 UX
+    item 3: none while the game is not connected - the connection badge beside it already says "Not connected". */
+export const FRESH_TEXT: Record<string, string> = { live: "Live picture", stale: "Stale picture", silent: "No update", not_connected: "Not connected", no_data: "Waiting for a picture" };
+export const pictureBadge = (kind: string | null | undefined): string | null =>
+  !kind || kind === "not_connected" ? null : FRESH_TEXT[kind] ?? kind;
+
 // ------------------------------------------------------------------------------------------------ examples (W1)
 export interface Example { id: string; ok: boolean; caption: string }
 /** the page path of an example (Vite copies webui/public/onboarding to the build; GAME IMAGES, see ASSETS.md) */

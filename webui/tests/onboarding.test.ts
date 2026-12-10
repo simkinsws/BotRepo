@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem, showFeetDetails } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -586,4 +586,18 @@ test("S2 UX 2: the Welcome screen shows no premature character-head / map warnin
   assert.deepEqual([started.step, started.note], ["map", HEAD_NOTE]);
   // without any state yet the loading reason stays (not a readiness warning)
   assert.equal(navigate(CLOSED, { type: "open", step: "feet" }, null).note, "The setup state is not available yet.");
+});
+
+test("S2 UX 3: the Game connection step says \"Not connected\" once (no second, picture badge with the same words)", () => {
+  assert.equal(pictureBadge("not_connected"), null);
+  assert.equal(pictureBadge(null), null);
+  assert.equal(pictureBadge(undefined), null);
+  assert.equal(pictureBadge("live"), "Live picture");
+  assert.equal(pictureBadge("stale"), "Stale picture");
+  assert.equal(pictureBadge("silent"), "No update");
+  assert.equal(pictureBadge("no_data"), "Waiting for a picture");
+  const steps = readFileSync(new URL("../src/screens/onboarding/steps.tsx", import.meta.url), "utf8");
+  assert.match(steps, /const picture = pictureBadge\(fresh\?\.kind\);/);
+  assert.match(steps, /\{picture && <StatusBadge tone=\{tone\}>\{picture\}<\/StatusBadge>\}/);
+  assert.equal((steps.match(/"Not connected"/g) ?? []).length, 1, "only the connection badge says it");
 });
