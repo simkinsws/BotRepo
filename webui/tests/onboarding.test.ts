@@ -563,3 +563,13 @@ test("INV-72: the name tag examples say what a correct and a wrong name tag box 
   assert.doesNotMatch(src("screens/onboarding/model.ts"), /only the eyes/);
   for (const id of PART_EXAMPLES.name) assert.ok(readFileSync(new URL(`../public/onboarding/${id}.png`, import.meta.url)).length > 0, id);
 });
+
+/* Owner S2 fresh-user UX findings (2026-12-10; minor, no Wizard redesign). */
+const wizardCode = () => readFileSync(new URL("../src/screens/onboarding/Wizard.tsx", import.meta.url), "utf8");
+
+test("S2 UX 1: entering a step resets the step's scroll position to the top", () => {
+  const w = wizardCode();
+  assert.match(w, /<section ref=\{content\} className="ob-content"/, "the scrolling element (.ob-content) is the one reset");
+  assert.match(w, /useEffect\(\(\) => \{[^]*?if \(content\.current\) content\.current\.scrollTop = 0;\s*heading\.current\?\.focus\(\);\s*\}, \[step\]\);/,
+    "on every step change, before the step heading takes the focus");
+});
