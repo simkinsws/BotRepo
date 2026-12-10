@@ -19,8 +19,9 @@
    - `running` other than an explicit false counts as running, and `profile` other than an explicit true as none
      (fail closed).
 
-   Import (C-7 contract, `KM_IMPORT_C7_CONTRACT.md`): keys.capture / keys.import_file / keys.import_drop, args exactly {},
-   and the one `keys_import` push channel (below, "Import from the game"). */
+   Import (C-7 contract, `KM_IMPORT_C7_CONTRACT.md`): keys.capture / keys.import_drop, args exactly {}, and the one
+   `keys_import` push channel (below, "Import from the game"). INV-67 (owner, 2026-12-10): keys.import_file, the customer
+   From file source, is gone. */
 import { type KeyRoles, type KeyRules, type RoleStatus, type StoredKeys, keyText } from "./characterKeys";
 import { type KeysBackend, type KeysPageData, type PictureResult, IMPORT_UNAVAILABLE } from "./keysPage";
 import { SAVE_TIMEOUT_MS, type SaveReply } from "./saveKeys";
@@ -164,24 +165,20 @@ export { IMPORT_UNAVAILABLE };
 
 // ------------------------------------------------------------------------------------------------ Import from the game
 export const CAPTURE_CMD = "keys.capture";
-export const IMPORT_FILE_CMD = "keys.import_file";
 export const IMPORT_DROP_CMD = "keys.import_drop";
 /** the one push channel of Import: every message has `kind` and `seq` (an increasing integer) */
 export const IMPORT_CHANNEL = "keys_import";
-/** the time limit of the three commands' REPLIES (keys.capture replies once its display copy is made and pushed) */
+/** the time limit of the commands' REPLIES (keys.capture replies once its display copy is made and pushed) */
 export const IMPORT_REPLY_MS = 10_000;
 /** keys.capture: after its ok:true, the picture push must come within this time (contract) */
 export const PICTURE_WAIT_MS = 5_000;
 /** the page's own texts (the bot's refusal reasons are shown as sent) */
 export const PICTURE_LATE = "the bot did not send the picture";
 export const PICTURE_UNUSABLE = "the picture the bot sent could not be shown";
-export const FILE_NOT_USED = "the file could not be used";
 
 /** one `keys_import` message; a picture comes already checked (`picture.ok` false: it cannot be shown) */
 export type ImportMessage =
   | { kind: "picture"; seq: number; source: string; picture: PictureResult }
-  | { kind: "cancelled"; seq: number }
-  | { kind: "refused"; seq: number; source: string; error: string }
   | { kind: "cleared"; seq: number; reason: string };
 
 /** the display copy the page puts in an <img>: a PNG or JPEG data URL only (never a URL the view would fetch) */
@@ -202,9 +199,6 @@ export function decodeImport(p: unknown): ImportMessage | null {
         ? { ok: true, label, image, width, height, cells: null, notice: typeof notice === "string" && notice !== "" ? notice : null }
         : { ok: false, error: PICTURE_UNUSABLE } };
     }
-    case "cancelled": return { kind: "cancelled", seq };
-    case "refused":
-      return typeof p.source === "string" ? { kind: "refused", seq, source: p.source, error: typeof p.error === "string" && p.error !== "" ? p.error : FILE_NOT_USED } : null;
     case "cleared": return { kind: "cleared", seq, reason: typeof p.reason === "string" ? p.reason : "" };
     default: return null;
   }
@@ -217,8 +211,6 @@ export function decodeImport(p: unknown): ImportMessage | null {
     the highest this backend had seen (correlation by kind, source and seq):
     - capture(): keys.capture {}; Python pushes the picture (source "game") and then replies, so the picture may come
       first. A refusal is the error; after ok:true the picture must have come, or come within PICTURE_WAIT_MS.
-    - importFile(): keys.import_file {}; ok:true means the dialog will open. Then it waits, with no time limit, for the
-      first `picture` (source "file"), `cancelled` or `refused` (source "file").
     - drop(): keys.import_drop {}; its reply is not needed (always ok, idempotent).
     - cleared(cb): a `cleared` above the seq of the picture this backend gave the page, and not after its own drop. */
 export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): KeysBackend {
@@ -228,7 +220,7 @@ export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): K
   let held: number | null = null;
   const note = (m: ImportMessage) => { if (m.seq > seen) seen = m.seq; };
 
-  function ask(cmd: string, pick: (m: ImportMessage) => PictureResult | null, waitMs: number | null): Promise<PictureResult> {
+  function ask(cmd: string, pick: (m: ImportMessage) => PictureResult | null, waitMs: number): Promise<PictureResult> {
     return new Promise((resolve) => {
       const floor = seen;
       let got: { seq: number; r: PictureResult } | null = null;
@@ -257,7 +249,7 @@ export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): K
         if (!reply.ok) { finish({ ok: false, error: reply.detail || "refused by the app" }, null); return; }
         replied = true;
         if (got) finish(got.r, got.seq);
-        else if (waitMs !== null) timer = setTimeout(() => finish({ ok: false, error: PICTURE_LATE }, null), waitMs);
+        else timer = setTimeout(() => finish({ ok: false, error: PICTURE_LATE }, null), waitMs);
       });
     });
   }
@@ -277,9 +269,6 @@ export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): K
       return v.value.stored;
     },
     capture: () => ask(CAPTURE_CMD, (m) => (m.kind === "picture" && m.source === "game" ? m.picture : null), PICTURE_WAIT_MS),
-    importFile: () => ask(IMPORT_FILE_CMD, (m) => (m.kind === "picture" && m.source === "file" ? m.picture
-      : m.kind === "cancelled" ? { ok: false, cancelled: true }
-        : m.kind === "refused" && m.source === "file" ? { ok: false, error: m.error } : null), null),
     drop() {
       held = null;
       void io.send(IMPORT_DROP_CMD, {}, IMPORT_REPLY_MS);

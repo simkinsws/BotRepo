@@ -1,7 +1,7 @@
 /* The import dialog's exchange with the bot (spec revision 3.3, 9.1 / 9.2; C-7 contract "Page"), kept outside React so
    the tests drive it without a DOM. KeysPageProvider (keysPageStore.tsx) creates one per backend and calls it from its
    effects:
-   - picture(source): "Use the game window now" / "Open a screenshot file...". The result reaches the reducer only while
+   - picture(source): "Use the game window now" (INV-67: the only source). The result reaches the reducer only while
      it is the dialog's current request. A result that comes after the dialog closed, after the editor left or after a
      newer request is not shown; if it is a picture and this editor's dialog is not open, the bot is told to drop it.
    - open(isOpen): after every render. The dialog closed (Cancel, Apply, its own close button or Escape) -> drop(), once.
@@ -35,14 +35,13 @@ export function createImportFlow(backend: KeysBackend, dispatch: (a: KeysAction)
       dispatch({ type: "import/picture", source, label: r.label, image: r.image, width: r.width, height: r.height,
         // suggestions only where the page offers them (Level 2, 9.3; not in this version)
         cells: current().page.suggestions ? r.cells : null, notice: r.notice });
-    } else if ("cancelled" in r) dispatch({ type: "import/idle" });
-    else dispatch({ type: "import/error", source, error: r.error });
+    } else dispatch({ type: "import/error", source, error: r.error });
   };
   return {
     picture(source) {
       const mine = ++request;
       dispatch({ type: "import/busy", source });
-      void (source === "game" ? backend.capture() : backend.importFile()).then(
+      void backend.capture().then(
         (r) => result(mine, source, r),
         () => result(mine, source, { ok: false, error: NO_ANSWER }));
     },

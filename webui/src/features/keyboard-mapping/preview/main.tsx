@@ -14,8 +14,8 @@ import { PreviewShell, previewModes } from "./PreviewShell";
 
 const fixture = previewFixture(window.location.search);
 previewModes.save = fixture.save;
-previewModes.file = fixture.file;
-const backend = createMockBackend({ save: () => previewModes.save, file: () => previewModes.file, page: () => fixture.state.page }, fixture.state.saved);
+previewModes.picture = fixture.picture;
+const backend = createMockBackend({ save: () => previewModes.save, picture: () => previewModes.picture, page: () => fixture.state.page }, fixture.state.saved);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

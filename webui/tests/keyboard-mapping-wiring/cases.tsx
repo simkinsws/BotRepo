@@ -57,7 +57,7 @@ function tree(n: React.ReactNode): string {
 
 /** the app's real backend over a bridge that answers nothing (no command is sent by a static render) */
 const real = realBackend({ send: async () => ({ ok: false, detail: "no reply from the app" }), subscribe: () => () => undefined });
-const preview = createMockBackend({ save: () => "verified", file: () => "ok", page: () => MOCK_PAGE }, MOCK_SAVED);
+const preview = createMockBackend({ save: () => "verified", picture: () => "ok", page: () => MOCK_PAGE }, MOCK_SAVED);
 const editor = (initial: KeysPageState, backend: KeysBackend, wizard = false) => html(
   <KeysPageProvider initial={initial} backend={backend}>
     {wizard ? <KeyboardMappingEditor variant="wizard" tooltips={false} fill /> : <KeyboardMappingPage />}
@@ -82,7 +82,7 @@ const importing = (...actions: Act[]) => editor([{ type: "import/open" } as Act,
 export const PICTURE: Act = { type: "import/picture", source: "game", label: "Game window, 14:05:09", image: "data:image/png;base64,iVBORw0KGgo=",
   width: 800, height: 600, cells: null,
   notice: "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture." };
-const NO_IMAGE: Act = { type: "import/picture", source: "file", label: "Screenshot file, 800 x 600", image: null, width: 800, height: 600, cells: null, notice: null };
+const NO_IMAGE: Act = { type: "import/picture", source: "game", label: "Game window, 14:05:10", image: null, width: 800, height: 600, cells: null, notice: null };
 
 export function cases(): Record<string, string> {
   return {
@@ -110,9 +110,8 @@ export function cases(): Record<string, string> {
     "km import, level 1": importing(PICTURE),
     "km import, level 1, a key picked": importing(PICTURE, { type: "item", target: "import", code: "KeyQ", id: "haste" }, { type: "import/select", code: "KeyQ" }),
     "km import, cleared": importing(PICTURE, { type: "import/cleared", reason: "timeout" }),
-    "km import, file refused": importing({ type: "import/busy", source: "file" }, { type: "import/error", source: "file", error: "the file is too large (over 20 MB)" }),
     "km import, game refused": importing({ type: "import/busy", source: "game" }, { type: "import/error", source: "game", error: "stop farming first" }),
-    "km import, busy file": importing({ type: "import/busy", source: "file" }),
+    "km import, busy game": importing({ type: "import/busy", source: "game" }),
     "km import, no image": importing(NO_IMAGE),
     "km import, no image, preview stand-in": html(
       <PictureStandInContext.Provider value={MOCK_PICTURE}>

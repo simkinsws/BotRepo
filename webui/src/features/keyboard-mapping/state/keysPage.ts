@@ -39,8 +39,9 @@ export interface KeysPageData {
     cannot open (review MAJOR-1). The app's real backend offers Import since C-7. */
 export const IMPORT_UNAVAILABLE = "Import from the game is not available in this version yet. Label your keys on the keyboard instead.";
 
-/** what the page needs from the bot (keys.save / keys.state / keys.capture / keys.import_file / keys.import_drop and the
-    `keys_import` push; keys.scan is C-9); the preview passes a mock */
+/** what the page needs from the bot (keys.save / keys.state / keys.capture / keys.import_drop and the `keys_import` push;
+    keys.scan is C-9). INV-67 (owner, 2026-12-10): the customer From file source is removed; the game window is the only
+    picture source. The preview passes a mock. */
 export interface KeysBackend {
   /** "Import from game..." works with this backend; false: the button is disabled with IMPORT_UNAVAILABLE and the import
       dialog cannot open */
@@ -51,9 +52,6 @@ export interface KeysBackend {
   state(timeoutMs: number): Promise<StoredKeys | null>;
   /** "Use the game window now": the picture the bot holds (keys.capture) */
   capture(): Promise<PictureResult>;
-  /** "Open a screenshot file...": Python opens its own Open dialog (keys.import_file; the page has no file input); no
-      time limit: it settles when the bot says what the dialog gave (a picture, cancelled or refused) */
-  importFile(): Promise<PictureResult>;
   /** drop the held picture (keys.import_drop): the import dialog closed (Cancel, Apply, its own close) or the editor
       left */
   drop(): void;
@@ -67,10 +65,10 @@ export interface KeysBackend {
     C-9). */
 export type PictureResult =
   | { ok: true; label: string; image: string | null; width: number; height: number; cells: ScanCell[] | null; notice: string | null }
-  | { ok: false; error: string }
-  | { ok: false; cancelled: true };
+  | { ok: false; error: string };
 
-export type ImportSource = "game" | "file";
+/** the one picture source: the game window (INV-67: no file source) */
+export type ImportSource = "game";
 
 /** the picture the dialog shows */
 export interface ImportPicture { source: ImportSource; label: string; image: string | null; width: number; height: number }

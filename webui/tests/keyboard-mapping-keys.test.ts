@@ -586,8 +586,8 @@ test("page: import from the game: picture, review, apply to the draft; Cancel dr
 
 test("page: import Level 1 (no suggestions): the user's own picks, applied together", () => {
   let s = P.keysReducer(start(), { type: "import/open" });
-  s = P.keysReducer(s, { type: "import/picture", source: "file", label: "p", cells: null, notice: M.OTHER_SCALE });
-  assert.deepEqual([s.importing!.step, s.importing!.notice], ["level1", M.OTHER_SCALE]);
+  s = P.keysReducer(s, { type: "import/picture", source: "game", label: "p", cells: null, notice: M.NOT_FOUND_NOTICE });
+  assert.deepEqual([s.importing!.step, s.importing!.notice], ["level1", M.NOT_FOUND_NOTICE]);
   s = P.keysReducer(s, { type: "item", target: "import", code: "KeyQ", id: "haste" });
   s = P.keysReducer(s, { type: "item", target: "import", code: "KeyX", id: null });
   s = P.keysReducer(s, { type: "item", target: "import", code: "F12", id: "haste" });

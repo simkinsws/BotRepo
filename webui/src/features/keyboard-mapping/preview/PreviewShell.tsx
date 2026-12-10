@@ -1,10 +1,10 @@
 /* PREVIEW ONLY: a fixture application shell for visual testing. It does not replace or change the real app shell
    (src/App.tsx). The sidebar uses the real app's navigation labels (src/screens/index.tsx NAV + SETTINGS_NAV, copied
    here so the preview does not load production screens). The header says that the data is mock data and lets a
-   reviewer pick a named state (spec revision 3, 7.7) and the mock bot's answers for Save and the screenshot file. */
+   reviewer pick a named state (spec revision 3, 7.7) and the mock bot's answers for Save and the game picture. */
 import { useEffect, useState } from "react";
 import {
-  Activity, Bell, FileImage, Ghost, Keyboard, LayoutDashboard, Map, PanelLeftClose, PanelLeftOpen, Save, ScrollText, Settings, Swords,
+  Activity, Bell, Ghost, Keyboard, LayoutDashboard, Map, MonitorDot, PanelLeftClose, PanelLeftOpen, Save, ScrollText, Settings, Swords,
   type LucideIcon,
 } from "lucide-react";
 import { DsScope } from "@/components/ui/ds-scope";
@@ -19,7 +19,7 @@ import { WizardKeysPreview } from "./WizardKeysPreview";
 import "./preview.css";
 
 /** the mock bot's answers for the interactive Save and import (header selects) */
-export const previewModes: { save: MockSave; file: MockPicture } = { save: "verified", file: "ok" };
+export const previewModes: { save: MockSave; picture: MockPicture } = { save: "verified", picture: "ok" };
 
 const NAV: { key: string; icon: LucideIcon; label: string }[] = [
   { key: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
@@ -32,8 +32,8 @@ const NAV: { key: string; icon: LucideIcon; label: string }[] = [
   { key: "diagnostics", icon: Activity, label: "Diagnostics" },
 ];
 const SETTINGS = { key: "settings", icon: Settings, label: "Settings" };
-const FILES: { value: MockPicture; label: string }[] = [
-  { value: "ok", label: "File: normal size" }, { value: "other-scale", label: "File: other size" }, { value: "refused", label: "File: not a picture" },
+const PICTURES: { value: MockPicture; label: string }[] = [
+  { value: "ok", label: "Picture: suggestions" }, { value: "not-found", label: "Picture: window not found" },
 ];
 
 function useWidth() {
@@ -51,7 +51,7 @@ export function PreviewShell({ fixture }: { fixture: PreviewFixture }) {
   const [wide, setWide] = useState(true);
   const [narrowOpen, setNarrowOpen] = useState(false);
   const [save, setSave] = useState(previewModes.save);
-  const [file, setFile] = useState(previewModes.file);
+  const [picture, setPicture] = useState(previewModes.picture);
   const narrow = width < 900;
   const collapsed = narrow ? !narrowOpen : !wide;
   const toggle = () => (narrow ? setNarrowOpen(!narrowOpen) : setWide(!wide));
@@ -83,15 +83,15 @@ export function PreviewShell({ fixture }: { fixture: PreviewFixture }) {
       <div className="kmp-main">
         <header className="kmp-header">
           <div className="kmp-header__left">
-            <span className="kmp-chip kmp-chip--demo" {...tip("Mock data for this preview: no bot, no game, no file is connected")}>Preview: mock data</span>
+            <span className="kmp-chip kmp-chip--demo" {...tip("Mock data for this preview: no bot and no game are connected")}>Preview: mock data</span>
             <SelectInput label="Preview state" className="kmp-header__state" value={fixture.name} onChange={go}
               options={PREVIEW_STATES.map((s) => ({ value: s, label: `State: ${s}` }))} />
           </div>
           <div className="kmp-header__right">
             <SelectInput label="The mock bot's answer to Save" icon={Save} className="kmp-header__mode" value={save}
               onChange={(v) => { previewModes.save = v as MockSave; setSave(v as MockSave); }} options={MOCK_SAVES} />
-            <SelectInput label="The mock screenshot file" icon={FileImage} className="kmp-header__mode" value={file}
-              onChange={(v) => { previewModes.file = v as MockPicture; setFile(v as MockPicture); }} options={FILES} />
+            <SelectInput label="The mock game picture" icon={MonitorDot} className="kmp-header__mode" value={picture}
+              onChange={(v) => { previewModes.picture = v as MockPicture; setPicture(v as MockPicture); }} options={PICTURES} />
           </div>
         </header>
         <main className="kmp-content">
