@@ -116,6 +116,9 @@ class TestData(_Tmp):
             (dict(cells=[{"code": "KeyA", "x": 200, "y": 0, "w": 34, "h": 34}]), "not inside the window"),
             (dict(cells=[{"code": "KeyA", "x": 0, "y": 0, "w": 34, "h": 34, "empty": 1}]), "true / false"),
             (dict(empty=None), "empty without an empty picture"),
+            (dict(empty=None), "empty {file, sha256} missing"),
+            (dict(cells=[{"code": ["KeyA"], "x": 0, "y": 0, "w": 34, "h": 34}]), "not a layout code"),
+            (dict(cells=[{"code": {"k": 1}, "x": 0, "y": 0, "w": 34, "h": 34}]), "not a layout code"),
             (dict(thresholds=dict(TH, found_score=1.5)), "found_score"),
             (dict(thresholds={k: v for k, v in TH.items() if k != "shortlist"}), "shortlist"),
             (dict(thresholds=dict(TH, search_px=2.5)), "search_px"),
@@ -129,7 +132,7 @@ class TestData(_Tmp):
 
     def test_the_default_codes_are_the_layout_and_f12(self):
         cells = [{"code": c, "x": 0, "y": 0, "w": 34, "h": 34} for c in ("KeyA", "F12", "ControlLeft")]
-        self.assertEqual(KS.data_problems(doc(cells=cells, empty=None)), [])
+        self.assertEqual(KS.data_problems(doc(cells=cells)), [])
         self.assertIn("F12", {c["code"] for c in cells})
 
     def test_load_from_reads_and_checks_the_pictures(self):
@@ -317,13 +320,14 @@ class TestCells(_Scan):
         self.assertEqual(c["KeyD"]["status"], "check")
         self.assertIn("part", c["KeyD"]["candidates"])
 
-    def test_without_an_empty_reference_no_empty_and_no_explanation(self):
-        d = doc(empty=None, cells=[{"code": c, "x": x, "y": y, "w": CELL, "h": CELL} for c, x, y in SLOTS])
+    def test_without_the_cells_empty_reference_nothing_is_found_or_empty(self):
+        """B (review): Found needs the cell's empty reference (nothing else shows the icon explains the cell)."""
+        d = doc(cells=[{"code": c, "x": x, "y": y, "w": CELL, "h": CELL} for c, x, y in SLOTS])     # no 'empty' flag
         self.write_data(self.t / "noempty", d)
         data = KS.load_from(self.t / "noempty", CODES)
         r = KS.scan(self.picture({"KeyA": self.icons["skill/a"]}), data, self.tp)
         c = {x["code"]: x for x in r.cells}
-        self.assertEqual(c["KeyA"]["status"], "found")
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "check", "candidates": ["a"]})
         self.assertEqual(c["KeyG"], {"code": "KeyG", "status": "check", "candidates": []})     # blank: not 'empty'
 
     def test_an_icon_where_the_reference_says_empty_is_check(self):
@@ -352,6 +356,64 @@ class TestCells(_Scan):
             KS.scan(pic, self.data, self.tp, cancel=lambda: calls.append(1) or len(calls) > 3)
         with self.assertRaises(ValueError):
             KS.scan(pic[:, :, 0], self.data, self.tp)
+
+
+class TestNoGuessAcrossTheShortlist(_Tmp):
+    """A (review MAJOR): a twin is one group whatever its canvas; a group that could not be compared, or one cut from
+    the shortlist while scoring exactly as one taken, never lets another be Found."""
+
+    def scan_with(self, icons, catalog_items, drawn, **th):
+        make_pack(self.t / "icons", icons)
+        cat = CK.Catalog("t.1", tuple(catalog_items), "")
+        tp = KS.build_templates("testpack", TH["mask_alpha"], "testc", cat, self.t / "icons")
+        self.write_data(self.t / "data")
+        data = KS.load_from(self.t / "data", CODES)
+        data = KS.ScanData(**{**data.__dict__, "thresholds": dict(data.thresholds, **th)})
+        pic = np.random.default_rng(11).integers(0, 60, (600, 800, 3)).astype(np.uint8)
+        win = window_picture()
+        draw(win, drawn, 10, 40)                                          # KeyA
+        pic[200:200 + WIN[1], 300:300 + WIN[0]] = win
+        r = KS.scan(pic, data, tp)
+        return tp, {c["code"]: c for c in r.cells}["KeyA"]
+
+    def test_a_twin_on_a_larger_canvas_is_the_same_group(self):
+        a = icon(3, 30, 30)                                               # real-pack shape: 30 x 30 in a 32 canvas ...
+        small = np.zeros((32, 32, 4), np.uint8)
+        small[1:31, 1:31] = a
+        large = np.zeros((36, 36, 4), np.uint8)                           # ... and the same pixels in a 36 canvas
+        large[3:33, 2:32] = a
+        tp, c = self.scan_with({"skill/s": small, "skill/l": large, "skill/x": icon(9)},
+                               [item(1, "small", "skill/s"), item(2, "large", "skill/l"), item(3, "x", "skill/x")],
+                               small, search_px=0)                        # searched region 34 x 34 < the 36 canvas
+        g = next(g for g in tp.groups if "small" in g.items)
+        self.assertEqual((g.items, g.bgr.shape[:2], g.foot_at), (("small", "large"), (30, 30), (0, 0)))
+        self.assertEqual(c, {"code": "KeyA", "status": "check", "candidates": ["small", "large"]})   # O-2
+
+    def test_a_group_too_large_to_compare_blocks_found(self):
+        a = icon(3)
+        big = np.dstack([cv2.resize(a[:, :, :3], (40, 40), interpolation=cv2.INTER_NEAREST),
+                         np.full((40, 40), 255, np.uint8)])               # the same colours, 40 x 40 opaque
+        _, c = self.scan_with({"skill/a": a, "skill/big": big}, [item(1, "a", "skill/a"), item(2, "big", "skill/big")],
+                              a, search_px=0)
+        self.assertEqual(c, {"code": "KeyA", "status": "check", "candidates": ["a", "big"]})
+        _, c = self.scan_with({"skill/a": a, "skill/big": big}, [item(1, "a", "skill/a"), item(2, "big", "skill/big")],
+                              a, search_px=3)                             # region 40: compared, and 'a' is found
+        self.assertEqual(c, {"code": "KeyA", "status": "found", "item": "a"})
+
+    def test_equal_colour_scores_are_compared_and_never_cut_silently(self):
+        a = icon(3)                                                       # 30 x 28: eight flips / turns, one colour
+        turns = [a, a[:, ::-1], a[::-1], a[::-1, ::-1]]                   # histogram, eight different pictures
+        turns += [np.ascontiguousarray(x.transpose(1, 0, 2)) for x in turns]
+        icons = {f"skill/t{i}": np.ascontiguousarray(x) for i, x in enumerate(turns)}
+        icons["skill/x"] = icon(9)
+        items = [item(i + 1, f"t{i}", f"skill/t{i}") for i in range(8)] + [item(9, "x", "skill/x")]
+        for shortlist, found in ((2, False), (3, False), (4, True), (8, True)):   # equals taken up to 2 x shortlist
+            _, c = self.scan_with(icons, items, a, shortlist=shortlist)
+            if found:
+                self.assertEqual(c, {"code": "KeyA", "status": "found", "item": "t0"}, shortlist)
+            else:
+                self.assertEqual(c["status"], "check", shortlist)         # equals still left off: never Found
+                self.assertIn("t0", c["candidates"])
 
 
 class TestRealPack(unittest.TestCase):
