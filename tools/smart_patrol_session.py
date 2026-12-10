@@ -488,6 +488,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                         ses.stop(f"lab authorization ended ({lost})"); break
                 if live and guard is not None and not guard.alive():        # no dead man's switch any more: no input
                     ses.stop("key-release guard lost"); break
+            if live and estop.watch_lost and not estop.latched:             # INV-65: F12 no longer watched: no input
+                ses.stop("F12 emergency stop watch lost"); break            # (every tick, a thread check; a latched
+                                                                            # stop - a failed watch - owns the stop)
             if diag is not None and getattr(diag, "fatal", None):           # an unrecoverable native fault in R-B8:
                 native_fault = str(diag.fatal)                              # memory can no longer be trusted - the
                 ses.stop("R-B8 native fault: session stopped"); break       # session ends safely, it does not go on

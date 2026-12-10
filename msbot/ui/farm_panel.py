@@ -187,6 +187,8 @@ RB8_NOT_STARTED = "Smart Patrol was not started"  # + why: the Start's wait ende
 RB8_POLL_MS = 100                               # the Start's wait for the preparation polls on the UI thread
 RB8_CLOSE_WAIT_S = 2.0                          # L-1: the window's close waits at most this long for a running one
 PUSH_CLOSE_WAIT_S = 5.0                         # the close waits at most this long for the stop's phone push in flight
+# INV-65 (review m6): an input run whose F12 watch thread is no longer alive is stopped (refresh: the guard-lost path)
+F12_WATCH_LOST = "F12 EMERGENCY STOP WATCH LOST - bot STOPPED, all keys released. Press Start to continue."
 _rb8_prep, _rb8_prep_lock = None, threading.Lock()
 
 
@@ -1754,6 +1756,10 @@ class FarmPanel(QGroupBox):
         if self.guard is not None and s.running and not self.guard.alive():     # no guard, no input
             self._panel_stop("KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue.")
             s = self.loop.snapshot()
+        if s.running and s.mode in INPUT_MODES and self.estop.watch_lost and not self.estop.latched:
+            self._panel_stop(F12_WATCH_LOST)    # INV-65: no F12 watch, no input - the guard's stop path. A latched stop
+            s = self.loop.snapshot()            # (a failed watch latches) already owns the run's stop. Never in the
+                                                # R-B8 wait: it sends no keys.
         pin = self._pin                                     # F2: the input mode's game window was closed (or replaced)
         if pin is not None and s.running and (pin[0].hwnd != pin[1] or not pin[0].api.exists(pin[1])):
             self._panel_stop("game window closed - bot STOPPED, all keys released. Open the game, then press Start to "

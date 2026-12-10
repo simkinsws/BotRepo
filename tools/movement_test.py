@@ -53,6 +53,8 @@ def main():
         for key in PLAN:
             if es.latched:
                 rep["result"] = f"STOPPED by emergency stop ({es.reason})"; break
+            if es.watch_lost:                                    # INV-65: F12 no longer watched: no more input
+                rep["result"] = "STOPPED: F12 emergency stop watch lost"; break
             o = obs()
             if o.player is None or o.marker is None:
                 log(f"skip {key}: character {o.player_status.value} / marker {o.marker_status.value}"); continue

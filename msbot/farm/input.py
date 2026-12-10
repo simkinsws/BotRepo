@@ -269,20 +269,43 @@ class EmergencyStop:
         return self._ev.wait(seconds)
 
     def start_hotkey(self, vk=ESTOP_VK, is_pressed=None, period=0.02):
-        """Poll a global key (F12: every caller passes ESTOP_VK). is_pressed is injectable for tests."""
+        """Poll a global key (F12: every caller passes ESTOP_VK). is_pressed is injectable for tests.
+        INV-65 (owner-approved 2026-12-10, review m6): the watch never ends silently. An unexpected exception inside the
+        loop (any, SystemExit included: this thread's only job is the stop) is logged (ERROR, with the traceback) and
+        LATCHES this stop (trigger: every consumer then stops and releases exactly as for an F12 press); then the thread
+        ends - no retry, no other key, nothing sent. A watch that ends in any other way without stop_hotkey() is
+        `watch_lost`: the input runs' liveness checks stop on it."""
         if is_pressed is None:
             gaks = ctypes.WinDLL("user32").GetAsyncKeyState
             is_pressed = lambda: bool(gaks(vk) & 0x8000)
         self._stop_poll.clear()
 
         def run():
-            while not self._stop_poll.wait(period):
-                if is_pressed():
-                    self.trigger(f"hotkey (vk 0x{vk:02X}) pressed")
-        self._poller = threading.Thread(target=run, name="estop-hotkey", daemon=True); self._poller.start()
+            try:
+                while not self._stop_poll.wait(period):
+                    if is_pressed():
+                        self.trigger(f"hotkey (vk 0x{vk:02X}) pressed")
+            except BaseException as e:                           # INV-65: latch (first), log, end - never silently
+                self.trigger(f"emergency-stop watch failed: {type(e).__name__}")
+                log.exception("emergency-stop watch failed: the emergency stop is latched")
+        t = threading.Thread(target=run, name="estop-hotkey", daemon=True); t.start()
+        self._poller = t                                         # set once started: `watch_lost` never sees it unstarted
 
     def stop_hotkey(self):
         self._stop_poll.set()
+
+    @property
+    def watching(self):
+        """INV-65 (read only): True while the hotkey watch thread exists and is alive."""
+        p = self._poller
+        return p is not None and p.is_alive()
+
+    @property
+    def watch_lost(self):
+        """INV-65 (read only): True when a watch start_hotkey began - and stop_hotkey() did not end - has a thread that
+        is no longer alive: F12 is not watched although it should be. Never after an intentional stop_hotkey(), never
+        before the first start_hotkey(). The input runs' liveness checks stop on it (their existing stop paths)."""
+        return self._poller is not None and not self._stop_poll.is_set() and not self.watching
 
 
 @dataclass
