@@ -193,9 +193,9 @@ class TestCatalogAndLayout(unittest.TestCase):
             (19, "other_potion", "potion", None, False, None), (20, "elixir", "other", None, True, None)])
         self.assertEqual([x.n for x in CAT.items], list(range(1, len(CAT.items) + 1)))          # append-only, no gap
         offered = [x for x in CAT.items if not x.retired]
-        # 871 named source entries + 3 generic = 874 before the catalog cleanup (2026-12-10): 137 duplicates of a label
-        # are aliases now (one more differs only by letter case), so 734 + 3 generic are offered
-        self.assertEqual((len(CAT.items), len(offered)), (883, 737))
+        # 871 named source entries + 3 generic = 874 before the catalog cleanup (2026-12-10): 132 duplicates (122 with an
+        # identical picture, 10 Cygnus / Explorer counterparts) are aliases now, so 739 + 3 generic are offered
+        self.assertEqual((len(CAT.items), len(offered)), (883, 742))
         self.assertTrue(all(x.clients == ("cosmic",) for x in CAT.items))   # built from Cosmic data: Cosmic only
         self.assertTrue(all(x.art == f"cosmic/{x.source}" for x in CAT.items if x.source and (not x.retired or x.alias_of)))
         self.assertTrue(all(x.art is None for x in CAT.items if (x.retired and not x.alias_of) or x.source is None))
@@ -207,7 +207,7 @@ class TestCatalogAndLayout(unittest.TestCase):
                          ("Shortcut", "Face Expression 1 (F1)"))
         self.assertEqual(CAT.by_id["red_potion"].name, "Red Potion"); self.assertEqual(CAT.by_n[12].name, "Lucky Seven")
         self.assertEqual((CAT.by_id[LUCKY7].job, CAT.by_id[LUCKY7].confirmed), ("Thief Skills", True))
-        self.assertEqual(sum(1 for x in offered if not x.confirmed), 61)    # uncertain classifications, flagged
+        self.assertEqual(sum(1 for x in offered if not x.confirmed), 62)    # uncertain classifications, flagged
         self.assertEqual(json.loads(json.dumps(CAT.items[0].to_json())),
                          {"n": 1, "id": "attack", "name": "Attack", "kind": "function", "icon": "sword",
                           "suggests": "attack", "clients": ["cosmic"], "retired": False, "source": "function/52",
@@ -215,16 +215,29 @@ class TestCatalogAndLayout(unittest.TestCase):
 
     def test_the_cleanup_keeps_one_entry_per_label_and_every_id(self):
         """Catalog cleanup (owner, 2026-12-10): one offered entry per customer-facing label (name, kind, suggestion,
-        certainty); every other id is kept as a retired alias with its source, art and job, and resolves to it."""
+        certainty) where the items are the same (an identical picture, or a Cygnus / Explorer counterpart); every other
+        id is kept as a retired alias with its source, art and job, and resolves to it. Same-named items without that
+        evidence stay separate entries, told apart by job (review MAJOR-1)."""
         offered = [x for x in CAT.items if not x.retired]
-        labels = [(x.name, x.kind, x.suggests, x.confirmed) for x in offered]
-        self.assertEqual(len(labels), len(set(labels)))
+        by_label = {}
+        for x in offered:
+            by_label.setdefault((CK.name_key(x.name), x.kind, x.suggests, x.confirmed), []).append(x)
+        apart = {g[0].name: sorted(x.id for x in g) for g in by_label.values() if len(g) > 1}
+        self.assertEqual(apart, {"Fried Chicken": ["consume_2020001", "consume_2022096"],
+                                 "Element Composition": ["skill_2111006", "skill_2211006"],
+                                 "Blizzard": ["skill_2221007", "skill_3211003"],
+                                 "Double Shot": ["skill_3001005", "skill_5001003"],
+                                 "Final Attack": ["skill_11101002", "skill_13101002"]})
+        for n, ids in apart.items():                                   # the page tells the skills apart by job
+            if n != "Fried Chicken":
+                self.assertEqual(len({CAT.by_id[i].job for i in ids}), len(ids), n)
         aliases = [x for x in CAT.items if x.alias_of]
-        self.assertEqual((len(aliases), sum(1 for x in aliases if x.source)), (143, 137))
+        self.assertEqual((len(aliases), sum(1 for x in aliases if x.source)), (138, 132))
         for x in aliases:
             c = CAT.by_id[x.alias_of]
             self.assertTrue(x.retired and not c.retired and c.alias_of is None, x.id)
-            self.assertEqual((CK.name_key(x.name), x.kind, x.suggests, x.clients), (CK.name_key(c.name), c.kind, c.suggests, c.clients), x.id)
+            self.assertEqual((CK.name_key(x.name), x.kind, x.suggests, x.clients, x.confirmed),
+                             (CK.name_key(c.name), c.kind, c.suggests, c.clients, c.confirmed), x.id)
             self.assertIs(CAT.canonical(x.id), c)
         for name, canon, others in (("Haste", HASTE, ["skill_4201003", "skill_14101003", "haste"]),
                                     ("Lucky Seven", LUCKY7, ["skill_14001004", "lucky_seven"]),
@@ -238,7 +251,8 @@ class TestCatalogAndLayout(unittest.TestCase):
                          ("Triple throw", "skill_4121007"))           # only letter case differs: one name, own text kept
         shared = {n for n in (x.name for x in offered) if sum(1 for y in offered if y.name == n) > 1}
         self.assertEqual(shared, {"Song Pyun", "Han Gwa", "Cookie", "Russellon's Potion", "Sweet Rice Cake",
-                                  "Energy Drain", "Speed Infusion"})   # another kind / suggestion or certainty: kept
+                                  "Energy Drain", "Speed Infusion"}   # another kind / suggestion or certainty: kept
+                         | set(apart))                                 # no evidence that they are the same: kept
         self.assertEqual(CAT.canonical("gone"), None)
         self.assertIs(CAT.canonical("npc_chat"), CAT.by_id["npc_chat"])              # a plain retired id: itself
 
@@ -272,7 +286,7 @@ class TestCatalogAndLayout(unittest.TestCase):
                        lambda d: d["items"][a].update(alias_of="npc_chat"),                    # a retired one is not
                        lambda d: d["items"][a].update(alias_of=LUCKY7),                        # another label
                        lambda d: d["items"][a].update(alias_of="skill_14101003"),              # an alias of an alias
-                       lambda d: d["items"][a].update(suggests="hp_potion"), lambda d: d["items"][a].update(name="Haste II"),
+                       lambda d: d["items"][a].update(suggests="hp_potion"), lambda d: d["items"][a].update(name="Haste II"), lambda d: d["items"][a].update(confirmed=False),
                        lambda d: d["items"][a].update(clients=["classic"])):                  # never across clients
             d = json.loads(json.dumps(good)); change(d)
             self.assertTrue(CK.catalog_problems(d), d)

@@ -363,9 +363,10 @@ def catalog_problems(doc):
                 or c.get("alias_of") is not None
                 or not isinstance(x.get("name"), str) or not isinstance(c.get("name"), str)
                 or name_key(x["name"]) != name_key(c["name"])
-                or any(x.get(k) != c.get(k) for k in ("kind", "suggests", "clients"))):
+                or any(x.get(k) != c.get(k) for k in ("kind", "suggests", "clients"))
+                or x.get("confirmed", True) != c.get("confirmed", True)):
             out.append(f"item {x.get('id')!r}: alias_of {a!r} is not a live entry with the same name, kind, "
-                       "suggestion and clients (and the alias must be retired)")
+                       "suggestion, certainty and clients (and the alias must be retired)")
     return out
 
 

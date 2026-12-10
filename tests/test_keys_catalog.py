@@ -60,6 +60,8 @@ ENTRIES = [
     ("skill/4111002", "Shadow Partner", "buff", None, False, "Hermit", True),      # uncertain classification
     ("skill/4000000", "Nimble Body", "skill", None, True, "Thief Skills", False),   # not selectable (passive)
 ]
+# the same picture as another entry (identical pixels in the game's data: White Potion's two ids, Assassin / Bandit Haste)
+TWINS = {"consume/2000016": "consume/2000002", "skill/4201003": "skill/4101004", "skill/14111005": "skill/4121007"}
 PREVIOUS = {"version": "items.3", "provisional": "PROVISIONAL", "items": [
     {"n": 1, "id": "attack", "name": "Attack", "kind": "function", "icon": "sword", "suggests": "attack",
      "clients": ["cosmic"], "retired": False},
@@ -89,16 +91,18 @@ class _Source(unittest.TestCase):
 
     def write_source(self, entries, client="cosmic (v83)"):
         es, icons = [], {}
+        index = {e[0]: i for i, e in enumerate(entries)}
         for i, (key, name, kind, sug, certain, book, sel) in enumerate(entries):
             e = {"key": key, "icon_key": key, "name": name, "product_kind": kind, "suggests": sug, "selectable": sel,
                  "confidence": "certain" if certain else "uncertain"}
             if book:
                 e["job"] = {"book": book}
             es.append(e)
-            data = png(10 + i % 5, 12, i)
+            j = index.get(TWINS.get(key), i)
+            data = png(10 + j % 5, 12, j)
             f = self.d / "pack" / "icons" / (key + ".png")
             f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(data)
-            icons[key] = {"file": f"icons/{key}.png", "sha256": sha(data), "width": 10 + i % 5, "height": 12}
+            icons[key] = {"file": f"icons/{key}.png", "sha256": sha(data), "width": 10 + j % 5, "height": 12}
         (self.d / "catalog.json").write_text(json.dumps({"version": "km-catalog.1", "client": client, "generator": "t",
                                                          "entries": es}), "utf-8")
         (self.d / "pack" / "pack.json").write_text(json.dumps({
@@ -175,7 +179,8 @@ class TestExporterRules(_Source):
 
     def test_consolidation_merges_one_label_only(self):
         """Never merged: another name, kind or suggestion, a certain with an uncertain classification, another client's
-        item (Classic stays separate and untouched)."""
+        item (Classic stays separate and untouched), and one label without evidence that the items are the same (review
+        MAJOR-1): a different picture and no Cygnus / Explorer counterpart."""
         prev = json.loads(json.dumps(PREVIOUS))
         prev["items"].append({"n": 10, "id": "red_potion_c", "name": "Red Potion", "kind": "potion", "icon": "potion-red",
                               "suggests": "hp_potion", "clients": ["classic"], "retired": False})
@@ -190,16 +195,38 @@ class TestExporterRules(_Source):
             ("consume/2000001", "Orange Potion", "potion", "hp_potion", True, None, True),
             ("consume/2000013", "Orange Potion for Beginners", "potion", "hp_potion", True, None, True),  # another name
             ("skill/4121007", "Triple Throw", "skill", None, True, "Night Lord", True),
-            ("skill/14111005", "Triple  throw", "skill", None, True, "Night Walker", True)])     # case / spaces only: ONE
+            ("skill/14111005", "Triple  throw", "skill", None, True, "Night Walker", True),      # case / spaces only: ONE
+            ("skill/4001344", "Lucky Seven", "skill", None, True, "Thief Skills", True),
+            ("skill/14001004", "Lucky Seven", "skill", None, True, "Night Walker", True),     # counterpart: ONE
+            ("skill/2221007", "Blizzard", "skill", None, True, "Arch Mage (I/L)", True),
+            ("skill/3211003", "Blizzard", "skill", None, True, "Sniper", True),              # explorer 2 / 3: two
+            ("skill/2111006", "Element Composition", "skill", None, True, "F/P", True),
+            ("skill/2211006", "Element Composition", "skill", None, True, "I/L", True),      # explorer / explorer: two
+            ("skill/12111006", "Element Composition", "skill", None, True, "Blaze Wizard", True),  # joins ONE, no chain
+            ("skill/11101002", "Final Attack", "skill", None, True, "Dawn Warrior", True),
+            ("skill/13101002", "Final Attack", "skill", None, True, "Wind Archer", True),    # cygnus 1 / 3: two
+            ("consume/2020001", "Fried Chicken", "potion", None, True, None, True),
+            ("consume/2022096", "Fried Chicken", "potion", None, True, None, True)])          # items, other picture: two
         r = self.run_export()
         doc, by = self.out()
         self.assertEqual(CK.catalog_problems(doc), [])
         for i in ("consume_2022199", "consume_2022225", "consume_2022004", "consume_2022100", "skill_5111004",
-                  "skill_15111001", "consume_2000001", "consume_2000013", "red_potion"):
+                  "skill_15111001", "consume_2000001", "consume_2000013", "red_potion", "skill_2221007", "skill_3211003",
+                  "skill_2111006", "skill_2211006", "skill_11101002", "skill_13101002", "consume_2020001",
+                  "consume_2022096", "skill_4001344"):
             self.assertEqual((by[i]["retired"], by[i].get("alias_of")), (False, None), i)
         self.assertEqual(by["red_potion_c"], prev["items"][9])                    # Classic: carried over untouched
         self.assertEqual((by["skill_14111005"]["alias_of"], by["skill_14111005"]["name"]), ("skill_4121007", "Triple  throw"))
-        self.assertEqual(r["aliases"], 5)                                         # the base entries' four + Triple Throw
+        self.assertEqual(by["skill_14001004"]["alias_of"], "skill_4001344")
+        self.assertEqual(by["skill_12111006"]["alias_of"], "skill_2111006")       # the first cluster it fits, never both
+        self.assertEqual(r["aliases"], 7)               # the base entries' four + Triple Throw + Lucky Seven + Blaze Wizard
+        apart = {x["name"]: x["kept_apart"] for x in r["kept_apart"]}
+        self.assertEqual(apart, {"Blizzard": [["skill_2221007"], ["skill_3211003"]],
+                                 "Element Composition": [["skill_2111006", "skill_12111006"], ["skill_2211006"]],
+                                 "Final Attack": [["skill_11101002"], ["skill_13101002"]],
+                                 "Fried Chicken": [["consume_2020001"], ["consume_2022096"]]})
+
+    def test_icons_are_byte_identical_and_only_the_named_ones(self):
         self.run_export()
         doc, by = self.out()
         pack = json.loads((self.d / "out" / "icons" / "cosmic" / "pack.json").read_text("utf-8"))
@@ -372,7 +399,7 @@ class TestRealExportIsReproducible(unittest.TestCase):
         self.assertEqual(shipped, {name for _, name in icons.values()})
         for key, (data, name) in icons.items():
             self.assertEqual(data, (pdir / name).read_bytes(), key)
-        self.assertEqual((r["offered"], r["with_art"], r["unconfirmed"], r["retired"]), (737, 734, 61, 146))
+        self.assertEqual((r["offered"], r["with_art"], r["unconfirmed"], r["retired"]), (742, 739, 62, 141))
 
 
 if __name__ == "__main__":
