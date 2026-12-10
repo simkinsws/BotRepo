@@ -16,7 +16,10 @@ Manifest (the owner's, kept beside the pictures, outside the repository):
   sizes but marks the report NOT REPRESENTATIVE. This tool has NO save path; how shot 6 is saved is outside it.
 Notes: one line per key, "<key>: <item name>" | "<key>: empty" | "<key>: ?" (an icon the owner cannot name); '#'
   starts a comment. <key> = a layout code (KeyQ, Digit1, ControlLeft, F12, ...) or an alias in KEY_ALIASES; anything
-  else is an error (never guessed). Keys the notes do not name are not scored.
+  else is an error (never guessed). Keys the notes do not name are not scored; a key the notes name but the scan data
+  has no cell for is scored as not reported (not covered / not Empty).
+An E or N picture identical (SHA-256) to a T picture of the manifest or to the T picture the data was cut from (scan.json
+  `source`) stops the run: the template source is never evaluated as if unseen.
 
 PRE-REGISTERED rules (fixed before any owner picture is seen; RULES_VERSION):
 - an item name matches the catalog's non-retired items of the client by exact name after case folding and collapsing
@@ -106,8 +109,7 @@ def score(result, notes, idx, kinds):
     for code, (what, name) in sorted(notes.items()):
         cell = got.get(code)
         if result.status == "done" and cell is None:
-            s["not_in_data"] += 1
-            continue
+            s["not_in_data"] += 1                             # named, but no cell for it: counted, never covered
         s["cells"] += 1
         status = cell["status"] if cell else "none"
         s["check"] += status == "check"
@@ -164,9 +166,22 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=None, clock=time.perf_counter):
+def data_hashes(folder):
+    """{file name: SHA-256} of a scan data folder's scan.json and every picture it names (anchor, empty, source)."""
+    folder = Path(folder)
+    doc = json.loads((folder / "scan.json").read_bytes().decode("utf-8"))
+    out = {"scan.json": sha256(folder / "scan.json")}
+    for k in ("anchor", "empty", "source"):
+        rec = doc.get(k)
+        if isinstance(rec, dict) and isinstance(rec.get("file"), str) and (folder / rec["file"]).is_file():
+            out[rec["file"]] = sha256(folder / rec["file"])
+    return out, (doc.get("source") or {}).get("sha256")
+
+
+def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=None, clock=time.perf_counter,
+             folder=None):
     """The report dict for a manifest file (module docstring). data: msbot.key_scan.ScanData; tp: the item pictures
-    (default: key_scan.templates of the data's pack)."""
+    (default: key_scan.templates of the data's pack); folder: the data's folder (its files are hashed into the report)."""
     from msbot import key_scan as KS
     from msbot.ui import keys_commands as KC
     manifest = Path(manifest)
@@ -183,6 +198,11 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
     kinds = {x.id: x.kind for x in catalog.items}
     if tp is None:
         tp = KS.templates(data.pack, data.thresholds["mask_alpha"], data.client)
+    files, source = data_hashes(folder) if folder is not None else ({}, None)
+    t_hashes = {sha256(manifest.parent / s["file"]) for s in doc["shots"]
+                if isinstance(s, dict) and s.get("set") == "T" and isinstance(s.get("file"), str)
+                and (manifest.parent / s["file"]).is_file()}
+    t_hashes |= {source} if isinstance(source, str) else set()
     ids, shots, representative = set(), [], True
     for i, s in enumerate(doc["shots"]):
         if not isinstance(s, dict) or not isinstance(s.get("id"), str) or s.get("set") not in ("T", "E", "N") \
@@ -194,6 +214,8 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
         if (s["set"] == "N") == isinstance(s.get("notes"), str):
             raise EvalError(f"shot {s['id']}: notes are needed for T and E and not allowed for N")
         path = manifest.parent / s["file"]
+        if s["set"] != "T" and path.is_file() and sha256(path) in t_hashes:
+            raise EvalError(f"shot {s['id']}: the same file as a T picture (the template source is never evaluated)")
         try:
             pic, size = KC.read_file(path)
         except KC.PictureRefused as e:
@@ -233,7 +255,8 @@ def evaluate(manifest, data, codes, catalog, tp=None, any_size=False, client=Non
         "representative": representative, "shots": shots, "gates": gates(shots),
         "by_kind": {k: dict(v, coverage=ratio(v["FC"], v["C"])) for k, v in sorted(by_kind.items())},
         "not_gated": {"T": [x["id"] for x in shots if x["set"] == "T"]},
-        "hashes": {"harness": sha256(__file__), "key_scan": sha256(KS.__file__), "manifest": sha256(manifest)},
+        "hashes": {"harness": sha256(__file__), "key_scan": sha256(KS.__file__), "manifest": sha256(manifest),
+                   "data": files, "T": {x["id"]: x["sha256"] for x in shots if x["set"] == "T"}},
     }
     if not representative:
         report["gates"]["verdict"] = "NOT REPRESENTATIVE (" + report["gates"]["verdict"] + ")"
@@ -268,9 +291,10 @@ def main(argv=None):
     from msbot import character_keys as CK
     from msbot import key_scan as KS
     codes = set(CK.layout().codes) | {KS.RESERVED}
+    folder = Path(a.data) if a.data else KS.data_folder(a.client)
     try:
-        data = KS.load_from(Path(a.data) if a.data else KS.data_folder(a.client), codes)
-        r = evaluate(a.manifest, data, codes, CK.catalog(), any_size=a.any_size, client=a.client)
+        data = KS.load_from(folder, codes)
+        r = evaluate(a.manifest, data, codes, CK.catalog(), any_size=a.any_size, client=a.client, folder=folder)
     except (EvalError, KS.ScanDataError) as e:
         print(f"km_scan_eval: {e}", file=sys.stderr)
         return 2

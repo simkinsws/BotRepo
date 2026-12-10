@@ -130,6 +130,17 @@ class TestFlow(_Scan):
         self.assertEqual(self.cmd("keys.scan")["detail"], "the scan could not start")
         self.assertIsNone(self.k.job)
         self.assertIsNone(H.farm_block_reason([self.k], self.c))
+        self.poll()                                                   # the poll queued first finds no job: nothing
+        self.assertEqual((self.scans(), self.polls()), ([], []))
+
+    def test_a_poll_that_cannot_be_queued_starts_no_thread(self):
+        """B (review): the poll is queued BEFORE the thread starts, so a job never runs without the poll that ends it
+        (and releases the Start veto)."""
+        self.take()
+        self.shell.later = lambda ms, fn: (_ for _ in ()).throw(RuntimeError("no timer"))
+        self.assertEqual(self.cmd("keys.scan")["detail"], "the scan could not start")
+        self.assertEqual((self.threads, self.k.job), ([], None))
+        self.assertIsNone(H.farm_block_reason([self.k], self.c))
 
 
 class TestCancel(_Scan):
@@ -196,6 +207,20 @@ class TestCancel(_Scan):
         job.stop.set()
         self.assertTrue(cancel())
 
+    def test_a_run_started_during_the_scan_stops_it_at_once(self):
+        """B (review): the next poll stops a scan still running once a run is active."""
+        self.take()
+        self.cmd("keys.scan")
+        job = self.k.job
+        self.running()
+        self.poll()
+        self.assertTrue(job.stop.is_set())
+        self.assertEqual((self.k.job, self.polls()), (None, []))
+        (s,) = self.scans()
+        self.assertEqual((s["status"], s["notice"]), ("cancelled", KC.SCAN_NOTICES["cancelled"]))
+        self.threads[0](); self.poll()                                # the thread's late end: never pushed
+        self.assertEqual(len(self.scans()), 1)
+
     def test_a_run_started_meanwhile_gets_no_result(self):
         self.take()
         self.cmd("keys.scan"); self.threads[0]()
@@ -232,7 +257,9 @@ class TestRealThread(TS._Scan):
         self.assertEqual(cells["KeyA"], {"code": "KeyA", "status": "found", "item": "a"})
         self.assertEqual(cells["KeyD"], {"code": "KeyD", "status": "check", "candidates": ["twin_one", "twin_two"]})
         self.assertEqual(cells["KeyG"]["status"], "empty")
-        self.assertFalse([t for t in threading.enumerate() if t.name == "keys-scan"])
+        for t in [t for t in threading.enumerate() if t.name == "keys-scan"]:
+            t.join(5)                                                 # done is set in the thread's last statement
+        self.assertFalse([t for t in threading.enumerate() if t.name == "keys-scan" and t.is_alive()])
         texts = [record_text(r) for r in recs]
         self.assertTrue(any("keys scan: done, 1 found, 1 to check, 6 empty" in t for t in texts), texts)
         self.assertFalse([t for t in texts if "data:image" in t or "\\" in t or "base64" in t])

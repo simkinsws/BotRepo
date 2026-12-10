@@ -28,6 +28,7 @@ class TestHarness(TS._Scan):
 
     def run_eval(self, shots, **kw):
         (self.d / "m.json").write_text(json.dumps({"schema": EV.SCHEMA, "shots": shots}), encoding="utf-8")
+        kw.setdefault("folder", self.t / "data")
         return EV.evaluate(self.d / "m.json", self.data, self.codes, self.catalog, self.tp, client="testc", **kw)
 
     def good(self, i):
@@ -54,7 +55,9 @@ class TestHarness(TS._Scan):
         text = json.dumps(r)
         self.assertNotIn(str(self.d), text)                                 # no path
         self.assertNotIn("data:image", text)
-        self.assertEqual(set(r["hashes"]), {"harness", "key_scan", "manifest"})
+        self.assertEqual(set(r["hashes"]), {"harness", "key_scan", "manifest", "data", "T"})
+        self.assertEqual(set(r["hashes"]["data"]), {"scan.json", "anchor.png", "empty.png"})
+        self.assertEqual(r["hashes"]["T"], {"t1": r["shots"][0]["sha256"]})
 
     def test_identical_icons_cost_coverage_and_a_wrong_found_fails_g1(self):
         twins = [dict(self.shot(f"w{i}", {"KeyA": self.icons["skill/a"], "KeyD": self.icons["skill/twin1"]},
@@ -107,6 +110,27 @@ class TestHarness(TS._Scan):
         with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(EV.main([str(self.d / "m.json"), "--data", str(self.t / "data")]), 2)
         self.assertIn("not readable JSON", err.getvalue())
+
+    def test_a_key_without_a_cell_is_never_covered(self):
+        """B (review): named in the notes, missing from the data: counted in C / empty, never covered."""
+        self.codes = TS.CODES | {"KeyQ", "KeyW"}                            # layout codes the data has no cell for
+        e = [dict(self.shot(f"m{i}", {"KeyA": self.icons["skill/a"]}, "A: a\nQ: b\nW: empty"), set="E")
+             for i in range(4)]
+        r = self.run_eval(e + self.negatives())
+        sc = r["shots"][0]["score"]
+        self.assertEqual((sc["C"], sc["FC"], sc["not_in_data"], sc["empty"], sc["empty_ok"]), (2, 1, 2, 1, 0))
+        self.assertEqual((r["gates"]["G2"]["pooled"], r["gates"]["verdict"]), (0.5, "FAIL"))
+
+    def test_a_t_picture_is_never_evaluated(self):
+        t = dict(self.shot("t1", {"KeyA": self.icons["skill/a"]}, "A: a"), set="T")
+        same = {"id": "e9", "set": "E", "file": "t1.png", "notes": "t1.txt"}
+        with self.assertRaisesRegex(EV.EvalError, "same file as a T picture"):
+            self.run_eval([t, same])
+        # the data's own source picture (scan.json `source`), even when the manifest does not list it
+        d = TS.doc(source={"file": "t_source.png", "sha256": EV.sha256(self.d / "t1.png")})
+        self.write_data(self.t / "data2", d)
+        with self.assertRaisesRegex(EV.EvalError, "same file as a T picture"):
+            self.run_eval([same], folder=self.t / "data2")
 
     def test_the_name_rule(self):
         self.assertEqual(EV.norm("  Haste\t  Skill "), "haste skill")

@@ -613,18 +613,26 @@ class KeysCommands:
         picture, clock = self.picture, self.clock
         self.job = job
         try:
+            self.ctx.later(SCAN_POLL_MS, lambda: self._poll(job))      # first: a started job always has its poll
             self.start_thread(lambda: job.run(picture, data, clock))
         except Exception as e:
-            self.job = None
+            self.job = None                                            # a queued poll then finds another job: no-op
+            job.stop.set()
             log.warning("keys scan: could not start (%s)", type(e).__name__)
             raise Rejected("the scan could not start") from None
-        self.ctx.later(SCAN_POLL_MS, lambda: self._poll(job))
         log.info("keys scan: started (%s data %s)", data.client, data.version)
         return "scan started"
 
     def _poll(self, job):
         """Qt thread: the job's result, once, for the picture it read; never for a superseded or dropped one."""
         if job is not self.job:
+            return
+        c = self.ctx.controller
+        if not job.done.is_set() and c is not None and _running(c):     # a run began: stop the scan at once
+            job.stop.set()
+            self.job = None
+            log.info("keys scan: stopped (a run is active)")
+            self._push_scan(job, "cancelled")
             return
         if not job.done.is_set():
             if self.clock() <= job.deadline + SCAN_GRACE_S:
@@ -638,7 +646,6 @@ class KeysCommands:
         self.job = None
         if job.gen != self.held or self.picture is None:
             return
-        c = self.ctx.controller
         if c is not None and _running(c):
             self._push_scan(job, "cancelled")
         elif job.error is not None:
