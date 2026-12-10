@@ -413,6 +413,9 @@ class TestNoGuessAcrossTheShortlist(_Tmp):
         _, c = self.scan_with({"skill/a": a, "skill/big": big}, [item(1, "a", "skill/a"), item(2, "big", "skill/big")],
                               a, search_px=3)                             # region 40: compared, and 'a' is found
         self.assertEqual(c, {"code": "KeyA", "status": "found", "item": "a"})
+        _, c = self.scan_with({"skill/a": a, "skill/big": big}, [item(1, "a", "skill/a"), item(2, "big", "skill/big")],
+                              a, search_px=0, max_candidates=1)           # NIT (review): the cut keeps it offered
+        self.assertEqual(c, {"code": "KeyA", "status": "check", "candidates": ["a", "big"]})
 
     def test_equal_colour_scores_are_compared_and_never_cut_silently(self):
         a = icon(3)                                                       # 30 x 28: eight flips / turns, one colour
@@ -533,6 +536,38 @@ class TestMasks(_Tmp):
         no_band = self.scan(self.data(count=False), {"KeyA": self.potion}, digits=("KeyA",))
         self.assertEqual(no_band["KeyA"]["status"], "check")
 
+    def test_a_twin_cut_from_the_shortlist_still_blocks_found(self):
+        """MAJOR-1 (review): pictures identical on the compared pixels but different under the label or in the count
+        band rank apart by colour; with one per kind shortlisted the twin is cut, and the whole-pack check still makes
+        the cell Check with both (without it: 'a' / 'potion' alone at 1.0, Found - the wrong item on KeyS / KeyF)."""
+        a = self.a.copy()                                         # a hole under the label; 'twin' is opaque there:
+        a[6:12, 6:12, 3] = 0                                      # more pixels, a lower colour agreement
+        potion = self.potion.copy()                               # a hole in the count band (cell rows 19-29) ...
+        potion[17:25, 2:20, 3] = 0
+        twin, potion_b = self.a, self.potion                      # ... the same pictures, opaque there
+        make_pack(self.t / "icons2", {"skill/a": a, "skill/twin": twin, "skill/b": self.b,
+                                      "consume/p": potion, "consume/pb": potion_b})
+        cat = CK.Catalog("t.2", (item(1, "a", "skill/a"), item(2, "twin", "skill/twin"), item(3, "b", "skill/b"),
+                                 item(4, "potion", "consume/p"), item(5, "potion_b", "consume/pb")), "")
+        self.tp = KS.build_templates("testpack", TH["mask_alpha"], "testc", cat, self.t / "icons2")
+        data = self.data()
+        data = KS.ScanData(**{**data.__dict__, "thresholds": dict(data.thresholds, shortlist=1)})
+        short = KS._shortlist                                     # the shortlist alone names one of each pair
+        seen = []
+        KS._shortlist = lambda *a, **k: seen.append((a[1].code, short(*a, **k))) or seen[-1][1]
+        try:
+            c = self.scan(data, {"KeyA": a, "KeyS": twin, "KeyD": potion, "KeyF": potion_b,
+                                 "KeyG": self.b}, digits=("KeyD", "KeyF"))
+        finally:
+            KS._shortlist = short
+        names = [{i for j in x[0] for i in self.tp.groups[j].items} for code, x in seen if code in ("KeyS", "KeyF")]
+        self.assertTrue(all(len(n) == 2 and not ({"a", "twin"} <= n or {"potion", "potion_b"} <= n) for n in names))
+        for code, pair in (("KeyA", {"a", "twin"}), ("KeyS", {"a", "twin"}), ("KeyD", {"potion", "potion_b"}),
+                           ("KeyF", {"potion", "potion_b"})):
+            self.assertEqual(c[code]["status"], "check", code)
+            self.assertEqual(set(c[code]["candidates"][:2]), pair, code)
+        self.assertEqual(c["KeyG"], {"code": "KeyG", "status": "found", "item": "b"})   # control: no twin
+
     def test_too_few_compared_pixels_is_never_found(self):
         data = self.data()
         data = KS.ScanData(**{**data.__dict__, "thresholds": dict(data.thresholds, min_pixels=32 * 32 - 13 * 13 + 1)})
@@ -627,6 +662,7 @@ class TestRealPack(unittest.TestCase):
         self.assertEqual((len(multi), sum(len(g.items) for g in multi)), (100, 296))   # O-2's identical groups
         bg = slot_background()
         cell = KS.Cell("KeyA", 0, 0, CELL, CELL, bg)
+        pack = KS._Pack(tp)                                               # shared, as scan() shares it
         right = wrong = check_all = 0
         groups = [g for g in tp.groups if g.items and max(g.bgr.shape[:2]) <= CELL][::5]   # larger ones: not here
         t0 = time.perf_counter()
@@ -635,7 +671,7 @@ class TestRealPack(unittest.TestCase):
             pic[5:5 + CELL, 5:5 + CELL] = bg
             a = np.dstack([g.bgr, g.mask])
             draw(pic[5:5 + CELL, 5:5 + CELL], a, 0, 0)
-            out = KS.scan_cell(pic, (5, 5, CELL, CELL), cell, tp, TH)
+            out = KS.scan_cell(pic, (5, 5, CELL, CELL), cell, tp, TH, pack=pack)
             if out["status"] == "found":
                 right += out["item"] == g.items[0] and len(g.items) == 1
                 wrong += out["item"] != g.items[0] or len(g.items) != 1
@@ -647,6 +683,87 @@ class TestRealPack(unittest.TestCase):
         self.assertEqual(right + check_all, len(groups), (right, check_all, len(groups)))
         print(f"\n  real pack, synthetic cells: {len(groups)} cells, {right} found, {check_all} identical-group "
               f"checks, 0 wrong, {ms:.1f} ms per cell (lab desktop; not a gate)")
+
+
+class TestPackCheck(unittest.TestCase):
+    """MAJOR-1 (review): _Pack.near names EVERY group whose exact similarity (_Planes, on its own compared pixels)
+    reaches the floor, and nothing far below it."""
+
+    def test_near_is_a_tight_superset_of_the_exact_comparison(self):
+        r = np.random.default_rng(21)
+        groups = []
+        for j in range(60):
+            h, w = int(r.integers(6, 33)), int(r.integers(6, 33))
+            m = np.where(r.random((h, w)) > 0.15, 255, 0).astype(np.uint8)
+            m[0, :] = m[-1, :] = m[:, 0] = m[:, -1] = 255         # its box is its opaque box
+            bgr = (r.integers(0, 256, (h, w, 3)) * (m[:, :, None] > 0)).astype(np.uint8)
+            groups.append(KS.Group((f"i{j}",), bgr, m, m > 0, int((m > 0).sum()), (0, 0),
+                                   frozenset({"consume" if j % 2 else "skill"})))
+        region = r.integers(0, 256, (36, 36, 3)).astype(np.uint8)
+        planted = []
+        for (y, x, noise) in ((1, 1, 0), (19, 18, 5), (1, 19, 32)):                  # at, above and below floors
+            g = next(g for g in groups if g.mask.shape[0] <= 16 and g.mask.shape[1] <= 16 and g not in planted)
+            h, w = g.mask.shape
+            sub = region[y:y + h, x:x + w]
+            sub[g.mask > 0] = np.clip(g.bgr[g.mask > 0].astype(int) + r.integers(-noise, noise + 1, (g.pixels, 3)),
+                                      0, 255)
+            planted.append(g)
+        keep = np.ones((36, 36), bool)
+        keep[3:14, 2:15] = False                                  # a label
+        band = keep.copy()
+        band[21:34] = False                                       # a count band
+        tp = KS.Templates(tuple(groups), None, None)
+        pack = KS._Pack(tp, KS.Count(19, 13, frozenset({"consume"})))
+        exact = [KS._Planes(region, band if "consume" in g.folders else keep).compare(g)[0] for g in groups]
+        for floor in (0.8, 0.9, 0.95, 0.97, 0.99, 1.0):
+            near, whole = pack.near(region, keep, band, floor)
+            self.assertTrue(whole)
+            named = set(int(j) for j in near)
+            self.assertEqual({j for j, e in enumerate(exact) if e >= floor} - named, set(), floor)
+            self.assertTrue(all(exact[j] >= floor - KS._Pack.SLACK - 1e-9 for j in named), floor)
+        ix = [groups.index(g) for g in planted]
+        self.assertEqual([exact[j] for j in ix][0], 1.0)
+        self.assertTrue(0.95 < exact[ix[1]] < 1.0 and 0.9 < exact[ix[2]] < 0.95, [exact[j] for j in ix])
+        self.assertEqual([sorted(set(ix) & set(int(j) for j in pack.near(region, keep, band, f)[0]))
+                          for f in (0.9, 0.95, 1.0)], [sorted(ix), sorted(ix[:2]), ix[:1]])
+        small = KS._Pack(tp)                                      # no count: one keep, larger groups refused
+        self.assertFalse(small.near(region[:20, :20], None, None, 0.9)[1])
+
+
+class TestRealPackUnderTheCosmicMask(unittest.TestCase):
+    """MAJOR-1 (review): EVERY picture of the bundled pack drawn (its opaque pixels) into the Cosmic cell with the most
+    label pixels, the label drawn over it, scanned with the committed data (mask, count band, thresholds): never Found
+    as another group; pictures identical to another on the compared pixels are Check. SYNTHETIC cells: not evidence
+    for the game's own window."""
+
+    def test_every_pack_picture_in_a_cosmic_cell(self):
+        data = KS.load_from(KS.data_folder("cosmic"))
+        tp = KS.templates(data.pack, data.thresholds["mask_alpha"], data.client)
+        folder = KS.data_folder("cosmic")
+        empty = cv2.imread(str(folder / "empty.png"))
+        mask = cv2.imread(str(folder / "mask.png"), cv2.IMREAD_GRAYSCALE) > 0
+        cell = max(data.cells, key=lambda c: int(mask[c.y:c.y + c.h, c.x:c.x + c.w].sum()))
+        pack = KS._Pack(tp, data.count)
+        found = check = 0
+        t0 = time.perf_counter()
+        for g in tp.groups:
+            win = empty.copy()
+            h, w = g.mask.shape
+            y, x = cell.y + (cell.h - h) // 2, cell.x + (cell.w - w) // 2
+            win[y:y + h, x:x + w][g.mask > 0] = g.bgr[g.mask > 0]
+            win[mask] = empty[mask]                                       # the label over the icon
+            out = KS.scan_cell(win, (0, 0, *data.window), cell, tp, data.thresholds, count=data.count, pack=pack)
+            if out["status"] == "found":
+                self.assertEqual((out["item"],), g.items, g.items)    # its own single item, never another group's
+                found += 1
+            else:
+                self.assertEqual(out["status"], "check", g.items)
+                self.assertTrue(set(g.items) <= set(out["candidates"]) or len(out["candidates"]) >= 6, g.items)
+                check += 1
+        ms = (time.perf_counter() - t0) / len(tp.groups) * 1000
+        self.assertEqual(found + check, len(tp.groups))
+        print(f"\n  real pack under the Cosmic mask ({cell.code}): {len(tp.groups)} pictures, {found} found (own "
+              f"item), {check} check, 0 wrong, {ms:.1f} ms per cell (lab desktop; not a gate)")
 
 
 if __name__ == "__main__":

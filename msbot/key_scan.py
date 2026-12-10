@@ -41,11 +41,17 @@ Per cell, never guessed (O-2: identical icons are ALWAYS Check):
 - found {item}: the best group (alone) scores >= found_score, beats every other group by found_margin, names exactly
   ONE selectable item, compares >= min_pixels pixels, and the cell has an empty reference that it explains (at most
   max_unexplained of the cell's compared pixels differ from the empty cell by more than diff_px outside the icon's
-  footprint);
+  footprint); then (MAJOR-1, review) EVERY group of the pack - every kind, each on its own compared pixels - is checked
+  against the cell (_Pack: FFT, a superset, then the exact comparison): a group that ties the best or comes within
+  found_margin of it, or a group too large for the searched region, makes the cell Check (those groups offered).
+  Pack coverage (M-2, review): only pictures in the pack compete. An item the pack lacks that looks like a packed one
+  can be Found as the packed item (the Cosmic pack holds 484 Use pictures, from selected Use ID blocks - 200, 201, 202,
+  203, 205, 221, 237 and 245 x 10,000 - not every consumable); the user's confirmation of every row is what catches it;
 - empty: the cell equals its empty reference (rms over the compared pixels <= empty_rms) and no group reaches
   check_score;
 - check {candidates}: everything else; candidates = the items of the groups within check_band of the best and
-  >= check_score (the best group's items always all listed), [] = no catalog icon matched.
+  >= check_score (the best group's items always all listed), [] = no catalog icon matched; the items of a shortlisted
+  group that could not be compared are always added after that cut (never cut).
 """
 import functools
 import hashlib
@@ -550,9 +556,83 @@ class _Planes:
         return float(sim.flat[i]), divmod(i, sim.shape[1]), int(n.flat[i])
 
 
-def scan_cell(picture, box, cell, tp, th, cancel=None, count=None):
+class _Pack:
+    """MAJOR-1 (review): EVERY group of the pack against one searched region at once, so that no Found rests on the
+    shortlist. near() names the groups that may reach a similarity floor at some placement on the pixels they are
+    compared on (their opaque pixels within `keep`, or within `keep_counted` for a picture of a count folder): a
+    SUPERSET - a group is named when ssd - c n <= -q at a placement, c taken SLACK below the floor and q half the gap
+    (q >= 5.9 for found_margin >= 0.03, 7.9 at Cosmic's 0.04; the float64 FFT error of these integer sums measured
+    < 1e-7 on the Cosmic pack; a placement comparing no pixel gives 0, never named). The exact comparison then decides.
+    Correlations by FFT, the inverse only for the rows a group's placements reach. Per scan, built at the first region
+    that needs it (the item pictures' spectra, about 37 MB for the Cosmic pack and a 36 x 36 region; freed with the
+    scan)."""
+
+    SLACK = 1e-3
+
+    def __init__(self, tp, count=None):
+        self.tp = tp
+        n = len(tp.groups)
+        counted = np.zeros(n, bool) if count is None else \
+            np.fromiter((bool(g.folders & count.folders) for g in tp.groups), bool, n)
+        rows = np.array([g.mask.shape[0] for g in tp.groups], int).reshape(n)
+        self.order = np.lexsort((rows, counted))                  # plain groups first, then counted; each by height
+        self.split = int((~counted).sum())
+        self._by = {}
+
+    def _spectra(self, shape):
+        if shape not in self._by:
+            rh, rw = shape
+            gs = [self.tp.groups[j] for j in self.order]
+            fits = np.array([g.mask.shape[0] <= rh and g.mask.shape[1] <= rw for g in gs], bool).reshape(len(gs))
+            spec = np.empty((len(gs), 5, rh * (rw // 2 + 1)), complex)                    # G, 5, M
+            outside = np.ones((len(gs), rh, rw), bool)
+            spans = []                                            # (rows reached, first, end): consecutive groups
+            for a in range(0, len(gs), 64):                       # in blocks: no full-size spatial copy
+                k = np.zeros((min(64, len(gs) - a), 5, rh, rw))
+                for j in range(a, a + len(k)):
+                    if fits[j]:
+                        g = gs[j]
+                        h, w = g.mask.shape
+                        m = (g.mask > 0).astype(np.float64)
+                        t = g.bgr.astype(np.float64).transpose(2, 0, 1) * m
+                        k[j - a, 0, :h, :w], k[j - a, 1:4, :h, :w], k[j - a, 4, :h, :w] = m, -2.0 * t, (t * t).sum(0)
+                        outside[j, :rh - h + 1, :rw - w + 1] = False
+                        if spans and spans[-1][0] == rh - h + 1 and spans[-1][2] == j:
+                            spans[-1][2] = j + 1
+                        else:
+                            spans.append([rh - h + 1, j, j + 1])
+                spec[a:a + len(k)] = np.conj(np.fft.rfft2(k)).reshape(len(k), 5, -1)
+            up = {p: np.exp(2j * np.pi * np.outer(np.arange(p), np.arange(rh)) / rh) / rh for p, _, _ in spans}
+            self._by[shape] = (spec, outside, spans, up, bool(fits.all()))
+        return self._by[shape]
+
+    def near(self, region, keep, keep_counted, floor):
+        """(group indexes, whole): the groups that may reach `floor`; whole = every group of the pack fits the region
+        (a larger one is never named: it can be neither compared nor ruled out)."""
+        rh, rw = region.shape[:2]
+        spec, outside, spans, up, whole = self._spectra((rh, rw))
+        lo = 255.0 * (1.0 - floor)
+        hi = 255.0 * (1.0 - floor + self.SLACK)
+        c, q = 3.0 * hi * hi, 1.5 * (hi * hi - lo * lo)
+        i = region.astype(np.float64)
+        prod = np.empty((spec.shape[0], spec.shape[2]), complex)
+        for a, b, kp in ((0, self.split, keep), (self.split, spec.shape[0], keep_counted)):
+            if a < b:
+                kk = np.ones((rh, rw)) if kp is None else kp.astype(np.float64)
+                planes = np.stack([kk * ((i * i).sum(2) - c), kk * i[:, :, 0], kk * i[:, :, 1], kk * i[:, :, 2], kk])
+                prod[a:b] = np.einsum("gcm,cm->gm", spec[a:b], np.fft.rfft2(planes).reshape(5, -1))
+        prod = prod.reshape(-1, rh, rw // 2 + 1)
+        low = np.full(spec.shape[0], np.inf)
+        for p, a, b in spans:
+            d = np.fft.irfft(np.matmul(up[p], prod[a:b]), n=rw, axis=2)               # the rows placements reach
+            d[outside[a:b, :p]] = np.inf
+            low[a:b] = d.min((1, 2))
+        return self.order[np.nonzero(low <= -q)[0]], whole
+
+
+def scan_cell(picture, box, cell, tp, th, cancel=None, count=None, pack=None):
     """The wire dict of one cell (module docstring). `box`: the window's (x, y, w, h) in the picture; count: the data's
-    Count or None."""
+    Count or None; pack: a _Pack of tp and count shared by the cells of one scan (None: one for this cell)."""
     sp = th["search_px"]
     cx, cy = box[0] + cell.x, box[1] + cell.y
     x0, y0 = max(0, cx - sp), max(0, cy - sp)
@@ -611,7 +691,21 @@ def scan_cell(picture, box, cell, tp, th, cancel=None, count=None):
         k = keep_of(g)[1]
         at = (y0 + best[1][0] - cy, x0 + best[1][1] - cx)
         if _explained(own, cell, g, at, th, None if k is None else k[oy:oy + cell.h, ox:ox + cell.w]):
-            return {"code": cell.code, "status": "found", "item": g.items[0]}
+            # MAJOR-1 (review): the whole pack, every kind, on the pixels each group is compared on - Found only if no
+            # other group ties the best or comes within found_margin of it; else Check offering those
+            if cancel is not None and cancel():
+                raise Cancelled()
+            near, whole = (_Pack(tp, count) if pack is None else pack).near(
+                region, base, None if band is None else band if base is None else base & band,
+                best[0] - th["found_margin"])
+            done = {e[3] for e in exact}
+            close = [e for e in ((*compare(tp.groups[j]), int(j)) for j in near if int(j) not in done)
+                     if not best[0] - e[0] >= th["found_margin"]]
+            if whole and not close:
+                return {"code": cell.code, "status": "found", "item": g.items[0]}
+            exact = sorted(exact + close, key=lambda e: -e[0])
+            best = exact[0]
+            same = [e for e in exact if e[0] == best[0]]
     cands, keep = [], 0
     if g is not None and best[0] >= th["check_score"]:
         for e in same:                                    # identical pictures: every member, never one
@@ -620,9 +714,9 @@ def scan_cell(picture, box, cell, tp, th, cancel=None, count=None):
         for e in exact[len(same):]:
             if e[0] >= th["check_score"] and e[0] >= best[0] - th["check_band"]:
                 cands += tp.groups[e[3]].items
-    for j in skipped:                                     # not compared: offered, never ruled out
-        cands += tp.groups[j].items
     cands = list(dict.fromkeys(cands))[:max(th["max_candidates"], keep)]
+    for j in skipped:                                     # not compared: offered (never cut), never ruled out
+        cands += [i for i in tp.groups[j].items if i not in cands]
     return {"code": cell.code, "status": "check", "candidates": cands}
 
 
@@ -668,9 +762,9 @@ def scan(picture, data, tp=None, cancel=None, clock=time.monotonic):
         return ScanResult(status, (), box, score, int((clock() - t0) * 1000))
     if tp is None:
         tp = templates(data.pack, data.thresholds["mask_alpha"], data.client)
-    cells = []
+    cells, pack = [], _Pack(tp, data.count)
     for c in data.cells:
         if cancel is not None and cancel():
             raise Cancelled()
-        cells.append(scan_cell(picture, box, c, tp, data.thresholds, cancel, data.count))
+        cells.append(scan_cell(picture, box, c, tp, data.thresholds, cancel, data.count, pack))
     return ScanResult("done", tuple(cells), box, score, int((clock() - t0) * 1000))
