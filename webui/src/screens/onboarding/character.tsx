@@ -16,7 +16,7 @@ import { useApp } from "@/bridge/hooks";
 import type { CalibState } from "@/screens/calibration/model";
 import { CalibFrame } from "./CalibFrame";
 import { FacingChecks, LiveCheck, Refusal, TestCheck } from "./checks";
-import { PART_EXAMPLES, defaultHeadBox, boxText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, type ObState, type Overlay, type Pt,
+import { PART_EXAMPLES, defaultHeadBox, boxText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, showFeetDetails, type ObState, type Overlay, type Pt,
   type Rect } from "./model";
 import { Busy, Examples, ItemList, Note, Steps } from "./parts";
 import { calibDo, calibSet, dirty, openSession, shownFrame, useCalib } from "./session";
@@ -191,6 +191,7 @@ export function HeadStep({ s, compact }: CalibStepProps) {
 // ------------------------------------------------------------------------------------------------ feet
 export function FeetStep({ s, compact }: CalibStepProps) {
   const { c, st, open } = useSession("char_feet");
+  const details = showFeetDetails(useApp());                 // INV-71: the monster-height list, development builds only
   const { msg, hide } = useMessage(c);
   const [zoom, setZoom] = useState(2);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
@@ -208,7 +209,7 @@ export function FeetStep({ s, compact }: CalibStepProps) {
               <li>Click the point where your character's feet touch the ground.</li>
               <li>Press <b>Use this point</b>, then <b>Check</b>: the mark must sit at your feet.</li>
             </Steps>
-            <div className="ob-row"><span className="ob-meta">{c.feet}</span></div>
+            {details && <div className="ob-row"><span className="ob-meta">{c.feet}</span></div>}
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.point} tip={!c.point ? "Click the point first." : null}
                 onClick={() => { hide(); setOverlay(null); void calibDo("Use this point", "apply"); }}>Use this point</Button>

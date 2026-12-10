@@ -226,6 +226,11 @@ export const STATE_TEXT: Record<StepState, string> = {
   done: "Done", failing: "Needs attention", recommended: "Not set yet", skipped: "Skipped", todo: "Not done yet",
 };
 
+/** INV-71: the Character feet step's technical line (the session's feet_text(): the character's and every monster's
+    feet offset in px) is diagnostic information, shown in development builds only. Fail closed like the app's other
+    developer-only parts (App.tsx): hidden unless the app info says development (release false). */
+export const showFeetDetails = (app: { release?: boolean } | null | undefined): boolean => app?.release === false;
+
 // ------------------------------------------------------------------------------------------------ examples (W1)
 export interface Example { id: string; ok: boolean; caption: string }
 /** the page path of an example (Vite copies webui/public/onboarding to the build; GAME IMAGES, see ASSETS.md) */

@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, customerItem, showFeetDetails } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -543,4 +543,14 @@ test("W1 R-10: Settings 'Calibrate character...' opens the setup at the head ste
   assert.match(s, /<CharacterCard ch=\{d\.character\} keys=\{attackRow\(b\.attack_key, b\.keys_note\)\} hp=\{potionRow\(potion\)\} release=\{release\} \/>/);
   assert.match(src("screens/index.tsx"), /<SettingsScreen d=\{d\} potion=\{[^}]*\} release=\{release\} \/>/);
   assert.equal((s.match(/cmd="calib\.open"/g) ?? []).length, 1, "the developer panel only on the development branch");
+});
+
+test("INV-71: the Character feet step's monster-height list only in a development build (fail closed)", () => {
+  assert.equal(showFeetDetails({ release: false }), true);                 // development / diagnostics
+  for (const app of [{ release: true }, {}, null, undefined]) assert.equal(showFeetDetails(app), false);   // customer / unknown
+  const ch = src("screens/onboarding/character.tsx");
+  const feet = ch.slice(ch.indexOf("export function FeetStep"), ch.indexOf("export function NameStep"));
+  assert.match(feet, /const details = showFeetDetails\(useApp\(\)\);/);
+  assert.match(feet, /\{details && <div className="ob-row"><span className="ob-meta">\{c\.feet\}<\/span><\/div>\}/);
+  assert.equal((ch.match(/\{c\.feet\}/g) ?? []).length, 1, "the list is shown nowhere else in the wizard");
 });
