@@ -74,3 +74,16 @@ test("W1 C.4: a switched-on capability shows the app's REAL readiness; off, not 
   assert.deepEqual(capabilityLine(s.capabilities[0], { combat: { status: "unavailable", reason: "Off (your setting)" } }),
     { text: "on", warn: false });                                                            // the switch and the row disagree
 });
+
+test("M-3: the rows of a build without game input and the native row before / after its self-test, as the app writes them", () => {
+  const s = normalizeSmartPatrol(RAW)!;
+  const none = { status: "unavailable", reason: "On - not available in this version" };
+  const ready = { combat: none, hp_potions: none, native: none, stand_jump_grab: none, located_walk: none };
+  for (const c of s.capabilities.filter((x) => x.on && x.approved))
+    assert.deepEqual(capabilityLine(c, ready), { text: "on - not available in this version", warn: false }, c.name);
+  assert.ok(s.capabilities.some((c) => c.on && c.approved), "the fixture has a switched-on capability");
+  const native = { ...s.capabilities.find((c) => c.name === "sp_native")!, on: true };        // switched on
+  assert.deepEqual(capabilityLine(native, { native: { status: "not_verified", reason: "On - checked at Start" } }), { text: "on - checked at Start", warn: false });
+  assert.deepEqual(capabilityLine(native, { native: { status: "unavailable", reason: "On - not available on this computer: the standard recognition is used" } }),
+    { text: "on - not available on this computer: the standard recognition is used", warn: false });
+});

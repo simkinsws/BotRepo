@@ -14,9 +14,10 @@ Report (JSON-able; the onboarding wizard and the Farming page read it; the contr
   The keys item also carries "advisory": the recalibration advisory (Keyboard Mapping spec 4.3 item 3, keys_advisory)
   or None. It is INFORMATIONAL (D-6 (a)): it never changes a status, start_ok or "blocking", so it never refuses a
   Start and never opens the onboarding wizard (its first-run rule reads statuses only).
-start_ok is False exactly when a MANDATORY item is action_required; "blocking" lists those items in order. A
-not_verified item (no current picture, nothing loaded yet) never blocks: the session's own run-time guards stay the
-authority (the registration start gate, 'character lost', 'HP unreadable', 'map not confirmed').
+start_ok is False exactly when a MANDATORY item is action_required, or unavailable (only game_input ever is: nothing
+a setup step can change); "blocking" lists those items in order. A not_verified item (no current picture, nothing loaded
+yet) never blocks: the session's own run-time guards stay the authority (the registration start gate, 'character
+lost', 'HP unreadable', 'map not confirmed').
 
 Levels, from the engine's verified behaviour (code read 2026-12-07):
   connection      mandatory    no picture, no Smart Patrol (capture.WindowSource; status_view's Game tile states).
@@ -45,6 +46,23 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                ('no usable monster picture', monster_source.usable). Read from an already loaded
                                catalog, else read-only from the catalog's map index and cache (catalog_status)
   cap_<name>      optional     the user's switches (app_config.CAPABILITIES): requested / approved / effective
+  game_input      mandatory    ONLY when the caller asks (evaluate's game_input; the UI's report: FarmPanel.sp_readiness
+                               (check_input=True)), right after connection. Release review M-3 (owner, 2026-12-10:
+                               "Customer-facing availability and readiness must be truthful"): whether Smart Patrol may
+                               send game input here, from the Start chain's OWN pre-checks (FarmPanel.sp_game_input: the
+                               lab verification's new-access check, lab_verification.verify V0-V4, every configuration;
+                               then, in development only, S1 msbot.farm.input.input_blocked_reason). Read only:
+                               readiness reports, the Start chain refuses (it runs those checks itself BEFORE readiness,
+                               so its decisions are unchanged). Available: NO item, so the report is exactly what it was.
+                               Not available, decided WITHOUT the game window (V0-V2, S1's environment): unavailable
+                               (blocks: no Fix step), GAME_INPUT_OFF, and every switched-on capability reads
+                               CAP_NO_INPUT. Refused by the game window checks (V3 / V4, S1's window checks: minimized,
+                               the client size, no server connection, ...; review R-m1): unavailable (blocks: no Fix
+                               step) with that gate's own text, and the capabilities read "On - NOT READY: <it>". Only
+                               the window checks left (no game window yet: V3 / V4 run once connected): not_verified,
+                               never blocking.
+  cap_native      the self-test (native_test): "checked at Start" until the process's native matcher has run its
+                  start-up self-test (R-B8 load: the Start, or the run's preparation); then its real result.
 """
 import logging
 import time
@@ -74,9 +92,25 @@ def redo_after(step):
 
 CAP_IDS = {"combat": "cap_combat", "hp_potions": "cap_potions", "native": "cap_native",
            "stand_jump_grab": "cap_stand_jump_grab", "located_walk": "cap_located_walk"}
-# the items a capability needs beyond Smart Patrol itself (its "NOT READY" reason is the first of them not ready)
-CAP_NEEDS = {"combat": ("character_head", "character_feet", "hp_bar", "monster_data", "keys"),
-             "hp_potions": ("hp_bar", "keys"), "native": (), "stand_jump_grab": (), "located_walk": ()}
+# the items a capability needs beyond Smart Patrol itself (its "NOT READY" reason is the first of them not ready).
+# game_input first: no capability of the input run acts without it. It is in the report only when the caller asked and
+# game input is not (yet) available, so everywhere else these needs are exactly the earlier ones.
+GAME_INPUT = "game_input"
+CAP_NEEDS = {"combat": (GAME_INPUT, "character_head", "character_feet", "hp_bar", "monster_data", "keys"),
+             "hp_potions": (GAME_INPUT, "hp_bar", "keys"), "native": (GAME_INPUT,), "stand_jump_grab": (GAME_INPUT,),
+             "located_walk": (GAME_INPUT,)}
+# Review M-3 (customer wording; the Final check's U-5 "Not available in this version"; no developer term). The item's
+# evidence keeps the Start chain's exact refusal text.
+GAME_INPUT_LABEL = "Game input"
+GAME_INPUT_OFF = "Not available in this version: Smart Patrol presses game keys only in authorized testing"
+GAME_INPUT_LATER = "Checked once you connect to the game"
+# Review R-m1: FarmPanel.sp_game_input's state when the game WINDOW checks refuse now (V3 / V4, S1's window checks):
+# the refusal depends on the window's current state, so GAME_INPUT_OFF ("in this version") would be false there.
+GAME_INPUT_WINDOW = "window"
+CAP_NO_INPUT = "On - not available in this version"       # a switched-on capability while game input is not available
+NATIVE_AT_START = "On - checked at Start"                   # the native row before its start-up self-test
+NATIVE_NOT_USED = "On - not available on this computer: the standard recognition is used"   # self-test: not active
+NATIVE_FAULT = "Off: a native recognition fault happened - restart the application"      # (the existing text)
 # Window states the user can change at any moment. They never block: at Start the existing chain checks the window
 # NOW (S1: the window and its process), and a run pauses on focus loss / stops when the window closes. An older
 # picture of a closed or minimized window is no reason to refuse a window that is back.
@@ -134,6 +168,45 @@ def _connection(obs, connected, now, client):
     front = "" if obs.foreground is not False else "; the game is not in front"
     return _item("connection", "Game connection", MANDATORY, READY, "Connected to the game",
                  f"{w}x{h} picture, {lab}{front}", None)
+
+
+def _game_input(state):
+    """Review M-3: the game_input item, or None (no item). state: None = not checked here (the Start chain's own report:
+    it runs these checks itself before readiness); else (available, why) from FarmPanel.sp_game_input - True: no item
+    (the report stays exactly as it was); None: only the game window checks are left (no game window yet);
+    GAME_INPUT_WINDOW: the game window checks refuse now (review R-m1: the reason is that refusal's own text); False:
+    not available, decided without the game window (GAME_INPUT_OFF). why = the Start chain's own refusal text. Never a
+    Fix step: no setup step changes it."""
+    if state is None:
+        return None
+    available, why = state
+    if available is True:
+        return None
+    if available is None:
+        return _item(GAME_INPUT, GAME_INPUT_LABEL, MANDATORY, NOT_VERIFIED, GAME_INPUT_LATER,
+                     f"{why or 'no game window yet'}; the game window checks run once connected", None)
+    if available == GAME_INPUT_WINDOW:
+        why = str(why or "the game window checks refuse game input (no reason given)")
+        return _item(GAME_INPUT, GAME_INPUT_LABEL, MANDATORY, UNAVAILABLE, why, why, None)
+    return _item(GAME_INPUT, GAME_INPUT_LABEL, MANDATORY, UNAVAILABLE, GAME_INPUT_OFF,
+                 why or "game input is not available (no reason given)", None)
+
+
+def native_selftest():
+    """The native recognition path's START-UP SELF-TEST result in this process, read only: {"state", "reason", ...}
+    (NativeNorm.status) of the process-wide matcher that msbot.perception.native_match.get() creates and self-tests
+    once, at the first R-B8 load that asks for it (the Start, or the run's preparation), or None while none exists.
+    Nothing is created, loaded or tested here (get() is never called), and a module that was never imported means
+    nothing was tested. Never raises (None)."""
+    import sys
+    try:
+        nm = sys.modules.get("msbot.perception.native_match")
+        inst = getattr(nm, "_instance", None) if nm is not None else None
+        st = inst.status() if inst is not None else None
+        return st if isinstance(st, dict) and isinstance(st.get("state"), str) else None
+    except Exception:
+        log.exception("readiness: the native self-test result could not be read (shown as checked at Start)")
+        return None
 
 
 def _map(map_id, geometry, status, label, shown, picture, error=None):
@@ -474,7 +547,22 @@ def _monster_data(map_id, combat, rb8, index):
     return _item("monster_data", "Monster data", level, missing, why, f"{ev} (status {status})", None)
 
 
-def _caps(request, resolved, items, native_fault):
+def _native(test):
+    """(status, reason, evidence, effective) of the native row once everything it needs is ready, from its start-up
+    self-test (native_selftest): not run yet -> checked at Start; active -> ready; fault -> the latched fault's text;
+    any other state -> the Start's R-B8 load uses the original match (the run shows DEGRADED): not available here."""
+    if not isinstance(test, dict) or not isinstance(test.get("state"), str):
+        return (NOT_VERIFIED, NATIVE_AT_START,
+                "requested and approved; its self-test runs at Start (a fallback is shown as DEGRADED)", None)
+    if test["state"] == "active":
+        return READY, "On - ready", "requested and approved; its start-up self-test passed (native path active)", True
+    if test["state"] == "fault":                         # the run cannot use R-B8 at all then (as the latched fault)
+        return UNAVAILABLE, NATIVE_FAULT, f"start-up self-test: fault: {test.get('reason')}", False
+    return (UNAVAILABLE, NATIVE_NOT_USED, f"start-up self-test: {test['state']}: {test.get('reason')}; the original "
+            f"OpenCV match is used (DEGRADED)", False)
+
+
+def _caps(request, resolved, items, native_fault, native_test=None):
     from .smart_patrol import app_config as AC
     by_id = {i["id"]: i for i in items}
     out = []
@@ -490,14 +578,19 @@ def _caps(request, resolved, items, native_fault):
                        f"{const} is False", None)
             effective = False
         elif cap == "native" and native_fault:
-            it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE,
-                       "Off: a native recognition fault happened - restart the application", str(native_fault), None)
+            it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE, NATIVE_FAULT, str(native_fault), None)
             effective = False
         else:
             needs = [by_id[n] for n in CAP_NEEDS[cap] if n in by_id]
             bad = next((n for n in needs if n["status"] in (ACTION, UNAVAILABLE)), None)
             open_ = next((n for n in needs if n["status"] == NOT_VERIFIED), None)
-            if bad is not None:
+            # review M-3: nothing the user can change here - only where game input is off for this build (R-m1: a
+            # refusal by the game window checks reads as the generic "NOT READY: <its text>" below)
+            if bad is not None and bad["id"] == GAME_INPUT and bad["reason"] == GAME_INPUT_OFF:
+                it = _item(CAP_IDS[cap], name, OPTIONAL, UNAVAILABLE, CAP_NO_INPUT,
+                           f"needs {bad['label']} ({bad['status']}: {bad['evidence']})", None)
+                effective = False
+            elif bad is not None:
                 it = _item(CAP_IDS[cap], name, OPTIONAL, ACTION, f"On - NOT READY: {bad['reason']}",
                            f"needs {bad['label']} ({bad['status']}: {bad['evidence']})", bad["fix"])
                 effective = False
@@ -511,11 +604,12 @@ def _caps(request, resolved, items, native_fault):
                 it = _item(CAP_IDS[cap], name, OPTIONAL, NOT_VERIFIED, "On - not verified yet", why,
                            open_["fix"] if open_ is not None else None)
                 effective = None
+            elif cap == "native":                               # review M-3: ready only after its self-test passed
+                status, why, ev, effective = _native(native_test)
+                it = _item(CAP_IDS[cap], name, OPTIONAL, status, why, ev, None)
             else:
-                ev = "requested and approved; every item it needs is ready"
-                if cap == "native":
-                    ev = "requested and approved; its self-test runs at Start (a fallback is shown as DEGRADED)"
-                it = _item(CAP_IDS[cap], name, OPTIONAL, READY, "On - ready", ev, None)
+                it = _item(CAP_IDS[cap], name, OPTIONAL, READY, "On - ready",
+                           "requested and approved; every item it needs is ready", None)
                 effective = True
         it.update(row, effective=effective)
         out.append(it)
@@ -524,7 +618,8 @@ def _caps(request, resolved, items, native_fault):
 
 def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
              map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
-             native_fault=None, monster_catalog=None, map_error=None, keys_root=None):
+             native_fault=None, monster_catalog=None, map_error=None, keys_root=None, game_input=None,
+             native_test=None):
     """The readiness report (module docstring). Read-only; every argument comes from an existing source:
       profile       the profile the engine recognises with (MainWindow.profile: character, HP / MP, minimap);
       obs           the latest Observation the application already has (VisionWorker.latest().obs), or None;
@@ -545,7 +640,11 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
       keys_root     the data folder of the character's keys file, as keys.state reads it (MainWindow.store.root): the
                     Keys item's advisory (keys_advisory) and, with no resolved configuration on a map with Smart
                     Patrol data, whether its reason names an unreadable keys file (keys_unreadable, review M3);
-                    None = not checked (advisory None, the existing reason)."""
+                    None = not checked (advisory None, the existing reason);
+      game_input    review M-3: None = not checked here (no game_input item: the Start chain's own call, which runs
+                    the same checks itself before readiness); else (available, why) from FarmPanel.sp_game_input
+                    (_game_input; available True / None / GAME_INPUT_WINDOW / False);
+      native_test   the native path's start-up self-test result (native_selftest), or None = not run yet."""
     from .smart_patrol import app_config as AC
     now = time.monotonic() if now is None else now
     if request is None:
@@ -562,14 +661,17 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
         except Exception as e:                          # the catalog itself cannot be read
             index = ("unreadable", f"R-B8 catalog {monster_catalog[0]}: {type(e).__name__}: {e}")
     unreadable = resolved is None and bool(map_id and map_geometry) and keys_unreadable(keys_root)   # review M3
-    items = [_connection(obs, connected, now, client),
-             _map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
-             _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
-             _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
-             _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
-             _monster_data(map_id if map_geometry else None, combat, rb8, index)]
-    items += _caps(request, resolved, items, native_fault)
-    blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] == ACTION]
+    items = [_connection(obs, connected, now, client)]
+    gi = _game_input(game_input)                        # review M-3: after the capture, as in the Start chain
+    if gi is not None:
+        items.append(gi)
+    items += [_map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error),
+              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
+              _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
+              _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
+              _monster_data(map_id if map_geometry else None, combat, rb8, index)]
+    items += _caps(request, resolved, items, native_fault, native_test)
+    blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] in (ACTION, UNAVAILABLE)]
     return {"items": items, "start_ok": not blocking, "blocking": blocking}
 
 

@@ -186,16 +186,28 @@ export function wizardVerdict(ob: WizardVerdict | null): string | null {
   if (!ob || ob.phase !== "main" || ob.reportScope !== "full" || ob.error) return null;
   return JSON.stringify([ob.startOk, ob.blocking]);
 }
+/** Review R-m4: the account part of the situation - the app phase ("app" channel) and the signed-in account's state,
+    role and entitlement ("account" channel; the game input check reads the signed-in account), so a sign-in, a
+    sign-out or a role change asks again. The trial clock and the other per-second fields are not part of it. A payload
+    that is missing or not understood reads as nulls (never as a known account). */
+export function accountSituation(phase: unknown, account: unknown): string {
+  const a = account && typeof account === "object" && !Array.isArray(account)
+    ? account as { state?: unknown; role?: unknown; entitled?: unknown } : null;
+  const text = (x: unknown) => (typeof x === "string" ? x : null);
+  return JSON.stringify([text(phase), a ? text(a.state) : null, a ? text(a.role) : null, a ? a.entitled === true : null]);
+}
 /** The situation a readiness line belongs to: the capture, the status kind, the map shown, farming, the mode, the
-    wizard's verdict. Any change asks again and hides the old line. */
-export function readinessKey(snap: KeySnap, wizard: string | null = null, extra: string | null = null): string {
+    wizard's verdict, the Farming switches (extra) and the account (accountSituation). Any change asks again and hides
+    the old line. */
+export function readinessKey(snap: KeySnap, wizard: string | null = null, extra: string | null = null,
+                             account: string | null = null): string {
   return JSON.stringify([snap.view.capturing, snap.view.kind ?? "", snap.map_identity?.id ?? null, snap.view.farming,
-    snap.mode, wizard, extra]);
+    snap.mode, wizard, extra, account]);
 }
 /** W1 C.4: one Smart Patrol capability's readiness row, as the app's report has it (readiness._caps). */
 export interface CapReadiness { status: string; reason: string }
-/** A reply's line for the situation `key`; W1: with the Setup step of the first Start blocker (fix) and the
-    capability rows (caps), only when the app sent them. */
+/** A reply's line for the situation `key`; W1: with the Setup step of the first Start blocker that has one (fix;
+    review R-m2) and the capability rows (caps), only when the app sent them. */
 export interface ReadinessLine { key: string; line: string; fix?: string; caps?: Record<string, CapReadiness> }
 /** W1 R-8 / C.4: dash.readiness replies JSON {line, fix, caps} (msbot/ui/dashboard_commands.py readiness_reply); a
     plain string (the app's "Readiness could not be checked", an older app) is the line alone. Fails closed: a field of
@@ -303,8 +315,9 @@ export function readinessStatus(farming: boolean, allowed: boolean, key: string,
   if (line === READINESS_NOT_CHECKED) return { state: "not_checked", line: null };
   return { state: "not_ready", line };
 }
-/** W1: what goes with the row's state - the Setup step that fixes the first blocker (R-8; only for not_ready) and the
-    capability rows (C.4; only for an answered verdict of the current situation, ready or not_ready). */
+/** W1: what goes with the row's state - the Setup step of the first blocker that has one (R-8, R-m2; only for
+    not_ready) and the capability rows (C.4; only for an answered verdict of the current situation, ready or
+    not_ready). */
 export function readinessExtras(state: ReadinessState, key: string, got: ReadinessLine | null):
   { fix: string | null; caps: Record<string, CapReadiness> | null } {
   if (!got || got.key !== key || (state !== "ready" && state !== "not_ready")) return { fix: null, caps: null };

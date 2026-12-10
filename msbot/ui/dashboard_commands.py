@@ -54,7 +54,10 @@ Commands:
   (event-driven, never polled). Refused while a farm run is active or its state cannot be read (re-check N1).
   W1 (R-8 / C.4): the reply is JSON {"line", "fix", "caps"} (readiness_reply) from the same ONE report: the line as
   above, the Setup step of the first blocker (the Start refusal's step) and each capability's readiness row. A failed
-  check replies the plain NOT_CHECKED line, as before."""
+  check replies the plain NOT_CHECKED line, as before.
+  Review M-3: the report is asked WITH game input (sp_readiness(check_input=True): the Start chain's own pre-checks,
+  read only), so where Smart Patrol cannot send game input the line is "Not ready to start: Game input — Not available
+  in this version: ..." (no Setup step) and each switched-on capability reads "On - not available in this version"."""
 import json
 import logging
 import math
@@ -170,20 +173,26 @@ def readiness_line(report):
 
 
 def readiness_fix(report):
-    """W1 R-8: the Setup step that fixes the FIRST Start blocker (the step the Start refusal names: readiness.refusal),
-    or None - no "not ready" verdict, or its first blocker has no step a wizard step can fix."""
+    """W1 R-8: the Setup step of the FIRST Start blocker that HAS one (review R-m2: a blocker no step fixes - game input
+    where this build sends none - is passed over, so "Fix this" still names e.g. Character feet; where the first
+    blocker has a step, it is the step the Start refusal names: readiness.refusal), or None - no "not ready" verdict, or
+    no blocker has a step a wizard step can fix."""
     from .. import readiness as RD
     if not readiness_line(report).startswith("Not ready to start"):
         return None
     items = {i.get("id"): i for i in report.get("items") or () if isinstance(i, dict)}
-    fix = (items.get((report.get("blocking") or [None])[0]) or {}).get("fix")
-    return fix if fix in RD.STEPS else None
+    for iid in report.get("blocking") or ():
+        fix = (items.get(iid) or {}).get("fix")
+        if fix in RD.STEPS:
+            return fix
+    return None
 
 
 def readiness_caps(report):
     """W1 C.4: each Smart Patrol capability's REAL readiness row of the report (readiness._caps: "On - ready",
-    "On - NOT READY: <the item it needs>", "On - not verified yet", "Off (...)"), by its app_config name; {} without a
-    verdict. Copied, never composed: a row missing from the report is missing here."""
+    "On - NOT READY: <the item it needs>", "On - not verified yet", "Off (...)"; review M-3: "On - not available in
+    this version", and the native row's "On - checked at Start" / its self-test result), by its app_config name; {}
+    without a verdict. Copied, never composed: a row missing from the report is missing here."""
     from .. import readiness as RD
     if readiness_line(report) == NOT_CHECKED:
         return {}
@@ -396,7 +405,7 @@ class Dashboard:
         if running:
             raise Rejected("readiness is not checked while a farm run is active")
         try:
-            return readiness_reply(c.farm.sp_readiness())
+            return readiness_reply(c.farm.sp_readiness(check_input=True))     # review M-3: with game input
         except Exception:
             log.exception("dashboard: the readiness check failed")
             return NOT_CHECKED

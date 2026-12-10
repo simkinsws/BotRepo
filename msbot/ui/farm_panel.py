@@ -1255,13 +1255,17 @@ class FarmPanel(QGroupBox):
                       | set(guard_keys(self.cfg)))
         return keys, AC.resolve(self.main.store, mid, req, attack, keys)
 
-    def sp_readiness(self, res=None, mid=None):
+    def sp_readiness(self, res=None, mid=None, check_input=False):
         """0.1.3 C1: the Smart Patrol readiness report (msbot.readiness.evaluate) from this panel's own sources: the
         engine's profile, the capture's latest observation, the client detection, the Smart Patrol map identity, the
         Farming page's switches resolved for that map, an R-B8 catalog if one is ALREADY loaded (the running run's,
         else the display one), else the run's R-B8 folders read without loading them (readiness.catalog_status), the
-        native-fault latch. mid / res: the start chain's map (smart_patrol_map passed) and its app_config.resolve
-        result; None: found here. Read-only: no capture, no key, nothing loaded or written."""
+        native-fault latch and the native self-test result (readiness.native_selftest). mid / res: the start chain's
+        map (smart_patrol_map passed) and its app_config.resolve result; None: found here. Read-only: no capture, no
+        key, nothing loaded or written.
+        check_input (review M-3; the UI's report - the Dashboard, the Farming switches, the setup wizard - asks with
+        True): whether game input is available here (sp_game_input), as the readiness item game_input. The Start chain
+        asks without it: it runs those same checks itself BEFORE readiness, so its decisions and order are unchanged."""
         from .. import readiness as RD
         w = self.main.worker
         running = w is not None and w.running
@@ -1291,7 +1295,47 @@ class FarmPanel(QGroupBox):
                            shown_label=self._map_label(shown) if shown else None,
                            request=self.sp_request() if res is None else res.request, resolved=res, rb8=rb8,
                            native_fault=native_fault(), monster_catalog=self._rb8_dirs(), map_error=map_error,
-                           keys_root=self.main.store.root)
+                           keys_root=self.main.store.root,
+                           game_input=self.sp_game_input() if check_input else None,
+                           native_test=RD.native_selftest())
+
+    NO_GAME_WINDOW = "no game window is selected"   # the V3 / S1 refusal without a window (pinned by the M-3 tests)
+
+    def sp_game_input(self):
+        """Review M-3 (display only: sp_readiness(check_input=True)). Whether the Smart Patrol run may send game input
+        here NOW, from the Start chain's OWN pre-checks, read only and in its order, on the capture's game window: the
+        lab verification's new-access pre-check (_lab_precheck: lab_verification.verify, V0-V4, every configuration),
+        then S1 (input_blocked; development only - in release S1 opens only after lab_verification.begin, at Start).
+        Nothing is begun, armed or sent; no check is changed or repeated by the Start, which runs its own.
+        Before Connect (no game window) only what needs no window is decided: V0 Windows, V1 the agent session, V2 the
+        signed-in account (administrator, server-verified) and, in development, S1's environment (the lab launcher).
+        V3 (the Cosmic lab client's process and 800x600 size) and V4 (its private server on loopback) need the window.
+        -> (True, None): available (both pass for this window);
+           (None, why): only the window checks are left (no game window yet): they run once connected;
+           (readiness.GAME_INPUT_WINDOW, why): the window checks refuse NOW (review R-m1: minimized, the client size, no
+             server connection, the target process, ...), why = the Start chain's own refusal text;
+           (False, why): not available, decided WITHOUT the window (V0-V2, S1's environment), why = its refusal text.
+        Which: on a refusal the same checks are asked again without a window (V0-V2 and S1's environment decide, else
+        both stop at their own no-window text); the available path asks each check once, as before."""
+        from .. import readiness as RD
+        w = self.main.worker
+        src = w.source if w is not None and w.running else None
+        hwnd = src.hwnd if isinstance(src, WindowSource) else None
+        refused = self._input_refusals(hwnd)
+        if not refused:
+            return True, None
+        free = [r for r in (self._input_refusals(None) if hwnd else refused) if self.NO_GAME_WINDOW not in r]
+        if free:
+            return False, free[0]
+        return (RD.GAME_INPUT_WINDOW, refused[0]) if hwnd else (None, refused[0])
+
+    def _input_refusals(self, hwnd):
+        """The Start chain's input pre-check refusals for `hwnd`, in its order (sp_game_input): the lab verification's
+        new-access check, then S1 outside release. Texts; empty = both pass."""
+        refused = [self._lab_precheck(hwnd)]
+        if not release.is_release():
+            refused.append(self.input_blocked(hwnd))
+        return [str(r) for r in refused if r]
 
     def _sp_not_ready(self, res, mid):
         """0.1.3 C1: the ONE readiness refusal of the Smart Patrol start (msbot.readiness.refusal): the first blocking

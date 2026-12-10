@@ -7,7 +7,9 @@ chooser shows. Every command passes the bridge's checks (msbot/ui/command_bridge
 and raises Rejected for anything else: nothing is done then.
 
 The wizard ORCHESTRATES existing mechanisms. Nothing here captures a picture, recognises, calibrates or sends a key:
-- readiness is msbot.readiness.evaluate, through FarmPanel.sp_readiness while a map is open (phase "main"). While the
+- readiness is msbot.readiness.evaluate, through FarmPanel.sp_readiness while a map is open (phase "main"), asked WITH
+  game input (check_input=True, review M-3: where Smart Patrol cannot send game input, the mandatory item game_input is
+  unavailable and Finish stays closed - the Final check never says "Setup complete" then). While the
   chooser shows (phase "pre_main") only the profile items that readiness can judge without a picture or a map
   (PROFILE_ITEMS) are evaluated, on the saved character profile (msbot.character_profile); each carries scope "profile"
   and the report scope "profile";
@@ -167,7 +169,7 @@ def steps_of(report, done):
 def finish_open(report):
     """The Finish rule: the items that keep Finish (and the completion record) closed, in report (wizard) order. Finish
     needs BOTH (a) readiness says Start is possible - evaluate's start_ok, whose "blocking" items (a mandatory item
-    action_required) are named here - and (b) every calibration item of FINISH_ITEMS is READY. Any other not_verified
+    action_required, or unavailable: review M-3's game input) are named here - and (b) every calibration item of FINISH_ITEMS is READY. Any other not_verified
     item never blocks (readiness's own rule). A FINISH_ITEMS item the report lacks counts as not ready. finish_ok adds
     start_ok itself."""
     items = report.get("items", [])
@@ -273,7 +275,7 @@ class Onboarding:
         """(report, error text or None). Never raises."""
         try:
             if self.phase() == "main":
-                rep = dict(self.ctx.controller.farm.sp_readiness(), scope="full")
+                rep = dict(self.ctx.controller.farm.sp_readiness(check_input=True), scope="full")   # M-3: + input
             else:
                 rep = profile_report(self.profile())
             return rep, None

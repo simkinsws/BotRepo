@@ -192,7 +192,8 @@ test("render: Finish is disabled (with the reason) until the Finish rule holds; 
   const bar = button(c["final, HP bar not read"], "Finish");
   assert.match(bar ?? "", /aria-disabled="true"/);
   assert.match(bar!, /data-ds-tip="Not ready yet: HP bar\."/);
-  assert.match(c["final, HP bar not read"], /no required part needs action and your character head, feet, HP bar and MP bar are ready/);
+  // review R-m5: the Finish rule also names an unavailable required part (it blocks too: start_ok)
+  assert.match(c["final, HP bar not read"], /no required part needs action or is unavailable, and your character head, feet, HP bar and MP bar are ready/);
   assert.equal(button(c["final, completed"], "Finish"), undefined);
   assert.ok(button(c["final, completed"], "Close"));
   assert.match(c["final, completed"], /Setup complete/);
@@ -452,6 +453,23 @@ test("W1 U-5: the Final check's Optional rows in customer words; statuses, fixes
   const keys = { ...it, id: "keys", label: "Keys", reason: "Off (not approved for the app)" };
   assert.equal(customerItem(keys), keys, "only capability rows");
   assert.match(src("screens/onboarding/steps.tsx"), /<ItemList items=\{items\.map\(customerItem\)\} onFix=\{go\} fixLabel=\{fixLabel\} \/>/);
+});
+
+test("M-3: where this build sends no game input the Final check names it - never Setup complete, no Fix this, no capability ready", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../onboarding/cases.tsx")) as Record<string, string>;
+  const h = c["final, no game input"];
+  const row = (label: string) => { const i = h.indexOf(`class="ob-item__label">${label}<`); assert.ok(i > 0, label); return h.slice(h.lastIndexOf("<li", i), h.indexOf("</li>", i)); };
+  assert.match(row("Game input"), /data-status="unavailable"/);
+  assert.ok(row("Game input").includes("Not available in this version: Smart Patrol presses game keys only in authorized testing"));
+  assert.doesNotMatch(row("Game input"), /Fix this/);
+  for (const label of ["Combat", "HP potions", "Jump to high ropes and ladders"])
+    assert.match(row(label), /data-status="unavailable"[\s\S]*On - not available in this version/, label);
+  assert.doesNotMatch(h, /On - ready|Setup complete/);
+  const fin = button(h, "Finish");
+  assert.match(fin ?? "", /aria-disabled="true"/);
+  assert.match(fin!, /data-ds-tip="Not ready yet: Game input\."/);
+  assert.match(h, /Finish is possible when no required part needs action or is unavailable,/);   // review R-m5
 });
 
 test("W1 U-1 / U-2 / G-K4: client help, no internal safety sentence, one keys sentence", async () => {
