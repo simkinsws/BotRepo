@@ -3,8 +3,8 @@ C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KEYBOARD_MAPPING_FUNCTIONAL_SPEC.md revis
 decisions D-2, D-6 (a), D-7 (c)).
 
 handlers(ctx) -> {"keys.<name>": fn}. Every command needs an open map (the bridge's phase rule) and obeys the open-prompt
-rule; then each checks its own arguments. Nothing here presses a key. The import picture sources (C-7, below) are the
-only commands that take a picture; keys.scan (C-9, D-4) is NOT part of this package.
+rule; then each checks its own arguments. Nothing here presses a key. keys.capture (C-7, below) is the only command
+that takes a picture; keys.scan (C-9, below) only reads the held one.
 
 - keys.catalog {}: pushes (channel "keys_catalog") the layout table (ansi104.1: the 103 codes in wire order, F12 never
   a cell), the item catalog, both versions, the backend-name -> code table and the D-7 label rule. The layout table is
@@ -33,6 +33,16 @@ dialog and its farm-start block are gone; the game-window picture is the only cu
 results travel on ONE push channel "keys_import" (kind + an increasing seq), never in the logged reply:
 - keys.capture {}: a COPY of the latest frame the bot holds (worker.latest()), refused while a run is active, without a
   frame or when it is older than MAX_AGE_S. ok: true once the picture is held and pushed (kind "picture", source "game").
+- keys.scan {} (C-9, Level 2; owner 2026-12-10: suggestions with explicit confirmation): automatic suggestions for the
+  HELD picture (msbot.key_scan, the client's reference data). Refused while a run is active, without a held picture
+  and when this client has no reference data. It runs OFF the Qt thread (one daemon thread, the held picture only,
+  never changed or copied to disk); the Qt thread polls it (ctx.later) and pushes ONE "scan" message: status "done"
+  with the cells, else "not_found" / "cut_off" / "failed" / "cancelled" with a Level 1 notice; `picture` = the seq of
+  the picture it read. A newer picture, keys.import_drop, the map closing, another keys.scan and SCAN_MAX_S cancel it;
+  a result for a picture no longer held is never pushed. While it runs, a farm start waits (farm_start_blocked, at
+  most SCAN_MAX_S + SCAN_GRACE_S). It never applies anything: the page shows a review and Save is unchanged. The
+  picture push carries `suggestions` (true: the page may ask keys.scan) and keys.state `suggestions` (this client has
+  reference data).
 - keys.import_drop {}: drops the held picture; ok: true always; pushes "cleared" (reason "dropped"). The ONE keys command
   the bridge accepts with no map open and while a prompt is open (command_bridge.DROP_ANY_STATE, args exactly {}; lead
   decision): the page sends it when its dialog closes or unmounts and never retries. It reads no controller and can
@@ -52,11 +62,13 @@ import json
 import logging
 import os
 import stat
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
 
 from .. import character_keys as CK
+from .. import client as game_client
 from .command_bridge import Rejected
 
 log = logging.getLogger("msbot.ui.keys")
@@ -66,7 +78,7 @@ CATALOG_CHANNEL = "keys_catalog"
 STATE_CHANNEL = "keys_state"
 IMPORT_CHANNEL = "keys_import"
 RESERVED_KEYS = ("F12",)                 # the emergency stop: never assignable; F12 is fixed (S4: farm.input.ESTOP_VK)
-COMMANDS = ("catalog", "state", "save", "capture", "import_drop")
+COMMANDS = ("catalog", "state", "save", "capture", "scan", "import_drop")
 
 # ------------------------------------------------------------------ C-7 import (contract KM_IMPORT_C7_CONTRACT.md)
 MAX_AGE_S = 1.0                          # keys.capture: the bot's picture may be at most this old
@@ -79,6 +91,22 @@ HOLD_MS = 10 * 60 * 1000                 # the held picture is cleared 10 minute
 NOTICE = ("Automatic suggestions are not available yet. Choose each key's item yourself while you look at the "
           "picture.")
 # the page texts (exact, short, no path, no file name)
+SCAN_MAX_S = 20.0                        # keys.scan: given up after this long (the picture stays for Level 1)
+SCAN_GRACE_S = 2.0                       # ... and its thread no longer awaited this much later
+SCAN_POLL_MS = 50
+NO_HELD = "take the picture first"
+NO_SUGGESTIONS = "automatic suggestions are not available for this game"
+SCANNING = "wait for the key scan to finish (a few seconds)"
+SCAN_NOTICES = {
+    "not_found": ("The key settings window was not found in the picture. Open it in the game, keep it fully visible "
+                  "and uncovered, and take the picture again - or choose each key's item yourself."),
+    "cut_off": ("The key settings window is partly outside the picture. Move it fully into the game window and take "
+                "the picture again - or choose each key's item yourself."),
+    "failed": ("Automatic suggestions could not be made for this picture. Choose each key's item yourself while you "
+               "look at the picture."),
+    "cancelled": ("The automatic suggestions were stopped. Choose each key's item yourself while you look at the "
+                  "picture."),
+}
 RUNNING = "stop farming first"
 NO_PICTURE = "the bot has no current game picture"
 TOO_LARGE = "the file is too large (over 20 MB)"
@@ -260,6 +288,9 @@ class KeysCommands:
         # keys_import seq and the clock the frames' obs.t use
         self.picture, self.held, self.import_seq = None, 0, 0
         self.clock = clock
+        # C-9 scan: the running job (at most one), the seq of the held picture's push, how a scan thread starts
+        self.job, self.picture_seq = None, 0
+        self.start_thread = lambda target: threading.Thread(target=target, daemon=True, name="keys-scan").start()
 
     # ------------------------------------------------------------------ sources
     def controller(self):
@@ -388,7 +419,7 @@ class KeysCommands:
                         "jump": x.key_jump},
                  reserved=list(RESERVED_KEYS), pressable=list(SCAN), codes=dict(CK.BACKEND_CODE),
                  defaults=dict(CK.DEFAULTS), min_hp_pct=float(c.farm.window_cfg().min_hp_pct), max_hp_pct=CK.MAX_PCT,
-                 running=_running(c), maps=maps,
+                 running=_running(c), maps=maps, suggestions=self._scan_data()[0] is not None,
                  differs=[] if s["rev"] == -1 else
                  [m["map"] for m in maps if (m["attack_key"], m["hp_potion_key"], m["hp_potion_pct"]) != current])
         return s
@@ -473,6 +504,21 @@ class KeysCommands:
         reason "map")."""
         self._clear("map")
 
+    def farm_start_blocked(self):
+        """The shell's Start check (host.farm_block_reason): a running key scan holds the Start for at most SCAN_MAX_S +
+        SCAN_GRACE_S (then the poll gives it up)."""
+        return SCANNING if self.job is not None else None
+
+    @staticmethod
+    def _scan_data():
+        """(ScanData, None) or (None, reason) for the client the bot identified (msbot.client)."""
+        try:
+            from .. import key_scan as KS                      # numpy / OpenCV: only once the page asks
+            return KS.load(game_client.client())
+        except Exception as e:                                  # load never raises; this is belt and braces
+            log.warning("keys scan: the reference data check failed (%s)", type(e).__name__)
+            return None, type(e).__name__
+
     def _push_import(self, kind, **fields):
         self.import_seq += 1
         self.ctx.push(IMPORT_CHANNEL, dict({"kind": kind, "seq": self.import_seq}, **fields))
@@ -482,18 +528,23 @@ class KeysCommands:
         scheduled. Raises when the copy cannot be made or pushed: then no picture is held."""
         h, w = img.shape[:2]
         uri = display_copy(img)
+        self._cancel_scan()
+        suggest = self._scan_data()[0] is not None
         self.held += 1
         self.picture, gen = img, self.held
         try:
-            self._push_import("picture", source=source, label=label, width=w, height=h, image=uri, notice=NOTICE)
+            self._push_import("picture", source=source, label=label, width=w, height=h, image=uri,
+                              notice=None if suggest else NOTICE, suggestions=suggest)
         except Exception:
             self.picture = None
             self.held += 1
             raise
+        self.picture_seq = self.import_seq
         self.ctx.later(HOLD_MS, lambda: self._expire(gen))      # holds the generation only, never the picture
 
     def _clear(self, reason, always=False):
         """Drop the held picture; push "cleared" when one was held (always: keys.import_drop)."""
+        self._cancel_scan()
         had = self.picture is not None
         self.picture = None
         self.held += 1
@@ -544,11 +595,104 @@ class KeysCommands:
         log.info("keys import: game, %d bytes, %d x %d, held", pic.nbytes, pic.shape[1], pic.shape[0])
         return "picture taken"
 
+    def keys_scan(self, a):
+        """Start automatic suggestions for the held picture (module docstring); ok: true once started."""
+        _no_args(a)
+        c = self.controller()
+        if _running(c):
+            log.warning("keys scan: refused (%s)", RUNNING)
+            raise Rejected(RUNNING)
+        if self.picture is None:
+            raise Rejected(NO_HELD)
+        data, why = self._scan_data()
+        if data is None:
+            log.info("keys scan: refused (no reference data: %s)", why)
+            raise Rejected(NO_SUGGESTIONS)
+        self._cancel_scan()
+        job = _ScanJob(self.held, self.picture_seq, self.clock() + SCAN_MAX_S)
+        picture, clock = self.picture, self.clock
+        self.job = job
+        try:
+            self.start_thread(lambda: job.run(picture, data, clock))
+        except Exception as e:
+            self.job = None
+            log.warning("keys scan: could not start (%s)", type(e).__name__)
+            raise Rejected("the scan could not start") from None
+        self.ctx.later(SCAN_POLL_MS, lambda: self._poll(job))
+        log.info("keys scan: started (%s data %s)", data.client, data.version)
+        return "scan started"
+
+    def _poll(self, job):
+        """Qt thread: the job's result, once, for the picture it read; never for a superseded or dropped one."""
+        if job is not self.job:
+            return
+        if not job.done.is_set():
+            if self.clock() <= job.deadline + SCAN_GRACE_S:
+                self.ctx.later(SCAN_POLL_MS, lambda: self._poll(job))
+                return
+            job.stop.set()
+            self.job = None
+            log.warning("keys scan: given up (no result %.0f s after it started)", SCAN_MAX_S + SCAN_GRACE_S)
+            self._push_scan(job, "failed")
+            return
+        self.job = None
+        if job.gen != self.held or self.picture is None:
+            return
+        c = self.ctx.controller
+        if c is not None and _running(c):
+            self._push_scan(job, "cancelled")
+        elif job.error is not None:
+            log.warning("keys scan: no result (%s)", job.error)
+            self._push_scan(job, "failed")
+        elif job.result.status == "done":
+            n = job.result.counts()
+            log.info("keys scan: done, %d found, %d to check, %d empty, %d ms", n["found"], n["check"], n["empty"],
+                     job.result.ms)
+            self._push_scan(job, "done", cells=[dict(x) for x in job.result.cells], ms=job.result.ms)
+        else:
+            log.info("keys scan: %s (anchor %.2f), %d ms", job.result.status, job.result.anchor_score, job.result.ms)
+            self._push_scan(job, job.result.status, ms=job.result.ms)
+
+    def _push_scan(self, job, status, cells=None, ms=None):
+        try:
+            self._push_import("scan", picture=job.picture_seq, status=status, cells=cells,
+                              notice=None if status == "done" else SCAN_NOTICES[status], ms=ms)
+        except Exception as e:
+            log.warning("keys scan: the result could not be sent to the page (%s)", type(e).__name__)
+
+    def _cancel_scan(self):
+        """Stop the running scan (if any) and tell the page: a newer picture, a drop, the map closing, a new scan."""
+        job, self.job = self.job, None
+        if job is not None:
+            job.stop.set()
+            log.info("keys scan: cancelled")
+            self._push_scan(job, "cancelled")
+
     def keys_import_drop(self, a):
         """Drop the held picture (Cancel, Apply, leaving the page); always pushes "cleared"."""
         _no_args(a)
         self._clear("dropped", always=True)
         return "picture dropped"
+
+
+class _ScanJob:
+    """One keys.scan run: its thread writes result / error and sets done; the Qt thread reads them after done."""
+
+    def __init__(self, gen, picture_seq, deadline):
+        self.gen, self.picture_seq, self.deadline = gen, picture_seq, deadline
+        self.stop, self.done = threading.Event(), threading.Event()
+        self.result = self.error = None
+
+    def run(self, picture, data, clock):
+        from .. import key_scan as KS
+        try:
+            self.result = KS.scan(picture, data, cancel=lambda: self.stop.is_set() or clock() > self.deadline)
+        except KS.Cancelled:
+            self.error = "stopped" if self.stop.is_set() else "time limit"
+        except Exception as e:
+            self.error = type(e).__name__
+        finally:
+            self.done.set()
 
 
 def handlers(ctx):

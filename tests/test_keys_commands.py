@@ -93,15 +93,14 @@ class _Base(unittest.TestCase):
 class TestRegistration(_Base):
     def test_the_commands_and_the_phase_rule(self):
         self.assertEqual(set(KC.handlers(self.ctx)), {"keys.catalog", "keys.state", "keys.save", "keys.capture",
-                                                      "keys.import_drop"})   # + C-7 (test_keys_import); INV-67: no file
+                                                      "keys.scan", "keys.import_drop"})   # C-7 / C-9; INV-67: no file
         self.assertIs(KC.ANY_PHASE, False)
         self.assertIn(("msbot.ui.keys_commands", False), H.EXTENSIONS)
         self.b.detach()
-        for name in ("keys.catalog", "keys.state", "keys.save", "keys.capture"):
+        for name in ("keys.catalog", "keys.state", "keys.save", "keys.capture", "keys.scan"):
             self.assertIn("open a map first", self.cmd(name)["detail"], name)
         self.assertEqual(self.pushed, [])
         self.assertTrue(self.cmd("keys.import_drop")["ok"])        # C-7: the one exemption (bridge DROP_ANY_STATE)
-        self.assertIn("not allowed", self.cmd("keys.scan")["detail"])                # C-9: not in this package
         self.assertIn("not allowed", self.cmd("keys.import_file")["detail"])         # INV-67: the file source is gone
 
     def test_catalog_and_state_take_no_arguments(self):
@@ -156,6 +155,7 @@ class TestState(_Base):
                          (0, "ctrl", "", 50.0, "defaults"))
         self.assertEqual((s["profile"], s["error"], s["running"], s["items"], s["marks"]), (True, None, False, {}, {}))
         self.assertEqual(s["allowed"]["attack"], ["ctrl", "shift", "space", "z", "x", "c", "a", "s", "d"])
+        self.assertIs(s["suggestions"], False)              # C-9: no client reference data yet
         self.assertEqual(s["fixed"], {"left": "left", "right": "right", "up": "up", "down": "down", "jump": "alt"})
         self.assertEqual((s["reserved"], len(s["pressable"]), s["max_hp_pct"], s["min_hp_pct"]), (["F12"], 38, 95, 30.0))
         self.assertEqual(s["defaults"], {"attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": 50.0})
