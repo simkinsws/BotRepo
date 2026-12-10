@@ -9,7 +9,7 @@ import { AS_OF_STOP, UNKNOWN, characterView, kpiView, normalizeDash, remainingVi
 import { DESKTOP_TILES, MINI_GRID, READINESS_NOT_CHECKED, ReadinessAsker, readinessStatus, type AskerIO, type ReadinessLine,
   type ReadinessVerdict, miniNotes, tileNotes } from "../src/screens/dashboard/honesty.ts";
 import { ACTIVITY_MAX, activityEvent, mergeActivity } from "../src/screens/dashboard/activity.ts";
-import { MEASURING, ResourcesSwitch, memoryText, normalizeResources, refusedResources, resourcesView } from "../src/screens/dashboard/resources.ts";
+import { MEASURING, RAM_TASK_MANAGER, RAM_WHAT, ResourcesSwitch, memoryText, normalizeResources, refusedResources, resourcesView } from "../src/screens/dashboard/resources.ts";
 import { LIFT_CLASS, LIFT_VAR, liftPx } from "../src/screens/dashboard/estop-lift.ts";
 
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
@@ -179,14 +179,28 @@ test("System Resources: the app's measured CPU and RAM; 'Measuring...' before tw
   const first = normalizeResources({ schema: 1, on: true, available: true, cpu_pct: null, ram_mb: 412, processes: 4, cpus: 16,
     interval_s: 5, reason: null });
   const v1 = resourcesView(first);
-  assert.equal(v1.cpu, MEASURING); assert.equal(v1.cpuBar, null); assert.equal(v1.ram, "412 MB");
-  assert.equal(v1.ramSub, "Private memory of 4 processes"); assert.equal(v1.note, "Sampled every 5 s while this card is shown");
+  assert.equal(v1.cpu, MEASURING); assert.equal(v1.cpuBar, null); assert.equal(v1.ram, "412 MiB");
+  assert.equal(v1.ramSub, `Physical memory (private working set) of 4 processes. ${RAM_TASK_MANAGER}`);
+  assert.equal(v1.note, "Sampled every 5 s while this card is shown");
   const v2 = resourcesView({ ...first!, cpu_pct: 3.25 });
   assert.equal(v2.cpu, "3.3%"); assert.equal(v2.cpuSub, "Share of all 16 logical processors"); assert.ok(Math.abs(v2.cpuBar! - 0.0325) < 1e-9);
   const na = resourcesView(normalizeResources({ on: true, available: false, reason: "the app's processes could not be read" }));
   assert.deepEqual([na.cpu, na.ram, na.cpuSub], [UNKNOWN, UNKNOWN, "Not available: the app's processes could not be read"]);
   assert.equal(resourcesView(normalizeResources({ on: false, available: null })).cpu, MEASURING);
-  assert.equal(memoryText(1536), "1.5 GB");
+  assert.equal(memoryText(1536), "1,536 MiB"); assert.equal(memoryText(12.4), "12 MiB");
+});
+
+/* INV-66: the RAM figure is physical memory (the private working set), named with its unit and its Task Manager column;
+   a reading without it (Windows did not report it for every process) is "—", never another counter */
+test("System Resources: the RAM figure says what it is, which Task Manager column matches, and MiB", () => {
+  assert.equal(RAM_WHAT, "Physical memory (private working set)");
+  assert.match(RAM_TASK_MANAGER, /Memory column/); assert.match(RAM_TASK_MANAGER, /Processes/);
+  assert.match(RAM_TASK_MANAGER, /MSFarmBot \+ QtWebEngineProcess rows added up on Details/);
+  assert.match(RAM_TASK_MANAGER, /"MB" is MiB/); assert.match(RAM_TASK_MANAGER, /key-release guard/);
+  const none = resourcesView(normalizeResources({ on: true, available: true, cpu_pct: 2, ram_mb: null, processes: 3, cpus: 8 }));
+  assert.deepEqual([none.cpu, none.ram], ["2.0%", UNKNOWN]);
+  assert.equal(none.ramSub, "Physical memory (private working set): not available, Windows did not report it for every app process");
+  assert.doesNotMatch(code("src/screens/dashboard/resources.ts"), /Private Bytes\)|\bGB\b`/);
 });
 
 test("System Resources: sampling is asked only while the card is shown and the page visible; off on unmount", () => {

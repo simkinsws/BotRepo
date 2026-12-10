@@ -3,7 +3,11 @@
    most every 5 s on a background thread, only while the Desktop / Compact Dashboard's card is shown).
    - CPU: the app's process and its Qt WebEngine processes, CPU time used between two samples / the time between them /
      the number of logical processors (the Task Manager convention: 100 % = the whole machine).
-   - RAM: the sum of their private memory (Private Bytes): shared pages are not counted, so nothing is counted twice.
+   - RAM (INV-66): the sum of their PHYSICAL memory, the private working set: the counter of Task Manager's "Memory"
+     column, over the same processes (Details tab: the app's MSFarmBot row + its QtWebEngineProcess rows added up;
+     Processes tab: the app's grouped row, which during a run also holds the key-release guard). Shared pages are not counted, so nothing is counted twice. In MiB (2^20 bytes),
+     the unit Task Manager writes as "MB". null with a reading available: Windows did not report it for every process
+     (an older Windows version or an unreadable process): shown as not available, never replaced by another counter.
    The first CPU figure needs two samples ("Measuring..."); nothing is estimated here. When the app refuses or does not
    answer the request to measure (dash.resources), the card says so (review m5) instead of "Measuring...".
 
@@ -60,10 +64,16 @@ export interface ResourcesView {
   note: string;
 }
 
-/** 412 -> "412 MB", 1536 -> "1.5 GB". */
-export function memoryText(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+/** MiB, as Task Manager counts its "MB": 412 -> "412 MiB", 1536 -> "1,536 MiB" (one unit, so it reads against Task
+    Manager's figure directly). */
+export function memoryText(mib: number): string {
+  return `${String(Math.round(mib)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} MiB`;
 }
+
+/** What the RAM figure is and where Task Manager shows the same figure (INV-66). */
+export const RAM_WHAT = "Physical memory (private working set)";
+export const RAM_TASK_MANAGER = "Task Manager's Memory column counts the same: the app's row on Processes (during a "
+  + "run it also holds the key-release guard), or MSFarmBot + QtWebEngineProcess rows added up on Details. Its \"MB\" is MiB";
 
 /** The card's text. r null: nothing from the app yet (the card has just asked). */
 export function resourcesView(r: ResourcesState | null): ResourcesView {
@@ -73,7 +83,7 @@ export function resourcesView(r: ResourcesState | null): ResourcesView {
     return { cpu: "—", cpuSub: why, cpuBar: null, ram: "—", ramSub: why, note: "Measured only when the app accepts the request" };
   }
   if (!r || !r.on || r.available === null) {
-    return { cpu: MEASURING, cpuSub: "Share of the whole processor", cpuBar: null, ram: MEASURING, ramSub: "Private memory",
+    return { cpu: MEASURING, cpuSub: "Share of the whole processor", cpuBar: null, ram: MEASURING, ramSub: RAM_WHAT,
              note: every };
   }
   if (!r.available) {
@@ -87,7 +97,8 @@ export function resourcesView(r: ResourcesState | null): ResourcesView {
     cpuSub: `Share of all ${cpus}`,
     cpuBar: r.cpu_pct === null ? null : Math.max(0, Math.min(1, r.cpu_pct / 100)),
     ram: r.ram_mb === null ? "—" : memoryText(r.ram_mb),
-    ramSub: `Private memory of ${procs}`,
+    ramSub: r.ram_mb === null ? `${RAM_WHAT}: not available, Windows did not report it for every app process`
+      : `${RAM_WHAT} of ${procs}. ${RAM_TASK_MANAGER}`,
     note: every,
   };
 }

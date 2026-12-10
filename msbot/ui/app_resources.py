@@ -16,9 +16,18 @@ How (Windows only; elsewhere every reading is "not available"):
   counts only between two samples it was seen in, by (pid, creation time): one first seen in a sample counts from the
   NEXT sample, and the CPU a process used between the previous sample and its end is not counted (it can no longer be
   read). The first sample of a session therefore has RAM but no CPU yet;
-- RAM = the sum of the processes' private commit (PROCESS_MEMORY_COUNTERS_EX.PrivateUsage, "Private Bytes"): memory
-  that belongs to that process alone. Shared pages (DLLs, shared sections) are not private, so nothing is counted twice
-  across the processes. It is not the working set (resident pages).
+- RAM (INV-66, owner 2026-12-10: an understandable, accurate PHYSICAL memory figure, the same counter and process scope
+  as Task Manager) = the sum of the processes' PRIVATE WORKING SET (PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize,
+  Windows 10 version 1809 and later): the pages of that process alone that are in physical memory now. It is the
+  counter of Task Manager's "Memory" column (Details: "Memory (active private working set)"); over this scope it equals
+  the app's MSFarmBot row + its QtWebEngineProcess rows added up on Details, or the app's grouped row on the Processes
+  tab (which during a run also holds the key-release guard, not counted here). Offline check against two independent
+  Windows readings of the same counter: poc_readiness/poc_out/visual_fixes_2026-12-10/resource_check.json. Shared
+  pages (DLLs, shared sections, the file cache) are not private, so nothing is counted twice across the processes.
+  Committed memory that is not in RAM (paged out, or reserved and never touched) is not counted: that is "Commit size",
+  the figure shown up to 0.1.5 (PrivateUsage), which is always >= this one. Bytes / 2**20 = MiB (Task Manager writes
+  it as "MB"). Where Windows does not fill PrivateWorkingSetSize (an older version) or a process's memory cannot be
+  read, the RAM figure is NOT AVAILABLE: no other counter is shown in its place, and no partial sum is shown;
 
 When: a ResourceSampler runs ONE background thread ("dashboard-resources"), and only while it is switched on (the
 Dashboard's resource card is mounted and the page visible: dash.resources, msbot/ui/dashboard_commands.py). It samples
@@ -41,11 +50,15 @@ _SIZE_T = ctypes.c_size_t
 
 
 class _MemoryCounters(ctypes.Structure):
-    """PROCESS_MEMORY_COUNTERS_EX (psapi.h)."""
+    """PROCESS_MEMORY_COUNTERS_EX2 (psapi.h; Windows 10 version 1809 and later)."""
     _fields_ = [("cb", ctypes.c_uint32), ("PageFaultCount", ctypes.c_uint32), ("PeakWorkingSetSize", _SIZE_T),
                 ("WorkingSetSize", _SIZE_T), ("QuotaPeakPagedPoolUsage", _SIZE_T), ("QuotaPagedPoolUsage", _SIZE_T),
                 ("QuotaPeakNonPagedPoolUsage", _SIZE_T), ("QuotaNonPagedPoolUsage", _SIZE_T),
-                ("PagefileUsage", _SIZE_T), ("PeakPagefileUsage", _SIZE_T), ("PrivateUsage", _SIZE_T)]
+                ("PagefileUsage", _SIZE_T), ("PeakPagefileUsage", _SIZE_T), ("PrivateUsage", _SIZE_T),
+                ("PrivateWorkingSetSize", _SIZE_T), ("SharedCommitUsage", ctypes.c_uint64)]
+
+
+_UNSET = ctypes.c_size_t(-1).value   # PrivateWorkingSetSize before the call: still this afterwards = not filled in
 
 
 _MEM_API = []                    # [kernel32] once K32GetProcessMemoryInfo has its signature
@@ -64,8 +77,8 @@ def _api():
 
 
 def app_processes(root=None, exe_name=WEBENGINE_EXE):
-    """[(pid, creation time, CPU seconds (user + kernel), private bytes)] of the app process `root` (default: this
-    process) and every live `exe_name` process below it (a child, or a child of a counted child, created after its
+    """[(pid, creation time, CPU seconds (user + kernel), private working set bytes or None)] of the app process `root`
+    (default: this process) and every live `exe_name` process below it (a child, or a child of a counted child, created after its
     parent: a reused parent pid never adds a stranger). None where it cannot be read at all (not Windows, the snapshot
     failed, this process itself unreadable). Read-only, fail-soft: it never raises."""
     try:
@@ -107,8 +120,9 @@ def app_processes(root=None, exe_name=WEBENGINE_EXE):
 
 
 def _read(k, pid):
-    """(pid, creation time, CPU s, private bytes) of one process, opened with the limited query right only and closed
-    at once; None when it cannot be opened or read."""
+    """(pid, creation time, CPU s, private working set bytes or None) of one process, opened with the limited query
+    right only and closed at once; None when it cannot be opened or its times cannot be read. The memory is None when
+    Windows refuses the call or does not fill PrivateWorkingSetSize (the module text: not available, no substitute)."""
     h = k.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, 0, int(pid))
     if not h:
         return None
@@ -116,12 +130,19 @@ def _read(k, pid):
         c, x, kt, ut = (ctypes.c_uint64() for _ in range(4))
         if not k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
             return None
-        m = _MemoryCounters(); m.cb = ctypes.sizeof(_MemoryCounters)
-        if not k.K32GetProcessMemoryInfo(h, ctypes.byref(m), m.cb):
-            return None
-        return int(pid), int(c.value), (kt.value + ut.value) * 1e-7, int(m.PrivateUsage)
+        return int(pid), int(c.value), (kt.value + ut.value) * 1e-7, _private_ws(k, h)
     finally:
         k.CloseHandle(ctypes.c_void_p(h))
+
+
+def _private_ws(k, h):
+    """PrivateWorkingSetSize of an open process, or None (refused, not filled in, or not within the working set)."""
+    m = _MemoryCounters(); m.cb = ctypes.sizeof(_MemoryCounters)
+    m.PrivateWorkingSetSize = _UNSET
+    if not k.K32GetProcessMemoryInfo(h, ctypes.byref(m), m.cb):
+        return None
+    v = int(m.PrivateWorkingSetSize)
+    return v if v != _UNSET and v <= int(m.WorkingSetSize) else None
 
 
 class ResourceMeter:
@@ -134,7 +155,8 @@ class ResourceMeter:
         self._prev = None                                  # (t, {(pid, created): CPU s})
 
     def sample(self):
-        """One reading: {available, cpu_pct (None until a second sample), ram_mb, processes, cpus, reason}."""
+        """One reading: {available, cpu_pct (None until a second sample), ram_mb (MiB of private working set; None when
+        any process's could not be read), processes, cpus, reason}."""
         rows = self.reader()
         now = self.clock()
         if not rows:
@@ -148,8 +170,9 @@ class ResourceMeter:
             used = sum(max(0.0, cpu - before[key]) for key, cpu in cur.items() if key in before)
             cpu_pct = round(100.0 * used / (now - t0) / self.cpus, 1)
         self._prev = (now, cur)
-        return {"available": True, "cpu_pct": cpu_pct, "ram_mb": round(sum(r[3] for r in rows) / 2 ** 20),
-                "processes": len(rows), "cpus": self.cpus, "reason": None}
+        ram = None if any(r[3] is None for r in rows) else round(sum(r[3] for r in rows) / 2 ** 20)   # MiB, all or none
+        return {"available": True, "cpu_pct": cpu_pct, "ram_mb": ram, "processes": len(rows), "cpus": self.cpus,
+                "reason": None}
 
 
 class ResourceSampler:

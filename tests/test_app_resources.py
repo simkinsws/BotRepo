@@ -3,14 +3,16 @@ dash.resources, channel "resources"), plus the "Remaining session time" fields o
 
 - ResourceMeter: CPU % = increase of CPU time / wall time / logical processors x 100; a process first seen counts from
   the next sample; an ended process stops counting; a reused pid (other creation time) is a new process; RAM = the sum
-  of the private bytes; an unreadable tree reads "not available", never 0.
-- app_processes (Windows): this process is found, read-only, with a real CPU time and private bytes.
+  of the private working sets (INV-66), not available when any process's is not reported; an unreadable tree reads
+  "not available", never 0.
+- app_processes (Windows): this process is found, read-only, with a real CPU time and private working set.
 - ResourceSampler: one thread only while switched on, never more often than every 5 s, stopped at once by stop().
 - Dashboard: dash.resources takes exactly {"on": bool} (else Rejected, nothing done); the UI-thread timer never samples,
   it pushes the cached reading only when it changed; off, a map change (map_closed) and close() stop the sampler, and
   {on: false} is pushed once.
 - run_time: only a Smart Patrol input run's own enforced limit (SessionLimits.max_seconds from session.t0); the no-key
   run, a FarmLoop and anything unreadable give null. No game, no input, no process is changed."""
+import ctypes
 import os
 import re
 import sys
@@ -31,7 +33,7 @@ MB = 2 ** 20
 
 
 class Rows:
-    """A scripted app_processes(): each call returns the next list of (pid, created, cpu_s, private bytes)."""
+    """A scripted app_processes(): each call returns the next list of (pid, created, cpu_s, private working set)."""
 
     def __init__(self, *readings):
         self.readings = list(readings)
@@ -75,6 +77,16 @@ class TestMeter(unittest.TestCase):
         clock.t = 20.0
         self.assertEqual(m.sample()["cpu_pct"], 10.0)
 
+    def test_an_unreported_private_working_set_reads_not_available_never_a_partial_sum(self):
+        clock = Clock(0.0)                                   # INV-66: one process without the figure -> no RAM figure
+        m = AR.ResourceMeter(Rows([(1, 10, 1.0, 100 * MB), (2, 11, 1.0, None)],
+                                  [(1, 10, 2.0, 100 * MB), (2, 11, 2.0, None)]), clock, cpus=1)
+        first = m.sample()
+        self.assertEqual((first["available"], first["ram_mb"], first["processes"]), (True, None, 2))
+        clock.t = 10.0
+        second = m.sample()
+        self.assertEqual((second["cpu_pct"], second["ram_mb"]), (20.0, None))   # the CPU figure is unaffected
+
     def test_unreadable_reads_not_available_never_zero(self):
         clock = Clock(0.0)
         m = AR.ResourceMeter(Rows([(1, 10, 1.0, MB)], None, [], [(1, 10, 9.0, MB)]), clock, cpus=1)
@@ -109,6 +121,36 @@ class TestRealProcess(unittest.TestCase):
         self.assertIsNotNone(r["cpu_pct"])
         self.assertGreaterEqual(r["cpu_pct"], 0.0)
         self.assertGreater(r["ram_mb"], 1)
+
+    def test_the_figure_is_the_private_working_set(self):
+        """INV-66: PROCESS_MEMORY_COUNTERS_EX2 (96 bytes on x64), PrivateWorkingSetSize filled in by Windows and within
+        the working set; a call that leaves it unfilled (an older Windows) gives None, never another counter."""
+        self.assertEqual([f[0] for f in AR._MemoryCounters._fields_][-3:],
+                         ["PrivateUsage", "PrivateWorkingSetSize", "SharedCommitUsage"])
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(AR._MemoryCounters), 96)
+        k = AR._api()
+        h = k.OpenProcess(AR._PROCESS_QUERY_LIMITED_INFORMATION, 0, os.getpid())
+        try:
+            m = AR._MemoryCounters(); m.cb = ctypes.sizeof(AR._MemoryCounters)
+            self.assertTrue(k.K32GetProcessMemoryInfo(h, ctypes.byref(m), m.cb))
+            ws = AR._private_ws(k, h)
+            self.assertIsNotNone(ws)
+            self.assertGreater(ws, MB)
+            self.assertLessEqual(ws, m.WorkingSetSize)
+        finally:
+            k.CloseHandle(ctypes.c_void_p(h))
+
+        class Unfilled:                                      # Windows accepted the call but did not fill the field
+            def K32GetProcessMemoryInfo(self, h, ref, cb):
+                return 1
+
+        class Refused:
+            def K32GetProcessMemoryInfo(self, h, ref, cb):
+                return 0
+        self.assertIsNone(AR._private_ws(Unfilled(), None))
+        self.assertIsNone(AR._private_ws(Refused(), None))
+        self.assertNotIn("m.PrivateUsage", (ROOT / "msbot/ui/app_resources.py").read_text(encoding="utf-8"))
 
     def test_only_the_limited_query_right_is_asked_for(self):
         src = (ROOT / "msbot/ui/app_resources.py").read_text(encoding="utf-8")
