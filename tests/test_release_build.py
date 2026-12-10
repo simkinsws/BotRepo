@@ -451,6 +451,7 @@ class TestBuildScript(_Tmp):
         rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
                                  run=run)
         self.assertEqual(rc, 5, text); self.assertFalse(record.exists())   # removed before PyInstaller runs
+        record.write_text(LIC.distributable_record(VERSION), encoding="utf-8")   # again, before a failing PyInstaller
         rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
                                  run=self.fake_run(pyinstaller_rc=1))
         self.assertEqual(rc, 6, text); self.assertFalse(record.exists())   # a failed PyInstaller keeps no record
