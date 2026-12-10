@@ -203,6 +203,8 @@ class TestExporterRules(_Source):
             ("skill/2111006", "Element Composition", "skill", None, True, "F/P", True),
             ("skill/2211006", "Element Composition", "skill", None, True, "I/L", True),      # explorer / explorer: two
             ("skill/12111006", "Element Composition", "skill", None, True, "Blaze Wizard", True),  # joins ONE, no chain
+            ("skill/2321099", "Holy Test", "skill", None, True, "Bishop", True),
+            ("skill/12111099", "Holy Test", "skill", None, True, "Blaze Wizard", True),     # Bishop is not mirrored: two
             ("skill/11101002", "Final Attack", "skill", None, True, "Dawn Warrior", True),
             ("skill/13101002", "Final Attack", "skill", None, True, "Wind Archer", True),    # cygnus 1 / 3: two
             ("consume/2020001", "Fried Chicken", "potion", None, True, None, True),
@@ -213,7 +215,7 @@ class TestExporterRules(_Source):
         for i in ("consume_2022199", "consume_2022225", "consume_2022004", "consume_2022100", "skill_5111004",
                   "skill_15111001", "consume_2000001", "consume_2000013", "red_potion", "skill_2221007", "skill_3211003",
                   "skill_2111006", "skill_2211006", "skill_11101002", "skill_13101002", "consume_2020001",
-                  "consume_2022096", "skill_4001344"):
+                  "consume_2022096", "skill_4001344", "skill_2321099", "skill_12111099"):
             self.assertEqual((by[i]["retired"], by[i].get("alias_of")), (False, None), i)
         self.assertEqual(by["red_potion_c"], prev["items"][9])                    # Classic: carried over untouched
         self.assertEqual((by["skill_14111005"]["alias_of"], by["skill_14111005"]["name"]), ("skill_4121007", "Triple  throw"))
@@ -224,7 +226,8 @@ class TestExporterRules(_Source):
         self.assertEqual(apart, {"Blizzard": [["skill_2221007"], ["skill_3211003"]],
                                  "Element Composition": [["skill_2111006", "skill_12111006"], ["skill_2211006"]],
                                  "Final Attack": [["skill_11101002"], ["skill_13101002"]],
-                                 "Fried Chicken": [["consume_2020001"], ["consume_2022096"]]})
+                                 "Fried Chicken": [["consume_2020001"], ["consume_2022096"]],
+                                 "Holy Test": [["skill_2321099"], ["skill_12111099"]]})
 
     def test_icons_are_byte_identical_and_only_the_named_ones(self):
         self.run_export()

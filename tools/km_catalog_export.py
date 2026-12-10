@@ -38,6 +38,10 @@ Rules (owner decisions 2026-12-09; lead brief C-6):
   client's items, and same-named items without that evidence (the Sniper's and the Arch Mage's "Blizzard", the two
   "Element Composition", Wind Archer / Dawn Warrior "Final Attack", the pirate's "Double Shot", two "Fried Chicken"):
   they stay separate entries, told apart by job.
+- Known limitation (catalog cleanup review MINOR-1): if a later source catalog drops a canonical entry, it is retired
+  without an alias, so keys saved with it show "no longer available" even when a same-named entry remains. That is the
+  safe result: a retired item has no picture, and aliasing it by name alone could pick a different item (Blizzard).
+  Re-check saved-key continuity whenever the source catalog changes.
 """
 import argparse
 import hashlib
@@ -157,14 +161,15 @@ def picture(x, icons, client):
 
 
 def class_line(x):
-    """(family, class line) of a skill from its game id (job = id // 10000, the client's job numbers): Explorer jobs
-    100-599 and Cygnus jobs 1100-1599 by line (1 warrior, 2 magician, 3 bowman, 4 thief, 5 pirate); None for anything
-    else (beginner jobs, Aran, items)."""
+    """(family, class line) of a skill from its game id (job = id // 10000, the client's job numbers): Cygnus jobs
+    1100-1599 by line (1 warrior, 2 magician, 3 bowman, 4 thief, 5 pirate), and the Explorer jobs a Cygnus line mirrors:
+    the line's 1st job (L00) and its FIRST branch (L10-L12: Fighter, F/P, Hunter, Assassin, Brawler). None for anything
+    else (other Explorer branches, beginner jobs, Aran, items)."""
     s = x.get("source") or ""
     if not s.startswith("skill/") or not s[6:].isdigit():
         return None
     j = int(s[6:]) // 10000
-    if 100 <= j < 600:
+    if 100 <= j < 600 and (j % 100 == 0 or 10 <= j % 100 <= 12):
         return ("explorer", j // 100)
     if 1100 <= j < 1600:
         return ("cygnus", (j // 100) % 10)
@@ -217,11 +222,13 @@ def consolidate(items, client, icons):
     live = {}
     for x in items:
         if client in x["clients"] and not x.get("retired"):
-            live.setdefault((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests")), []).append(x)
+            live.setdefault((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests"),
+                             x.get("confirmed", True)), []).append(x)
     for x in items:
         if (client in x["clients"] and x.get("retired") and not x.get("source") and not x.get("alias_of")
                 and x["id"] not in GENERIC_IDS):
-            same = live.get((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests")), [])
+            same = live.get((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests"),
+                             x.get("confirmed", True)), [])
             if len(same) == 1:
                 x["alias_of"] = same[0]["id"]
                 rows.append({"canonical": same[0]["id"], "name": x["name"], "kind": x["kind"], "aliases": [x["id"]],
