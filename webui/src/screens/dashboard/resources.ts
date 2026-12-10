@@ -65,6 +65,7 @@ export const MEASURING = "Measuring...";
 export interface ResourcesView {
   cpu: string; cpuSub: string; cpuBar: number | null;
   ram: string; ramSub: string;
+  ramTip: string | null;             // the RAM meter's tooltip (the design system's data-ds-tip): what it is, Task Manager
   note: string;
 }
 
@@ -80,20 +81,27 @@ export const RAM_TASK_MANAGER = "Task Manager's Memory column counts the same. D
   + "row and its QtWebEngineProcess rows; during a run leave out the second MSFarmBot row (the key-release guard). "
   + "Processes tab: the app's row, which during a run also holds the key-release guard. Its \"MB\" is MiB";
 
+/** The RAM meter's tooltip with a figure: what it is and where Task Manager shows the same figure (review fix: the
+    visible sub-label stays about one line; the mapping is in the tooltip). */
+export const RAM_TIP = `${RAM_WHAT} of the app and its page renderer, in MiB. ${RAM_TASK_MANAGER}.`;
+/** ... and without one: why there is no figure (never another counter in its place). */
+export const RAM_NA_TIP = `${RAM_WHAT}: Windows did not report it for every app process (an older Windows version, or `
+  + "a process that could not be read). No other figure is shown in its place.";
+
 /** The card's text. r null: nothing from the app yet (the card has just asked). */
 export function resourcesView(r: ResourcesState | null): ResourcesView {
   const every = `Sampled every ${Math.round(r?.interval_s ?? 5)} s while this card is shown`;
   if (r?.refused) {
     const why = `Not measured: ${r.reason ?? "no reason given"}`;
-    return { cpu: "—", cpuSub: why, cpuBar: null, ram: "—", ramSub: why, note: "Measured only when the app accepts the request" };
+    return { cpu: "—", cpuSub: why, cpuBar: null, ram: "—", ramSub: why, ramTip: null, note: "Measured only when the app accepts the request" };
   }
   if (!r || !r.on || r.available === null) {
     return { cpu: MEASURING, cpuSub: "Share of the whole processor", cpuBar: null, ram: MEASURING, ramSub: RAM_WHAT,
-             note: every };
+             ramTip: RAM_TIP, note: every };
   }
   if (!r.available) {
     const why = r.reason ? `Not available: ${r.reason}` : "Not available";
-    return { cpu: "—", cpuSub: why, cpuBar: null, ram: "—", ramSub: why, note: every };
+    return { cpu: "—", cpuSub: why, cpuBar: null, ram: "—", ramSub: why, ramTip: null, note: every };
   }
   const procs = r.processes !== null ? `${r.processes} process${r.processes === 1 ? "" : "es"}` : "the app's processes";
   const cpus = r.cpus !== null ? `${r.cpus} logical processors` : "the whole processor";
@@ -102,8 +110,8 @@ export function resourcesView(r: ResourcesState | null): ResourcesView {
     cpuSub: `Share of all ${cpus}, average of the last ${Math.round(r.interval_s ?? 5)} s`,
     cpuBar: r.cpu_pct === null ? null : Math.max(0, Math.min(1, r.cpu_pct / 100)),
     ram: r.ram_mb === null ? "—" : memoryText(r.ram_mb),
-    ramSub: r.ram_mb === null ? `${RAM_WHAT}: not available, Windows did not report it for every app process`
-      : `${RAM_WHAT} of ${procs}. ${RAM_TASK_MANAGER}`,
+    ramSub: r.ram_mb === null ? "Not available: not reported for every app process" : `${RAM_WHAT}, ${procs}`,
+    ramTip: r.ram_mb === null ? RAM_NA_TIP : RAM_TIP,
     note: every,
   };
 }

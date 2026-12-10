@@ -240,7 +240,7 @@ const ResourcesCard = memo(function ResourcesCard() {
       <CardHeader icon={Gauge} id="dash-resources" title="System resources" description="This app and its page renderer" />
       <div className="dashboard-character__bars">
         <Meter kind="cpu" label="App CPU" value={v.cpu} progress={v.cpuBar} sub={v.cpuSub} />
-        <div className="dashboard-meter">
+        <div className="dashboard-meter" data-ds-tip={v.ramTip ?? undefined}>
           <div className="dashboard-meter__head">
             <span className="dashboard-meter__label">App RAM</span>
             <span className="dashboard-meter__value" data-unknown={v.ram === UNKNOWN || undefined}>{v.ram}</span>

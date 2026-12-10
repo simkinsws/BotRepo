@@ -9,7 +9,7 @@ import { AS_OF_STOP, UNKNOWN, characterView, kpiView, normalizeDash, remainingVi
 import { DESKTOP_TILES, MINI_GRID, READINESS_NOT_CHECKED, ReadinessAsker, readinessStatus, type AskerIO, type ReadinessLine,
   type ReadinessVerdict, miniNotes, tileNotes } from "../src/screens/dashboard/honesty.ts";
 import { ACTIVITY_MAX, activityEvent, mergeActivity } from "../src/screens/dashboard/activity.ts";
-import { MEASURING, RAM_TASK_MANAGER, RAM_WHAT, ResourcesSwitch, memoryText, normalizeResources, refusedResources, resourcesView } from "../src/screens/dashboard/resources.ts";
+import { MEASURING, RAM_NA_TIP, RAM_TASK_MANAGER, RAM_TIP, RAM_WHAT, ResourcesSwitch, memoryText, normalizeResources, refusedResources, resourcesView } from "../src/screens/dashboard/resources.ts";
 import { LIFT_CLASS, LIFT_VAR, liftPx } from "../src/screens/dashboard/estop-lift.ts";
 
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
@@ -180,7 +180,8 @@ test("System Resources: the app's measured CPU and RAM; 'Measuring...' before tw
     interval_s: 5, reason: null });
   const v1 = resourcesView(first);
   assert.equal(v1.cpu, MEASURING); assert.equal(v1.cpuBar, null); assert.equal(v1.ram, "412 MiB");
-  assert.equal(v1.ramSub, `Physical memory (private working set) of 4 processes. ${RAM_TASK_MANAGER}`);
+  assert.equal(v1.ramSub, "Physical memory (private working set), 4 processes"); assert.equal(v1.ramTip, RAM_TIP);
+  assert.ok(v1.ramSub.length <= 60, "about one line: the Task Manager mapping is in the tooltip");
   assert.equal(v1.note, "Sampled every 5 s while this card is shown");
   const v2 = resourcesView({ ...first!, cpu_pct: 3.25 });
   assert.equal(v2.cpu, "3.3%"); assert.equal(v2.cpuSub, "Share of all 16 logical processors, average of the last 5 s"); assert.ok(Math.abs(v2.cpuBar! - 0.0325) < 1e-9);
@@ -200,7 +201,11 @@ test("System Resources: the RAM figure says what it is, which Task Manager colum
   assert.match(RAM_TASK_MANAGER, /"MB" is MiB/); assert.match(RAM_TASK_MANAGER, /key-release guard/);
   const none = resourcesView(normalizeResources({ on: true, available: true, cpu_pct: 2, ram_mb: null, processes: 3, cpus: 8 }));
   assert.deepEqual([none.cpu, none.ram], ["2.0%", UNKNOWN]);
-  assert.equal(none.ramSub, "Physical memory (private working set): not available, Windows did not report it for every app process");
+  assert.equal(none.ramSub, "Not available: not reported for every app process"); assert.equal(none.ramTip, RAM_NA_TIP);
+  assert.ok(RAM_TIP.includes(RAM_TASK_MANAGER));
+  assert.equal(resourcesView(refusedResources("open a map first")).ramTip, null);
+  // the tooltip goes on the existing RAM meter through the design system's tooltip attribute: no CSS or layout change
+  assert.match(code("src/screens/dashboard.tsx"), /<div className="dashboard-meter" data-ds-tip=\{v\.ramTip \?\? undefined\}>/);
   assert.doesNotMatch(code("src/screens/dashboard/resources.ts"), /Private Bytes\)|\bGB\b`/);
 });
 
