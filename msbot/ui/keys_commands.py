@@ -68,7 +68,7 @@ ANY_PHASE = False
 CATALOG_CHANNEL = "keys_catalog"
 STATE_CHANNEL = "keys_state"
 IMPORT_CHANNEL = "keys_import"
-RESERVED_KEYS = ("F12",)                 # the emergency stop: never assignable (estop_vk, S4 untouched)
+RESERVED_KEYS = ("F12",)                 # the emergency stop: never assignable; F12 is fixed (S4: farm.input.ESTOP_VK)
 COMMANDS = ("catalog", "state", "save", "capture", "import_file", "import_drop")
 
 # ------------------------------------------------------------------ C-7 import (contract KM_IMPORT_C7_CONTRACT.md)

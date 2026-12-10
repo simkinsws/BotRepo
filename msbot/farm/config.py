@@ -6,6 +6,8 @@ import os
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
+from .input import ESTOP_VK
+
 log = logging.getLogger("msbot.farm")
 
 MODES = ("off", "dry_run", "movement_only", "attack")   # "attack" = movement + basic attacks (Gate C)
@@ -78,9 +80,14 @@ class FarmConfig:
     key_left: str = "left"
     key_right: str = "right"
     key_attack: str = "ctrl"
-    estop_vk: int = 0x7B               # F12 (polled globally)
+    estop_vk: int = ESTOP_VK           # F12, FIXED (S4, owner decision B1 2026-12-10): kept only so the file format
+                                       # stays the same both ways (0.1.4 reads the files this version writes); nothing
+                                       # reads it for the hotkey (every start_hotkey caller passes ESTOP_VK), load_farm
+                                       # drops a stored value and validate() refuses any other value
 
     def validate(self):
+        if type(self.estop_vk) is not int or self.estop_vk != ESTOP_VK:      # bool and text refused too (S4)
+            raise ValueError("the emergency stop key is always F12 and cannot be changed")
         if self.attack_range_px <= 0 or self.platform_tol_px < 0:
             raise ValueError("attack range must be > 0 and platform tolerance >= 0")
         if not (0.03 <= self.move_pulse_s <= 0.5):
@@ -121,6 +128,24 @@ class FarmConfig:
         return self
 
 
+_ABSENT = object()
+
+
+def _drop_estop(kw, f):
+    """S4 fixed F12 (ESTOP_VK_CORRECTION_PROPOSAL.md C2): the file's estop_vk never reaches a FarmConfig. It is dropped
+    here, BEFORE both FarmConfig(**kw) constructions in load_farm, so a bad value can neither fail validate() into the
+    defaults path (which would lose the edges, keys, potions and the map scale) nor ride along into the potion fallback.
+    ONE warning when the stored value is not F12: the value itself for an int, only its type otherwise (review n3). The
+    file is not changed here (the next save writes F12). A set-up that is only ever read - a legacy set-up LINKED to a
+    map (msbot.map_settings reads it and never rewrites it) - repeats this warning on each load."""
+    v = kw.pop("estop_vk", _ABSENT)
+    if v is _ABSENT or (type(v) is int and v == ESTOP_VK):
+        return
+    shown = str(v) if type(v) is int else f"of type {type(v).__name__}"
+    log.warning("farm.json in %r: the stored emergency stop key %s is ignored - the emergency stop is always F12",
+                f.parent.name, shown)
+
+
 def load_farm(profile_dir):
     f = Path(profile_dir) / "farm.json"
     if not f.exists():
@@ -129,6 +154,7 @@ def load_farm(profile_dir):
         d = json.loads(f.read_text(encoding="utf-8"))
         names = {x.name for x in fields(FarmConfig)}
         kw = {k: v for k, v in d.items() if k in names}
+        _drop_estop(kw, f)                                   # S4: before BOTH constructions below
         try:
             return FarmConfig(**kw).validate()
         except (ValueError, TypeError) as e:                 # bad potion values must not wipe edges / keys too

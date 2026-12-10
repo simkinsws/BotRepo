@@ -43,8 +43,8 @@ from ..perception.verification import THRESHOLD as LD_THRESHOLD, find_lie_detect
 from ..capture import WindowSource
 from ..farm import lab_verification
 from ..farm.config import KEY_NAMES, load_farm, save_farm
-from ..farm.input import (SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground, claim_free,
-                          input_blocked_reason, live_texts, push_text, release_note)
+from ..farm.input import (ESTOP_VK, SCAN, EmergencyStop, InputEngine, Win32Keyboard, authorized_foreground,
+                          claim_free, input_blocked_reason, live_texts, push_text, release_note)
 from ..farm.loop import FarmLoop
 from ..farm.recorder import FarmRecorder
 from ..farm.release_guard import ReleaseGuard
@@ -190,6 +190,8 @@ RB8_NOT_STARTED = "Smart Patrol was not started"  # + why: the Start's wait ende
 RB8_POLL_MS = 100                               # the Start's wait for the preparation polls on the UI thread
 RB8_CLOSE_WAIT_S = 2.0                          # L-1: the window's close waits at most this long for a running one
 PUSH_CLOSE_WAIT_S = 5.0                         # the close waits at most this long for the stop's phone push in flight
+# INV-65 (review m6): an input run whose F12 watch thread is no longer alive is stopped (refresh: the guard-lost path)
+F12_WATCH_LOST = "F12 EMERGENCY STOP WATCH LOST - bot STOPPED, all keys released. Press Start to continue."
 _rb8_prep, _rb8_prep_lock = None, threading.Lock()
 
 
@@ -923,7 +925,7 @@ class FarmPanel(QGroupBox):
             except RuntimeError as e:
                 self._disarm_guard(); self.warn(str(e)); return
             self._pin = (src, hwnd0)
-            self.estop.start_hotkey(self.cfg.estop_vk)
+            self.estop.start_hotkey(ESTOP_VK)            # S4: always F12 (never a setting)
         if mode == "smart_patrol_dry":                   # F-13: the internal no-key Smart Patrol run (never a FarmLoop)
             self.loop = self._smart_patrol_run()
             if self.loop is not None:
@@ -1207,7 +1209,7 @@ class FarmPanel(QGroupBox):
             return False
         t = self._rb8_wait = QTimer(self)
         t.setInterval(RB8_POLL_MS); t.timeout.connect(self._rb8_poll); t.start()
-        self.estop.start_hotkey(self.cfg.estop_vk)     # F12 during the wait: the emergency stop, latched as always
+        self.estop.start_hotkey(ESTOP_VK)              # F12 during the wait: the emergency stop, latched as always
         log.info("START FARM: waiting for the R-B8 preparation (nothing checked or built yet)")
         P.notify("info", "Smart Patrol", RB8_PREPARING)
         return True
@@ -1467,7 +1469,7 @@ class FarmPanel(QGroupBox):
             engine = self._input_engine(src, hwnd_gate)             # exactly the Walk path's
             self._pin = (src, hwnd_gate)
             step = "the emergency stop key"
-            self.estop.start_hotkey(self.cfg.estop_vk)
+            self.estop.start_hotkey(ESTOP_VK)                       # S4: always F12 (never a setting)
             step = "R-B8"                               # R-B8 for the run, loaded before Start completes (no keys yet)
             shown = getattr(self.main, "rb8", None)
             if shown is not None and getattr(shown, "running", False):
@@ -1827,6 +1829,10 @@ class FarmPanel(QGroupBox):
         if self.guard is not None and s.running and not self.guard.alive():     # no guard, no input
             self._panel_stop("KEY-RELEASE GUARD LOST - bot STOPPED, all keys released. Press Start to continue.")
             s = self.loop.snapshot()
+        if s.running and s.mode in INPUT_MODES and self.estop.watch_lost and not self.estop.latched:
+            self._panel_stop(F12_WATCH_LOST)    # INV-65: no F12 watch, no input - the guard's stop path. A latched stop
+            s = self.loop.snapshot()            # (a failed watch latches) already owns the run's stop. Never in the
+                                                # R-B8 wait: it sends no keys.
         pin = self._pin                                     # F2: the input mode's game window was closed (or replaced)
         if pin is not None and s.running and (pin[0].hwnd != pin[1] or not pin[0].api.exists(pin[1])):
             self._panel_stop("game window closed - bot STOPPED, all keys released. Open the game, then press Start to "
