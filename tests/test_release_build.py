@@ -408,10 +408,12 @@ class TestBuildScript(_Tmp):
             self.assertEqual(rc, 3); self.assertIn(B.MAP_DATA_REFUSAL, text)
             self.assertIn("MAP_DATA_DISTRIBUTION_DECISION is None", text); self.assertNotIn(B.F08_REFUSAL, text)
             self.assertEqual(run.calls, [])
-        for v in (None, "", "  ", 0, True):
+        for v in ("", "  ", 0, True):                      # (None means "the file's value": recorded below)
             self.assertFalse(decisions.map_data_recorded(v), v)
+        with mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", None):
+            self.assertFalse(decisions.map_data_recorded())
         self.assertTrue(decisions.map_data_recorded("rights established, 2026-12-10, ref"))
-        self.assertFalse(decisions.map_data_recorded())                 # unrecorded: the default on this branch
+        self.assertTrue(decisions.map_data_recorded())        # owner, 2026-12-10: recorded for release preparation
 
     def test_an_internal_build_is_still_made_while_the_map_data_decision_is_open(self):
         rc, text, run = self.build([], f08="decided, 2026-12-10, ref", maps=None)

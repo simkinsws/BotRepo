@@ -54,6 +54,9 @@ uploads, publishes, tags or pushes anything.
      - an output file already exists;
      - the build folder breaks the package rules.
    - An installed version below `--min-version` is told to use the full installer instead.
+   - A recorded decision is not checked for its scope. The 0.1.5 map data and game image decisions are recorded for
+     RELEASE PREPARATION ONLY: the rights are not verified (owner, 2026-12-10). Once every gate is recorded, nothing in
+     the code stops step 5. Only the owner's separate publication approval and the owner-held key stop it.
 5. On GitHub, in `simkinsws/MapleStoryBot-Releases`, create a new release:
    - tag `v<version>`, for example `v1.0.1`;
    - mark it as the **latest** release, not a draft and not a pre-release (installed builds read

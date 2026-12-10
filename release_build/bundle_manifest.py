@@ -87,7 +87,7 @@ ENTRIES = (
               "the owner-managed GAME_ASSET_DISTRIBUTION_DECISION gate), and the Import reference data keys/scan/<client>/ "
               "(key_scan.data_folder: scan.json and its window anchor, empty-cell reference and label mask, cut from "
               "lab screenshots: GAME IMAGES under the same gate; owner Option A, 2026-12-10: bundled since the internal "
-              "portable candidate, never distributed while that gate is closed, INV-46)"),
+              "portable candidate; the gate is recorded for release preparation only, rights not verified, INV-46)"),
     Entry(NATIVE_DLL, why="native R-B8 pre-pass (perception.native_match.DLL), SHA-256 pinned", pinned_sha256=True),
     Entry(release.RB8_CATALOG, ("[0-9]*/meta.json", "[0-9]*/*.png"), source=EXTERNAL,
           why="R-B8 monster catalog: rb8.diagnostics.default_catalog() in a frozen build"),

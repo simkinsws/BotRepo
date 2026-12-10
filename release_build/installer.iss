@@ -16,8 +16,8 @@
 ; (msbot.release.data_root), outside {app}: this script never writes, replaces or removes anything there.
 ;
 ; Licences (V1_LICENSING_STATUS.md, 2026-12-07; release_build/licenses.py, decisions.py):
-;   - the end-user terms page (LicenseFile): release_build/notices/END_USER_TERMS.txt, a DRAFT placeholder until the
-;     user's terms exist. A distributable installer refuses the draft here (its first line) and in licenses.py;
+;   - the end-user terms page (LicenseFile): release_build/notices/END_USER_TERMS.txt (approved by the owner for release
+;     preparation, 2026-12-10). A distributable installer refuses a DRAFT first line here and in licenses.py;
 ;   - a third-party summary page before installing (InfoBeforeFile): notices/THIRD_PARTY_SUMMARY.txt;
 ;   - the licence texts and notices (release_build/notices: LGPL-3.0, GPL-3.0, LGPL-2.1, the Qt replacement
 ;     instructions, the source offer, Qt's and Chromium's notices) installed into {app}\versions\<version>\licenses,

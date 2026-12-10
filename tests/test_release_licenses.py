@@ -174,7 +174,8 @@ class TestPinnedTexts(unittest.TestCase):
         self.assertEqual(terms.split("\n")[0], "MS Farm Bot - END-USER TERMS")   # installer.iss reads the first line
         flat = " ".join(terms.split())
         for fact in ("Effective date: the date version 0.1.5 is first published.", 'between you and Nir ("we", "us")',
-                     "governed by the law of Israel", "50 US dollars, subject to applicable law",
+                     "governed by the law of Israel", "is limited to the greater of the amount you paid us for the "
+                     "Program in the twelve months before the claim and 50 US dollars, subject to applicable law.",
                      f"Questions and requests about your data: {CONTACT}.", f"Contact: {CONTACT}"):
             self.assertIn(fact, flat)
         qt = (LIC.NOTICES_DIR / "REPLACING_QT.txt").read_text(encoding="utf-8")

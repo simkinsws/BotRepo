@@ -23,18 +23,18 @@ LGPL SOURCE (V1_LICENSING_STATUS.md section 3): no paid commercial library licen
   are used under the LGPL; the program's own source stays closed. The Corresponding Source of the LGPL parts is made
   available from the same place as the installer ("equivalent access"), plus a written offer valid for at least three
   years: release_build/lgpl_sources.py (the pinned source archives, their packaging-time fetch and verification) and
-  release_build/notices/SOURCE_OFFER.txt (its <CONTACT> placeholder refuses a distributable build until filled in). The
-  hosting place is chosen at packaging.
-
-OPEN:
+  release_build/notices/SOURCE_OFFER.txt (a <CONTACT> placeholder would refuse a distributable build; the owner's
+  contact is filled in, 2026-12-10). Hosting: the files of the same GitHub release as the installer.
 
 END-USER TERMS, the licence the installer shows and the customer accepts (V1_LICENSING_STATUS.md sections 0 and 3):
-  release_build/notices/END_USER_TERMS.txt is a DRAFT for the owner's or a lawyer's review (wording, governing law,
-  the owner's facts). The licence check and installer.iss refuse it while it is marked DRAFT.
+  release_build/notices/END_USER_TERMS.txt, approved by the owner for release preparation (2026-12-10). No legal review
+  is claimed. A DRAFT first line or a placeholder would make the licence check and installer.iss refuse it again.
 
-OWNER-MANAGED, NOT VERIFIED (OWNER_MANAGED below): the owner handles these personally. That is NOT a resolution and NOT
-a verification of any right; both gates stay CLOSED (None) and keep refusing a distributable build until the owner
-records them resolved.
+OWNER-MANAGED, NOT VERIFIED (OWNER_MANAGED below): the owner handles these personally. On 2026-12-10 the owner recorded
+both gates for RELEASE PREPARATION ONLY (building the 0.1.5 artifacts locally). That is NOT a resolution and NOT a
+verification of any right: no permission from the game publisher (or the map conversion's author) is on record, and
+publication needs the owner's separate approval. Nothing in the code enforces that scope once a gate is recorded:
+publication is held back by the owner's approval and the owner-held signing key (release_build/PUBLISHING.md).
   MAP DATA, the right to distribute the map geometry and its WZ enrichment (map coverage, 2026-12-06,
     MAP_COVERAGE_IMPORT_REPORT.md section 8): the geometry catalog (bundle_manifest entry "geometry_catalog") ships the
     map files of a third-party conversion (MONSTER_INDEX_TEST/Maps: origin, version and licence UNKNOWN) and the

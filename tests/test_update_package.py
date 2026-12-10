@@ -417,9 +417,9 @@ class TestDistributionGate(PackageCase):
             with self.subTest(gate=name), mock.patch.object(D, name, None):
                 self.refused(f"release_build/decisions.py {name} is None", "unrecorded user decision")
 
-    def test_the_decisions_as_recorded_in_the_file_refuse_while_any_is_open(self):
-        """With the real decisions file (2026-12-10: end-user terms, map data and game assets open) even a
-        distributable build is refused, and every open gate is named."""
+    def test_the_decisions_as_recorded_in_the_file(self):
+        """With the real decisions file: while any gate is open even a distributable build is refused and every open
+        gate is named; once all are recorded (owner, 2026-12-10: release preparation) the package is made."""
         with contextlib.ExitStack() as st:
             for name, value in REAL_DECISIONS.items():
                 st.enter_context(mock.patch.object(D, name, value))
