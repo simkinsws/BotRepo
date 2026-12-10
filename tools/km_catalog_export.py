@@ -26,7 +26,8 @@ Rules (owner decisions 2026-12-09; lead brief C-6):
 - The pack folder holds pack.json and ONLY the PNGs the offered items and their aliases name, copied byte for byte
   (SHA-256 and PNG size checked against the source pack); other files in that one folder are removed.
 - Consolidation (owner, 2026-12-10, catalog cleanup): the offered items of this client with the SAME customer-facing
-  label - name, kind, suggestion and classification certainty all equal - are ONE entry. The lowest n stays offered
+  label - name (letter case and extra spaces ignored), kind, suggestion and classification certainty all equal - are
+  ONE entry. The lowest n stays offered
   (the canonical entry); every other one is kept with its n, id, source, art and job, marked retired, with `alias_of`
   naming the canonical id (several jobs' "Haste", two item ids named "White Potion"). Saved keys and Import resolve an
   alias to its canonical entry. A provisional retired item with exactly one canonical entry of its name, kind and
@@ -132,9 +133,15 @@ def retire(x):
     return x
 
 
+def name_key(name):
+    """A name as the customer reads it: letter case and runs of white space do not make another name ("Triple Throw" /
+    "Triple throw" in the game's data); the same rule as the D-4 harness's name matching (tools/km_scan_eval.norm)."""
+    return re.sub(r"\s+", " ", name).strip().casefold()
+
+
 def label(x):
     """The customer-facing label of an item: equal labels are one entry (consolidate)."""
-    return (x["name"], x["kind"], x.get("suggests"), x.get("confirmed", True))
+    return (name_key(x["name"]), x["kind"], x.get("suggests"), x.get("confirmed", True))
 
 
 def consolidate(items, client):
@@ -159,11 +166,11 @@ def consolidate(items, client):
     live = {}
     for x in items:
         if client in x["clients"] and not x.get("retired"):
-            live.setdefault((tuple(x["clients"]), x["name"], x["kind"], x.get("suggests")), []).append(x)
+            live.setdefault((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests")), []).append(x)
     for x in items:
         if (client in x["clients"] and x.get("retired") and not x.get("source") and not x.get("alias_of")
                 and x["id"] not in GENERIC_IDS):
-            same = live.get((tuple(x["clients"]), x["name"], x["kind"], x.get("suggests")), [])
+            same = live.get((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests")), [])
             if len(same) == 1:
                 x["alias_of"] = same[0]["id"]
                 rows.append({"canonical": same[0]["id"], "name": x["name"], "kind": x["kind"], "aliases": [x["id"]],

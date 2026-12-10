@@ -188,7 +188,9 @@ class TestExporterRules(_Source):
             ("skill/5111004", "Energy Drain", "skill", None, True, "Marauder", True),
             ("skill/15111001", "Energy Drain", "skill", None, False, "Thunder Breaker", True),  # certain vs uncertain
             ("consume/2000001", "Orange Potion", "potion", "hp_potion", True, None, True),
-            ("consume/2000013", "Orange Potion for Beginners", "potion", "hp_potion", True, None, True)])  # another name
+            ("consume/2000013", "Orange Potion for Beginners", "potion", "hp_potion", True, None, True),  # another name
+            ("skill/4121007", "Triple Throw", "skill", None, True, "Night Lord", True),
+            ("skill/14111005", "Triple  throw", "skill", None, True, "Night Walker", True)])     # case / spaces only: ONE
         r = self.run_export()
         doc, by = self.out()
         self.assertEqual(CK.catalog_problems(doc), [])
@@ -196,7 +198,8 @@ class TestExporterRules(_Source):
                   "skill_15111001", "consume_2000001", "consume_2000013", "red_potion"):
             self.assertEqual((by[i]["retired"], by[i].get("alias_of")), (False, None), i)
         self.assertEqual(by["red_potion_c"], prev["items"][9])                    # Classic: carried over untouched
-        self.assertEqual(r["aliases"], 4)                                         # only the four of the base entries
+        self.assertEqual((by["skill_14111005"]["alias_of"], by["skill_14111005"]["name"]), ("skill_4121007", "Triple  throw"))
+        self.assertEqual(r["aliases"], 5)                                         # the base entries' four + Triple Throw
         self.run_export()
         doc, by = self.out()
         pack = json.loads((self.d / "out" / "icons" / "cosmic" / "pack.json").read_text("utf-8"))
@@ -369,7 +372,7 @@ class TestRealExportIsReproducible(unittest.TestCase):
         self.assertEqual(shipped, {name for _, name in icons.values()})
         for key, (data, name) in icons.items():
             self.assertEqual(data, (pdir / name).read_bytes(), key)
-        self.assertEqual((r["offered"], r["with_art"], r["unconfirmed"], r["retired"]), (738, 735, 61, 145))
+        self.assertEqual((r["offered"], r["with_art"], r["unconfirmed"], r["retired"]), (737, 734, 61, 146))
 
 
 if __name__ == "__main__":

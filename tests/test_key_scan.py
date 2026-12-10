@@ -684,7 +684,7 @@ class TestRealPack(unittest.TestCase):
         tp = KS.build_templates("cosmic", TH["mask_alpha"], "cosmic")
         multi = [g for g in tp.groups if len(g.items) > 1]
         # O-2's identical groups of DIFFERENT labels (100 groups / 296 ids before the catalog cleanup of 2026-12-10)
-        self.assertEqual((len(multi), sum(len(g.items) for g in multi)), (42, 117))
+        self.assertEqual((len(multi), sum(len(g.items) for g in multi)), (41, 115))
         bg = slot_background()
         cell = KS.Cell("KeyA", 0, 0, CELL, CELL, bg)
         pack = KS._Pack(tp)                                               # shared, as scan() shares it

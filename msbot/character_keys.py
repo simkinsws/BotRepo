@@ -303,6 +303,12 @@ class Layout:
         return {c: i for i, c in enumerate(self.codes)}
 
 
+def name_key(name):
+    """A name as the customer reads it (letter case and runs of white space ignored): an alias and its canonical entry
+    have the same name_key (catalog cleanup, tools/km_catalog_export.name_key)."""
+    return re.sub(r"\s+", " ", name).strip().casefold()
+
+
 def catalog_problems(doc):
     """Everything wrong with a catalog document (empty = usable): a version items.N, unique n 1..9999 and ids, known
     kinds / suggestions / clients, 'attack' only on the function Attack; C-6's optional source (unique), art, job and
@@ -355,7 +361,9 @@ def catalog_problems(doc):
         c = by.get(a) if isinstance(a, str) else None
         if (c is None or c is x or x.get("retired") is not True or c.get("retired") is not False
                 or c.get("alias_of") is not None
-                or any(x.get(k) != c.get(k) for k in ("name", "kind", "suggests", "clients"))):
+                or not isinstance(x.get("name"), str) or not isinstance(c.get("name"), str)
+                or name_key(x["name"]) != name_key(c["name"])
+                or any(x.get(k) != c.get(k) for k in ("kind", "suggests", "clients"))):
             out.append(f"item {x.get('id')!r}: alias_of {a!r} is not a live entry with the same name, kind, "
                        "suggestion and clients (and the alias must be retired)")
     return out

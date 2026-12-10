@@ -193,9 +193,9 @@ class TestCatalogAndLayout(unittest.TestCase):
             (19, "other_potion", "potion", None, False, None), (20, "elixir", "other", None, True, None)])
         self.assertEqual([x.n for x in CAT.items], list(range(1, len(CAT.items) + 1)))          # append-only, no gap
         offered = [x for x in CAT.items if not x.retired]
-        # 871 named source entries + 3 generic = 874 before the catalog cleanup (2026-12-10): 136 duplicates of a label
-        # are aliases now, so 735 + 3 generic are offered
-        self.assertEqual((len(CAT.items), len(offered)), (883, 738))
+        # 871 named source entries + 3 generic = 874 before the catalog cleanup (2026-12-10): 137 duplicates of a label
+        # are aliases now (one more differs only by letter case), so 734 + 3 generic are offered
+        self.assertEqual((len(CAT.items), len(offered)), (883, 737))
         self.assertTrue(all(x.clients == ("cosmic",) for x in CAT.items))   # built from Cosmic data: Cosmic only
         self.assertTrue(all(x.art == f"cosmic/{x.source}" for x in CAT.items if x.source and (not x.retired or x.alias_of)))
         self.assertTrue(all(x.art is None for x in CAT.items if (x.retired and not x.alias_of) or x.source is None))
@@ -220,11 +220,11 @@ class TestCatalogAndLayout(unittest.TestCase):
         labels = [(x.name, x.kind, x.suggests, x.confirmed) for x in offered]
         self.assertEqual(len(labels), len(set(labels)))
         aliases = [x for x in CAT.items if x.alias_of]
-        self.assertEqual((len(aliases), sum(1 for x in aliases if x.source)), (142, 136))
+        self.assertEqual((len(aliases), sum(1 for x in aliases if x.source)), (143, 137))
         for x in aliases:
             c = CAT.by_id[x.alias_of]
             self.assertTrue(x.retired and not c.retired and c.alias_of is None, x.id)
-            self.assertEqual((x.name, x.kind, x.suggests, x.clients), (c.name, c.kind, c.suggests, c.clients), x.id)
+            self.assertEqual((CK.name_key(x.name), x.kind, x.suggests, x.clients), (CK.name_key(c.name), c.kind, c.suggests, c.clients), x.id)
             self.assertIs(CAT.canonical(x.id), c)
         for name, canon, others in (("Haste", HASTE, ["skill_4201003", "skill_14101003", "haste"]),
                                     ("Lucky Seven", LUCKY7, ["skill_14001004", "lucky_seven"]),
@@ -234,6 +234,8 @@ class TestCatalogAndLayout(unittest.TestCase):
             self.assertEqual(sorted(x.id for x in aliases if x.alias_of == canon), sorted(others))
         self.assertEqual((CAT.by_id["skill_14101003"].job, CAT.by_id["skill_14101003"].art),
                          ("Night Walker Guide", "cosmic/skill/14101003"))           # the source data is kept
+        self.assertEqual((CAT.by_id["skill_14111005"].name, CAT.by_id["skill_14111005"].alias_of),
+                         ("Triple throw", "skill_4121007"))           # only letter case differs: one name, own text kept
         shared = {n for n in (x.name for x in offered) if sum(1 for y in offered if y.name == n) > 1}
         self.assertEqual(shared, {"Song Pyun", "Han Gwa", "Cookie", "Russellon's Potion", "Sweet Rice Cake",
                                   "Energy Drain", "Speed Infusion"})   # another kind / suggestion or certainty: kept
@@ -274,6 +276,8 @@ class TestCatalogAndLayout(unittest.TestCase):
                        lambda d: d["items"][a].update(clients=["classic"])):                  # never across clients
             d = json.loads(json.dumps(good)); change(d)
             self.assertTrue(CK.catalog_problems(d), d)
+        d = json.loads(json.dumps(good)); d["items"][a].update(name="  HASTE ")      # case and spaces: the same name
+        self.assertEqual(CK.catalog_problems(d), [])
         lay = {"version": "x", "codes": list(LAY.codes)}
         self.assertEqual(CK.layout_problems(lay), [])
         self.assertTrue(CK.layout_problems({"version": "x", "codes": list(LAY.codes) + ["F12"]}))
