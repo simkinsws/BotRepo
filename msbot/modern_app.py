@@ -125,12 +125,16 @@ def warm_keys_catalog():
     def run():
         try:
             from . import character_keys as CK
-            CK.layout()
-            CK.catalog()
-            CK.icon_art()
         except Exception as e:
             logging.getLogger("msbot.ui").warning("keys catalog warm-up failed (%s); it loads at first use",
                                                   type(e).__name__)
+            return
+        for part in (CK.layout, CK.catalog, CK.icon_art):         # each on its own: one failure never skips the rest
+            try:
+                part()
+            except Exception as e:
+                logging.getLogger("msbot.ui").warning("keys catalog warm-up: %s failed (%s); it loads at first use",
+                                                      part.__name__, type(e).__name__)
     t = threading.Thread(target=run, name="keys-warm", daemon=True)
     t.start()
     return t

@@ -35,13 +35,20 @@ class TestWarmKeysCatalog(unittest.TestCase):
         with mock.patch.object(CK, "load_icon_art", side_effect=AssertionError("loaded twice")):
             self.assertTrue(CK.icon_art())                       # the UI thread's later call is a cache hit
 
-    def test_a_failure_is_logged_never_raised_and_nothing_cached(self):
-        with mock.patch.object(CK, "load_icon_art", side_effect=OSError("disk")), \
+    def test_a_broken_catalog_is_logged_and_still_raises_at_first_use(self):
+        """The realistic failure: a broken bundled catalog (CharacterKeysError). The warm thread logs it, the other
+        parts are still warmed, nothing is cached for the catalog, and the first use raises exactly as before."""
+        bad = CK.CharacterKeysError("the bundled item catalog is not usable: test")
+        with mock.patch.object(CK, "catalog_problems", return_value=["test"]), \
                 self.assertLogs("msbot.ui", "WARNING") as logs:
             t = modern_app.warm_keys_catalog()
             t.join(30)
-        self.assertIn("warm-up failed (OSError)", "\n".join(logs.output))
-        self.assertEqual(CK.icon_art.cache_info().currsize, 0)  # the first use loads as before
+            self.assertIn("catalog failed (CharacterKeysError)", "\n".join(logs.output))
+            self.assertEqual(CK.catalog.cache_info().currsize, 0)
+            self.assertEqual(CK.layout.cache_info().currsize, 1)
+            self.assertEqual(CK.icon_art.cache_info().currsize, 1)
+            with self.assertRaisesRegex(CK.CharacterKeysError, str(bad).split(":")[0]):
+                CK.catalog()
 
     def test_main_starts_it_before_the_window_shows(self):
         src = inspect.getsource(modern_app.main)
