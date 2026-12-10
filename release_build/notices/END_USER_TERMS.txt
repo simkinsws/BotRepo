@@ -1,19 +1,8 @@
-DRAFT - NOT FOR DISTRIBUTION
+MS Farm Bot - END-USER TERMS
 
-MS Farm Bot - END-USER TERMS (FINAL CANDIDATE for the owner's approval; not legal advice)
+Effective date: the date version 0.1.5 is first published.
 
-[Review notes, removed together with the DRAFT line when the owner approves this text and records
-END_USER_TERMS_DECISION in release_build/decisions.py. Until then the licence check and installer.iss refuse a
-distributable installer. Left for the owner: <EFFECTIVE_DATE> (set on the release day), <OWNER_NAME>, <CONTACT>,
-<GOVERNING_LAW> and <LIABILITY_CAP> (proposed: "the greater of the amount you paid us for the Program in the twelve
-months before the claim and 50 US dollars"). Sections 3 and 4 must stay compatible: nothing may restrict the rights
-the LGPL gives. Section 4 states the four restrictions that Python's Windows build lists
-(its LICENSE.txt) and was compared with Microsoft's current Visual Studio 2022 terms (2026-12-10). A lawyer's review is
-recommended before publication.]
-
-Effective date: <EFFECTIVE_DATE>
-
-These terms are an agreement between you and <OWNER_NAME> ("we", "us") about MS Farm Bot (the "Program"). By
+These terms are an agreement between you and Nir ("we", "us") about MS Farm Bot (the "Program"). By
 installing or using the Program you accept them. If you do not accept them, do not install or use the Program.
 
 1. LICENCE
@@ -71,7 +60,7 @@ This section is the Program's privacy notice.
 - If you turn on phone alerts, the Program sends short alert messages to the ntfy service (ntfy.sh) under the channel
   name you choose, for example that a Lie Detector appeared, that a different map is open (with both map names), or
   why a run stopped. Anyone who knows that channel name can read them.
-- Questions and requests about your data: <CONTACT>.
+- Questions and requests about your data: nir.simkin@gmail.com.
 
 7. UPDATES
 The Program can tell you about updates. An update is downloaded and installed only after you confirm it. These terms
@@ -85,7 +74,8 @@ promise that it works without errors or interruption, or that it suits any game 
 9. LIMITATION OF LIABILITY
 To the extent the law allows, we are not liable for any indirect, incidental, special or consequential damages, or for
 any loss of data, game items, game accounts or profits, arising from the Program or these terms. Our total liability
-is limited to <LIABILITY_CAP>. Nothing here limits liability that cannot be limited by law.
+is limited to the greater of the amount you paid us for the Program in the twelve months before the claim and 50 US
+dollars, subject to applicable law. Nothing here limits liability that cannot be limited by law.
 
 10. TERMINATION
 These terms apply until ended. You may end them at any time by uninstalling the Program. They end automatically if you
@@ -93,5 +83,5 @@ break them; we may also end them, or your account, by notice. When they end you 
 uninstall it. Sections 3 (as far as the third-party licences give you rights), 4, 8, 9 and 11 survive.
 
 11. GENERAL
-These terms are governed by the law of <GOVERNING_LAW>. If a provision is invalid, the rest stays in force. These terms
-are the whole agreement about the Program. Contact: <CONTACT>
+These terms are governed by the law of Israel. If a provision is invalid, the rest stays in force. These terms
+are the whole agreement about the Program. Contact: nir.simkin@gmail.com

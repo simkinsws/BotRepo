@@ -495,13 +495,14 @@ class TestBuildScript(_Tmp):
                                    notices_ok=True, licensing=None)          # an internal build is still made
         self.assertEqual(rc, 0, text); self.assertNotIn("/DDistributable=1", run.calls[-1][0])
 
-    def test_with_the_decisions_as_recorded_only_a_distributable_build_is_refused(self):
+    def test_with_the_decisions_of_2026_12_07_only_a_distributable_build_is_refused(self):
         """User, 2026-12-07: F-08 and the LGPL route recorded, the end-user terms open, game images and map data
         owner-managed (not verified) with their gates closed. Only --distributable checks the gates: an internal build
         is made, a distributable one is refused before anything runs and names the owner-managed gates."""
-        recorded = dict(f08=decisions.F08_UI_LIBRARY_DECISION, maps=decisions.MAP_DATA_DISTRIBUTION_DECISION,
-                        licensing={n: getattr(decisions, n) for n in LICENSING_GATES})
-        self.assertTrue(decisions.f08_recorded()); self.assertFalse(decisions.map_data_recorded())
+        recorded = dict(f08=decisions.F08_UI_LIBRARY_DECISION, maps=None,
+                        licensing={"LGPL_SOURCE_DECISION": decisions.LGPL_SOURCE_DECISION,
+                                   "END_USER_TERMS_DECISION": None, "GAME_ASSET_DISTRIBUTION_DECISION": None})
+        self.assertTrue(decisions.f08_recorded())
         rc, text, run = self.build([], **recorded)
         self.assertEqual(rc, 0, text); self.assertNotIn("/DDistributable=1", iscc_calls(run)[-1][0])
         self.assertNotIn(B.NOT_FOR_DISTRIBUTION, text); self.assertIn(B.MAP_DATA_NOT_FOR_DISTRIBUTION, text)
@@ -514,6 +515,16 @@ class TestBuildScript(_Tmp):
         for name in ("END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"):
             self.assertIn(f"release_build/decisions.py {name} is None", text)
         self.assertNotIn("F08_UI_LIBRARY_DECISION is None", text); self.assertNotIn("LGPL_SOURCE_DECISION is None", text)
+
+    def test_with_the_decisions_as_recorded_a_distributable_build_is_made(self):
+        """Owner, 2026-12-10: every gate recorded (map data and game images for release preparation only, the rights
+        NOT verified), so --distributable passes the gates and the licence check and builds the installer."""
+        self.assertEqual(decisions.open_gates(), [])
+        real = dict(f08=decisions.F08_UI_LIBRARY_DECISION, maps=decisions.MAP_DATA_DISTRIBUTION_DECISION,
+                    licensing={n: getattr(decisions, n) for n in LICENSING_GATES})
+        rc, text, run = self.build(["--distributable"], notices_ok=True, **real)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("/DDistributable=1", run.calls[-1][0]); self.assertNotIn("NOT FOR DISTRIBUTION", text)
 
     def test_a_bundle_that_fails_verification_makes_no_installer(self):
         for extra in ({"tests/test_x.py": b"x"}, {"data_lab/config.json": b"{}"}, {"poc_out/v.mp4": b"x"},

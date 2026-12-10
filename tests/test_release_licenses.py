@@ -27,6 +27,7 @@ ROOT = release.SOURCE_ROOT
 RUNTIME = sorted(list((ROOT / "msbot").rglob("*.py")) + list((ROOT / "rb8").glob("*.py")))
 DEVELOPER_UI = ("msbot/ui/modern/",)          # the developer interface: never ships (bundle_manifest bans it)
 RECORDED = "decided, 2026-12-10, ref"
+CONTACT = "nir.simkin@gmail.com"                  # the owner's public contact (2026-12-10)
 
 
 def third_party_imports():
@@ -165,14 +166,17 @@ class TestPinnedTexts(unittest.TestCase):
         self.assertEqual(section, LIC._read(LIC.NOTICES_DIR / LIC.PYTHON_NOTICES))
         self.assertTrue(section.startswith(LIC.PY_SECTION))
 
-    def test_the_owners_texts_wait_for_the_owner_and_the_instructions_exist(self):
-        """The end-user terms are a DRAFT (END_USER_TERMS_DECISION open); the source offer is final but for its
-        <CONTACT>. Both refuse a distributable build until the owner fills them in."""
-        self.assertEqual(LIC.draft_problems(), [
-            "END_USER_TERMS.txt is still the DRAFT placeholder: the user's text is needed",
-            "SOURCE_OFFER.txt still has the owner's placeholders to fill in: <CONTACT>"])
+    def test_the_owners_texts_are_final_and_the_instructions_exist(self):
+        """Owner, 2026-12-10: the end-user terms are approved for release preparation (END_USER_TERMS_DECISION) and
+        both texts carry the owner's details, so neither refuses a distributable build any more."""
+        self.assertEqual(LIC.draft_problems(), [])
         terms = (LIC.NOTICES_DIR / "END_USER_TERMS.txt").read_text(encoding="utf-8")
-        self.assertEqual(terms.split("\n")[0], LIC.DRAFT_MARKER)               # installer.iss reads the first line
+        self.assertEqual(terms.split("\n")[0], "MS Farm Bot - END-USER TERMS")   # installer.iss reads the first line
+        flat = " ".join(terms.split())
+        for fact in ("Effective date: the date version 0.1.5 is first published.", 'between you and Nir ("we", "us")',
+                     "governed by the law of Israel", "50 US dollars, subject to applicable law",
+                     f"Questions and requests about your data: {CONTACT}.", f"Contact: {CONTACT}"):
+            self.assertIn(fact, flat)
         qt = (LIC.NOTICES_DIR / "REPLACING_QT.txt").read_text(encoding="utf-8")
         for fact in (r"versions\<version>", r"_internal\PySide6\Qt6*.dll", "QtWebEngineProcess.exe", "shiboken6",
                      "does not check the Qt files' hashes", "SOURCE_OFFER.txt", "Visual C++ 2022", "Qt 6.12.1",
@@ -211,7 +215,8 @@ class TestPinnedTexts(unittest.TestCase):
         self.assertNotIn(LIC.DRAFT_MARKER, offer)
         for s in SRC.SOURCES:
             self.assertIn(s.archive, offer); self.assertIn(s.sha256, offer)
-        for fact in ("from the same place as the installer", "at least three years", "Written offer", "<CONTACT>",
+        self.assertEqual(LIC.PLACEHOLDER.findall(offer), [])
+        for fact in ("from the same place as the installer", "at least three years", "Written offer", CONTACT,
                      "free of charge", "no more than our cost of physically performing that distribution",
                      "Chromium 140.0.7339.264", "FFmpeg", "LGPL-2.1.txt", "LGPL-3.0.txt", "REPLACING_QT.txt",
                      "its own source code is not offered"):
@@ -242,12 +247,16 @@ class TestNotices(unittest.TestCase):
             self.assertIn(s, self.text)
 
     def test_the_head_says_not_for_distribution_with_every_reason(self):
-        problems = LIC.distributable_problems(self.report)
+        with mock.patch.object(decisions, "END_USER_TERMS_DECISION", None):     # one open gate
+            text, report = LIC.generate("0.1.0", extra_files=LIC.default_extra_files())
+            problems = LIC.distributable_problems(report)
         self.assertTrue(problems)
-        head = self.text.split("== Qt and the GNU LGPL")[0]
+        head = text.split("== Qt and the GNU LGPL")[0]
         self.assertIn("NOT FOR DISTRIBUTION", head)
         for p in problems:
             self.assertIn(p, head)
+        today = self.text.split("== Qt and the GNU LGPL")[0]                    # the mark follows the problems
+        self.assertEqual("NOT FOR DISTRIBUTION" in today, bool(LIC.distributable_problems(self.report)))
 
     def test_the_update_packager_reuses_the_same_decision_problems_and_head(self):
         """INV-46 (2026-12-10): decision_problems() is the decision part of distributable_problems(), and the notices'
@@ -283,10 +292,9 @@ class TestNotices(unittest.TestCase):
             self.assertTrue(any("GAME_ASSET_DISTRIBUTION_DECISION is None" in p for p in
                                 LIC.shipped_distribution_problems({LIC.DISTRIBUTABLE_RECORD: record}, "0.1.5")))
 
-    def test_today_only_the_owners_items_are_open(self):
+    def test_nothing_but_the_environment_is_open(self):
         """The engineering texts are complete and the Qt notices and Chromium credits exact (INV-50: generated from the
-        verified source archives); what is open is the owner's (the end-user terms, the <CONTACT>, the owner-managed
-        gates)."""
+        verified source archives); the owner recorded every gate and filled in the texts (2026-12-10)."""
         problems = LIC.distributable_problems(self.report)
         for name, _ in decisions.GATES:
             self.assertEqual(sum(name in p for p in problems), 0 if decisions.recorded(name) else 1, name)
@@ -295,7 +303,7 @@ class TestNotices(unittest.TestCase):
             self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p], [])  # the same Chromium, exact
         self.assertEqual([p for p in problems if "lgpl_sources" in p], [])         # the manifest matches this venv
         for name in LIC.DRAFT_FILES:
-            self.assertEqual(sum(name in p for p in problems), 1, name)
+            self.assertEqual(sum(name in p for p in problems), 0, name)
         rest = [p for p in problems if not any(k in p for k in [n for n, _ in decisions.GATES] + list(LIC.QT_HEADERS)
                                                + list(LIC.DRAFT_FILES))]
         allowed = ["the notices of React interface", f"{LIC.PYTHON_NOTICES} is pinned for Python"]   # environment
@@ -303,7 +311,7 @@ class TestNotices(unittest.TestCase):
         self.assertIn("qt", self.report["have"]); self.assertIn("chromium", self.report["have"])      # INV-50: exact
         self.assertTrue({"lgpl", "microsoft", "msbot", "numpy"} <= set(self.report["have"]))
         head = self.text.split("== Qt and the GNU LGPL")[0]
-        self.assertEqual(head.count(decisions.OWNER_MANAGED_LABEL), 2)          # game images, map data
+        self.assertEqual(head.count(decisions.OWNER_MANAGED_LABEL), 0)          # recorded (preparation only)
 
 
 class TestDistributableCheck(_Notices):
@@ -442,12 +450,17 @@ class TestDistributableCheck(_Notices):
                          ROOT / LIC.REACT_NOTICES)
 
     def test_draft_end_user_terms_or_source_offer_fail_the_check(self):
-        today = {"END_USER_TERMS.txt": "END_USER_TERMS.txt is still the DRAFT placeholder: the user's text is needed",
-                 "SOURCE_OFFER.txt": "SOURCE_OFFER.txt still has the owner's placeholders to fill in: <CONTACT>"}
+        draft = {"END_USER_TERMS.txt": (LIC.DRAFT_MARKER + "\n\nTerms. Contact: <CONTACT>\n",
+                                        "END_USER_TERMS.txt is still the DRAFT placeholder: the user's text is needed"),
+                 "SOURCE_OFFER.txt": ("Offer. Ask:\n    <CONTACT>\n",
+                                      "SOURCE_OFFER.txt still has the owner's placeholders to fill in: <CONTACT>")}
         for name in LIC.DRAFT_FILES:
-            shutil.copy(LIC.NOTICES_DIR / name, self.nd / name)
+            shutil.copy(LIC.NOTICES_DIR / name, self.nd / name)             # the owner's final text (2026-12-10)
             with all_recorded():
-                self.assertEqual(LIC.distributable_problems(self.report()), [today[name]])
+                self.assertEqual(LIC.distributable_problems(self.report()), [], name)
+            (self.nd / name).write_text(draft[name][0], encoding="utf-8")   # a draft still refuses
+            with all_recorded():
+                self.assertEqual(LIC.distributable_problems(self.report()), [draft[name][1]])
             (self.nd / name).write_text("Final text. Ask <CONTACT> or <OWNER_NAME>.\n", encoding="utf-8")
             with all_recorded():
                 self.assertEqual(LIC.distributable_problems(self.report()),
@@ -483,9 +496,9 @@ class TestDistributableCheck(_Notices):
 
 
 class TestDecisionGates(_Notices):
-    def test_the_users_decisions_of_2026_12_07_as_recorded(self):
-        """F-08 (React only) and the LGPL route are recorded; the end-user terms are open; game images and map data are
-        owner-managed, NOT verified, and their gates stay closed."""
+    def test_the_users_decisions_as_recorded(self):
+        """F-08 (React only) and the LGPL route (2026-12-07); the end-user terms, map data and game images (owner,
+        2026-12-10): recorded for release preparation only, the rights NOT verified, publication a separate approval."""
         self.assertEqual({n for n, _ in decisions.GATES},
                          {"F08_UI_LIBRARY_DECISION", "MAP_DATA_DISTRIBUTION_DECISION", "LGPL_SOURCE_DECISION",
                           "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"})
@@ -497,23 +510,32 @@ class TestDecisionGates(_Notices):
             self.assertTrue(decisions.recorded(name), name)
             for w in words:
                 self.assertIn(w, getattr(decisions, name), (name, w))
-        self.assertEqual([n for n, _ in decisions.open_gates()],
-                         ["MAP_DATA_DISTRIBUTION_DECISION", "END_USER_TERMS_DECISION",
-                          "GAME_ASSET_DISTRIBUTION_DECISION"])
-        for name in ("MAP_DATA_DISTRIBUTION_DECISION", "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"):
-            self.assertIsNone(getattr(decisions, name), name)
+        self.assertEqual(decisions.open_gates(), [])
+        for name in decisions.OWNER_MANAGED:                                # never a claim that a right was verified
+            text = getattr(decisions, name)
+            for w in ("Release preparation only", "Rights NOT verified", "no permission from the game publisher",
+                      "Publication needs the owner's separate approval", "Owner (Nir), 2026-12-10"):
+                self.assertIn(w, text, (name, w))
+            self.assertEqual(text.count("verified"), 1, name)               # only "NOT verified"
+        terms = decisions.END_USER_TERMS_DECISION
+        for w in ("approved by the owner (Nir) on 2026-12-10 for release preparation", "governing law Israel",
+                  "first published", "no legal review is claimed"):
+            self.assertIn(w, terms)
 
     def test_owner_managed_gates_stay_closed_and_say_not_verified(self):
         self.assertEqual(set(decisions.OWNER_MANAGED),
                          {"GAME_ASSET_DISTRIBUTION_DECISION", "MAP_DATA_DISTRIBUTION_DECISION"})
         self.assertEqual(decisions.OWNER_MANAGED_LABEL, "owner-managed, not verified")
+        st = ExitStack(); self.addCleanup(st.close)                       # their status note while open
+        for name in decisions.OWNER_MANAGED:
+            st.enter_context(mock.patch.object(decisions, name, None))
         gates = dict(decisions.open_gates())
         for name, (words, date) in decisions.OWNER_MANAGED.items():
             self.assertIn(name, dict(decisions.GATES)); self.assertFalse(decisions.recorded(name))
             self.assertEqual(date, "2026-12-07"); self.assertIn("the owner handles these personally", words)
             self.assertIn(f"[owner-managed, not verified: {words.rstrip('.')}, {date}]", gates[name])
             self.assertNotIn("verified", words)                         # never claims a verified right
-        self.assertNotIn("owner-managed", gates["END_USER_TERMS_DECISION"])
+        self.assertNotIn("owner-managed", decisions.describe("END_USER_TERMS_DECISION"))
         with mock.patch.object(decisions, "MAP_DATA_DISTRIBUTION_DECISION", "rights established, 2026-12-20, ref"):
             self.assertNotIn("MAP_DATA_DISTRIBUTION_DECISION", dict(decisions.open_gates()))   # recorded = resolved
         problems = LIC.distributable_problems(self.report())
@@ -578,7 +600,7 @@ class TestInstallerLicences(unittest.TestCase):
                   "#if Pos(DraftMarker, TermsFirstLine) > 0", "#error"):
             self.assertIn(s, block)
         first = (LIC.NOTICES_DIR / "END_USER_TERMS.txt").read_text(encoding="utf-8").split("\n")[0]
-        self.assertIn(LIC.DRAFT_MARKER, first)            # so today a distributable compile stops
+        self.assertNotIn(LIC.DRAFT_MARKER, first)         # approved 2026-12-10: a distributable compile reads them
 
     def test_the_licence_texts_are_installed_with_each_version(self):
         files = [self.expand(f) for f in self.sec["Files"]]

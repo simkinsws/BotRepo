@@ -40,7 +40,7 @@ HOW TO GET IT
    for as long as we offer customer support for it, we will give anyone who received it a complete copy of the source
    code listed above, either for download free of charge or on a physical medium for no more than our cost of
    physically performing that distribution. Ask:
-       <CONTACT>
+       nir.simkin@gmail.com
 
 The Qt Company also publishes these archives at https://download.qt.io (the exact addresses are in README.txt next to
 the archives). That copy is a convenience; it does not replace items 1 and 2.

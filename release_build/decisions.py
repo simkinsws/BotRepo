@@ -46,19 +46,33 @@ records them resolved.
     its catalog's item names (msbot/assets/keys/catalog.json, from the game's data; Keyboard Mapping C-6, 2026-12-09),
     the Keyboard Mapping Import reference data (msbot/assets/keys/scan/<client>/: the key settings window's anchor,
     empty-cell reference and label mask, cut from lab screenshots; bundled since the internal portable candidate,
-    owner Option A, 2026-12-10, and distributed only once this gate is recorded), and the minimap pictures in the React interface. They are the game publisher's material, under no open-source
-    licence.
+    owner Option A, 2026-12-10, and distributed only once this gate is recorded), and the minimap pictures in the
+    React interface. They are the game publisher's material, under no open-source licence.
 """
 
 F08_UI_LIBRARY_DECISION = ("React is the only customer-facing UI; the legacy Classic Qt interface and QFluentWidgets "
                            "are removed from the customer distribution. User, 2026-12-07 (V1 final decisions).")
-MAP_DATA_DISTRIBUTION_DECISION = None
+MAP_DATA_DISTRIBUTION_DECISION = ("Release preparation only: the owner approves building the 0.1.5 release "
+                                  "artifacts locally with the map geometry catalog and its WZ enrichment. "
+                                  "Rights NOT verified: no permission from the game publisher or from the "
+                                  "conversion's author is on record. Publication needs the owner's separate "
+                                  "approval. Owner (Nir), 2026-12-10 (release 0.1.5).")
 LGPL_SOURCE_DECISION = ("The LGPL route, no paid commercial licence, own source closed: the corresponding source of "
                         "the LGPL parts is made available from the same place as the installer, plus a written offer "
                         "valid for at least three years (release_build/lgpl_sources.py, notices/SOURCE_OFFER.txt); "
                         "the hosting place is chosen at packaging. User, 2026-12-07 (V1 final decisions).")
-END_USER_TERMS_DECISION = None
-GAME_ASSET_DISTRIBUTION_DECISION = None
+END_USER_TERMS_DECISION = ("notices/END_USER_TERMS.txt approved by the owner (Nir) on 2026-12-10 for release "
+                           "preparation: governing law Israel; liability cap as proposed, subject to applicable "
+                           "law; effective date = the date version 0.1.5 is first published. Lawyer review "
+                           "status unknown: no legal review is claimed.")
+GAME_ASSET_DISTRIBUTION_DECISION = ("Release preparation only: the owner approves building the 0.1.5 release "
+                                    "artifacts locally with the game-derived images listed above (map packs, "
+                                    "monster library, lab titles, R-B8 sprites, statistics glyphs, Lie "
+                                    "Detector header, minimap and setup-wizard pictures, the Keyboard Mapping "
+                                    "icon pack and item names, the Import reference data). Rights NOT "
+                                    "verified: no permission from the game publisher is on record. "
+                                    "Publication needs the owner's separate approval. Owner (Nir), 2026-12-10 "
+                                    "(release 0.1.5).")
 
 # (constant, what it decides): every gate refuses a distributable build until the user records it.
 GATES = (
