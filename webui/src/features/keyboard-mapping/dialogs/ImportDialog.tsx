@@ -1,14 +1,15 @@
-/* "Import keys from the game" (spec revision 3.3, 9.1 / 9.4; C-7 contract "Page"). Prepare, then ONE picture from one
-   of two sources: "Use the game window now" (the picture the bot holds) or "Open a screenshot file..." (Python opens its
-   own Open dialog: the page has NO file input, no drop and no paste). Then Review (Level 2 suggestions: Found / Check /
-   Empty / Not applied, bot keys found only from items that suggest a role, never pre-selected; C-9, not in this
-   version) or Level 1 (the picture beside the keyboard, items chosen with the picker). "Apply to keys" changes the
-   DRAFT only; Save writes it. Closing the dialog (Cancel, Apply, its own close) drops the picture (keysPageStore). The
-   picture is the bot's display copy (a data URL pushed by Python), never read from a file by the page. No recognition
-   runs. */
+/* "Import keys from the game" (spec revision 3.3, 9.1 / 9.4; C-7 contract "Page"). Prepare, then ONE picture: "Use the
+   game window now" (the picture the bot holds; INV-67, owner 2026-12-10: the customer From file source is removed; the
+   page has NO file input, no drop and no paste). Where the bot has this client's scan data (C-9) the held picture is
+   then scanned by the bot (keys.scan; the dialog waits, "Reading the keys…") and Review shows its suggestions (Found /
+   Check / Empty / Not applied, bot keys found only from items that suggest a role, never pre-selected); otherwise, or
+   when the scan has no answer, Level 1 (the picture beside the keyboard, items chosen with the picker) with the bot's
+   notice. "Apply to keys" changes the DRAFT only; Save writes it. Closing the dialog (Cancel, Apply, its own close)
+   drops the picture (keysPageStore). The picture is the bot's display copy (a data URL pushed by Python), never read
+   from a file by the page. No recognition runs in the page. */
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowLeft, CircleAlert, CircleCheck, CircleX, Eraser, FileImage, Hourglass, Info, ListChecks, Maximize2, Minimize2, MonitorDot, Search,
+  ArrowLeft, CircleAlert, CircleCheck, CircleX, Eraser, Hourglass, Info, ListChecks, Maximize2, Minimize2, MonitorDot, Search,
   type LucideIcon,
 } from "lucide-react";
 import { EstopBar, useCtl } from "@/components/controls";
@@ -63,7 +64,7 @@ function Example({ good }: { good: boolean }) {
   );
 }
 
-/** one of the two picture sources: a large target with its own icon and a one-line description */
+/** the picture source: a large target with its own icon and a one-line description */
 function Source({ icon: Icon, title, sub, busyText, busy, disabled, onClick }: {
   icon: LucideIcon; title: string; sub: string; busyText: string; busy: boolean; disabled: boolean; onClick: () => void;
 }) {
@@ -142,15 +143,14 @@ function SourceStep({ im }: { im: ImportState }) {
         <Example good={false} />
       </div>
       <div className="km-sources" role="group" aria-label="Where the picture comes from">
-        <Source icon={MonitorDot} title="Use the game window now" sub="The picture MS Farm Bot already holds" busyText="Taking the picture…"
-          busy={busy === "game"} disabled={!!busy} onClick={() => picture("game")} />
-        <Source icon={FileImage} title="Open a screenshot file…" sub="PNG, JPEG or BMP, up to 20 MB" busyText="Waiting for the file…"
-          busy={busy === "file"} disabled={!!busy} onClick={() => picture("file")} />
+        <Source icon={MonitorDot} title="Use the game window now" sub="The picture MS Farm Bot already holds"
+          busyText={busy === "scan" ? "Reading the keys…" : "Taking the picture…"}
+          busy={busy === "game" || busy === "scan"} disabled={!!busy} onClick={() => picture("game")} />
       </div>
       {im.cleared && <AlertBanner tone="info" icon={Info} role="status"><span>{im.cleared}</span></AlertBanner>}
       {im.error && (
         <AlertBanner icon={CircleAlert} role="alert">
-          <span><span className="km-banner__title">{im.error.source === "game" ? "No game picture" : "File not used"}: </span>{reasonText(im.error.text)}</span>
+          <span><span className="km-banner__title">No game picture: </span>{reasonText(im.error.text)}</span>
         </AlertBanner>
       )}
       <p className="km-meta">The picture stays in memory and is dropped when you close this dialog.</p>

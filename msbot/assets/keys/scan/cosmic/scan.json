@@ -1,0 +1,632 @@
+{
+ "schema": "keyscan.1",
+ "client": "cosmic",
+ "pack": "cosmic",
+ "version": "cosmic.1",
+ "provisional": "PROVISIONAL: every threshold and the count band were fixed on the T pictures only (shot 1 + shot 9) before any E / N picture was opened; the D-4 gate (tools/km_scan_eval.py) measures them.",
+ "game_image": "GAME IMAGES: anchor.png, empty.png (and the label mask derived from it) are cut from the owner's lab screenshots of the authorized Cosmic client (owner O-3 / O-4, 2026-12-10). Internal only: not in the release bundle until the owner's INV-46 distribution decision.",
+ "sources": [
+  {
+   "file": "shot1.png",
+   "sha256": "b271998f256757b28d8607ba24175b45b0359bd97a16e52bf825d2560e29207a"
+  },
+  {
+   "file": "shot9.png",
+   "sha256": "fd578cf40e812ecf4479a3b8f8d6dc04f69b16855197971beeb4b961a0fa4798"
+  }
+ ],
+ "window": {
+  "w": 629,
+  "h": 373
+ },
+ "anchor": {
+  "file": "anchor.png",
+  "sha256": "212a7b2a3745f8f28ad4b860de524c89d065b542d6cd910816c83130c28cd291",
+  "x": 4,
+  "y": 4,
+  "w": 126,
+  "h": 20
+ },
+ "empty": {
+  "file": "empty.png",
+  "sha256": "d86d85577d61ab9b7f42f2c37d9a43bccc3a3738a275b1f99b6d4be1b7ae7161"
+ },
+ "mask": {
+  "file": "mask.png",
+  "sha256": "2c5514c0286d0640f72eaad72a60748fb3eec25875c98833bb0e60f221cd2b19"
+ },
+ "count": {
+  "y": 19,
+  "h": 13,
+  "folders": [
+   "consume"
+  ],
+  "provisional": "PROVISIONAL, one sample: shot 1's Delete cell (consume/2000002, a 3-digit count) differs from shot 9's empty Delete cell with the pack picture drawn on it only on rows 20-30 (+- 1); the band is the cell's full width (one sample: the count's alignment and its rows for other items are not established)"
+ },
+ "cells": [
+  {
+   "code": "F1",
+   "x": 82,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F2",
+   "x": 116,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F3",
+   "x": 150,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F4",
+   "x": 184,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F5",
+   "x": 226,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F6",
+   "x": 260,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F7",
+   "x": 294,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F8",
+   "x": 328,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F9",
+   "x": 370,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F10",
+   "x": 404,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F11",
+   "x": 438,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "F12",
+   "x": 472,
+   "y": 27,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Backquote",
+   "x": 14,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit1",
+   "x": 48,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit2",
+   "x": 82,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit3",
+   "x": 116,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit4",
+   "x": 150,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit5",
+   "x": 184,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit6",
+   "x": 218,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit7",
+   "x": 252,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit8",
+   "x": 286,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit9",
+   "x": 320,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Digit0",
+   "x": 354,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Minus",
+   "x": 388,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Equal",
+   "x": 422,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Insert",
+   "x": 514,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Home",
+   "x": 548,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "PageUp",
+   "x": 582,
+   "y": 66,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyQ",
+   "x": 64,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyW",
+   "x": 98,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyE",
+   "x": 132,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyR",
+   "x": 166,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyT",
+   "x": 200,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyY",
+   "x": 234,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyU",
+   "x": 268,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyI",
+   "x": 302,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyO",
+   "x": 336,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyP",
+   "x": 370,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "BracketLeft",
+   "x": 404,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "BracketRight",
+   "x": 438,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Backslash",
+   "x": 472,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Delete",
+   "x": 514,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "End",
+   "x": 548,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "PageDown",
+   "x": 582,
+   "y": 99,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyA",
+   "x": 81,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyS",
+   "x": 115,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyD",
+   "x": 149,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyF",
+   "x": 183,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyG",
+   "x": 217,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyH",
+   "x": 251,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyJ",
+   "x": 285,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyK",
+   "x": 319,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyL",
+   "x": 353,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Semicolon",
+   "x": 387,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Quote",
+   "x": 421,
+   "y": 132,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "ShiftLeft",
+   "x": 38,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyZ",
+   "x": 98,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyX",
+   "x": 132,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyC",
+   "x": 166,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyV",
+   "x": 200,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyB",
+   "x": 234,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyN",
+   "x": 268,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "KeyM",
+   "x": 302,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Comma",
+   "x": 336,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Period",
+   "x": 370,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "ShiftRight",
+   "x": 457,
+   "y": 165,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "ControlLeft",
+   "x": 22,
+   "y": 198,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "AltLeft",
+   "x": 122,
+   "y": 198,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "Space",
+   "x": 233,
+   "y": 198,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "AltRight",
+   "x": 348,
+   "y": 198,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  },
+  {
+   "code": "ControlRight",
+   "x": 461,
+   "y": 198,
+   "w": 32,
+   "h": 32,
+   "empty": true
+  }
+ ],
+ "thresholds": {
+  "anchor_score": 0.9,
+  "anchor_margin": 0.2,
+  "search_px": 2,
+  "mask_alpha": 255,
+  "min_pixels": 100,
+  "found_score": 0.98,
+  "found_margin": 0.04,
+  "check_score": 0.88,
+  "check_band": 0.1,
+  "max_candidates": 6,
+  "shortlist": 16,
+  "empty_rms": 4.0,
+  "diff_px": 24,
+  "max_unexplained": 0.02
+ }
+}

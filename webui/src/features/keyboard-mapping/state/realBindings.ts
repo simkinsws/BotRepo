@@ -19,10 +19,13 @@
    - `running` other than an explicit false counts as running, and `profile` other than an explicit true as none
      (fail closed).
 
-   Import (C-7 contract, `KM_IMPORT_C7_CONTRACT.md`): keys.capture / keys.import_file / keys.import_drop, args exactly {},
-   and the one `keys_import` push channel (below, "Import from the game"). */
+   Import (C-7 contract, `KM_IMPORT_C7_CONTRACT.md`): keys.capture / keys.scan (C-9) / keys.import_drop, args exactly {},
+   and the one `keys_import` push channel (below, "Import from the game"). INV-67 (owner, 2026-12-10): keys.import_file,
+   the customer From file source, is gone. */
 import { type KeyRoles, type KeyRules, type RoleStatus, type StoredKeys, keyText } from "./characterKeys";
-import { type KeysBackend, type KeysPageData, type PictureResult, IMPORT_UNAVAILABLE } from "./keysPage";
+import { type KeysBackend, type KeysPageData, type PictureResult, type ScanOutcome, IMPORT_UNAVAILABLE } from "./keysPage";
+import type { ScanCell } from "./keysImport";
+import { SCAN_FAILED } from "./importFlow";
 import { SAVE_TIMEOUT_MS, type SaveReply } from "./saveKeys";
 import { CATALOG_CHANNEL, CATALOG_CMD, type Decoded, type Received, SAVE_CMD, STATE_CHANNEL, STATE_CMD, decodeReceived } from "./wire";
 
@@ -58,6 +61,8 @@ export interface KeysStateView {
   running: boolean;
   /** rev 0: the maps whose saved keys differ (6.2), with their keys in words */
   differing: { map: string; keys: string }[];
+  /** C-9: the bot has scan reference data for this client (keys.state `suggestions`) */
+  suggestions: boolean;
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -126,6 +131,7 @@ export function decodeState(p: unknown): Decoded<KeysStateView> {
     profile: p.profile === true,
     running: p.running !== false,
     differing,
+    suggestions: p.suggestions === true,
   } };
 }
 
@@ -135,8 +141,8 @@ export function pageDataOf(v: KeysStateView, r: Received, host: { connected: boo
   return { loaded: true, mapOpen: true, running: host.running ?? v.running, connected: host.connected, client: host.client,
     status: v.status, rules: { ...v.rules, attackLabel: r.attackLabel }, calibrated: host.calibrated, profile: v.profile,
     differing: v.differing,
-    // Import's suggestions (Level 2, 9.3) are not part of this version (C-9): Import is Level 1
-    suggestions: false };
+    // C-9: the bot scans the held picture only where it has this client's reference data
+    suggestions: v.suggestions };
 }
 
 /** keys.catalog then keys.state: everything the page needs to open, or why it cannot */
@@ -164,25 +170,41 @@ export { IMPORT_UNAVAILABLE };
 
 // ------------------------------------------------------------------------------------------------ Import from the game
 export const CAPTURE_CMD = "keys.capture";
-export const IMPORT_FILE_CMD = "keys.import_file";
+export const SCAN_CMD = "keys.scan";
 export const IMPORT_DROP_CMD = "keys.import_drop";
 /** the one push channel of Import: every message has `kind` and `seq` (an increasing integer) */
 export const IMPORT_CHANNEL = "keys_import";
-/** the time limit of the three commands' REPLIES (keys.capture replies once its display copy is made and pushed) */
+/** the time limit of the commands' REPLIES (keys.capture replies once its display copy is made and pushed) */
 export const IMPORT_REPLY_MS = 10_000;
 /** keys.capture: after its ok:true, the picture push must come within this time (contract) */
 export const PICTURE_WAIT_MS = 5_000;
+/** keys.scan: after its ok:true, its result must come within this time (the bot gives up after 20 + 2 s) */
+export const SCAN_WAIT_MS = 30_000;
 /** the page's own texts (the bot's refusal reasons are shown as sent) */
 export const PICTURE_LATE = "the bot did not send the picture";
 export const PICTURE_UNUSABLE = "the picture the bot sent could not be shown";
-export const FILE_NOT_USED = "the file could not be used";
 
 /** one `keys_import` message; a picture comes already checked (`picture.ok` false: it cannot be shown) */
 export type ImportMessage =
   | { kind: "picture"; seq: number; source: string; picture: PictureResult }
-  | { kind: "cancelled"; seq: number }
-  | { kind: "refused"; seq: number; source: string; error: string }
+  | { kind: "scan"; seq: number; picture: number; scan: ScanOutcome }
   | { kind: "cleared"; seq: number; reason: string };
+
+const SCAN_STATUS: readonly string[] = ["done", "not_found", "cut_off", "failed", "cancelled"];
+
+/** the cells of a scan push, or null when ANY cell is malformed (then nothing of it is shown: never a guess) */
+function scanCells(x: unknown): ScanCell[] | null {
+  if (!Array.isArray(x) || x.length === 0) return null;
+  const out: ScanCell[] = [];
+  for (const c of x) {
+    if (!isObj(c) || typeof c.code !== "string" || c.code === "") return null;
+    if (c.status === "found" && typeof c.item === "string" && c.item !== "") out.push({ code: c.code, status: "found", item: c.item });
+    else if (c.status === "check" && isStrList(c.candidates)) out.push({ code: c.code, status: "check", candidates: [...c.candidates] });
+    else if (c.status === "empty") out.push({ code: c.code, status: "empty" });
+    else return null;
+  }
+  return out;
+}
 
 /** the display copy the page puts in an <img>: a PNG or JPEG data URL only (never a URL the view would fetch) */
 const IMAGE_URL = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -199,12 +221,16 @@ export function decodeImport(p: unknown): ImportMessage | null {
       const { label, image, width, height, notice } = p;
       const ok = typeof label === "string" && label !== "" && typeof image === "string" && IMAGE_URL.test(image) && isSize(width) && isSize(height);
       return { kind: "picture", seq, source: p.source, picture: ok
-        ? { ok: true, label, image, width, height, cells: null, notice: typeof notice === "string" && notice !== "" ? notice : null }
+        ? { ok: true, label, image, width, height, suggestions: p.suggestions === true,
+          notice: typeof notice === "string" && notice !== "" ? notice : null }
         : { ok: false, error: PICTURE_UNUSABLE } };
     }
-    case "cancelled": return { kind: "cancelled", seq };
-    case "refused":
-      return typeof p.source === "string" ? { kind: "refused", seq, source: p.source, error: typeof p.error === "string" && p.error !== "" ? p.error : FILE_NOT_USED } : null;
+    case "scan": {
+      if (!isInt(p.picture) || typeof p.status !== "string" || !SCAN_STATUS.includes(p.status)) return null;
+      const cells = p.status === "done" ? scanCells(p.cells) : null;
+      const notice = typeof p.notice === "string" && p.notice !== "" ? p.notice : SCAN_FAILED;
+      return { kind: "scan", seq, picture: p.picture, scan: cells ? { ok: true, cells } : { ok: false, notice } };
+    }
     case "cleared": return { kind: "cleared", seq, reason: typeof p.reason === "string" ? p.reason : "" };
     default: return null;
   }
@@ -217,8 +243,8 @@ export function decodeImport(p: unknown): ImportMessage | null {
     the highest this backend had seen (correlation by kind, source and seq):
     - capture(): keys.capture {}; Python pushes the picture (source "game") and then replies, so the picture may come
       first. A refusal is the error; after ok:true the picture must have come, or come within PICTURE_WAIT_MS.
-    - importFile(): keys.import_file {}; ok:true means the dialog will open. Then it waits, with no time limit, for the
-      first `picture` (source "file"), `cancelled` or `refused` (source "file").
+    - scan(): keys.scan {} (C-9) for the picture this backend gave the page; the first `scan` naming that picture's seq.
+      A refusal, a late answer (SCAN_WAIT_MS after ok:true) or a malformed one: Level 1 with a notice, never a guess.
     - drop(): keys.import_drop {}; its reply is not needed (always ok, idempotent).
     - cleared(cb): a `cleared` above the seq of the picture this backend gave the page, and not after its own drop. */
 export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): KeysBackend {
@@ -228,19 +254,20 @@ export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): K
   let held: number | null = null;
   const note = (m: ImportMessage) => { if (m.seq > seen) seen = m.seq; };
 
-  function ask(cmd: string, pick: (m: ImportMessage) => PictureResult | null, waitMs: number | null): Promise<PictureResult> {
+  function ask<R extends { ok: boolean }>(cmd: string, pick: (m: ImportMessage) => R | null, waitMs: number,
+    refused: (text: string) => R, late: R, hold: boolean): Promise<R> {
     return new Promise((resolve) => {
       const floor = seen;
-      let got: { seq: number; r: PictureResult } | null = null;
+      let got: { seq: number; r: R } | null = null;
       let replied = false, done = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let off: () => void = () => undefined;
-      const finish = (r: PictureResult, seq: number | null) => {
+      const finish = (r: R, seq: number | null) => {
         if (done) return;
         done = true;
         off();
         if (timer !== undefined) clearTimeout(timer);
-        if (r.ok && seq !== null) held = seq;
+        if (hold && r.ok && seq !== null) held = seq;
         resolve(r);
       };
       off = io.subscribe(IMPORT_CHANNEL, (p) => {
@@ -254,10 +281,10 @@ export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): K
         if (replied) finish(r, m.seq);
       });
       void io.send(cmd, {}, IMPORT_REPLY_MS).then((reply) => {
-        if (!reply.ok) { finish({ ok: false, error: reply.detail || "refused by the app" }, null); return; }
+        if (!reply.ok) { finish(refused(reply.detail || "refused by the app"), null); return; }
         replied = true;
         if (got) finish(got.r, got.seq);
-        else if (waitMs !== null) timer = setTimeout(() => finish({ ok: false, error: PICTURE_LATE }, null), waitMs);
+        else timer = setTimeout(() => finish(late, null), waitMs);
       });
     });
   }
@@ -276,10 +303,13 @@ export function realBackend(io: KeysIo, onState?: (v: KeysStateView) => void): K
       onState?.(v.value);
       return v.value.stored;
     },
-    capture: () => ask(CAPTURE_CMD, (m) => (m.kind === "picture" && m.source === "game" ? m.picture : null), PICTURE_WAIT_MS),
-    importFile: () => ask(IMPORT_FILE_CMD, (m) => (m.kind === "picture" && m.source === "file" ? m.picture
-      : m.kind === "cancelled" ? { ok: false, cancelled: true }
-        : m.kind === "refused" && m.source === "file" ? { ok: false, error: m.error } : null), null),
+    capture: () => ask<PictureResult>(CAPTURE_CMD, (m) => (m.kind === "picture" && m.source === "game" ? m.picture : null),
+      PICTURE_WAIT_MS, (error) => ({ ok: false, error }), { ok: false, error: PICTURE_LATE }, true),
+    scan: () => {
+      const mine = held;
+      return ask<ScanOutcome>(SCAN_CMD, (m) => (m.kind === "scan" && m.picture === mine ? m.scan : null), SCAN_WAIT_MS,
+        () => ({ ok: false, notice: SCAN_FAILED }), { ok: false, notice: SCAN_FAILED }, false);
+    },
     drop() {
       held = null;
       void io.send(IMPORT_DROP_CMD, {}, IMPORT_REPLY_MS);

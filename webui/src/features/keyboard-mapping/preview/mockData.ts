@@ -8,7 +8,7 @@ import { type KeyDraft, type KeyRules, type StoredKeys, draftOf } from "../state
 import { MOCK_CATALOG } from "./mockCatalog";
 import { KEYS } from "../state/keyboardLayout";
 import type { ScanCell } from "../state/keysImport";
-import type { KeysBackend, KeysPageData, PictureResult } from "../state/keysPage";
+import type { KeysBackend, KeysPageData, PictureResult, ScanOutcome } from "../state/keysPage";
 import { type Received, type SaveArgs, type WireLayout, encodeItems, parseSaveArgs } from "../state/wire";
 import { type ReadBack, type SaveReply, nextRev } from "../state/saveKeys";
 
@@ -153,33 +153,34 @@ export function mockReply(args: SaveArgs, mode: MockSave, stored: StoredKeys, r:
 }
 
 // ------------------------------------------------------------------------------------------------ mock pictures
-export type MockPicture = "ok" | "other-scale" | "refused";
-/** two of the bot's refusal reasons, as Python sends them (C-7 contract) */
+/** the mock game picture's outcome (INV-67: the game window is the only source): suggestions, or Level 1 with a reason */
+export type MockPicture = "ok" | "not-found";
+/** one of the bot's refusal reasons, as Python sends it (C-7 contract) */
 export const GAME_NOT_CONNECTED = "the bot has no current game picture";
-export const FILE_REFUSED = "not a PNG, JPEG or BMP picture";
-export const OTHER_SCALE = "Suggestions need a screenshot at the game's normal size.";
-/** the bot's Level 1 notice in this version (C-7 contract) */
+/** the bot's Level 1 notices (msbot/ui/keys_commands.py NOTICE / SCAN_NOTICES): no suggestions for this client yet; the
+    window not found */
 export const LEVEL1_NOTICE = "Automatic suggestions are not available yet. Choose each key's item yourself while you look at the picture.";
-/** the labels as Python words them (C-7 contract: never a file name or path) */
+export const NOT_FOUND_NOTICE = "The key settings window was not found in the picture. Open it in the game, keep it fully visible and uncovered, and take the picture again - or choose each key's item yourself.";
+/** the label as Python words it (C-7 contract) */
 export const MOCK_GAME_LABEL = "Game window, 14:05:09 (mock picture)";
-export const mockFileLabel = (w: number, h: number) => `Screenshot file, ${w} x ${h} (mock picture)`;
 
-/** a mock picture: no image (the preview's frame shows its stand-in, preview/MockPicture.tsx) */
-export function mockPicture(source: "game" | "file", page: KeysPageData, file: MockPicture): PictureResult {
-  if (source === "game") {
-    return page.connected ? { ok: true, label: MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: MOCK_SCAN, notice: null }
-      : { ok: false, error: GAME_NOT_CONNECTED };
-  }
-  if (file === "refused") return { ok: false, error: FILE_REFUSED };
-  if (file === "other-scale") return { ok: true, label: mockFileLabel(1600, 1200), image: null, width: 1600, height: 1200, cells: null, notice: OTHER_SCALE };
-  return { ok: true, label: mockFileLabel(800, 600), image: null, width: 800, height: 600, cells: MOCK_SCAN, notice: null };
+/** a mock picture: no image (the preview's frame shows its stand-in, preview/MockPicture.tsx); scannable where the page
+    offers suggestions */
+export function mockPicture(page: KeysPageData): PictureResult {
+  if (!page.connected) return { ok: false, error: GAME_NOT_CONNECTED };
+  return { ok: true, label: MOCK_GAME_LABEL, image: null, width: 800, height: 600, suggestions: page.suggestions,
+    notice: page.suggestions ? null : LEVEL1_NOTICE };
 }
+
+/** the mock scan of that picture: the mock cells, or the window not found */
+export const mockScan = (mode: MockPicture): ScanOutcome =>
+  (mode === "not-found" ? { ok: false, notice: NOT_FOUND_NOTICE } : { ok: true, cells: MOCK_SCAN });
 
 const wait = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
 
 /** The interactive mock: Save answers after a short wait (no answer: after the page's whole timeout, 10 s); the outcomes
-    are chosen in the preview header. No file dialog opens: "Open a screenshot file..." returns a mock picture. */
-export function createMockBackend(opts: { save: () => MockSave; file: () => MockPicture; page: () => KeysPageData }, initial: StoredKeys): KeysBackend {
+    are chosen in the preview header. "Use the game window now" returns a mock picture. */
+export function createMockBackend(opts: { save: () => MockSave; picture: () => MockPicture; page: () => KeysPageData }, initial: StoredKeys): KeysBackend {
   let stored: StoredKeys | null = initial;
   let next: StoredKeys | null = initial;
   return {
@@ -193,8 +194,8 @@ export function createMockBackend(opts: { save: () => MockSave; file: () => Mock
       return r.reply;
     },
     async state(timeoutMs) { const r = next; await wait(r === null ? timeoutMs : 400); next = stored; return r; },
-    async capture() { await wait(500); return mockPicture("game", opts.page(), opts.file()); },
-    async importFile() { await wait(500); return mockPicture("file", opts.page(), opts.file()); },
+    async capture() { await wait(500); return mockPicture(opts.page()); },
+    async scan() { await wait(700); return mockScan(opts.picture()); },
     drop() { /* the mock holds no picture */ },
     cleared() { return () => undefined; },   // the mock never clears one
   };

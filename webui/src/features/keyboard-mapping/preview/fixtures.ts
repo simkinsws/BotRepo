@@ -1,7 +1,7 @@
 /* PREVIEW ONLY: the named preview states of spec revision 3.3, 7.7 (page, save, import), plus the item picker, the
    role-key dialog and the wizard's Keys step. Each state is built from the mock data through the page's own reducer and
    the same save classification the page uses, so a preview shows what the page would show. URL: ?state=<name>
-   (optional &save=<mock reply> and &file=<mock picture> for the interactive Save and import). `save-earlier-landed`
+   (optional &save=<mock reply> and &picture=<mock game picture> for the interactive Save and import). `save-earlier-landed`
    (5.5's revision refusal whose check finds the page's own earlier save) is an addition beyond 7.7's list. */
 import { keptDraft } from "../state/characterKeys";
 import { type KeysAction, type KeysPageState, initialKeysState, keysReducer } from "../state/keysPage";
@@ -14,7 +14,7 @@ export const PAGE_STATES = ["loading", "no-character-profile", "per-map-keys", "
   "capability-off", "no-map"] as const;
 export const SAVE_STATES = ["saving", "save-verified", "save-unverified", "save-refused", "save-not-saved", "save-checking",
   "save-no-answer", "changed-elsewhere", "save-earlier-landed"] as const;
-export const IMPORT_STATES = ["import-source", "import-game-not-connected", "import-file-refused", "import-level1", "import-review",
+export const IMPORT_STATES = ["import-source", "import-game-not-connected", "import-level1", "import-review",
   "import-suggestions-unavailable"] as const;
 export const EXTRA_STATES = ["item-picker", "role-key-dialog", "wizard-keys", "wizard-next-unsaved"] as const;
 export const PREVIEW_STATES = [...PAGE_STATES, ...SAVE_STATES, ...IMPORT_STATES, ...EXTRA_STATES] as const;
@@ -27,7 +27,7 @@ export interface PreviewFixture {
   /** the wizard's "Next" question is open */
   confirmNext: boolean;
   save: M.MockSave;
-  file: M.MockPicture;
+  picture: M.MockPicture;
 }
 
 const run = (s: KeysPageState, ...actions: KeysAction[]): KeysPageState => actions.reduce(keysReducer, s);
@@ -99,7 +99,6 @@ function build(name: PreviewStateName): KeysPageState {
     case "import-source": return run(start(), { type: "import/open" });
     case "import-game-not-connected":
       return run(start({ ...page, connected: false }), { type: "import/open" }, { type: "import/error", source: "game", error: M.GAME_NOT_CONNECTED });
-    case "import-file-refused": return run(start(), { type: "import/open" }, { type: "import/error", source: "file", error: M.FILE_REFUSED });
     case "import-level1":
       return run(start({ ...page, suggestions: false }), { type: "import/open" },
         { type: "import/picture", source: "game", label: M.MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: null, notice: M.LEVEL1_NOTICE },
@@ -110,7 +109,7 @@ function build(name: PreviewStateName): KeysPageState {
         { type: "import/picture", source: "game", label: M.MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: M.MOCK_SCAN, notice: null });
     case "import-suggestions-unavailable":
       return run(start(), { type: "import/open" },
-        { type: "import/picture", source: "file", label: M.mockFileLabel(1600, 1200), image: null, width: 1600, height: 1200, cells: null, notice: M.OTHER_SCALE });
+        { type: "import/picture", source: "game", label: M.MOCK_GAME_LABEL, image: null, width: 800, height: 600, cells: null, notice: M.NOT_FOUND_NOTICE });
     case "item-picker": return run(start(), { type: "select", code: "KeyA" }, { type: "picker/open", target: "draft", code: "KeyA" });
     case "role-key-dialog": return run(start(), { type: "select", code: "ControlLeft" }, { type: "dialog", dialog: { kind: "roleKey", role: "attack" } });
     case "wizard-keys":
@@ -125,6 +124,6 @@ export function previewFixture(search: string): PreviewFixture {
   const want = q.get("state");
   const name: PreviewStateName = isName(want) ? want : "saved-character";
   const save = M.MOCK_SAVES.some((m) => m.value === q.get("save")) ? (q.get("save") as M.MockSave) : "verified";
-  const file = (["ok", "other-scale", "refused"] as const).find((f) => f === q.get("file")) ?? "ok";
-  return { name, state: build(name), view: name.startsWith("wizard-") ? "wizard" : "page", confirmNext: name === "wizard-next-unsaved", save, file };
+  const picture = (["ok", "not-found"] as const).find((f) => f === q.get("picture")) ?? "ok";
+  return { name, state: build(name), view: name.startsWith("wizard-") ? "wizard" : "page", confirmNext: name === "wizard-next-unsaved", save, picture };
 }

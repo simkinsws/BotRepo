@@ -1,6 +1,6 @@
 """M3 (C-7 security review, 2026-12-10): every farm start asks the React shell's start veto (FarmPanel.start_blocked =
 ReactShell.farm_blocked: the account gate, then each extension's farm_start_blocked() - the account, an update install,
-the keys file dialog - or a calibration / Monster Wizard screen) where the start actually begins:
+a running key scan (C-9; the keys file dialog until INV-67) - or a calibration / Monster Wizard screen) where the start actually begins:
 - the top of the start chain, which the deferred S1 start after the R-B8 preparation's wait also enters (before M3 it
   ran start_farm() directly and skipped every veto);
 - again after each confirmation (the question runs in a nested event loop: the account may change meanwhile), in the
@@ -52,12 +52,12 @@ class Veto:
         elif which == "update":
             self.update.farm_start_blocked = lambda: UC.FARM_BLOCKED["installing"]
         elif which == "keys":
-            self.keys.farm_start_blocked = lambda: KC.DIALOG_BLOCK
+            self.keys.farm_start_blocked = lambda: KC.SCANNING
         elif which == "calibration":
             self.screens.calib = SimpleNamespace(controller=self.controller)
 
 
-TEXTS = {"account": ACCOUNT, "update": UC.FARM_BLOCKED["installing"], "keys": KC.DIALOG_BLOCK, "calibration": CALIB}
+TEXTS = {"account": ACCOUNT, "update": UC.FARM_BLOCKED["installing"], "keys": KC.SCANNING, "calibration": CALIB}
 
 
 class TestSmartPatrolStart(_Prep):
@@ -69,7 +69,7 @@ class TestSmartPatrolStart(_Prep):
 
     def deferred(self, which):
         """The M3 finding: a Start waits for the R-B8 preparation; meanwhile a screen opens (or the account / an update /
-        the keys file dialog refuses); when the preparation ends, start_farm runs again from the top - and is refused
+        a running key scan refuses); when the preparation ends, start_farm runs again from the top - and is refused
         there with the veto's text: no guard, question, verification, keyboard, F12, R-B8 or run."""
         w, f = self.prepared(gate=self.gate)
         v = self.veto(w)

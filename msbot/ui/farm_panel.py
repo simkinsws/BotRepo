@@ -23,7 +23,7 @@ disarmed -> lab verification ended -> F12 stopped -> R-B8 stopped -> monster sea
 thread (msbot.ui.rb8_prepare) and handed to the R-B8 step when it matches; a Start while it is still being prepared
 waits BEFORE every gate above (no UI block; Stop / F12 end the wait), then runs the whole chain, unchanged.
 M3 (C-7 security review, 2026-12-10): in the React shell, every start - the deferred one after that wait included - first
-asks the shell's start veto (start_blocked: the account, an update install, the keys file dialog, a calibration /
+asks the shell's start veto (start_blocked: the account, an update install, a keys scan in progress, a calibration /
 Monster Wizard screen) and asks it again after each confirmation; a refusal is shown and nothing is built or sent."""
 import logging
 import statistics

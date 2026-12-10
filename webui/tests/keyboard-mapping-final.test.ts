@@ -54,6 +54,15 @@ test("Import: every step's footer carries the app's shared EstopBar first (F12 n
   }
 });
 
+test("Import: the one remaining source fills the full width (owner, 2026-12-10); the rest of the source style unchanged", async () => {
+  const page = read("src/features/keyboard-mapping/styles/keyboardMapping.page.css");
+  assert.deepEqual(page.match(/^\.km-sources \{[^}]*\}$/gm), [".km-sources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }"]);
+  assert.equal(page.match(/km-sources/g)?.length, 1, "no other rule (or breakpoint) for the group");
+  const c = await cases();
+  const html = dec(c["import, source"]);
+  assert.equal(html.match(/class="km-source"/g)?.length, 1, "one source button in the group");
+});
+
 test("Import: the dialog reuses the shared control and command path (no new e-stop implementation, no command of its own)", async () => {
   const src = read("src/features/keyboard-mapping/dialogs/ImportDialog.tsx");
   assert.match(src, /^import \{ EstopBar, useCtl \} from "@\/components\/controls";$/m);

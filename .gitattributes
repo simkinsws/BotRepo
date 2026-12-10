@@ -10,3 +10,5 @@ msbot/native/rb8_norm2.dll binary
 msbot/native/rb8_norm2.c -text
 msbot/native/test_native.c -text
 msbot/native/build.cmd text eol=crlf
+# Keyboard Mapping scan data (C-9): identified by SHA-256 - keep the bytes exactly as committed.
+msbot/assets/keys/scan/cosmic/** -text

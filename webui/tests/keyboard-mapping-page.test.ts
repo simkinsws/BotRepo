@@ -1,6 +1,6 @@
 /* Keyboard Mapping, one-page PREVIEW states (spec revision 3, 7.7): every named state builds through the page's own
    reducer and save classification and shows what its name says; and the one-page editor has no file input, no drop
-   zone and no bridge call (the screenshot file is opened by Python in the design, 9.4). Run: npm test. */
+   zone and no bridge call (INV-67: the game window is the only picture source). Run: npm test. */
 import "./keyboard-mapping.resolve.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -30,7 +30,7 @@ test("every state named in spec 7.7 (3.3) exists in the preview, plus the picker
   assert.deepEqual([c.errors, c.advisories.map((p) => p.code)], [[], ["attack-on-skill"]]);
   const rc = fx("role-conflict").state;
   assert.deepEqual(K.checkDraft(rc.draft, rc.page.rules, rc.received.catalog).errors.map((p) => p.code).sort(), ["attack-label", "role-conflict"]);
-  assert.deepEqual([...X.IMPORT_STATES], ["import-source", "import-game-not-connected", "import-file-refused", "import-level1", "import-review",
+  assert.deepEqual([...X.IMPORT_STATES], ["import-source", "import-game-not-connected", "import-level1", "import-review",
     "import-suggestions-unavailable"]);
   for (const n of X.PREVIEW_STATES) assert.equal(fx(n).name, n);
   assert.equal(X.previewFixture("?state=nonsense").name, "saved-character");
@@ -104,7 +104,6 @@ test("save states: each is the page's own classification of one mock reply", () 
 test("import states: the source step, its errors, Level 1 and the review", () => {
   assert.equal(fx("import-source").state.importing?.step, "source");
   assert.equal(fx("import-game-not-connected").state.importing?.error?.source, "game");
-  assert.equal(fx("import-file-refused").state.importing?.error?.source, "file");
   const l1 = fx("import-level1").state.importing!;
   assert.equal(l1.step, "level1");
   assert.equal(l1.review, null);
@@ -115,7 +114,7 @@ test("import states: the source step, its errors, Level 1 and the review", () =>
   assert.ok(rv.review!.roles.every((x) => !x.use));
   const su = fx("import-suggestions-unavailable").state.importing!;
   assert.equal(su.step, "level1");
-  assert.ok(su.notice && /normal size/.test(su.notice));
+  assert.ok(su.notice && /window was not found/.test(su.notice));
 });
 
 test("extras: the picker, the role-key dialog and the wizard Keys step", () => {

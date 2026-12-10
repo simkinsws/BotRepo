@@ -31,7 +31,8 @@ export interface KeysPageData {
   profile: boolean;
   /** rev 0: the maps whose saved keys differ (spec 6.2) */
   differing: { map: string; keys: string }[];
-  /** Level 2 suggestions are available (the coverage gate passed, 9.3) */
+  /** Level 2: the bot has scan reference data for this game client (keys.state `suggestions`); the picture is then
+      scanned (keys.scan) and its suggestions reviewed. Never a claim that the D-4 accuracy gate passed. */
   suggestions: boolean;
 }
 
@@ -39,8 +40,9 @@ export interface KeysPageData {
     cannot open (review MAJOR-1). The app's real backend offers Import since C-7. */
 export const IMPORT_UNAVAILABLE = "Import from the game is not available in this version yet. Label your keys on the keyboard instead.";
 
-/** what the page needs from the bot (keys.save / keys.state / keys.capture / keys.import_file / keys.import_drop and the
-    `keys_import` push; keys.scan is C-9); the preview passes a mock */
+/** what the page needs from the bot (keys.save / keys.state / keys.capture / keys.scan / keys.import_drop and the
+    `keys_import` push). INV-67 (owner, 2026-12-10): the customer From file source is removed; the game window is the
+    only picture source. The preview passes a mock. */
 export interface KeysBackend {
   /** "Import from game..." works with this backend; false: the button is disabled with IMPORT_UNAVAILABLE and the import
       dialog cannot open */
@@ -51,9 +53,9 @@ export interface KeysBackend {
   state(timeoutMs: number): Promise<StoredKeys | null>;
   /** "Use the game window now": the picture the bot holds (keys.capture) */
   capture(): Promise<PictureResult>;
-  /** "Open a screenshot file...": Python opens its own Open dialog (keys.import_file; the page has no file input); no
-      time limit: it settles when the bot says what the dialog gave (a picture, cancelled or refused) */
-  importFile(): Promise<PictureResult>;
+  /** C-9: automatic suggestions for the picture capture() gave (keys.scan). Without it: Level 1 only. Never applies
+      anything: the page shows the review and the user confirms. */
+  scan?(): Promise<ScanOutcome>;
   /** drop the held picture (keys.import_drop): the import dialog closed (Cancel, Apply, its own close) or the editor
       left */
   drop(): void;
@@ -63,14 +65,17 @@ export interface KeysBackend {
 }
 
 /** ok: the picture to show. `image` is the display copy (a PNG or JPEG data URL; null: the preview's mock holds no
-    picture), `width` / `height` the held picture's size; `cells` the scan (Level 2; always null from the real backend,
-    C-9). */
+    picture), `width` / `height` the held picture's size; `suggestions`: the bot can scan this picture (keys.scan);
+    `notice`: why there are none (Level 1). */
 export type PictureResult =
-  | { ok: true; label: string; image: string | null; width: number; height: number; cells: ScanCell[] | null; notice: string | null }
-  | { ok: false; error: string }
-  | { ok: false; cancelled: true };
+  | { ok: true; label: string; image: string | null; width: number; height: number; suggestions: boolean; notice: string | null }
+  | { ok: false; error: string };
 
-export type ImportSource = "game" | "file";
+/** keys.scan's result: the cells for the review, or (Level 1) why there are none */
+export type ScanOutcome = { ok: true; cells: ScanCell[] } | { ok: false; notice: string };
+
+/** the one picture source: the game window (INV-67: no file source) */
+export type ImportSource = "game";
 
 /** the picture the dialog shows */
 export interface ImportPicture { source: ImportSource; label: string; image: string | null; width: number; height: number }
@@ -85,7 +90,8 @@ export const clearedText = (reason: string): string =>
 
 export interface ImportState {
   step: "source" | "level1" | "review";
-  busy: ImportSource | null;
+  /** a picture is being taken (its source), or the held one scanned ("scan") */
+  busy: ImportSource | "scan" | null;
   error: { source: ImportSource; text: string } | null;
   /** the bot cleared the picture that was shown: why (clearedText); the dialog is back at "Choose the picture" */
   cleared: string | null;
@@ -146,6 +152,7 @@ export type KeysAction =
   | { type: "load"; saved: StoredKeys }
   | { type: "import/open" }
   | { type: "import/busy"; source: ImportSource }
+  | { type: "import/scanning" }
   | { type: "import/error"; source: ImportSource; error: string }
   | { type: "import/idle" }
   | { type: "import/picture"; source: ImportSource; label: string; image: string | null; width: number; height: number;
@@ -241,6 +248,7 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
     case "load": return { ...s, saved: a.saved, draft: draftOf(a.saved), save: { phase: "idle" }, picker: null };
     case "import/open": return canEdit(s) && s.importAvailable ? { ...s, importing: newImport(), picker: null } : s;
     case "import/busy": return s.importing ? { ...s, importing: { ...s.importing, busy: a.source, error: null, cleared: null } } : s;
+    case "import/scanning": return s.importing?.busy ? { ...s, importing: { ...s.importing, busy: "scan" } } : s;
     case "import/idle": return s.importing ? { ...s, importing: { ...s.importing, busy: null } } : s;
     case "import/error":
       return s.importing ? { ...s, importing: { ...s.importing, busy: null, cleared: null, error: { source: a.source, text: a.error } } } : s;
@@ -258,10 +266,10 @@ export function keysReducer(s: KeysPageState, a: KeysAction): KeysPageState {
     // the bot no longer holds the picture shown (and the page drops its copy): back to "Choose the picture" with the
     // reason. Review M4 (lead decision): the user's Level 1 picks and the selected key are KEPT for the next picture; only
     // the picture, the review and the step go. Nothing is applied: the draft is unchanged. Without a picture shown there
-    // is nothing to clear.
+    // is nothing to clear - except the one being scanned (C-9): its scan's answer is then never shown.
     case "import/cleared": {
       const im = s.importing;
-      if (!im?.picture) return s;
+      if (!im?.picture && im?.busy !== "scan") return s;
       const level1 = im.step === "level1";
       return { ...s, picker: null, importing: { ...newImport(), cleared: clearedText(a.reason),
         items: level1 ? im.items : {}, selected: level1 ? im.selected : null, kept: level1 } };

@@ -23,8 +23,25 @@ Rules (owner decisions 2026-12-09; lead brief C-6):
 - Items of another client in the previous catalog are carried over untouched; a new id that collides is an error.
 - The catalog version items.N is bumped only when the item list changes; the pack version icons.N only when its icon
   table changes. Both record the client and the data they were built from.
-- The pack folder holds pack.json and ONLY the PNGs the offered items name, copied byte for byte (SHA-256 and PNG size
-  checked against the source pack); other files in that one folder are removed.
+- The pack folder holds pack.json and ONLY the PNGs the offered items and their aliases name, copied byte for byte
+  (SHA-256 and PNG size checked against the source pack); other files in that one folder are removed.
+- Consolidation (owner, 2026-12-10, catalog cleanup): offered items of this client with the SAME customer-facing
+  label - name (letter case and extra spaces ignored), kind, suggestion and classification certainty all equal - AND
+  evidence that they are the same thing are ONE entry. The evidence (same_item), for every pair of a group: an
+  identical picture (the source pack's SHA-256: several jobs' "Haste", every 4th job's "Maple Warrior", two item ids
+  named "White Potion"), or a Cygnus skill and the same-named skill of the Explorer class it mirrors (the game's job
+  numbers: Night Walker 14xx / thief 4xx "Lucky Seven"). The lowest n stays offered (the canonical entry); every other
+  one is kept with its n, id, source, art and job, marked retired, with `alias_of` naming the canonical id. Saved keys
+  and Import resolve an alias to its canonical entry. A provisional retired item with exactly one live entry of its
+  name, kind and suggestion becomes its alias too. Never merged: different names (even with identical icons), another
+  kind or suggestion ("Russellon's Potion" potion / other), a certain with an uncertain classification, another
+  client's items, and same-named items without that evidence (the Sniper's and the Arch Mage's "Blizzard", the two
+  "Element Composition", Wind Archer / Dawn Warrior "Final Attack", the pirate's "Double Shot", two "Fried Chicken"):
+  they stay separate entries, told apart by job.
+- Known limitation (catalog cleanup review MINOR-1): if a later source catalog drops a canonical entry, it is retired
+  without an alias, so keys saved with it show "no longer available" even when a same-named entry remains. That is the
+  safe result: a retired item has no picture, and aliasing it by name alone could pick a different item (Blizzard).
+  Re-check saved-key continuity whenever the source catalog changes.
 """
 import argparse
 import hashlib
@@ -111,7 +128,7 @@ def refresh(x, e, client):
     x = dict(x, name=e["name"], kind=e["product_kind"], suggests=e.get("suggests"), retired=False, source=e["key"],
              art=f"{client}/{e['icon_key']}")
     job = e.get("job")
-    x.pop("job", None); x.pop("confirmed", None)
+    x.pop("job", None); x.pop("confirmed", None); x.pop("alias_of", None)      # consolidate() decides aliases again
     if isinstance(job, dict) and isinstance(job.get("book"), str) and job["book"].strip():
         x["job"] = job["book"]
     if e.get("confidence") != "certain":
@@ -121,8 +138,102 @@ def refresh(x, e, client):
 
 def retire(x):
     x = dict(x, retired=True)
-    x.pop("art", None)
+    x.pop("art", None); x.pop("alias_of", None)
     return x
+
+
+def name_key(name):
+    """A name as the customer reads it: letter case and runs of white space do not make another name ("Triple Throw" /
+    "Triple throw" in the game's data); the same rule as the D-4 harness's name matching (tools/km_scan_eval.norm)."""
+    return re.sub(r"\s+", " ", name).strip().casefold()
+
+
+def label(x):
+    """The customer-facing label of an item: equal labels are one entry (consolidate)."""
+    return (name_key(x["name"]), x["kind"], x.get("suggests"), x.get("confirmed", True))
+
+
+def picture(x, icons, client):
+    """The SHA-256 of an item's icon in the source pack (the same bytes = the same picture), or None."""
+    art = x.get("art")
+    r = icons.get(art[len(client) + 1:]) if isinstance(art, str) and art.startswith(client + "/") else None
+    return r.get("sha256") if isinstance(r, dict) else None
+
+
+def class_line(x):
+    """(family, class line) of a skill from its game id (job = id // 10000, the client's job numbers): Cygnus jobs
+    1100-1599 by line (1 warrior, 2 magician, 3 bowman, 4 thief, 5 pirate), and the Explorer jobs a Cygnus line mirrors:
+    the line's 1st job (L00) and its FIRST branch (L10-L12: Fighter, F/P, Hunter, Assassin, Brawler). None for anything
+    else (other Explorer branches, beginner jobs, Aran, items)."""
+    s = x.get("source") or ""
+    if not s.startswith("skill/") or not s[6:].isdigit():
+        return None
+    j = int(s[6:]) // 10000
+    if 100 <= j < 600 and (j % 100 == 0 or 10 <= j % 100 <= 12):
+        return ("explorer", j // 100)
+    if 1100 <= j < 1600:
+        return ("cygnus", (j // 100) % 10)
+    return None
+
+
+def same_item(a, b, icons, client):
+    """Evidence that two items of one label are the same thing: an identical picture, or a Cygnus skill and the
+    Explorer skill of the class line it mirrors."""
+    pa = picture(a, icons, client)
+    if pa is not None and pa == picture(b, icons, client):
+        return "picture"
+    la, lb = class_line(a), class_line(b)
+    if la and lb and {la[0], lb[0]} == {"explorer", "cygnus"} and la[1] == lb[1]:
+        return "counterpart"
+    return None
+
+
+def consolidate(items, client, icons):
+    """(items, rows): this client's offered items of one label are clustered in n order - an item joins the first
+    cluster whose EVERY member is the same item (same_item; never a chain through one member) - and each cluster becomes
+    one entry: the lowest n stays offered, the others are retired aliases that keep n, id, source, art and job
+    (`alias_of` = the canonical id). Then a provisional retired item (no source) whose name, kind and suggestion name
+    exactly one live entry becomes its alias. Other clients' items are never touched."""
+    items = [dict(x) for x in items]
+    groups = {}
+    for x in items:
+        if client in x["clients"] and not x.get("retired") and x.get("source"):
+            groups.setdefault((tuple(x["clients"]),) + label(x), []).append(x)
+    rows = []
+    for key, g in groups.items():
+        clusters = []
+        for x in sorted(g, key=lambda x: x["n"]):
+            c = next((c for c in clusters if all(same_item(x, y, icons, client) for y in c)), None)
+            if c is None:
+                clusters.append([x])
+            else:
+                c.append(x)
+        for c in clusters:
+            if len(c) < 2:
+                continue
+            for x in c[1:]:
+                x["retired"], x["alias_of"] = True, c[0]["id"]
+            rows.append({"canonical": c[0]["id"], "name": c[0]["name"], "kind": c[0]["kind"],
+                         "aliases": [x["id"] for x in c[1:]], "jobs": [x.get("job") for x in c],
+                         "evidence": [same_item(x, c[0], icons, client) for x in c[1:]]})
+        if len(clusters) > 1:
+            rows.append({"kept_apart": [[x["id"] for x in c] for c in clusters], "name": g[0]["name"],
+                         "kind": g[0]["kind"], "jobs": [[x.get("job") for x in c] for c in clusters]})
+    live = {}
+    for x in items:
+        if client in x["clients"] and not x.get("retired"):
+            live.setdefault((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests"),
+                             x.get("confirmed", True)), []).append(x)
+    for x in items:
+        if (client in x["clients"] and x.get("retired") and not x.get("source") and not x.get("alias_of")
+                and x["id"] not in GENERIC_IDS):
+            same = live.get((tuple(x["clients"]), name_key(x["name"]), x["kind"], x.get("suggests"),
+                             x.get("confirmed", True)), [])
+            if len(same) == 1:
+                x["alias_of"] = same[0]["id"]
+                rows.append({"canonical": same[0]["id"], "name": x["name"], "kind": x["kind"], "aliases": [x["id"]],
+                             "jobs": [], "provisional": True})
+    return items, rows
 
 
 def build_items(prev_items, offered, client):
@@ -179,13 +290,13 @@ def build_items(prev_items, offered, client):
 
 
 def check_icons(items, src_pack, pack_dir, client):
-    """{key: (bytes, record)} of every offered item's art from the source pack, each checked."""
+    """{key: (bytes, record)} of every offered item's and alias's art from the source pack, each checked."""
     out = {}
     icons = src_pack.get("icons")
     if not isinstance(icons, dict):
         raise ExportError("the source pack has no icon table")
     for x in items:
-        if x.get("retired") or not x.get("art"):
+        if (x.get("retired") and not x.get("alias_of")) or not x.get("art"):
             continue
         key = x["art"][len(client) + 1:]
         r = icons.get(key)
@@ -204,7 +315,8 @@ def check_icons(items, src_pack, pack_dir, client):
     return out
 
 
-FIELDS = ("n", "id", "name", "kind", "icon", "suggests", "clients", "retired", "source", "art", "job", "confirmed")
+FIELDS = ("n", "id", "name", "kind", "icon", "suggests", "clients", "retired", "source", "art", "job", "confirmed",
+          "alias_of")
 
 
 def dump_catalog(doc):
@@ -236,6 +348,7 @@ def plan(args):
     prev = load_json(prev_path) if prev_path.exists() else {"version": "items.0", "items": []}
     offered, excluded = offered_entries(src)
     items, rows = build_items(prev.get("items", []), offered, client)
+    items, merged = consolidate(items, client, src_pack.get("icons") if isinstance(src_pack.get("icons"), dict) else {})
     icons = check_icons(items, src_pack, pack_dir, client)
     for x in items:                                          # every offered art key is in this pack
         if not x.get("retired") and x.get("art") and x["art"].split("/", 1)[0] == client:
@@ -275,6 +388,8 @@ def plan(args):
         "offered_by_source": count(lambda x: x.get("source", "generic/").split("/")[0]),
         "unconfirmed": sum(1 for x in active if x.get("confirmed") is False),
         "with_art": sum(1 for x in active if x.get("art")), "retired": sum(1 for x in items if x.get("retired")),
+        "aliases": sum(1 for x in items if x.get("alias_of")),
+        "consolidated": [r for r in merged if "kept_apart" not in r], "kept_apart": [r for r in merged if "kept_apart" in r],
         "new_n": [min((x["n"] for x in items if x["n"] > max([y["n"] for y in prev.get("items", [])], default=0)),
                       default=None), max(x["n"] for x in items)],
         "icon_files": len(icons), "icon_bytes": sum(len(d) for d, _ in icons.values()),

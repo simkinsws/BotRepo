@@ -476,7 +476,7 @@ span.km-role__key { cursor: default; }
 .km-import .km-meta { margin: 0; line-height: 1.4; }
 .km-import .km-isteps { margin: 0; }
 /* the two picture sources: two large, clearly different targets side by side (own icon, title, one-line description) */
-.km-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.km-sources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .km-source {
   display: flex;
   align-items: center;
