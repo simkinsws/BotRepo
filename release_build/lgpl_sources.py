@@ -279,7 +279,8 @@ def fetch(dest, opener=_open, out=print, sources=SOURCES):
         elif md5 and file_digests(target)[1] != md5:
             raise SourceError(f"{s.archive}: does not match the MD5 in {s.md5sums}")
         out(f"verified {s.archive}")
-    (dest / "SHA256SUMS.txt").write_text("".join(f"{s.sha256}  {s.archive}\n" for s in sources), encoding="utf-8")
+    (dest / "SHA256SUMS.txt").write_text("".join(f"{s.sha256}  {s.archive}\n" for s in sources), encoding="utf-8",
+                                         newline="\n")      # LF: sha256sum -c reads a CR as part of the file name
     (dest / "README.txt").write_text(readme(sources), encoding="utf-8")
     return dest
 

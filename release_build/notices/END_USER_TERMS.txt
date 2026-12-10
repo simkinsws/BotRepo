@@ -1,12 +1,14 @@
 DRAFT - NOT FOR DISTRIBUTION
 
-MS Farm Bot - END-USER TERMS (DRAFT for the owner's and a lawyer's review; not legal advice)
+MS Farm Bot - END-USER TERMS (FINAL CANDIDATE for the owner's approval; not legal advice)
 
-[Review notes, to be removed with the DRAFT line: the owner fills in every <PLACEHOLDER>, chooses the governing law
-and has the text reviewed. A distributable installer is refused while the first line says DRAFT
-(release_build/licenses.py, installer.iss; decision END_USER_TERMS_DECISION in release_build/decisions.py). Section 4
-must be checked against Microsoft's current terms for Visual C++ Distributable Code. Sections 3 and 4 must stay
-compatible: nothing may restrict the rights the LGPL gives.]
+[Review notes, removed together with the DRAFT line when the owner approves this text and records
+END_USER_TERMS_DECISION in release_build/decisions.py. Until then the licence check and installer.iss refuse a
+distributable installer. Left for the owner: <EFFECTIVE_DATE> (set on the release day), <OWNER_NAME>, <CONTACT> and
+<GOVERNING_LAW>. Section 9's cap is a proposal. Sections 3 and 4 must stay compatible: nothing may restrict the rights
+the LGPL gives. Section 4 states the four restrictions that Python's Windows build lists
+(its LICENSE.txt) and was compared with Microsoft's current Visual Studio 2022 terms (2026-12-10). A lawyer's review is
+recommended before publication.]
 
 Effective date: <EFFECTIVE_DATE>
 
@@ -50,18 +52,25 @@ there and may lead to the suspension or loss of your game account; we are not re
 only where you are allowed to.
 
 6. PRIVACY
+This section is the Program's privacy notice.
 - The Program reads the game window's picture on your computer to work. It does not save screen recordings, frames or
-  screenshots to disk, and does not send them to us.
+  screenshots to disk, and does not send them to us. The only pictures it saves are the small calibration pictures you
+  choose to save in it (for example your character's head or name tag, or a monster); they stay on your computer. A
+  picture you use to import your key settings is kept in memory only and is never saved.
 - Our account service stores your email address, your account identifier, when your trial started and your account
   role. Your password is handled by the account service (Firebase Authentication); the Program does not store it.
 - On your computer, the Program keeps your sign-in (a renewal token, your account identifier and your email address)
   encrypted for your Windows user, and its settings and calibrations in your Windows user's application data folder.
-- The Program connects to the account service to sign you in and to check your trial. <PRIVACY_CONTACT> answers
-  questions and requests about your data. <PRIVACY_POLICY_REFERENCE>
+- The Program connects to the account service to sign you in and to check your trial, and to GitHub (github.com) to
+  check for and download updates. These services receive the usual connection data, such as your IP address, under
+  their own terms.
+- If you turn on phone alerts, the Program sends a short fixed alert text to the ntfy service (ntfy.sh) under the
+  channel name you choose. Anyone who knows that channel name can read the alert.
+- Questions and requests about your data: <CONTACT>.
 
 7. UPDATES
-The Program can tell you about updates. An update is installed only after you confirm it. These terms apply to updates
-unless an update comes with new terms.
+The Program can tell you about updates. An update is downloaded and installed only after you confirm it. These terms
+apply to updates unless an update comes with new terms.
 
 8. NO WARRANTY
 The Program is provided "as is" and "as available", without warranty of any kind, express or implied, including
@@ -71,7 +80,8 @@ promise that it works without errors or interruption, or that it suits any game 
 9. LIMITATION OF LIABILITY
 To the extent the law allows, we are not liable for any indirect, incidental, special or consequential damages, or for
 any loss of data, game items, game accounts or profits, arising from the Program or these terms. Our total liability
-is limited to <LIABILITY_CAP>. Nothing here limits liability that cannot be limited by law.
+is limited to the greater of the amount you paid us for the Program in the twelve months before the claim and 50 US
+dollars. Nothing here limits liability that cannot be limited by law.
 
 10. TERMINATION
 These terms apply until ended. You may end them at any time by uninstalling the Program. They end automatically if you

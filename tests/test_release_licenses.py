@@ -191,10 +191,15 @@ class TestPinnedTexts(unittest.TestCase):
                      "does not save screen recordings, frames or screenshots to disk",
                      "your email address, your account identifier, when your trial started and your account role",
                      "terms of service", "without warranty of any kind", "LIMITATION OF LIABILITY", "TERMINATION",
-                     "closed source"):
+                     "closed source", "This section is the Program's privacy notice",
+                     "kept in memory only and is never saved", "github.com", "ntfy.sh",
+                     "downloaded and installed only after you confirm it"):
             self.assertIn(fact, flat)
-        for ph in ("<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>", "<LIABILITY_CAP>"):
-            self.assertIn(ph, terms)
+        left = set(LIC.PLACEHOLDER.findall(terms))            # only the owner's facts are left while it is a DRAFT
+        if terms.split("\n")[0] == LIC.DRAFT_MARKER:
+            self.assertEqual(left, {"<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>"})
+        else:                                                   # approved: nothing left, no review notes
+            self.assertEqual(left, set()); self.assertNotIn("Review notes", terms)
         self.assertNotIn("reverse engineer", flat.split("3. THIRD-PARTY")[0])    # no reverse-engineering ban
 
     def test_the_source_offer_names_every_pinned_archive_and_both_ways(self):
@@ -694,8 +699,8 @@ class TestFetchAndCheck(unittest.TestCase):
         dest = SRC.fetch(self.t / "out", opener=net, out=lines.append, sources=self.sources)
         for s, d in zip(self.sources, self.data):
             self.assertEqual((dest / s.archive).read_bytes(), d)
-        self.assertEqual((dest / "SHA256SUMS.txt").read_text("utf-8"),
-                         "".join(f"{s.sha256}  {s.archive}\n" for s in self.sources))
+        self.assertEqual((dest / "SHA256SUMS.txt").read_bytes(),          # exact bytes, LF: sha256sum -c can read it
+                         "".join(f"{s.sha256}  {s.archive}\n" for s in self.sources).encode("utf-8"))
         self.assertIn(self.sources[0].sha256, (dest / "README.txt").read_text("utf-8"))
         self.assertEqual(sorted(p.name for p in dest.iterdir()),
                          sorted([s.archive for s in self.sources] + ["SHA256SUMS.txt", "README.txt"]))

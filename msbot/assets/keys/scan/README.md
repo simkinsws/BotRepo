@@ -22,11 +22,11 @@ mapping (Level 1) is unaffected.
 | `thresholds` | `anchor_score`, `anchor_margin`, `search_px`, `mask_alpha`, `min_pixels`, `found_score`, `found_margin`, `check_score`, `check_band`, `max_candidates`, `shortlist`, `empty_rms`, `diff_px`, `max_unexplained` (all PROVISIONAL) |
 
 GAME IMAGE (owner decisions O-3 / O-4, 2026-12-10): the anchor, the empty-cell reference and the label mask are cut
-from game screenshots of the authorized lab client. They are game images, for internal development and testing only.
+from game screenshots of the authorized lab client. They are game images.
 Owner Option A (2026-12-10): `release_build/bundle_manifest.py` takes `keys/scan/*/scan.json` and `keys/scan/*/*.png`
-(not this README) into the internal portable candidate, for internal testing only. They are listed under the GAME
-ASSETS gate in `release_build/decisions.py`: while `GAME_ASSET_DISTRIBUTION_DECISION` is open, every distributable build
-is refused (INV-46), and publication needs the owner's explicit release approval. `tests/test_key_scan.py` pins both.
+(not this README) into every build, first the internal portable candidate. They are listed under the GAME ASSETS
+gate in `release_build/decisions.py`: while `GAME_ASSET_DISTRIBUTION_DECISION` is open, every distributable build is
+refused (INV-46); publication also needs the owner's explicit release approval. `tests/test_key_scan.py` pins both.
 
 ## `cosmic/` (version `cosmic.1`, 2026-12-10)
 

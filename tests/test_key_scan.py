@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path, PurePosixPath
 
 import cv2
@@ -193,9 +194,9 @@ class TestData(_Tmp):
         self.assertEqual(d.count, KS.Count(19, 13, frozenset({"consume"})))
 
     def test_the_reference_data_is_bundled_only_under_the_game_asset_gate(self):
-        """GAME IMAGES (O-4, INV-46). Owner Option A (2026-12-10): the scan data is in the bundle for the INTERNAL
-        portable candidate only; a distributable build stays refused while GAME_ASSET_DISTRIBUTION_DECISION is open, and
-        the gate's text names this data. The README is not bundled."""
+        """GAME IMAGES (O-4, INV-46). Owner Option A (2026-12-10): the scan data is in the bundle; a distributable build
+        is refused while GAME_ASSET_DISTRIBUTION_DECISION is open (licenses.decision_problems), and the gate's text
+        names this data. The README is not bundled."""
         from release_build import bundle_manifest as BM
         from release_build import decisions as DEC
         entry = next(e for e in BM.ENTRIES if e.dest == "msbot/assets")
@@ -205,7 +206,10 @@ class TestData(_Tmp):
         self.assertFalse(any(PurePosixPath("keys/scan/README.md").full_match(p) for p in entry.include))
         self.assertIn("GAME_ASSET_DISTRIBUTION_DECISION", entry.why)
         self.assertIn("keys/scan/", entry.why)
-        self.assertIsNone(DEC.GAME_ASSET_DISTRIBUTION_DECISION)        # still closed: never distributed
+        self.assertIn("GAME_ASSET_DISTRIBUTION_DECISION", [n for n, _ in DEC.GATES])   # a distribution needs it
+        from release_build import licenses as LIC
+        with mock.patch.object(DEC, "GAME_ASSET_DISTRIBUTION_DECISION", None):        # open: refused
+            self.assertTrue(any("GAME_ASSET_DISTRIBUTION_DECISION is None" in p for p in LIC.decision_problems()))
         self.assertIn("msbot/assets/keys/scan/", DEC.__doc__)
         self.assertIn("keys/icons/*/*/*.png", entry.include)          # the item pictures themselves are C-6's
         readme = (ROOT / "msbot" / "assets" / "keys" / "scan" / "README.md").read_text(encoding="utf-8")
