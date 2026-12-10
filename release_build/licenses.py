@@ -37,6 +37,16 @@ app_folder_problems(app_dir) / package_problems(zip) check a build folder / an u
 at the root and LICENCES_FOLDER identical to the notices folder, file for file. copy_licences(app_dir) puts it into a
 build folder.
 
+DISTRIBUTION OF AN UPDATE PACKAGE (INV-46 / final candidate review MINOR-2, 2026-12-10): an update package goes to the
+public release repository, so it is a distribution. app_folder_distribution_problems(app_dir, version) /
+package_distribution_problems(zip, version) refuse it unless ALL of these hold, reusing the build's own checks rather
+than repeating them:
+  - every decision gate is recorded NOW (decision_problems(): the same list distributable_problems() refuses on);
+  - the build folder is a DISTRIBUTABLE build of that version: DISTRIBUTABLE_RECORD, which release_build/build.py
+    --distributable writes into the app folder only after every gate, the post-build bundle verification and the
+    bundle licence check passed (an internal or portable build never has it);
+  - its THIRD_PARTY_NOTICES.txt does not carry generate()'s NOT FOR DISTRIBUTION head (NOT_DISTRIBUTABLE_HEAD).
+
 THE CHECKS:
   - distributable_problems(report): before the build (release_build/build.py --distributable refuses while it lists
     anything): pinned texts, build-tool notices, Python, Qt / Chromium notices and the LGPL source manifest, the owner's
@@ -119,6 +129,8 @@ CHROMIUM_OF_WEBENGINE = {"6.12.1.140": "140.0.7339.264"}   # MEASURED qWebEngine
 HEADER = re.compile(r"^([A-Za-z0-9-]+) version:\s*(\S+)\s*$")
 REACT_NOTICES = "msbot/ui/web/THIRD_PARTY_NOTICES.txt"    # webui/scripts/third-party-notices.mjs; bundle-relative too
 LICENCES_FOLDER, NOTICES_FILE = "licenses", "THIRD_PARTY_NOTICES.txt"   # beside each version (installer.iss, updates)
+NOT_DISTRIBUTABLE_HEAD = "NOT FOR DISTRIBUTION: this build does not meet the licence requirements of a distributable build:"
+DISTRIBUTABLE_RECORD = "DISTRIBUTABLE_BUILD.txt"       # in the app folder of a --distributable build only (build.py)
 
 # Every bundled binary maps to the notices it needs (bundle-relative, lower case, PurePosixPath.full_match; first
 # match wins). Keys: a distribution name (its notice is generated), "lgpl" (LGPL-3.0 + GPL-3.0 texts), "qt" (lgpl + the
@@ -401,8 +413,7 @@ def generate(version, f08_recorded=None, distributions=None, build_tools=BUILD_T
             "metadata and the texts in release_build/notices. The program's own code is not covered by these notices.",
             ""]
     if problems:
-        head += ["NOT FOR DISTRIBUTION: this build does not meet the licence requirements of a distributable build:",
-                 *(f"  - {p}" for p in problems), ""]
+        head += [NOT_DISTRIBUTABLE_HEAD, *(f"  - {p}" for p in problems), ""]
     head += ["== Qt and the GNU LGPL",
              "  This program uses Qt 6, Qt for Python (PySide6, shiboken6) and Qt WebEngine (which contains Chromium)",
              "  under the GNU Lesser General Public License version 3 (LGPL-3.0). Qt is Copyright (C) The Qt Company",
@@ -458,9 +469,14 @@ def distributable_problems(report):
     out += list(report["python_notices"]) + list(report["qt_notices"]) + list(report["drafts"])
     out += [f"the notices of {t} are missing" for t in report["missing_extra"]]
     out += [f"{n} is in the runtime closure: it must never ship (GPLv3; F-08)" for n in report["forbidden"]]
-    out += [f"unrecorded user decision: {what} (release_build/decisions.py {name} is None)"
+    return out + decision_problems()
+
+
+def decision_problems():
+    """Every open user decision (decisions.open_gates()) as a problem text: the decision part of
+    distributable_problems(), and the update packager's check at packaging time ([] = all recorded)."""
+    return [f"unrecorded user decision: {what} (release_build/decisions.py {name} is None)"
             for name, what in decisions.open_gates()]
-    return out
 
 
 def _lower(rel):
@@ -566,6 +582,60 @@ def app_folder_problems(app_dir, notices_dir=None):
              for d in (root / NOTICES_FILE, root / LICENCES_FOLDER) for p in ([d] if d.is_file() else d.rglob("*"))
              if p.is_file()}
     return shipped_licence_problems(files, notices_dir)
+
+
+def distributable_record(version):
+    """The text of DISTRIBUTABLE_RECORD for a build of `version` (release_build/build.py --distributable writes it)."""
+    return (f"DISTRIBUTABLE build of MS Farm Bot {version}: release_build/build.py --distributable passed every "
+            "distribution gate, the bundle verification and the bundle licence check.\n")
+
+
+def shipped_distribution_problems(files, version):
+    """Why a build folder or an update package (`files` as shipped_licence_problems: root-relative path -> bytes or a
+    callable) must not be distributed as `version` ([] = it may): open decisions now (decision_problems()), no
+    DISTRIBUTABLE_RECORD of `version`, or THIRD_PARTY_NOTICES.txt marked NOT FOR DISTRIBUTION (module docstring)."""
+    def data(name):
+        v = files.get(name)
+        return v() if callable(v) else v
+
+    out = decision_problems()
+    record = data(DISTRIBUTABLE_RECORD)
+    if record is None:
+        out.append(f"{DISTRIBUTABLE_RECORD} is missing: this is not a distributable build. Only a build made with "
+                   "release_build/build.py --distributable, which passes every distribution gate, may be packaged")
+    elif record.replace(b"\r\n", b"\n") != distributable_record(version).encode("utf-8"):
+        out.append(f"{DISTRIBUTABLE_RECORD} is not the record of a distributable build of version {version}")
+    notices = data(NOTICES_FILE)
+    if notices is not None and NOT_DISTRIBUTABLE_HEAD.encode("utf-8") in notices:
+        out.append(f"{NOTICES_FILE} says NOT FOR DISTRIBUTION: the build did not meet the licence requirements of a "
+                   "distributable build")
+    return out
+
+
+def app_folder_distribution_problems(app_dir, version):
+    """shipped_distribution_problems() of a one-folder build (dist/MSFarmBot-app); a link is never followed."""
+    root = Path(app_dir)
+    files = {}
+    for name in (DISTRIBUTABLE_RECORD, NOTICES_FILE):
+        p = root / name
+        if p.is_file() and not p.is_symlink() and not _is_reparse(p):
+            files[name] = (lambda p=p: p.read_bytes())
+    return shipped_distribution_problems(files, version)
+
+
+def package_distribution_problems(zip_path, version):
+    """shipped_distribution_problems() of an update package: what the package itself carries at its root."""
+    with zipfile.ZipFile(zip_path) as z:
+        files = {i.filename: (lambda i=i: z.read(i)) for i in z.infolist()
+                 if not i.is_dir() and i.filename in (DISTRIBUTABLE_RECORD, NOTICES_FILE)}
+        return shipped_distribution_problems(files, version)
+
+
+def _is_reparse(path):
+    try:
+        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+    except OSError:
+        return True
 
 
 def package_problems(zip_path, notices_dir=None):

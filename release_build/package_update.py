@@ -22,6 +22,13 @@ Licences: every package carries THIRD_PARTY_NOTICES.txt at its root and the lice
 release_build/notices (release_build/build.py copies both into the build folder). The archive is checked with
 release_build.licenses.package_problems before it is signed; any problem refuses the package and removes it.
 
+DISTRIBUTION (INV-46, 2026-12-10): a package goes to the public release repository, so it is a distribution. It is
+refused, before anything is written and before the key is used, unless every decision gate in release_build/decisions.py
+is recorded and the build folder is a --distributable build of the package's version; the package itself is checked
+again before it is signed (release_build.licenses app_folder_distribution_problems / package_distribution_problems,
+which reuse the build's own gate list and records). An internal or portable NOT-FOR-DISTRIBUTION build never becomes a
+package.
+
 Refused (PackageError / ManifestError / SignatureError; nothing is left behind): a build folder without APP_EXE or
 BUNDLE_DIR, a link, junction or other reparse point anywhere in it, an entry name or a size that apply would refuse
 (the archive is checked with apply's own plan_entries before it is signed), missing or changed licence texts, an output
@@ -158,6 +165,14 @@ def licence_refusal(problems):
                         f"{LIC.LICENCES_FOLDER} folder into the build folder")
 
 
+def distribution_refusal(problems):
+    """The PackageError of a package that may not be distributed (at most five problems named)."""
+    more = f" (and {len(problems) - 5} more)" if len(problems) > 5 else ""
+    return PackageError("the update package is not prepared: it would be a public distribution, and "
+                        + "; ".join(problems[:5]) + more + ". Record the decisions in release_build/decisions.py "
+                        "(the owner, by a reviewed commit) and package a release_build/build.py --distributable build")
+
+
 def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, method=zipfile.ZIP_DEFLATED,
                  notices_dir=None):
     """The package and its signed manifest in `out` (module docstring). `sign(message) -> 64 bytes r || s` holds the
@@ -168,6 +183,9 @@ def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, met
     manifest_file = out / MANIFEST_NAME
     name = package_name(version)
     Manifest(version=version, min_version=min_version, package=name, size=1, sha256="0" * 64, notes=notes)  # early
+    refused = LIC.app_folder_distribution_problems(app_dir, version)
+    if refused:                                              # before any file is written or `sign` is called
+        raise distribution_refusal(refused)
     if _inside(out, app_dir):
         raise PackageError("the output folder is inside the build folder")
     out.mkdir(parents=True, exist_ok=True)
@@ -180,12 +198,16 @@ def build_update(app_dir, out, *, sign, version=VERSION, min_version, notes, met
     size, sha256 = build_zip(app_dir, part, method)
     try:
         problems = LIC.package_problems(part, notices_dir)
+        refused = LIC.package_distribution_problems(part, version)      # what the package itself carries
     except BaseException:
         _remove(part)
         raise
     if problems:
         _remove(part)
         raise licence_refusal(problems)
+    if refused:
+        _remove(part)
+        raise distribution_refusal(refused)
     package = out / name
     try:
         manifest = Manifest(version=version, min_version=min_version, package=name, size=size, sha256=sha256,
@@ -224,6 +246,10 @@ def main(argv=None, out=print):
     a = ap.parse_args(argv)
     from msbot.update.errors import UpdateError
     from release_build import release_key
+    refused = LIC.app_folder_distribution_problems(a.app_dir, a.version)
+    if refused:                                              # before the notes or the key file are read
+        out(f"REFUSED: {distribution_refusal(refused)}")
+        return 5
     try:
         notes = Path(a.notes_file).read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip("\n")
     except (OSError, UnicodeDecodeError) as e:

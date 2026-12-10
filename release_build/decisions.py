@@ -7,7 +7,9 @@ for F-08 and the map data; for every gate, release_build/licenses.distributable_
 --distributable path runs before PyInstaller) and internal builds are labelled NOT-FOR-DISTRIBUTION. To record one, the
 user sets a short text naming the option chosen, the date and its reference, e.g.
     LGPL_SOURCE_DECISION = "<option chosen>, <date>, <reference>"
-ONLY --distributable checks the gates: development, tests and internal builds never depend on any of them.
+ONLY --distributable and the update packager check the gates: development, tests and internal builds never depend on
+any of them. release_build/package_update.py (an update package is a public distribution) refuses while any gate is
+open, and packages only a --distributable build (release_build/licenses.py app_folder_distribution_problems).
 
 RECORDED (user, 2026-12-07):
 

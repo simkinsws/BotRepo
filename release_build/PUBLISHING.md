@@ -46,6 +46,9 @@ uploads, publishes, tags or pushes anything.
    `.venv-ui\Scripts\python.exe -m release_build.package_update --app-dir release_build\out\dist\MSFarmBot-app --out <new folder> --key E:\keys\msfarmbot-update.key --min-version <oldest version that may update directly> --notes-file notes.txt`
 
    - It refuses, and writes nothing, when:
+     - any decision in `release_build\decisions.py` is still open (an update package is a public distribution), or
+       the build folder is not a `--distributable` build of that version (an internal or portable
+       NOT-FOR-DISTRIBUTION build is never packaged); this is checked before the key file is opened;
      - the key is not in `keys.py`;
      - the licence texts are missing or differ from `release_build\notices`;
      - an output file already exists;

@@ -38,7 +38,11 @@ It stops with a clear message, and builds nothing, when:
     the build folder's THIRD_PARTY_NOTICES.txt / licenses folder (licenses.app_folder_problems)      exit 7
   - Inno Setup fails                                                                                exit 8
   - `npm run build` fails or writes no index.html                                                   exit 9
-Every installer is UNSIGNED (code signing: final build, M9)."""
+Every installer is UNSIGNED (code signing: final build, M9).
+
+DISTRIBUTABLE RECORD (INV-46, 2026-12-10): only a --distributable build that passed every gate above, up to and
+including the bundle licence check, writes licenses.DISTRIBUTABLE_RECORD into the app folder. Every other build removes
+it. release_build/package_update.py packages nothing without it (licenses.app_folder_distribution_problems)."""
 import argparse
 import hashlib
 import importlib.metadata as md
@@ -376,6 +380,11 @@ def main(argv=None, out=print, run=subprocess.run):
         return 5
     for p in bundle_lic:
         out("WARNING (licence check of the bundle): " + p)
+    record = app / LIC.DISTRIBUTABLE_RECORD               # the update packager's proof of a distributable build
+    if a.distributable:                                   # every gate passed (each refusal above returned)
+        record.write_text(LIC.distributable_record(VERSION), encoding="utf-8", newline="\n")
+    else:
+        record.unlink(missing_ok=True)                    # never carried over into an internal or portable build
     if portable:                                       # every gate passed; no Setup EXE: record what was built
         n, tree = write_portable_records(work, dist, start, source_revision(run))
         out(f"portable build (NOT an installer; UNSIGNED): app folder {app}, launcher {dist / LAUNCHER}")
