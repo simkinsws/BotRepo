@@ -25,9 +25,10 @@ import type { ReceivedSnapshot } from "@/bridge/types";
 import { mapText, type Model } from "./dashboard-model";
 import { Meter, PartBoundary, TileMeter } from "./dashboard";
 import { useEstopLift } from "./dashboard/estop-lift";
-import { miniNotes, miniSections } from "./dashboard/honesty";
+import { miniNotes, miniSections, readinessHeadline } from "./dashboard/honesty";
 import { UNKNOWN, characterView, kpiView } from "./dashboard/stats";
 import { useDash, useDashSilence } from "./dashboard/use-dash";
+import { useReadinessState } from "./dashboard/use-readiness";
 import "./dashboard/dashboard.css";
 
 const FRESH: Record<Fresh["kind"], [string, BadgeTone]> = {
@@ -67,8 +68,9 @@ function MiniSession({ stale }: { stale: boolean }) {
   );
 }
 
-export function MiniView({ s, snap, stale, fresh }: { s: Model; snap: ReceivedSnapshot; stale: string | null; fresh: Fresh | null }) {
+export function MiniView({ s: model, snap, stale, fresh }: { s: Model; snap: ReceivedSnapshot; stale: string | null; fresh: Fresh | null }) {
   const c = useCtl(); const latched = !!c?.latched;
+  const s = readinessHeadline(model, useReadinessState(snap).state);   // R-m3: never "Ready" beside a readiness blocker
   const notes = miniNotes(s, latched);                    // in full, also while stale (G4)
   const controls = useRef<HTMLDivElement>(null);
   useEstopLift(controls);                                 // B1: the update notice and the toasts stay above the row

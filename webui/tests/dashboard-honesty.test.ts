@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { INSTANT, MINI_GRID, READINESS_CMD, READINESS_GAP_MS, READINESS_MODES, READING_SILENT_MS, ReadinessAsker,
   SILENT_MS, SILENT_SUB, UNKNOWN, accountSituation, dashSilence, freshness, gameFooter, mapText, miniNotes, miniSections, readinessAllowed,
-  readinessDelay, readinessExtras, readinessKey, readinessReply, readinessShown, readinessStatus, readings, shownArea,
+  NOT_READY_HEADLINE, readinessDelay, readinessExtras, readinessHeadline, readinessKey, readinessReply, readinessShown,
+  readinessStatus, readings, shownArea,
   shownTile, updatedText, wizardVerdict, type ReadinessLine } from "../src/screens/dashboard/honesty.ts";
 import { miniCells, normalizeDash, statsView, withState, type DashState } from "../src/screens/dashboard/stats.ts";
 import type { PyTile, ReceivedSnapshot } from "../src/bridge/types.ts";
@@ -405,6 +406,49 @@ test("readiness: the Dashboard asks dash.readiness, never onboarding.* (the wiza
   assert.match(hook, /asker\.stop\(\)/);
   assert.match(hook, /readinessAllowed\(snap\)/);
   assert.match(hook, /readinessShown\(got, key, allowed\)/);
+});
+
+/* R-m3 (INV-55 m-1; owner decision 2026-12-10): the headline never says "Ready" beside a readiness blocker */
+test("R-m3 headline: connected and idle with a readiness blocker reads 'Connected – Not ready to start'", () => {
+  assert.equal(NOT_READY_HEADLINE, "Connected – Not ready to start");
+  const front = { kind: "ready", tone: "info" as const, title: "Ready", detail: "Connected to the game. Press Start to farm.", tiles: [] };
+  const h = readinessHeadline(front, "not_ready");
+  assert.equal(h.title, NOT_READY_HEADLINE);
+  assert.equal(h.detail, "");                                 // "Press Start to farm" would contradict it
+  assert.equal(h.tone, "info");                               // no styling change
+  assert.equal(h.tiles, front.tiles);                         // everything else unchanged
+  const back = { ...front, tone: "warn" as const, detail: "Connected, but the game is not in front - click the MapleStory window." };
+  const hb = readinessHeadline(back, "not_ready");
+  assert.equal(hb.title, NOT_READY_HEADLINE);
+  assert.equal(hb.detail, back.detail);                       // the not-in-front advice stays
+  assert.equal(hb.tone, "warn");
+});
+
+test("R-m3 headline: unchanged without an answered blocker, and in every other situation", () => {
+  const front = { kind: "ready", tone: "info" as const, title: "Ready", detail: "Connected to the game. Press Start to farm." };
+  for (const state of ["ready", "checking", "not_checked", "running", "other_mode"] as const) {
+    assert.equal(readinessHeadline(front, state), front, state);           // the same object: nothing changed
+  }
+  const others = [
+    { kind: "idle", tone: "idle" as const, title: "Ready", detail: "Press Start to connect to the game and farm." },
+    { kind: "connecting", tone: "info" as const, title: "Connecting", detail: "Looking for the game window..." },
+    { kind: "running", tone: "ok" as const, title: "Farming", detail: "" },
+    { kind: "paused_focus", tone: "warn" as const, title: "Paused — MapleStory is not in focus", detail: "" },
+    { kind: "estop", tone: "bad" as const, title: "Emergency stop", detail: "F12 - reset it on the Farming page to continue" },
+    { kind: "stopped", tone: "warn" as const, title: "Stopped", detail: "stopped" },
+    { kind: "", tone: "info" as const, title: "Ready", detail: "" },          // an older app without a kind
+  ];
+  for (const s of others) assert.equal(readinessHeadline(s, "not_ready"), s, s.kind);
+});
+
+test("R-m3 headline: the Desktop's Activity row and the Mini's headline both use it, from the existing readiness state", () => {
+  const desk = readFileSync(new URL("../src/screens/dashboard.tsx", import.meta.url), "utf8");
+  assert.match(desk, /const head = readinessHeadline\(s, ready\.state\)/);
+  assert.match(desk, /<Row label="Activity" value=\{head\.title\} tone=\{head\.tone === "info" \? undefined : head\.tone\} sub=\{head\.detail \|\| null\} \/>/);
+  const mini = readFileSync(new URL("../src/screens/mini.tsx", import.meta.url), "utf8");
+  assert.match(mini, /const s = readinessHeadline\(model, useReadinessState\(snap\)\.state\)/);
+  assert.match(mini, /<span className="mini-dashboard__headline" data-tone=\{s\.tone\}>\{s\.title\}<\/span>/);
+  assert.doesNotMatch(mini, /send\(|act\(/);                     // the Mini asks only through the shared hook
 });
 
 /* ---------------------------------------------------------------- G9: a silent "dash" channel */

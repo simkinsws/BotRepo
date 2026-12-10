@@ -40,7 +40,7 @@ import { act } from "@/bridge/client";
 import { mapText, type Model, type Tile } from "./dashboard-model";
 import { mergeActivity, type ActivityEvent } from "./dashboard/activity";
 import { useEstopLift } from "./dashboard/estop-lift";
-import { DESKTOP_TILES, tileNotes } from "./dashboard/honesty";
+import { DESKTOP_TILES, readinessHeadline, tileNotes } from "./dashboard/honesty";
 import { UNKNOWN, characterView, kpiView, remainingView, withState, type KpiKey } from "./dashboard/stats";
 import { resourcesView } from "./dashboard/resources";
 import { resetDash, useDash, useDashSilence } from "./dashboard/use-dash";
@@ -202,11 +202,12 @@ function SessionCard({ snap, model: s }: { snap: ReceivedSnapshot; model: Model 
   const latched = !!snap.view.estop;
   const [rWord, rTone, rSub] = latched ? READY_LATCHED : READY[ready.state];
   const notes = tileNotes(s.tiles, DESKTOP_TILES);           // the Mini's rule (review m3): area, monsters
+  const head = readinessHeadline(s, ready.state);            // R-m3: never "Ready" beside a readiness blocker
   return (
     <Card as="section" className="dashboard-card" aria-labelledby="dash-session">
       <CardHeader icon={ListChecks} id="dash-session" title="Session information" />
       <dl className="dashboard-rows">
-        <Row label="Activity" value={s.title} tone={s.tone === "info" ? undefined : s.tone} sub={s.detail || null} />
+        <Row label="Activity" value={head.title} tone={head.tone === "info" ? undefined : head.tone} sub={head.detail || null} />
         <Row label="Profile" value={profile} />
         <Row label="Game" value={game ? game.value : UNKNOWN} tone={game && game.tone !== "info" ? game.tone : undefined} sub={game?.sub || null} />
         <Row label="Time remaining" value={limit.value} sub={limit.sub} />

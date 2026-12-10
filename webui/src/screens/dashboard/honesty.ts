@@ -323,6 +323,20 @@ export function readinessExtras(state: ReadinessState, key: string, got: Readine
   if (!got || got.key !== key || (state !== "ready" && state !== "not_ready")) return { fix: null, caps: null };
   return { fix: state === "not_ready" ? got.fix ?? null : null, caps: got.caps ?? null };
 }
+/* The status headline beside readiness (INV-55 m-1 / R-m3; owner decision 2026-12-10). Connected and idle, the app's
+   headline is "Ready" (status_view kind "ready"). When the readiness answer for the CURRENT situation has a blocker
+   (state not_ready: the app's own "Not ready to start: ..." line), the Desktop and the Mini say NOT_READY_HEADLINE
+   instead. The sub-line "Connected to the game. Press Start to farm." (tone info) would contradict it, so it is dropped:
+   the Desktop's readiness row and banner name the blockers. The not-in-front advice (tone warn) is kept. Nothing else
+   changes: no tone, no other kind (not connected, the app's own Start connects first and checks again on the live
+   picture, so "Connected" would be false), no other readiness state (checking / not checked are never shown as a
+   verdict). Presentation only: the readiness logic, Start and every permission are unchanged. */
+export const NOT_READY_HEADLINE = "Connected – Not ready to start";
+export function readinessHeadline<T extends { kind: string; tone: Tone; title: string; detail: string }>(
+  s: T, state: ReadinessState): T {
+  if (s.kind !== "ready" || state !== "not_ready") return s;
+  return { ...s, title: NOT_READY_HEADLINE, detail: s.tone === "warn" ? s.detail : "" };
+}
 
 /* ------------------------------------------------------------------------------------------ session statistics (G9) */
 /** The "dash" channel is silent: no push for more than SILENT_MS (it pushes every second while a map is open). */
