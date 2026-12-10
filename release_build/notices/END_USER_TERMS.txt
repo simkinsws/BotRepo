@@ -41,10 +41,10 @@ available as described in SOURCE_OFFER.txt.
 4. MICROSOFT RUNTIME FILES
 The Program contains Microsoft Visual C++ runtime code (Microsoft Distributable Code) in its .exe, .dll and .pyd files.
 Microsoft Corporation owns it. You may not: alter any copyright, trademark or patent notice in it; use Microsoft's
-trademarks in the names of programs or in a way that suggests the Program comes from or is endorsed by Microsoft; run it on a platform other than
-Microsoft operating systems, run-time technologies or application platforms; or include it in malicious, deceptive or
-unlawful programs. Microsoft provides that code "as is" and is not responsible to you for it. These restrictions apply
-only to the Microsoft code, not to the components section 3 covers.
+trademarks in the names of programs or in a way that suggests the Program comes from or is endorsed by Microsoft; run
+it on a platform other than Microsoft operating systems, run-time technologies or application platforms; or include it
+in malicious, deceptive or unlawful programs. Microsoft provides that code "as is" and is not responsible to you for
+it. These restrictions apply only to the Microsoft code, not to the components section 3 covers.
 
 5. YOUR RESPONSIBILITY
 The Program automates play in a game. You are solely responsible for using it in accordance with the terms of service,
