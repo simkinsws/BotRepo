@@ -4,7 +4,7 @@ decisions D-2, D-6 (a), D-7 (c)).
 
 handlers(ctx) -> {"keys.<name>": fn}. Every command needs an open map (the bridge's phase rule) and obeys the open-prompt
 rule; then each checks its own arguments. Nothing here presses a key. The import picture sources (C-7, below) are the
-only commands that take a picture or open a dialog; keys.scan (C-9, D-4) is NOT part of this package.
+only commands that take a picture; keys.scan (C-9, D-4) is NOT part of this package.
 
 - keys.catalog {}: pushes (channel "keys_catalog") the layout table (ansi104.1: the 103 codes in wire order, F12 never
   a cell), the item catalog, both versions, the backend-name -> code table and the D-7 label rule. The layout table is
@@ -27,29 +27,26 @@ active (the RUN_LOCKED rule), the exact arguments and versions, the D-7 label ru
 configuration as the Start builds it (FarmPanel.window_cfg + the new roles: FarmConfig.validate, session_keys.problems
 for combat and HP potions with MP stripped, the session's HP stop) run inside the save, after the stored revision.
 
-Import picture sources, Level 1 (C-7; owner Option A, D-3 (b); contract
-C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KM_IMPORT_C7_CONTRACT.md; spec 9.1, 9.2, 9.4). Args exactly {}; the results travel
-on ONE push channel "keys_import" (kind + an increasing seq), never in the logged reply:
+Import picture source, Level 1 (C-7; contract C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KM_IMPORT_C7_CONTRACT.md; spec 9.1,
+9.2, 9.4). INV-67 (owner, 2026-12-10): the customer-facing From file source is REMOVED - keys.import_file, its Qt Open
+dialog and its farm-start block are gone; the game-window picture is the only customer source. Args exactly {}; the
+results travel on ONE push channel "keys_import" (kind + an increasing seq), never in the logged reply:
 - keys.capture {}: a COPY of the latest frame the bot holds (worker.latest()), refused while a run is active, without a
   frame or when it is older than MAX_AGE_S. ok: true once the picture is held and pushed (kind "picture", source "game").
-- keys.import_file {}: ok: true = ONE Qt (non-native) Open dialog will open AFTER the reply (ctx.later), owned by the
-  React shell window, modal, read-only; refused while a run is active, a prompt is open or this dialog is already asked
-  for. The state is checked again when the dialog opens and when it returns. While it is asked for or open,
-  farm_start_blocked() refuses a farm start ("close the file dialog first", the shell's existing hook). The outcome is
-  pushed: "picture" (source "file"), "cancelled" or "refused" (+ the reason).
-- keys.import_drop {}: drops the held picture; ok: true always; pushes "cleared" (reason "dropped"). A file dialog still
-  open is abandoned: its result is never read ("cancelled"). The ONE keys command the bridge accepts with no map open
-  and while a prompt is open (command_bridge.DROP_ANY_STATE, args exactly {}; lead decision): the page sends it when
-  its dialog closes or unmounts and never retries. It reads no controller and can only drop.
+- keys.import_drop {}: drops the held picture; ok: true always; pushes "cleared" (reason "dropped"). The ONE keys command
+  the bridge accepts with no map open and while a prompt is open (command_bridge.DROP_ANY_STATE, args exactly {}; lead
+  decision): the page sends it when its dialog closes or unmounts and never retries. It reads no controller and can
+  only drop.
 ONE picture at a time, in RAM only, in every build (release included; no recorder, never may_write_screen_images()):
 never written or copied to disk. The page gets a display copy (fit within SHOW_W x SHOW_H, never upscaled; PNG, or JPEG
 90 above B64_MAX characters). It is cleared ("cleared") 10 minutes after it was taken (HOLD_MS), on keys.import_drop,
 and when the map closes (Change map) or the shell closes (map_closed(), called by the shell). A log line holds the
 source, the size, the dimensions and the outcome only: never a path, a file name, pixels or base64.
-A file is read at most MAX_FILE_BYTES + 1 bytes; its magic bytes (PNG / JPEG / BMP), then the width and height from its
-header (PNG IHDR; JPEG SOF0-SOF15 except DHT / JPG / DAC, by walking the segments; BMP, abs(height) for top-down), are
-checked BEFORE decoding (MIN_W x MIN_H .. MAX_W x MAX_H); then cv2.imdecode from the bytes in RAM, whose size must equal
-the header's."""
+The file-reading rules (read_file / decode_picture / header_size) stay for the INTERNAL offline tools only
+(tools/km_scan_eval.py, the D-4 harness): no command reaches them. A file is read at most MAX_FILE_BYTES + 1 bytes; its
+magic bytes (PNG / JPEG / BMP), then the width and height from its header (PNG IHDR; JPEG SOF0-SOF15 except DHT / JPG /
+DAC, by walking the segments; BMP, abs(height) for top-down), are checked BEFORE decoding (MIN_W x MIN_H .. MAX_W x
+MAX_H); then cv2.imdecode from the bytes in RAM, whose size must equal the header's."""
 import base64
 import json
 import logging
@@ -69,30 +66,25 @@ CATALOG_CHANNEL = "keys_catalog"
 STATE_CHANNEL = "keys_state"
 IMPORT_CHANNEL = "keys_import"
 RESERVED_KEYS = ("F12",)                 # the emergency stop: never assignable; F12 is fixed (S4: farm.input.ESTOP_VK)
-COMMANDS = ("catalog", "state", "save", "capture", "import_file", "import_drop")
+COMMANDS = ("catalog", "state", "save", "capture", "import_drop")
 
 # ------------------------------------------------------------------ C-7 import (contract KM_IMPORT_C7_CONTRACT.md)
 MAX_AGE_S = 1.0                          # keys.capture: the bot's picture may be at most this old
-MAX_FILE_BYTES = 20 * 1024 * 1024        # "20 MB": at most this many bytes are read (+ 1 to detect a larger file)
+MAX_FILE_BYTES = 20 * 1024 * 1024        # internal tools: "20 MB", at most this many bytes are read (+ 1 to detect more)
 MIN_W, MIN_H, MAX_W, MAX_H = 400, 300, 4096, 4096
 SHOW_W, SHOW_H = 1280, 960               # the display copy fits within this, never upscaled
 B64_MAX = 3_000_000                      # above this many base64 characters the display copy is a JPEG
 JPEG_QUALITY = 90
 HOLD_MS = 10 * 60 * 1000                 # the held picture is cleared 10 minutes after it was taken
-DIALOG_TITLE = "Choose a screenshot of the game's key settings"
-DIALOG_FILTER = "Pictures (*.png *.jpg *.jpeg *.bmp)"
 NOTICE = ("Automatic suggestions are not available yet. Choose each key's item yourself while you look at the "
           "picture.")
 # the page texts (exact, short, no path, no file name)
 RUNNING = "stop farming first"
 NO_PICTURE = "the bot has no current game picture"
-DIALOG_OPEN = "another file dialog is open"
-PROMPT_OPEN = "answer the open question first"
 TOO_LARGE = "the file is too large (over 20 MB)"
 NOT_PICTURE = "not a PNG, JPEG or BMP picture"
 BAD_SIZE = "the picture is too small or too large (400 x 300 to 4096 x 4096)"
 UNREADABLE = "the picture could not be read"
-DIALOG_BLOCK = "close the file dialog first"         # farm_start_blocked() while the file dialog is asked for / open
 
 PNG_MAGIC, JPEG_MAGIC, BMP_MAGIC = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"BM"
 JPEG_SOF = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}       # SOF0-SOF15 except DHT, JPG, DAC
@@ -221,10 +213,10 @@ def display_copy(img):
 
 
 def read_file(path):
-    """The picture of a file the user chose: the OPEN handle must be a regular file (review M2: a device, a pipe or a
-    directory is refused before any read) no larger than MAX_FILE_BYTES by its size; then at most MAX_FILE_BYTES + 1
-    bytes are read into RAM (the backstop: a file that grows after the check), then decode_picture. -> (picture, bytes
-    read). Raises PictureRefused; an OS error never carries the path out: only its type name is kept, and the refusal
+    """The picture of a file (INTERNAL offline tools only; no command reads a file since INV-67): the OPEN handle must
+    be a regular file (review M2: a device, a pipe or a directory is refused before any read) no larger than
+    MAX_FILE_BYTES by its size; then at most MAX_FILE_BYTES + 1 bytes are read into RAM (the backstop: a file that grows
+    after the check), then decode_picture. -> (picture, bytes read). Raises PictureRefused; an OS error never carries the path out: only its type name is kept, and the refusal
     is raised outside the handler (no exception chain)."""
     data, err, early = None, None, None
     try:
@@ -250,83 +242,6 @@ def read_file(path):
         raise
 
 
-def pictures_folder():
-    """The file dialog's start folder: the user's Pictures folder (QStandardPaths), else the home folder."""
-    from PySide6.QtCore import QDir, QStandardPaths
-    return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation) or QDir.homePath()
-
-
-_ICONS = []                              # the ONE no-icon provider (review M1): created once, never freed
-
-
-def icon_provider():
-    """The file dialog's icon provider (review M1, spec 9.4 MINOR-8): every icon is empty, so the widget dialog never
-    asks Windows for a file's icon (SHGetFileInfo), and no shell icon or overlay handler is loaded. A SUBCLASS: Qt's
-    plain QAbstractFileIconProvider still asks the platform theme for each file's own icon [measured, Qt 6.12.1]. Created
-    on first use (PySide6 is imported only then) and kept for the process: the dialog does not own it."""
-    if not _ICONS:
-        from PySide6.QtGui import QAbstractFileIconProvider, QIcon
-
-        class NoFileIcons(QAbstractFileIconProvider):
-            def icon(self, _what):
-                return QIcon()
-
-        _ICONS.append(NoFileIcons())
-    return _ICONS[0]
-
-
-def make_dialog(parent, start):
-    """THE file dialog (D-3 (b)): Qt's own widget dialog (DontUseNativeDialog, set first, as Qt requires) with no file
-    icons (icon_provider) and symbolic links / shortcuts not resolved, read-only (no new folder, rename or delete), modal,
-    owned by `parent` (the React shell window), one existing picture file, the start folder `start`, no history."""
-    from PySide6.QtWidgets import QFileDialog
-    d = QFileDialog(parent)
-    d.setOption(QFileDialog.Option.DontUseNativeDialog, True)
-    d.setIconProvider(icon_provider())
-    d.setOption(QFileDialog.Option.DontResolveSymlinks, True)
-    d.setOption(QFileDialog.Option.ReadOnly, True)
-    d.setWindowTitle(DIALOG_TITLE)
-    d.setNameFilter(DIALOG_FILTER)
-    d.setFileMode(QFileDialog.FileMode.ExistingFile)
-    d.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
-    d.setModal(True)
-    d.setDirectory(start)
-    d.setHistory([])
-    return d
-
-
-def forget_dialog(d, start, sidebar):
-    """Before the dialog goes: Qt's widget dialog writes its own settings (the folders visited, the last folder, the
-    sidebar) to the user's QtProject settings when it is destroyed - no Qt option turns that off. Leave nothing the
-    user chose there: the start folder, the sidebar it opened with, no history. Then delete it."""
-    d.setDirectory(start)
-    d.setSidebarUrls(sidebar)
-    d.setHistory([])
-    d.deleteLater()
-
-
-def run_dialog(parent):
-    """Open the dialog (modal: a nested event loop) and return the ONE chosen file's path, or None (closed without a
-    file). The path stays in RAM: never logged, never sent to the page."""
-    from PySide6.QtWidgets import QFileDialog
-    start = pictures_folder()
-    d = make_dialog(parent, start)
-    sidebar = d.sidebarUrls()
-    try:
-        ok = d.exec() == QFileDialog.DialogCode.Accepted
-        files = list(d.selectedFiles()) if ok else []
-    finally:
-        forget_dialog(d, start, sidebar)
-    return files[0] if len(files) == 1 else None
-
-
-class _Dialog:
-    """The one file dialog asked for: the controller it was asked for, and whether the page dropped it since."""
-
-    def __init__(self, controller):
-        self.controller, self.abandoned, self.open = controller, False, False
-
-
 def _no_args(a):
     if a != {}:
         raise Rejected("expected no arguments")
@@ -342,10 +257,9 @@ class KeysCommands:
         self.ctx = ctx
         self.seq = 0
         # C-7 import: the ONE held picture (RAM only), its generation (a timer of an older picture does nothing), the
-        # keys_import seq, the one file dialog asked for (None: none), the dialog runner (tests: a fake) and the clock
-        # the frames' obs.t use
-        self.picture, self.held, self.import_seq, self.dialog = None, 0, 0, None
-        self.run_dialog, self.clock = run_dialog, clock
+        # keys_import seq and the clock the frames' obs.t use
+        self.picture, self.held, self.import_seq = None, 0, 0
+        self.clock = clock
 
     # ------------------------------------------------------------------ sources
     def controller(self):
@@ -554,32 +468,10 @@ class KeysCommands:
         raise Rejected(json.dumps(out))
 
     # ------------------------------------------------------------------ C-7 import: state
-    def farm_start_blocked(self):
-        """The shell's farm-start hook (host.farm_block_reason): refused from keys.import_file's reply until its dialog
-        has returned (fails closed: the shell refuses when this raises)."""
-        return DIALOG_BLOCK if self.dialog is not None else None
-
     def map_closed(self):
         """The shell's hook when the open map closes (Change map) or the shell closes: the held picture goes ("cleared",
-        reason "map"); a file dialog still open is abandoned (its file is never read)."""
-        if self.dialog is not None:
-            self.dialog.abandoned = True
+        reason "map")."""
         self._clear("map")
-
-    def _prompt_open(self):
-        try:
-            return getattr(self.ctx.prompts.active(), "pending", None) is not None
-        except Exception as e:
-            log.error("keys import: the open question could not be checked (%s)", type(e).__name__)
-            return True                                       # fail closed
-
-    def _state_refusal(self, c):
-        """When the file dialog opens and returns: a run is active, or a prompt is open -> the page text; else None."""
-        if _running(c):
-            return RUNNING
-        if self._prompt_open():
-            return PROMPT_OPEN
-        return None
 
     def _push_import(self, kind, **fields):
         self.import_seq += 1
@@ -652,93 +544,11 @@ class KeysCommands:
         log.info("keys import: game, %d bytes, %d x %d, held", pic.nbytes, pic.shape[1], pic.shape[0])
         return "picture taken"
 
-    def keys_import_file(self, a):
-        """ok = the ONE file dialog will open after this reply (ctx.later); the outcome is pushed."""
-        _no_args(a)
-        c = self.controller()
-        why = RUNNING if _running(c) else DIALOG_OPEN if self.dialog is not None else \
-            PROMPT_OPEN if self._prompt_open() else None
-        if why:
-            log.warning("keys import: file, refused (%s)", why)
-            raise Rejected(why)
-        self.dialog = _Dialog(c)                              # from here on a farm start is refused
-        try:
-            self.ctx.later(self._file_flow)
-        except Exception:
-            self.dialog = None
-            raise
-        log.info("keys import: file, dialog asked for")
-        return "the file dialog will open"
-
     def keys_import_drop(self, a):
-        """Drop the held picture (Cancel, Apply, leaving the page); always pushes "cleared". A file dialog still open is
-        abandoned: its file is never read."""
+        """Drop the held picture (Cancel, Apply, leaving the page); always pushes "cleared"."""
         _no_args(a)
-        if self.dialog is not None:
-            self.dialog.abandoned = True
         self._clear("dropped", always=True)
         return "picture dropped"
-
-    def _file_flow(self):
-        """keys.import_file after its reply: the dialog, the checks, the file. Never raises (no exception text, which
-        may hold a path, reaches a log). The dialog is released - the farm start no longer refused - before the
-        outcome is pushed."""
-        d = self.dialog
-        try:
-            kind, value = self._file_steps(d)
-        except Exception as e:
-            log.error("keys import: file, failed (%s)", type(e).__name__)
-            kind, value = "refused", UNREADABLE
-        finally:
-            self.dialog = None
-        if kind == "picture":
-            img, n = value
-            h, w = img.shape[:2]
-            failed = None
-            try:
-                self._hold(img, "file", f"Screenshot file, {w} x {h}")
-            except Exception as e:
-                failed = type(e).__name__
-            if failed is None:
-                log.info("keys import: file, %d bytes, %d x %d, held", n, w, h)
-                return
-            log.warning("keys import: file, %d bytes, %d x %d, refused (%s; %s)", n, w, h, UNREADABLE, failed)
-            kind, value = "refused", UNREADABLE
-        try:
-            if kind == "cancelled":
-                self._push_import("cancelled")
-            else:
-                self._push_import("refused", source="file", error=value)
-        except Exception as e:
-            log.warning("keys import: the outcome could not be sent to the page (%s)", type(e).__name__)
-
-    def _file_steps(self, d):
-        """-> ("picture", (img, bytes read)) | ("cancelled", None) | ("refused", page text). The state is checked when
-        the dialog opens and when it returns; an abandoned dialog (keys.import_drop, the map closed) is never read."""
-        if d is None or d.abandoned or self.ctx.controller is not d.controller:
-            log.info("keys import: file, dialog abandoned before it opened")
-            return "cancelled", None
-        why = self._state_refusal(d.controller)
-        if why:
-            log.warning("keys import: file, refused when the dialog opens (%s)", why)
-            return "refused", why
-        d.open = True
-        try:
-            path = self.run_dialog(self.ctx.window)
-        finally:
-            d.open = False
-        if path is None or d.abandoned or self.ctx.controller is not d.controller:
-            log.info("keys import: file, %s", "no file chosen" if path is None else "dialog abandoned")
-            return "cancelled", None
-        why = self._state_refusal(d.controller)
-        if why:
-            log.warning("keys import: file, refused when the dialog returns (%s)", why)
-            return "refused", why
-        try:
-            return "picture", read_file(path)
-        except PictureRefused as e:
-            log.warning("keys import: file, refused (%s)", e.log_text())
-            return "refused", str(e)
 
 
 def handlers(ctx):

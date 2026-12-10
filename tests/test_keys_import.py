@@ -1,17 +1,16 @@
-"""Keyboard Mapping C-7, the import picture sources (contract C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KM_IMPORT_C7_CONTRACT.md;
-spec revision 3.3 sections 9.1, 9.2, 9.4; owner Option A, D-3 (b)): keys.capture / keys.import_file / keys.import_drop
-through the REAL CommandBridge and the shell's ExtensionContext, with fakes for the frame source, the controller, the
-prompt presenter and the dialog runner (no window, no game, no input). The real Qt dialog's kind and owner are checked in
-an offscreen subprocess that ends WITHOUT destroying it (Qt's widget dialog writes its own settings to the user's
-QtProject settings when destroyed). The page side (webui) is tested on its own branch."""
+"""Keyboard Mapping C-7, the import picture source (contract C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/KM_IMPORT_C7_CONTRACT.md;
+spec revision 3.3 sections 9.1, 9.2, 9.4): keys.capture / keys.import_drop through the REAL CommandBridge and the shell's
+ExtensionContext, with fakes for the frame source, the controller and the prompt presenter (no window, no game, no
+input). INV-67 (owner, 2026-12-10): the customer From file source is gone - keys.import_file is not a command, no Qt
+dialog is imported, no farm-start block remains; the file-reading rules stay for the internal offline tools only
+(read_file / decode_picture, tested below)."""
+import ast
 import base64
 import json
 import logging
 import os
 import re
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -129,8 +128,6 @@ class _Base(unittest.TestCase):
         hs = KC.handlers(self.ctx)
         self.k = hs["keys.capture"].__self__
         self.k.clock = lambda: self.now[0]
-        self.k.run_dialog = self.fake_dialog
-        self.dialog_calls, self.answer, self.during = [], None, None
         self.t = [0.0]
         self.b = CB.CommandBridge(None, None, self.replies.append, clock=lambda: self.t[0], prompts=self.presenter,
                                   shell=NS(farm_blocked=lambda: H.farm_block_reason([self.k], self.c)))
@@ -138,14 +135,6 @@ class _Base(unittest.TestCase):
         self.b.attach(NS(app=NS(), classic=self.c), None)
 
     # ------------------------------------------------------------------ helpers
-    def fake_dialog(self, parent):
-        self.dialog_calls.append(parent)
-        if self.during is not None:
-            self.during()
-        if isinstance(self.answer, BaseException):
-            raise self.answer
-        return self.answer
-
     def cmd(self, name, a=None, rid=1):
         self.t[0] += 0.2                                   # the bridge allows 10 commands per second
         self.b.handle(json.dumps({"id": rid, "cmd": name, "args": {} if a is None else a}))
@@ -166,42 +155,56 @@ class _Base(unittest.TestCase):
         self.worker.r = NS(image=img, obs=NS(t=self.now[0] - age))
         return img
 
+    def running(self, on=True):
+        self.c.farm.loop = NS(snapshot=lambda: NS(running=True)) if on else None
+
     def file(self, data, name=f"key settings {SECRET} \u00e4.png"):
         p = self.pics / name
         p.write_bytes(data)
         return str(p)
 
-    def import_file(self, path, rid=5):
-        """keys.import_file through the bridge, the fake dialog returning `path`; -> (reply, the last push)."""
-        self.answer = path
-        r = self.cmd("keys.import_file", rid=rid)
-        self.run_later()
-        return r, (self.imports()[-1] if self.imports() else None)
-
-    def running(self, on=True):
-        self.c.farm.loop = NS(snapshot=lambda: NS(running=True)) if on else None
-
 
 # ------------------------------------------------------------------------------------------------ the commands
 class TestCommands(_Base):
     def test_arguments_exactly_none(self):
-        for name in ("keys.capture", "keys.import_file", "keys.import_drop"):
+        for name in ("keys.capture", "keys.import_drop"):
             r = self.cmd(name, {"x": 1})
             self.assertEqual((r["ok"], r["detail"]), (False, "expected no arguments"), name)
-        self.assertEqual((self.pushed, self.later, self.dialog_calls), ([], [], []))
-        self.assertIsNone(self.k.dialog); self.assertIsNone(self.k.farm_start_blocked())
+        self.assertEqual((self.pushed, self.later), ([], []))
 
     def test_an_open_map_is_needed(self):
         self.b.detach()
-        for name in ("keys.capture", "keys.import_file"):
-            self.assertEqual(self.cmd(name)["detail"], "open a map first", name)
+        self.assertEqual(self.cmd("keys.capture")["detail"], "open a map first")
         self.assertEqual(self.pushed, [])
+
+
+class TestNoFileSource(_Base):
+    """INV-67 (owner, 2026-12-10): the customer-facing From PC / From file source is removed."""
+
+    def test_keys_import_file_is_not_a_command(self):
+        self.assertNotIn("keys.import_file", KC.handlers(self.ctx))
+        self.assertNotIn("import_file", KC.COMMANDS)
+        for a in ({}, {"path": "x.png"}):
+            r = self.cmd("keys.import_file", a)
+            self.assertEqual((r["ok"], r["detail"]), (False, "command not allowed: keys.import_file"))
+        self.assertEqual((self.pushed, self.later), ([], []))
+
+    def test_no_dialog_and_no_farm_start_block(self):
+        tree = ast.parse((ROOT / "msbot" / "ui" / "keys_commands.py").read_text(encoding="utf-8"))
+        imported = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} \
+            | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        self.assertFalse([m for m in imported if m.startswith("PySide6")], imported)      # no Qt dialog at all
+        for gone in ("run_dialog", "make_dialog", "icon_provider", "pictures_folder", "keys_import_file"):
+            self.assertFalse(hasattr(KC, gone) or hasattr(self.k, gone), gone)
+        self.assertIsNone(H.farm_block_reason([self.k], self.c))
+        self.frame(); self.assertTrue(self.cmd("keys.capture")["ok"])
+        self.assertIsNone(H.farm_block_reason([self.k], self.c))                         # a held picture blocks nothing
 
 
 class TestDropInAnyState(_Base):
     """Lead decision (C-7): keys.import_drop {} - and ONLY it - is accepted with no map open and while a prompt is open
     (command_bridge.DROP_ANY_STATE); it only drops the held picture and pushes "cleared" (reason "dropped")."""
-    OTHERS = ("keys.catalog", "keys.state", "keys.save", "keys.capture", "keys.import_file")
+    OTHERS = ("keys.catalog", "keys.state", "keys.save", "keys.capture")
 
     def hold(self):
         self.frame()
@@ -315,147 +318,10 @@ class TestCapture(_Base):
         self.assertIsNone(self.k.picture); self.assertEqual(self.later, [])
 
 
-# ------------------------------------------------------------------------------------------------ the file dialog
-class TestImportFile(_Base):
-    def test_the_dialog_opens_after_the_reply_and_the_file_is_held(self):
-        img = noise(480, 640)
-        path = self.file(enc(".png", img))
-        self.answer = path
-        r = self.cmd("keys.import_file")
-        self.assertEqual((r["ok"], r["detail"]), (True, "the file dialog will open"))
-        self.assertEqual(self.dialog_calls, [])                                 # not before the reply
-        self.assertEqual(self.k.farm_start_blocked(), KC.DIALOG_BLOCK)          # asked for: a farm start is refused
-        self.run_later()
-        self.assertEqual(self.dialog_calls, [self.shell])                       # owned by the shell window
-        (p,) = self.imports()
-        self.assertEqual({k: p[k] for k in ("kind", "source", "label", "width", "height", "notice")},
-                         {"kind": "picture", "source": "file", "label": "Screenshot file, 640 x 480", "width": 640,
-                          "height": 480, "notice": KC.NOTICE})
-        self.assertTrue(np.array_equal(uri_image(p["image"])[1], img))
-        self.assertTrue(np.array_equal(self.k.picture, img))                     # the non-ASCII path was read
-        self.assertIsNone(self.k.farm_start_blocked())
-        self.assertNotIn(SECRET, json.dumps(p))
-
-    def test_closed_without_a_file(self):
-        r, p = self.import_file(None)
-        self.assertTrue(r["ok"])
-        self.assertEqual(p, {"kind": "cancelled", "seq": 1})
-        self.assertIsNone(self.k.picture); self.assertIsNone(self.k.farm_start_blocked())
-
-    def test_refused_at_the_request(self):
-        self.running()
-        self.assertEqual(self.cmd("keys.import_file")["detail"], KC.RUNNING)
-        self.running(False)
-        self.presenter.pending = object()
-        self.assertEqual(self.cmd("keys.import_file")["detail"], "a question is open - answer it first")  # the bridge
-        with self.assertRaises(CB.Rejected) as e:                               # the handler's own check
-            self.k.keys_import_file({})
-        self.assertEqual(str(e.exception), KC.PROMPT_OPEN)
-        self.presenter.pending = None
-        self.assertTrue(self.cmd("keys.import_file")["ok"])
-        self.assertEqual(self.cmd("keys.import_file")["detail"], KC.DIALOG_OPEN)   # asked for, not open yet
-        self.assertEqual((self.dialog_calls, self.imports()), ([], []))
-        self.assertEqual(len([ms for ms, _ in self.later if ms == 0]), 1)       # one dialog only
-
-    def test_a_second_request_while_the_dialog_is_open(self):
-        seen = []
-        self.during = lambda: seen.append(self.cmd("keys.import_file", rid=9))
-        self.import_file(None)
-        self.assertEqual([(r["id"], r["ok"], r["detail"]) for r in seen], [(9, False, KC.DIALOG_OPEN)])
-        self.assertEqual(len(self.dialog_calls), 1)
-
-    def test_refused_when_the_dialog_opens(self):
-        for prepare, why in ((lambda: self.running(), KC.RUNNING),
-                             (lambda: setattr(self.presenter, "pending", object()), KC.PROMPT_OPEN)):
-            self.running(False); self.presenter.pending = None
-            self.answer = self.file(enc(".png", noise(480, 640)))
-            self.assertTrue(self.cmd("keys.import_file")["ok"])
-            prepare()                                                           # between the reply and the dialog
-            self.run_later()
-            self.assertEqual(self.imports()[-1], {"kind": "refused", "seq": self.k.import_seq, "source": "file",
-                                                  "error": why})
-            self.assertEqual(self.dialog_calls, [])                              # it never opened
-            self.assertIsNone(self.k.farm_start_blocked())
-        self.assertIsNone(self.k.picture)
-
-    def test_refused_when_the_dialog_returns_and_the_file_is_never_read(self):
-        missing = str(self.pics / "missing.png")                               # read -> "could not be read"
-        for prepare, why in ((lambda: self.running(), KC.RUNNING),
-                             (lambda: setattr(self.presenter, "pending", object()), KC.PROMPT_OPEN)):
-            self.running(False); self.presenter.pending = None
-            self.during = prepare                                              # while the dialog is open
-            r, p = self.import_file(missing)
-            self.assertTrue(r["ok"])
-            self.assertEqual((p["kind"], p["error"]), ("refused", why))
-        self.assertIsNone(self.k.picture)
-
-    def test_the_farm_start_is_refused_while_the_dialog_is_asked_for_or_open(self):
-        seen = []
-
-        def during():
-            seen.append(self.k.farm_start_blocked())
-            seen.append(H.farm_block_reason([self.k], self.c))
-            seen.append(self.cmd("farm.start", rid=30)["detail"])                # the bridge, through shell.farm_blocked
-        self.during = during
-        self.answer = None
-        self.assertTrue(self.cmd("keys.import_file")["ok"])
-        self.assertEqual(self.cmd("farm.start", rid=29)["detail"], KC.DIALOG_BLOCK)   # asked for, before it opens
-        self.run_later()
-        self.assertEqual(seen, [KC.DIALOG_BLOCK] * 3)
-        self.assertIsNone(self.k.farm_start_blocked()); self.assertIsNone(H.farm_block_reason([self.k], self.c))
-
-    def test_a_failing_dialog_releases_the_block_and_logs_no_path(self):
-        path = self.file(enc(".png", noise(480, 640)))
-        self.answer = RuntimeError(f"cannot open {path}")                     # the runner itself fails
-        with every_log_record() as records:
-            r = self.cmd("keys.import_file")
-            self.run_later()
-        p = self.imports()[-1]
-        self.assertTrue(r["ok"])
-        self.assertEqual((p["kind"], p["error"]), ("refused", KC.UNREADABLE))
-        self.assertIsNone(self.k.farm_start_blocked())
-        text = " ".join(record_text(x) for x in records)
-        self.assertIn("RuntimeError", text); self.assertNotIn(SECRET, text); self.assertNotIn(str(self.tmp), text)
-
-    def test_a_drop_or_a_map_change_while_the_dialog_is_open_abandons_it(self):
-        path = self.file(enc(".png", noise(480, 640)))
-        for what, act in (("drop", lambda: self.assertTrue(self.cmd("keys.import_drop", rid=12)["ok"])),
-                          ("map", self.k.map_closed)):
-            with self.subTest(what):
-                self.during = act
-                self.pushed.clear()
-                self.import_file(path)                                         # the user chose a file anyway
-                kinds = [p["kind"] for p in self.imports()]
-                self.assertEqual(kinds, ["cleared", "cancelled"] if what == "drop" else ["cancelled"])
-                self.assertIsNone(self.k.picture)
-                self.assertIsNone(self.k.farm_start_blocked())
-
-    def test_the_reading_limits_through_the_command(self):
-        too_big = self.pics / "big.png"
-        with open(too_big, "wb") as f:                                         # 20 MB + 1 byte
-            f.write(KC.PNG_MAGIC); f.seek(KC.MAX_FILE_BYTES); f.write(b"\0")
-        exact = self.pics / "exact.png"
-        with open(exact, "wb") as f:                                           # exactly 20 MB: read, then refused
-            f.write(png_header(640, 480)); f.seek(KC.MAX_FILE_BYTES - 1); f.write(b"\0")
-        cases = [(str(too_big), KC.TOO_LARGE), (str(exact), KC.UNREADABLE),
-                 (self.file(b"GIF89a" + b"\0" * 100, "x.gif"), KC.NOT_PICTURE),
-                 (self.file(b"", "empty.png"), KC.NOT_PICTURE),
-                 (self.file(enc(".png", noise(300, 399)), "narrow.png"), KC.BAD_SIZE),
-                 (self.file(enc(".png", noise(299, 400)), "low.png"), KC.BAD_SIZE),
-                 (self.file(png_header(4097, 300), "wide.png"), KC.BAD_SIZE),
-                 (self.file(png_header(640, 480), "junk.png"), KC.UNREADABLE),
-                 (str(self.pics), KC.UNREADABLE), (str(self.pics / "missing.png"), KC.UNREADABLE)]
-        for path, why in cases:
-            with self.subTest(Path(path).name):
-                p = self.import_file(path)[1]
-                self.assertEqual((p["kind"], p.get("error")), ("refused", why))
-        self.assertIsNone(self.k.picture)
-        p = self.import_file(self.file(enc(".png", noise(300, 400)), "smallest.png"))[1]
-        self.assertEqual((p["kind"], p["width"], p["height"]), ("picture", 400, 300))
-
-
 # ------------------------------------------------------------------------------------------------ reading
 class TestReading(unittest.TestCase):
+    """The file-reading rules, kept for the INTERNAL offline tools (tools/km_scan_eval.py) since INV-67."""
+
     def test_magic_bytes(self):
         for data in (b"", b"GIF89a" + b"\0" * 40, b"hello world" * 10, b"\x89PNG\r\n\x1a", b"\xff\xd8", b"B"):
             with self.assertRaises(KC.PictureRefused) as e:
@@ -666,14 +532,14 @@ class TestNoTrace(_Base):
     def flows(self):
         good = self.file(enc(".png", noise(480, 640)))
         self.frame(); self.assertTrue(self.cmd("keys.capture")["ok"])
-        self.assertEqual(self.import_file(good)[1]["kind"], "picture")
+        self.assertEqual(KC.read_file(good)[0].shape, (480, 640, 3))                    # the internal tools' reader
         for bad in (self.file(b"GIF89a" + b"\0" * 64, f"{SECRET}.gif"), str(self.pics),
                     str(self.pics / f"{SECRET}_missing.png"), self.file(png_header(640, 480), f"{SECRET}_junk.png"),
                     self.file(png_header(5000, 480), f"{SECRET}_wide.png")):
-            self.assertEqual(self.import_file(bad)[1]["kind"], "refused")
-        self.answer = OSError(f"[Errno 13] Permission denied: '{good}'")
-        self.cmd("keys.import_file"); self.run_later()
-        self.assertEqual(self.import_file(None)[1]["kind"], "cancelled")
+            with self.assertRaises(KC.PictureRefused) as e:
+                KC.read_file(bad)
+            logging.getLogger("msbot.ui.keys").warning("tool: refused (%s)", e.exception.log_text())
+        self.assertEqual(self.cmd("keys.import_file")["ok"], False)                     # INV-67: not a command
         self.cmd("keys.import_drop")
         self.frame(); self.cmd("keys.capture")
         for ms, fn in self.later:
@@ -703,96 +569,14 @@ class TestNoTrace(_Base):
                 self.assertEqual(sorted(p.name for p in self.root.rglob("*")), ["character"])
                 texts = [record_text(r) for r in records] + [str(a) for a in self.b.audit] \
                     + [json.dumps(r) for r in self.replies]
-                self.assertTrue(any(re.search(r"keys import: file, \d+ bytes, 640 x 480, held", t) for t in texts))
-                self.assertTrue(any("keys import: file, refused" in t for t in texts))
+                self.assertTrue(any(re.search(r"keys import: game, \d+ bytes, 800 x 600, held", t) for t in texts))
+                self.assertTrue(any("tool: refused" in t for t in texts))
                 for t in texts:
                     for bad in (SECRET, self.pics.name, str(self.tmp), "base64", "data:image", "\u753b\u50cf"):
                         self.assertNotIn(bad, t)
                 for f in list(self.pics.iterdir()):                            # the next mode starts clean
                     if f.is_file():
                         f.unlink()
-
-
-# ------------------------------------------------------------------------------------------------ the real dialog
-DIALOG_SCRIPT = r'''
-import json, os, sys
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-import threading
-from PySide6.QtCore import QDir, QFileInfo, QStandardPaths, QTimer, QUrl
-from PySide6.QtGui import QAbstractFileIconProvider
-from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QWidget
-from msbot.ui import keys_commands as KC
-def _watchdog():
-    print("DIALOG_TIMEOUT", flush=True); os._exit(3)    # never destroyed: no Qt settings written
-_dog = threading.Timer(30.0, _watchdog); _dog.daemon = True; _dog.start()
-app = QApplication([])
-folder, pic = sys.argv[1], sys.argv[2]
-same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
-pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation) or QDir.homePath()
-out = {"pictures_folder": KC.pictures_folder() == pictures}
-KC.pictures_folder = lambda: folder           # this test's folder, not the user's Pictures
-win = QWidget(); win.setWindowTitle("shell"); win.resize(400, 300); win.show()
-seen = {}
-def choose():
-    d = app.activeModalWidget()
-    seen.update(kind=type(d).__name__, owner=d.parentWidget() is win, visible=d.isVisible(), modal=d.isModal(),
-                modality=d.windowModality().name, native=not d.testOption(QFileDialog.Option.DontUseNativeDialog),
-                read_only=d.testOption(QFileDialog.Option.ReadOnly), title=d.windowTitle(), filters=d.nameFilters(),
-                file_mode=d.fileMode().name, accept_mode=d.acceptMode().name, start=same(d.directory().absolutePath(),
-                folder), history=all(same(h, folder) for h in d.history()),   # none restored from earlier dialogs
-                icons_ours=d.iconProvider() is KC.icon_provider() is KC.icon_provider(),       # review M1: one, kept
-                no_icons=all(d.iconProvider().icon(x).isNull() for x in (QFileInfo(sys.executable), QFileInfo(pic),
-                             QFileInfo(folder), QAbstractFileIconProvider.IconType.File,
-                             QAbstractFileIconProvider.IconType.Folder, QAbstractFileIconProvider.IconType.Drive)),
-                no_symlinks=d.testOption(QFileDialog.Option.DontResolveSymlinks))
-    seen["sidebar0"], seen["dialog"] = d.sidebarUrls(), d
-    other = os.path.dirname(pic)                                                         # the user goes elsewhere,
-    d.setSidebarUrls(d.sidebarUrls() + [QUrl.fromLocalFile(other)])                      # adds a place
-    d.setDirectory(other)
-    d.findChild(QLineEdit, "fileNameEdit").setText(os.path.basename(pic))                # and types the name
-    seen["went_there"] = any(same(h, other) for h in d.history())
-    d.accept()
-QTimer.singleShot(300, choose)
-path = KC.run_dialog(win)
-d = seen.pop("dialog")
-other = os.path.dirname(pic)
-# what Qt would write when the dialog is destroyed: history() (always + the current folder), the folder, the sidebar
-out.update({k: v for k, v in seen.items() if k != "sidebar0"},
-           chosen=path is not None and same(path, pic),
-           after_history=bool(d.history()) and all(same(h, folder) for h in d.history()),
-           after_start=same(d.directory().absolutePath(), folder), after_sidebar=d.sidebarUrls() == seen["sidebar0"])
-print("DIALOG " + json.dumps(out)); sys.stdout.flush()
-os._exit(0)   # no event loop runs again: the dialog is never destroyed, so Qt writes no settings in this test
-'''
-
-
-class TestTheRealDialog(unittest.TestCase):
-    """The ONE dialog (D-3 (b)): Qt's widget dialog (never native), read-only, modal, owned by the shell window, the
-    contract's title / filter / start folder, one existing file, no history; a non-ASCII path comes back whole; before
-    it goes nothing the user chose is left for Qt's own settings."""
-
-    def test_kind_owner_and_what_it_leaves(self):
-        tmp = Path(tempfile.mkdtemp(prefix="msbot_c7_dialog_")); self.addCleanup(shutil.rmtree, tmp, True)
-        folder = tmp / "Bilder \u00fc \u753b\u50cf"; folder.mkdir()                  # the start folder
-        other = tmp / "anderswo \u00e4"; other.mkdir()                                 # where the user goes
-        pic = other / "schl\u00fcssel \u753b\u50cf.png"; pic.write_bytes(enc(".png", noise(300, 400)))
-        env = dict(os.environ, MSBOT_OS_INPUT_TEST="0", QT_QPA_PLATFORM="offscreen")
-        r = subprocess.run([sys.executable, "-c", DIALOG_SCRIPT, str(folder), str(pic)], cwd=ROOT, env=env,
-                           capture_output=True, text=True, encoding="utf-8", timeout=90)
-        line = [x for x in r.stdout.splitlines() if x.startswith("DIALOG ")]
-        self.assertTrue(line, r.stdout[-1500:] + r.stderr[-3000:])
-        d = json.loads(line[-1][7:])
-        self.assertEqual({k: d[k] for k in ("kind", "owner", "visible", "modal", "modality", "native", "read_only",
-                                            "title", "filters", "file_mode", "accept_mode", "start", "history",
-                                            "icons_ours", "no_icons", "no_symlinks")},
-                         {"kind": "QFileDialog", "owner": True, "visible": True, "modal": True,
-                          "modality": "ApplicationModal", "native": False, "read_only": True,
-                          "title": "Choose a screenshot of the game's key settings",
-                          "filters": ["Pictures (*.png *.jpg *.jpeg *.bmp)"], "file_mode": "ExistingFile",
-                          "accept_mode": "AcceptOpen", "start": True, "history": True,
-                          "icons_ours": True, "no_icons": True, "no_symlinks": True})
-        self.assertTrue(d["pictures_folder"]); self.assertTrue(d["chosen"]); self.assertTrue(d["went_there"])
-        self.assertEqual((d["after_history"], d["after_start"], d["after_sidebar"]), (True, True, True))
 
 
 if __name__ == "__main__":
