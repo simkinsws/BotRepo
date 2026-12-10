@@ -192,17 +192,24 @@ class TestData(_Tmp):
         self.assertTrue(all(c.empty is not None and c.excl is not None and c.excl.any() for c in d.cells))
         self.assertEqual(d.count, KS.Count(19, 13, frozenset({"consume"})))
 
-    def test_the_reference_data_is_not_in_the_release_bundle(self):
-        """GAME IMAGES (O-4, INV-46): keys/scan/** is outside the bundle's msbot/assets patterns; adding it is the
-        owner's distribution decision, never a side effect."""
+    def test_the_reference_data_is_bundled_only_under_the_game_asset_gate(self):
+        """GAME IMAGES (O-4, INV-46). Owner Option A (2026-12-10): the scan data is in the bundle for the INTERNAL
+        portable candidate only; a distributable build stays refused while GAME_ASSET_DISTRIBUTION_DECISION is open, and
+        the gate's text names this data. The README is not bundled."""
         from release_build import bundle_manifest as BM
+        from release_build import decisions as DEC
         entry = next(e for e in BM.ENTRIES if e.dest == "msbot/assets")
         for rel in ("keys/scan/cosmic/scan.json", "keys/scan/cosmic/anchor.png", "keys/scan/cosmic/empty.png",
-                    "keys/scan/README.md"):
-            self.assertFalse(any(PurePosixPath(rel).full_match(p) for p in entry.include), rel)
+                    "keys/scan/cosmic/mask.png"):
+            self.assertTrue(any(PurePosixPath(rel).full_match(p) for p in entry.include), rel)
+        self.assertFalse(any(PurePosixPath("keys/scan/README.md").full_match(p) for p in entry.include))
+        self.assertIn("GAME_ASSET_DISTRIBUTION_DECISION", entry.why)
+        self.assertIn("keys/scan/", entry.why)
+        self.assertIsNone(DEC.GAME_ASSET_DISTRIBUTION_DECISION)        # still closed: never distributed
+        self.assertIn("msbot/assets/keys/scan/", DEC.__doc__)
         self.assertIn("keys/icons/*/*/*.png", entry.include)          # the item pictures themselves are C-6's
         readme = (ROOT / "msbot" / "assets" / "keys" / "scan" / "README.md").read_text(encoding="utf-8")
-        for word in ("GAME IMAGE", "INV-46", "PROVISIONAL", "not in the release bundle"):
+        for word in ("GAME IMAGE", "INV-46", "PROVISIONAL", "internal portable candidate", "Option A"):
             self.assertIn(word, readme)
 
 

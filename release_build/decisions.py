@@ -42,7 +42,9 @@ records them resolved.
     (rb8_catalog/), the Lie Detector header and the status-bar statistics labels and glyphs (msbot/assets), the
     Keyboard Mapping item icon pack (msbot/assets/keys/icons/: the game's ORIGINAL item, skill and function icons) and
     its catalog's item names (msbot/assets/keys/catalog.json, from the game's data; Keyboard Mapping C-6, 2026-12-09),
-    and the minimap pictures in the React interface. They are the game publisher's material, under no open-source
+    the Keyboard Mapping Import reference data (msbot/assets/keys/scan/<client>/: the key settings window's anchor,
+    empty-cell reference and label mask, cut from lab screenshots; bundled for the internal portable candidate only,
+    owner Option A, 2026-12-10), and the minimap pictures in the React interface. They are the game publisher's material, under no open-source
     licence.
 """
 

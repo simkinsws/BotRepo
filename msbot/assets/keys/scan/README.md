@@ -23,9 +23,10 @@ mapping (Level 1) is unaffected.
 
 GAME IMAGE (owner decisions O-3 / O-4, 2026-12-10): the anchor, the empty-cell reference and the label mask are cut
 from game screenshots of the authorized lab client. They are game images, for internal development and testing only.
-They are not in the release bundle: `release_build/bundle_manifest.py` takes only `keys/catalog.json`,
-`keys/layout.json` and `keys/icons/**`, and `tests/test_key_scan.py` pins that this folder is outside it. Shipping them is the owner's INV-46 distribution
-decision, never a side effect of adding data here. Until then an installed build offers no suggestions.
+Owner Option A (2026-12-10): `release_build/bundle_manifest.py` takes `keys/scan/*/scan.json` and `keys/scan/*/*.png`
+(not this README) into the internal portable candidate, for internal testing only. They are listed under the GAME
+ASSETS gate in `release_build/decisions.py`: while `GAME_ASSET_DISTRIBUTION_DECISION` is open, every distributable build
+is refused (INV-46), and publication needs the owner's explicit release approval. `tests/test_key_scan.py` pins both.
 
 ## `cosmic/` (version `cosmic.1`, 2026-12-10)
 
