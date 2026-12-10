@@ -193,11 +193,14 @@ class TestPinnedTexts(unittest.TestCase):
                      "terms of service", "without warranty of any kind", "LIMITATION OF LIABILITY", "TERMINATION",
                      "closed source", "This section is the Program's privacy notice",
                      "kept in memory only and is never saved", "github.com", "ntfy.sh",
-                     "downloaded and installed only after you confirm it"):
+                     "downloaded and installed only after you confirm it", "with both map names", "why a run stopped",
+                     "log files", "kept by your email address even if your account is deleted",
+                     "when you signed up and last signed in", "Microsoft's trademarks in the names of programs"):
             self.assertIn(fact, flat)
         left = set(LIC.PLACEHOLDER.findall(terms))            # only the owner's facts are left while it is a DRAFT
         if terms.split("\n")[0] == LIC.DRAFT_MARKER:
-            self.assertEqual(left, {"<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>"})
+            self.assertEqual(left, {"<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>",
+                                    "<LIABILITY_CAP>"})
         else:                                                   # approved: nothing left, no review notes
             self.assertEqual(left, set()); self.assertNotIn("Review notes", terms)
         self.assertNotIn("reverse engineer", flat.split("3. THIRD-PARTY")[0])    # no reverse-engineering ban
@@ -871,6 +874,37 @@ class TestNoticeGenerators(unittest.TestCase):
         for component in ("The Chromium Project", "FFmpeg", "ICU", "BoringSSL", "V8"):
             self.assertIn(component.lower(), credits.lower(), component)
         self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.CHROMIUM_NOTICES], [])   # accepted
+        absent = re.findall(r"^--- (.+): named by the README\.chromium, NOT in the Qt WebEngine source$", credits, re.M)
+        self.assertEqual(absent, REVIEWED_ABSENT_LICENCE_FILES)   # a new gap needs a new review (2026-12-10: 22)
+
+
+# The licence files the README.chromium metadata names that are NOT in Qt's WebEngine source, reviewed 2026-12-10
+# (INV-50): trees Qt strips from its archive (so not compiled into the shipped library), Chromium's own BSD licence
+# (the file's first text) or "Not Included" / "N/A" upstream. A regeneration that adds one needs a new review.
+REVIEWED_ABSENT_LICENCE_FILES = [
+            "third_party/angle/src/common/base/LICENSE in Chromium/src",
+            "third_party/angle/third_party/EGL-Registry/Not Included",
+            "third_party/angle/third_party/OpenCL-Docs/Not Included",
+            "third_party/angle/third_party/OpenCL-ICD-Loader/LICENSE",
+            "third_party/angle/third_party/OpenGL-Registry/Not Included",
+            "third_party/angle/third_party/astc-encoder/src/LICENSE.txt",
+            "third_party/angle/third_party/cpu_features/src/LICENSE",
+            "third_party/angle/third_party/llvm-libc/src/LICENSE.TXT",
+            "third_party/angle/third_party/vulkan-loader/src/LICENSE.txt",
+            "third_party/catapult/common/py_vulcanize/N/A",
+            "third_party/dawn/third_party/vulkan-loader/src/LICENSE.txt",
+            "third_party/devtools-frontend/src/front_end/third_party/chromium/LICENSE",
+            "third_party/fuchsia-sdk/sdk/LICENSE",
+            "third_party/openscreen/src/third_party/abseil/src/LICENSE",
+            "third_party/openscreen/src/third_party/googleurl/src/LICENSE",
+            "third_party/openscreen/src/third_party/jsoncpp/src/LICENSE",
+            "third_party/openscreen/src/third_party/llvm-libc/src/LICENSE.TXT",
+            "third_party/openscreen/src/third_party/quiche/src/LICENSE",
+            "third_party/openxr/src/LICENSE",
+            "third_party/openxr/src/src/external/jnipp/LICENSE",
+            "third_party/openxr/src/LICENSES/Apache-2.0.txt",
+            "third_party/vulkan-deps/vulkan-loader/src/LICENSE.txt",
+]
 
 
 class TestLicencesFolder(unittest.TestCase):

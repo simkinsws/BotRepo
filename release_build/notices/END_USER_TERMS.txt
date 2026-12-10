@@ -4,8 +4,9 @@ MS Farm Bot - END-USER TERMS (FINAL CANDIDATE for the owner's approval; not lega
 
 [Review notes, removed together with the DRAFT line when the owner approves this text and records
 END_USER_TERMS_DECISION in release_build/decisions.py. Until then the licence check and installer.iss refuse a
-distributable installer. Left for the owner: <EFFECTIVE_DATE> (set on the release day), <OWNER_NAME>, <CONTACT> and
-<GOVERNING_LAW>. Section 9's cap is a proposal. Sections 3 and 4 must stay compatible: nothing may restrict the rights
+distributable installer. Left for the owner: <EFFECTIVE_DATE> (set on the release day), <OWNER_NAME>, <CONTACT>,
+<GOVERNING_LAW> and <LIABILITY_CAP> (proposed: "the greater of the amount you paid us for the Program in the twelve
+months before the claim and 50 US dollars"). Sections 3 and 4 must stay compatible: nothing may restrict the rights
 the LGPL gives. Section 4 states the four restrictions that Python's Windows build lists
 (its LICENSE.txt) and was compared with Microsoft's current Visual Studio 2022 terms (2026-12-10). A lawyer's review is
 recommended before publication.]
@@ -40,7 +41,7 @@ available as described in SOURCE_OFFER.txt.
 4. MICROSOFT RUNTIME FILES
 The Program contains Microsoft Visual C++ runtime code (Microsoft Distributable Code) in its .exe, .dll and .pyd files.
 Microsoft Corporation owns it. You may not: alter any copyright, trademark or patent notice in it; use Microsoft's
-trademarks in a way that suggests the Program comes from or is endorsed by Microsoft; run it on a platform other than
+trademarks in the names of programs or in a way that suggests the Program comes from or is endorsed by Microsoft; run it on a platform other than
 Microsoft operating systems, run-time technologies or application platforms; or include it in malicious, deceptive or
 unlawful programs. Microsoft provides that code "as is" and is not responsible to you for it. These restrictions apply
 only to the Microsoft code, not to the components section 3 covers.
@@ -58,14 +59,18 @@ This section is the Program's privacy notice.
   choose to save in it (for example your character's head or name tag, or a monster); they stay on your computer. A
   picture you use to import your key settings is kept in memory only and is never saved.
 - Our account service stores your email address, your account identifier, when your trial started and your account
-  role. Your password is handled by the account service (Firebase Authentication); the Program does not store it.
+  role; Firebase Authentication also records when you signed up and last signed in. Your password is handled by the
+  account service (Firebase Authentication); the Program does not store it. The record of your trial is kept by your
+  email address even if your account is deleted, so the trial cannot be repeated.
 - On your computer, the Program keeps your sign-in (a renewal token, your account identifier and your email address)
-  encrypted for your Windows user, and its settings and calibrations in your Windows user's application data folder.
+  encrypted for your Windows user, and its settings, calibrations and log files in your Windows user's application data
+  folder. The log files can contain map names and the reasons a run stopped.
 - The Program connects to the account service to sign you in and to check your trial, and to GitHub (github.com) to
   check for and download updates. These services receive the usual connection data, such as your IP address, under
   their own terms.
-- If you turn on phone alerts, the Program sends a short fixed alert text to the ntfy service (ntfy.sh) under the
-  channel name you choose. Anyone who knows that channel name can read the alert.
+- If you turn on phone alerts, the Program sends short alert messages to the ntfy service (ntfy.sh) under the channel
+  name you choose, for example that a Lie Detector appeared, that a different map is open (with both map names), or
+  why a run stopped. Anyone who knows that channel name can read them.
 - Questions and requests about your data: <CONTACT>.
 
 7. UPDATES
@@ -80,8 +85,7 @@ promise that it works without errors or interruption, or that it suits any game 
 9. LIMITATION OF LIABILITY
 To the extent the law allows, we are not liable for any indirect, incidental, special or consequential damages, or for
 any loss of data, game items, game accounts or profits, arising from the Program or these terms. Our total liability
-is limited to the greater of the amount you paid us for the Program in the twelve months before the claim and 50 US
-dollars. Nothing here limits liability that cannot be limited by law.
+is limited to <LIABILITY_CAP>. Nothing here limits liability that cannot be limited by law.
 
 10. TERMINATION
 These terms apply until ended. You may end them at any time by uninstalling the Program. They end automatically if you
