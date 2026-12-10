@@ -24,7 +24,8 @@ LGPL SOURCE (V1_LICENSING_STATUS.md section 3): no paid commercial library licen
   available from the same place as the installer ("equivalent access"), plus a written offer valid for at least three
   years: release_build/lgpl_sources.py (the pinned source archives, their packaging-time fetch and verification) and
   release_build/notices/SOURCE_OFFER.txt (a <CONTACT> placeholder would refuse a distributable build; the owner's
-  contact is filled in, 2026-12-10). Hosting: the files of the same GitHub release as the installer.
+  contact is filled in, 2026-12-10). The hosting place is chosen at packaging (owner, 2026-12-10: the source
+  archives are prepared for GitHub Releases).
 
 END-USER TERMS, the licence the installer shows and the customer accepts (V1_LICENSING_STATUS.md sections 0 and 3):
   release_build/notices/END_USER_TERMS.txt, approved by the owner for release preparation (2026-12-10). No legal review
