@@ -191,10 +191,18 @@ class TestPinnedTexts(unittest.TestCase):
                      "does not save screen recordings, frames or screenshots to disk",
                      "your email address, your account identifier, when your trial started and your account role",
                      "terms of service", "without warranty of any kind", "LIMITATION OF LIABILITY", "TERMINATION",
-                     "closed source"):
+                     "closed source", "This section is the Program's privacy notice",
+                     "kept in memory only and is never saved", "github.com", "ntfy.sh",
+                     "downloaded and installed only after you confirm it", "with both map names", "why a run stopped",
+                     "log files", "kept by your email address even if your account is deleted",
+                     "when you signed up and last signed in", "Microsoft's trademarks in the names of programs"):
             self.assertIn(fact, flat)
-        for ph in ("<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>", "<LIABILITY_CAP>"):
-            self.assertIn(ph, terms)
+        left = set(LIC.PLACEHOLDER.findall(terms))            # only the owner's facts are left while it is a DRAFT
+        if terms.split("\n")[0] == LIC.DRAFT_MARKER:
+            self.assertEqual(left, {"<OWNER_NAME>", "<CONTACT>", "<GOVERNING_LAW>", "<EFFECTIVE_DATE>",
+                                    "<LIABILITY_CAP>"})
+        else:                                                   # approved: nothing left, no review notes
+            self.assertEqual(left, set()); self.assertNotIn("Review notes", terms)
         self.assertNotIn("reverse engineer", flat.split("3. THIRD-PARTY")[0])    # no reverse-engineering ban
 
     def test_the_source_offer_names_every_pinned_archive_and_both_ways(self):
@@ -275,16 +283,16 @@ class TestNotices(unittest.TestCase):
             self.assertTrue(any("GAME_ASSET_DISTRIBUTION_DECISION is None" in p for p in
                                 LIC.shipped_distribution_problems({LIC.DISTRIBUTABLE_RECORD: record}, "0.1.5")))
 
-    def test_today_only_the_owners_items_and_the_exact_chromium_credits_are_open(self):
-        """The engineering texts are complete and the Qt notices exact; what is open is the owner's (the end-user
-        terms, the <CONTACT>, the owner-managed gates) or the packaging step (the exact Chromium credits)."""
+    def test_today_only_the_owners_items_are_open(self):
+        """The engineering texts are complete and the Qt notices and Chromium credits exact (INV-50: generated from the
+        verified source archives); what is open is the owner's (the end-user terms, the <CONTACT>, the owner-managed
+        gates)."""
         problems = LIC.distributable_problems(self.report)
         for name, _ in decisions.GATES:
             self.assertEqual(sum(name in p for p in problems), 0 if decisions.recorded(name) else 1, name)
         self.assertEqual([p for p in problems if LIC.QT_NOTICES in p], [])
         if self.report["packages"] and LIC.installed_versions().get("Chromium") == "140.0.7339.264":
-            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p],      # the same Chromium, not exact
-                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.1.140"])
+            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p], [])  # the same Chromium, exact
         self.assertEqual([p for p in problems if "lgpl_sources" in p], [])         # the manifest matches this venv
         for name in LIC.DRAFT_FILES:
             self.assertEqual(sum(name in p for p in problems), 1, name)
@@ -292,7 +300,7 @@ class TestNotices(unittest.TestCase):
                                                + list(LIC.DRAFT_FILES))]
         allowed = ["the notices of React interface", f"{LIC.PYTHON_NOTICES} is pinned for Python"]   # environment
         self.assertEqual([p for p in rest if not any(a in p for a in allowed)], [])
-        self.assertIn("qt", self.report["have"]); self.assertNotIn("chromium", self.report["have"])
+        self.assertIn("qt", self.report["have"]); self.assertIn("chromium", self.report["have"])      # INV-50: exact
         self.assertTrue({"lgpl", "microsoft", "msbot", "numpy"} <= set(self.report["have"]))
         head = self.text.split("== Qt and the GNU LGPL")[0]
         self.assertEqual(head.count(decisions.OWNER_MANAGED_LABEL), 2)          # game images, map data
@@ -694,8 +702,8 @@ class TestFetchAndCheck(unittest.TestCase):
         dest = SRC.fetch(self.t / "out", opener=net, out=lines.append, sources=self.sources)
         for s, d in zip(self.sources, self.data):
             self.assertEqual((dest / s.archive).read_bytes(), d)
-        self.assertEqual((dest / "SHA256SUMS.txt").read_text("utf-8"),
-                         "".join(f"{s.sha256}  {s.archive}\n" for s in self.sources))
+        self.assertEqual((dest / "SHA256SUMS.txt").read_bytes(),          # exact bytes, LF: sha256sum -c can read it
+                         "".join(f"{s.sha256}  {s.archive}\n" for s in self.sources).encode("utf-8"))
         self.assertIn(self.sources[0].sha256, (dest / "README.txt").read_text("utf-8"))
         self.assertEqual(sorted(p.name for p in dest.iterdir()),
                          sorted([s.archive for s in self.sources] + ["SHA256SUMS.txt", "README.txt"]))
@@ -851,15 +859,52 @@ class TestNoticeGenerators(unittest.TestCase):
     def test_the_committed_qt_notices_are_generated_for_this_build(self):
         qt = LIC.notice_header(LIC.NOTICES_DIR / LIC.QT_NOTICES)
         self.assertEqual((qt["Qt"], qt["PySide6"]), ("6.12.1", "6.12.1"))
-        self.assertIn("qt_attribution.json", qt["Generated from"]); self.assertIn("v6.12.1", qt["Generated from"])
+        self.assertIn("qt_attribution.json", qt["Generated from"])
+        self.assertIn("qtbase-everywhere-src-6.12.1.tar.xz", qt["Generated from"])      # INV-50: from the archives
         self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.QT_NOTICES], [])
         text = (LIC.NOTICES_DIR / LIC.QT_NOTICES).read_text(encoding="utf-8")
         for component in ("zlib", "PCRE2", "HarfBuzz", "libpng", "libjpeg", "FreeType", "libtiff", "libwebp"):
             self.assertIn(component.lower(), text.lower())
         self.assertNotIn("(the source has no licence file", text)
-        credits = (LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES).read_text(encoding="utf-8")
-        self.assertIn("NOT THE EXACT CREDITS OF THIS PROGRAM", credits)
-        self.assertTrue(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.CHROMIUM_NOTICES])   # refused
+        credits = (LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES).read_text(encoding="utf-8")       # INV-50: exact
+        head = LIC.notice_header(LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES)
+        self.assertEqual((head["PySide6-WebEngine"], head["Chromium"]), ("6.12.1.140", "140.0.7339.264"))
+        self.assertIn("qtwebengine-everywhere-src-6.140.0.tar.xz", head["Generated from"])
+        self.assertNotIn("NOT THE EXACT CREDITS OF THIS PROGRAM", credits)
+        for component in ("The Chromium Project", "FFmpeg", "ICU", "BoringSSL", "V8"):
+            self.assertIn(component.lower(), credits.lower(), component)
+        self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.CHROMIUM_NOTICES], [])   # accepted
+        absent = re.findall(r"^--- (.+): named by the README\.chromium, NOT in the Qt WebEngine source$", credits, re.M)
+        self.assertEqual(absent, REVIEWED_ABSENT_LICENCE_FILES)   # a new gap needs a new review (2026-12-10: 22)
+
+
+# The licence files the README.chromium metadata names that are NOT in Qt's WebEngine source, reviewed 2026-12-10
+# (INV-50): trees Qt strips from its archive (so not compiled into the shipped library), Chromium's own BSD licence
+# (the file's first text) or "Not Included" / "N/A" upstream. A regeneration that adds one needs a new review.
+REVIEWED_ABSENT_LICENCE_FILES = [
+            "third_party/angle/src/common/base/LICENSE in Chromium/src",
+            "third_party/angle/third_party/EGL-Registry/Not Included",
+            "third_party/angle/third_party/OpenCL-Docs/Not Included",
+            "third_party/angle/third_party/OpenCL-ICD-Loader/LICENSE",
+            "third_party/angle/third_party/OpenGL-Registry/Not Included",
+            "third_party/angle/third_party/astc-encoder/src/LICENSE.txt",
+            "third_party/angle/third_party/cpu_features/src/LICENSE",
+            "third_party/angle/third_party/llvm-libc/src/LICENSE.TXT",
+            "third_party/angle/third_party/vulkan-loader/src/LICENSE.txt",
+            "third_party/catapult/common/py_vulcanize/N/A",
+            "third_party/dawn/third_party/vulkan-loader/src/LICENSE.txt",
+            "third_party/devtools-frontend/src/front_end/third_party/chromium/LICENSE",
+            "third_party/fuchsia-sdk/sdk/LICENSE",
+            "third_party/openscreen/src/third_party/abseil/src/LICENSE",
+            "third_party/openscreen/src/third_party/googleurl/src/LICENSE",
+            "third_party/openscreen/src/third_party/jsoncpp/src/LICENSE",
+            "third_party/openscreen/src/third_party/llvm-libc/src/LICENSE.TXT",
+            "third_party/openscreen/src/third_party/quiche/src/LICENSE",
+            "third_party/openxr/src/LICENSE",
+            "third_party/openxr/src/src/external/jnipp/LICENSE",
+            "third_party/openxr/src/LICENSES/Apache-2.0.txt",
+            "third_party/vulkan-deps/vulkan-loader/src/LICENSE.txt",
+]
 
 
 class TestLicencesFolder(unittest.TestCase):

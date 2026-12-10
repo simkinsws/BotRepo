@@ -1,12 +1,15 @@
 DRAFT - NOT FOR DISTRIBUTION
 
-MS Farm Bot - END-USER TERMS (DRAFT for the owner's and a lawyer's review; not legal advice)
+MS Farm Bot - END-USER TERMS (FINAL CANDIDATE for the owner's approval; not legal advice)
 
-[Review notes, to be removed with the DRAFT line: the owner fills in every <PLACEHOLDER>, chooses the governing law
-and has the text reviewed. A distributable installer is refused while the first line says DRAFT
-(release_build/licenses.py, installer.iss; decision END_USER_TERMS_DECISION in release_build/decisions.py). Section 4
-must be checked against Microsoft's current terms for Visual C++ Distributable Code. Sections 3 and 4 must stay
-compatible: nothing may restrict the rights the LGPL gives.]
+[Review notes, removed together with the DRAFT line when the owner approves this text and records
+END_USER_TERMS_DECISION in release_build/decisions.py. Until then the licence check and installer.iss refuse a
+distributable installer. Left for the owner: <EFFECTIVE_DATE> (set on the release day), <OWNER_NAME>, <CONTACT>,
+<GOVERNING_LAW> and <LIABILITY_CAP> (proposed: "the greater of the amount you paid us for the Program in the twelve
+months before the claim and 50 US dollars"). Sections 3 and 4 must stay compatible: nothing may restrict the rights
+the LGPL gives. Section 4 states the four restrictions that Python's Windows build lists
+(its LICENSE.txt) and was compared with Microsoft's current Visual Studio 2022 terms (2026-12-10). A lawyer's review is
+recommended before publication.]
 
 Effective date: <EFFECTIVE_DATE>
 
@@ -38,10 +41,10 @@ available as described in SOURCE_OFFER.txt.
 4. MICROSOFT RUNTIME FILES
 The Program contains Microsoft Visual C++ runtime code (Microsoft Distributable Code) in its .exe, .dll and .pyd files.
 Microsoft Corporation owns it. You may not: alter any copyright, trademark or patent notice in it; use Microsoft's
-trademarks in a way that suggests the Program comes from or is endorsed by Microsoft; run it on a platform other than
-Microsoft operating systems, run-time technologies or application platforms; or include it in malicious, deceptive or
-unlawful programs. Microsoft provides that code "as is" and is not responsible to you for it. These restrictions apply
-only to the Microsoft code, not to the components section 3 covers.
+trademarks in the names of programs or in a way that suggests the Program comes from or is endorsed by Microsoft; run
+it on a platform other than Microsoft operating systems, run-time technologies or application platforms; or include it
+in malicious, deceptive or unlawful programs. Microsoft provides that code "as is" and is not responsible to you for
+it. These restrictions apply only to the Microsoft code, not to the components section 3 covers.
 
 5. YOUR RESPONSIBILITY
 The Program automates play in a game. You are solely responsible for using it in accordance with the terms of service,
@@ -50,18 +53,29 @@ there and may lead to the suspension or loss of your game account; we are not re
 only where you are allowed to.
 
 6. PRIVACY
+This section is the Program's privacy notice.
 - The Program reads the game window's picture on your computer to work. It does not save screen recordings, frames or
-  screenshots to disk, and does not send them to us.
+  screenshots to disk, and does not send them to us. The only pictures it saves are the small calibration pictures you
+  choose to save in it (for example your character's head or name tag, or a monster); they stay on your computer. A
+  picture you use to import your key settings is kept in memory only and is never saved.
 - Our account service stores your email address, your account identifier, when your trial started and your account
-  role. Your password is handled by the account service (Firebase Authentication); the Program does not store it.
+  role; Firebase Authentication also records when you signed up and last signed in. Your password is handled by the
+  account service (Firebase Authentication); the Program does not store it. The record of your trial is kept by your
+  email address even if your account is deleted, so the trial cannot be repeated.
 - On your computer, the Program keeps your sign-in (a renewal token, your account identifier and your email address)
-  encrypted for your Windows user, and its settings and calibrations in your Windows user's application data folder.
-- The Program connects to the account service to sign you in and to check your trial. <PRIVACY_CONTACT> answers
-  questions and requests about your data. <PRIVACY_POLICY_REFERENCE>
+  encrypted for your Windows user, and its settings, calibrations and log files in your Windows user's application data
+  folder. The log files can contain map names and the reasons a run stopped.
+- The Program connects to the account service to sign you in and to check your trial, and to GitHub (github.com) to
+  check for and download updates. These services receive the usual connection data, such as your IP address, under
+  their own terms.
+- If you turn on phone alerts, the Program sends short alert messages to the ntfy service (ntfy.sh) under the channel
+  name you choose, for example that a Lie Detector appeared, that a different map is open (with both map names), or
+  why a run stopped. Anyone who knows that channel name can read them.
+- Questions and requests about your data: <CONTACT>.
 
 7. UPDATES
-The Program can tell you about updates. An update is installed only after you confirm it. These terms apply to updates
-unless an update comes with new terms.
+The Program can tell you about updates. An update is downloaded and installed only after you confirm it. These terms
+apply to updates unless an update comes with new terms.
 
 8. NO WARRANTY
 The Program is provided "as is" and "as available", without warranty of any kind, express or implied, including

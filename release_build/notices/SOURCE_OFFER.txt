@@ -32,9 +32,9 @@ their SHA-256 checksums):
 
 HOW TO GET IT
 1. Download, from the same place as the installer. The archives are available for download, free of charge, from the
-   same place you downloaded the MS Farm Bot installer from: that place lists them next to the installer, in a folder
-   with the archives, SHA256SUMS.txt and README.txt. They stay available there for at least three years after we last
-   distribute this version of MS Farm Bot.
+   same place you downloaded the MS Farm Bot installer from: that place lists them next to the installer, together
+   with SHA256SUMS.txt and README.txt. They stay available there for at least three years after we last distribute
+   this version of MS Farm Bot.
 
 2. Written offer. In addition, for at least three years from the date you received this version of MS Farm Bot, and
    for as long as we offer customer support for it, we will give anyone who received it a complete copy of the source
