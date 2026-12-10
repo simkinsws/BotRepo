@@ -280,16 +280,16 @@ class TestNotices(unittest.TestCase):
             self.assertTrue(any("GAME_ASSET_DISTRIBUTION_DECISION is None" in p for p in
                                 LIC.shipped_distribution_problems({LIC.DISTRIBUTABLE_RECORD: record}, "0.1.5")))
 
-    def test_today_only_the_owners_items_and_the_exact_chromium_credits_are_open(self):
-        """The engineering texts are complete and the Qt notices exact; what is open is the owner's (the end-user
-        terms, the <CONTACT>, the owner-managed gates) or the packaging step (the exact Chromium credits)."""
+    def test_today_only_the_owners_items_are_open(self):
+        """The engineering texts are complete and the Qt notices and Chromium credits exact (INV-50: generated from the
+        verified source archives); what is open is the owner's (the end-user terms, the <CONTACT>, the owner-managed
+        gates)."""
         problems = LIC.distributable_problems(self.report)
         for name, _ in decisions.GATES:
             self.assertEqual(sum(name in p for p in problems), 0 if decisions.recorded(name) else 1, name)
         self.assertEqual([p for p in problems if LIC.QT_NOTICES in p], [])
         if self.report["packages"] and LIC.installed_versions().get("Chromium") == "140.0.7339.264":
-            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p],      # the same Chromium, not exact
-                             [f"{LIC.CHROMIUM_NOTICES} names PySide6-WebEngine (none), the build ships 6.12.1.140"])
+            self.assertEqual([p for p in problems if LIC.CHROMIUM_NOTICES in p], [])  # the same Chromium, exact
         self.assertEqual([p for p in problems if "lgpl_sources" in p], [])         # the manifest matches this venv
         for name in LIC.DRAFT_FILES:
             self.assertEqual(sum(name in p for p in problems), 1, name)
@@ -297,7 +297,7 @@ class TestNotices(unittest.TestCase):
                                                + list(LIC.DRAFT_FILES))]
         allowed = ["the notices of React interface", f"{LIC.PYTHON_NOTICES} is pinned for Python"]   # environment
         self.assertEqual([p for p in rest if not any(a in p for a in allowed)], [])
-        self.assertIn("qt", self.report["have"]); self.assertNotIn("chromium", self.report["have"])
+        self.assertIn("qt", self.report["have"]); self.assertIn("chromium", self.report["have"])      # INV-50: exact
         self.assertTrue({"lgpl", "microsoft", "msbot", "numpy"} <= set(self.report["have"]))
         head = self.text.split("== Qt and the GNU LGPL")[0]
         self.assertEqual(head.count(decisions.OWNER_MANAGED_LABEL), 2)          # game images, map data
@@ -856,15 +856,21 @@ class TestNoticeGenerators(unittest.TestCase):
     def test_the_committed_qt_notices_are_generated_for_this_build(self):
         qt = LIC.notice_header(LIC.NOTICES_DIR / LIC.QT_NOTICES)
         self.assertEqual((qt["Qt"], qt["PySide6"]), ("6.12.1", "6.12.1"))
-        self.assertIn("qt_attribution.json", qt["Generated from"]); self.assertIn("v6.12.1", qt["Generated from"])
+        self.assertIn("qt_attribution.json", qt["Generated from"])
+        self.assertIn("qtbase-everywhere-src-6.12.1.tar.xz", qt["Generated from"])      # INV-50: from the archives
         self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.QT_NOTICES], [])
         text = (LIC.NOTICES_DIR / LIC.QT_NOTICES).read_text(encoding="utf-8")
         for component in ("zlib", "PCRE2", "HarfBuzz", "libpng", "libjpeg", "FreeType", "libtiff", "libwebp"):
             self.assertIn(component.lower(), text.lower())
         self.assertNotIn("(the source has no licence file", text)
-        credits = (LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES).read_text(encoding="utf-8")
-        self.assertIn("NOT THE EXACT CREDITS OF THIS PROGRAM", credits)
-        self.assertTrue(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.CHROMIUM_NOTICES])   # refused
+        credits = (LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES).read_text(encoding="utf-8")       # INV-50: exact
+        head = LIC.notice_header(LIC.NOTICES_DIR / LIC.CHROMIUM_NOTICES)
+        self.assertEqual((head["PySide6-WebEngine"], head["Chromium"]), ("6.12.1.140", "140.0.7339.264"))
+        self.assertIn("qtwebengine-everywhere-src-6.140.0.tar.xz", head["Generated from"])
+        self.assertNotIn("NOT THE EXACT CREDITS OF THIS PROGRAM", credits)
+        for component in ("The Chromium Project", "FFmpeg", "ICU", "BoringSSL", "V8"):
+            self.assertIn(component.lower(), credits.lower(), component)
+        self.assertEqual(LIC.qt_notice_problems(versions=_Notices.VERSIONS)[LIC.CHROMIUM_NOTICES], [])   # accepted
 
 
 class TestLicencesFolder(unittest.TestCase):
