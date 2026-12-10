@@ -14,7 +14,8 @@ F-13 completion (package A1, 2026-12-07): the tool's pure helpers the app's run 
 registration START gate (registration_gate and its GATE_* constants), the R-B8 log statistics (rb8_stats) and the
 effective key configuration (effective_config). The tool re-exports the SAME objects (its behaviour and tests do not
 change; no msbot module imports tools). session_limits: the climb test cap's rate for sessions longer than 300 s (the
-rule of ms/lab-long-session 45345d9, reused; that branch is not merged)."""
+rule of ms/lab-long-session 45345d9, reused; that branch is not merged). The app run no longer uses it: app runs have NO
+climb test cap (app_config.APP_CLIMB_CAP, owner decision 2026-12-10, option A)."""
 import time
 from collections import deque
 from dataclasses import replace
@@ -97,7 +98,7 @@ def session_limits(limits, seconds):
     """The supervised climb TEST cap (SessionLimits.max_climb_attempts: a test bound and a normal batch end, not a
     safety stop) counts per session and was sized for sessions of at most CLIMB_CAP_PER_S. A longer session keeps the
     same RATE: the cap once per started CLIMB_CAP_PER_S. Shorter sessions and product behaviour (None) are unchanged,
-    and every other limit is untouched."""
+    and every other limit is untouched. Not used by the app run (app_config.APP_CLIMB_CAP: no climb test cap)."""
     if seconds <= CLIMB_CAP_PER_S or limits.max_climb_attempts is None:
         return limits
     import math

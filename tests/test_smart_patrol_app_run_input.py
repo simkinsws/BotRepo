@@ -314,7 +314,7 @@ class TestNoKeyPathWithoutTheCallersEngine(unittest.TestCase):
 class TestTheValidatedConfiguration(unittest.TestCase):
     """B19 at the session level: the default request with complete settings builds the validated lab configuration -
     the production profile with combat, J2, the located walk, monster goals; the React attack key; HP potions only; the
-    REAL limits (time cap = the length, the climb test cap at its rate, no-movement and no-progress watchdogs on)."""
+    REAL limits (time cap = the length, NO climb test cap, no-movement and no-progress watchdogs on)."""
 
     def prepared(self, request=None, rb8=True):
         res = resolved(FSOE, request)

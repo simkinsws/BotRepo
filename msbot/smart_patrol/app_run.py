@@ -364,8 +364,8 @@ class SmartPatrolRun:
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
                                                  located_walk=resolved.located_walk, seconds=resolved.seconds)
         ex_cfg = replace(ex_cfg, key_attack=resolved.farm_cfg.key_attack)   # the React key (resolve checked it)
-        limits = replace(limits, max_climb_attempts=AC.APP_CLIMB_CAP)       # product behaviour: no climb TEST cap
-        limits = assembly.session_limits(limits, resolved.seconds)          # REAL limits: no no-key relief
+        limits = replace(limits, max_climb_attempts=AC.APP_CLIMB_CAP)       # REAL limits, no no-key relief; product
+                                                                            # behaviour: no climb TEST cap (= resolve)
         if limits.max_climb_attempts != resolved.climb_cap or limits.max_seconds != resolved.seconds:
             raise ValueError("the session limits differ from the resolved configuration - nothing was built")
         self._reset_input()

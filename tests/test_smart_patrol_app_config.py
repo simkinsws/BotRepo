@@ -180,7 +180,7 @@ class TestMpPotionsAndLength(_Store):
 
     def test_length_clamped_and_no_climb_cap_at_any_length(self):
         """owner decision 2026-12-10 (option A): an app run has no session-wide climb TEST cap at any length (it ended a
-        long run that was not stuck); the lab tool keeps its own (executor.SessionLimits default, assembly.session_limits)"""
+        long run that was not stuck); the lab tool keeps its own (the executor.SessionLimits default)"""
         self.assertIsNone(AC.APP_CLIMB_CAP)
         for asked, want in ((10, 60.0), (300, 300.0), (1830, 1830.0), (2400, 2400.0), (5000, 2400.0),
                             (float("nan"), 300.0), (float("inf"), 2400.0)):
