@@ -14,14 +14,32 @@ mapping (Level 1) is unaffected.
 | `game_image` | required text: where the pictures come from and their distribution status (below) |
 | `window` `{w, h}` | the key settings window's size in game pixels |
 | `anchor` `{file, sha256, x, y, w, h}` | an opaque cut-out of the window and its place in it: locates the window |
-| `empty` `{file, sha256}` | optional: a window-sized picture; its `empty: true` cells are the empty-cell references |
+| `empty` `{file, sha256}` | required: a window-sized picture; its `empty: true` cells are the empty-cell references (a cell without one is never Found) |
+| `mask` `{file, sha256}` | optional: a window-sized black / white picture; white = never compared (the keys' drawn labels), fixed to the cell while the icon slides |
+| `count` `{y, h, folders, provisional}` | optional, PROVISIONAL: the stack-count band, cell rows `y` .. `y + h - 1` over the full cell width, never compared for a picture of the pack `folders` |
+| `sources` `[{file, sha256}]` | optional: the pictures the data was cut from (`tools/km_scan_eval.py` refuses to evaluate them as unseen) |
 | `cells` `[{code, x, y, w, h, empty}]` | each key cell in the window: a layout code (`keys/layout.json`) or `F12`, once |
 | `thresholds` | `anchor_score`, `anchor_margin`, `search_px`, `mask_alpha`, `min_pixels`, `found_score`, `found_margin`, `check_score`, `check_band`, `max_candidates`, `shortlist`, `empty_rms`, `diff_px`, `max_unexplained` (all PROVISIONAL) |
 
-GAME IMAGE (owner decisions O-3 / O-4, 2026-12-10): the anchor (cut from the owner's screenshot 1) and the empty-cell
-reference are cut from game screenshots of the authorized lab client. They are game images.
+GAME IMAGE (owner decisions O-3 / O-4, 2026-12-10): the anchor, the empty-cell reference and the label mask are cut
+from game screenshots of the authorized lab client. They are game images, for internal development and testing only.
 They are not in the release bundle: `release_build/bundle_manifest.py` takes only `keys/catalog.json`,
 `keys/layout.json` and `keys/icons/**`, and `tests/test_key_scan.py` pins that this folder is outside it. Shipping them is the owner's INV-46 distribution
 decision, never a side effect of adding data here. Until then an installed build offers no suggestions.
 
-Status (2026-12-10): no client data exists yet; it is cut once the owner's screenshots arrive.
+## `cosmic/` (version `cosmic.1`, 2026-12-10)
+
+Cut by `tools/km_cut_scan_data.py` from the owner's two T pictures (both in `C:/MapleBot_KM_inputs/`, outside the
+repository; never evaluated as unseen):
+
+| file | from |
+|---|---|
+| `anchor.png` (126 x 20) | `shot1.png` (SHA-256 `b271998f256757b2...`, the owner's keys): the title bar "KEYBOARD SETTING", window (4, 4); the window is at (72, 118) in shot 1 |
+| `empty.png` (629 x 373) | `shot9.png` (SHA-256 `fd578cf40e812ecf...`, CLEAR ALL then captured, then CANCEL in game): the whole window, located by the anchor at (98, 27); every one of the 71 cells is an empty reference |
+| `mask.png` (629 x 373) | `shot9.png`: the drawn key labels (red; blue on the F-keys) +- 2 px, within the cells +- 8 px |
+| `scan.json` `cells` | the 71 key slots (32 x 32) measured on shot 1 (a slot = a key with a red or blue label; its top-left = the label's top-left - (6, 6), except Space, whose label starts 2 px further in, and both Shifts, measured on the Haste icons of `01.png`, the owner's earlier screenshot, used for nothing else). Grey-labelled keys (Esc MENU, Tab MOVE MENU, ScrollLock SCREEN SHOT, CapsLock, Backspace, Enter, ...) have no slot |
+| `scan.json` `count` | rows 19-31 (PROVISIONAL, one sample): shot 1's Delete cell (White Potion with the count 237) differs from shot 9's empty Delete cell with the pack picture drawn on it only on rows 20-30; +- 1 row, full width; applied to the pack's `consume` pictures only. Its alignment and rows for other items are not established |
+| `scan.json` `thresholds` | fixed on shot 1 + shot 9 only, before any E / N picture was opened (the measurements are beside `THRESHOLDS` in the tool); PROVISIONAL until the D-4 gate |
+
+Re-cut (development checkout): `.venv-ui\Scripts\python.exe -m tools.km_cut_scan_data <shot1.png> <shot9.png>`; it
+reproduces these files byte for byte (`tests/test_km_cut_scan_data.py`).

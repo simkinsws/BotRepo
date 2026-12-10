@@ -155,7 +155,7 @@ class TestState(_Base):
                          (0, "ctrl", "", 50.0, "defaults"))
         self.assertEqual((s["profile"], s["error"], s["running"], s["items"], s["marks"]), (True, None, False, {}, {}))
         self.assertEqual(s["allowed"]["attack"], ["ctrl", "shift", "space", "z", "x", "c", "a", "s", "d"])
-        self.assertIs(s["suggestions"], False)              # C-9: no client reference data yet
+        self.assertIs(s["suggestions"], False)              # C-9: no game client identified in this test
         self.assertEqual(s["fixed"], {"left": "left", "right": "right", "up": "up", "down": "down", "jump": "alt"})
         self.assertEqual((s["reserved"], len(s["pressable"]), s["max_hp_pct"], s["min_hp_pct"]), (["F12"], 38, 95, 30.0))
         self.assertEqual(s["defaults"], {"attack_key": "ctrl", "hp_potion_key": "", "hp_potion_pct": 50.0})

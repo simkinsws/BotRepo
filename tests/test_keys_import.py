@@ -270,7 +270,7 @@ class TestCapture(_Base):
         (p,) = self.imports()
         self.assertEqual({k: p[k] for k in ("kind", "seq", "source", "width", "height", "notice", "suggestions")},
                          {"kind": "picture", "seq": 1, "source": "game", "width": 800, "height": 600,
-                          "notice": KC.NOTICE, "suggestions": False})          # C-9: no client reference data yet
+                          "notice": KC.NOTICE, "suggestions": False})          # C-9: no game client identified here
         self.assertRegex(p["label"], r"^Game window, \d\d:\d\d:\d\d$")
         head, shown = uri_image(p["image"])
         self.assertEqual(head, "data:image/png;base64"); self.assertEqual(shown.shape, (600, 800, 3))

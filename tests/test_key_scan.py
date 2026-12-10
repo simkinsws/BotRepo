@@ -178,14 +178,18 @@ class TestData(_Tmp):
         with self.assertRaisesRegex(KS.ScanDataError, "^no reference data$"):
             KS.load_from(self.t / "missing", CODES)
 
-    def test_load_never_raises_and_cosmic_has_no_data_yet(self):
+    def test_load_never_raises_and_only_cosmic_has_data(self):
         KS.load.cache_clear()
         self.addCleanup(KS.load.cache_clear)
         self.assertEqual(KS.load(None), (None, "the game client is not known"))
         self.assertEqual(KS.load("../x"), (None, "the game client is not known"))
-        # no owner screenshot yet: no Cosmic reference data; suggestions are "not available", Level 1 unaffected
-        self.assertEqual(KS.load("cosmic"), (None, "no reference data"))
+        self.assertEqual(KS.load("classic"), (None, "no reference data"))         # Level 1 only there
         self.assertEqual(KS.data_folder("cosmic"), ROOT / "msbot" / "assets" / "keys" / "scan" / "cosmic")
+        d, why = KS.load("cosmic")
+        self.assertIsNone(why)
+        self.assertEqual((d.client, d.pack, d.window, len(d.cells)), ("cosmic", "cosmic", (629, 373), 71))
+        self.assertTrue(all(c.empty is not None and c.excl is not None and c.excl.any() for c in d.cells))
+        self.assertEqual(d.count, KS.Count(19, 13, frozenset({"consume"})))
 
     def test_the_reference_data_is_not_in_the_release_bundle(self):
         """GAME IMAGES (O-4, INV-46): keys/scan/** is outside the bundle's msbot/assets patterns; adding it is the
@@ -557,6 +561,60 @@ class TestMasks(_Tmp):
             s3, at3, n3 = KS._exact(region, g)
             self.assertAlmostEqual(s2, s3, places=4)
             self.assertEqual((at2, n2), (at3, n3))
+
+
+class TestCosmicData(unittest.TestCase):
+    """The committed Cosmic data (cut from the owner's T pictures shot 1 + shot 9) on pictures COMPOSED from its own
+    empty reference and the pack (drawn as the game draws them: alpha-blended on the key cap, the label on top). A
+    regression of the data and the scanner together; the E / N pictures and the D-4 gate are what measure accuracy."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = KS.load_from(KS.data_folder("cosmic"))
+        cls.tp = KS.templates(cls.data.pack, cls.data.thresholds["mask_alpha"], cls.data.client)
+        folder = KS.data_folder("cosmic")
+        cls.empty = cv2.imread(str(folder / "empty.png"))
+        cls.mask = cv2.imread(str(folder / "mask.png"), cv2.IMREAD_GRAYSCALE) > 0
+        cls.slot = {c.code: (c.x, c.y) for c in cls.data.cells}
+
+    def compose(self, draws, at=(90, 150)):
+        win = self.empty.copy()
+        icons = KS.release.resource_path("msbot/assets/keys/icons") / "cosmic"
+        for code, art, (ox, oy), count in draws:
+            a = cv2.imread(str(icons / f"{art}.png"), cv2.IMREAD_UNCHANGED)
+            x, y = self.slot[code]
+            h, w = a.shape[:2]
+            al = a[:, :, 3:4].astype(np.float64) / 255.0
+            reg = win[y + oy:y + oy + h, x + ox:x + ox + w].astype(np.float64)
+            win[y + oy:y + oy + h, x + ox:x + ox + w] = np.floor(a[:, :, :3] * al + reg * (1 - al) + 0.5)
+            if count:                                                     # a stack count: rows 20-30, bottom left
+                win[y + 20:y + 31, x:x + 24] = 0
+                win[y + 22:y + 29, x + 2:x + 22] = 255
+        win[self.mask] = self.empty[self.mask]                            # the labels are drawn over the icons
+        pic = np.random.default_rng(3).integers(0, 255, (600, 800, 3)).astype(np.uint8)
+        pic[at[1]:at[1] + 373, at[0]:at[0] + 629] = win
+        r = KS.scan(pic, self.data, self.tp)
+        self.assertEqual((r.status, r.window), ("done", (at[0], at[1], 629, 373)))
+        return r
+
+    def test_the_empty_window_is_all_empty(self):
+        r = self.compose([])
+        self.assertEqual(r.counts(), {"found": 0, "check": 0, "empty": 71})
+
+    def test_composed_keys(self):
+        r = self.compose([("ControlLeft", "function/52", (0, 0), False), ("KeyA", "skill/4101004", (0, 0), False),
+                          ("KeyQ", "consume/2000000", (3, 2), True), ("Delete", "consume/2000002", (3, 2), True),
+                          ("KeyZ", "consume/2000000", (3, 2), False)])
+        c = {x["code"]: x for x in r.cells}
+        self.assertEqual(c["ControlLeft"], {"code": "ControlLeft", "status": "found", "item": "attack"})
+        self.assertEqual(c["KeyQ"], {"code": "KeyQ", "status": "found", "item": "red_potion"})      # under its count
+        self.assertEqual(c["KeyZ"], {"code": "KeyZ", "status": "found", "item": "red_potion"})      # no count drawn
+        # O-2: Haste (three identical pictures) and White Potion (two) are Check with every member
+        self.assertEqual(c["KeyA"], {"code": "KeyA", "status": "check",
+                                     "candidates": ["skill_4101004", "skill_4201003", "skill_14101003"]})
+        self.assertEqual(c["Delete"], {"code": "Delete", "status": "check",
+                                       "candidates": ["consume_2000002", "consume_2000016"]})
+        self.assertEqual(r.counts(), {"found": 3, "check": 2, "empty": 66})
 
 
 class TestRealPack(unittest.TestCase):
