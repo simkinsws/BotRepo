@@ -7,6 +7,11 @@ application: tests.test_update_manifest pins msbot.update.keys.TRUSTED_PUBLIC_KE
 RELEASE_PUBLIC_KEY is the owner's update-signing PUBLIC key, built in since 0.1.2. It is repeated here on purpose: a
 change of the built-in key list fails the tests until this pin is changed in the same reviewed commit.
 
+distributable_build / record_every_gate (INV-46, 2026-12-10): the update packager packages only a --distributable build
+while every decision gate is recorded. The package tests mark their FAKE build folder as such a build and read every
+gate as recorded for one test only (mock.patch, undone at the test's cleanup): release_build/decisions.py itself is
+never written, and no real decision is implied.
+
 make_junction / make_symlink create links inside a test's temporary folder (skipping where the system forbids it).
 resolving_into / unreachable change only how os.path.realpath resolves one path (a junction-like resolver, M9
 review M-3 / M-4): no link or junction is made."""
@@ -23,6 +28,24 @@ _MAGIC_PUBLIC_P256 = 0x31534345
 
 RELEASE_PUBLIC_KEY = ("040632a7c5ba6895971c670d44b4b9d210e5668d80a3bb06c52a45aacc11938dbed463791eece4f908e5f19856716e8446c96e49"
                       "b75f30d2b3c7256c034319e3c2")
+
+
+def distributable_build(build_dir, version):
+    """TEST-ONLY: write into a FAKE one-folder build the record release_build/build.py --distributable writes once every
+    distribution gate passed (release_build.licenses.DISTRIBUTABLE_RECORD), for `version`."""
+    from release_build import licenses as LIC
+    with open(os.path.join(build_dir, LIC.DISTRIBUTABLE_RECORD), "w", encoding="utf-8", newline="\n") as f:
+        f.write(LIC.distributable_record(version))
+
+
+def record_every_gate(case):
+    """TEST-ONLY: every decision gate of release_build/decisions.py reads as recorded during the test `case` (undone at
+    its cleanup). Not a decision: the module file is never written."""
+    from release_build import decisions as D
+    for name, _what in D.GATES:
+        patcher = mock.patch.object(D, name, f"TEST ONLY, not a decision: {name} read as recorded by {case.id()}")
+        patcher.start()
+        case.addCleanup(patcher.stop)
 
 
 def make_junction(target, link):

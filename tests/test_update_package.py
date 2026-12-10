@@ -4,6 +4,7 @@ application's start hook. Signed with an EPHEMERAL CNG test key (tests.update_he
 throwaway key file in the temporary folder); the built-in key list holds only the owner's public key (pinned as
 tests.update_helpers.RELEASE_PUBLIC_KEY), which no test key matches. The licence texts come from a test
 notices folder. Nothing is started, nothing is downloaded, the real %LOCALAPPDATA% is never used."""
+import contextlib
 import hashlib
 import json
 import os
@@ -26,7 +27,10 @@ from msbot.update.signature import CngEcdsaP256Verifier
 from msbot.update.source import MANIFEST_NAME, LocalFileSource
 from release_build import licenses as LIC
 from release_build import package_update as P
-from tests.update_helpers import make_junction
+from release_build import decisions as D
+from tests.update_helpers import distributable_build, make_junction, make_symlink, record_every_gate
+
+REAL_DECISIONS = {name: getattr(D, name) for name, _what in D.GATES}     # as recorded in the file (before any patch)
 
 EXE = b"MZ new build"
 BIG = bytes(range(256)) * 8_000
@@ -61,6 +65,8 @@ class PackageCase(unittest.TestCase):
         (self.notices / "LGPL-3.0.txt").write_bytes(b"lgpl text\n")
         (self.notices / "qt" / "Qt-notices.txt").write_bytes(b"qt text\n")
         LIC.copy_licences(self.build, self.notices)                         # as release_build/build.py does
+        record_every_gate(self)                                             # INV-46: read as recorded, this test only
+        distributable_build(self.build, "1.0.1")                            # as build.py --distributable marks it
         self.out = self.t / "update-out"
         self.root = self.t / "Programs" / "MS Farm Bot"
         self.data = self.t / "MS Farm Bot"
@@ -74,6 +80,7 @@ class PackageCase(unittest.TestCase):
         args = {"sign": self.signer.sign, "version": "1.0.1", "min_version": "1.0.0", "notes": "Fixes.",
                 "notices_dir": self.notices}
         args.update(kw)
+        distributable_build(self.build, args["version"])
         return P.build_update(self.build, self.out, **args)
 
     def updater(self, current="1.0.0", source=None):
@@ -101,12 +108,13 @@ class TestPackageContract(PackageCase):
         self.assertIn("THIRD_PARTY_NOTICES.txt", names)                    # other root files ship too
         self.assertIn("licenses/LGPL-3.0.txt", names)                       # and the licence texts
         self.assertIn("licenses/qt/Qt-notices.txt", names)
+        self.assertIn(LIC.DISTRIBUTABLE_RECORD, names)                     # the build's distributable record ships
         self.assertIn(L.BUNDLE_DIR + "/empty/", names)                     # an empty folder survives
         self.assertIn(L.BUNDLE_DIR + "/PySide6/plugins/qwindows.dll", names)
         self.assertFalse([n for n in names if "\\" in n or n.startswith("/") or ":" in n])
         self.assertEqual({i.compress_type for i in infos if not i.is_dir()}, {zipfile.ZIP_DEFLATED})
         self.assertEqual(total, len(EXE) + len(BIG) + len(b"plugin") + len(b"notices") + len(b"lgpl text\n") +
-                         len(b"qt text\n"))
+                         len(b"qt text\n") + len(LIC.distributable_record("1.0.1").encode("utf-8")))
         raw = files.package.read_bytes()
         self.assertEqual((files.manifest.size, files.manifest.sha256), (len(raw), hashlib.sha256(raw).hexdigest()))
         verified = parse_manifest(files.manifest_file.read_bytes(), self.trusted)
@@ -357,16 +365,129 @@ class TestCommandLine(PackageCase):
         for name, change, code, why in (
                 ("no key file", lambda: self.key.unlink(), 2, "could not be read"),
                 ("no notes", lambda: self.notes.unlink(), 2, "notes file"),
-                ("bad version", None, 4, "version")):
+                ("bad version", lambda: distributable_build(self.build, "1.0"), 4, "version"),   # an UpdateError
+                ("not distributable as 1.0", None, 5, "distributable build of version 1.0")):    # INV-46, first
             with self.subTest(name=name):
                 self.setUp()
                 if change:
                     change()
-                rc, text = self.cli(*(["--version", "1.0"] if name == "bad version" else []))
+                rc, text = self.cli(*(["--version", "1.0"] if "1.0" in name or name == "bad version" else []))
                 self.assertEqual(rc, code, text)
                 self.assertIn(why, text)
                 left = sorted(p.name for p in self.out.iterdir()) if self.out.exists() else []
                 self.assertEqual(left, [])
+
+
+class TestDistributionGate(PackageCase):
+    """INV-46 / final candidate review MINOR-2 (2026-12-10): an update package is a public distribution. It is prepared
+    only when every decision in release_build/decisions.py is recorded AND the build folder is a --distributable build
+    of the package's version (release_build.licenses' distribution checks, reused as they are); otherwise nothing is
+    written, nothing is signed and the build folder is untouched."""
+
+    def make(self, version="1.0.1"):
+        """build_update WITHOUT package()'s record: what the build folder holds is what is tested."""
+        self.sign = mock.Mock(side_effect=self.signer.sign)
+        return P.build_update(self.build, self.out, sign=self.sign, version=version, min_version="1.0.0",
+                              notes="Fixes.", notices_dir=self.notices)
+
+    def snapshot(self):
+        return {p.relative_to(self.build).as_posix(): p.read_bytes() for p in self.build.rglob("*") if p.is_file()}
+
+    def refused(self, *why, version="1.0.1"):
+        before = self.snapshot()
+        with self.assertRaisesRegex(PackageError, "would be a public distribution") as cm:
+            self.make(version)
+        for w in why:
+            self.assertIn(w, str(cm.exception))
+        self.sign.assert_not_called()                                      # nothing signed
+        left = sorted(p.name for p in self.out.iterdir()) if self.out.exists() else []
+        self.assertEqual(left, [])                                          # no package, manifest or part file
+        self.assertEqual(self.snapshot(), before)                           # the build folder is untouched
+        return str(cm.exception)
+
+    def test_approved_a_distributable_build_with_every_decision_recorded_is_packaged(self):
+        files = self.make()
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["MSFarmBot-1.0.1.zip", MANIFEST_NAME])
+        self.sign.assert_called_once()
+        self.assertEqual(LIC.package_distribution_problems(files.package, "1.0.1"), [])
+        self.assertEqual(parse_manifest(files.manifest_file.read_bytes(), self.trusted).version, "1.0.1")
+
+    def test_each_open_decision_refuses(self):
+        for name, _what in D.GATES:
+            with self.subTest(gate=name), mock.patch.object(D, name, None):
+                self.refused(f"release_build/decisions.py {name} is None", "unrecorded user decision")
+
+    def test_the_decisions_as_recorded_in_the_file_refuse_while_any_is_open(self):
+        """With the real decisions file (2026-12-10: end-user terms, map data and game assets open) even a
+        distributable build is refused, and every open gate is named."""
+        with contextlib.ExitStack() as st:
+            for name, value in REAL_DECISIONS.items():
+                st.enter_context(mock.patch.object(D, name, value))
+            still_open = [name for name, _what in D.open_gates()]
+            if not still_open:                                              # the owner recorded them all since
+                self.assertTrue(self.make().package.is_file())
+                return
+            text = self.refused()
+            for name in still_open:
+                self.assertIn(f"decisions.py {name} is None", text)
+
+    def test_an_internal_build_is_refused_even_with_every_decision_recorded(self):
+        (self.build / LIC.DISTRIBUTABLE_RECORD).unlink()                    # build.py without --distributable
+        self.refused(f"{LIC.DISTRIBUTABLE_RECORD} is missing", "not a distributable build")
+
+    def test_a_record_of_another_version_or_an_edited_record_is_refused(self):
+        distributable_build(self.build, "1.0.0")
+        self.refused("not the record of a distributable build of version 1.0.1")
+        (self.build / LIC.DISTRIBUTABLE_RECORD).write_text("DISTRIBUTABLE\n", encoding="utf-8")
+        self.refused("not the record of a distributable build of version 1.0.1")
+
+    def test_a_linked_record_is_not_followed(self):
+        real = self.t / "elsewhere.txt"
+        real.write_text(LIC.distributable_record("1.0.1"), encoding="utf-8")
+        (self.build / LIC.DISTRIBUTABLE_RECORD).unlink()
+        make_symlink(real, self.build / LIC.DISTRIBUTABLE_RECORD, directory=False)
+        self.refused(f"{LIC.DISTRIBUTABLE_RECORD} is missing")
+
+    def test_notices_marked_not_for_distribution_are_refused(self):
+        (self.build / LIC.NOTICES_FILE).write_text("THIRD-PARTY NOTICES\n\n" + LIC.NOT_DISTRIBUTABLE_HEAD +
+                                                   "\n  - unrecorded user decision: x\n", encoding="utf-8")
+        self.refused(f"{LIC.NOTICES_FILE} says NOT FOR DISTRIBUTION")
+
+    def test_the_package_itself_is_checked_before_it_is_signed(self):
+        with mock.patch.object(LIC, "package_distribution_problems", return_value=["the package lost its record"]) as c:
+            self.refused("the package lost its record")
+        self.assertEqual((c.call_args[0][0].name, c.call_args[0][1]), ("MSFarmBot-1.0.1.zip.part", "1.0.1"))
+        from release_build import release_key                              # the command line: exit 5 there too
+        key, notes = self.t / "owner.key", self.t / "notes.txt"
+        public = release_key.generate(key)
+        notes.write_text("Fixes.", encoding="utf-8")
+        lines = []
+        with mock.patch.object(LIC, "package_distribution_problems", return_value=["the package lost its record"]), \
+                mock.patch.object(K, "TRUSTED_PUBLIC_KEYS", (public.hex(),)), \
+                mock.patch.object(LIC, "NOTICES_DIR", self.notices):
+            rc = P.main(["--app-dir", str(self.build), "--out", str(self.out), "--key", str(key), "--min-version",
+                         "1.0.0", "--notes-file", str(notes), "--version", "1.0.1"], out=lines.append)
+        self.assertEqual(rc, 5, lines); self.assertIn("the package lost its record", lines[0])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [])
+
+    def test_the_command_line_refuses_before_the_notes_or_the_key_are_read(self):
+        from release_build import release_key
+        cases = (("an open decision", lambda: mock.patch.object(D, "GAME_ASSET_DISTRIBUTION_DECISION", None),
+                  "GAME_ASSET_DISTRIBUTION_DECISION is None"),
+                 ("an internal build", lambda: mock.patch.object(LIC, "DISTRIBUTABLE_RECORD", "NO_SUCH_RECORD.txt"),
+                  "NO_SUCH_RECORD.txt is missing"))
+        for name, patch, why in cases:
+            with self.subTest(case=name), patch(), mock.patch.object(release_key, "Signer") as signer, \
+                    mock.patch.object(Path, "read_text", side_effect=AssertionError("the notes were read")):
+                lines = []
+                rc = P.main(["--app-dir", str(self.build), "--out", str(self.out), "--key", str(self.t / "no.key"),
+                             "--min-version", "1.0.0", "--notes-file", str(self.t / "no-notes.txt"),
+                             "--version", "1.0.1"], out=lines.append)
+                self.assertEqual(rc, 5, lines)
+                self.assertTrue(lines[0].startswith("REFUSED: "), lines)
+                self.assertIn(why, lines[0])
+                signer.assert_not_called()                                  # the key file is never opened
+                self.assertFalse(self.out.exists())
 
 
 class TestNoKeyMaterial(unittest.TestCase):

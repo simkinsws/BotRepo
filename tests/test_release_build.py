@@ -435,6 +435,31 @@ class TestBuildScript(_Tmp):
         self.assertIn("NOT FOR DISTRIBUTION", (self.t / "out" / "dist" / B.APP_FOLDER / B.NOTICES).read_text("utf-8"))
         self.assertTrue((self.t / "out" / "dist" / B.APP_FOLDER / LIC.LICENCES_FOLDER).is_dir())   # the texts too
         self.assertEqual(LIC.app_folder_problems(self.t / "out" / "dist" / B.APP_FOLDER), [])
+        self.assertFalse((self.t / "out" / "dist" / B.APP_FOLDER / LIC.DISTRIBUTABLE_RECORD).exists())
+
+    def test_only_a_distributable_build_that_passed_every_gate_carries_the_distributable_record(self):
+        """INV-46 (2026-12-10): release_build/package_update.py packages only a build with this record. A refused
+        --distributable build never writes it, and an internal build removes one left in its app folder."""
+        decided = "decided, 2026-12-10, ref"
+        record = self.t / "out" / "dist" / B.APP_FOLDER / LIC.DISTRIBUTABLE_RECORD
+        run = self.fake_run(extra={"PySide6/Qt6Unknown.dll": b"MZ"})        # the bundle licence check fails
+        rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
+                                 run=run)
+        self.assertEqual(rc, 5, text); self.assertFalse(record.exists())
+        record.write_text(LIC.distributable_record(VERSION), encoding="utf-8")   # an earlier distributable build's
+        run = self.fake_run(extra={"PySide6/Qt6Unknown.dll": b"MZ"})        # (the fake PyInstaller keeps the folder)
+        rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
+                                 run=run)
+        self.assertEqual(rc, 5, text); self.assertFalse(record.exists())   # removed before PyInstaller runs
+        record.write_text(LIC.distributable_record(VERSION), encoding="utf-8")   # again, before a failing PyInstaller
+        rc, text, _ = self.build(["--distributable"], f08=decided, notices_ok=True, maps=decided, licensing=decided,
+                                 run=self.fake_run(pyinstaller_rc=1))
+        self.assertEqual(rc, 6, text); self.assertFalse(record.exists())   # a failed PyInstaller keeps no record
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(LIC.distributable_record(VERSION), encoding="utf-8")   # left over from an earlier build
+        rc, text, _ = self.build([], f08=decided, notices_ok=True, maps=decided, licensing=decided)
+        self.assertEqual(rc, 0, text); self.assertFalse(record.exists())   # internal: never carried over
+        self.assertTrue(LIC.app_folder_distribution_problems(record.parent, VERSION))
 
     def test_the_build_folder_must_carry_its_licence_texts(self):
         """An update package packs only the build folder: without its licenses folder no installer is made."""
@@ -451,6 +476,8 @@ class TestBuildScript(_Tmp):
                                    maps="decided, 2026-12-10, ref", licensing="decided, 2026-12-10, ref")
         self.assertEqual(rc, 0, text)
         self.assertIn("/DDistributable=1", run.calls[-1][0]); self.assertNotIn("NOT FOR DISTRIBUTION", text)
+        record = self.t / "out" / "dist" / B.APP_FOLDER / LIC.DISTRIBUTABLE_RECORD     # INV-46: the update packager's
+        self.assertEqual(record.read_bytes(), LIC.distributable_record(VERSION).encode("utf-8"))  # proof (LF only)
 
     def test_a_distributable_build_is_refused_while_a_licence_decision_is_open(self):
         """V1_LICENSING_STATUS.md section 7: the LGPL source delivery, the end-user terms and the game-derived images
@@ -669,6 +696,7 @@ class TestPortableBuild(_Tmp):
             app = self.out / "dist" / B.APP_FOLDER
             self.assertTrue((app / L.BUNDLE_DIR / "msbot/ui/web/index.html").is_file())
             self.assertEqual(LIC.app_folder_problems(app), [])           # the notices and licence texts are there
+            self.assertFalse((app / LIC.DISTRIBUTABLE_RECORD).exists())  # never a distributable build (INV-46)
             shutil.rmtree(self.out)
 
     def test_a_missing_inno_setup_is_no_refusal_but_every_other_tool_problem_is(self):

@@ -37,6 +37,7 @@ from msbot.update.source import LocalFileSource
 from release_build import launcher
 from release_build import licenses as LIC
 from release_build import package_update as P
+from tests.update_helpers import distributable_build, record_every_gate
 
 REPO = Path(__file__).resolve().parents[1]
 OLD, NEW = "0.1.4", "0.1.5"
@@ -111,7 +112,8 @@ class RecoveryCase(unittest.TestCase):
         notices.mkdir()
         (notices / "LGPL-3.0.txt").write_bytes(b"lgpl text\n")
         LIC.copy_licences(self.build, notices)
-        self.notices = notices
+        record_every_gate(self)                      # INV-46: the packager needs every decision and a distributable
+        self.notices = notices                       # build (tests.update_helpers; the decisions file is not written)
         self.out = self.t / "update-out"
         # the installed 0.1.4 and the user's data
         self.root = self.t / "Programs" / "MS Farm Bot"
@@ -149,6 +151,7 @@ class RecoveryCase(unittest.TestCase):
         args = {"sign": self.signer.sign, "version": NEW, "min_version": OLD, "notices_dir": self.notices,
                 "notes": "Release date: 2026-12-20\nImprovements\n- FIXTURE notes."}
         args.update(kw)
+        distributable_build(self.build, args["version"])
         return P.build_update(self.build, self.out, **args)
 
     def updater(self, source=None, withheld=None):

@@ -241,6 +241,40 @@ class TestNotices(unittest.TestCase):
         for p in problems:
             self.assertIn(p, head)
 
+    def test_the_update_packager_reuses_the_same_decision_problems_and_head(self):
+        """INV-46 (2026-12-10): decision_problems() is the decision part of distributable_problems(), and the notices'
+        head is NOT_DISTRIBUTABLE_HEAD, which the update packager looks for."""
+        problems = LIC.distributable_problems(self.report)
+        self.assertEqual(LIC.decision_problems(), [p for p in problems if p.startswith("unrecorded user decision")])
+        self.assertEqual(len(LIC.decision_problems()), len(decisions.open_gates()))
+        self.assertEqual(problems[-len(LIC.decision_problems()):] if LIC.decision_problems() else [],
+                         LIC.decision_problems())
+        self.assertEqual(LIC.NOT_DISTRIBUTABLE_HEAD in self.text.split("== Qt and the GNU LGPL")[0], bool(problems))
+        with mock.patch.multiple(decisions, **{name: "TEST ONLY" for name, _ in decisions.GATES}):
+            self.assertEqual(LIC.decision_problems(), [])
+
+    def test_the_distribution_check_of_shipped_files(self):
+        record = LIC.distributable_record("0.1.5").encode("utf-8")
+        with mock.patch.multiple(decisions, **{name: "TEST ONLY" for name, _ in decisions.GATES}):
+            self.assertEqual(LIC.shipped_distribution_problems({LIC.DISTRIBUTABLE_RECORD: record,
+                                                                LIC.NOTICES_FILE: b"notices"}, "0.1.5"), [])
+            self.assertEqual(LIC.shipped_distribution_problems({LIC.DISTRIBUTABLE_RECORD: lambda: record.replace(
+                b"\n", b"\r\n")}, "0.1.5"), [])                                       # a CRLF checkout is the same
+            for files, why in (({}, "is missing"),
+                               ({LIC.DISTRIBUTABLE_RECORD: record}, None),
+                               ({LIC.DISTRIBUTABLE_RECORD: LIC.distributable_record("0.1.4").encode()},
+                                "of version 0.1.5"),
+                               ({LIC.DISTRIBUTABLE_RECORD: record,
+                                 LIC.NOTICES_FILE: LIC.NOT_DISTRIBUTABLE_HEAD.encode()}, "says NOT FOR DISTRIBUTION")):
+                problems = LIC.shipped_distribution_problems(files, "0.1.5")
+                if why is None:
+                    self.assertEqual(problems, [])
+                else:
+                    self.assertEqual(len(problems), 1, problems); self.assertIn(why, problems[0])
+        with mock.patch.object(decisions, "GAME_ASSET_DISTRIBUTION_DECISION", None):
+            self.assertTrue(any("GAME_ASSET_DISTRIBUTION_DECISION is None" in p for p in
+                                LIC.shipped_distribution_problems({LIC.DISTRIBUTABLE_RECORD: record}, "0.1.5")))
+
     def test_today_only_the_owners_items_and_the_exact_chromium_credits_are_open(self):
         """The engineering texts are complete and the Qt notices exact; what is open is the owner's (the end-user
         terms, the <CONTACT>, the owner-managed gates) or the packaging step (the exact Chromium credits)."""
