@@ -16,7 +16,7 @@ import { useApp } from "@/bridge/hooks";
 import type { CalibState } from "@/screens/calibration/model";
 import { CalibFrame } from "./CalibFrame";
 import { FacingChecks, LiveCheck, Refusal, TestCheck } from "./checks";
-import { PART_EXAMPLES, defaultHeadBox, boxText, calibText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, showFeetDetails, type ObState, type Overlay, type Pt,
+import { PART_EXAMPLES, SAVE_STAY, defaultHeadBox, boxText, calibText, HEAD_DEFAULT, isTestMessage, itemsOf, refusalExample, resizeBox, showFeetDetails, type ObState, type Overlay, type Pt,
   type Rect } from "./model";
 import { Busy, Examples, ItemList, Note, Steps } from "./parts";
 import { calibDo, calibSet, dirty, openSession, shownFrame, useCalib } from "./session";
@@ -121,10 +121,11 @@ function Bench({ c, mode, examples, highlight, box, onBox, onRect, onPoint, over
 
 const rectArgs = (r: Rect) => ({ x1: r[0], y1: r[1], x2: r[2], y2: r[3] });
 
-/** Save the step's changes (calib.save; it closes the session: the step then shows what was saved). Next saves too. */
-function SaveButton({ c, what }: { c: CalibState; what: string }) {
+/** Save the step's changes (calib.save; it closes the session: the step then shows what was saved). The footer's
+    "Save and continue" saves the same way, then goes on (owner decision, S2 UX item 7: clear labels, SAVE_STAY). */
+function SaveButton({ c }: { c: CalibState }) {
   return <Button size="sm" variant="success" icon={Save} disabled={!!c.busy || !dirty(c)} tip={!dirty(c) ? "Nothing to save yet." : null}
-    onClick={() => void calibDo("Save", "save")}>Save the {what}</Button>;
+    onClick={() => void calibDo("Save", "save")}>{SAVE_STAY}</Button>;
 }
 const hasTemplate = (c: CalibState, key: string) => !!c.templates?.some((t) => t.key === key);
 
@@ -179,7 +180,7 @@ export function HeadStep({ s, compact }: CalibStepProps) {
                 </>
                 : <Button size="sm" variant="ghost" disabled={busy} onClick={() => { hide(); setSide("left"); }}>Back to facing left</Button>}
               <Button size="sm" variant="ghost" disabled={busy || !box} onClick={() => box && setBox(resizeBox(box, HEAD_DEFAULT, HEAD_DEFAULT, W, H))}>Size {HEAD_DEFAULT} x {HEAD_DEFAULT}</Button>
-              <SaveButton c={c} what="head" />
+              <SaveButton c={c} />
             </div>
             {refused ? <Refusal msg={refused} example={refusalExample(c.target, refused)} onRetry={() => void retry()} />
               : msg && !isTestMessage(msg) && <Said text={msg.text} />}
@@ -218,7 +219,7 @@ export function FeetStep({ s, compact }: CalibStepProps) {
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.point} tip={!c.point ? "Click the point first." : null}
                 onClick={() => { hide(); setOverlay(null); void calibDo("Use this point", "apply"); }}>Use this point</Button>
-              <SaveButton c={c} what="feet" />
+              <SaveButton c={c} />
             </div>
             {refused ? <Refusal msg={refused} example={refusalExample(c.target, refused)} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
               : msg && !isTestMessage(msg) && <Said text={msg.text} />}
@@ -261,7 +262,7 @@ export function NameStep({ s, compact }: CalibStepProps) {
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.selection} tip={!c.selection ? "Drag a box first." : null}
                 onClick={() => { hide(); setOverlay(null); void calibDo("Use this box", "apply"); }}>Use this box</Button>
-              <SaveButton c={c} what="name tag" />
+              <SaveButton c={c} />
             </div>
             {refused ? <Refusal msg={refused} example={refusalExample(c.target, refused)} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
               : msg && !isTestMessage(msg) && <Said text={msg.text} />}
@@ -303,7 +304,7 @@ export function BarsStep({ s, compact }: CalibStepProps) {
             <div className="ob-actions">
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !c.selection} tip={!c.selection ? "Drag a box first." : null}
                 onClick={() => { hide(); void calibDo(`Use this box (${name})`, "apply"); }}>Use this box ({name})</Button>
-              <SaveButton c={c} what="bars" />
+              <SaveButton c={c} />
             </div>
             {msg?.error ? <Refusal msg={msg} example={null} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
               : msg && !isTestMessage(msg) && <Said text={msg.text} />}
@@ -346,7 +347,7 @@ export function MinimapFallback({ compact, notFound }: { compact: boolean; notFo
             <div className="ob-actions">
               {part === "minimap" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => { hide(); void calibDo("Detected rectangle", "fix_minimap"); }}>Use the detected rectangle</Button>}
               <Button size="sm" variant="primary" icon={Check} disabled={busy || !(part === "minimap" ? c.selection : c.point)} onClick={() => { hide(); void calibDo("Use this selection", "apply"); }}>Use this selection</Button>
-              <Button size="sm" variant="success" icon={Save} disabled={busy || !dirty(c)} onClick={() => void calibDo("Save", "save")}>Save the minimap</Button>
+              <Button size="sm" variant="success" icon={Save} disabled={busy || !dirty(c)} onClick={() => void calibDo("Save", "save")}>{SAVE_STAY}</Button>
             </div>
             {msg?.error ? <Refusal msg={msg} example={refusalExample(c.target, msg)} onRetry={() => { hide(); void calibSet("Clear", "clear"); }} />
               : msg && !isTestMessage(msg) && <Said text={msg.text} />}

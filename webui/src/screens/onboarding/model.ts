@@ -273,6 +273,10 @@ export function calibText(text: string, dev: boolean): string {
   return text;
 }
 
+/** The calibration steps' own Save (it stays on the step; the footer's "Save and continue" saves and goes on). Owner
+    decision (S2 UX item 7): "prefer clear labels: "Save (stay here)" and "Save and continue". No structural redesign." */
+export const SAVE_STAY = "Save (stay here)";
+
 /** The Game connection step's picture badge, by the status freshness kind (components/status freshness). Owner S2 UX
     item 3: none while the game is not connected - the connection badge beside it already says "Not connected". */
 export const FRESH_TEXT: Record<string, string> = { live: "Live picture", stale: "Stale picture", silent: "No update", not_connected: "Not connected", no_data: "Waiting for a picture" };

@@ -13,7 +13,7 @@ import {
 } from "../src/screens/onboarding/model.ts";
 import { counts, item, livePush, playerRaw, ready, recordedPush, report, state, testMessage } from "./onboarding/fixtures.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { CAP_LABELS, MINIMAP_NOT_FOUND, calibText, customerItem, mapIdentityText, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
+import { CAP_LABELS, MINIMAP_NOT_FOUND, SAVE_STAY, calibText, customerItem, mapIdentityText, pictureBadge, showFeetDetails } from "../src/screens/onboarding/model.ts";
 
 const S = (o?: Parameters<typeof state>[0]): ObState => {
   const s = normalize(state(o));
@@ -679,4 +679,13 @@ test("S2 UX 6 (review fix): a not-in-front 'minimap not found' reason still offe
   const item = { id: "minimap", label: "Minimap and marker", level: "mandatory", status: "not_verified", reason: found + note,
     evidence: "minimap NOT_FOUND", fix: "map", advisory: null, scope: null } as never;
   assert.ok(customerItem(item).reason.startsWith(found));
+});
+
+test("S2 UX 7 (owner decision): the step's Save reads \"Save (stay here)\", the footer keeps \"Save and continue\"", () => {
+  const ch = readFileSync(new URL("../src/screens/onboarding/character.tsx", import.meta.url), "utf8");
+  assert.equal(SAVE_STAY, "Save (stay here)");
+  assert.equal((ch.match(/<SaveButton c=\{c\} \/>/g) ?? []).length, 4, "head, feet, name tag, bars");
+  assert.match(ch, /onClick=\{\(\) => void calibDo\("Save", "save"\)\}>\{SAVE_STAY\}<\/Button>/, "the manual minimap card");
+  assert.doesNotMatch(ch, /Save the \{what\}|Save the minimap/);
+  assert.match(wizardCode(), /c\.open && dirty\(c\) \? "Save and continue"/);
 });
