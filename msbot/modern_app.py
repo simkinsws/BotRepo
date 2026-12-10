@@ -15,6 +15,7 @@ preparation, before any window.
 import logging
 import os
 import sys
+import threading
 
 LEGACY_ENV = "MSBOT_LEGACY_QT_UI"            # development only: "1" runs the former QFluentWidgets window
 TITLE = "MS Farm Bot"
@@ -114,6 +115,27 @@ def missing_build_text(folder, release_build):
             f"(development), or set {LEGACY_ENV}=1 for the former developer window.")
 
 
+def warm_keys_catalog():
+    """INV-75: load the Keyboard Mapping layout, catalog and icon art once, OFF the UI thread, at start-up.
+
+    The first keys.catalog request (the Keyboard Mapping page, the Wizard's key step; allowed during a run) otherwise
+    pays the cold icon load on the UI thread (portable S2, 2026-12-10: UI_STALL 1.33 s in character_keys.load_icon_art,
+    above the 0.75 s safety heartbeat). Only fills character_keys' lru_caches: no behaviour, safety or threshold
+    change. A failure is logged and the next use loads as before (lru_cache keeps no exception). Never raises."""
+    def run():
+        try:
+            from . import character_keys as CK
+            CK.layout()
+            CK.catalog()
+            CK.icon_art()
+        except Exception as e:
+            logging.getLogger("msbot.ui").warning("keys catalog warm-up failed (%s); it loads at first use",
+                                                  type(e).__name__)
+    t = threading.Thread(target=run, name="keys-warm", daemon=True)
+    t.start()
+    return t
+
+
 def main(argv=None):
     if legacy_requested():
         return _run_legacy(argv)
@@ -140,6 +162,7 @@ def main(argv=None):
     shell = host.ReactShell(folder, lab=maplib.lab_mode())
     session = ShellSession(shell, store, maplib.load_packs() + [maplib.unknown_pack()], grab=grab, old_store=old,
                            catalog=catalog, client=startup_client(catalog))
+    warm_keys_catalog()                           # INV-75: the cold icon load never on the UI thread
     shell.when_entitled(session.start)            # after the account screens: the start-up map check, then the bot or
                                                   # the chooser (in the shell)
     shell.show()
