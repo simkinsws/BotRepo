@@ -57,8 +57,13 @@ POTIONS_LIVE_APPROVED = True       # decided for the lab; HP potions) - used liv
 # Mapping MP potions) are False - NOT approved. They live in msbot/smart_patrol/skill.py (the app's Smart Patrol path
 # reads the same two; msbot never imports tools) and apply to EVERY session this tool runs, injected frames included:
 # assembly.combat_extras below and the guard's release list (session_keys.release_keys_lab). With both False a session
-# presses exactly the C1 keys (the basic attack; HP potions; on injected frames a map's MP key, as before). No grant
-# capability names them: a dedicated one is an open owner decision before either constant changes.
+# presses exactly the C1 keys (the basic attack; HP potions; on injected frames a map's MP key). One deliberate change
+# from C1 on injected frames: that MP key is no longer drunk during a recovery episode (RECOVER) - the policy's new
+# mp_potion row (MP_POTION_PHASES) leaves it out; HP potions there are unchanged. Safety review M1: on the REAL game
+# window a constant flip alone never grants either one - each also needs a run authorization that NAMES it ("skill",
+# "mp_potions"; c2_authorized below). An existing --combat / --potions authorization (the lab grant, an operator-
+# confirmed batch, the console YES) never covers them, and no lab grant can name them yet, so both stay refused there
+# even with the constants True. A dedicated capability is an open owner decision before either constant changes.
 # GATE_FRAMES, GATE_NEED, GATE_LOCK_WAIT_S, GATE_MAX_FRAMES and registration_gate (the START GATE): re-exported above
 # from msbot.smart_patrol.assembly (F-13 completion A1), unchanged.
 
@@ -196,6 +201,43 @@ def capability_authorized(cap, args, live, env=None, interactive=None, batch_che
     if not live:                                     # every capability, native included: only the typed YES to the
         return False, f"{flag} off: outside a lab batch it needs the operator's YES to a question naming it"
     return True, None                                # question that named it authorizes it (live = that YES)
+
+
+def c2_authorized(cap, args, live, env=None, batch_check=None):
+    """0.1.6 C2, safety review M1: (ok, why) for a C2 capability (skill.CAPABILITY_SKILL "skill" / CAPABILITY_MP
+    "mp_potions") on the REAL game window, asked only after its live constant allowed it. Fail closed:
+      - it needs game input really granted to this session;
+      - only a lab batch session, and only a run authorization that NAMES this capability (the same batch check as
+        the others, re-checked every second); no lab grant or operator-confirmed batch can name it yet, so it is
+        refused today. An existing --combat / --potions authorization is never asked here;
+      - the operator console's typed YES never covers it (its question never names it), nor does anything else."""
+    env = os.environ if env is None else env
+    if not live:
+        return False, f"no game input for {cap!r}"
+    if env.get("MSBOT_LAB_BATCH") != "1":
+        return False, f"only a lab batch run authorization naming {cap!r} allows it (none can name it yet)"
+    try:
+        why = (batch_check or batch_capability)(cap, args.map, getattr(args, "parent_pid", None))
+    except Exception as e:                           # fail closed
+        why = f"the authorization of {cap!r} could not be checked ({type(e).__name__})"
+    return (True, None) if why is None else (False, f"no run authorization names {cap!r}: {why}")
+
+
+def c2_extras(store, farm_cfg, combat, potions, notes, guard_keys, args, live, source, env=None, batch_check=None):
+    """assembly.combat_extras with this tool's authorization of the C2 capabilities by name (M1): on injected frames
+    (source given) the live constants alone decide (offline tests); on the real game window each also needs
+    c2_authorized. Returns (farm settings, skill spec or None, notes, keys, the C2 capabilities in use)."""
+    if source is not None:
+        authorize = lambda cap: (True, None)                                          # noqa: E731
+    else:
+        authorize = lambda cap: c2_authorized(cap, args, live, env=env, batch_check=batch_check)   # noqa: E731
+    cfg, spec, notes, keys = assembly.combat_extras(store, farm_cfg, combat, potions, notes, guard_keys,
+                                                    authorize=authorize)
+    # in use: the skill when one resolved; MP potions when an MP key is set on the real game window (effective_config
+    # dropped the map's own there, so it is the Keyboard Mapping one) or a key changed on injected frames
+    mp = bool(cfg.mp_potion_key) and (source is None or cfg.mp_potion_key != farm_cfg.mp_potion_key)
+    in_use = (("skill",) if spec is not None else ()) + (("mp_potions",) if mp else ())
+    return cfg, spec, notes, keys, in_use
 
 
 # effective_config (the effective key configuration, fail closed): re-exported above from msbot.smart_patrol.assembly
@@ -383,8 +425,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys,   # 3)
                                                                hp_only=source is None)
     feat_notes += notes2
-    farm_cfg, skill_spec, feat_notes, keys = assembly.combat_extras(store, farm_cfg, combat, potions, feat_notes,
-                                                                    guard_keys)     # 0.1.6 C2 (inert while False)
+    farm_cfg, skill_spec, feat_notes, keys, c2_in_use = c2_extras(store, farm_cfg, combat, potions, feat_notes,
+                                                                  guard_keys, args, live, source)   # 0.1.6 C2 (inert
+                                                                  # while False; M1: refused by name on the real window)
     for n_ in feat_notes:
         print(n_)
     if live:
@@ -428,12 +471,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     if combat and diag is None:                                               # no monster source: no combat (fail closed)
         combat = False; feat_notes.append(f"--combat off: R-B8 is not running ({rb8_err})"); print(feat_notes[-1])
         keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions); skill_spec = None
+        c2_in_use = tuple(c for c in c2_in_use if c != "skill")
     sp_cfg, ex_cfg, limits = PROFILE.product(combat=combat, validate=args.validate, jump_grab=args.jump_grab,
                                              stand_jump_grab=args.stand_jump_grab, located_walk=args.located_walk,
                                              seconds=args.seconds)        # the ONE production profile (M1)
     if combat and skill_spec is not None:                                     # 0.1.6 C2: only from combat_extras
         from dataclasses import replace as _replace
-        ex_cfg = _replace(ex_cfg, skill=skill_spec)
+        ex_cfg = _replace(ex_cfg, skill=skill_spec, session_keys=tuple(keys))   # m6: the executor checks the key
     # the map's geometry with its WZ semantics (map coverage): the WZ map scale, ladder and foothold flags; a map
     # without them keeps the default scale (logged)
     ses, ctl, farm_cfg, map_info = assembly.build(cat, args.map, farm_cfg, engine, estop, out, sp_cfg, ex_cfg, limits,
@@ -492,7 +536,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                         ses.stop(f"lab authorization ended ({lost})"); break
                 if source is None and os.environ.get("MSBOT_LAB_BATCH") == "1":   # each capability in use, too
                     lost = None                                     # (e.g. a grant replaced by one without it)
-                    for c, on in (("combat", combat), ("potions", potions), ("native", use_native)):
+                    for c, on in (("combat", combat), ("potions", potions), ("native", use_native),
+                                  ("skill", "skill" in c2_in_use), ("mp_potions", "mp_potions" in c2_in_use)):
                         w = batch_capability(c, args.map, args.parent_pid) if on else None
                         if w:
                             lost = f"{c}: {w}"; break
@@ -557,6 +602,7 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                                      skill_attack_live_approved=SKILL.skill_live(),
                                      mp_potion_live_approved=SKILL.mp_live(),
                                      skill=None if ex_cfg.skill is None else ex_cfg.skill.to_json(),
+                                     c2_in_use=list(c2_in_use),
                                      configuration=SK.configuration_report(store, args.map)))
         try:
             summary["profile"] = sp.summary()                       # measurement only (msbot/stage_profile.py)

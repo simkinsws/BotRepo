@@ -207,6 +207,20 @@ class TestCapabilityAuthorization(unittest.TestCase):
             self.assertTrue(T.capability_authorized("combat", self.args(), True, env={"MSBOT_LAB_BATCH": "1"})[0])
             self.assertFalse(T.capability_authorized("potions", self.args(), True, env={"MSBOT_LAB_BATCH": "1"})[0])
 
+    def test_no_lab_grant_names_the_c2_capabilities(self):
+        """0.1.6 C2, safety review M1: a grant with --input --combat --potions --native authorizes those, never the
+        combat skill or MP potions - the real batch check refuses "skill" / "mp_potions" (the tool's c2_authorized)."""
+        from tools import lab_grant as G
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        batch = {"MSBOT_LAB_BATCH": "1"}
+        with mock.patch.object(G, "GRANT_FILE", d / "g.json"), mock.patch.object(G, "OPERATOR_FILE", d / "op.json"):
+            G.main(["--quote", "ok", "--map", "100040000", "--input", "--combat", "--potions", "--native"])
+            for cap in ("combat", "potions", "native"):
+                self.assertTrue(T.capability_authorized(cap, self.args(), True, env=batch)[0], cap)
+            for cap in ("skill", "mp_potions"):
+                ok, note = T.c2_authorized(cap, self.args(), True, env=batch)
+                self.assertFalse(ok, cap); self.assertIn(f"no run authorization names {cap!r}", note)
+
     def test_the_operators_question_names_every_capability(self):
         a = self.args()
         self.assertIn("movement only,", T.operator_question(a, []))

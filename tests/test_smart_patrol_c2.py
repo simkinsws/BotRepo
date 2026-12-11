@@ -15,6 +15,10 @@ False, and the tests below that exercise the new paths PATCH them (mock.patch.ob
   - ONE short closed loop (SIMULATED, 60 s; tests/smart_patrol_sim_vitals.CombatGame + SkillGame below: SIMULATOR
     ASSUMPTIONS): decisions at the skill's data range, a skill the game ignores paused within 6 casts with the basic
     attack going on, the controller's planner config, K1 / K2 on the rows.
+  - safety review of 9b2337d: M1 (a constant flip alone never grants either one on the real game window or in the
+    app: a run authorization must NAME "skill" / "mp_potions"; none can yet -> the C1 keys), m1 (the cast check judges
+    within 6 casts whatever their spacing), m3 (an unusable range or cycle: the skill off), m5 (the lab session tool's
+    C2 wiring with the constants True), m6 (the executor builds the skill only when live and its key is a session key).
 Fake keyboards only: no real key, no game, no grant."""
 import json
 import os
@@ -57,6 +61,12 @@ GUARD_ALL = sorted(SK.SCAN)                                           # a guard 
 COMBAT = SmartPatrolConfig(enabled=True, movement_only=False)
 SPEC = SKILL.SkillSpec("a", LUCKY7, "Lucky Seven", 290, "about 290 px (estimate)", 0.85, 8)
 RANGE_RE = re.compile(r"in range \((\d+) <= (\d+(?:\.\d+)?) px\)")
+SES_KEYS = ("a", "alt", "ctrl", "down", "left", "right", "up")         # a combat session's keys with the skill on A
+
+
+def ALLOW(cap):
+    """a run authorization that names every C2 capability (tests only: none exists)."""
+    return True, None
 
 
 @contextmanager
@@ -64,6 +74,13 @@ def live(skill=True, mp=True):
     with ExitStack() as st:
         st.enter_context(mock.patch.object(SKILL, "SKILL_ATTACK_LIVE_APPROVED", skill))
         st.enter_context(mock.patch.object(SKILL, "MP_POTION_LIVE_APPROVED", mp))
+        yield
+
+
+@contextmanager
+def app_authorized():
+    """the app's run authorization naming the C2 capabilities (tests only: AC.c2_authorize always refuses)."""
+    with mock.patch.object(AC, "c2_authorize", ALLOW):
         yield
 
 
@@ -105,12 +122,14 @@ class _Store(unittest.TestCase):
     def no_combat(self):
         CC.combat_path(self.root).unlink()
 
-    def effective(self, combat=True, potions=True, guard=GUARD_ALL, hp_only=True, attack_key="z"):
+    def effective(self, combat=True, potions=True, guard=GUARD_ALL, hp_only=True, attack_key="z", authorize=ALLOW):
+        """effective_config then combat_extras; authorize: the run's authorization of the C2 capabilities by name
+        (default: names both, so the tests of the live paths see them; M1's own tests pass a refusing one / None)."""
         with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")):
             cfg, c, p, notes, keys = assembly.effective_config(self.store, MAP, combat, potions, guard, hp_only=hp_only,
                                                                attack_key=attack_key)
             return (cfg, c, p, notes, keys), assembly.combat_extras(self.store, cfg, c, p, notes, guard,
-                                                                     attack_key=attack_key)
+                                                                     attack_key=attack_key, authorize=authorize)
 
     def resolve(self, guard=GUARD_ALL, request=AC.RunRequest()):
         with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")), approvals(True):
@@ -248,7 +267,7 @@ class TestLiveConfiguration(_Store):
                       SK.problems(replace(x, skill=replace(SPEC, key="ctrl")), FarmConfig(), combat=True))
 
     def test_resolve_live(self):
-        with live():
+        with live(), app_authorized():
             r = self.resolve()
         self.assertIsNone(r.refusal, r.refusal)
         self.assertEqual(r.skill, SPEC)
@@ -256,12 +275,30 @@ class TestLiveConfiguration(_Store):
         self.assertNotIn(AC.MP_NOTE, r.notes)
         f = r.as_features()
         self.assertEqual((f["mp_potions"], f["skill"]["key"]), (True, "a"))
-        with live():                                   # combat switched off: no skill, MP potions with HP potions
+        with live(), app_authorized():                 # combat switched off: no skill, MP potions with HP potions
             r = self.resolve(request=replace(AC.RunRequest(), combat=False))
         self.assertIsNone(r.skill); self.assertNotIn("a", r.session_keys); self.assertIn("end", r.session_keys)
-        with live():                                   # HP potions off: no MP potions either (named)
+        with live(), app_authorized():                 # HP potions off: no MP potions either (named)
             r = self.resolve(request=replace(AC.RunRequest(), hp_potions=False))
         self.assertNotIn("end", r.session_keys); self.assertIn(AC.MP_UNUSED_NOTE, r.notes)
+
+    def test_an_unusable_range_or_cycle_switches_the_skill_off(self):
+        """m3: a data range below 1 px, or a cycle shorter than the basic attack's burst + 0.1 s -> no skill (note)."""
+        burst = FarmConfig().attack_burst_s
+        self.assertIsNone(SKILL.unusable(SPEC, burst))
+        for bad, want in ((replace(SPEC, range_px=0), "below 1 px"), (replace(SPEC, range_px=-5), "below 1 px"),
+                          (replace(SPEC, interval_s=burst + 0.05), "shorter than the attack burst"),
+                          (replace(SPEC, interval_s=float("nan")), "shorter than the attack burst"),
+                          (replace(SPEC, range_px="x"), "not a number")):
+            with self.subTest(spec=bad):
+                self.assertIn(want, SKILL.unusable(bad, burst))
+        self.assertIsNone(SKILL.unusable(replace(SPEC, interval_s=burst + SKILL.MIN_CYCLE_MARGIN_S), burst))
+        for bad in (replace(SPEC, range_px=0), replace(SPEC, interval_s=0.15)):
+            with self.subTest(spec=bad), live(), mock.patch.object(SKILL, "resolve_skill", return_value=(bad, None)):
+                (cfg, c, p, n0, k0), (_, spec, notes, keys) = self.effective()
+                self.assertTrue(c); self.assertIsNone(spec); self.assertNotIn("a", keys)
+                self.assertTrue(any(n.startswith("combat skill off (the basic attack is used): Lucky Seven:")
+                                    for n in notes), notes)
 
     def test_texts_follow_the_constants(self):
         cfg = CC.Config(LUCKY7, True, 8)
@@ -276,6 +313,124 @@ class TestLiveConfiguration(_Store):
             self.assertTrue(r.text.endswith(CC.NOT_USED_NOW), r.text)
             self.assertTrue(CC.mp_potion_lookup(CAT, CC.read_keys(self.root), LAY.codes).text.endswith(
                 CC.MP_NOT_USED_NOW))
+
+
+# ------------------------------------------------------------------------------------------------ M1: named authorization
+def refuse_new_names(cap, *a):
+    """a batch check under which combat / potions / native are authorized and nothing else (today's lab grant)."""
+    return None if cap in ("combat", "potions", "native") else f"neither the lab grant nor a batch covers {cap}"
+
+
+class TestNamedAuthorization(_Store):
+    """safety review M1: with BOTH constants True, a run that has combat / potions authorized but no authorization that
+    NAMES "skill" / "mp_potions" gets exactly the C1 keys - in combat_extras, the app and the lab session tool."""
+
+    def test_combat_extras_refuses_without_a_naming_authorization(self):
+        with live():
+            for authorize in (None, assembly.no_authorization, lambda c: (False, "not named"),
+                              lambda c: ("yes", None), lambda c: True, lambda c: 1 / 0):
+                with self.subTest(authorize=authorize):
+                    (cfg, c, p, notes, keys), (cfg2, spec, notes2, keys2) = self.effective(authorize=authorize)
+                    self.assertTrue(c and p)                          # combat and HP potions themselves: unchanged
+                    self.assertIsNone(spec); self.assertEqual(cfg2, cfg); self.assertEqual(keys2, keys)
+                    self.assertEqual(cfg2.mp_potion_key, ""); self.assertFalse({"a", "end"} & set(keys2))
+                    added = notes2[len(notes):]
+                    self.assertEqual(notes2[:len(notes)], notes)
+                    self.assertEqual([n.split(":")[0] for n in added], ["MP potions off", "combat skill off (the basic "
+                                                                        "attack is used)"])
+            asked = []
+            _, (cfg2, spec, _, keys2) = self.effective(authorize=lambda c: (asked.append(c), (c == "skill", None))[1])
+        self.assertEqual(asked, ["mp_potions", "skill"])                 # each asked BY ITS OWN NAME
+        self.assertIsNotNone(spec); self.assertEqual(cfg2.mp_potion_key, ""); self.assertIn("a", keys2)
+        self.assertNotIn("end", keys2)
+
+    def test_the_app_with_the_constants_true_alone_is_c1(self):
+        c1 = self.resolve()
+        with live():
+            r = self.resolve()
+            self.assertFalse(AC.mp_live())
+            self.assertEqual(AC.mp_text(), "not authorized (outstanding V1 requirement)")
+        self.assertIsNone(r.skill); self.assertIsNone(r.refusal)
+        self.assertEqual(r.session_keys, c1.session_keys)
+        self.assertEqual(r.session_keys, ("alt", "delete", "down", "left", "right", "up", "z"))
+        self.assertEqual(r.farm_cfg, c1.farm_cfg); self.assertIn(AC.MP_NOTE, r.notes)
+        self.assertTrue(any("no run authorization names 'skill' in the app" in n for n in r.notes), r.notes)
+        self.assertEqual(AC.c2_authorize(SKILL.CAPABILITY_SKILL)[0], False)
+        self.assertEqual(AC.c2_authorize(SKILL.CAPABILITY_MP)[0], False)
+
+    def test_the_app_run_refuses_them_with_the_constants_true(self):
+        from msbot.smart_patrol import app_run as AR
+        run = AR.SmartPatrolRun.__new__(AR.SmartPatrolRun); run.map_id = MAP
+        base = self.resolve()
+        with live():
+            for bad, why in ((replace(base, skill=SPEC), "combat skill is not approved"),
+                             (replace(base, farm_cfg=replace(base.farm_cfg, mp_potion_key="end")), "MP potions are not")):
+                with self.subTest(why=why), self.assertRaisesRegex(ValueError, why):
+                    run._prepare_input(object(), bad, object())
+
+    def test_the_lab_tool_authorizes_them_only_by_name_in_a_lab_batch(self):
+        from tools import smart_patrol_session as T
+        a = types.SimpleNamespace(map=MAP, parent_pid=4242)
+        batch = {"MSBOT_LAB_BATCH": "1"}
+        for cap in (SKILL.CAPABILITY_SKILL, SKILL.CAPABILITY_MP):
+            with self.subTest(cap=cap):
+                self.assertFalse(T.c2_authorized(cap, a, False, env=batch, batch_check=lambda *x: None)[0])
+                self.assertFalse(T.c2_authorized(cap, a, True, env={}, batch_check=lambda *x: None)[0])   # console
+                ok, why = T.c2_authorized(cap, a, True, env=batch, batch_check=refuse_new_names)
+                self.assertFalse(ok); self.assertIn(f"no run authorization names {cap!r}", why)
+                self.assertFalse(T.c2_authorized(cap, a, True, env=batch, batch_check=lambda *x: 1 / 0)[0])
+                seen = []
+                self.assertEqual(T.c2_authorized(cap, a, True, env=batch, batch_check=lambda *x: seen.append(x)),
+                                 (True, None))
+                self.assertEqual(seen, [(cap, MAP, 4242)])
+        for cap in ("combat", "potions"):                            # ... while combat / potions ARE authorized
+            self.assertEqual(T.capability_authorized(cap, a, True, env=batch, batch_check=refuse_new_names),
+                             (True, None))
+
+
+class TestLabToolWiring(_Store):
+    """m5: the lab session tool's C2 step (c2_extras) with BOTH constants True; the guard list = the lab's release list
+    (session_keys.release_keys_lab, what the tool's guard releases) for this data folder."""
+
+    def run_tool(self, source, combat=True, potions=True, batch_check=refuse_new_names, live_input=True):
+        from tools import smart_patrol_session as T
+        a = types.SimpleNamespace(map=MAP, parent_pid=4242)
+        self.write_keys(self.ITEMS, attack="ctrl")    # the tool presses the executor's attack key (ctrl), as C1
+        guard = SK.release_keys_lab(self.root)
+        with mock.patch("msbot.map_settings.load", return_value=(replace(SAVED, key_attack="ctrl"), "map settings")):
+            cfg, c, p, notes, keys = assembly.effective_config(self.store, MAP, combat, potions, guard,
+                                                               hp_only=source is None)
+        out = T.c2_extras(self.store, cfg, c, p, notes, guard, a, live_input, source,
+                          env={"MSBOT_LAB_BATCH": "1"}, batch_check=batch_check)
+        return guard, (cfg, c, p, notes, keys), out
+
+    def test_real_window_combat_and_potions_authorized_but_not_named_is_c1(self):
+        with live():
+            guard, (cfg, c, p, notes, keys), (cfg2, spec, notes2, keys2, in_use) = self.run_tool(None)
+        self.assertTrue(c and p, (notes, guard)); self.assertIn("a", guard); self.assertIn("end", guard)   # (released)
+        self.assertIsNone(spec); self.assertEqual(cfg2, cfg); self.assertEqual(keys2, keys); self.assertEqual(in_use, ())
+        self.assertFalse({"a", "end"} & set(keys2)); self.assertEqual(cfg2.mp_potion_key, "")
+        self.assertTrue(set(keys2) <= set(guard), (keys2, guard))
+
+    def test_real_window_with_a_naming_authorization_and_the_guard_subset(self):
+        with live():
+            guard, _, (cfg2, spec, _, keys2, in_use) = self.run_tool(None, batch_check=lambda *x: None)
+            self.assertEqual((spec.key, cfg2.mp_potion_key, in_use), ("a", "end", ("skill", "mp_potions")))
+            self.assertTrue(set(keys2) <= set(guard), (keys2, guard))
+            _, _, (_, spec, _, keys2, in_use) = self.run_tool(None, batch_check=lambda *x: None, live_input=False)
+            self.assertIsNone(spec); self.assertEqual(in_use, ())                         # DRY: no game input
+
+    def test_injected_frames_the_constants_decide_and_combat_off_means_no_skill(self):
+        with live():
+            guard, _, (cfg2, spec, _, keys2, in_use) = self.run_tool(object())
+            self.assertEqual(spec.key, "a"); self.assertIn("skill", in_use)
+            self.assertTrue(set(keys2) <= set(guard), (keys2, guard))
+            _, _, (_, spec, _, keys2, in_use) = self.run_tool(object(), combat=False)
+            self.assertIsNone(spec); self.assertNotIn("a", keys2); self.assertNotIn("skill", in_use)
+            _, _, (_, spec, _, keys2, _) = self.run_tool(None, combat=False, batch_check=lambda *x: None)
+            self.assertIsNone(spec); self.assertNotIn("a", keys2)
+        _, (cfg, _, _, _, keys), (cfg2, spec, _, keys2, in_use) = self.run_tool(object())   # constants False: C1
+        self.assertIsNone(spec); self.assertEqual((cfg2, keys2, in_use), (cfg, keys, ()))
 
 
 # ------------------------------------------------------------------------------------------------ SkillAttack
@@ -319,20 +474,47 @@ class TestSkillAttack(unittest.TestCase):
         self.assertIsNone(s.paused); self.assertGreaterEqual(s.confirmed, 3)
         self.assertEqual(s.key(), ("a", 0.85))
 
-    def test_an_mp_potion_clears_the_window_and_casts_during_its_rise_do_not_count(self):
+    def test_an_mp_potion_clears_the_window_and_the_basic_attack_covers_its_rise(self):
+        """m1: during an MP potion's rise the BASIC attack is used, so every skill cast is counted."""
         s, t = self.sa(), 1.0
         for _ in range(4):
             s.choose(mpo(t, 80), t); s.sent(mpo(t, 80), t); t += 0.9
         s.mp_potion(t); self.assertEqual(s.casts, [])
-        s.choose(mpo(t, 90), t); s.sent(mpo(t, 90), t)
-        self.assertEqual(s.casts, [])                                          # inside MP_POTION_HOLD_S
-        self.assertEqual(s.casts_sent, 5)
+        self.assertFalse(s.choose(mpo(t, 90), t)); self.assertIn("MP potion", s.why)    # inside MP_POTION_HOLD_S
+        s.sent(mpo(t, 90), t)
+        self.assertEqual((s.casts, s.casts_sent, s.basic_sent), ([], 4, 1)); self.assertEqual(s.key(), (None, 0.6))
+        t += SKILL.MP_POTION_HOLD_S
+        self.assertTrue(s.choose(mpo(t, 90), t)); s.sent(mpo(t, 90), t)
+        self.assertEqual((s.casts, s.casts_sent), ([(t, 90)], 5))                       # counted again
 
-    def test_old_casts_leave_the_window(self):
-        s, t = self.sa(), 1.0
-        for _ in range(5):
-            s.choose(mpo(t, 80), t); s.sent(mpo(t, 80), t); t += 3.0            # slower than the window
-        self.assertLess(len(s.casts), SKILL.CAST_CHECK_N); self.assertIsNone(s.paused)
+    def test_widely_spaced_casts_are_judged_within_6_casts(self):
+        """m1: no time window - ~2 s apart (or any spacing) a skill that does not fire is paused within 6 casts."""
+        for gap in (2.0, 2.1, 7.5):
+            with self.subTest(gap=gap):
+                s, t, casts = self.sa(), 1.0, 0
+                while s.choose(mpo(t, 80), t) and casts < 20:
+                    s.sent(mpo(t, 80), t); casts += 1; t += gap
+                self.assertEqual(casts, SKILL.CAST_CHECK_N); self.assertIsNotNone(s.paused)
+                self.assertIn(f"over {SKILL.CAST_CHECK_N} casts", s.paused)
+
+    def test_a_judged_window_restarts_and_a_pause_stays(self):
+        """m1: a confirmed window is cleared (the next 6 casts are judged from their own first one); a pause is kept
+        for the session whatever MP does; casts after the 6th are never added before the judgement."""
+        s, t, mp = self.sa(), 1.0, 90.0
+        for _ in range(SKILL.CAST_CHECK_N):                                    # fires: ~2 s apart, 1.7 % each
+            self.assertTrue(s.choose(mpo(t, mp), t)); s.sent(mpo(t, mp), t); mp -= 1.7; t += 2.0
+        self.assertFalse(s.choose(mpo(t - 1.9, mp), t - 1.9))                   # 0.1 s after: < JUDGE_AFTER_S
+        self.assertEqual(len(s.casts), SKILL.CAST_CHECK_N)                     # still waiting, nothing added
+        self.assertTrue(s.choose(mpo(t, mp), t))                               # judged: fires -> a new window
+        self.assertEqual((s.confirmed, s.casts, s.paused), (1, [], None))
+        for _ in range(SKILL.CAST_CHECK_N):                                    # now it stops firing (MP flat)
+            self.assertTrue(s.choose(mpo(t, mp), t)); s.sent(mpo(t, mp), t); t += 2.0
+        self.assertEqual(s.casts[0], (t - 2.0 * SKILL.CAST_CHECK_N, mp))       # from the new window's first cast
+        self.assertFalse(s.choose(mpo(t, mp), t)); self.assertIsNotNone(s.paused)
+        self.assertEqual((s.confirmed, s.casts), (1, []))
+        for k in range(5):                                                     # paused: never judged again
+            self.assertFalse(s.choose(mpo(t + k, 100 - 10 * k), t + k)); s.sent(mpo(t + k, 50), t + k)
+        self.assertEqual((s.casts, s.confirmed, s.casts_sent), ([], 1, 2 * SKILL.CAST_CHECK_N))
 
 
 # ------------------------------------------------------------------------------------------------ the session
@@ -374,8 +556,11 @@ def skill_run(seconds, spec=SPEC, farm_cfg=FarmConfig(), seed=1, game=None, trac
     kb, es, clk, eng = rig(True)
     ctl = Controller(g.j, farm_cfg, COMBAT)
     ex = ExecConfig(allow_attack=True, skill=spec)
+    ex = replace(ex, session_keys=tuple(SK.session_keys(ex, farm_cfg, combat=True)))    # m6: as the tool / app set it
     tmp = Path(tempfile.mkdtemp())
-    ses = SmartPatrolSession(ctl, eng, es, tmp, ex, SessionLimits(max_seconds=1e9, max_climb_attempts=None), clock=clk)
+    with live():                                         # m6: the executor builds the skill only while it is live
+        ses = SmartPatrolSession(ctl, eng, es, tmp, ex, SessionLimits(max_seconds=1e9, max_climb_attempts=None),
+                                 clock=clk)
     builds, orig = [], ctl._planner_cfg
 
     def spy(p, gx, off):                  # the controller's own per-platform planner config, as it is built
@@ -445,18 +630,19 @@ def dx_of(r):
 class TestSessionScripted(unittest.TestCase):
     """the real session (gate, policy rows, potion step) with a scripted controller (as tests/test_smart_patrol_c1)."""
 
-    def make(self, intents, spec=SPEC):
+    def make(self, intents, spec=SPEC, keys=SES_KEYS, skill_live=True, farm_cfg=FarmConfig()):
         from test_input_owner import engine
         kb, es, clk, eng = engine(None)
-        ctl = Controller(S.geojson("104040001"), FarmConfig(), COMBAT)
+        ctl = Controller(S.geojson("104040001"), farm_cfg, COMBAT)
         it, self.ranges, self.cfgs = iter(intents), [], []
 
         def scripted(*a, **k):                     # what the planner would decide with, at the controller's call
             self.ranges.append(ctl.farm_cfg.attack_range_px); self.cfgs.append(ctl.farm_cfg)
             return next(it)
         ctl.tick = scripted
-        ses = SmartPatrolSession(ctl, eng, es, None, ExecConfig(allow_attack=True, skill=spec),
-                                 SessionLimits(max_seconds=1e9), clock=clk)
+        with live(skill=skill_live, mp=False):     # m6: the executor checks the constant when it is built
+            ses = SmartPatrolSession(ctl, eng, es, None, ExecConfig(allow_attack=True, skill=spec, session_keys=keys),
+                                     SessionLimits(max_seconds=1e9), clock=clk)
         return kb, clk, ses
 
     @staticmethod
@@ -508,10 +694,31 @@ class TestSessionScripted(unittest.TestCase):
         from test_smart_patrol_c1 import attack
         kb, clk, ses = self.make([attack(430.0, "right")] * 5, spec=None)
         rows = [self.tick(ses, clk, dt=0.7) for _ in range(4)]
-        self.assertIsNone(ses.skill)
+        self.assertIsNone(ses.skill); self.assertIsNone(ses.skill_refused)
         self.assertTrue(all(c is self.cfgs[0] for c in self.cfgs))             # the same object, never replaced
         self.assertTrue(all("skill" not in r for r in rows))
         self.assertEqual(set(self.downs(kb)), {"ctrl"})
+
+    def test_m6_the_executor_builds_the_skill_only_when_live_with_a_session_key_and_usable(self):
+        """defence in depth: a skill handed to the executor is NOT used when the live constant is False, its key is not
+        in the session's key list (the guard's), or its range / cycle is unusable - the basic attack only."""
+        from test_smart_patrol_c1 import attack
+        cases = ((dict(skill_live=False), "SKILL_ATTACK_LIVE_APPROVED is False"),
+                 (dict(keys=("alt", "ctrl", "down", "left", "right", "up")), "not one of this session's keys"),
+                 (dict(keys=()), "not one of this session's keys"),
+                 (dict(spec=replace(SPEC, range_px=0)), "below 1 px"),
+                 (dict(spec=replace(SPEC, interval_s=0.15)), "shorter than the attack burst"),
+                 (dict(spec=replace(SPEC, interval_s=0.35), farm_cfg=replace(FarmConfig(), attack_burst_s=0.3)),
+                  "shorter than the attack burst"))                             # the gate's own burst counts
+        for kw, why in cases:
+            with self.subTest(why=why, kw=kw):
+                kb, clk, ses = self.make([attack(430.0, "right")] * 5, **kw)
+                self.assertIsNone(ses.skill); self.assertIn(why, ses.skill_refused)
+                rows = [self.tick(ses, clk, dt=0.7) for _ in range(3)]
+                self.assertEqual(set(self.downs(kb)), {"ctrl"})
+                self.assertTrue(all("skill" not in r for r in rows)); self.assertEqual(set(self.ranges), {70})
+        kb, clk, ses = self.make([attack(430.0, "right")] * 5)                  # all three hold: the skill
+        self.assertIsNotNone(ses.skill); self.assertIsNone(ses.skill_refused)
 
 
 class TestSessionClosedLoop(unittest.TestCase):
