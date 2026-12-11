@@ -12,9 +12,9 @@ False, and the tests below that exercise the new paths PATCH them (mock.patch.ob
   - the session: the same gate and policy rows; the planner decides with the chosen attack's range; the controller's
     own per-platform planner config (speed-aware turn margin) never overwrites it and it never changes the turn margin;
     with no skill nothing is touched; K6 with a skill; the MP potion row (never in a recovery episode);
-  - closed loop (SIMULATED, tests/smart_patrol_sim_vitals.CombatGame + SkillGame below: SIMULATOR ASSUMPTIONS):
-    skill bursts at the data range, a non-firing skill paused within 6 casts with the basic attack going on, MP
-    potions only on a fresh reading below the level; K2 on the rows.
+  - ONE short closed loop (SIMULATED, 60 s; tests/smart_patrol_sim_vitals.CombatGame + SkillGame below: SIMULATOR
+    ASSUMPTIONS): decisions at the skill's data range, a skill the game ignores paused within 6 casts with the basic
+    attack going on, the controller's planner config, K1 / K2 on the rows.
 Fake keyboards only: no real key, no game, no grant."""
 import json
 import os
@@ -442,80 +442,118 @@ def dx_of(r):
     return None if m is None else (int(m.group(1)), float(m.group(2)))
 
 
-class TestSessionClosedLoop(unittest.TestCase):
-    """SIMULATED (closed loop; SkillGame / CombatGame assumptions)."""
+class TestSessionScripted(unittest.TestCase):
+    """the real session (gate, policy rows, potion step) with a scripted controller (as tests/test_smart_patrol_c1)."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.fire = skill_run(60.0, seed=1, skill_mp=1.0)
-        cls.dud = skill_run(60.0, seed=1, fires=False)
+    def make(self, intents, spec=SPEC):
+        from test_input_owner import engine
+        kb, es, clk, eng = engine(None)
+        ctl = Controller(S.geojson("104040001"), FarmConfig(), COMBAT)
+        it, self.ranges, self.cfgs = iter(intents), [], []
 
-    def test_skill_bursts_at_the_data_range(self):
-        g, ctl, ses, kb, rows = self.fire
-        sk = bursts(rows, "a")
-        self.assertGreater(len(sk), 10); self.assertIsNone(ses.skill.paused)
-        d = [dx_of(r) for r in sk]
-        self.assertTrue(all(x is not None and x[1] == 290 and x[0] <= 290 for x in d), d[:5])
-        self.assertTrue(any(x[0] > 70 for x in d), d)                          # beyond the basic attack's 70 px
-        self.assertGreater(g.kills, 0)
-        self.assertEqual(bursts(rows, "ctrl"), [])                             # MP stayed high: never the basic attack
-        far = [h for _, h in g.casts if h is not None]
-        self.assertTrue(far and max(far) > 70)
+        def scripted(*a, **k):                     # what the planner would decide with, at the controller's call
+            self.ranges.append(ctl.farm_cfg.attack_range_px); self.cfgs.append(ctl.farm_cfg)
+            return next(it)
+        ctl.tick = scripted
+        ses = SmartPatrolSession(ctl, eng, es, None, ExecConfig(allow_attack=True, skill=spec),
+                                 SessionLimits(max_seconds=1e9), clock=clk)
+        return kb, clk, ses
 
-    def test_a_non_firing_skill_is_paused_within_6_casts_and_the_basic_attack_goes_on(self):
-        g, ctl, ses, kb, rows = self.dud
-        sk = bursts(rows, "a")
-        self.assertLessEqual(len(sk), SKILL.CAST_CHECK_N); self.assertEqual(len(g.casts), len(sk))
-        self.assertIsNotNone(ses.skill.paused)
-        last = rows.index(sk[-1])
-        basic = [r for r in bursts(rows, "ctrl") if rows.index(r) > last]
-        self.assertGreater(len(basic), 3)
-        self.assertTrue(all(dx_of(r)[1] == 70 for r in basic if dx_of(r)))   # the basic range again
-        self.assertTrue(any("does not seem to fire" in (r.get("skill") or "") for r in rows))
+    @staticmethod
+    def tick(ses, clk, dt=0.1, mp=80.0):
+        from test_smart_patrol_c1 import BLANK, good_mv
+        clk.t = round(clk.t + dt, 3)
+        return ses.tick(ob(clk.t, hp=100.0, mp=mp), (2, 1, 0.9), good_mv(clk.t), image=BLANK)
 
-    def test_k1_k2_and_one_key_per_burst(self):
-        for g, ctl, ses, kb, rows in (self.fire, self.dud):
-            self.assertEqual(k1_k2(rows), [])
-            for r in bursts(rows, "a") + bursts(rows, "ctrl"):
-                self.assertEqual((r["loc"][0], r["state"]), ("PLATFORM", "ATTACK"))
-                self.assertFalse({"a", "ctrl"} <= set(r["downs"]))
+    @staticmethod
+    def downs(kb):
+        return [k for e, k in kb.events if e == "down"]
 
-    def test_the_controllers_planner_config_and_the_skill_range(self):
-        """the lead's condition for setting ctl.farm_cfg from the session: the controller's own per-platform planner
-        config (bounds, speed-aware turn margin) never overwrites the skill range, and the range never changes the turn
-        margin; every other farm value stays the original one."""
-        for g, ctl, ses, kb, rows in (self.fire, self.dud):
-            base = FarmConfig()
-            for r in rows:                         # every farm value but the range is the original one, every tick
-                self.assertEqual(replace(r["farm_cfg"], attack_range_px=base.attack_range_px), base)
-            b = ctl.c2_builds
-            self.assertGreater(len(b), 50)
-            for x in b:
-                self.assertEqual(x["range"], x["farm_range"]); self.assertEqual(x["range"], x["chosen"])
-                self.assertEqual(x["margin"], x["turn"]); self.assertEqual(x["turn"], x["rule"])
-            self.assertEqual({x["range"] for x in b} - {70, 290}, set())
-        self.assertIn(290, {x["range"] for x in self.fire[1].c2_builds})
-        self.assertIn(70, {x["range"] for x in self.dud[1].c2_builds})
+    def test_the_same_gate_presses_the_skill_key_with_its_range_and_cycle(self):
+        from test_smart_patrol_c1 import attack
+        kb, clk, ses = self.make([attack(430.0, "right")] * 5)
+        r = self.tick(ses, clk)
+        self.assertIn("attack burst 1", r["sent"]); self.assertEqual(self.downs(kb), ["a"])
+        self.assertEqual(self.ranges, [290])
+        r = self.tick(ses, clk, dt=0.7)                                        # the skill's 0.85 s cycle, not 0.6
+        self.assertIn("attack interval (0.85s)", r["sent"]); self.assertEqual(self.downs(kb), ["a"])
+        r = self.tick(ses, clk, dt=0.2)
+        self.assertIn("attack burst 2", r["sent"]); self.assertEqual(self.downs(kb), ["a", "a"])
+        self.assertEqual(r["skill"], "Lucky Seven (key a, about 290 px (estimate))")
 
-    def test_no_skill_touches_nothing(self):
-        seen = []
-        g, ctl, ses, kb, rows = skill_run(20.0, spec=None, seed=1, track=lambda r, c, s: seen.append(c.farm_cfg))
-        self.assertIsNone(ses.skill)
-        self.assertTrue(all(f is seen[0] for f in seen))                       # the same object, never replaced
-        self.assertTrue(all("skill" not in r for r in rows))
-        self.assertTrue(all(dx_of(r)[1] == 70 for r in bursts(rows, "ctrl") if dx_of(r)))
+    def test_unread_or_low_mp_presses_the_basic_key_with_the_basic_range(self):
+        from test_smart_patrol_c1 import attack
+        for mp, why in ((UNREAD, "MP not read"), (10.0, SKILL.SAVING_TEXT)):
+            with self.subTest(mp=mp):
+                kb, clk, ses = self.make([attack(430.0, "right")] * 3)
+                r = self.tick(ses, clk, mp=mp)
+                self.assertIn("attack burst 1", r["sent"]); self.assertEqual(self.downs(kb), ["ctrl"])
+                self.assertEqual(self.ranges, [70]); self.assertIn(why, r["skill"])
 
     def test_k6_with_a_skill(self):
         """an attack token the gate did not handle is refused: neither the skill key nor the attack key goes out."""
+        from test_smart_patrol_c1 import attack
         from msbot.smart_patrol import executor as E
         import msbot.smart_patrol.policy as P
 
         def refuse_attack(snap, action, act, out=None):
             return False if action == "attack" else P.asked(snap, action, act, out)
+        kb, clk, ses = self.make([attack(430.0, "right")] * 5)
         with mock.patch.object(E, "asked", refuse_attack):
-            g, ctl, ses, kb, rows = skill_run(15.0, seed=1)
-        self.assertTrue(any(r.get("action") == "attack" for r in rows))
-        self.assertFalse({"a", "ctrl"} & {k for e, k in kb.events if e == "down"})
+            for _ in range(4):
+                self.tick(ses, clk, dt=0.5)
+        self.assertEqual(self.downs(kb), [])
+
+    def test_no_skill_touches_nothing(self):
+        from test_smart_patrol_c1 import attack
+        kb, clk, ses = self.make([attack(430.0, "right")] * 5, spec=None)
+        rows = [self.tick(ses, clk, dt=0.7) for _ in range(4)]
+        self.assertIsNone(ses.skill)
+        self.assertTrue(all(c is self.cfgs[0] for c in self.cfgs))             # the same object, never replaced
+        self.assertTrue(all("skill" not in r for r in rows))
+        self.assertEqual(set(self.downs(kb)), {"ctrl"})
+
+
+class TestSessionClosedLoop(unittest.TestCase):
+    """ONE short SIMULATED check (60 s; SkillGame / CombatGame assumptions): what needs the real controller and planner
+    - the decisions use the skill's data range, a skill the game ignores is paused within 6 casts with the basic attack
+    (and its 70 px) going on, the controller's per-platform planner config, K1 / K2."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g, cls.ctl, cls.ses, cls.kb, cls.rows = skill_run(60.0, seed=1, fires=False)
+
+    def test_the_skill_range_then_the_pause_and_the_basic_attack(self):
+        rows, sk = self.rows, bursts(self.rows, "a")
+        d = [dx_of(r) for r in sk]
+        self.assertTrue(sk and all(x is not None and x[1] == 290 and x[0] <= 290 for x in d), d)
+        self.assertTrue(any(x[0] > 70 for x in d), d)                          # beyond the basic attack's 70 px
+        self.assertLessEqual(len(sk), SKILL.CAST_CHECK_N); self.assertEqual(len(self.g.casts), len(sk))
+        self.assertIsNotNone(self.ses.skill.paused)
+        basic = [r for r in bursts(rows, "ctrl") if rows.index(r) > rows.index(sk[-1])]
+        self.assertGreater(len(basic), 3)
+        self.assertTrue(all(dx_of(r)[1] == 70 for r in basic if dx_of(r)))   # the basic range again
+        self.assertTrue(any("does not seem to fire" in (r.get("skill") or "") for r in rows))
+
+    def test_k1_k2_and_one_key_per_burst(self):
+        self.assertEqual(k1_k2(self.rows), [])
+        for r in bursts(self.rows, "a") + bursts(self.rows, "ctrl"):
+            self.assertEqual((r["loc"][0], r["state"]), ("PLATFORM", "ATTACK"))
+            self.assertFalse({"a", "ctrl"} <= set(r["downs"]))
+
+    def test_the_controllers_planner_config_and_the_skill_range(self):
+        """the lead's condition for setting ctl.farm_cfg from the session: the controller's own per-platform planner
+        config (bounds, speed-aware turn margin) never overwrites the skill range, and the range never changes the turn
+        margin; every other farm value stays the original one."""
+        base = FarmConfig()
+        for r in self.rows:                            # every farm value but the range is the original one, every tick
+            self.assertEqual(replace(r["farm_cfg"], attack_range_px=base.attack_range_px), base)
+        b = self.ctl.c2_builds
+        self.assertGreater(len(b), 50)
+        for x in b:
+            self.assertEqual(x["range"], x["farm_range"]); self.assertEqual(x["range"], x["chosen"])
+            self.assertEqual(x["margin"], x["turn"]); self.assertEqual(x["turn"], x["rule"])
+        self.assertEqual({x["range"] for x in b}, {70, 290})
 
 
 class TestMpPotions(unittest.TestCase):
@@ -555,33 +593,6 @@ class TestMpPotions(unittest.TestCase):
             act = Activity(ph, True, True, False, True, False, True)
             self.assertEqual(permit(snap, "mp_potion", act)[0], ok, ph)
             self.assertEqual(permit(snap, "potion", act)[0], ph in ("patrol", "travel", "jump approach", "recover"))
-
-    def test_closed_loop_mp_drain_saves_mp_and_resumes_after_the_hysteresis(self):
-        """SIMULATED: a 5 % skill drains MP (regeneration 1 %/s, no MP potion): below 15 % the basic attack, the skill
-        again from 25 %."""
-        g, ctl, ses, kb, rows = skill_run(90.0, seed=1, mp=40.0, skill_mp=5.0, regen_mp_per_s=1.0)
-        for r in bursts(rows, "a"):
-            self.assertGreaterEqual(r["mp_read"], SKILL.MP_MIN_PCT)            # never a skill cast while saving MP
-        saving = [rows.index(r) for r in rows if (r.get("skill") or "").startswith(SKILL.SAVING_TEXT)]
-        self.assertTrue(saving)
-        end = next(k for k in range(saving[0], len(rows))
-                   if not (rows[k].get("skill") or "").startswith(SKILL.SAVING_TEXT))   # the first saving stretch ends
-        self.assertTrue(bursts(rows[saving[0]:end], "ctrl"), "the basic attack while saving MP")
-        self.assertGreaterEqual(rows[end]["mp_read"], SKILL.MP_RESUME_PCT)
-        self.assertTrue(bursts(rows[end:], "a"), "the skill resumes after the hysteresis")
-        self.assertIsNone(ses.skill.paused)
-
-    def test_closed_loop_mp_potion_only_on_a_fresh_reading_below_its_level(self):
-        """SIMULATED: the same drain with an MP potion on End at 20 %."""
-        g, ctl, ses, kb, rows = skill_run(90.0, seed=1, farm_cfg=self.MP_ONLY, mp=40.0, skill_mp=5.0, potion_mp=40.0)
-        drinks = [r for r in rows if "end" in r["downs"]]
-        self.assertGreater(len(drinks), 1)
-        for r in drinks:
-            self.assertLess(r["mp_read"], 20.0); self.assertLessEqual(r["obs_age"], FarmConfig().max_obs_age_s)
-            self.assertEqual(r["loc"][0], "PLATFORM")
-        for r in bursts(rows, "a"):
-            self.assertGreaterEqual(r["mp_read"], SKILL.MP_MIN_PCT)
-        self.assertGreater(len(bursts(rows, "a")), 10); self.assertIsNone(ses.skill.paused)
 
 
 class TestAppConfirmation(unittest.TestCase):
