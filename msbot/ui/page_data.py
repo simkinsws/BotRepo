@@ -17,6 +17,8 @@ bot, and nothing is computed that the bot does not already have.
   (farming.combat, settings.bot) and Smart Patrol's HP potion are the character's role keys, read once per change of
   the file (its stamp); an unreadable file shows null plus keys_note, never the combo's value; settings.farm then
   omits the inactive per-map key fields.
+- 0.1.6 C1: farming.combat_skill, the "Combat skill" control's data (combat_config.page), read once per change of
+  combat.json or the keys file; null without a character profile. Display only: nothing presses the skill in C1.
 - alerts: the phone channel as on / off and valid / invalid (never the name).
 
 The StatusService publishes this at most once per second and only on change (pages channel)."""
@@ -250,7 +252,35 @@ class PageData:
                 "observed": c.map_observed() if callable(getattr(c, "map_observed", None)) else None,
                 "identity": _identity(c),
                 "identity_values": self.identity_values(),
-                "smart_patrol": self.smart_patrol()}
+                "smart_patrol": self.smart_patrol(),
+                "combat_skill": self.combat_skill()}
+
+    def combat_skill(self):
+        """0.1.6 C1: the "Combat skill" control's data (combat_config.page: the saved setting, its Keyboard Mapping
+        lookup, the choices, the ranges with their source labels, the basic attack's range, the MP potion lookup), read
+        once per change of combat.json or the keys file (their stamps). None without a character profile or when it
+        cannot be read (logged; the page then shows no control). Read only."""
+        from .. import character_keys as CK
+        from .. import character_profile as CPF
+        from .. import combat_config as CC
+        from .. import combat_profile as P
+        key = None
+        try:
+            store = self.w.classic.store
+            if not CPF.enabled(store):
+                return None
+            root = store.root
+            key = (str(root), CC.stamp(root), CK.stamp(root))
+            if getattr(self, "_cs_key", None) != key:
+                self._cs_key, self._cs = None, None
+                self._cs = CC.page(root, P.profile(), CK.catalog(), CK.layout().codes)
+                self._cs_key = key
+            return self._cs
+        except Exception as e:
+            # cached with its key (as smart_patrol's unreadable keys): logged once per change of either file
+            log.warning("combat skill data unreadable: %s", e)
+            self._cs_key, self._cs = key, None
+            return None
 
     def smart_patrol(self):
         """F-13 completion: the Smart Patrol session settings for the Farming page - the minutes, the five capabilities
