@@ -37,6 +37,8 @@ Review fixes (the independent C3 safety review of A + B: READY WITH FIXES, no bl
       (no key-up / re-press double tap); (d) F2: the planner's engagement memory only after a SENT advance burst;
   (e) F6: an overlapping monster (dx 0) never yields a retreat, and its 'away' is never the observed side; F7: the Step 2
       cause from a SENT jump only.
+Re-check MINOR fixes: N1, a monster behind the character (dx against the planner's direction) never retreats;
+N2, session_checks' I3 cause marker and 'jump attack' exception count a jump attack's jump only when it was SENT.
 Fake keyboards only: no real key, no game, no grant."""
 import json
 import shutil
@@ -399,7 +401,7 @@ class TestChoice(unittest.TestCase):
 
     def test_f6_an_overlapping_monster_never_yields_a_retreat_and_away_is_never_its_side(self):
         """F5 (e): dx 0 = the side is not known (the planner's direction is the facing there): no retreat; otherwise
-        the retreat's sides come from the observed dx, whatever the facing."""
+        the retreat's sides come from the observed dx (N1: and only when it is the planner's direction, in front)."""
         self.kinds("retreat", "in_place"); self.ctl.walk_speed = 10.0
         self.ctl.farm_cfg = replace(self.ctl.farm_cfg, attack_range_px=290)            # the retreat's long range
         for facing in ("right", "left"):
@@ -413,8 +415,25 @@ class TestChoice(unittest.TestCase):
                 self.step(self.attack(dx, facing))
                 plan = self.ctl.jattack.plan
                 side = "right" if dx > 0 else "left"
+                if side != facing:                                          # N1: behind the character - in place
+                    self.assertEqual(plan.kind, "in_place")
+                    continue
                 self.assertEqual(plan.kind, "retreat")
                 self.assertEqual((plan.toward, plan.away), (side, "left" if side == "right" else "right"))
+
+    def test_n1_a_monster_behind_the_character_never_retreats(self):
+        """review N1 (fails on d854fee: a retreat toward the observed side while the planner's direction - the gate's
+        burst direction - is the facing). Only the retreat enabled: the plain gated attack takes it."""
+        self.kinds("retreat"); self.ctl.walk_speed = 10.0
+        self.ctl.farm_cfg = replace(self.ctl.farm_cfg, attack_range_px=290)
+        for dx, facing in ((10.0, "left"), (-10.0, "right"), (1.0, "left"), (-JA.CONTACT_PX, "right")):
+            with self.subTest(dx=dx, facing=facing):
+                self.step(Decision(State.WAIT, "no monster visible"), n=2)
+                it = self.step(self.attack(dx, facing))
+                self.assertEqual((it.action, self.ctl.jattack.plan), ("attack", None))
+        self.step(Decision(State.WAIT, "no monster visible"), n=2)
+        self.assertEqual(self.step(self.attack(-10.0, "left")).action, JA.ACTION)      # in front: the retreat
+        self.assertEqual(self.ctl.jattack.plan.kind, "retreat")
 
     def test_f7_the_step2_cause_comes_from_a_sent_jump_never_from_the_decision(self):
         """ef8a068..469859e set Controller._cause_t on the decision tick, also for a sequence refused later."""
@@ -1189,6 +1208,28 @@ class TestSessionChecks(unittest.TestCase):
                 (tmp / "session.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
                 k2 = [x for x in SC.check(tmp)["violations"] if x["rule"] == "K2"]
                 self.assertEqual(len(k2), n, k2)
+
+    def test_n2_an_unsent_jump_attack_is_no_cause_for_i3(self):
+        """review N2 (fails on d854fee: a jump_attack row whose jump never went out - only the gate's attack interval
+        answered - counted as a jump cause, so a later 'down' while upright passed I3: the M2 / M3 class)."""
+        from test_session_checks_m2 import TestInvariants, row as m2row      # (local: no extra test class here)
+        plat2 = ["PLATFORM", 2, 50.0, None, 4.0, None]
+        confirm = [m2row(0.1 * k, loc=plat2, platform=2, stance=["stand", 2]) for k in range(3)]
+        ladder = TestInvariants.ladder(None, before=["stand", 2], t0=1.0)
+        refused = ("attack burst 0 on m: jump attack refused (jump rate-limited); jump attack advance: jump "
+                   "rate-limited, right kept (no key-up: its lease runs on) - no burst")
+        for sent, upright in (("attack interval (0.60s) - next burst soon", True), (refused, True),
+                              ("jump attack refused: x - nothing sent (fail closed)", True),
+                              ("attack burst 1 on m: sent; jump attack in_place: jump sent, attack sent", False)):
+            with self.subTest(sent=sent[:40]):
+                ja = m2row(0.5, "ATTACK", "jump_attack", loc=plat2, platform=2, stance=["stand", 2], sent=sent)
+                v = SC.invariants(confirm + [ja] + ladder)
+                if upright:                                                 # no jump went out: no cause, no exception
+                    self.assertEqual(len(v["I3"]), 1, v["I3"]); self.assertIn("'down' while upright", v["I3"][0][1])
+                    self.assertNotIn("jump attack", v["exceptions"])
+                else:                                                       # the sent jump: a cause and the exception
+                    self.assertEqual(v["I3"], []); self.assertEqual(v["exceptions"]["jump attack"], [0.5])
+                    self.assertEqual(len(v["exceptions"]["ladder down"]), 1)
 
 
 class TestIdentityPhaseB(unittest.TestCase):
