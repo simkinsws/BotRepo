@@ -72,6 +72,18 @@ def _sp_status(c):
         return None
 
 
+def basic_range_px():
+    """INV-79 (0.1.6 C1): the basic attack's range in px, as the combat profile labels it built-in (the generic profile
+    has the same value), shown read-only in customer builds; None when it cannot be read. Read only."""
+    from .. import combat_profile as P
+    try:
+        v = P.value(P.profile().entry(P.BASIC), "range_px")
+        return v.value if v is not None else None
+    except Exception as e:
+        log.warning("basic attack range unreadable: %s", e)
+        return None
+
+
 class PageData:
     def __init__(self, window, map_preview):
         self.w, self.mp = window, map_preview
@@ -144,6 +156,7 @@ class PageData:
         topic = v.pop("alert_topic", "")
         v["alert_channel"] = "set" if topic.strip() else "not set"      # the channel name itself is private
         v["attack_key"], v["keys_note"] = self._attack_key(v)
+        v["basic_range_px"] = basic_range_px()             # INV-79: what a customer build shows as "Range: automatic"
         hide = MAP_KEY_FIELDS if self.character_keys()[2] else ()
         return {"bot": v, "farm": {k: x for k, x in asdict(f.cfg).items()
                                    if isinstance(x, (int, float, str, bool, type(None))) and k not in hide},

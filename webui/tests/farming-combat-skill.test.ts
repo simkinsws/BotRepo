@@ -1,12 +1,12 @@
 /* 0.1.6 C1 (M6.1): the Farming page's Combat section - INV-79 (customer builds: the attack range is read-only "Range:
-   automatic", the saved value is never sent; development builds keep the number box) and the "Combat skill" control
+   automatic", the saved value is never sent; development builds keep the number box; the Settings page says the same) and the "Combat skill" control
    (msbot/ui/page_data.py PageData.combat_skill -> msbot/combat_config.page; combat.save). Every range keeps the app's
    source label; a payload that cannot be understood shows no control; nothing claims the skill is pressed.
    Run: npm test. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, levelOptions, normalizeCombatSkill, rangeFor, saveReplyText,
+  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, automaticRangeText, basicRangeNote, levelOptions, normalizeCombatSkill, rangeFor, saveReplyText,
   skillLine, skillOptions,
 } from "../src/screens/farming-model.ts";
 
@@ -71,6 +71,25 @@ test("INV-79: the basic attack's automatic range text", () => {
   assert.equal(RANGE_AUTOMATIC, "Range: automatic");
   assert.equal(basicRangeNote(normalizeCombatSkill(RAW)), "The basic attack uses 70 px.");
   assert.equal(basicRangeNote(null), "The basic attack uses the bot's built-in range.");
+  assert.equal(automaticRangeText(70), "Range: automatic (basic attack 70 px)");
+  for (const bad of [null, undefined, "70", 0, Number.NaN]) assert.equal(automaticRangeText(bad), "Range: automatic (the bot's built-in range)");
+});
+
+test("render: Settings page - customer builds show the same Range: automatic, never the saved value; development unchanged", async () => {
+  const { renderCases } = await import("./design-system/render.mjs");
+  const c = (await renderCases(undefined, "../farming-combat-skill/cases.tsx")) as Record<string, string>;
+  const t = text(c["settings, customer"]);
+  // the Bot settings row and the farm configuration's row: both automatic; the saved 120 px is shown nowhere
+  assert.equal((t.match(/Attack range Range: automatic \(basic attack 70 px\)/g) ?? []).length, 2);
+  assert.doesNotMatch(t, /120/); assert.doesNotMatch(t, /Attack range \(px\)/);
+  assert.match(t, /Platform tolerance is changed on Farming; the attack range is automatic\. The other values are developer settings/);
+  assert.doesNotMatch(t, /Attack range, tolerance and edges are changed on Farming/);
+  assert.match(t, /Attack dy \(px\) 40/); assert.match(t, /Platform tolerance 8 px/);              // the other rows as before
+  assert.match(text(c["settings, customer, no basic range"]), /Attack range Range: automatic \(the bot's built-in range\)/);
+  const dev = text(c["settings, development"]);
+  assert.match(dev, /Attack range 120 px/); assert.match(dev, /Attack range \(px\) 120/);
+  assert.match(dev, /Attack range, tolerance and edges are changed on Farming\. The other values are developer settings/);
+  assert.doesNotMatch(dev, /Range: automatic/);
 });
 
 test("combat.save's outcome in the page's words: Saved only on the app's verified read-back", () => {

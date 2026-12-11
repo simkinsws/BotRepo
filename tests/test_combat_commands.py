@@ -108,5 +108,17 @@ class TestPageData(_Root):
         self.assertIsNone(PageData(NS(classic=NS(store=NS(root=self.root))), None).combat_skill())
 
 
+class TestBasicRange(unittest.TestCase):
+    """INV-79: the Settings page's "Range: automatic" shows the basic attack's built-in range from the combat profile
+    (page_data.settings bot "basic_range_px"); None when it cannot be read."""
+    def test_the_profiles_basic_attack(self):
+        from msbot.farm.config import FarmConfig
+        from msbot.ui import page_data as PD
+        self.assertEqual(PD.basic_range_px(), 70)
+        self.assertEqual(PD.basic_range_px(), FarmConfig().attack_range_px)
+        with mock.patch.object(P, "profile", side_effect=RuntimeError("x")), self.assertLogs("msbot.ui.page_data", "WARNING"):
+            self.assertIsNone(PD.basic_range_px())
+
+
 if __name__ == "__main__":
     unittest.main()

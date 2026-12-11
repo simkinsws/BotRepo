@@ -12,6 +12,7 @@ import { Choice } from "@/screens/calibration/shared";
 import { cn } from "@/lib/utils";
 import { EDIT_HINT, type KeysRow, attackRow, potionRow } from "./keyboard";
 import { setupProfileText } from "./dashboard/honesty";
+import { automaticRangeText } from "./farming-model";
 
 const MODE: Record<string, string> = { dry_run: "Practice (no keys are pressed)", movement_only: "Walk only", attack: "Walk + attack",
   smart_patrol: "Smart Patrol", smart_patrol_dry: "Smart Patrol - no keys (internal)" };
@@ -132,12 +133,17 @@ function Rb8Row({ on, r }: { on: boolean; r: any }) {
 /** `potion`: the HP potion K-5 sends with the Farming screen's data (farming.smart_patrol.potion), or null */
 export function SettingsScreen({ d, potion = null, release = false }: { d: any; potion?: { key: string; pct: number } | null; release?: boolean }) {
   const b = d.bot;
+  /* INV-79 (0.1.6 C1): in customer builds the attack range is automatic, as on Farming - the saved value (which Smart
+     Patrol does not use) is never shown as the range; development builds unchanged. */
+  const range = release ? automaticRangeText(b.basic_range_px) : `${b.attack_range_px} px`;
+  const farm = Object.entries(d.farm).map(([k, v]) =>
+    (release && k === "attack_range_px" ? ["Attack range", range] : [human(k), num(v)]) as [string, ReactNode]);
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
       <CharacterCard ch={d.character} keys={attackRow(b.attack_key, b.keys_note)} hp={potionRow(potion)} release={release} />
       <Section title="Bot settings" icon={Settings}>
         <KV rows={[["Mode", MODE[b.mode] ?? b.mode], ["I'm watching the game", yes(b.watching)], ["Detection overlay", yes(b.overlay, "On", "Off")],
-          ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", `${b.attack_range_px} px`],
+          ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", range],
           ["Platform tolerance", `${b.platform_tol_px} px`], ["Phone alerts", b.alert_channel === "set" ? "Channel set (name hidden)" : "Not set"]]} />
         {d.rb8 && <Rb8Row on={!!b.rb8_diagnostics} r={d.rb8} />}
       </Section>
@@ -147,8 +153,9 @@ export function SettingsScreen({ d, potion = null, release = false }: { d: any; 
           ["Setup (profile)", setupProfileText(d.profile)]]} />
       </Section>
       <Section title="Farming settings (saved with the setup)" icon={ScrollText}>
-        <KV rows={Object.entries(d.farm).map(([k, v]) => [human(k), num(v)] as [string, ReactNode])} />
-        <div className="mt-2 text-[12px] text-faint">Attack range, tolerance and edges are changed on Farming. The other values are developer
+        <KV rows={farm} />
+        <div className="mt-2 text-[12px] text-faint">{release ? "Platform tolerance is changed on Farming; the attack range is automatic."
+          : "Attack range, tolerance and edges are changed on Farming."} The other values are developer
           settings (the farm configuration file) - not changed in the app.</div>
       </Section>
       <Card className="flex items-start gap-2 border-primary/35 bg-primary/5 p-4 text-[13px] text-muted">

@@ -1,10 +1,11 @@
 /* Test helper (not a test): the Farming page's Combat section (0.1.6 C1: INV-79's "Range: automatic" and the "Combat
-   skill" control) rendered with react-dom/server and bundled by tests/design-system/render.mjs (entry
+   skill" control) and the Settings page's attack range rows (INV-79) rendered with react-dom/server and bundled by tests/design-system/render.mjs (entry
    "../farming-combat-skill/cases.tsx"), on payloads shaped as msbot/combat_config.page sends them. Static markup only. */
 import "../onboarding/window-stub";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FarmingScreen } from "@/screens/farming";
+import { SettingsScreen } from "@/screens/settings";
 
 const SP = {
   minutes: 5, min_minutes: 1, max_minutes: 40, running: false, map_refusal: null, mp_potions: "not authorized", potion_keys: ["insert", "delete"],
@@ -34,6 +35,14 @@ const farming = (cs: unknown, sp: Record<string, unknown> = SP) => ({
   smart_patrol: sp, ...(cs === undefined ? {} : { combat_skill: cs }),
 });
 const html = (n: React.ReactElement) => renderToStaticMarkup(n);
+/* as msbot/ui/page_data.py PageData.settings sends it: the saved attack_range_px (120) and the basic attack's built-in range */
+const settings = (bot: Record<string, unknown> = {}) => ({
+  bot: { mode: "smart_patrol", watching: true, overlay: true, geometry: false, attack_range_px: 120, platform_tol_px: 8, alert_channel: "not set",
+    game_client: "auto", attack_key: "ctrl", keys_note: null, basic_range_px: 70, ...bot },
+  character: null, client: { client: "cosmic", source: "automatic", choice: "auto", size: [800, 600], variant: "cosmic", label: "Cosmic" },
+  capture: { source: "Window", window_title: "MapleStory", file: false }, profile: "default",
+  farm: { attack_range_px: 120, attack_dy_px: 40, platform_tol_px: 8 }, rb8: null,
+});
 
 export function cases(): Record<string, string> {
   return {
@@ -53,5 +62,8 @@ export function cases(): Record<string, string> {
       note: "Your combat skill setting could not be read (the file is damaged), so it is off. Choose it again on the Farming page.",
       status: { state: "off", text: "" } }))} release />),
     "customer, running": html(<FarmingScreen d={farming(skill(), { ...SP, running: true })} release />),
+    "settings, customer": html(<SettingsScreen d={settings()} release />),
+    "settings, customer, no basic range": html(<SettingsScreen d={settings({ basic_range_px: null })} release />),
+    "settings, development": html(<SettingsScreen d={settings()} release={false} />),
   };
 }

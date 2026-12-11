@@ -149,6 +149,10 @@ export const RANGE_AUTOMATIC = "Range: automatic";
 export function basicRangeNote(cs: CombatSkill | null): string {
   return cs?.basic ? `The basic attack uses ${cs.basic.value} px.` : "The basic attack uses the bot's built-in range.";
 }
+/* The same on the Settings page (one row): the basic attack's range as the app sends it (settings "basic_range_px"). */
+export function automaticRangeText(px: unknown): string {
+  return isNum(px) && px > 0 ? `${RANGE_AUTOMATIC} (basic attack ${px} px)` : `${RANGE_AUTOMATIC} (the bot's built-in range)`;
+}
 
 /* combat.save's answer (its detail is the outcome as JSON, msbot/ui/combat_commands.py) in the page's words; ReplyNote
    adds "Not done: " to a refusal. Saved only on the app's "verified" (the file read back), never on a delay. */
