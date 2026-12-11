@@ -1094,6 +1094,8 @@ class FarmPanel(QGroupBox):
         fc, nl = res.farm_cfg, chr(10)
         used = {fc.key_attack} if res.combat else set()
         used |= {fc.hp_potion_key} if res.hp_potions and fc.hp_potion_key else set()
+        skill = getattr(res, "skill", None) if res.combat else None             # 0.1.6 C2 (None while not approved)
+        used |= ({skill.key} if skill is not None else set()) | ({fc.mp_potion_key} if fc.mp_potion_key else set())
         move = [k for k in res.session_keys if k not in used]
 
         def why_off(label):
@@ -1111,7 +1113,15 @@ class FarmPanel(QGroupBox):
             else:
                 text = "ON (approved for the lab)" if on else why_off(label)
             lines.append(f"{label[0].upper() + label[1:]}: {text}.")
-        lines.append("MP potions: off (not authorized - outstanding V1 requirement).")
+        if skill is not None:                                                      # 0.1.6 C2: only when resolved
+            lines.append(f"Combat skill: ON - {skill.name} on key '{skill.key}', range {skill.range_text}; the attack "
+                         f"key when MP is low or unread.")
+        if fc.mp_potion_key:                                                       # 0.1.6 C2: only when resolved
+            lines.append(f"MP potions: ON - key '{fc.mp_potion_key}' below {fc.mp_potion_pct:.0f} % MP.")
+        elif not AC.mp_live():
+            lines.append("MP potions: off (not authorized - outstanding V1 requirement).")
+        else:
+            lines.append("MP potions: off (" + AC.MP_UNUSED_NOTE[len("MP potions off: "):] + ").")
         lines.append(f"It stops by itself after {res.seconds / 60:g} minutes. F12 or the red button stops it at once and "
                      f"sends a release for every held key.")
         return nl.join(lines) + nl + nl + "Start?"

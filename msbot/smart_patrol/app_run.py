@@ -351,19 +351,28 @@ class SmartPatrolRun:
             raise ValueError(f"Smart Patrol refused: {resolved.refusal}")
         if str(resolved.map_id) != self.map_id:
             raise ValueError(f"the configuration was resolved for map {resolved.map_id}, not {self.map_id}")
-        if resolved.farm_cfg.mp_potion_key:
+        from . import app_config as AC
+        from . import skill as SKILL                     # 0.1.6 C2: the two live constants AND the run authorization
+        if resolved.farm_cfg.mp_potion_key and not (SKILL.mp_live()                  # naming each (M1), checked
+                                                    and AC.c2_authorize(SKILL.CAPABILITY_MP)[0] is True):   # HERE
             raise ValueError("MP potions are not authorized (outstanding V1 requirement) - nothing was built")
+        skill = getattr(resolved, "skill", None)
+        if skill is not None and not (resolved.combat and SKILL.skill_live()
+                                      and AC.c2_authorize(SKILL.CAPABILITY_SKILL)[0] is True):
+            raise ValueError("the combat skill is not approved for this build - nothing was built")
         if resolved.combat and rb8 is None:
             raise ValueError("combat needs R-B8 (its monster source) - nothing was built")
         if rb8 is not None and getattr(rb8, "fatal", None):
             raise ValueError(f"{NATIVE_FAULT_STOP} before the start ({rb8.fatal}) - nothing was built")
-        from . import app_config as AC
         from . import profile as PROFILE
         from ..stage_profile import StageProfiler
         _, reg = assembly.registration(self.catalog, self.map_id)
         sp_cfg, ex_cfg, limits = PROFILE.product(combat=resolved.combat, stand_jump_grab=resolved.stand_jump_grab,
                                                  located_walk=resolved.located_walk, seconds=resolved.seconds)
         ex_cfg = replace(ex_cfg, key_attack=resolved.farm_cfg.key_attack)   # the React key (resolve checked it)
+        if skill is not None:                                               # 0.1.6 C2: resolve's skill (its key is
+            ex_cfg = replace(ex_cfg, skill=skill,                           # in session_keys, so the guard's list;
+                             session_keys=tuple(resolved.session_keys))     # m6: the executor checks it again)
         limits = replace(limits, max_climb_attempts=AC.APP_CLIMB_CAP)       # REAL limits, no no-key relief; product
                                                                             # behaviour: no climb TEST cap (= resolve)
         if limits.max_climb_attempts != resolved.climb_cap or limits.max_seconds != resolved.seconds:

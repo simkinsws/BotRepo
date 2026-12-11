@@ -31,6 +31,8 @@ act is the controller's Activity (Controller.activity): the policy never reads m
   attack    the combat profile (the attack gate decides)      no                                  no
   potion    patrol / travel / recover / jump approach, on a   no                                  no
             platform (a jump approach: its start platform)
+  mp_potion the potion row without recover (0.1.6 C2, M6.3:  no                                  no
+            asked only when an MP potion key is configured)
 located_allowed: the P-10 switch, product profile, not latched. M6 (user-approved 2026-12-06): also before the first
 platform (P-10c, was DENY) - there walks only. No key (None) is never refused. First version = the d04cf2f decisions.
 The session asks its rows on the FINAL intent (after any filtering) and logs each refusal's reason (asked, the row's
@@ -41,8 +43,9 @@ from dataclasses import dataclass, replace
 
 RECOGNIZED, LOCATED, MISSING = "RECOGNIZED", "LOCATED", "MISSING"
 POTION_PHASES = ("patrol", "travel", "recover", "jump approach")
+MP_POTION_PHASES = ("patrol", "travel", "jump approach")   # 0.1.6 C2 (M6.3): an MP potion never in a recovery episode
 ROWS = {"left": "walk", "right": "walk", "up": "vertical", "down": "vertical", "jump": "jump", "jump_up": "jump",
-        "tap_left": "tap", "tap_right": "tap", "attack": "attack", "potion": "potion"}
+        "tap_left": "tap", "tap_right": "tap", "attack": "attack", "potion": "potion", "mp_potion": "mp_potion"}
 
 
 @dataclass
@@ -102,6 +105,8 @@ def permit(snap, action, act):
         return False, f"not recognized: {row} refused ({action})"
     if action == "potion" and not (act.on_platform and act.phase in POTION_PHASES):
         return False, f"potion refused: {act.phase}" + ("" if act.on_platform else ", not read on a platform")
+    if action == "mp_potion" and not (act.on_platform and act.phase in MP_POTION_PHASES):
+        return False, f"MP potion refused: {act.phase}" + ("" if act.on_platform else ", not read on a platform")
     if "attack" in toks and not act.combat:
         return False, "attack refused: movement-only profile"
     return True, ""

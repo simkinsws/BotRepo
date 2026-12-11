@@ -4,7 +4,9 @@ guard and the lab batch supervisor, so the three can never drift apart.
 A session presses keys from two configurations:
   - the executor's (msbot.smart_patrol.executor.ExecConfig): walks, rope up / down, jumps;
   - the farm settings (msbot.farm.config.FarmConfig), through the farm loop's own steps: attack bursts and the turn
-    taps before them (key_attack, key_left, key_right), and HP / MP potions (hp_potion_key, mp_potion_key).
+    taps before them (key_attack, key_left, key_right), and HP / MP potions (hp_potion_key, mp_potion_key);
+  - 0.1.6 C2 (M6.2): the combat skill's key (ExecConfig.skill.key), pressed by the same attack step instead of
+    key_attack - only in a combat session with a resolved skill (assembly.combat_extras, SKILL_ATTACK_LIVE_APPROVED).
 session_keys() is exactly what one configuration can press. release_keys_lab() is the superset the guard and the
 supervisor release: every key ANY lab session configuration could press (key-ups are harmless and never gated).
 problems() names every inconsistency between the two configurations; a session with a problem must not use the
@@ -23,11 +25,19 @@ def executor_keys(exec_cfg):
     return {exec_cfg.key_left, exec_cfg.key_right, exec_cfg.key_up, exec_cfg.key_down, exec_cfg.key_jump}
 
 
+def skill_key(exec_cfg, combat=False):
+    """0.1.6 C2: the combat skill's key a session can press (None: no skill, or not a combat session)."""
+    sk = getattr(exec_cfg, "skill", None)
+    return sk.key if combat and sk is not None else None
+
+
 def session_keys(exec_cfg, farm_cfg, combat=False, potions=False):
     """Every key a session with these configurations can press (sorted)."""
     keys = executor_keys(exec_cfg)
     if combat:                                       # the farm loop's attack step: bursts and the turn taps before them
         keys |= {farm_cfg.key_attack, farm_cfg.key_left, farm_cfg.key_right}
+        if skill_key(exec_cfg, combat):              # 0.1.6 C2: the same step with the combat skill's key
+            keys.add(skill_key(exec_cfg, combat))
     if potions:
         keys |= {k for k in (farm_cfg.hp_potion_key, farm_cfg.mp_potion_key) if k}
     return sorted(keys)
@@ -51,6 +61,7 @@ def problems(exec_cfg, farm_cfg, combat=False, potions=False):
             out.append(f"attack key {farm_cfg.key_attack!r} differs from the executor's {exec_cfg.key_attack!r}")
         if farm_cfg.key_attack in executor_keys(exec_cfg):
             out.append(f"attack key {farm_cfg.key_attack!r} is also a movement or jump key")
+        out += skill_problems(exec_cfg, farm_cfg)
     if potions:
         taken = executor_keys(exec_cfg) | {farm_cfg.key_attack, exec_cfg.key_attack}
         for name, k in (("HP", farm_cfg.hp_potion_key), ("MP", farm_cfg.mp_potion_key)):
@@ -58,6 +69,24 @@ def problems(exec_cfg, farm_cfg, combat=False, potions=False):
                 out.append(f"{name} potion key {k!r} is also a movement, jump or attack key")
         if not (farm_cfg.hp_potion_key or farm_cfg.mp_potion_key):
             out.append("no potion key is set")
+    return out
+
+
+def skill_problems(exec_cfg, farm_cfg):
+    """0.1.6 C2: why the combat skill's key cannot be pressed in this configuration (empty = none, or no skill): it
+    needs a scan code and must not be a movement, jump, basic attack or potion key."""
+    k = skill_key(exec_cfg, True)
+    if not k:
+        return []
+    out = []
+    if k not in SCAN:
+        out.append(f"combat skill key {k!r} has no scan code")
+    if k in executor_keys(exec_cfg) or k in (farm_cfg.key_left, farm_cfg.key_right):
+        out.append(f"combat skill key {k!r} is also a movement or jump key")
+    if k in (farm_cfg.key_attack, exec_cfg.key_attack):
+        out.append(f"combat skill key {k!r} is also the basic attack key")
+    if k in (farm_cfg.hp_potion_key, farm_cfg.mp_potion_key):
+        out.append(f"combat skill key {k!r} is also a potion key")
     return out
 
 
@@ -123,7 +152,9 @@ def _farm_files(lab_root):
 def release_keys_lab(lab_root, exec_cfg=None):
     """What the key-release guard and the batch supervisor release: the executor's keys, its attack key, every
     attack, turn and potion key set in any lab farm settings (map settings and set-up profiles) and the character's
-    role keys (K-6, msbot.character_keys). Unreadable files are skipped - the executor's keys are always in the list."""
+    role keys (K-6, msbot.character_keys). Unreadable files are skipped - the executor's keys are always in the list.
+    0.1.6 C2: plus the character's combat skill key and Keyboard Mapping MP potion key, each only while its live
+    constant (skill.py) is True - exactly when a session can press it (skill.resolve_skill / resolve_mp_potion)."""
     from .. import character_keys as CK
     from .executor import ExecConfig
     x = exec_cfg or ExecConfig()
@@ -142,4 +173,13 @@ def release_keys_lab(lab_root, exec_cfg=None):
         roles = None
     if roles is not None:
         keys |= {k for k in (roles.attack_key, roles.hp_potion_key) if k}
+    from . import skill as SKILL
+    if SKILL.skill_live():
+        spec, _ = SKILL.resolve_skill(lab_root)
+        if spec is not None:
+            keys.add(spec.key)
+    if SKILL.mp_live():
+        mp, _ = SKILL.resolve_mp_potion(lab_root)
+        if mp:
+            keys.add(mp)
     return sorted(k for k in keys if k in SCAN)

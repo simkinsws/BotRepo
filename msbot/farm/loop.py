@@ -289,7 +289,7 @@ class FarmLoop:
             s.target = (f"{d.target.name} dx {d.dx:+.0f} px ({d.direction})" if d.target is not None else "-")
         return d
 
-    def _potions(self, o, mode, now):
+    def _potions(self, o, mode, now, mp_mode=None):
         """H1 (2026-12-01; reused from the `potions` branch 7ff7ece/aa560ed, logic unchanged): at most one potion tap
         per frame (HP first); each is judged on LATER frames. Off until a key is chosen (FarmConfig.hp_potion_key /
         mp_potion_key in farm.json). HP below hp_potion_pct / MP below mp_potion_pct -> ONE tap of that key on a
@@ -298,7 +298,9 @@ class FarmLoop:
         its value at the tap (the peak since the tap); no such frame within potion_check_s = no effect. An unreadable
         bar keeps it waiting (never counted). potion_max_tries in a row without effect -> HP: latched stop (out of
         potions? wrong key?), MP: MP potions off for this run + one notice. The HP safety stop (min_hp_pct) is checked
-        before and is unchanged. ASSUMPTIONS (not validated on live gameplay): the 2 % / 1.5 s confirmation."""
+        before and is unchanged. ASSUMPTIONS (not validated on live gameplay): the 2 % / 1.5 s confirmation.
+        mp_mode (0.1.6 C2, Smart Patrol only; None = `mode`, the farm loop's own call): the MP bar's mode for this
+        frame - "dry_run" judges a pending MP potion but sends none (the session's stricter MP potion row)."""
         from ..observation import CaptureStatus
         c, notes, sent_now = self.cfg, [], False
         usable = (o.player is not None and getattr(o, "capture", CaptureStatus.OK) == CaptureStatus.OK
@@ -306,6 +308,7 @@ class FarmLoop:
         for kind, key, level in (("hp", c.hp_potion_key, c.hp_potion_pct), ("mp", c.mp_potion_key, c.mp_potion_pct)):
             if not key or kind in self._pot_off:
                 continue
+            m = mp_mode if kind == "mp" and mp_mode is not None else mode
             v = o.hp if kind == "hp" else o.mp
             pct = v.percent if v is not None else None
             name, pend = kind.upper(), self._pot[kind]
@@ -334,7 +337,7 @@ class FarmLoop:
                 continue
             if sent_now:
                 notes.append(f"{name} potion next (one key per frame)"); continue
-            if mode == "dry_run":
+            if m == "dry_run":
                 notes.append(f"(dry run) would drink {name} potion ({key}) at {pct:.0f}%"); sent_now = True; continue
             r = self.engine.pulse(key, c.potion_tap_s)
             if r.sent:
@@ -371,14 +374,20 @@ class FarmLoop:
         return (("right" in held and c.right_bound is not None and mx >= c.right_bound - la) or
                 ("left" in held and c.left_bound is not None and mx <= c.left_bound + la))
 
-    def _attack(self, o, d, mode):
-        """Gate C: one ATTACK decision -> at most ONE key action (turn tap or attack burst), then reassess."""
+    def _attack(self, o, d, mode, key=None, interval_s=None):
+        """Gate C: one ATTACK decision -> at most ONE key action (turn tap or attack burst), then reassess.
+        key / interval_s (0.1.6 C2, Smart Patrol only; None = c.key_attack / c.attack_interval_s, the farm loop's own
+        call): the attack key this decision presses (the basic attack key or the resolved combat skill key, chosen by
+        the session) and the least time since the last burst (the cycle of the key the LAST burst pressed). Every other
+        rule of the gate is unchanged."""
         c, p = self.cfg, o.player
+        atk = c.key_attack if key is None else key
+        interval = c.attack_interval_s if interval_s is None else interval_s
         facing = self._facing(o)            # mid-swing the hair template reads the wrong way (recorded frames 289/294)
         turn_first = facing != d.direction
         if mode == "dry_run":
-            return (f"(dry run) would tap {d.direction} to turn, then attack ({c.key_attack})" if turn_first
-                    else f"(dry run) would attack {d.direction} ({c.key_attack})")
+            return (f"(dry run) would tap {d.direction} to turn, then attack ({atk})" if turn_first
+                    else f"(dry run) would attack {d.direction} ({atk})")
         if mode != "attack":
             return "(movement only: attacks need the 'Movement + attacks (Gate C)' mode)"
         if self._atk_x is None or abs(d.target.x - self._atk_x) > TARGET_TRACK_PX:
@@ -413,13 +422,13 @@ class FarmLoop:
                 log.info("turn %s: tap sent (facing %s, %s dx %+.0f px)", d.direction, facing, d.target.name, d.dx)
             return f"turning {d.direction} (facing {facing}): {r.reason}"
         self._atk_turns = 0
-        if self._last_burst_t is not None and self.clock() - self._last_burst_t < c.attack_interval_s:
-            return f"attack interval ({c.attack_interval_s:.2f}s) - next burst soon"
+        if self._last_burst_t is not None and self.clock() - self._last_burst_t < interval:
+            return f"attack interval ({interval:.2f}s) - next burst soon"
         if self._atk_bursts >= c.max_bursts_per_target:
             self._latch(f"{self._atk_bursts} attack bursts and {d.target.name} is still there (dx {d.dx:+.0f} px) - "
                         f"attacks seem to have no effect (wrong attack key? not accepted by the game?); stopped")
             return "stopped: attacks have no visible effect"
-        r = self.engine.pulse(c.key_attack, c.attack_burst_s)
+        r = self.engine.pulse(atk, c.attack_burst_s)
         if r.sent and r.t_down is not None:
             # rhythm counted from key-DOWN (live: from key-up + waiting gave ~1 s instead of attack_interval_s)
             self._last_burst_t = r.t_down; self._last_key_t = self.clock(); self._atk_bursts += 1
@@ -428,7 +437,7 @@ class FarmLoop:
                 self.status.attacks += 1; self.status.target_bursts = self._atk_bursts
                 self.status.latency_ms.append((r.t_down - o.t) * 1000)
             log.info("attack burst %d on %s (dx %+.0f px, facing %s, key %s) | obs->key-down %.0f ms", self._atk_bursts,
-                     d.target.name, d.dx, facing, c.key_attack, (r.t_down - o.t) * 1000)
+                     d.target.name, d.dx, facing, atk, (r.t_down - o.t) * 1000)
         return f"attack burst {self._atk_bursts} on {d.target.name}: {r.reason}"
 
     def _verify_hold(self, o, now):
