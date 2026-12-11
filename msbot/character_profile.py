@@ -18,7 +18,7 @@ from pathlib import Path
 
 import cv2
 
-from .config import ConfigStore, Profile, character_fingerprint
+from .config import PROVENANCE, ConfigStore, Profile, character_fingerprint
 
 log = logging.getLogger("msbot.character")
 NAME = "character"
@@ -62,14 +62,21 @@ def character_only(p):
 
 def save(user_store, p, character_time=None, reason="saved"):
     """Store the character of profile p. Unchanged -> False (nothing written). A different stored character is
-    backed up first. Returns True when written."""
+    backed up first. Returns True when written.
+    INV-78 (review MAJOR 1): the head records (config.PROVENANCE) are not part of the fingerprint, so a change of ONLY
+    them (e.g. the feet clicked again at the same offset after a new head) is written too, without a backup (the
+    calibration itself is unchanged, and so is its calibration time)."""
     fp = character_fingerprint(p)
     if fp is None:
         return False
     cs, d = store(user_store), root(user_store)
     old = load(user_store)
     if old is not None and character_fingerprint(old) == fp:
-        return False
+        if all(getattr(old.character, k, "") == getattr(p.character, k, "") for k in PROVENANCE):
+            return False
+        cs.save_profile(replace(character_only(p), name=NAME), character_time=character_time)
+        log.info("character profile: head records updated (fingerprint %s unchanged)", fp[:8])
+        return True
     if old is not None:
         bak = d / "backups" / time.strftime("%Y%m%d-%H%M%S")
         n = 1

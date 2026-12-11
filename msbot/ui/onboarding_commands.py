@@ -43,7 +43,7 @@ import time
 
 
 from .. import readiness as RD
-from ..config import head_print   # noqa: F401 (moved to config: readiness uses it too)
+from ..config import head_print   # moved to config: readiness and the calibration flow use it too
 from .command_bridge import Rejected
 
 log = logging.getLogger("msbot.ui.onboarding")

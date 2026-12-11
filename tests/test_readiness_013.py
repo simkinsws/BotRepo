@@ -65,11 +65,13 @@ def development():
 
 
 def obs(**over):
-    """An observation of a usable foreground picture: minimap, marker, HP and MP read."""
+    """An observation of a usable foreground picture: minimap, marker, HP and MP read, and (INV-78) the rope position
+    measured from the name tag in both facings (engine._body; tests/test_inv78_position.TestLiveRopePosition covers
+    the other states)."""
     o = Observation(frame_id=1, t=NOW, capture=CaptureStatus.OK, frame_size=(1366, 768), foreground=True,
                     minimap=MinimapObs(S.MAP_RECT, "auto"), minimap_status=Status.OK, marker=(60.0, 90.0),
                     marker_status=Status.OK, hp=VitalObs(100.0), hp_status=Status.OK, mp=VitalObs(80.0),
-                    mp_status=Status.OK)
+                    mp_status=Status.OK, body_source="mirror")
     return replace(o, **over)
 
 

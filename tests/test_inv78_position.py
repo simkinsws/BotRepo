@@ -233,6 +233,128 @@ class TestHeadConsistency(unittest.TestCase):
         it, _ = self.items(fl.profile)
         self.assertEqual((it["character_feet"]["status"], it["character_name"]["status"]), (RD.READY, RD.READY))
 
+    def flow(self, p):
+        from msbot.calibration_flow import CalibrationFlow
+        char = (640, 400, "left")
+        fl = CalibrationFlow(p, scene(char))
+        fl.confirm = lambda title, text: True
+        return fl, char
+
+    def test_legacy_profile_head_change_makes_feet_and_name_action_required(self):
+        """review MAJOR 2: a profile from before 0.1.5 (no records) whose head picture changes in the new build."""
+        p = with_name(S.profile())
+        self.assertEqual((p.character.feet_head, p.character.name_head), ("", ""))
+        fl, (x, y, _) = self.flow(p)
+        fl.target = "char_left"; fl.select_rect(x + HEAD2[0], y + HEAD2[1], x + HEAD2[2], y + HEAD2[3]); fl.apply()
+        self.assertEqual((fl.profile.character.feet_head, fl.profile.character.name_head), (head_print(p),) * 2)
+        it, rep = self.items(fl.profile)
+        self.assertEqual((it["character_feet"]["status"], it["character_name"]["status"]), (RD.ACTION, RD.ACTION))
+        self.assertFalse(rep["start_ok"])
+
+    def test_legacy_profile_mirror_right_is_a_head_change(self):
+        # the synthetic right head IS the mirrored left one (mirroring it again changes nothing, correctly no action),
+        # so the legacy profile starts with a different right head
+        p = with_name(S.profile()).with_template(character_key("right"), head2("right"))
+        fl, _ = self.flow(p)
+        fl.target = "char_right"; fl.mirror_left()
+        it, _ = self.items(fl.profile)
+        self.assertEqual((it["character_feet"]["status"], it["character_name"]["status"]), (RD.ACTION, RD.ACTION))
+
+    def test_untouched_legacy_profile_records_nothing(self):
+        p = with_name(S.profile())
+        fl, char = self.flow(p)
+        px, feet = S.expected_player(char)
+        fl.target = "char_feet"; fl.select_point(int(px), int(feet)); fl.apply()     # only the feet, same head
+        self.assertEqual(fl.profile.character.name_head, "")                          # the name keeps no record
+        self.assertEqual(fl.profile.character.feet_head, head_print(p))
+
+    def test_unset_items_get_no_record(self):
+        from msbot.calibration_flow import record_heads
+        p = S.profile()                                          # no name tag
+        p = replace(p, character=replace(p.character, feet_offset=0))
+        self.assertIs(record_heads(p), p)
+
+
+class TestCharacterProfileRecords(unittest.TestCase):
+    """review MAJOR 1: the shared character profile keeps the head records even when the fingerprint is unchanged."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from msbot import character_profile as CP
+        from msbot.config import ConfigStore
+        self.CP = CP
+        self.d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.d, True)
+        self.st = ConfigStore(self.d / "data")
+        CP.root(self.st).mkdir(parents=True)
+
+    def test_a_record_only_change_is_written_without_a_backup(self):
+        CP = self.CP
+        p = with_name(S.profile())
+        self.assertTrue(CP.save(self.st, p))
+        t0 = CP.store(self.st).character_time(CP.NAME)
+        hp = head_print(p)
+        q = replace(p, character=replace(p.character, feet_head=hp))
+        self.assertTrue(CP.save(self.st, q))
+        self.assertEqual(CP.load(self.st).character.feet_head, hp)
+        self.assertFalse((CP.root(self.st) / "backups").exists())
+        self.assertEqual(CP.store(self.st).character_time(CP.NAME), t0)             # not a new calibration
+        self.assertFalse(CP.save(self.st, q))                                        # truly unchanged: nothing written
+
+    def test_redone_feet_at_the_same_offset_survive_a_reload(self):
+        """the reviewer's scenario: records set, head re-cropped, feet clicked again at the same offset."""
+        CP = self.CP
+        p = with_name(S.profile()); hp = head_print(p)
+        p = replace(p, character=replace(p.character, feet_head=hp, name_head=hp))
+        CP.save(self.st, p)
+        p2 = crop2(p)
+        CP.save(self.st, p2)                                     # the new head (feet / name now stale)
+        p3 = replace(p2, character=replace(p2.character, feet_head=head_print(p2)))   # same offset, new record
+        self.assertTrue(CP.save(self.st, p3))
+        it = {i["id"]: i for i in RD.evaluate(CP.load(self.st))["items"]}
+        self.assertEqual((it["character_feet"]["status"], it["character_name"]["status"]), (RD.READY, RD.ACTION))
+
+
+class TestLiveRopePosition(unittest.TestCase):
+    """review MAJOR 3: the name item reports, from the latest picture, whether the engine has measured the rope
+    position from the name tag on this connection; not measured is explained (not_verified, never blocking)."""
+
+    def obs(self, src, age=0.0):
+        import time
+        from msbot.observation import CaptureStatus, Observation
+        now = time.monotonic()
+        return Observation(frame_id=1, t=now - age, capture=CaptureStatus.OK, foreground=True, body_source=src), now
+
+    def name_item(self, src, age=0.0):
+        p = with_name(S.profile())
+        o, now = self.obs(src, age)
+        rep = RD.evaluate(p, obs=o, now=now)
+        return next(i for i in rep["items"] if i["id"] == "character_name"), rep
+
+    def test_measured_both_facings_is_ready(self):
+        it, _ = self.name_item("mirror")
+        self.assertEqual(it["status"], RD.READY); self.assertIn("both facings", it["evidence"])
+
+    def test_measured_one_facing_is_ready(self):
+        it, _ = self.name_item("name")
+        self.assertEqual(it["status"], RD.READY); self.assertIn("one facing", it["evidence"])
+
+    def test_not_measured_is_explained_and_never_blocks(self):
+        it, rep = self.name_item("")
+        self.assertEqual((it["status"], it["fix"]), (RD.NOT_VERIFIED, "name"))
+        self.assertIn("not found under the character", it["reason"])
+        self.assertIn("use the head picture", it["evidence"])
+        self.assertNotIn("character_name", rep["blocking"])
+
+    def test_no_current_picture_says_not_checked(self):
+        it, _ = self.name_item("", age=60.0)
+        self.assertEqual(it["status"], RD.READY); self.assertIn("not checked", it["evidence"])
+
+    def test_engine_observation_carries_the_source(self):
+        from msbot.observation import Observation
+        self.assertEqual(Observation(frame_id=1, t=0.0, capture=None).body_source, "")
+
 
 class TestCompatibility(unittest.TestCase):
     def test_fingerprint_ignores_the_provenance(self):
@@ -253,6 +375,10 @@ class TestCompatibility(unittest.TestCase):
         old = {k: v for k, v in d["character"].items() if k not in ("feet_head", "name_head")}
         h.update(json.dumps({"character": old, "vitals": d.get("vitals")}, sort_keys=True).encode())
         self.assertEqual(character_fingerprint(p), h.hexdigest())
+        # review NIT: the value 6c92249's own code computes for this profile (run on a checkout of 6c92249)
+        self.assertEqual(character_fingerprint(p), "d4f5b420fbd4b265c4f43e8c077629641586404a")
+        stamped = replace(p, character=replace(p.character, feet_head="ab", name_head="cd"))
+        self.assertEqual(character_fingerprint(stamped), "d4f5b420fbd4b265c4f43e8c077629641586404a")
 
     def test_head_print_is_unchanged_and_shared(self):
         import hashlib

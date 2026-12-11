@@ -9,7 +9,7 @@ import { tip } from "@/components/ui/ds-context";
 import { EstopBar, F12_TEXT, useCtl } from "@/components/controls";
 import { act, confirmLocal, prompts, send } from "@/bridge/client";
 import { BarsStep, FeetStep, HeadStep, NameStep } from "./character";
-import { STATE_TEXT, STEP_IDS, STEP_TITLES, finishBlocked, indexOf, itemsOf, nextBlocked, reachable, type Nav, type NavAction,
+import { STATE_TEXT, STEP_IDS, STEP_TITLES, finishBlocked, indexOf, nextBlocked, reachable, type Nav, type NavAction,
   type ObState, type Step, type StepId } from "./model";
 import { Busy } from "./parts";
 import { calibStore, dirty, settled, useCalib } from "./session";
@@ -122,8 +122,8 @@ export function Wizard({ nav, onNav, s, error, compact }: { nav: Nav; onNav: (a:
   const blockedNext = nextBlocked(s, step);
   const blockedFinish = finishBlocked(s);
   const complete = !!s?.completed && !!s?.canFinish;
-  const nameOpen = step === "name" && itemsOf(s, "name").some((i) => i.status !== "ready");
-  const nextLabel = step === "welcome" ? "Start setup" : c.open && dirty(c) ? "Save and continue" : nameOpen ? "Skip for now" : "Next";
+  // INV-78 (owner D-2): the name tag is required like the feet, so its step says "Next" as theirs does - never "Skip"
+  const nextLabel = step === "welcome" ? "Start setup" : c.open && dirty(c) ? "Save and continue" : "Next";
   const redo = !!s?.redo.includes(step);
 
   return (

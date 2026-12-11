@@ -47,7 +47,7 @@ FINAL_SETTINGS = {"char_threshold": 0.93, "method": "ccorr_gray", "interval": 0.
 def digest(p):
     """INV-78 (2026-12-11): the provenance fields (config.PROVENANCE: which head picture the feet point and the name tag
     were measured against) did not exist in the pre-refactor dialog; they are left out here and tested on their own
-    (tests/test_inv78_head_consistency.py), so every field the dialog had still has to match exactly."""
+    (tests/test_inv78_position.py), so every field the dialog had still has to match exactly."""
     h = hashlib.sha256()
     d = profile_to_dict(p)
     d["character"] = {k: v for k, v in d["character"].items() if k not in PROVENANCE}

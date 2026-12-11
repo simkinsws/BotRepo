@@ -144,6 +144,22 @@ def name_window(player):
     return (player.x - NAME_WIN_X, player.feet_y - NAME_WIN_UP, player.x + NAME_WIN_X, player.feet_y + NAME_WIN_DOWN)
 
 
+def record_heads(p):
+    """INV-78 (review MAJOR 2), called just BEFORE a head picture changes: a feet point or a name tag that carries no
+    head record (set before 0.1.5) was measured with the head pictures the profile has NOW, so that head is recorded.
+    The change then makes it stale (readiness: action required) instead of letting it pass silently. Values that already
+    carry a record, and items that are not set, are left as they are."""
+    hp = head_print(p)
+    if hp is None:
+        return p
+    c, ch = p.character, {}
+    if not c.feet_head and FEET_RANGE[0] <= c.feet_offset <= FEET_RANGE[1]:
+        ch["feet_head"] = hp
+    if not c.name_head and p.template(character_key("name")) is not None:
+        ch["name_head"] = hp
+    return replace(p, character=replace(c, **ch)) if ch else p
+
+
 # ---------------------------------------------------------------------------------------------- structured results
 def _value(status):
     return getattr(status, "value", status)
@@ -492,7 +508,7 @@ class CalibrationFlow:
                 # A new head crop moves the reference the feet offset (head top) and the name offsets (head centre,
                 # feet) were measured from: both are stale until redone (msbot.readiness.redo_after('appearance')).
                 # Nothing is moved here.
-                self.profile = p.with_template(tk, t)
+                self.profile = record_heads(p).with_template(tk, t)
                 return f"Character {facing} template set ({t.shape[1]}x{t.shape[0]}). Now set the feet point."
             self.profile = p.with_template(tk, t)
             self.last_monster_top[m.name] = self.sel[1]
@@ -599,7 +615,8 @@ class CalibrationFlow:
                 "Replace template?", f"Replace the existing {keys[1]} template with the mirrored LEFT one?"):
             return None
         self.undo_stack.append(self.profile)
-        self.profile = self.profile.with_template(keys[1], np.ascontiguousarray(t[:, ::-1]))
+        p = record_heads(self.profile) if keys[1] == character_key("right") else self.profile     # INV-78 (as _apply)
+        self.profile = p.with_template(keys[1], np.ascontiguousarray(t[:, ::-1]))
         self.reload()
         return self._say(f"{keys[1]} = mirrored {keys[0]}. Verify it in game if the sprite is not symmetric.")
 

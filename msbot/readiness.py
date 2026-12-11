@@ -41,7 +41,9 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                character around); without it they would use the head-box centre, which moves with the
                                crop (owner's 10x8 crop: 6.5 px). It also supplies the position when the head is lost
                                (engine._name_step) and enables L1b covered-head tracking (character._track_covered).
-                               Same head rule as the feet (CharacterConfig.name_head).
+                               Same head rule as the feet (CharacterConfig.name_head). Live: not_verified (explained,
+                               never blocking) while a current picture shows the engine has not measured the position
+                               from it on this connection (Observation.body_source "").
   hp_bar          mandatory    HP unreadable for hp_unreadable_s stops the session; combat pauses on every frame
                                without an HP reading (smart_patrol/executor.py _tick)
   mp_bar          mandatory    the approved 0.1.3 acceptance K-2 (HP and MP regions; RELEASE_0_1_3_PLAN.md 0.5).
@@ -339,7 +341,7 @@ def _feet(p):
     return _item("character_feet", "Character feet", MANDATORY, ACTION, why, ev, "feet")
 
 
-def _name(p):
+def _name(p, obs=None, now=None):
     from .engine import NAME_WIN_DOWN, NAME_WIN_UP
     c = p.character
     if p.template("character_name") is None:
@@ -357,9 +359,26 @@ def _name(p):
                      f"name centre {below_head} px below the head top", "feet")
     ev = f"name centre {c.name_dy:+d} px from the feet; the engine looks {-NAME_WIN_UP:+d} to {NAME_WIN_DOWN:+d} px"
     if -NAME_WIN_UP <= c.name_dy <= NAME_WIN_DOWN:
-        return _item("character_name", "Character name tag", MANDATORY, READY, "Calibrated",
-                     ev + head_ref(p, "name_head") + "; the rope position is measured from it in the first seconds "
-                     "of each connection", None)
+        ev += head_ref(p, "name_head")
+        # INV-78 (review MAJOR 3; owner: never report the positioning information as ready when it is missing): the
+        # engine's own state on the latest picture (Observation.body_source: what engine._body learned from the name
+        # tag on this connection). Not verified never blocks Start (module docstring) - it explains.
+        src = getattr(obs, "body_source", None)
+        if obs is None or src is None or not _picture(obs, now if now is not None else time.monotonic())[0]:
+            return _item("character_name", "Character name tag", MANDATORY, READY, "Calibrated",
+                         ev + "; the rope position is measured from it live (not checked: no current picture)", None)
+        if src == "mirror":
+            return _item("character_name", "Character name tag", MANDATORY, READY, "Calibrated",
+                         ev + "; rope position measured on this connection (both facings)", None)
+        if src == "name":
+            return _item("character_name", "Character name tag", MANDATORY, READY, "Calibrated",
+                         ev + "; rope position measured on this connection for one facing (the other is measured "
+                         "when the character turns)", None)
+        return _item("character_name", "Character name tag", MANDATORY, NOT_VERIFIED,
+                     "Name tag not found under the character yet - if this stays while your character is in view, "
+                     "mark the name tag again",
+                     ev + "; rope position not measured on this connection: until it is, rope entries use the head "
+                     "picture", "name")
     return _item("character_name", "Character name tag", MANDATORY, ACTION,
                  "Name tag place does not match the feet - calibrate the name tag again", ev, "name")
 
@@ -716,7 +735,7 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
         items.append(gi)
     behind = obs is not None and getattr(obs, "foreground", None) is False    # owner S2 UX 6: display text only
     items += [_map(map_id, map_geometry, map_status, map_label, shown_label, picture, map_error, behind),
-              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile),
+              _minimap(profile, obs, now), _head(profile), _feet(profile), _name(profile, obs, now),
               _bar(profile, obs, now, "hp"), _bar(profile, obs, now, "mp"),
               _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
               _monster_data(map_id if map_geometry else None, combat, rb8, index)]

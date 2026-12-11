@@ -343,12 +343,12 @@ class PerceptionEngine:
         and no character value enters it; the head stays the identity reference."""
         pl = out.get("player")
         m = {f: statistics.median(d) for f, d in self._pos_dx.items() if len(d) >= 3}
-        axis = (m["left"] + m["right"]) / 2 if len(m) == 2 else None
+        name_off = (m["left"] + m["right"]) / 2 if len(m) == 2 else None    # the name centre's offset from the axis
         if out.get("player_source") == "name" and out.get("name_box") is not None:
             nx = name_centre(out["name_box"])[0]
-            return (nx - axis, "mirror") if axis is not None else (nx, "name")
-        if axis is not None:
-            return pl.x + m[pl.facing] - axis, "mirror"
+            return (nx - name_off, "mirror") if name_off is not None else (nx, "name")
+        if name_off is not None:
+            return pl.x + m[pl.facing] - name_off, "mirror"
         if pl.facing in m:
             return pl.x + m[pl.facing], "name"
         return None, ""
