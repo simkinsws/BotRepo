@@ -48,7 +48,9 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                without an HP reading (smart_patrol/executor.py _tick)
   mp_bar          mandatory    the approved 0.1.3 acceptance K-2 (HP and MP regions; RELEASE_0_1_3_PLAN.md 0.5).
                                The engine alone would allow recommended: Smart Patrol never reads MP for a decision
-                               (executor logs it only) and MP potions are always off (app_config.MP_NOTE)
+                               (executor logs it only) and MP potions are always off (app_config.MP_NOTE) - while the
+                               0.1.6 C2 live constants (smart_patrol/skill.py) are False; with either True MP decides
+                               (the skill's MP rule, MP potions)
   keys            mandatory    app_config.resolve's refusal (the keys the enabled capabilities need)
   monster_data    mandatory with combat, else optional: combat without an R-B8 picture of the map stops the run
                                ('no usable monster picture', monster_source.usable). Read from an already loaded
@@ -83,7 +85,9 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                action_required, fix "keys" for a key problem, else None. A setting this version leaves
                                unchanged (another version's format, a file it cannot read: combat_config.kept):
                                unavailable. A check that fails: not_verified. Never raises. No text claims the skill is used or that the bot attacks
-                               (combat_config.NOT_USED_YET).
+                               (combat_config.NOT_USED_YET). 0.1.6 C2: while SKILL_ATTACK_LIVE_APPROVED is True
+                               (smart_patrol/skill.py; False, NOT approved) an ok key is ready (combat_config.USED_TEXT)
+                               and the unchecked text says the Attack key is used (combat_skill_unchecked()).
 """
 import logging
 import time
@@ -701,6 +705,14 @@ COMBAT_SKILL = "combat_skill"
 COMBAT_SKILL_LABEL = "Combat skill"
 COMBAT_SKILL_UNCHECKED = ("Your combat skill setting could not be checked. This version does not use the combat skill "
                           "yet. When the bot attacks, it uses your Attack key.")
+COMBAT_SKILL_UNCHECKED_LIVE = ("Your combat skill setting could not be checked, so the bot does not use it. When the bot "
+                               "attacks, it uses your Attack key.")
+
+
+def combat_skill_unchecked():
+    """0.1.6 C2: the text of a check that failed, from the skill's live constant (read at call time)."""
+    from .smart_patrol import skill
+    return COMBAT_SKILL_UNCHECKED_LIVE if skill.skill_live() else COMBAT_SKILL_UNCHECKED
 
 
 def combat_skill(data_root):
@@ -722,14 +734,16 @@ def combat_skill(data_root):
         _, _, look, rng, mp = CC.status(data_root, CP.profile(), cat, CK.layout().codes)
     except Exception:
         log.exception("readiness: the combat skill could not be checked")
-        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, NOT_VERIFIED, COMBAT_SKILL_UNCHECKED,
+        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, NOT_VERIFIED, combat_skill_unchecked(),
                      f"combat.json: {cfg.skill} on", None)
     evidence = (f"combat.json: {cfg.skill} on, passive level {cfg.passive_level}; Keyboard Mapping: "
                 f"{', '.join(look.codes) or 'no key'}; range {rng.text if rng else 'unknown'}"
                 f"{' [' + '; '.join(rng.basis) + ']' if rng and rng.basis else ''}"
                 f"{' - ' + rng.note if rng and rng.note else ''}; MP potion key: {mp.text}")
-    if look.state == CC.OK:
-        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, UNAVAILABLE, look.text, evidence, None)
+    if look.state == CC.OK:                     # 0.1.6 C2: ready only while the build may press it (skill.py)
+        from .smart_patrol import skill
+        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, READY if skill.skill_live() else UNAVAILABLE, look.text,
+                     evidence, None)
     return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, ACTION, look.text, evidence,
                  "keys" if look.state in CC.KEY_STATES else None)
 

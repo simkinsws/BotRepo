@@ -340,7 +340,7 @@ class PageData:
                        f"setting is not shown. Smart Patrol refuses to start until they can be read.")
         loop = f.loop
         return {"minutes": v.get("sp_minutes"), "capabilities": caps, "potion": potion, "potion_keys": list(POTION_KEY_NAMES),
-                "map_refusal": why, "mp_potions": "not authorized (outstanding V1 requirement)",
+                "map_refusal": why, "mp_potions": AC.mp_text(),            # 0.1.6 C2: from MP_POTION_LIVE_APPROVED
                 "running": bool(loop is not None and loop.snapshot().running),
                 "max_minutes": int(AC.MAX_SECONDS // 60), "min_minutes": 1}
 

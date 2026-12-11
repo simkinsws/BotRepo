@@ -9,7 +9,10 @@ show them):
   (b) its app approval constant below is False ("off (not approved for the app ...)").
 A capability that was requested AND approved but cannot run (a configuration conflict, a missing key) REFUSES the
 Start with its reason (Resolved.refusal); it never silently drops out.
-MP potions are ALWAYS off (AGENTS D73: "MP potions stay off"): an OUTSTANDING V1 requirement, named in every note list.
+MP potions are off (AGENTS D73: "MP potions stay off"): an OUTSTANDING V1 requirement, named in every note list, while
+skill.MP_POTION_LIVE_APPROVED is False (0.1.6 C2, M6.3; NOT approved). The combat skill (C2, M6.2) is used only while
+skill.SKILL_ATTACK_LIVE_APPROVED is True (NOT approved). Both through assembly.combat_extras, after effective_config:
+with both False every result here is the C1 one. A skill or MP potion that cannot be used is a note, never a refusal.
 
 Nothing here sends a key or reads the screen: resolve() only reads the map's saved settings (msbot.map_settings, through
 the shared assembly.effective_config, the lab session tool's own rule)."""
@@ -41,7 +44,8 @@ CAPABILITIES = (("combat", "APP_COMBAT_APPROVED", "combat"),
                 ("native", "APP_NATIVE_APPROVED", "native R-B8 pre-pass"),
                 ("stand_jump_grab", "APP_STAND_JUMP_GRAB_APPROVED", "standing jump-grab (J2)"),
                 ("located_walk", "APP_LOCATED_WALK_APPROVED", "located walk (occlusion recovery)"))
-MP_NOTE = "MP potions off: not authorized (outstanding V1 requirement)"
+MP_NOTE = "MP potions off: not authorized (outstanding V1 requirement)"     # while MP_POTION_LIVE_APPROVED is False
+MP_UNUSED_NOTE = ("MP potions off: they need HP potions on and exactly one MP potion on a key in Keyboard Mapping")
 COMBAT_FOLLOWERS = "monster goals, rope jumps and progress goals: off (they follow from combat)"
 
 
@@ -77,6 +81,7 @@ class Resolved:
     release_keys: tuple = ()             # the key-release guard's keys this was checked against
     approvals: tuple = ()                # ((approval constant, value at resolve time), ...)
     configuration: dict = field(default=None, compare=False)   # session_keys.configuration_report (read-only)
+    skill: object = None                 # 0.1.6 C2: the combat skill the run presses (skill.SkillSpec) or None
 
     def as_features(self):
         """The summary's 'features', in the lab session tool's field names (plus the app's own capabilities)."""
@@ -91,9 +96,27 @@ class Resolved:
                     configuration=self.configuration,
                     stand_jump_grab_requested=r.stand_jump_grab, stand_jump_grab=self.stand_jump_grab,
                     located_walk_requested=r.located_walk, located_walk=self.located_walk,
-                    hp_potions=self.hp_potions, mp_potions=False, approvals=ap, attack_key=self.attack_key,
-                    seconds_requested=r.seconds, seconds=self.seconds, climb_cap=self.climb_cap,
-                    refusal=self.refusal)
+                    hp_potions=self.hp_potions, mp_potions=bool(self.farm_cfg.mp_potion_key), approvals=ap,
+                    attack_key=self.attack_key, seconds_requested=r.seconds, seconds=self.seconds,
+                    climb_cap=self.climb_cap, refusal=self.refusal,
+                    skill=None if self.skill is None else self.skill.to_json(),
+                    skill_attack_live_approved=_skill().skill_live(), mp_potion_live_approved=_skill().mp_live())
+
+
+def _skill():
+    from . import skill
+    return skill
+
+
+def mp_live():
+    """0.1.6 C2: skill.MP_POTION_LIVE_APPROVED now (False: MP potions off, MP_NOTE)."""
+    return _skill().mp_live()
+
+
+def mp_text():
+    """The Farming page's MP potion text (page_data), from the build's live constant."""
+    return ("not authorized (outstanding V1 requirement)" if not mp_live()
+            else "Keyboard Mapping's MP potion key, while HP potions are on")
 
 
 def approved(const):
@@ -122,11 +145,13 @@ def resolve(store, map_id, request, attack_key, guard_keys):
          potion key is the attack key, the HP potion level is at or below the HP safety stop, the React attack key
          differs from the map's SAVED attack key, no HP potion key is saved, a key the guard would not release;
       4. the length clamped to [MIN_SECONDS, MAX_SECONDS]; no climb test cap (APP_CLIMB_CAP: product behaviour).
-    MP potions are always off and named."""
+    0.1.6 C2: assembly.combat_extras adds the combat skill and the Keyboard Mapping MP potion, each only while its live
+    constant (skill.py) is True; their problems are notes (the basic attack / HP potions only), never a refusal.
+    MP potions are off and named (MP_NOTE) while MP_POTION_LIVE_APPROVED is False."""
     from dataclasses import replace
     from . import assembly
     from . import session_keys as SK
-    from .executor import SessionLimits
+    from .executor import ExecConfig, SessionLimits
     approvals = tuple((const, approved(const)) for _, const, _ in CAPABILITIES)
     on, notes = {}, []
     for cap, const, label in CAPABILITIES:
@@ -138,12 +163,18 @@ def resolve(store, map_id, request, attack_key, guard_keys):
             on[cap] = True
     if not on["combat"]:
         notes.append(COMBAT_FOLLOWERS)
-    notes.append(MP_NOTE)
+    mp_at = len(notes)                                      # where the MP potion note goes (decided below)
     guard = tuple(sorted(set(guard_keys)))
     cfg, combat, potions, fc_notes, keys = assembly.effective_config(store, map_id, on["combat"], on["hp_potions"],
                                                                      list(guard), hp_only=True, attack_key=attack_key)
-    if cfg.mp_potion_key:                                   # hp_only already did it; never an MP key (defence in depth)
-        cfg = replace(cfg, mp_potion_key="")
+    cfg, skill, fc_notes, keys = assembly.combat_extras(store, cfg, combat, potions, fc_notes, list(guard),
+                                                        attack_key=attack_key)       # 0.1.6 C2 (inert while False)
+    if cfg.mp_potion_key and not _skill().mp_live():        # hp_only already did it; never an MP key unless approved
+        cfg = replace(cfg, mp_potion_key="")                # (defence in depth)
+        xkw = {} if attack_key is None else {"key_attack": attack_key}
+        keys = SK.session_keys(ExecConfig(allow_attack=combat, skill=skill, **xkw), cfg, combat, potions)
+    if not cfg.mp_potion_key:
+        notes.insert(mp_at, MP_NOTE if not _skill().mp_live() else MP_UNUSED_NOTE)
     notes += [n for n in fc_notes if not n.startswith("--")]   # e.g. the map's MP key that is not used
     refusals = _refusals(fc_notes)          # (no HP potion key saved: "no potion key is set" - the MP key is dropped)
     lim = SessionLimits()                   # the session's own HP stop (FarmConfig.validate checks the farm one)
@@ -168,4 +199,5 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                     climb_cap=cap, session_keys=tuple(keys), notes=tuple(notes),
                     refusal="; ".join(refusals) if refusals else None, map_id=str(map_id), request=request,
                     attack_key=str(attack_key), release_keys=guard, approvals=approvals,
-                    configuration=SK.configuration_report(store, map_id, attack_key=attack_key))
+                    configuration=SK.configuration_report(store, map_id, attack_key=attack_key),
+                    skill=skill if combat else None)
