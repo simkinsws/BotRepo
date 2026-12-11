@@ -79,9 +79,10 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                (the saved skill, its Keyboard Mapping key, its range with the source label). Switched on
                                and on exactly one free key the bot can press: unavailable (nothing presses it in this
                                version). Any problem (D-7: several keys, no key, a key the bot cannot press or one with
-                               another job, an unknown id, not a combat skill, unreadable keys or setting):
-                               action_required, fix "keys" for a key problem, else None. A check that fails:
-                               not_verified. Never raises. No text claims the skill is used or that the bot attacks
+                               another job, an unknown id, not a combat skill, unreadable keys or a damaged setting):
+                               action_required, fix "keys" for a key problem, else None. A setting this version leaves
+                               unchanged (another version's format, a file it cannot read: combat_config.kept):
+                               unavailable. A check that fails: not_verified. Never raises. No text claims the skill is used or that the bot attacks
                                (combat_config.NOT_USED_YET).
 """
 import logging
@@ -713,7 +714,9 @@ def combat_skill(data_root):
     if note is None and not (cfg.enabled and cfg.skill):
         return None
     if note is not None:
-        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, ACTION, note, "combat.json: not usable", None)
+        # another version's file, or one this version cannot read, is left unchanged: nothing to act on here
+        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, UNAVAILABLE if CC.kept(note) else ACTION, note,
+                     "combat.json: not usable", None)
     try:
         cat = CK.catalog()
         _, _, look, rng, mp = CC.status(data_root, CP.profile(), cat, CK.layout().codes)

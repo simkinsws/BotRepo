@@ -51,7 +51,8 @@ FILE = "combat.json"
 FORMAT = 1
 FIELDS = ("format", "skill", "enabled", "passive_level")
 ARGS = ("skill", "enabled", "passive_level")
-MAX_BYTES = 4096
+MAX_BYTES = 4096                    # a format-1 file is never larger
+READ_MAX = 1 << 20                  # what is read at all: a newer version's larger file is still known by its "format"
 OFF, OK = "off", "ok"
 NOT_MAPPED, SEVERAL, UNPRESSABLE, ROLE_CONFLICT = "not_mapped", "several", "unpressable", "role_conflict"
 UNKNOWN, NOT_ATTACK_SKILL, KEYS_UNREADABLE = "unknown", "not_attack_skill", "keys_unreadable"
@@ -66,8 +67,10 @@ PRESSABLE_TEXT = ("a letter " + " ".join(sorted(c[3:] for c in PRESSABLE if c.st
                   "or your HP potion key")
 FARMING = "the Farming page"
 UNREADABLE_NOTE = "Your combat skill setting could not be read ({why}), so it is off. Choose it again on the Farming page."
+KEPT = "This version leaves it unchanged."
 OTHER_FORMAT_NOTE = ("Your combat skill setting was saved by another version of the bot ({why}), so it is off here. "
-                     "This version leaves it unchanged.")
+                     + KEPT)
+LOCKED_NOTE = "Your combat skill setting could not be read ({why}), so it is off here. " + KEPT
 NOT_USED_YET = "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key."
 MP_NOT_USED = "MP potions are not used in this version."
 _KEY_NAMES = {"ControlLeft": "L Ctrl", "ControlRight": "R Ctrl", "AltLeft": "L Alt", "AltRight": "R Alt",
@@ -117,20 +120,25 @@ def _level_ok(x):
     return x is None or (type(x) is int and 0 <= x <= 99)
 
 
+def kept(note):
+    """True for a note on a file this version leaves unchanged (another version's format, or a file it cannot read):
+    nothing the user can change in this version (readiness: unavailable, not action required)."""
+    return isinstance(note, str) and note.endswith(KEPT)
+
+
 def parse(raw):
-    """The Config of the file's bytes; ConfigError for anything else (exactly the format-1 fields)."""
-    if len(raw) > MAX_BYTES:
-        raise ConfigError("the file is too large")
+    """The Config of the file's bytes; ConfigError for anything else (exactly the format-1 fields). Another version's
+    format is recognised first, whatever the file's size (FormatError)."""
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
-        raise ConfigError("the file is damaged") from None
-    if not isinstance(doc, dict):
-        raise ConfigError("the file is damaged")
-    if type(doc.get("format")) is not int:
-        raise ConfigError("the file is damaged")
-    if doc["format"] != FORMAT:
+        doc = None
+    if isinstance(doc, dict) and type(doc.get("format")) is int and doc["format"] != FORMAT:
         raise FormatError(f"its format {doc['format']} is not known to this version")
+    if len(raw) > MAX_BYTES:
+        raise ConfigError("the file is too large")
+    if not isinstance(doc, dict) or type(doc.get("format")) is not int:
+        raise ConfigError("the file is damaged")
     if set(doc) != set(FIELDS):
         raise ConfigError("the file has unexpected fields")
     skill, on, level = doc["skill"], doc["enabled"], doc["passive_level"]
@@ -141,17 +149,26 @@ def parse(raw):
     return Config(skill, on, level)
 
 
+def _raw(path):
+    """The file's bytes, None when it is larger than READ_MAX (not read further); raises what open / read raise."""
+    with open(path, "rb") as f:
+        raw = f.read(READ_MAX + 1)
+    return None if len(raw) > READ_MAX else raw
+
+
 def read(data_root):
     """(Config, note): NONE and None without a file; NONE (off) and a customer note for a file that cannot be read or
     used. Never raises."""
     try:
-        with open(combat_path(data_root), "rb") as f:
-            raw = f.read(MAX_BYTES + 1)
+        raw = _raw(combat_path(data_root))
     except FileNotFoundError:
         return NONE, None
     except Exception as e:
         log.warning("combat.json unreadable: %s", e)
-        return NONE, UNREADABLE_NOTE.format(why="the file cannot be read")
+        return NONE, LOCKED_NOTE.format(why="the file cannot be read")
+    if raw is None:
+        log.warning("combat.json larger than %d bytes", READ_MAX)
+        return NONE, LOCKED_NOTE.format(why="the file is too large")
     try:
         return parse(raw), None
     except FormatError as e:
@@ -168,16 +185,21 @@ def read(data_root):
 def save(data_root, cfg):
     """Write Config `cfg` atomically and confirm it by reading the file back: {"outcome": "verified", the four
     fields} only when the file now holds exactly them; not_saved when the file is unchanged after a failed write;
-    unverified otherwise. A file of another format (FormatError: a newer version's) is never overwritten: refused
-    (code "other_format"), nothing written. Never raises."""
+    unverified otherwise. Never overwritten (refused, nothing written): a file of another format (FormatError: a newer
+    version's; code "other_format"), and an existing file that cannot be read or is larger than READ_MAX (its format
+    cannot be checked; code "unreadable"). A damaged file is replaced. Never raises."""
     path = combat_path(data_root)
     try:
         try:
-            before = path.read_bytes()
+            before = _raw(path)
+            if before is None:
+                raise OSError("larger than READ_MAX")
         except FileNotFoundError:
             before = None
-        except OSError:
-            before = False
+        except OSError as e:
+            log.warning("combat.json: not overwritten, the file cannot be read (%s)", e)
+            return CK.refused("unreadable", "Your saved combat skill setting cannot be read, so this version does not "
+                                            "overwrite it")
         if before:
             try:
                 parse(before)

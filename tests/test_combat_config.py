@@ -142,12 +142,17 @@ class TestFile(_Root):
                 self.assertEqual(CC.read(self.root), (CC.NONE, CC.UNREADABLE_NOTE.format(why=why)))
         self.path.unlink(); self.path.mkdir()                                     # a folder in its place
         with self.assertLogs("msbot.combat", "WARNING"):
-            self.assertEqual(CC.read(self.root), (CC.NONE, CC.UNREADABLE_NOTE.format(why="the file cannot be read")))
-        self.assertNotIn("json", CC.UNREADABLE_NOTE.lower())                     # customer words
+            self.assertEqual(CC.read(self.root), (CC.NONE, CC.LOCKED_NOTE.format(why="the file cannot be read")))
+        for t in (CC.UNREADABLE_NOTE, CC.LOCKED_NOTE, CC.OTHER_FORMAT_NOTE):      # customer words
+            self.assertNotIn("json", t.lower())
+        self.assertNotIn("Choose it again", CC.LOCKED_NOTE)                       # save refuses such a file (N1)
         self.path.rmdir()
-        for fmt in (2, 0, 17):                                                    # another (a newer) version's format
-            with self.subTest(fmt), self.assertLogs("msbot.combat", "WARNING"):
-                self.combat(json.dumps({"format": fmt, "skill": LUCKY7, "x": [1]}).encode())
+        with mock.patch.object(CC, "READ_MAX", 6000), self.assertLogs("msbot.combat", "WARNING"):
+            self.combat(b" " * 6001)                                              # beyond what is read at all
+            self.assertEqual(CC.read(self.root), (CC.NONE, CC.LOCKED_NOTE.format(why="the file is too large")))
+        for fmt, pad in ((2, 0), (0, 0), (17, 0), (2, 9000)):                    # another (a newer) version's format,
+            with self.subTest(fmt=fmt, pad=pad), self.assertLogs("msbot.combat", "WARNING"):   # whatever its size (N1)
+                self.combat(json.dumps({"format": fmt, "skill": LUCKY7, "x": [1] * pad}).encode())
                 self.assertEqual(CC.read(self.root), (CC.NONE, CC.OTHER_FORMAT_NOTE.format(
                     why=f"its format {fmt} is not known to this version")))
 
@@ -162,11 +167,48 @@ class TestFile(_Root):
                                         "is not known to this version); this version does not overwrite it")
         self.assertEqual(self.path.read_bytes(), data)
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["combat.json"])
-        for damaged in (b"{", b"\xff", json.dumps({"format": "2"}).encode(), json.dumps({"format": 1}).encode()):
-            with self.subTest(damaged):
+        big = json.dumps({"format": 2, "skill": LUCKY7, "rotation": ["a"] * 3000}).encode()   # N1: beyond the 4 KB cap
+        self.assertGreater(len(big), CC.MAX_BYTES)
+        self.combat(big)
+        with self.assertLogs("msbot.combat", "WARNING"):
+            out = CC.save(self.root, on())
+        self.assertEqual((out["outcome"], out["code"]), ("refused", "other_format"))
+        self.assertEqual(self.path.read_bytes(), big)
+        for damaged in (b"{", b"\xff", json.dumps({"format": "2"}).encode(), json.dumps({"format": 1}).encode(),
+                        b"{" + b" " * 5000, json.dumps({"format": 1, "skill": LUCKY7, "x": [1] * 3000}).encode()):
+            with self.subTest(damaged[:20]):
                 self.combat(damaged)
                 self.assertEqual(CC.save(self.root, on())["outcome"], "verified")
                 self.assertEqual(CC.read(self.root), (on(), None))
+
+    def test_a_file_that_cannot_be_read_is_never_overwritten(self):
+        """N1: when the existing combat.json cannot be read (its format cannot be checked), save refuses and writes
+        nothing; so does a file beyond what is read at all."""
+        data = json.dumps({"format": 2, "skill": LUCKY7}).encode()
+        self.combat(data)
+        real = open
+        def locked(path, *a, **k):
+            if Path(path) == self.path:
+                raise PermissionError("locked")
+            return real(path, *a, **k)
+        with mock.patch("builtins.open", side_effect=locked), mock.patch.object(CC, "_atomic_write") as write, \
+                self.assertLogs("msbot.combat", "WARNING"):
+            out = CC.save(self.root, on())
+        write.assert_not_called()
+        self.assertEqual((out["outcome"], out["code"]), ("refused", "unreadable"))
+        self.assertEqual(out["reason"], "Your saved combat skill setting cannot be read, so this version does not "
+                                        "overwrite it")
+        self.assertEqual(self.path.read_bytes(), data)
+        self.path.unlink(); self.path.mkdir()                                     # a folder in its place
+        with mock.patch.object(CC, "_atomic_write") as write, self.assertLogs("msbot.combat", "WARNING"):
+            self.assertEqual(CC.save(self.root, on())["code"], "unreadable")
+        write.assert_not_called(); self.assertTrue(self.path.is_dir())
+        self.path.rmdir()
+        self.combat(b" " * 6001)
+        with mock.patch.object(CC, "READ_MAX", 6000), mock.patch.object(CC, "_atomic_write") as write, \
+                self.assertLogs("msbot.combat", "WARNING"):
+            self.assertEqual(CC.save(self.root, on())["code"], "unreadable")
+        write.assert_not_called(); self.assertEqual(self.path.read_bytes(), b" " * 6001)
 
     def test_0_1_6_writers_of_the_profile_and_the_keys_leave_combat_json_byte_identical(self):
         """A4, the current side: the character profile (character_profile.save -> ConfigStore.save_profile) and the
@@ -492,6 +534,30 @@ class TestReadiness(_Root):
         with self.assertLogs("msbot.combat", "WARNING"):
             it = self.item(self.report())
         self.assertEqual((it["status"], it["fix"], it["reason"]), ("action_required", "keys", CK.USER_TEXT + ". " + NOT_USED))
+
+    def test_another_versions_setting_is_informational_and_changes_nothing_else(self):
+        """N2: a combat.json this version leaves unchanged (another version's format, or one it cannot read) is
+        nothing the user can act on here: unavailable, never blocking, start_ok and blocking as without combat.json."""
+        self.keys({"KeyA": LUCKY7, "Digit1": BLUE})
+        base = self.report()                                                           # the keys, no combat.json
+        for fmt, pad in ((2, 0), (2, 9000)):
+            with self.subTest(pad=pad):
+                self.combat(json.dumps({"format": fmt, "skill": LUCKY7, "x": [1] * pad}).encode())
+                with self.assertLogs("msbot.combat", "WARNING"):
+                    rep = self.report()
+                it = self.item(rep)
+                self.assertEqual((it["level"], it["status"], it["fix"], it["reason"]),
+                                 ("optional", "unavailable", None, CC.OTHER_FORMAT_NOTE.format(
+                                     why=f"its format {fmt} is not known to this version")))
+                self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
+                self.assertEqual(rep["items"][:-1], base["items"])
+        self.path.unlink(); self.path.mkdir()                                          # a folder in its place
+        with self.assertLogs("msbot.combat", "WARNING"):
+            rep = self.report()
+        self.assertEqual((self.item(rep)["status"], self.item(rep)["reason"]),
+                         ("unavailable", CC.LOCKED_NOTE.format(why="the file cannot be read")))
+        self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
+        self.path.rmdir()
 
     def test_a_failing_check_never_raises(self):
         CC.save(self.root, on())
