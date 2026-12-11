@@ -21,14 +21,14 @@ export const LUCKY = {
   ranges: [R(null, 90, "Keen Eyes level not set: the base range only."), R(0, 90), R(1, 115),
     ...[2, 3, 4, 5, 6, 7].map((n) => R(n, 90, GAP(n))), R(8, 290)],
 };
-const OK = "Lucky Seven on key A is saved. This version does not use it yet: the bot attacks with your Attack key.";
+const OK = "Lucky Seven on key A is saved. This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.";
 export const skill = (over: Record<string, unknown> = {}) => ({
   skill: "skill_4001344", enabled: true, passive_level: 8, note: null, profile_note: null,
   status: { state: "ok", item: "skill_4001344", name: "Lucky Seven", key: "a", codes: ["KeyA"], keys: ["A"], role: null, text: OK },
   choices: [LUCKY], range: R(8, 290), basic: { value: 70, source: "built-in" },
   mp_potion: { state: "not_mapped", text: "No MP potion is on a key." }, ...over,
 });
-const farming = (cs: unknown, sp: Record<string, unknown> = SP) => ({
+const farming = (cs: unknown, sp: Record<string, unknown> | null = SP) => ({
   area: { left: null, right: null, x: null, left_y: null, right_y: null }, inside: null, where: "", saved: true, saved_msg: null,
   combat: { attack_key: "ctrl", keys_note: null, attack_range_px: 120, platform_tol_px: 8 }, keys: ["ctrl", "x"],
   estop: { latched: false, reason: "" }, values_for: null, observed: null, identity: null, identity_values: null,
@@ -55,13 +55,14 @@ export function cases(): Record<string, string> {
     "customer, nothing on a key": html(<FarmingScreen d={farming(skill({ skill: null, enabled: false, passive_level: null,
       status: { state: "off", text: "" }, choices: [], range: null }))} release />),
     "customer, several keys": html(<FarmingScreen d={farming(skill({ choices: [{ ...LUCKY, label: "Lucky Seven - keys A, S" }],
-      status: { state: "several", text: "Lucky Seven is on several keys (A, S). The bot does not guess which one to use: it is not used until only one key remains in Keyboard Mapping." } }))} release />),
+      status: { state: "several", text: "Lucky Seven is on several keys (A, S). The bot does not guess which one is meant: leave it on one key in Keyboard Mapping. This version does not use the combat skill yet. When the bot attacks, it uses your Attack key." } }))} release />),
     "customer, Keen Eyes 4 (a gap)": html(<FarmingScreen d={farming(skill({ passive_level: 4 }))} release />),
     "customer, switched off": html(<FarmingScreen d={farming(skill({ enabled: false }))} release />),
     "customer, unreadable setting": html(<FarmingScreen d={farming(skill({ skill: null, enabled: false, passive_level: null,
       note: "Your combat skill setting could not be read (the file is damaged), so it is off. Choose it again on the Farming page.",
       status: { state: "off", text: "" } }))} release />),
     "customer, running": html(<FarmingScreen d={farming(skill(), { ...SP, running: true })} release />),
+    "customer, no run state": html(<FarmingScreen d={farming(skill(), null)} release />),
     "settings, customer": html(<SettingsScreen d={settings()} release />),
     "settings, customer, no basic range": html(<SettingsScreen d={settings({ basic_range_px: null })} release />),
     "settings, development": html(<SettingsScreen d={settings()} release={false} />),

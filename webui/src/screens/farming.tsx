@@ -57,13 +57,12 @@ function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatS
 /* 0.1.6 C1: the "Combat skill" control - a skill the app offers (an attack skill of the combat profile that is on a key
    in Keyboard Mapping), on / off, the passive level when the skill has one, and the resulting range with the source label
    the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Nothing here makes
-   the bot press the skill: this version attacks with the Attack key. Existing components only (Choice, Switch, Button,
-   ReplyNote) and the rows' existing classes. */
-function CombatSkillForm({ cs, running }: { cs: CombatSkill; running: boolean }) {
+   the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote) and
+   the rows' existing classes. `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset. */
+function CombatSkillForm({ cs, running, msg, setMsg }: { cs: CombatSkill; running: boolean; msg: Reply | null; setMsg: (r: Reply) => void }) {
   const [skill, setSkill] = useState<string>(cs.skill && cs.choices.some((c) => c.id === cs.skill) ? cs.skill : NO_SKILL);
   const [on, setOn] = useState<boolean>(cs.enabled);
   const [level, setLevel] = useState<number | null>(cs.passiveLevel);
-  const [msg, setMsg] = useLatestMsg();
   const choice = cs.choices.find((c) => c.id === skill) ?? null;
   const range = rangeFor(choice, level);
   const line = skillLine(cs);
@@ -89,6 +88,14 @@ function CombatSkillForm({ cs, running }: { cs: CombatSkill; running: boolean })
         <ReplyNote r={msg} /></div>
     </div>
   );
+}
+
+/* The Combat skill control with its Save answer: a saved setting arrives as a new payload and resets the form to the
+   app's values (key), while the answer ("Saved") stays here and remains visible. */
+function CombatSkillSection({ cs, running }: { cs: CombatSkill; running: boolean }) {
+  const [msg, setMsg] = useLatestMsg();
+  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.choices.map((c) => c.label).join(",")}`} cs={cs}
+    running={running} msg={msg} setMsg={setMsg} />;
 }
 
 /* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
@@ -180,10 +187,8 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
       </Section>}
       <Section title="Combat" icon={Swords}>
         <CombatForm d={d} release={release} cs={cs} />
-        {/* key: a new payload after a save starts the control from the app's values */}
-        {cs && <div className="mt-3 border-t border-border pt-3">
-          <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.choices.map((c) => c.label).join(",")}`} cs={cs}
-            running={sp ? sp.running : false} /></div>}
+        {/* fails closed: without a readable run state the control is disabled (the app refuses a save during a run too) */}
+        {cs && <div className="mt-3 border-t border-border pt-3"><CombatSkillSection cs={cs} running={sp ? sp.running : true} /></div>}
       </Section>
       <Section title="Emergency stop" icon={OctagonX}>
         <div className={cn("mb-1 text-[15px] font-semibold", d.estop.latched ? "text-danger" : "")}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>

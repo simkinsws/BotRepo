@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, automaticRangeText, basicRangeNote, levelOptions, normalizeCombatSkill, rangeFor, saveReplyText,
+  ATTACK_KEY_TEXT, LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, automaticRangeText, basicRangeNote, levelOptions, normalizeCombatSkill, rangeFor, saveReplyText,
   skillLine, skillOptions,
 } from "../src/screens/farming-model.ts";
 
@@ -15,7 +15,11 @@ const LUCKY = {
   id: "skill_4001344", name: "Lucky Seven", label: "Lucky Seven - key A", mapped: true, passive: { id: "skill_4000001", name: "Keen Eyes", max: 8 },
   ranges: [R(null, 90, "Keen Eyes level not set: the base range only."), R(0, 90), R(1, 115), R(4, 90, "Keen Eyes level 4: its range bonus is not in the bot's data yet, so only the base range is shown."), R(8, 290)],
 };
-const OK = "Lucky Seven on key A is saved. This version does not use it yet: the bot attacks with your Attack key.";
+const OK = "Lucky Seven on key A is saved. This version does not use the combat skill yet. When the bot attacks, it uses your Attack key.";
+/* M1: no text may say that the bot attacks or uses / presses the skill (it may not press keys at all in this copy, or
+   combat may be off); the one conditional sentence "When the bot attacks, it uses your Attack key." is removed first */
+const CLAIMS = /\bthe bot (attacks|presses|uses (lucky|the skill|it))\b|attacks with|press(es|ed)? lucky|\bthrows\b/i;
+const claims = (t: string) => CLAIMS.test(t.replaceAll("When the bot attacks, it uses your Attack key.", ""));
 const RAW = {
   skill: "skill_4001344", enabled: true, passive_level: 8, note: null, profile_note: null,
   status: { state: "ok", text: OK }, choices: [LUCKY], range: R(8, 290), basic: { value: 70, source: "built-in" },
@@ -57,8 +61,12 @@ test("the range is exactly the app's, with its source label; a level the data la
 
 test("the line under the control: the app's text, the off and empty states, a warning only for a problem", () => {
   const cs = normalizeCombatSkill(RAW)!;
-  assert.deepEqual(skillLine({ ...cs, enabled: false }), { text: "The combat skill is switched off: the bot attacks with your Attack key.", warn: false });
-  assert.deepEqual(skillLine({ ...cs, skill: null, enabled: false }), { text: "No combat skill chosen: the bot attacks with your Attack key.", warn: false });
+  assert.deepEqual(skillLine({ ...cs, enabled: false }), { text: "The combat skill is switched off. When the bot attacks, it uses your Attack key.", warn: false });
+  assert.deepEqual(skillLine({ ...cs, skill: null, enabled: false }), { text: "No combat skill chosen. When the bot attacks, it uses your Attack key.", warn: false });
+  assert.equal(ATTACK_KEY_TEXT, "When the bot attacks, it uses your Attack key.");
+  for (const l of [skillLine(cs), skillLine({ ...cs, enabled: false }), skillLine({ ...cs, skill: null }), skillLine({ ...cs, skill: null, choices: [] })]) {
+    assert.ok(!claims(l.text), l.text);
+  }
   assert.match(skillLine({ ...cs, skill: null, choices: [] }).text, /Put one on a key in Keyboard Mapping/);
   assert.deepEqual(skillLine({ ...cs, state: "several", text: "on several keys" }), { text: "on several keys", warn: true });
   assert.deepEqual(skillLine({ ...cs, note: "could not be read" }), { text: "could not be read", warn: true });
@@ -137,7 +145,8 @@ test("render: the states of the control", async () => {
   const { renderCases } = await import("./design-system/render.mjs");
   const c = (await renderCases(undefined, "../farming-combat-skill/cases.tsx")) as Record<string, string>;
   const none = text(c["customer, no skill chosen"]);
-  assert.match(none, /No combat skill chosen: the bot attacks with your Attack key\./);
+  assert.match(none, /No combat skill chosen\. When the bot attacks, it uses your Attack key\./);
+  for (const [k, h] of Object.entries(c)) if (!k.startsWith("settings")) assert.ok(!claims(text(h)), k);
   assert.doesNotMatch(none, /Keen Eyes level|Skill range/);
   assert.match(c["customer, no skill chosen"], /aria-label="Use the combat skill"[^>]*disabled=""|disabled=""[^>]*aria-label="Use the combat skill"/);
   assert.match(text(c["customer, nothing on a key"]), /No combat skill the bot knows is on a key/);
@@ -150,4 +159,21 @@ test("render: the states of the control", async () => {
   const run = c["customer, running"];
   assert.match(run, /disabled=""[^>]*>[^<]*<svg[^>]*>.*?Save combat skill|Save combat skill/);
   assert.ok((run.match(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Save combat skill/s) ?? []).length === 1, "Save is disabled while running");
+  // m4: no readable run state - fails closed, the control is disabled as during a run
+  const unknown = c["customer, no run state"];
+  assert.ok((unknown.match(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Save combat skill/s) ?? []).length === 1, "fails closed");
+  assert.match(unknown, /data-p-value="skill_4001344" data-p-disabled="true"/);
+  assert.match(c["customer, Lucky Seven on, Keen Eyes 8"], /data-p-value="skill_4001344" data-p-disabled="false"|data-p-value="skill_4001344"(?! data-p-disabled="true")/);
+});
+
+test("m3: the Save answer lives above the form, so the reset to the saved values never hides \"Saved\"", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/screens/farming.tsx", import.meta.url), "utf8");
+  const form = src.slice(src.indexOf("function CombatSkillForm("), src.indexOf("function CombatSkillSection("));
+  const section = src.slice(src.indexOf("function CombatSkillSection("), src.indexOf("/* F-13 completion: the Smart Patrol session settings"));
+  assert.ok(form.length > 0 && section.length > 0);
+  assert.doesNotMatch(form, /useLatestMsg\(/);                     // the form keeps no answer of its own
+  assert.match(section, /const \[msg, setMsg\] = useLatestMsg\(\);/);
+  assert.match(section, /<CombatSkillForm key=\{[^]*?msg=\{msg\} setMsg=\{setMsg\}/);   // the keyed (reset) child gets it
+  assert.match(src, /<CombatSkillSection cs=\{cs\} running=\{sp \? sp\.running : true\} \/>/);   // m4
 });

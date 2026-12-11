@@ -132,15 +132,18 @@ export function rangeFor(c: CsChoice | null, level: number | null): CsRange | nu
   return c.ranges.find((r) => r.level === (c.passive ? level : null)) ?? null;
 }
 
+/* Never a claim that the bot attacks: it may not press keys at all in this copy, or combat may be off. */
+export const ATTACK_KEY_TEXT = "When the bot attacks, it uses your Attack key.";
+
 /* The line under the control, for the SAVED setting: the app's own text (it never says the skill is pressed). */
 export interface SkillLine { text: string; warn: boolean }
 export function skillLine(cs: CombatSkill): SkillLine {
   if (cs.note) return { text: cs.note, warn: true };
   if (!cs.skill) {
-    return { text: cs.choices.length ? "No combat skill chosen: the bot attacks with your Attack key."
+    return { text: cs.choices.length ? `No combat skill chosen. ${ATTACK_KEY_TEXT}`
       : "No combat skill the bot knows is on a key. Put one on a key in Keyboard Mapping to choose it here.", warn: false };
   }
-  if (!cs.enabled) return { text: "The combat skill is switched off: the bot attacks with your Attack key.", warn: false };
+  if (!cs.enabled) return { text: `The combat skill is switched off. ${ATTACK_KEY_TEXT}`, warn: false };
   return { text: cs.text, warn: cs.state !== "ok" };
 }
 
