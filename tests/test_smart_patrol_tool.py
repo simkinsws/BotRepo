@@ -40,15 +40,32 @@ class TestGates(unittest.TestCase):
         confirmed runner = its parent), whatever CLAUDECODE says; every other gate still applies afterwards."""
         ok = lambda h: None                                            # noqa: E731
         no = lambda *a: self.fail("asked")                              # noqa: E731
+        lst = dict(release_keys=["alt", "ctrl", "down", "left", "right", "up"])   # the runner's --release-keys
         self.assertIn("outside a lab batch", self.gate(no, ok, {"CLAUDECODE": "1"}, True))         # B1
         self.assertIn("not an interactive console", self.gate(no, ok, {}, False))
         for child in ({"MSBOT_LAB_BATCH": "1"}, {"MSBOT_LAB_BATCH": "1", "CLAUDECODE": "1"}):
-            self.assertIn("no proof", self.gate(no, ok, child, False, lambda *a: "no proof"))       # I-2
+            self.assertIn("no proof", self.gate(no, ok, child, False, lambda *a: "no proof", **lst))       # I-2
             seen = []
-            self.assertIsNone(self.gate(lambda: "YES", ok, child, False, lambda *a: seen.append(a), parent_pid=4242))
+            self.assertIsNone(self.gate(lambda: "YES", ok, child, False, lambda *a: seen.append(a), parent_pid=4242,
+                                        **lst))
             self.assertEqual(seen[0], ("104030001", 60.0, 4242))          # map, session seconds, its parent (runner)
-            self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", child, False, lambda *a: None),
+            self.assertEqual(self.gate(lambda: "YES", lambda h: "not the lab", child, False, lambda *a: None, **lst),
                              "not the lab")                            # a proven batch never skips a gate
+
+    def test_a_lab_batch_session_without_the_batch_release_list_gets_no_input(self):
+        """0.1.6 C2 review MAJOR-1: the batch supervisor releases only ITS list, so a batch session without it
+        (--release-keys) is refused input - before its proof is even asked. A console session (no supervisor) keeps
+        resolving its own list: unchanged."""
+        ok = lambda h: None                                            # noqa: E731
+        no = lambda *a: self.fail("asked")                              # noqa: E731
+        lst = dict(release_keys=["alt", "ctrl", "down", "left", "right", "up"])
+        for child in ({"MSBOT_LAB_BATCH": "1"}, {"MSBOT_LAB_BATCH": "1", "CLAUDECODE": "1"}):
+            for kw in ({}, dict(release_keys=None)):
+                with self.subTest(child=child, kw=kw):
+                    self.assertIn("no batch release list", self.gate(no, ok, child, False, no, **kw))
+            self.assertIsNone(self.gate(lambda: "YES", ok, child, False, lambda *a: None, **lst))
+        self.assertIsNone(self.gate(lambda: "YES", ok, {}, True))       # the operator's console: no list needed
+        self.assertIsNone(self.gate(lambda: "YES", ok, {}, True, release_keys=None))
 
     def test_a_running_batch_sessions_authorization_ends_with_revocation(self):
         """the session re-checks batch_authorization every second while it runs (input): --revoke ends it."""

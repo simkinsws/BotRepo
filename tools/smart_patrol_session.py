@@ -104,9 +104,10 @@ def parse(argv=None):
                     "(repeatable: the batch STOP file reaches the session even without the runner)")
     ap.add_argument("--parent-pid", type=int, default=None, help="lab batch runner: end the session if it is gone")
     ap.add_argument("--release-keys", default=None,
-                    help="lab batch runner: its key-release list (comma-separated), resolved ONCE at the batch's start. "
-                         "The guard releases it (+ the executor's keys) unchanged and it is never re-read; a feature "
-                         "whose key is not in it is off. Without it the session resolves its own list (as before)")
+                    help="lab batch runner: its key-release list (comma-separated, with every executor key), resolved "
+                         "ONCE at the batch's start. The guard releases it unchanged and it is never re-read; a feature "
+                         "whose key is not in it is off. A lab batch session without it gets no game input; a console "
+                         "session without it resolves its own list (as before)")
     ap.add_argument("--runs-dir", default=None, help="directory for session_<ts>/ (default data_lab/smart_patrol_runs)")
     ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
     ap.add_argument("--probe", choices=["jumps"], default=None,
@@ -134,10 +135,14 @@ def parse(argv=None):
         ap.error("--located-walk is product mode only (not with --validate)")
     if a.release_keys is not None:                       # 0.1.6 C2, pre-flip item 1: the batch's list, checked whole
         from msbot.farm.input import SCAN
+        from tools.lab_batch import base_keys
         a.release_keys = [k for k in a.release_keys.split(",") if k]
         bad = [k for k in a.release_keys if k not in SCAN]
         if bad or not a.release_keys:
             ap.error(f"--release-keys: not a list of releasable keys ({bad or 'empty'})")
+        missing = sorted(base_keys() - set(a.release_keys))  # review MINOR-1: the guard's list = the supervisor's list
+        if missing:
+            ap.error(f"--release-keys: the executor's keys are missing ({', '.join(missing)})")
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
 
@@ -299,7 +304,9 @@ def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, ba
     injectable for tests. The operator is recognized by a real CONSOLE on stdin (an agent's command never has one; not
     isatty, which is True for NUL), never by the absence of an environment variable (reviews 2026-12-01).
     A lab batch session (non-interactive) proves its authorization itself: the user's grant covering input, or a live
-    operator-confirmed batch whose runner is its parent process."""
+    operator-confirmed batch whose runner is its parent process. It also needs the batch's release list (--release-keys,
+    0.1.6 C2 review MAJOR-1): its supervisor releases only that list, so a list of the session's own could hold a key
+    the supervisor never releases. A console session (no supervisor) keeps resolving its own list."""
     if not args.input:
         return "dry run: --input not given"
     env = os.environ if env is None else env
@@ -311,6 +318,8 @@ def gate_input(args, hwnd, offset_ok, confirm, blocked_reason=None, env=None, ba
         return AGENT_REFUSAL + "started by a Claude Code agent outside a lab batch"
     if not interactive and not batch:
         return AGENT_REFUSAL + "not an interactive console and not a lab batch session"
+    if batch and getattr(args, "release_keys", None) is None:      # fail closed: no list the supervisor also releases
+        return "refused: no batch release list (a lab batch session needs the runner's --release-keys)"
     if batch:                                                        # a batch session always proves its batch
         why = (batch_check or batch_authorization)(args.map, args.seconds, getattr(args, "parent_pid", None))
         if why:
@@ -407,8 +416,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     live = why is None
     from tools.lab_batch import bot_keys      # the release list of the guard AND of the batch supervisor (one function)
     # 0.1.6 C2, pre-flip item 1: a batch session uses the batch's list (resolved once at the batch's start) unchanged,
-    # never re-read; without --release-keys (a console session, or a batch session that did not get it) the session
-    # resolves its own full list here, once, exactly as before. Either way every key this session can press is checked
+    # never re-read; without --release-keys a console session resolves its own full list here, once, exactly as before
+    # (gate_input refuses input to a batch session without it). Either way every key this session can press is checked
     # against guard_keys below (effective_config, c2_extras): a key not in it switches its feature off (fail closed)
     guard_keys = bot_keys() if args.release_keys is None else bot_keys(args.release_keys)
     estop = EmergencyStop(); trig = {}

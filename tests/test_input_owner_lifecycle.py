@@ -78,14 +78,15 @@ class Monsters:
 @unittest.skipUnless(sys.platform == "win32" and (FIX / "labels.json").exists(), "Win32 + fixture")
 class TestToolOwnershipLifecycle(unittest.TestCase):
     def run_tool(self, seconds=8.0, event=None, guard_starts=True, guard_dies=False, real_guard=None, argv=(),
-                 rb8_diag=None, real_window=False, env_extra=None, patches=()):
+                 rb8_diag=None, real_window=False, env_extra=None, patches=(), keyboards=None):
         """event: None | 'estop' | 'tick_error' | 'loop_error' - fired at the first moment a key is HELD (so the stop
         path really has a key to release); fired = whether that moment came.
         guard_starts / guard_dies: the recorded key-release guard refuses to start / disappears while a key is held.
         real_guard: a factory (keys, log) used instead of the recorded stand-in.
         argv / rb8_diag: more tool options and an R-B8 stand-in (the prepared --combat interface).
         real_window: no injected source - the tool takes the 'real game window' path (the window is replaced by the
-        same recorded frame); env_extra / patches: e.g. a lab batch session and its authorization checks."""
+        same recorded frame); env_extra / patches: e.g. a lab batch session and its authorization checks.
+        keyboards: the real keyboards expected (default: 1 when the guard starts, else 0)."""
         from tools import smart_patrol_session as T
         name = "Local\\MSFarmBot.I2Lifecycle." + uuid.uuid4().hex
         rec = Recorder(); made = []; stops = []; guards = []
@@ -165,7 +166,8 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
             except Exception as e:                               # the loop's own exception propagates after finally
                 err = e
             summ = [json.loads(p.read_text()) for p in Path(tmp).glob("session_*/summary.json")]
-        self.assertEqual(len(made), 1 if guard_starts else 0)    # one real keyboard, created at the gate
+        self.assertEqual(len(made), (1 if guard_starts else 0) if keyboards is None else keyboards)   # one real
+        #                                                          keyboard, created at the gate
         return dict(name=name, rec=rec, during=during, err=err, summary=summ[0] if summ else None, fired=fired,
                     guards=guards)
 
@@ -182,7 +184,7 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         from tools.lab_batch import bot_keys
         self.assertEqual(len(r["guards"]), 1)
         g = r["guards"][0]
-        self.assertEqual(g.keys, bot_keys())                     # the same key list the batch supervisor releases
+        self.assertEqual(g.keys, r.get("release") or bot_keys())  # the same key list the batch supervisor releases
         self.assertEqual([c[0] for c in g.calls], ["start", "disarm"])
         self.assertEqual(g.calls[0][1:], (0, [], False))         # started: no key event yet, nothing held, not yet owner
         self.assertEqual(g.calls[1][2], [])                      # disarmed: nothing is down any more
@@ -248,7 +250,10 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertTrue(set(f["session_keys"]) <= set(r["guards"][0].keys))   # the guard covers every key it may press
 
     # ---- the REAL-window path of a lab batch session (2026-12-03): constants AND the capability's own authorization
+    BATCH_LIST = ["alt", "ctrl", "delete", "down", "left", "right", "up"]   # the runner's list: it covers 'delete'
+
     def batch_session(self, approved=False, capability=lambda *a: None, seconds=4.0, argv=("--rb8-log", "--combat")):
+        """as the batch starts it: with the runner's --release-keys (review MAJOR-1: a batch session needs it)."""
         from dataclasses import replace
         from msbot.farm.config import FarmConfig
         from tools import smart_patrol_session as T
@@ -258,11 +263,11 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
                    mock.patch.object(T, "COMBAT_LIVE_APPROVED", approved),           # the switches, set explicitly
                    mock.patch.object(T, "POTIONS_LIVE_APPROVED", approved),
                    mock.patch.object(T, "NATIVE_LIVE_APPROVED", approved),
-                   mock.patch("msbot.map_settings.load", return_value=(hp_only, "map settings")),
-                   mock.patch("tools.lab_batch.bot_keys",                            # the release list covers 'delete'
-                              lambda: ["alt", "ctrl", "delete", "down", "left", "right", "up"])]
-        return self.run_tool(seconds=seconds, argv=list(argv), rb8_diag=Monsters(), real_window=True,
-                             env_extra={"MSBOT_LAB_BATCH": "1"}, patches=patches)
+                   mock.patch("msbot.map_settings.load", return_value=(hp_only, "map settings"))]
+        r = self.run_tool(seconds=seconds, argv=list(argv) + ["--release-keys", ",".join(self.BATCH_LIST)],
+                          rb8_diag=Monsters(), real_window=True, env_extra={"MSBOT_LAB_BATCH": "1"}, patches=patches)
+        r["release"] = list(self.BATCH_LIST)                     # what the guard must get (check_guard)
+        return r
 
     def attack_keys_sent(self, r):
         return [k for e, k in r["rec"].events if e == "down" and k == "ctrl"]
@@ -334,9 +339,13 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
     # skill (Lucky Seven on 'a') and MP potion ('end') come from stand-ins. Nothing real is pressed (mocked OS).
     MOVE = ["alt", "ctrl", "down", "left", "right", "up"]                 # the executor's keys (always released)
 
-    def c2_batch_session(self, release=None, lab_list=(), seconds=3.0):
-        """release: the batch's --release-keys (None: not given - the session falls back to its own list, resolved
-        through session_keys.release_keys_lab, which returns lab_list here). -> (run result, release_keys_lab mock)."""
+    def c2_batch_session(self, release=None, lab_list=(), seconds=3.0, batch=True, real_gate=False, keyboards=None):
+        """release: the batch's --release-keys (None: not given - a lab batch session is then refused input at the
+        gate, review MAJOR-1; a console session resolves its own list through session_keys.release_keys_lab, which
+        returns lab_list here). batch: a lab batch session on the real game window; False: the operator's console
+        session on injected frames (no supervisor; there the C2 constants alone decide, c2_extras). real_gate: the
+        session's REAL input gate (self.real_gate) instead of run_tool's open one. -> (run result, release_keys_lab
+        mock)."""
         from dataclasses import replace
         from msbot.farm.config import FarmConfig
         from msbot.smart_patrol import skill as SKILL
@@ -355,8 +364,11 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
                    mock.patch("msbot.map_settings.load", return_value=(hp_only, "map settings")),
                    mock.patch("msbot.smart_patrol.session_keys.release_keys_lab", lab)]
         argv = ["--rb8-log", "--combat", "--potions"] + ([] if release is None else ["--release-keys", ",".join(release)])
-        return self.run_tool(seconds=seconds, argv=argv, rb8_diag=Monsters(), real_window=True,
-                             env_extra={"MSBOT_LAB_BATCH": "1"}, patches=patches), lab
+        if real_gate:                                            # the REAL gate, entered last; it needs --input
+            argv.append("--input"); patches.append(self.real_gate())
+        return self.run_tool(seconds=seconds, argv=argv, rb8_diag=Monsters(), real_window=batch,
+                             env_extra={"MSBOT_LAB_BATCH": "1"} if batch else None, patches=patches,
+                             keyboards=keyboards), lab
 
     def check_c2(self, r, guard, skill_on, mp_on):
         """the guard got exactly `guard`; the skill / MP potion are on exactly as asked, and when off they are named
@@ -393,28 +405,62 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         r, _ = self.c2_batch_session(release=self.MOVE + ["delete", "end"])   # one by one: the skill alone off
         self.check_c2(r, sorted(self.MOVE + ["delete", "end"]), skill_on=False, mp_on=True)
 
-    def test_c2_without_the_batch_list_the_session_resolves_its_own_once_as_before(self):
-        """FALLBACK (a batch session that did not get --release-keys): no refusal - the session resolves its own full
-        list exactly as at 04b1828 (tools.lab_batch.bot_keys(): the executor's keys + session_keys.release_keys_lab
-        on the data folder), ONCE, and the C2 keys stay fail closed against it."""
+    def real_gate(self):
+        """the REAL input gate (smart_patrol_session.gate_input) instead of run_tool's open one: the environment is the
+        session's own; only the batch's proof, the S1 window check, the registration and the typed YES are given as
+        passed."""
+        from tools import smart_patrol_session as T
+        gate = T.gate_input
+        return mock.patch.object(T, "gate_input", lambda args, hwnd, offset_ok, confirm: gate(
+            args, hwnd, True, lambda: "YES", lambda h: None, None, lambda *a: None, False))
+
+    def test_c2_a_lab_batch_session_without_the_batch_list_gets_no_game_input(self):
+        """review MAJOR-1, fail closed: a lab batch session without --release-keys is refused at the REAL gate (its
+        supervisor releases only the batch's list, so a list of the session's own could hold a key nobody releases at
+        the end): no keyboard, no key event, no key-release guard, input ownership free. With the list, the same gate
+        passes (the control)."""
+        r, _ = self.c2_batch_session(lab_list=["a", "delete", "end"], real_gate=True, keyboards=0)
+        self.assertIsNone(r["err"]); self.assertFalse(r["summary"]["live"])
+        self.assertIn("no batch release list", r["summary"]["gate"])
+        self.assertEqual(r["rec"].events, []); self.assertEqual(r["guards"], []); self.assertTrue(owner_free(r["name"]))
+        given = self.MOVE + ["a", "delete", "end"]
+        r, lab = self.c2_batch_session(release=given, real_gate=True)
+        self.check_c2(r, sorted(given), skill_on=True, mp_on=True)
+        lab.assert_not_called()
+
+    def test_c2_a_console_session_without_the_list_resolves_its_own_once_as_before(self):
+        """FALLBACK, console sessions only (no batch supervisor): no list given - the session resolves its own full list
+        exactly as at 04b1828 (tools.lab_batch.bot_keys(): the executor's keys + session_keys.release_keys_lab on the
+        data folder), ONCE, and the C2 keys stay fail closed against it."""
         from msbot.smart_patrol.executor import ExecConfig
         from tools import smart_patrol_session as T
-        r, lab = self.c2_batch_session(lab_list=["a", "delete", "end"])
+        r, lab = self.c2_batch_session(lab_list=["a", "delete", "end"], batch=False)
         self.check_c2(r, sorted(set(self.MOVE) | {"a", "delete", "end"}), skill_on=True, mp_on=True)
         self.assertEqual(lab.call_count, 1)
         (root, x), _ = lab.call_args
         self.assertEqual((root, x), (T.ROOT / "data_lab", ExecConfig()))
-        r, lab = self.c2_batch_session(lab_list=["delete"])               # the files give neither C2 key
+        r, lab = self.c2_batch_session(lab_list=["delete"], batch=False)  # the files give neither C2 key
         self.check_c2(r, sorted(set(self.MOVE) | {"delete"}), skill_on=False, mp_on=False)
         self.assertEqual(lab.call_count, 1)
 
     def test_c2_the_release_keys_option_is_checked_whole(self):
+        """every key releasable, and (review MINOR-1) every executor key in it: the guard's list = the supervisor's."""
+        import io
         from tools import smart_patrol_session as T
         self.assertIsNone(T.parse([]).release_keys)
-        self.assertEqual(T.parse(["--release-keys", "alt,a,end"]).release_keys, ["alt", "a", "end"])
-        for bad in ("alt,nonsense", "", ","):
+        full = ",".join(self.MOVE + ["a", "end"])
+        self.assertEqual(T.parse(["--release-keys", full]).release_keys, self.MOVE + ["a", "end"])
+        for bad in ("alt,nonsense", "", ",", full + ",nonsense"):
             with self.subTest(bad=bad), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
                 T.parse(["--release-keys", bad])
+        for missing in ("ctrl", "up", "alt"):
+            short = ",".join(k for k in self.MOVE + ["a", "end"] if k != missing)
+            err = io.StringIO()
+            with self.subTest(missing=missing), self.assertRaises(SystemExit), mock.patch("sys.stderr", err):
+                T.parse(["--release-keys", short])
+            self.assertIn(f"the executor's keys are missing ({missing})", err.getvalue())
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+            T.parse(["--release-keys", "a,end"])                       # no executor key at all
 
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 mutex")

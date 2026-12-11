@@ -104,22 +104,31 @@ def parse(argv=None):
     return a
 
 
-def bot_keys(resolved=None):
+def base_keys():
+    """the session executor's keys (walk, rope, jump, its attack key) and the arrows: in EVERY release list."""
+    from msbot.smart_patrol.executor import ExecConfig
+    c = ExecConfig()
+    return {getattr(c, f) for f in vars(c) if f.startswith("key_")} | {"left", "right", "up", "down"}
+
+
+def bot_keys(resolved=None, errors=None):
     """every key a lab session can press, from the configurations themselves (no second list to drift): the session
     executor's keys and every attack, turn and potion key set in the lab's farm settings
     (msbot.smart_patrol.session_keys.release_keys_lab). The session's key-release guard uses the same list. Key-ups are
     harmless, so a superset is the safe side; unreadable settings never shrink it below the executor's keys.
     resolved (0.1.6 C2, pre-flip item 1): a batch's list, resolved ONCE at the batch's start (main) - returned with the
-    executor's keys and never re-read, so the supervisor and every session's guard release one unchanged list."""
+    executor's keys and never re-read, so the supervisor and every session's guard release one unchanged list.
+    errors: a list that gets the reason when the lab's list cannot be read and only the executor's keys are returned."""
     from msbot.smart_patrol.executor import ExecConfig
-    c = ExecConfig()
-    base = {getattr(c, f) for f in vars(c) if f.startswith("key_")} | {"left", "right", "up", "down"}
+    base = base_keys()
     if resolved is not None:
         return sorted(base | set(resolved))
     try:
         from msbot.smart_patrol.session_keys import release_keys_lab
-        return sorted(base | set(release_keys_lab(ROOT / "data_lab", c)))
-    except Exception:                                                # never fewer keys than before
+        return sorted(base | set(release_keys_lab(ROOT / "data_lab", ExecConfig())))
+    except Exception as e:                                           # never fewer keys than before
+        if errors is not None:
+            errors.append(f"{type(e).__name__}: {e}")
         return sorted(base)
 
 
@@ -295,12 +304,16 @@ def make_gif(d, out, label):
 
 def report(bdir, a, results, why):
     caps = getattr(a, "capabilities", [])
+    keys, source = getattr(a, "release_keys", None), getattr(a, "release_list_source", None)
     (bdir / "batch.json").write_text(json.dumps(dict(map=a.map, input=a.input, capabilities=caps,
-                                                     release_keys=getattr(a, "release_keys", None), sessions=results,
+                                                     release_keys=keys, release_list_source=source, sessions=results,
                                                      stopped=why), indent=1, default=str))
     lines = [f"# Lab batch {bdir.name} - map {a.map}, {'INPUT' if a.input else 'DRY'}"
              + (f", capabilities requested: {', '.join(caps)}" if caps else ""), "",
-             f"Batch end: {why or 'all sessions done'}", "",
+             f"Batch end: {why or 'all sessions done'}", ""]
+    if keys is not None:
+        lines += [f"Key-release list ({source}): {', '.join(keys)}", ""]
+    lines += [
              "| # | start | active after s | climbs verified / unverified | falls recovered | start-up steps | end |",
              "|---|---|---|---|---|---|---|"]
     for r in results:
@@ -316,7 +329,10 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
     # 0.1.6 C2, pre-flip item 1: the release list is resolved ONCE, here, before anything else. The supervisor's every
     # release AND every session's key-release guard use it unchanged (--release-keys); a session never re-reads it, so
     # a key the files name only later (a combat skill, an MP potion) is not in its guard list -> that feature is off
-    a.release_keys = bot_keys()
+    errs = []
+    a.release_keys = bot_keys(errors=errs)
+    a.release_list_source = (f"fallback: base keys only ({errs[0]})" if errs   # review MINOR-2: never silent
+                             else "lab configuration (resolved at the batch start)")
     if release_fn is release_keys:
         release_fn = lambda: release_keys(a.release_keys)              # noqa: E731
     rng = random.Random(a.seed)

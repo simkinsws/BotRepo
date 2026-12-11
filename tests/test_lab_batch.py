@@ -256,7 +256,7 @@ class TestOperatorBatch(unittest.TestCase):
         later = ["alt", "ctrl", "down", "left", "right", "s", "up"]
         resolved, ups = [], []
 
-        def resolve(*a):
+        def resolve(*a, **kw):
             resolved.append(a); return list(first if len(resolved) == 1 else later)
 
         class Keyboard:                                                # no OS key: key-ups recorded per release
@@ -276,8 +276,22 @@ class TestOperatorBatch(unittest.TestCase):
         self.assertEqual(ups, [first, first, first])                   # start + after each of the 2 sessions
         batch = batch_of(out)
         self.assertEqual(batch["release_keys"], first)
+        self.assertEqual(batch["release_list_source"], "lab configuration (resolved at the batch start)")
         got = [json.loads((Path(s["folder"]) / "summary.json").read_text())["release_keys"] for s in batch["sessions"]]
         self.assertEqual(got, [",".join(first)] * 2)                   # every session gets the same list
+
+    def test_a_release_list_that_falls_back_to_the_base_keys_is_recorded_as_such(self):
+        """review MINOR-2: when the lab's list cannot be read at the batch's start, the batch keeps the executor's keys
+        (never fewer, as before) and says so in batch.json AND in the report, with the error - never silently."""
+        base = B.bot_keys([])                                          # the executor's keys alone
+        with mock.patch("msbot.smart_patrol.session_keys.release_keys_lab", side_effect=OSError("disk")):
+            r = Run(self, "normal", ["--sessions", "1"] + SHORT)
+        self.assertEqual(r.rc, 0)
+        self.assertEqual(r.batch["release_keys"], base)
+        self.assertEqual(r.batch["release_list_source"], "fallback: base keys only (OSError: disk)")
+        self.assertIn(f"Key-release list (fallback: base keys only (OSError: disk)): {', '.join(base)}", r.report)
+        got = json.loads((Path(r.batch["sessions"][0]["folder"]) / "summary.json").read_text())["release_keys"]
+        self.assertEqual(got, ",".join(base))                          # the session got the same (base) list
 
 
 class TestBatchSessionProof(unittest.TestCase):
