@@ -70,3 +70,94 @@ export function potionPct(v: string): number | null {
   const n = Number(v);
   return n >= 1 && n <= 95 ? n : null;
 }
+
+/* ------------------------------------------------------------------------------------------ combat skill (0.1.6 C1)
+   The Farming page's "Combat skill" control (msbot/ui/page_data.py PageData.combat_skill -> msbot/combat_config.page).
+   Configuration only: no key is pressed for the skill in this version. Every range keeps the source label the app sends
+   ("about 290 px (estimate)"); a payload that cannot be understood is dropped (null: no control), never guessed. */
+export interface CsRange { level: number | null; text: string; source: string; note: string }
+export interface CsChoice { id: string; name: string; label: string; passive: { name: string; max: number } | null; ranges: CsRange[] }
+export interface CombatSkill {
+  skill: string | null; enabled: boolean; passiveLevel: number | null; note: string | null; profileNote: string | null;
+  state: string; text: string; choices: CsChoice[]; basic: { value: number; source: string } | null;
+}
+export const NO_SKILL = "none";                       // the select's value for "no combat skill" (Radix: never "")
+export const LEVEL_UNSET = "unset";
+const isLevel = (x: unknown): x is number => isNum(x) && Number.isInteger(x) && x >= 0;
+
+function normalizeRange(r: unknown): CsRange | null {
+  if (!isObj(r) || typeof r.text !== "string" || !r.text || typeof r.source !== "string") return null;
+  if (r.level !== null && !isLevel(r.level)) return null;
+  return { level: r.level, text: r.text, source: r.source, note: str(r.note) };
+}
+
+export function normalizeCombatSkill(raw: unknown): CombatSkill | null {
+  if (!isObj(raw) || typeof raw.enabled !== "boolean" || !Array.isArray(raw.choices) || !isObj(raw.status)) return null;
+  if (raw.skill !== null && typeof raw.skill !== "string") return null;
+  if (raw.passive_level !== null && !isLevel(raw.passive_level)) return null;
+  const choices: CsChoice[] = [];
+  for (const c of raw.choices) {
+    if (!isObj(c) || typeof c.id !== "string" || !c.id || c.id === NO_SKILL || typeof c.label !== "string" || !Array.isArray(c.ranges)) continue;
+    if (choices.some((x) => x.id === c.id)) continue;
+    const p = c.passive;
+    const passive = isObj(p) && typeof p.name === "string" && isLevel(p.max) ? { name: p.name, max: p.max } : null;
+    if (p != null && passive == null) continue;                     // a passive that cannot be read: no level selector guessed
+    const ranges = c.ranges.map(normalizeRange).filter((r): r is CsRange => r != null);
+    choices.push({ id: c.id, name: str(c.name, c.id), label: c.label, passive, ranges });
+  }
+  const b = raw.basic;
+  return {
+    skill: raw.skill, enabled: raw.enabled, passiveLevel: raw.passive_level,
+    note: typeof raw.note === "string" && raw.note ? raw.note : null,
+    profileNote: typeof raw.profile_note === "string" && raw.profile_note ? raw.profile_note : null,
+    state: str(raw.status.state, "off"), text: str(raw.status.text), choices,
+    basic: isObj(b) && isNum(b.value) && typeof b.source === "string" ? { value: b.value, source: b.source } : null,
+  };
+}
+
+/* The select's options: "None", then each skill the app offers ("Lucky Seven - key A"). */
+export function skillOptions(cs: CombatSkill): [string, string][] {
+  return [[NO_SKILL, "None"], ...cs.choices.map((c) => [c.id, c.label] as [string, string])];
+}
+
+/* The passive level selector's options: "Not set", then 0..max. */
+export function levelOptions(c: CsChoice): [string, string][] {
+  if (!c.passive) return [];
+  return [[LEVEL_UNSET, "Not set"], ...Array.from({ length: c.passive.max + 1 }, (_, n) => [String(n), String(n)] as [string, string])];
+}
+
+/* The range shown for a choice at a level, exactly as the app labelled it; null when the app sent none. */
+export function rangeFor(c: CsChoice | null, level: number | null): CsRange | null {
+  if (!c) return null;
+  return c.ranges.find((r) => r.level === (c.passive ? level : null)) ?? null;
+}
+
+/* The line under the control, for the SAVED setting: the app's own text (it never says the skill is pressed). */
+export interface SkillLine { text: string; warn: boolean }
+export function skillLine(cs: CombatSkill): SkillLine {
+  if (cs.note) return { text: cs.note, warn: true };
+  if (!cs.skill) {
+    return { text: cs.choices.length ? "No combat skill chosen: the bot attacks with your Attack key."
+      : "No combat skill the bot knows is on a key. Put one on a key in Keyboard Mapping to choose it here.", warn: false };
+  }
+  if (!cs.enabled) return { text: "The combat skill is switched off: the bot attacks with your Attack key.", warn: false };
+  return { text: cs.text, warn: cs.state !== "ok" };
+}
+
+/* INV-79 (owner decision): in customer builds the basic attack's range is automatic (the bot's built-in value). */
+export const RANGE_AUTOMATIC = "Range: automatic";
+export function basicRangeNote(cs: CombatSkill | null): string {
+  return cs?.basic ? `The basic attack uses ${cs.basic.value} px.` : "The basic attack uses the bot's built-in range.";
+}
+
+/* combat.save's answer (its detail is the outcome as JSON, msbot/ui/combat_commands.py) in the page's words; ReplyNote
+   adds "Not done: " to a refusal. Saved only on the app's "verified" (the file read back), never on a delay. */
+export function saveReplyText(ok: boolean, detail: string): string {
+  let o: Record<string, unknown> | null = null;
+  try { const x = JSON.parse(detail); o = isObj(x) ? x : null; } catch { o = null; }
+  if (!o) return detail;
+  const why = str(o.reason);
+  if (ok && o.outcome === "verified") return "Saved";
+  if (o.outcome === "unverified") return `the save could not be confirmed - ${why}`;
+  return why || detail;
+}
