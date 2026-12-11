@@ -1928,8 +1928,8 @@ class Controller:
         # DOWN ENTRY BY FEEDBACK (v016 N-a; CLIMBABLE_ENTRY_SIMPLIFICATION.md 3a): a missed down press is retried only
         # from a DIFFERENT spot - at most DOWN_PRESSES presses per visit, each from rest (_press) and inside the
         # platform-end bound below. With a screen reading of the rope now and at every missed press the spot is judged
-        # on screen (M1b's retry rule below, unchanged); otherwise by marker cell (_next_cell: another cell inside the
-        # held target's uncertainty, the other side of the target first). The same spot is never pressed twice.
+        # on screen (M1b's retry rule below, unchanged); otherwise by marker cell (_next_cell: the held target's cell,
+        # then both neighbouring cells). The same spot is never pressed twice.
         tried = self._tried if self.attempts > 0 and not jg else []        # this visit's missed presses: (cell, d)
         d = None if rx is None else rx + self.cfg.fine_offset_px - screen_x(obs.player)   # INV-78: the physical x
         by_cell = bool(tried) and (d is None or any(f is None for _, f in tried))
@@ -1937,7 +1937,7 @@ class Controller:
             self._blind_t = None                                           # the screen measured the rope
         if by_cell:
             u = CAL_WINDOW_MINIMAP_PX if held else TOP_COARSE_UNCERTAINTY_MINIMAP_PX
-            cell = self._next_cell(obs.marker[0] + dx, u, obs.marker[0])    # (the held target, marker coordinates)
+            cell = self._next_cell(obs.marker[0] + dx, obs.marker[0])       # (the held target, marker coordinates)
             if cell is None:
                 return self._abandon(f"no untried spot left under rope {leg.rope}", now)
             if abs(obs.marker[0] - cell) < 0.25:
@@ -2145,14 +2145,15 @@ class Controller:
         self._tried = ([] if self.attempts == 0 else self._tried) + [spot]   # this visit's press spots (v016 N-a)
         return Intent("CLIMB", leg.entry or leg.direction, say, self.platform, leg)
 
-    def _next_cell(self, t, u, m):
-        """v016 N-a: the marker cell (whole pixel + 0.5) of the next down press of this visit: inside the target's
-        uncertainty (the cell overlaps t +- u), never one already pressed from; the nearest to the target t first, ties
-        to the other side of t from the last missed press, then to the character (marker m). None when none is left."""
-        last = self._tried[-1][0] if self._tried else t
-        cells = [k + 0.5 for k in range(math.floor(t - u - 0.5), math.ceil(t + u) + 1)
-                 if abs(k + 0.5 - t) < u + 0.5 and all(abs(k + 0.5 - c) >= 0.25 for c, _ in self._tried)]
-        return min(cells, key=lambda c: (round(abs(c - t), 6), (c - t) * (last - t) >= 0, abs(c - m)), default=None)
+    def _next_cell(self, t, m):
+        """v016 N-a: the marker cell (whole pixel + 0.5) of the next down press of this visit without a screen
+        reading: the held target t's own cell c, then both neighbours c - 1 and c + 1 (the nearer to t first, ties to
+        the other side of t from the last missed press, then to the character, marker m) - never one already pressed
+        from. With the game's grab window of about +-10 world px (+-0.6 minimap px; v016_vine_rules, source-based) the
+        three cover a position error up to about 1.6 minimap px. None when none is left."""
+        last, c = (self._tried[-1][0] if self._tried else t), math.floor(t) + 0.5
+        cells = [k for k in (c - 1, c, c + 1) if all(abs(k - p) >= 0.25 for p, _ in self._tried)]
+        return min(cells, key=lambda k: (abs(k - c), abs(k - t), (k - t) * (last - t) >= 0, abs(k - m)), default=None)
 
     def _nearer_structure(self, obs, loc, leg, rx, side, fine):
         """DECOY COVER (M1b completion): the screen offset of another structure that rope_identity accepts for this leg,

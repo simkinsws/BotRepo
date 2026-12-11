@@ -2,8 +2,9 @@
 3a). A missed down press is retried only from a DIFFERENT spot, at most 3 presses per visit, each from rest and inside the
 platform-end bound; then the existing abandon. With a screen reading of the rope now and at every missed press the spot
 is judged on screen (M1b's retry rule unchanged: nearer the centre than each miss, or across it); otherwise by marker
-cell (another cell inside the held target's uncertainty, the other side of the target first). Measured case: 0.1.5
-session 2026-12-11 14:08, rope 6 down - two presses from the same marker cell 38.5 without a reading, then abandoned.
+cell (the held target's cell, then both neighbouring cells: with the game's grab window of about +-10 world px, +-0.6
+minimap px, source-based, they cover a position error up to about 1.6 minimap px). Measured case: 0.1.5 session
+2026-12-11 14:08, rope 6 down - two presses from the same marker cell 38.5 without a reading, then abandoned.
 SIMULATED (tests/m1b_align_harness.py: the real Controller and rope detector on rendered frames); nothing sends a key."""
 import sys
 import unittest
@@ -57,7 +58,7 @@ class TestNextPressCell(unittest.TestCase):
         m = self.cell(0)
         other = m + 1 if self.t > m else m - 1
         self.c._tried = [(m, None)]
-        self.assertEqual(self.c._next_cell(self.t, 2.5, m), other)
+        self.assertEqual(self.c._next_cell(self.t, m), other)
         self.assertEqual(self.tick(other, [m]).state, "CLIMB")       # pressed there, from rest
         self.assertEqual(self.c._tried, [(m, None), (other, None)])
 
@@ -71,25 +72,26 @@ class TestNextPressCell(unittest.TestCase):
     def test_presses_only_from_rest(self):
         m = self.cell(0)
         self.c._tried = [(m, None)]
-        other = self.c._next_cell(self.t, 2.5, m)
+        other = self.c._next_cell(self.t, m)
         it = self.tick(other, [m], rest=False)
         self.assertEqual((it.state, it.action), ("TRAVEL", None))
         self.assertIn("standing still", it.reason)
 
-    def test_candidates_stay_inside_the_uncertainty(self):
+    def test_the_target_cell_then_both_neighbours(self):
         c = self.c
-        c._tried = []
-        seen = []
-        for _ in range(12):
-            x = c._next_cell(self.t, 2.5, self.t)
-            if x is None:
-                break
-            self.assertLess(abs(x - self.t), 3.0)
-            seen.append(x); c._tried.append((x, None))
-        self.assertEqual(len(seen), len(set(seen)))
-        self.assertIsNone(c._next_cell(self.t, 2.5, self.t))
-        c._tried = []
-        self.assertLess(abs(c._next_cell(self.t + 0.3, 1.0, self.t) - (self.t + 0.3)), 0.5)   # calibrated: its cell
+        for t in (self.t, self.t + 0.3, self.t + 0.7, self.t - 0.2):
+            c._tried, seen = [], []
+            for _ in range(5):
+                x = c._next_cell(t, t)
+                if x is None:
+                    break
+                seen.append(x); c._tried.append((x, None))
+            k = int(t // 1) + 0.5                                   # the target's own cell
+            self.assertEqual(seen[0], k)
+            self.assertEqual(sorted(seen), [k - 1, k, k + 1])       # then both neighbours, never a repeat
+            self.assertEqual(seen[1], k + 1 if t > k else k - 1)   # the nearer neighbour first
+        c._tried = [(int(self.t) + 2.5, None)]                      # a first press outside the three: still all three
+        self.assertEqual(c._next_cell(self.t, self.t), int(self.t) + 0.5)
 
     def test_at_most_three_presses_per_visit(self):
         c = self.c
