@@ -46,8 +46,8 @@ def labelled_numbers(x, path=""):
             yield from labelled_numbers(v, f"{path}[{n}]")
 
 
-def number(v, source, **kw):
-    return {"value": v, "source": source, **kw}
+def number(v, kind, origin="a design example", **kw):
+    return {"value": v, "source": f"{kind}: {origin}", **kw}
 
 
 class TestBundledProfile(unittest.TestCase):
@@ -67,31 +67,47 @@ class TestBundledProfile(unittest.TestCase):
         self.assertGreater(len(found), 15)
         self.assertEqual([p for p, holder in found if holder is None], [])
         for p, holder in found:
-            self.assertIn(holder["source"], P.SOURCES, p)
+            kind, origin = P.split_source(holder["source"])                 # "<kind>: <where it comes from>"
+            self.assertIn(kind, P.SOURCES, p)
+            if kind == "data":                                              # game data: the document that records it
+                self.assertIn("(recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md", origin, p)
+            if kind == "measured":                                          # the recording it was measured on
+                self.assertRegex(origin, r"^lab recordings? E[1-3].*\(poc_out/combat_e1e3; one lab character", p)
+            if kind == "built-in":                                          # the bot's own field
+                self.assertRegex(origin, r"^(FarmConfig|ExecConfig)\.", p)
         self.assertEqual(set(raw()["sources"]), set(P.SOURCES))
+        for bare in P.SOURCES:                                              # a bare kind names no source
+            self.assertIsNone(P.split_source(bare)); self.assertIsNone(P.split_source(bare + ": "))
 
     def test_the_r3_2_values_and_labels(self):
         L, K = self.p.entry(LUCKY7), self.p.entry(KEEN)
         self.assertEqual((L["name"], L["category"], L["kind"], L["passive"]), ("Lucky Seven", "attack_skill", "projectile", KEEN))
-        self.assertEqual(P.value(L, "range_px"), P.Value(90, "estimate", L["range_px"]["note"]))      # ESTIMATE
-        self.assertTrue(P.value(L, "range_px").estimate)
+        r = P.value(L, "range_px")
+        self.assertEqual((r.value, r.source, r.note), (90, "estimate", L["range_px"]["note"]))      # ESTIMATE
+        self.assertTrue(r.estimate)
+        self.assertEqual(r.label, L["range_px"]["source"])
+        self.assertIn("minus the Keen Eyes 8 bonus", r.origin)
         self.assertEqual((P.value(L, "band_px").value, P.value(L, "band_px").source), (40, "built-in"))
         iv = P.value(L, "interval_s")
         self.assertEqual((iv.value, iv.source, iv.provisional), (0.85, "estimate", True))   # 0.80-0.83 + margin
         o = L["observed"]
         self.assertEqual((o["cycle_min_s"]["value"], o["cycle_max_s"]["value"]), (0.8, 0.83))
-        self.assertEqual({o[k]["source"] for k in o}, {"measured"})
+        self.assertEqual({P.split_source(o[k]["source"])[0] for k in o}, {"measured"})
         self.assertEqual((o["hit_px"]["value"], o["hit_px"]["bound"], o["hit_px"]["passive_level"]), (290, "lower", 8))
         self.assertEqual((o["flight_px"]["value"], o["flight_px"]["bound"]), (350, "lower"))
         self.assertEqual((o["mp_per_throw"]["value"], o["mp_per_throw"]["level"]), (16, 20))
-        self.assertEqual(self.p.max_level(LUCKY7), 20); self.assertEqual(L["max_level"]["source"], "data")
-        self.assertEqual(P.per_level(L, "mp_cost", 1), P.Value(8, "data"))
-        self.assertEqual(P.per_level(L, "mp_cost", 20), P.Value(16, "data"))
+        L7 = "lab server Skill.wz 400.img, Lucky Seven (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table)"
+        self.assertEqual(self.p.max_level(LUCKY7), 20); self.assertEqual(L["max_level"]["source"], "data: " + L7)
+        self.assertEqual(P.per_level(L, "mp_cost", 1), P.Value(8, "data", origin=L7))
+        self.assertEqual(P.per_level(L, "mp_cost", 20), P.Value(16, "data", origin=L7))
+        self.assertEqual(P.per_level(L, "mp_cost", 20).label, "data: " + L7)
         self.assertEqual(P.value(L, "range_px").value + P.per_level(K, "range_bonus_px", 8).value,
                          o["hit_px"]["value"])                                 # 90 = 290 - 200: the estimate's derivation
         self.assertEqual((K["category"], K["kind"], self.p.max_level(KEEN)), ("passive", None, 8))
-        self.assertEqual(P.per_level(K, "range_bonus_px", 1), P.Value(25, "data"))
-        self.assertEqual(P.per_level(K, "range_bonus_px", 8), P.Value(200, "data"))
+        KE = "game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table [D]; the file is not named there)"
+        self.assertEqual(P.per_level(K, "range_bonus_px", 1), P.Value(25, "data", origin=KE))
+        self.assertEqual(P.per_level(K, "range_bonus_px", 8), P.Value(200, "data", origin=KE))
+        self.assertEqual(K["max_level"]["source"], "data: " + KE)
 
     def test_the_levels_the_data_lacks_are_a_named_gap_never_interpolated(self):
         L, K = self.p.entry(LUCKY7), self.p.entry(KEEN)
@@ -170,6 +186,11 @@ class TestSchema(unittest.TestCase):
             "bare number": dict(L, range_px=90),
             "no source": dict(L, range_px={"value": 90}),
             "unknown source": dict(L, range_px=number(90, "guess")),
+            "a bare kind": dict(L, range_px={"value": 90, "source": "estimate"}),
+            "a bare data label": dict(L, max_level={"value": 20, "source": "data"}),
+            "an empty origin": dict(L, range_px={"value": 90, "source": "estimate: "}),
+            "no space": dict(L, range_px={"value": 90, "source": "estimate:x"}),
+            "a source that is not text": dict(L, range_px={"value": 90, "source": 3}),
             "unknown field in a number": dict(L, range_px=dict(number(90, "estimate"), sorce="data")),
             "negative": dict(L, range_px=number(-1, "estimate")),
             "nan": dict(L, range_px=number(math.nan, "estimate")),

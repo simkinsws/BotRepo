@@ -3,51 +3,51 @@
  "version": "combat.cosmic.1",
  "client": "cosmic",
  "catalog": "items.5",
- "about": "0.1.6 Combat & Job Support, package C1 (M6.1): what the bot knows about the basic attack and the combat skills of the Cosmic client. Configuration only: nothing here changes what the bot presses. Entries are keyed by the item catalog's canonical id (msbot/assets/keys/catalog.json; a passive skill, which is never on a key, by the same skill_<id> scheme). Every number carries its source; an estimate is never shown or logged as measured.",
+ "about": "0.1.6 Combat & Job Support, package C1 (M6.1): what the bot knows about the basic attack and the combat skills of the Cosmic client. Configuration only: nothing here changes what the bot presses. Entries are keyed by the item catalog's canonical id (msbot/assets/keys/catalog.json; a passive skill, which is never on a key, by the same skill_<id> scheme). Every number carries its source as \"<kind>: <where it comes from>\"; an estimate is never shown or logged as measured.",
  "sources": {
-  "data": "the game client's data (values recorded in the project's documents: COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, read from the lab server's Skill.wz 400.img)",
-  "measured": "measured on lab recordings (poc_out/combat_e1e3: E1-E3, one lab character)",
-  "estimate": "derived from other values; never a measurement",
-  "built-in": "the bot's existing built-in value (msbot.farm.config.FarmConfig / msbot.smart_patrol.executor.ExecConfig)"
+  "data": "game data values read from the lab server's files and recorded in the project's documents (COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md); each label names the file where the document does; not in the repository's item catalog or its source extraction",
+  "measured": "measured on lab recordings (poc_out/combat_e1e3: E1-E3, one lab character); each label names the recording",
+  "estimate": "derived from other values (each label names them); never a measurement",
+  "built-in": "the bot's existing built-in value (msbot.farm.config.FarmConfig / msbot.smart_patrol.executor.ExecConfig; each label names the field)"
  },
  "entries": {
   "attack": {
    "name": "Attack",
    "category": "basic_attack",
    "kind": null,
-   "range_px": {"value": 70, "source": "built-in", "note": "FarmConfig.attack_range_px: the screen distance at which the basic attack is chosen"},
-   "band_px": {"value": 40, "source": "built-in", "note": "FarmConfig.attack_dy_px: the height band a monster must be in"},
-   "interval_s": {"value": 0.6, "source": "built-in", "note": "ExecConfig.attack_interval_s / FarmConfig.attack_interval_s"}
+   "range_px": {"value": 70, "source": "built-in: FarmConfig.attack_range_px", "note": "FarmConfig.attack_range_px: the screen distance at which the basic attack is chosen"},
+   "band_px": {"value": 40, "source": "built-in: FarmConfig.attack_dy_px", "note": "FarmConfig.attack_dy_px: the height band a monster must be in"},
+   "interval_s": {"value": 0.6, "source": "built-in: ExecConfig.attack_interval_s = FarmConfig.attack_interval_s", "note": "ExecConfig.attack_interval_s / FarmConfig.attack_interval_s"}
   },
   "skill_4001344": {
    "name": "Lucky Seven",
    "category": "attack_skill",
    "kind": "projectile",
-   "max_level": {"value": 20, "source": "data"},
-   "range_px": {"value": 90, "source": "estimate", "note": "conservative: about 290 px measured at Keen Eyes 8 minus Keen Eyes 8's +200 px; a Keen Eyes 0 measurement would replace it"},
+   "max_level": {"value": 20, "source": "data: lab server Skill.wz 400.img, Lucky Seven (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table)"},
+   "range_px": {"value": 90, "source": "estimate: hit_px (measured, a lower bound, Keen Eyes 8) minus the Keen Eyes 8 bonus (data)", "note": "conservative: about 290 px measured at Keen Eyes 8 minus Keen Eyes 8's +200 px; a Keen Eyes 0 measurement would replace it"},
    "passive": "skill_4000001",
-   "band_px": {"value": 40, "source": "built-in", "note": "the basic attack's height band, unchanged"},
-   "interval_s": {"value": 0.85, "source": "estimate", "provisional": true, "note": "the measured throw cycle (0.80-0.83 s) plus a provisional margin"},
+   "band_px": {"value": 40, "source": "built-in: FarmConfig.attack_dy_px", "note": "the basic attack's height band, unchanged"},
+   "interval_s": {"value": 0.85, "source": "estimate: the measured throw cycle plus a provisional margin", "provisional": true, "note": "the measured throw cycle (0.80-0.83 s) plus a provisional margin"},
    "mp_cost": {
-    "per_level": {"1": {"value": 8, "source": "data"}, "20": {"value": 16, "source": "data"}},
-    "gap": "levels 2-19: not in the repository's data (the item catalog and its source extraction carry no per-level values)"
+    "per_level": {"1": {"value": 8, "source": "data: lab server Skill.wz 400.img, Lucky Seven (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table)"}, "20": {"value": 16, "source": "data: lab server Skill.wz 400.img, Lucky Seven (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table)"}},
+    "gap": "levels 2-19: not recorded (the study records levels 1 and 20 only; the item catalog and its source extraction carry no per-level values)"
    },
    "observed": {
-    "cycle_min_s": {"value": 0.8, "source": "measured", "note": "throw cycle, recordings E1-E3"},
-    "cycle_max_s": {"value": 0.83, "source": "measured", "note": "throw cycle, recordings E1-E3"},
-    "hit_px": {"value": 290, "source": "measured", "bound": "lower", "passive_level": 8, "note": "hits out to about 290 px at Keen Eyes 8 (recordings E1); the real maximum is not bracketed"},
-    "flight_px": {"value": 350, "source": "measured", "bound": "lower", "passive_level": 8, "note": "the stars fly at least about 350 px (recordings E1)"},
-    "mp_per_throw": {"value": 16, "source": "measured", "level": 20, "note": "-16 MP per throw at level 20 (recordings E3, 108 of 108)"}
+    "cycle_min_s": {"value": 0.8, "source": "measured: lab recordings E1-E3 (poc_out/combat_e1e3; one lab character)", "note": "throw cycle, recordings E1-E3"},
+    "cycle_max_s": {"value": 0.83, "source": "measured: lab recordings E1-E3 (poc_out/combat_e1e3; one lab character)", "note": "throw cycle, recordings E1-E3"},
+    "hit_px": {"value": 290, "source": "measured: lab recording E1 (poc_out/combat_e1e3; one lab character; owner: max Lucky Seven and Keen Eyes)", "bound": "lower", "passive_level": 8, "note": "hits out to about 290 px at Keen Eyes 8 (recordings E1); the real maximum is not bracketed"},
+    "flight_px": {"value": 350, "source": "measured: lab recording E1 (poc_out/combat_e1e3; one lab character; owner: max Lucky Seven and Keen Eyes)", "bound": "lower", "passive_level": 8, "note": "the stars fly at least about 350 px (recordings E1)"},
+    "mp_per_throw": {"value": 16, "source": "measured: lab recording E3 HUD numbers (poc_out/combat_e1e3; one lab character; owner: max Lucky Seven)", "level": 20, "note": "-16 MP per throw at level 20 (recordings E3, 108 of 108)"}
    }
   },
   "skill_4000001": {
    "name": "Keen Eyes",
    "category": "passive",
    "kind": null,
-   "max_level": {"value": 8, "source": "data"},
+   "max_level": {"value": 8, "source": "data: game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table [D]; the file is not named there)"},
    "range_bonus_px": {
-    "per_level": {"1": {"value": 25, "source": "data"}, "8": {"value": 200, "source": "data"}},
-    "gap": "levels 2-7: not in the repository's data (the item catalog and its source extraction carry no per-level values)"
+    "per_level": {"1": {"value": 25, "source": "data: game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table [D]; the file is not named there)"}, "8": {"value": 200, "source": "data: game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table [D]; the file is not named there)"}},
+    "gap": "levels 2-7: not recorded (the study records levels 1 and 8 only; the item catalog and its source extraction carry no per-level values)"
    }
   }
  }

@@ -269,6 +269,11 @@ class TestRange(unittest.TestCase):
     def test_base_plus_the_passive_bonus_with_its_label(self):
         R = lambda lv: CC.skill_range(PROF, LUCKY7, lv)                                       # noqa: E731
         self.assertEqual((R(8).value, R(8).source, R(8).text, R(8).note), (290, "estimate", "about 290 px (estimate)", ""))
+        L, K = PROF.entry(LUCKY7), PROF.entry(KEEN)                                          # where each part comes from
+        self.assertEqual(R(8).basis, ("base: " + L["range_px"]["source"],
+                                      "Keen Eyes 8: " + K["range_bonus_px"]["per_level"]["8"]["source"]))
+        self.assertEqual(R(None).basis, ("base: " + L["range_px"]["source"],))
+        self.assertEqual(R(4).basis, R(None).basis)                                          # a gap adds nothing
         self.assertEqual((R(1).value, R(1).text), (115, "about 115 px (estimate)"))
         self.assertEqual((R(0).value, R(0).text, R(0).note), (90, "about 90 px (estimate)", ""))
         self.assertEqual((R(None).value, R(None).note), (90, "Keen Eyes level not set: the base range only."))
@@ -281,10 +286,12 @@ class TestRange(unittest.TestCase):
 
     def test_labels_of_a_sum(self):
         d = json.loads((ROOT / P.RESOURCE).read_text(encoding="utf-8"))
-        d["entries"][LUCKY7]["range_px"] = {"value": 100, "source": "data"}
+        d["entries"][LUCKY7]["range_px"] = {"value": 100, "source": "data: a test value"}
         prof = P.from_bytes(json.dumps(d).encode())
+        self.assertIsNone(prof.note)
         self.assertEqual(CC.skill_range(prof, LUCKY7, 8).text, "300 px (data)")              # data + data stays data
-        d["entries"][LUCKY7]["range_px"] = {"value": 100, "source": "measured"}
+        self.assertEqual(CC.skill_range(prof, LUCKY7, 8).basis[0], "base: data: a test value")
+        d["entries"][LUCKY7]["range_px"] = {"value": 100, "source": "measured: a test recording"}
         prof = P.from_bytes(json.dumps(d).encode())
         self.assertEqual(CC.skill_range(prof, LUCKY7, 8).text, "about 300 px (estimate)")   # mixed: derived
         self.assertEqual(CC.skill_range(prof, LUCKY7, 0).text, "100 px (measured)")
@@ -295,7 +302,8 @@ class TestRange(unittest.TestCase):
         self.assertEqual([r["value"] for r in t], [90, 90, 115, 90, 90, 90, 90, 90, 90, 290])
         self.assertEqual(t[0]["note"], "Keen Eyes level not set: the base range only.")
         self.assertEqual(CC.range_table(PROF, "attack"), [{"level": None, "value": 70, "source": "built-in", "note": "",
-                                                          "text": "70 px (built-in)"}])
+                                                          "text": "70 px (built-in)",
+                                                          "basis": ["base: built-in: FarmConfig.attack_range_px"]}])
         self.assertEqual({r["source"] for r in t}, {"estimate"})
 
 
@@ -371,7 +379,8 @@ class TestReadiness(_Root):
         self.assertEqual({k: it[k] for k in ("id", "label", "level", "status", "reason", "fix")},
                          {"id": "combat_skill", "label": "Combat skill", "level": "optional", "status": "unavailable",
                           "reason": OK_TEXT, "fix": None})
-        self.assertIn("about 290 px (estimate)", it["evidence"])
+        self.assertIn("about 290 px (estimate) [base: estimate: ", it["evidence"])
+        self.assertIn("Keen Eyes 8: data: game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY", it["evidence"])
         self.assertIn("Blue Potion on key 1", it["evidence"])
         self.assertEqual(rep["items"][:-1], base["items"])
         self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
@@ -432,7 +441,7 @@ class TestPage(_Root):
         self.assertEqual([(c["id"], c["label"], c["passive"]) for c in p["choices"]],
                          [(LUCKY7, "Lucky Seven - key A", {"id": KEEN, "name": "Keen Eyes", "max": 8})])
         self.assertEqual(p["choices"][0]["ranges"], CC.range_table(PROF, LUCKY7))
-        self.assertEqual(p["basic"], {"value": 70, "source": "built-in"})
+        self.assertEqual(p["basic"], {"value": 70, "source": "built-in", "label": "built-in: FarmConfig.attack_range_px"})
         self.assertEqual(p["mp_potion"]["state"], CC.OK)
         json.dumps(p)
         CC.save(self.root, CC.Config(LUCKY7, False, 8))                                # chosen, switched off

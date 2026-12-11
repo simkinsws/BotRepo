@@ -721,6 +721,7 @@ def combat_skill(data_root):
                      f"combat.json: {cfg.skill} on", None)
     evidence = (f"combat.json: {cfg.skill} on, passive level {cfg.passive_level}; Keyboard Mapping: "
                 f"{', '.join(look.codes) or 'no key'}; range {rng.text if rng else 'unknown'}"
+                f"{' [' + '; '.join(rng.basis) + ']' if rng and rng.basis else ''}"
                 f"{' - ' + rng.note if rng and rng.note else ''}; MP potion key: {mp.text}")
     if look.state == CC.OK:
         return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, UNAVAILABLE, look.text, evidence, None)

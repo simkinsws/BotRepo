@@ -7,7 +7,7 @@ Configuration only: nothing here presses a key, and no run reads it in C1.
 
 The file (format 1):
   {"format": 1, "version": "combat.<client>.<n>", "client", "catalog" (the item catalog version it was written for),
-   "about", "sources" {source: what it means}, "entries" {id: entry}}
+   "about", "sources" {kind: what it means}, "entries" {id: entry}}
   An entry is keyed by the item catalog's CANONICAL id (character_keys.catalog; an alias is resolved by the caller with
   Catalog.canonical, as Keyboard Mapping does). A passive skill is never on a key, so it is not in the product catalog:
   its id follows the same skill_<id> scheme (tools/km_catalog_export.py).
@@ -16,9 +16,11 @@ The file (format 1):
            "range_px", "band_px", "interval_s" (basic_attack and attack_skill: required),
            "max_level", "passive" (the id of a passive entry that adds range), "mp_cost" / "range_bonus_px" (per-level
            tables), "observed" {name: number}, other fields: labelled numbers only}
-  EVERY number is labelled: {"value": n, "source": data | measured | estimate | built-in, "note"?, "bound"?: lower |
-  upper, "provisional"?: bool, "passive_level"? / "level"?: the level it was measured at}. An estimate is never shown or
-  logged as measured.
+  EVERY number is labelled: {"value": n, "source": "<kind>: <where it comes from>", "note"?, "bound"?: lower | upper,
+  "provisional"?: bool, "passive_level"? / "level"?: the level it was measured at}. The kind is data | measured |
+  estimate | built-in; the text after it names the real source precisely (e.g. "data: lab server Skill.wz 400.img
+  (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md)"). A bare kind ("data") breaks the rules. An estimate is never
+  shown or logged as measured.
   A per-level table: {"per_level": {"<level>": number, ...}, "gap"?: what is missing}. Levels are 1..max_level; a level
   without a value is a GAP, never interpolated (passive_bonus returns None for it).
 
@@ -41,7 +43,8 @@ VERSION_RULE = re.compile(r"combat\.[a-z][a-z0-9_]{0,23}\.[0-9]+")
 ID_RULE = re.compile(r"[a-z][a-z0-9_]{0,23}")              # character_keys.ID_RULE (the catalog's id rule)
 CATEGORIES = ("basic_attack", "attack_skill", "buff", "passive", "utility")
 KINDS = ("projectile", "magic", "melee")
-SOURCES = ("data", "measured", "estimate", "built-in")
+SOURCES = ("data", "measured", "estimate", "built-in")   # the kinds; a label is "<kind>: <where it comes from>"
+SOURCE_RULE = re.compile(r"(data|measured|estimate|built-in): (\S.{0,299})", re.S)
 BOUNDS = ("lower", "upper")
 BASIC = "attack"                                          # the catalog's function Attack: the basic attack's entry
 ATTACKS = ("basic_attack", "attack_skill")
@@ -54,24 +57,41 @@ GENERIC_VERSION = "combat.generic.0"
 GENERIC = {"format": FORMAT, "version": GENERIC_VERSION, "client": None, "catalog": None,
            "about": "the bot's built-in basic attack", "sources": {},
            "entries": {BASIC: {"name": "Attack", "category": "basic_attack", "kind": None,
-                               "range_px": {"value": 70, "source": "built-in"},
-                               "band_px": {"value": 40, "source": "built-in"},
-                               "interval_s": {"value": 0.6, "source": "built-in"}}}}
+                               "range_px": {"value": 70, "source": "built-in: FarmConfig.attack_range_px"},
+                               "band_px": {"value": 40, "source": "built-in: FarmConfig.attack_dy_px"},
+                               "interval_s": {"value": 0.6, "source": "built-in: ExecConfig.attack_interval_s"}}}}
 NOTE = "The bot's combat data could not be used ({why}): only the basic attack is known."
 
 
 @dataclass(frozen=True)
 class Value:
-    """One labelled number."""
+    """One labelled number: `source` is its kind (data / measured / estimate / built-in), `origin` where it comes from;
+    `label` is the file's whole label."""
     value: float
     source: str
     note: str = ""
     bound: str = ""
     provisional: bool = False
+    origin: str = ""
 
     @property
     def estimate(self):
         return self.source == "estimate"
+
+    @property
+    def label(self):
+        return f"{self.source}: {self.origin}" if self.origin else self.source
+
+
+def split_source(label):
+    """(kind, origin) of a label "<kind>: <origin>", or None when it is not one."""
+    m = SOURCE_RULE.fullmatch(label) if isinstance(label, str) else None
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _value(x):
+    kind, origin = split_source(x["source"])
+    return Value(x["value"], kind, x.get("note", ""), x.get("bound", ""), bool(x.get("provisional", False)), origin)
 
 
 @dataclass(frozen=True)
@@ -107,7 +127,7 @@ def value(entry, field):
     x = entry.get(field) if isinstance(entry, dict) else None
     if not isinstance(x, dict) or "value" not in x:
         return None
-    return Value(x["value"], x["source"], x.get("note", ""), x.get("bound", ""), bool(x.get("provisional", False)))
+    return _value(x)
 
 
 def per_level(entry, field, level):
@@ -116,8 +136,7 @@ def per_level(entry, field, level):
     if not isinstance(t, dict) or type(level) is not int:
         return None
     x = t["per_level"].get(str(level))
-    return None if x is None else Value(x["value"], x["source"], x.get("note", ""), x.get("bound", ""),
-                                        bool(x.get("provisional", False)))
+    return None if x is None else _value(x)
 
 
 def gap(entry, field):
@@ -138,8 +157,8 @@ def _number_problems(where, x, positive=False, whole=False):
     v = x.get("value")
     if not _is_num(v) or v < 0 or (positive and v <= 0) or (whole and v != int(v)):
         out.append(f"{where}: value {v!r} is not a{' positive' if positive else ''}{' whole' if whole else ''} number")
-    if x.get("source") not in SOURCES:
-        out.append(f"{where}: source {x.get('source')!r} is not one of {SOURCES}")
+    if split_source(x.get("source")) is None:
+        out.append(f"{where}: source {x.get('source')!r} is not '<kind>: <where it comes from>' with a kind of {SOURCES}")
     if "note" in x and not isinstance(x["note"], str):
         out.append(f"{where}: note must be a text")
     if "bound" in x and x["bound"] not in BOUNDS:

@@ -333,16 +333,20 @@ def mp_potion_lookup(cat, keys, order=()):
 # ------------------------------------------------------------------------------------------ the range
 @dataclass(frozen=True)
 class Range:
+    """`source` is the kind shown in the short text; `basis` the profile's whole labels of the parts it adds up (where
+    each number comes from)."""
     value: float
     source: str
     note: str = ""
+    basis: tuple = ()
 
     @property
     def text(self):
         return f"{'about ' if self.source == 'estimate' else ''}{self.value:g} px ({self.source})"
 
     def to_json(self):
-        return {"value": self.value, "source": self.source, "note": self.note, "text": self.text}
+        return {"value": self.value, "source": self.source, "note": self.note, "text": self.text,
+                "basis": list(self.basis)}
 
 
 def skill_range(prof, skill, passive_level):
@@ -355,22 +359,23 @@ def skill_range(prof, skill, passive_level):
     if base is None:
         return None
     pid, pe = prof.passive_of(skill)
+    b = (f"base: {base.label}",)
     if pe is None:
-        return Range(base.value, base.source)
+        return Range(base.value, base.source, basis=b)
     if passive_level is None:
-        return Range(base.value, base.source, f"{pe['name']} level not set: the base range only.")
+        return Range(base.value, base.source, f"{pe['name']} level not set: the base range only.", b)
     if passive_level == 0:
-        return Range(base.value, base.source)
+        return Range(base.value, base.source, basis=b)
     bonus = P.per_level(pe, "range_bonus_px", passive_level)
     if bonus is None:
         return Range(base.value, base.source, f"{pe['name']} level {passive_level}: its range bonus is not in the bot's "
-                                              f"data yet, so only the base range is shown.")
+                                              f"data yet, so only the base range is shown.", b)
     src = base.source if base.source == bonus.source else "estimate"
-    return Range(base.value + bonus.value, src)
+    return Range(base.value + bonus.value, src, basis=(*b, f"{pe['name']} {passive_level}: {bonus.label}"))
 
 
 def range_table(prof, skill):
-    """[{level, value, source, note, text}] for "not set" (level None) and levels 0..max of the skill's passive (one
+    """[{level, value, source, note, text, basis}] for "not set" (level None) and levels 0..max of the skill's passive (one
     row, level None, without a passive): what the page shows for each choice of the level selector."""
     pid, pe = prof.passive_of(skill)
     levels = [None] if pe is None else [None, *range(0, prof.max_level(pid) + 1)]
@@ -444,7 +449,7 @@ def page(data_root, prof, cat, order=()):
     return {"skill": cfg.skill, "enabled": cfg.enabled, "passive_level": cfg.passive_level, "note": note,
             "profile_note": prof.note, "status": look.to_json(), "choices": choices,
             "range": None if rng is None else rng.to_json(),
-            "basic": None if basic is None else {"value": basic.value, "source": basic.source},
+            "basic": None if basic is None else {"value": basic.value, "source": basic.source, "label": basic.label},
             "mp_potion": mp_potion_lookup(cat, keys, order).to_json()}
 
 
