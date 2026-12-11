@@ -31,6 +31,12 @@ Phase B (the C2 pattern of the combat skill / MP potions; classes after the clos
   - the lab session tool's --jump-attack (parse, jump_attack_setup, a DRY session's summary): refused without a lab
     batch run authorization naming it - and no lab grant names it; tests/test_lab_batch.py: the batch's pass-through;
   - session_checks: the double-tap metric, I3 (the 'jump attack' exception), I7 and K2 see a sequence's key-downs.
+Review fixes (the independent C3 safety review of A + B: READY WITH FIXES, no blocker / major), the F5 tests:
+  (a) / (b) an emergency stop / a focus loss in the MIDDLE of a sequence: no later key-down, every key up;
+  (c) F1: no jump attack decided inside the jump rate limit; the execution's own refusal keeps the approach's walk key
+      (no key-up / re-press double tap); (d) F2: the planner's engagement memory only after a SENT advance burst;
+  (e) F6: an overlapping monster (dx 0) never yields a retreat, and its 'away' is never the observed side; F7: the Step 2
+      cause from a SENT jump only.
 Fake keyboards only: no real key, no game, no grant."""
 import json
 import shutil
@@ -64,7 +70,7 @@ from msbot.farm.planner import Decision, State  # noqa: E402
 from msbot.smart_patrol import jump_attack as JA  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
-from msbot.smart_patrol.executor import ExecConfig, SessionLimits, SmartPatrolSession  # noqa: E402
+from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.localize import Loc  # noqa: E402
 from msbot.smart_patrol.world import State as WState  # noqa: E402
 
@@ -184,7 +190,7 @@ class TestChoice(unittest.TestCase):
     def setUp(self):
         self.g = S.SimGame(MID, 1, start=(PLAT, 60.0), n_monsters=0)
         self.ctl = Controller(self.g.j, FarmConfig(), COMBAT)
-        self.ctl.jattack = JA.JumpAttacks(JA.KINDS, 16.0)
+        self.ctl.jattack = JA.JumpAttacks(JA.KINDS, 16.0, Executor(None, ExecConfig()))   # the jump limit's owner
         wait = Decision(State.WAIT, "no monster visible - not searching yet")
         self.ctl.planner.decide = lambda *a, **k: wait
         for _ in range(40):
@@ -268,7 +274,7 @@ class TestChoice(unittest.TestCase):
         it = self.step(self.approach(100.0))
         self.assertEqual((it.state, it.action), ("ATTACK", JA.ACTION))
         self.assertIn("jump attack advancing", it.reason)
-        self.assertEqual(self.ctl.planner.engaged_dir, "right")
+        self.assertIsNone(self.ctl.planner.engaged_dir)                    # F2: a decision alone writes no memory
         a, b = self.ctl._span(PLAT, 60.0)
         need = self.ctl._turn_margin() + 10.0 * (JA.AIR_S + JA.AIR_MARGIN_S)
         for x, expect in ((a + need - 0.5, "right"), (a + need + 0.5, JA.ACTION),     # just inside / outside the
@@ -335,7 +341,7 @@ class TestChoice(unittest.TestCase):
     def test_the_landing_waits_then_is_verified_on_the_same_platform(self):
         self.kinds("in_place")
         it = self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
-        self.ctl.jattack.sent(plan, True, True, PLAT, self.g.t)
+        self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         it = self.step(self.attack(20.0))
         self.assertEqual((it.state, it.action), ("WAIT", None)); self.assertIn("jump attack: landing", it.reason)
         act = self.ctl.activity(it, combat=True)                   # the airtime: no potion / jump attack row allows it
@@ -351,7 +357,7 @@ class TestChoice(unittest.TestCase):
     def test_a_landing_elsewhere_is_the_existing_displaced_path_never_verified(self):
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
-        self.ctl.jattack.sent(plan, True, True, PLAT, self.g.t)
+        self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         self.g.s = WState(platform=0, x=60.0)                                          # the character is elsewhere
         rows = [self.step(Decision(State.WAIT, "no monster visible")) for _ in range(12)]
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
@@ -363,6 +369,61 @@ class TestChoice(unittest.TestCase):
         for d in (self.attack(20.0), self.approach(100.0)):
             self.assertEqual(self.step(d).action, d.action)
         self.assertFalse(self.ctl.activity(None).jump_room)
+
+    # -------------------------------------------------------------------- C3 review fixes (F1, F2, F6, F7) + F5 tests
+    def test_f1_no_jump_attack_is_decided_while_the_jump_would_be_rate_limited(self):
+        """F5 (c), decision side: the executor's jump rate limit is asked BEFORE deciding (ef8a068..469859e decided,
+        then refused at execution - with the approach's walk key released)."""
+        self.kinds("in_place", "advance"); self.ctl.walk_speed = 10.0
+        ex = self.ctl.jattack.ex
+        ex.last_jump = self.g.t - 0.1                                       # a jump went out 0.1 s ago (any path)
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")               # the plain gated attack
+        self.assertEqual(self.step(self.approach(100.0)).action, "right")             # the approach walk
+        self.assertIsNone(self.ctl.jattack.plan)
+        ex.last_jump = self.g.t - ex.cfg.jump_every_s - 0.01                # just past the limit: allowed again
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        self.ctl.jattack.ex = None                                          # no executor: none decided (fail closed)
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+
+    def test_f2_an_advance_decision_alone_never_writes_the_planner_engagement_memory(self):
+        """F5 (d), decision side (ef8a068..469859e wrote last_attack_t / engaged_dir at the decision)."""
+        self.kinds("advance"); self.ctl.walk_speed = 10.0
+        pl = self.ctl.planner; before = (pl.last_attack_t, pl.engaged_dir)
+        it = self.step(self.approach(100.0)); plan = self.ctl.jattack.plan
+        self.assertEqual((it.state, it.action, plan.kind), ("ATTACK", JA.ACTION, "advance"))
+        self.assertEqual((pl.last_attack_t, pl.engaged_dir), before)
+        self.ctl.jattack.sent(self.ctl, plan, True, False, self.g.t)        # jumped, the attack refused: no burst
+        self.assertEqual((pl.last_attack_t, pl.engaged_dir), before)
+        self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)         # the burst went out
+        self.assertEqual((pl.last_attack_t, pl.engaged_dir), (self.g.t, "right"))
+
+    def test_f6_an_overlapping_monster_never_yields_a_retreat_and_away_is_never_its_side(self):
+        """F5 (e): dx 0 = the side is not known (the planner's direction is the facing there): no retreat; otherwise
+        the retreat's sides come from the observed dx, whatever the facing."""
+        self.kinds("retreat", "in_place"); self.ctl.walk_speed = 10.0
+        self.ctl.farm_cfg = replace(self.ctl.farm_cfg, attack_range_px=290)            # the retreat's long range
+        for facing in ("right", "left"):
+            with self.subTest(dx=0.0, facing=facing):
+                self.step(Decision(State.WAIT, "no monster visible"), n=2)
+                self.assertEqual(self.step(self.attack(0.0, facing)).action, JA.ACTION)
+                self.assertEqual(self.ctl.jattack.plan.kind, "in_place")
+        for dx, facing in ((10.0, "left"), (-10.0, "right"), (10.0, "right"), (-10.0, "left")):
+            with self.subTest(dx=dx, facing=facing):
+                self.step(Decision(State.WAIT, "no monster visible"), n=2)
+                self.step(self.attack(dx, facing))
+                plan = self.ctl.jattack.plan
+                side = "right" if dx > 0 else "left"
+                self.assertEqual(plan.kind, "retreat")
+                self.assertEqual((plan.toward, plan.away), (side, "left" if side == "right" else "right"))
+
+    def test_f7_the_step2_cause_comes_from_a_sent_jump_never_from_the_decision(self):
+        """ef8a068..469859e set Controller._cause_t on the decision tick, also for a sequence refused later."""
+        self.kinds("in_place")
+        c0 = self.ctl._cause_t
+        it = self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
+        self.assertEqual(it.action, JA.ACTION); self.assertEqual(self.ctl._cause_t, c0)
+        self.ctl.jattack.sent(self.ctl, plan, True, False, self.g.t + 0.05)  # the jump went out
+        self.assertEqual(self.ctl._cause_t, self.g.t + 0.05)
 
 
 # ----------------------------------------------------------------------------------------------- session sequence
@@ -511,6 +572,86 @@ class TestSequence(unittest.TestCase):
             r = self.run_live()[0]
         self.assertIs(self.ses.attack_gate.engine, eng); self.assertEqual(self.eng.held, set())
         self.assertTrue(self.ses.stopped.startswith("error")); self.assertIn("keys released", r["sent"])
+
+    # ------------------------------------------------------------------------------- C3 review: F5 tests (a)-(d)
+    WALK = Intent("APPROACH", "right", "mock 120 px to the right", PLAT)
+    ADVANCE = ("advance", 120.0, "right")
+
+    def after_the_jump(self, event):
+        """event() runs right after the jump pulse: the advance's walk key held, the jump sent, the attack pending.
+        self.cut = the number of keyboard events at that moment."""
+        real, self.cut = self.eng.pulse, None
+
+        def pulse(key, s):
+            r = real(key, s)
+            if key == "alt" and self.cut is None:
+                self.cut = len(self.kb.events); event()
+            return r
+        self.eng.pulse = pulse
+
+    def assert_nothing_after_the_cut(self):
+        self.assertEqual(self.kb.events[:self.cut], [("down", "right"), ("down", "alt"), ("up", "alt")])
+        self.assertEqual([k for e, k in self.kb.events[self.cut:] if e == "down"], [])   # no later key-down
+        self.assertEqual(self.kb.down_keys, set()); self.assertEqual(self.eng.held, set())   # every key up
+        self.assertEqual(self.ses.attack_gate.status.attacks, 0)
+
+    def test_f5a_an_emergency_stop_in_the_middle_of_a_sequence(self):
+        self.make([self.WALK, self.ADVANCE, self.WALK, ("in_place", 20.0, "right")])
+        self.after_the_jump(lambda: self.es.trigger("F12 (test)"))
+        rows = self.run_live(4)
+        self.assert_nothing_after_the_cut()
+        self.assertIn("jump sent, attack not sent (emergency stop latched", rows[1]["sent"])
+        self.assertTrue(self.ses.stopped.startswith("emergency stop"), self.ses.stopped)
+
+    def test_f5b_focus_loss_in_the_middle_of_a_sequence(self):
+        from test_smart_patrol_c1 import BLANK, good_mv
+        from test_smart_patrol_i1_safety import obs_at
+        self.make([self.WALK, self.ADVANCE, self.WALK, self.WALK])
+        self.after_the_jump(lambda: setattr(self.eng, "is_foreground", lambda: False))   # another window in front
+        rows = self.run_live(2)
+        with live(True):
+            for _ in range(2):                                              # background frames, then a frame that
+                self.clk.t = round(self.clk.t + 0.1, 3)                     # still reads 'in front' (a stale reading)
+                rows.append(self.ses.tick(replace(obs_at(self.clk.t), foreground=False), (2, 1, 0.9),
+                                          good_mv(self.clk.t), image=BLANK))
+            rows += self.run_live(1)
+        self.assert_nothing_after_the_cut()
+        self.assertIn("jump sent, attack not sent (game window is not in front", rows[1]["sent"])
+        self.assertEqual(self.ctl.jattack.pending[:2], ("advance", PLAT))   # the jump went out: its landing is pending
+
+    def test_f5c_f1_a_rate_limit_refusal_keeps_the_approach_walk_no_double_tap(self):
+        """F1 defence in depth (ef8a068..469859e: 'right' up at the refusal, down again on the next approach tick)."""
+        self.make([self.WALK, self.ADVANCE, self.WALK])
+        self.run_live()
+        self.ses.ex.last_jump = self.clk.t + 0.05                           # a jump inside the limit at the sequence
+        rows = self.run_live(2)
+        self.assertEqual(self.kb.events, [("down", "right")])               # pressed once, never released in between
+        self.assertEqual(self.eng.held, {"right"})
+        self.assertIn("; jump attack advance: jump rate-limited, right kept (no key-up: its lease runs on) - no burst",
+                      rows[0]["sent"])
+        self.assertEqual(SC.jump_attack_downs(rows[0]["sent"]), ("advance", []))
+        self.assertEqual(self.ses.attack_gate.status.attacks, 0); self.assertIsNone(self.ctl.jattack.pending)
+        self.assertIsNone(self.ctl._cause_t)                                # F7: a refused sequence is no cause
+        self.assertEqual(self.ctl.planner.engaged_dir, None)               # F2
+
+    def test_f5d_f2_the_planner_memory_only_after_a_sent_advance_burst(self):
+        self.make([self.WALK, self.ADVANCE, self.WALK, self.ADVANCE, self.WALK, self.ADVANCE])
+        pl = self.ctl.planner; before = (pl.last_attack_t, pl.engaged_dir)
+        self.run_live()
+        self.ses.attack_gate._last_burst_t = self.clk.t                     # the gate's attack interval runs
+        r = self.run_live()[0]
+        self.assertIn("attack interval", r["sent"]); self.assertEqual((pl.last_attack_t, pl.engaged_dir), before)
+        self.run_live(dt=1.0)
+        self.ses.ex.last_jump = self.clk.t                                  # refused at execution (defence in depth)
+        r = self.run_live()[0]
+        self.assertIn("jump rate-limited", r["sent"]); self.assertEqual((pl.last_attack_t, pl.engaged_dir), before)
+        self.assertIsNone(self.ctl._cause_t)
+        self.run_live(dt=1.0)
+        r = self.run_live()[0]
+        self.assertIn("; jump attack advance: right kept held, jump sent, attack sent", r["sent"])
+        self.assertEqual((pl.last_attack_t, pl.engaged_dir), (self.clk.t, "right"))
+        self.assertEqual(self.ctl._cause_t, self.clk.t)                     # F7: the sent jump is the cause
+        self.assertEqual(downs(self.kb), ["right", "alt", "ctrl"])          # 'right' pressed once in the whole run
 
 
 # ------------------------------------------------------------------------------------------------------- closed loop
