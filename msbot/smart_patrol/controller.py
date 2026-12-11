@@ -202,6 +202,8 @@ class Episode:
 
 
 class Controller:
+    jattack = None       # 0.1.6 C3: the session's jump_attack.JumpAttacks, set only when they are set up (else None)
+
     def __init__(self, geojson, farm_cfg, cfg=SmartPatrolConfig()):
         self.cfg, self.farm_cfg = cfg, farm_cfg
         self.world = World(geojson); self.loc = Localizer(geojson)
@@ -394,6 +396,8 @@ class Controller:
                                                            # left at once (no scan - tiny pieces are where turns fall)
         self.n1_trip = False                               # N1 excursion in progress (the patrol may take N1's drops)
         self.snap, self._occ = P.snapshot(None), None      # M3.1: this tick's policy.Snapshot; its ORM (LOCATED)
+        if self.jattack is not None:
+            self.jattack.reset()                           # 0.1.6 C3: no plan, no pending landing
 
     # ------------------------------------------------------------------ helpers
     def _latch(self, why):
@@ -466,9 +470,12 @@ class Controller:
               if s == "JUMP" else
               ("recover" if s == "RECOVER" else "patrol" if m == "FARM" else "travel") if m in ("FARM", "TRAVEL")
               else "climb" if m == "CLIMB" else "other")      # review MINOR-5: no row allows 'other' (as 'jump air')
+        if ph == "patrol" and self.jattack is not None and self.jattack.landing(it):
+            ph = "jump air"                                   # C3: a jump attack's airtime (as P-12: never after a press)
         on = L is not None and L.status == "PLATFORM" and (ph != "jump approach" or L.platform == j.start)
         return P.Activity(ph, on, self.platform is not None, self._occ is not None and self._occ.down, self._product(),
-                          self.cfg.enabled and self.cfg.located_walk, combat)
+                          self.cfg.enabled and self.cfg.located_walk, combat,
+                          self.jattack is not None and self.jattack.ready(it))   # C3: this tick's jump attack + room
 
     def _stance(self, obs, loc, cause):
         """STEP 2 - a state estimate that needs evidence (ARCHITECTURE_REVIEW_2026-12-03.md section 8; STEP2 report).
@@ -678,8 +685,9 @@ class Controller:
             self._pause_t = None
         if it.state != "RECOVER":
             self._interrupt_rung(now)                         # M1: another intent took the keys: the rung is unknown
-        toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")   # (executor: jump_up
-        #  holds up + one jump pulse; the controller does not emit it today - review minor 3)
+        toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").replace(
+            "jump_attack", "jump+attack").split("+")   # (executor: jump_up holds up + one jump pulse; the controller
+        #  does not emit it today - review minor 3; C3: a jump attack is a jump - a cause)
         if {"up", "down", "jump"} & set(toks):
             self._cause_t, self._walked_t = now, None         # Step 2: the bot's own up / down / jump - a cause
             self.stance = None if self.stance == ("stand", None) else self.stance   # M1: ends with a vertical key
@@ -1701,6 +1709,8 @@ class Controller:
         monsters = self._on_platform(obs, loc, monsters, seen)
         po = self._obs_for_planner(obs, monsters, now)
         d = self.planner.decide(po, now, facing=obs.player.facing if obs.player else None)
+        if self.jattack is not None:                             # 0.1.6 C3 (jump_attack.py): a pending landing, or
+            d = self.jattack.decide(self, d, po, loc, now)       # this tick's jump attack; else d unchanged
         fun = (now, self._funnel(raw, po, obs, seen, now))       # logged only on the planner's own decisions below
         if self._goals_on():
             self._sight(raw, obs, loc, now)

@@ -8,6 +8,7 @@ Intent -> keys:  left / right / up / down -> hold(key, lease)   tap_left / tap_r
                  jump_up -> hold(up) + one jump pulse at most every jump_every_s     attack -> pulse(attack key)
                  jump -> release_all + one jump pulse (rate-limited; a standing jump)
                  only if allow_attack (stage 3); otherwise released and logged   PAUSED / LATCHED / WAIT / None -> release_all
+                 jump_attack (0.1.6 C3) -> only the session's gated attack (jump_attack.Sequence); refused -> nothing
 Session guards (SmartPatrolSession, mirroring the farm loop's latched stops): E-stop, character lost >= lost_stop_s,
 HP < min_hp_pct, HP unreadable > 1 s, stale observation -> pause, session time / climb-attempt limits, any exception
 -> release_all + latched stop. The controller's own rules S1-S8 apply first. A frame taken with the game not in front
@@ -19,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..farm.input import stop_accepting
+from . import jump_attack as JA
 from .occlusion import OcclusionManager
 from .policy import LOCATED, MISSING, asked, filtered, snapshot
 from .rope_screen import entry_hit
@@ -44,6 +46,11 @@ class ExecConfig:
                                        # only with allow_attack, through the gated attack below
     session_keys: tuple = ()           # 0.1.6 C2 (m6): the keys this session may press (the guard's list); the skill
                                        # is used only when its key is in it (defence in depth)
+    jump_attack: tuple = ()            # 0.1.6 C3 (M6.4 / M6.5): the jump attack kinds requested (jump_attack.KINDS) -
+                                       # set only by offline tests today (phase B wires it); used only with
+                                       # allow_attack, JUMP_ATTACK_LIVE_APPROVED and `authorize` naming "jump_attack"
+    authorize: object = None           # 0.1.6 C3: the run's authorization BY NAME, (capability) -> (ok, why); None
+                                       # refuses (assembly._authorized); asked at the build and before every jump attack
 
 
 class Executor:
@@ -209,6 +216,11 @@ class SmartPatrolSession:
             if self.skill_refused is None:
                 self.skill = SKILL.SkillAttack(exec_cfg.skill, fc.attack_range_px, fc.attack_interval_s,
                                                limits.stale_s)
+        self.jump_refused = None         # 0.1.6 C3: why requested jump attacks are not set up (the end record)
+        if exec_cfg.jump_attack:
+            self.jump_refused = JA.refusal(exec_cfg, self.attack_gate)
+            if self.jump_refused is None:
+                controller.jattack = JA.JumpAttacks(exec_cfg.jump_attack, fc.screen_px_per_minimap_px)
         self._ld_t = None; self.map_unconfirmed_since = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
@@ -448,24 +460,36 @@ class SmartPatrolSession:
                     self.skill.mp_potion(now)                    # the cast check never judges across an MP potion
                 if self.potion_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.potion_gate.status.stopped_reason))
-            attack = "attack" in (it.action or "").split("+") and asked(snap, "attack", act, self.refused)   # attack row
-            if (it.action == "attack" and attack and self.attack_gate is not None
+            jat = it.action == JA.ACTION                 # 0.1.6 C3: a jump attack - the attack row AND its own row,
+            attack = (("attack" in (it.action or "").split("+") or jat) and asked(snap, "attack", act, self.refused)
+                      and (not jat or asked(snap, JA.ACTION, act, self.refused)))   # attack row
+            why = JA.refused(self, it) if jat and attack else None   # C3 defence in depth: live, named, decided
+            if ((it.action == "attack" or jat) and attack and why is None and self.attack_gate is not None
                     and getattr(it, "decision", None) is not None):
-                self.engine.release_all()                                # no walking key during a turn tap / burst
+                seq = JA.Sequence(self, it)                      # C3: a no-op unless this tick's jump attack
+                seq.prepare()                                    # release_all: no walking key during a turn tap / burst
                 bursts = self.attack_gate.status.attacks
                 if self._ld_t is None or now - self._ld_t > 2 * LD_CHECK_S:
                     sent = "attack refused: no recent Lie Detector check (no frame) - fail closed (D53)"
                 elif self.skill is None:
-                    sent = self.attack_gate._attack(obs, it.decision, "attack")
+                    with seq:
+                        sent = self.attack_gate._attack(obs, it.decision, "attack")
                 else:                                                  # 0.1.6 C2: the same gate, this tick's key
                     key, iv = self.skill.key()
-                    sent = self.attack_gate._attack(obs, it.decision, "attack", key=key, interval_s=iv)
+                    with seq:
+                        sent = self.attack_gate._attack(obs, it.decision, "attack", key=key, interval_s=iv)
+                sent += seq.note
                 if self.attack_gate.status.attacks == bursts:          # C1: S7 counts from a SENT burst only
                     self.ctl.no_burst()
                 elif self.skill is not None:
                     self.skill.sent(obs, now)
                 if self.attack_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.attack_gate.status.stopped_reason))
+            elif jat:                                    # C3: a refused jump attack sends NOTHING (never the jump or
+                self.engine.release_all(); self.ctl.no_burst()   # the attack alone; K6 fail closed)
+                why = f"jump attack refused: {why}" if why else (self.refused[-1] if self.refused else
+                                                                 "jump attack refused: no farm-loop decision")
+                sent = f"{why} - nothing sent (fail closed)"
             else:
                 before = self.engine.held
                 toks = (it.action or "").split("+")
@@ -532,6 +556,8 @@ class SmartPatrolSession:
         rec["goal"] = (getattr(self.ctl, "goal", None) or (None,))[0]    # F1: the monster goal of a route in progress
         if getattr(self, "skill", None) is not None:                      # 0.1.6 C2: only with a resolved skill
             rec["skill"] = self.skill.note()
+        if getattr(self.ctl, "jattack", None) is not None:                # 0.1.6 C3: only with jump attacks set up
+            rec["jump_attack"] = self.ctl.jattack.take_note()
         if getattr(self, "potion_gate", None) is not None:                # H1: only when potions are configured
             g = self.potion_gate.status
             rec.update(potion=g.potion, hp_potions=g.hp_potions, mp_potions=g.mp_potions,
@@ -553,6 +579,10 @@ class SmartPatrolSession:
                 end["skill"] = self.skill.summary()
             elif getattr(self, "skill_refused", None):                   # m6: a given skill that was not used
                 end["skill_refused"] = self.skill_refused
+            if getattr(self.ctl, "jattack", None) is not None:            # 0.1.6 C3
+                end["jump_attack"] = self.ctl.jattack.summary()
+            elif getattr(self, "jump_refused", None):
+                end["jump_attack_refused"] = self.jump_refused
             self.log.write(json.dumps(end) + "\n")
             self.log.close()
         return self.stopped

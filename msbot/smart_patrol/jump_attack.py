@@ -1,0 +1,374 @@
+"""0.1.6 "Combat & Job Support", package C3 = M6.4 (jump attack in place) + M6.5 (moving jump attack), OFFLINE, phase A
+(C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V016_COMBAT_JOB_SUPPORT_PROPOSAL.md, revision 3: C3 row, R2.2, R2.3).
+LIVE USE IS NOT APPROVED: JUMP_ATTACK_LIVE_APPROVED is False, and on top of it a run authorization must NAME
+CAPABILITY ("jump_attack") - nothing can grant that name today (fail closed). Phase B wires the configuration, the
+readiness text, Keyboard Mapping, the session keys, the release list and a lab-session option; nothing here does.
+
+What a jump attack is: ONE gated sequence inside the farm loop's own attack gate (FarmLoop._attack, the ONLY attack path;
+its rules - facing turn first, interval, max turn taps, max bursts per target, the observation-after-the-last-key rule -
+are unchanged). When the gate presses its attack key (the basic attack or the C2 skill key it chose: never a specific
+skill), the press is preceded, in the same call, by the jump part:
+  in_place  (M6.4)  the jump pulse (the fixed jump key, Alt), then the attack pulse;
+  advance   (M6.5)  the walk key toward the target held (kept, never re-pressed, when the approach already holds it),
+                    the jump pulse, the attack pulse, then every key released;
+  retreat   (M6.5)  the walk key AWAY from the target held, the jump pulse, that key released, one turn tap toward the
+                    target in the air (the gate's own turn_tap_s), the attack pulse.
+A gate call that only turns, waits or refuses sends no jump. If the jump (or the retreat's turn) is not sent, the attack
+is not sent either (no burst). The keys are the session's own (the jump key, the two walk keys, the attack key the gate
+presses), each checked against the session's key list; the existing InputEngine pulse / hold_set / release only - no new
+input primitive. The jump obeys the executor's existing jump rate limit (jump_every_s).
+
+When (PROVISIONAL, kept simple, documented): an enabled kind is used whenever its conditions hold, else the decision is
+unchanged (the standing attack / the approach walk):
+  retreat   the planner's ATTACK on a target within CONTACT_PX, and this tick's attack range still reaches it from the
+            landing spot (|dx| + measured speed x the airtime, in screen px) - in practice a long-range attack only;
+  in_place  the planner's ATTACK, the character at rest (marker still in both axes: a jump while still gliding would
+            carry the glide through the airtime);
+  advance   the planner's APPROACH to a target at most the measured speed x ADVANCE_S (screen px) beyond this tick's
+            attack range, within the attack height band, on a FRESH monster list (S6 + S7, the planner observation's
+            monsters_fresh: the burst then has K1 case A evidence, never a cached list): the approach becomes an attack
+            decision (S7 mark, sightings and the planner's engagement memory as for its own ATTACK).
+Every kind needs (Controller state, this tick): RECOGNIZED, product mode, patrol (FARM) with no recovery episode, a
+GENUINE platform reading of the current platform (no stance-held, carried or 'between surfaces' reading), a trusted
+height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack still landing, and:
+  end margin  in place: the speed-aware turn margin (D72, Controller._turn_margin) on BOTH sides of the reading;
+              moving:   the turn margin + measured speed x (AIR_S + AIR_MARGIN_S + the frame's age) on BOTH sides. A
+              moving kind needs a MEASURED walking speed (max of Controller.walk_speed / walk_speed_steady, never
+              assumed); with none it is not used;
+  overhead    no floor of another platform between the current floor and RISE_X x the measured jump rise over the
+              same interval (one-way platforms are passed while rising and landed on while descending);
+  keys        a walk key the sequence presses anew (the advance's when not already held, both of the retreat's) only if
+              the bot's last walk (Controller._last_walk) and the gate's last turn tap are KEY_GAP_S old: Cosmic's
+              double-tap movement skill (owner 2026-12-11) must not be triggered by a re-press.
+Landing (verified, never assumed): after a jump is sent the jump attack is pending. FARM ticks on the same platform
+within AIR_S give no key (WAIT 'landing'; the policy reads them as 'jump air': the potion rows refuse there);
+airborne ticks read off the platform and pause through the existing pipeline (no key). The first FARM tick on the
+SAME platform after AIR_S - three consecutive genuine platform readings (Controller._confirm) - verifies the landing; a landing on another platform goes through the EXISTING S4 path
+(Controller._displaced: re-plan from there) and is counted as 'landed elsewhere', never verified. No new recovery path.
+Policy: the row 'jump_attack' (policy.permit): RECOGNIZED, combat profile, patrol, read on a verified platform, and this
+tick's jump attack decided with its room (Activity.jump_room). Never LOCATED / MISSING, on a rope, in a jump leg, in a
+recovery episode or paused (airborne). The session re-checks the live constant, the named authorization, the decided
+plan and the keys at execution (defence in depth): any refusal sends NOTHING (never the jump or the attack alone).
+Every number marked PROVISIONAL is an assumption, never a measurement of this character; [M] marks measured values."""
+import logging
+from dataclasses import dataclass, replace
+
+from ..farm.input import PulseResult
+from ..farm.planner import OVERLAP_PX, Decision, State
+from . import jumps as JM
+from . import policy as P
+
+log = logging.getLogger("msbot.smart_patrol")
+
+JUMP_ATTACK_LIVE_APPROVED = False   # jump attacks in Smart Patrol's gated attack: NOT approved (owner, later)
+CAPABILITY = "jump_attack"          # the run authorization's name (none can name it yet)
+ACTION = "jump_attack"              # the Intent action of a decided jump attack (the executor's own route)
+KINDS = ("in_place", "advance", "retreat")
+
+AIR_S = 2 * JM.APEX_S               # [M] airtime of the jump: apex 0.27-0.30 s measured live (Step 0, FSoE, one
+#                                     character, no jump buff) -> 0.56 s up and down to the same floor
+AIR_MARGIN_S = 0.25                 # PROVISIONAL: added to the airtime for the end margin - jump-raising buffs (Haste on
+#                                     the lab character) lengthen the airtime by an UNMEASURED amount, plus landing latency
+ADVANCE_S = 0.4                     # PROVISIONAL: the advance's extra reach is the measured speed x this (screen px) -
+#                                     ONE character's Lucky Seven observation ([M], proposal R2.2): the stars leave about
+#                                     0.4 s after the press, while a walking jump keeps the walking speed ([M], Step 0)
+CONTACT_PX = OVERLAP_PX             # PROVISIONAL: 'contact' = the planner's overlap (15 screen px: a monster this close
+#                                     counts on either side); not measured as a damage distance
+RISE_X = 1.5                        # PROVISIONAL: other floors within this x the measured rise above the current floor
+#                                     block a jump attack (jump buffs raise the jump by an unmeasured amount)
+KEY_GAP_S = 0.5                     # PROVISIONAL: a walk key is pressed anew only this long after the last walk / turn
+#                                     tap (2.5 x session_checks.DOUBLE_TAP_S; Cosmic's double-tap window is unmeasured)
+
+
+def live():
+    """the live lock, read where it is used (tests patch the module constant)."""
+    return bool(JUMP_ATTACK_LIVE_APPROVED)
+
+
+def authorized(authorize):
+    """(ok, why) of the run authorization BY NAME (assembly._authorized: only an explicit (True, ...) allows)."""
+    from .assembly import _authorized
+    return _authorized(authorize, CAPABILITY)
+
+
+def _walk_keys(ex):
+    return {"left": ex.key_left, "right": ex.key_right}
+
+
+def refusal(ex, gate):
+    """why the requested jump attacks (ExecConfig.jump_attack) are NOT set up in a session, or None (all of: a combat
+    session with the attack gate, known kinds, the live constant, the named authorization, the gate turning with the
+    walk keys, and the jump, walk and attack keys in the session's key list)."""
+    kinds = tuple(ex.jump_attack or ())
+    bad = [k for k in kinds if k not in KINDS]
+    if bad:
+        return f"unknown jump attack kinds {bad}"
+    if not ex.allow_attack or gate is None:
+        return "not a combat session (no attack gate)"
+    if not live():
+        return "JUMP_ATTACK_LIVE_APPROVED is False"
+    ok, why = authorized(ex.authorize)
+    if not ok:
+        return why
+    gc = getattr(gate, "cfg", None)
+    if gc is None or not hasattr(gate, "engine") or (gc.key_left, gc.key_right) != (ex.key_left, ex.key_right):
+        return "the attack gate does not turn with the session's walk keys"
+    need = [ex.key_jump, ex.key_left, ex.key_right, gc.key_attack]
+    missing = sorted({k for k in need if k not in tuple(ex.session_keys or ())})
+    if missing:
+        return f"keys {missing} are not this session's keys"
+    return None
+
+
+def refused(ses, it):
+    """defence in depth at execution (the session, before the gate): why THIS jump attack must not go out, or None."""
+    ja = getattr(ses.ctl, "jattack", None)
+    if ja is None:
+        return "jump attacks are not set up in this session"
+    if not live():
+        return "JUMP_ATTACK_LIVE_APPROVED is False"
+    ok, why = authorized(ses.ex.cfg.authorize)
+    if not ok:
+        return why
+    if not ja.ready(it):
+        return "no jump attack was decided on this tick"
+    if ses.attack_gate is None or getattr(it, "decision", None) is None:
+        return "no farm-loop decision"
+    return None
+
+
+@dataclass(frozen=True)
+class Plan:
+    kind: str                     # in_place | advance | retreat
+    toward: str                   # the target's side: 'left' | 'right'
+    away: str                     # the other side
+    decision: object              # the Decision the Intent carries (identity: this tick's plan only)
+    t: float
+
+
+class JumpAttacks:
+    """the controller's side, one per session (set by the session only when refusal() is None)."""
+
+    def __init__(self, kinds, scale):
+        self.kinds, self.scale = tuple(kinds), float(scale)
+        self.counts = {k: {"decided": 0, "jumped": 0, "bursts": 0} for k in self.kinds}
+        self.landed, self.elsewhere = 0, 0
+        self.reset()
+
+    def reset(self):
+        self.plan = None; self.pending = None; self._note = None   # pending: (kind, platform, t of the jump)
+        self._wait = None                                           # the reason of this tick's landing WAIT
+
+    # ------------------------------------------------------------------------------------------------- decision
+    def decide(self, ctl, d, obs, loc, now):
+        """Controller._farm, after the planner: the landing of a pending jump attack, then this tick's choice. obs is the
+        planner's observation (its monsters_fresh). Returns the decision to act on: d unchanged, a WAIT while landing,
+        or a jump attack decision (action ACTION)."""
+        self.plan, self._wait = None, None
+        if self.pending is not None:
+            kind, p0, t0 = self.pending
+            if ctl.platform != p0:            # S4 already re-planned from there (Controller._displaced): never verified
+                self.pending, self.elsewhere = None, self.elsewhere + 1
+                self._note = (f"{kind} jump attack from platform {p0}: landed on platform {ctl.platform} - displaced, "
+                              f"re-planned (not verified)")
+            elif now - t0 < AIR_S:
+                self._wait = f"jump attack: landing ({now - t0:.2f} of {AIR_S:.2f} s airtime) - no key"
+                return Decision(State.WAIT, self._wait, frame_id=d.frame_id, obs_t=d.obs_t)
+            else:
+                self.pending, self.landed = None, self.landed + 1
+                self._note = f"{kind} jump attack: landing verified on platform {p0} ({now - t0:.2f} s after the jump)"
+        kind = self._choose(ctl, d, obs, loc, now)
+        if kind is None:
+            return d
+        self.counts[kind]["decided"] += 1
+        if kind == "advance":                 # the approach becomes an attack: the planner's memory as for its ATTACK
+            ctl.planner.last_attack_t, ctl.planner.engaged_dir = now, d.direction
+            d = replace(d, state=State.ATTACK, reason=f"{d.reason}: jump attack advancing", action=ACTION)
+        else:
+            d = replace(d, action=ACTION)     # the reason stays the planner's (K1 case B reads it)
+        away = "left" if d.direction == "right" else "right"
+        self.plan = Plan(kind, d.direction, away, d, now)
+        return d
+
+    def _choose(self, ctl, d, obs, loc, now):
+        if d.state not in (State.ATTACK, State.APPROACH) or d.target is None or d.direction not in ("left", "right"):
+            return None
+        if not (ctl.snap.identity == P.RECOGNIZED and ctl._product() and ctl.mode == "FARM" and ctl.episode is None
+                and ctl.leg is None and ctl.jleg is None and ctl.platform is not None and ctl.height_trusted
+                and loc.status == "PLATFORM" and loc.platform == ctl.platform and not loc.reason and loc.x is not None
+                and obs is not None and obs.player is not None and obs.marker is not None):
+            return None
+        age = max(0.0, now - obs.t)
+        if age > ctl.farm_cfg.max_obs_age_s:
+            return None
+        c, x = ctl.planner.cfg, loc.x
+        a, b = ctl._span(ctl.platform, x)
+        room = min(x - a, b - x)
+        turn = ctl._turn_margin()
+        v = max(ctl.walk_speed, ctl.walk_speed_steady)                     # measured, never assumed
+        move = turn + v * (AIR_S + AIR_MARGIN_S + age)
+        moving = v > 0 and room >= move and self.clear(ctl, x, move)
+        rested = ctl._last_walk is None or now - ctl._last_walk[1] >= KEY_GAP_S
+        if d.state == State.ATTACK:
+            if ("retreat" in self.kinds and moving and rested and abs(d.dx) <= CONTACT_PX
+                    and abs(d.dx) + v * (AIR_S + AIR_MARGIN_S) * self.scale <= c.attack_range_px):
+                return "retreat"
+            if "in_place" in self.kinds and ctl._marker_still() and room >= turn and self.clear(ctl, x, turn):
+                return "in_place"
+            return None
+        dy = abs(d.target.feet_y - obs.player.feet_y)
+        if ("advance" in self.kinds and moving and obs.monsters_fresh is True and dy <= c.attack_dy_px
+                and abs(d.dx) <= c.attack_range_px + v * ADVANCE_S * self.scale
+                and (ctl._prev_walk == d.direction or rested)):
+            return "advance"
+        return None
+
+    @staticmethod
+    def clear(ctl, x, half):
+        """no floor of another platform between the current floor and RISE_X x the measured rise, over x +- half."""
+        w, p = ctl.world, ctl.platform
+        y0 = w.surface_y(p, x)
+        top, lo, hi = y0 - RISE_X * ctl.jump_px, x - half, x + half
+        for q, segs in w.segs.items():
+            if q == p:
+                continue
+            for sa, ya, sb, yb in segs:
+                l, r = max(sa, lo), min(sb, hi)
+                if l > r:
+                    continue
+                ys = [ya + (yb - ya) * ((u - sa) / (sb - sa) if sb > sa else 0.0) for u in (l, r)]
+                if min(ys) < y0 - 0.05 and max(ys) > top:
+                    return False
+        return True
+
+    def ready(self, it):
+        """THIS tick's decided jump attack (the Intent carries the plan's own Decision object)."""
+        return (self.plan is not None and it is not None and it.action == ACTION
+                and getattr(it, "decision", None) is self.plan.decision)
+
+    def landing(self, it):
+        """a patrol tick inside a jump attack's airtime: the Intent is the landing WAIT decide() returned on this tick
+        (no key). Controller.activity reads it as 'jump air', so the potion rows refuse there (as P-12's jump legs: never
+        after the press)."""
+        return (self.pending is not None and it is not None and it.state == "WAIT" and self._wait is not None
+                and it.reason == self._wait)
+
+    # ------------------------------------------------------------------------------------------------ execution
+    def sent(self, plan, jumped, burst, platform, now):
+        """the sequence's result: a sent jump makes its landing pending on `platform` (also without a burst)."""
+        if jumped:
+            self.counts[plan.kind]["jumped"] += 1
+            self.pending = (plan.kind, platform, now)
+        if burst:
+            self.counts[plan.kind]["bursts"] += 1
+
+    def take_note(self):
+        n, self._note = self._note, None
+        return n
+
+    def summary(self):
+        return {"kinds": list(self.kinds), "counts": self.counts, "landed": self.landed, "landed_elsewhere": self.elsewhere,
+                "pending": None if self.pending is None else self.pending[0]}
+
+
+class Sequence:
+    """the session's side of ONE attack-gate call: a no-op unless this tick's Intent is a ready jump attack. prepare()
+    replaces the gate route's release_all (the advance keeps its held walk key: no re-press); inside `with`, the gate's
+    engine is wrapped for that one call, so its attack pulse becomes the sequence; turn taps and refusals pass through."""
+
+    def __init__(self, ses, it):
+        self.ses = ses
+        ja = getattr(ses.ctl, "jattack", None)
+        self.plan = ja.plan if ja is not None and it is not None and it.action == ACTION and ja.ready(it) else None
+        self.note, self.jumped, self.burst, self.done, self._eng = "", False, False, False, None
+
+    def _walk(self, side):
+        return _walk_keys(self.ses.ex.cfg)[side]
+
+    def prepare(self):
+        e, p = self.ses.engine, self.plan
+        if p is not None and p.kind == "advance" and self._walk(p.toward) in e.held:
+            e.hold_set({self._walk(p.toward)}, self.ses.ex.cfg.lease_s)    # the approach's walk runs on (no re-press)
+        else:
+            e.release_all()                                                 # no walking key during a turn tap / burst
+
+    def __enter__(self):
+        if self.plan is not None:
+            g = self.ses.attack_gate
+            self._eng = g.engine
+            g.engine = _GateEngine(self, self._eng)
+        return self
+
+    def __exit__(self, *exc):
+        if self._eng is not None:
+            self.ses.attack_gate.engine, self._eng = self._eng, None        # the gate's own engine again, always
+            if self.jumped or self.burst:
+                self.ses.ctl.jattack.sent(self.plan, self.jumped, self.burst, self.ses.ctl.platform, self.ses.clock())
+        return False
+
+    def _fresh(self, key, now):
+        """a walk key may be pressed anew: the bot's last walk and the gate's last turn tap are KEY_GAP_S old."""
+        ctl, g = self.ses.ctl, self.ses.attack_gate
+        w = getattr(ctl, "_last_walk", None)
+        if w is not None and now - w[1] < KEY_GAP_S:
+            return False
+        tt, td = getattr(g, "_turn_t", None), getattr(g, "_turn_dir", None)
+        return not (tt is not None and td in ("left", "right") and self._walk(td) == key and now - tt < KEY_GAP_S)
+
+    def run(self, eng, key, seconds):
+        """the sequence in place of the gate's attack pulse; returns the attack pulse's result (or a refusal)."""
+        ses, p = self.ses, self.plan
+        ex, keys, now = ses.ex, tuple(ses.ex.cfg.session_keys or ()), ses.clock()
+        c = ex.cfg
+        first = (self._walk(p.toward) if p.kind == "advance" else self._walk(p.away) if p.kind == "retreat" else None)
+        turn = self._walk(p.toward) if p.kind == "retreat" else None
+
+        def no(why):
+            eng.release_all()
+            self.note = f"; jump attack {p.kind}: {why} - no burst"
+            return PulseResult(False, f"jump attack refused ({why})", key)
+        if key not in keys:
+            return no(f"attack key {key!r} is not one of this session's keys")
+        if now - ex.last_jump < c.jump_every_s:
+            return no("jump rate-limited")
+        for k in (first, turn):
+            if k is not None and k not in eng.held and not self._fresh(k, now):
+                return no(f"{k!r} pressed again within {KEY_GAP_S:.2f} s (double-tap movement skill risk)")
+        if first is not None:
+            r = eng.hold_set({first}, c.lease_s)
+            if not r.sent:
+                return no(f"{first!r} not held ({r.reason})")
+        j = eng.pulse(c.key_jump, c.jump_pulse_s)
+        if not j.sent:
+            return no(f"jump not sent ({j.reason})")
+        ex.last_jump, self.jumped = ses.clock(), True
+        steps = [f"{first} held" if first else None, "jump sent"]
+        if turn is not None:
+            eng.release(first)
+            t = eng.pulse(turn, ses.attack_gate.cfg.turn_tap_s)
+            if not t.sent:
+                return no(f"jump sent, turn {turn!r} in the air not sent ({t.reason})")
+            steps.append(f"turn {turn} sent")
+        r = eng.pulse(key, seconds)
+        eng.release_all()
+        self.burst = r.sent
+        self.note = f"; jump attack {p.kind}: " + ", ".join(s for s in steps if s) + f", attack {r.reason}"
+        log.info("jump attack %s: %s", p.kind, self.note)
+        return r
+
+
+class _GateEngine:
+    """the gate's engine for one call: its attack pulse runs the sequence once; everything else is the real engine."""
+
+    def __init__(self, seq, eng):
+        self._seq, self._eng = seq, eng
+
+    def __getattr__(self, name):
+        return getattr(self._eng, name)
+
+    def pulse(self, key, seconds):
+        s = self._seq
+        if s.done or key in _walk_keys(s.ses.ex.cfg).values():       # the gate's turn taps pass through
+            return self._eng.pulse(key, seconds)
+        s.done = True
+        return s.run(self._eng, key, seconds)

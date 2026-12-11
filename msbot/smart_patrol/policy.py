@@ -33,6 +33,10 @@ act is the controller's Activity (Controller.activity): the policy never reads m
             platform (a jump approach: its start platform)
   mp_potion the potion row without recover (0.1.6 C2, M6.3:  no                                  no
             asked only when an MP potion key is configured)
+  jump_attack combat profile, patrol, read on a verified          no                                  no
+            platform, this tick's jump attack decided with its
+            end margin and overhead room (0.1.6 C3, jump_attack.py;
+            asked with the attack row; never climb / jump / recover)
 located_allowed: the P-10 switch, product profile, not latched. M6 (user-approved 2026-12-06): also before the first
 platform (P-10c, was DENY) - there walks only. No key (None) is never refused. First version = the d04cf2f decisions.
 The session asks its rows on the FINAL intent (after any filtering) and logs each refusal's reason (asked, the row's
@@ -45,7 +49,8 @@ RECOGNIZED, LOCATED, MISSING = "RECOGNIZED", "LOCATED", "MISSING"
 POTION_PHASES = ("patrol", "travel", "recover", "jump approach")
 MP_POTION_PHASES = ("patrol", "travel", "jump approach")   # 0.1.6 C2 (M6.3): an MP potion never in a recovery episode
 ROWS = {"left": "walk", "right": "walk", "up": "vertical", "down": "vertical", "jump": "jump", "jump_up": "jump",
-        "tap_left": "tap", "tap_right": "tap", "attack": "attack", "potion": "potion", "mp_potion": "mp_potion"}
+        "tap_left": "tap", "tap_right": "tap", "attack": "attack", "potion": "potion", "mp_potion": "mp_potion",
+        "jump_attack": "jump attack"}
 
 
 @dataclass
@@ -67,6 +72,8 @@ class Activity:
     product: bool = False         # profile: product (recovery, no strict validation); False = strict
     located_walk: bool = False    # profile: the P-10 switch (smart patrol enabled)
     combat: bool = False          # profile: attacks authorised in this session; False = movement-only
+    jump_room: bool = False       # 0.1.6 C3: this tick's Intent is the jump attack the controller decided, with its end
+    #                               margin and overhead room (jump_attack.JumpAttacks.ready); False without jump attacks
 
 
 def snapshot(obs, located=False):
@@ -109,6 +116,11 @@ def permit(snap, action, act):
         return False, f"MP potion refused: {act.phase}" + ("" if act.on_platform else ", not read on a platform")
     if "attack" in toks and not act.combat:
         return False, "attack refused: movement-only profile"
+    if "jump_attack" in toks and not (len(toks) == 1 and act.combat and act.phase == "patrol" and act.on_platform
+                                      and act.verified and act.jump_room):
+        return False, (f"jump attack refused: {act.phase}" + ("" if act.combat else ", movement-only profile")
+                       + ("" if act.on_platform and act.verified else ", not read on a verified platform")
+                       + ("" if act.jump_room else ", no jump attack decided with its room on this tick"))
     return True, ""
 
 
