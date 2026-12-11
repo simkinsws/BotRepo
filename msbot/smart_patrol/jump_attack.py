@@ -33,8 +33,11 @@ When (PROVISIONAL, kept simple, documented): an enabled kind is used whenever it
 unchanged (the standing attack / the approach walk):
   retreat   the planner's ATTACK on a target within CONTACT_PX whose side is KNOWN from the observation (dx != 0; review
             F6: on overlap the planner's direction is the facing, so the retreat's sides come from dx, never from the
-            facing), and this tick's attack range still reaches it from the landing spot (|dx| + measured speed x the
-            airtime, in screen px) - in practice a long-range attack only;
+            facing) AND agrees with the planner's direction (review N1: a monster BEHIND the character never retreats
+            - the gate records the decision's direction as its burst direction, so a disagreeing retreat would leave
+            it believing the character faces the wrong way: a spurious turn tap after landing), and this tick's attack
+            range still reaches it from the landing spot (|dx| + measured speed x the airtime, in screen px) - in
+            practice a long-range attack only;
   in_place  the planner's ATTACK, the character at rest (marker still in both axes: a jump while still gliding would
             carry the glide through the airtime);
   advance   the planner's APPROACH to a target at most the measured speed x ADVANCE_S (screen px) beyond this tick's
@@ -282,7 +285,8 @@ class JumpAttacks:
         moving = v > 0 and room >= move and self.clear(ctl, x, move)
         rested = ctl._last_walk is None or now - ctl._last_walk[1] >= KEY_GAP_S
         if d.state == State.ATTACK:
-            if ("retreat" in self.kinds and moving and rested and 0 < abs(d.dx) <= CONTACT_PX   # F6: a known side
+            if ("retreat" in self.kinds and moving and rested and 0 < abs(d.dx) <= CONTACT_PX   # F6: a known side,
+                    and (d.dx > 0) == (d.direction == "right")                      # N1: the planner's (in front)
                     and abs(d.dx) + v * (AIR_S + AIR_MARGIN_S) * self.scale <= c.attack_range_px):
                 return "retreat"
             if "in_place" in self.kinds and ctl._marker_still() and room >= turn and self.clear(ctl, x, turn):

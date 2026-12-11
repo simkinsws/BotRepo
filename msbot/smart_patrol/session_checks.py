@@ -655,9 +655,9 @@ def _keys(r):
 
 def _act(r):
     """the decision's action read as the controller reads it (tap_left = left, jump_up = jump + up; 0.1.6 C3:
-    jump_attack = jump + attack, its DECIDED keys - since the C3 review (F7) the controller's Step 2 cause comes only
-    from a SENT jump (jump_attack.JumpAttacks.sent), while this offline reading also counts a refused one: known,
-    documented in poc_out/v016_c3/README.txt)."""
+    jump_attack = jump + attack, its DECIDED keys: I1 / I2 read them, the safe side; the I3 'jump attack' exception and
+    the cause marker count its jump only when the row's note shows it was SENT - review N2, as the controller's Step 2
+    cause since F7, jump_attack.JumpAttacks.sent)."""
     return set(str(r.get("action") or "").replace("tap_", "").replace("jump_up", "jump+up").replace(
         "jump_attack", "jump+attack").split("+")) - {""}
 
@@ -769,9 +769,12 @@ def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
             if raw - _WALK - ({"down"} if rung_c else set()):
                 v["I2"].append((t, f"keys {sorted(raw)} while not recognized: {st} {why[:80]}"))
         vert = keys & _VERTICAL
+        unsent = (r.get("action") == "jump_attack"                      # 0.1.6 C3 (review N2): a decided jump attack
+                  and "jump" not in (jump_attack_downs(sent) or (None, []))[1])   # whose jump never went out
         if vert and st not in _LEG:                                                         # I3
             if vert == {"jump"} and not tag and _jump_attack_row(r):   # 0.1.6 C3: its jump, judged by its own row
-                ex.setdefault("jump attack", []).append(t)             # (listed only when one occurred)
+                if not unsent:                                          # (only a SENT jump; listed only when one
+                    ex.setdefault("jump attack", []).append(t)          # occurred)
             elif tag:                                                   # the rung's start: judged once
                 rk, bad, name = rung["keys"], [], None
                 s = ticks[i - 1].get("stance") if i else None
@@ -834,7 +837,7 @@ def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
             run0 = i if run[1] == 1 else run0                           # the run's FIRST row (controller _run_t)
             if run[1] >= confirm_frames:
                 sure[run[0]] = run0
-        if keys & _VERTICAL:
+        if keys & (_VERTICAL - ({"jump"} if unsent else set())):       # C3 (N2): an unsent jump is no cause
             cause = i
     if any("episode" in r for r in ticks):
         v["I5"] = _episodes(ticks, end, probe_cycles)[1]
