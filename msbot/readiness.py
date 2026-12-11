@@ -71,6 +71,17 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                never blocking.
   cap_native      the self-test (native_test): "checked at Start" until the process's native matcher has run its
                   start-up self-test (R-B8 load: the Start, or the run's preparation); then its real result.
+  combat_skill    optional     0.1.6 C1 (M6.1): INFORMATIONAL ONLY, never blocking (optional: never in "blocking", and no
+                               consumer of the report - the wizard's step / first-run / Finish rules, the Dashboard's
+                               readiness line and capability rows - reads it). In the report ONLY when keys_root is given
+                               and a combat skill is switched on (combat.json) or its setting cannot be read; last, after
+                               the capability rows, so every other item keeps its place. Read through combat_config
+                               (the saved skill, its Keyboard Mapping key, its range with the source label). Switched on
+                               and on exactly one free key the bot can press: unavailable ("this version does not use it
+                               yet": nothing presses it in this version). Any problem (D-7: several keys, no key, a key
+                               the bot cannot press or one with another job, an unknown id, not a combat skill, unreadable
+                               keys or setting): action_required, fix "keys" for a key problem, else None. A check that
+                               fails: not_verified. Never raises.
 """
 import logging
 import time
@@ -684,6 +695,49 @@ def _caps(request, resolved, items, native_fault, native_test=None):
     return out
 
 
+COMBAT_SKILL = "combat_skill"
+COMBAT_SKILL_LABEL = "Combat skill"
+COMBAT_SKILL_UNCHECKED = "Your combat skill setting could not be checked. The bot attacks with your Attack key."
+
+
+def combat_skill(data_root):
+    """The optional, informational combat_skill item (module docstring), or None. data_root None: not checked."""
+    if data_root is None:
+        return None
+    from . import character_keys as CK
+    from . import combat_config as CC
+    from . import combat_profile as CP
+    cfg, note = CC.read(data_root)                      # never raises
+    if note is None and not (cfg.enabled and cfg.skill):
+        return None
+    if note is not None:
+        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, ACTION, note, "combat.json: not usable", None)
+    try:
+        cat = CK.catalog()
+        _, _, look, rng, mp = CC.status(data_root, CP.profile(), cat, CK.layout().codes)
+    except Exception:
+        log.exception("readiness: the combat skill could not be checked")
+        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, NOT_VERIFIED, COMBAT_SKILL_UNCHECKED,
+                     f"combat.json: {cfg.skill} on", None)
+    evidence = (f"combat.json: {cfg.skill} on, passive level {cfg.passive_level}; Keyboard Mapping: "
+                f"{', '.join(look.codes) or 'no key'}; range {rng.text if rng else 'unknown'}"
+                f"{' - ' + rng.note if rng and rng.note else ''}; MP potion key: {mp.text}")
+    if look.state == CC.OK:
+        return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, UNAVAILABLE, look.text, evidence, None)
+    return _item(COMBAT_SKILL, COMBAT_SKILL_LABEL, OPTIONAL, ACTION, look.text, evidence,
+                 "keys" if look.state in CC.KEY_STATES else None)
+
+
+def _combat_skill(data_root):
+    """combat_skill, never raising (an informational line is no reason to refuse a Start: a failing evaluate refuses
+    it, farm_panel._sp_not_ready)."""
+    try:
+        return combat_skill(data_root)
+    except Exception:
+        log.exception("readiness: the combat skill line failed (left out)")
+        return None
+
+
 def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
              map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
              native_fault=None, monster_catalog=None, map_error=None, keys_root=None, game_input=None,
@@ -740,6 +794,9 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
               _with_advisory(_keys(resolved, unreadable, bool(map_id) and not map_geometry), keys_root),
               _monster_data(map_id if map_geometry else None, combat, rb8, index)]
     items += _caps(request, resolved, items, native_fault, native_test)
+    cs = _combat_skill(keys_root)                       # 0.1.6 C1: optional and informational, last
+    if cs is not None:
+        items.append(cs)
     blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] in (ACTION, UNAVAILABLE)]
     return {"items": items, "start_ok": not blocking, "blocking": blocking}
 
