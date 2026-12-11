@@ -64,16 +64,14 @@ def detect(image, center_x, rows, half_window=24, min_run=MIN_RUN):
     return None if best is None else best[1]
 
 
-# TOP ENTRY (standing above a rope, about to climb down) - criteria kept separate from the general detect():
-# 1) the coarse centre (marker + registration offset, x scale) is uncertain by the marker quantization (0.5 minimap
-#    px) plus the registration x ambiguity (observed up to 2 minimap px; offsets 0 and 2 both occur), so the search
-#    must cover that whole range instead of the general +-24 px (live runs 2026-11-29: the real rope lay ~30 px from
-#    the coarse centre and a scenery edge inside the narrow window was returned);
-# 2) seen from its top, a rope hangs through the band below the floor as ONE continuous line; scenery / cliff
-#    texture edges are short. The edge pair must therefore be continuous over at least TOP_RUN_FRACTION of the band.
-# Both are physical / measurement arguments, not map-specific values. Bottom entries keep the general criteria.
-TOP_COARSE_UNCERTAINTY_MINIMAP_PX = 2.5
-TOP_RUN_FRACTION = 0.5
+# ONE CLIMBABLE RULE (v016 N-b, 2026-12-11; poc_readiness/CLIMBABLE_ENTRY_SIMPLIFICATION.md 2.1 / 2.2): up and down
+# entries use the same frozen edge-pair test (detect(): EDGE_T, MIN_V, MIN_RUN, WIDTHS unchanged); the direction only
+# chooses the rows - above the head, or TOP_ROWS below the feet. The down-only special case is removed (a pair
+# continuous over half of the band and its own fixed window: it never saw a ladder top, a leafy vine or a top under a
+# platform). A reading is a HINT only: searched inside the controller's held-target uncertainty (Leg.window), it may
+# choose where the first press is made; it never gates an entry and never counts as a traversal.
+TOP_COARSE_UNCERTAINTY_MINIMAP_PX = 2.5    # the bare coarse prior's uncertainty: marker quantization (0.5) + the
+#                                            registration x ambiguity (observed up to 2 minimap px)
 TOP_ROWS = (32, 130)                       # band below the character's feet (client px), as before
 
 
@@ -85,23 +83,15 @@ def screen_x(player):
     return player.x if b is None else b
 
 
-def top_entry_hit(image, obs, offset, leg, scale):
-    """Top entry with the frozen rope criteria. The search half-width is the coarse uncertainty, or the leg's own narrower
-    window when the controller has a self-calibrated estimate (Leg.window, minimap px). 2026-11-30: the ladder rule of
-    d93ffcc was removed - it relied on one ladder sprite and paired tree-bark texture on a second map (O5)."""
-    player = obs.player
-    center = screen_x(player) + (leg.x + offset[0] - obs.marker[0]) * scale
-    a, b = player.feet_y + TOP_ROWS[0], player.feet_y + TOP_ROWS[1]
-    rows = int(min(image.shape[0], b) - max(0, a))
-    half = (getattr(leg, "window", None) or TOP_COARSE_UNCERTAINTY_MINIMAP_PX) * scale
-    return detect(image, center, [(a, b)], half_window=half, min_run=max(MIN_RUN, int(TOP_RUN_FRACTION * rows)))
-
-
 def entry_hit(image, obs, offset, leg, scale):
-    """Inspect the current frame at the planned rope entrance. Coordinates are client pixels."""
-    if leg.direction == "down":
-        return top_entry_hit(image, obs, offset, leg, scale)
+    """Inspect the current frame at the planned rope entrance (client pixels): ONE rule, rows by direction. The search
+    half-width is the leg's window (minimap px: the controller's held-target uncertainty); without one, a down entry
+    searches the coarse prior's uncertainty and an up entry detect()'s own +-24 px (both as before)."""
     player = obs.player
     center = screen_x(player) + (leg.x + offset[0] - obs.marker[0]) * scale
-    rows = [(player.box[1] - 150, player.box[1] - 4)]
-    return detect(image, center, rows)
+    w = getattr(leg, "window", None)
+    if leg.direction == "down":
+        rows, w = [(player.feet_y + TOP_ROWS[0], player.feet_y + TOP_ROWS[1])], w or TOP_COARSE_UNCERTAINTY_MINIMAP_PX
+    else:
+        rows = [(player.box[1] - 150, player.box[1] - 4)]
+    return detect(image, center, rows) if w is None else detect(image, center, rows, half_window=w * scale)
