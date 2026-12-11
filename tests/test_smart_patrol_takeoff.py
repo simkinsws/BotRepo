@@ -69,9 +69,17 @@ class TestFromRest(TakeOff):
 
     def test_each_leg_starts_without_direction_changes(self):
         self.start()
-        self.c.flips, self.c.last_tap = 5, "tap_left"
+        self.c.flips, self.c.last_tap, self.c.walk = 5, "tap_left", ("right", 40.0, 0.0)
         self.c._begin_jump(self.e, 0, L(40.0), 2.0, self.e.x)
-        self.assertEqual((self.c.flips, self.c.last_tap), (0, None))
+        self.assertEqual((self.c.flips, self.c.last_tap, self.c.walk), (0, None, None))   # (walk clock: review m-4)
+
+    def test_a_retry_starts_a_new_walk_clock(self):
+        """review m-4: a walk before the leg (or before a retry) never counts as 'walking does not move'."""
+        self.start()
+        self.c.walk = ("right", 40.0, 0.0)
+        self.c._jump_attempt_failed("jump leg 0 -> 9: test", 5.0)
+        self.assertIsNone(self.c.walk)
+        self.assertEqual(self.tick(40.0, now=5.1).action, "right")
 
 
 class TestWindow(TakeOff):

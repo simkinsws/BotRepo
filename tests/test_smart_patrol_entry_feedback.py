@@ -1,11 +1,14 @@
 """v016 N-a, navigation cycle 2 (2026-12-11): DOWN ENTRY BY FEEDBACK (poc_readiness/CLIMBABLE_ENTRY_SIMPLIFICATION.md
 3a). A missed down press is retried only from a DIFFERENT spot, at most 3 presses per visit, each from rest and inside the
-platform-end bound; then the existing abandon. With a screen reading of the rope now and at every missed press the spot
-is judged on screen (M1b's retry rule unchanged: nearer the centre than each miss, or across it); otherwise by marker
-cell (the held target's cell, then both neighbouring cells: with the game's grab window of about +-10 world px, +-0.6
-minimap px, source-based, they cover a position error up to about 1.6 minimap px). Measured case: 0.1.5 session
+platform-end bound (a cell it refuses: the other neighbour first); then the existing abandon. With a screen reading of
+the rope now and at every missed press the spot is judged on screen (M1b's retry rule unchanged: nearer the centre than
+each miss, or across it); otherwise by map cell (marker - registration offset; the held target's cell, then both
+neighbouring cells: with the game's grab window of about +-10 world px, +-0.6 minimap px, source-based, they cover a
+position error up to about 1.6 minimap px). Product mode only: strict validation keeps 0.1.5's one retry. Measured case:
+0.1.5 session
 2026-12-11 14:08, rope 6 down - two presses from the same marker cell 38.5 without a reading, then abandoned.
 SIMULATED (tests/m1b_align_harness.py: the real Controller and rope detector on rendered frames); nothing sends a key."""
+import dataclasses
 import sys
 import unittest
 from pathlib import Path
@@ -25,20 +28,21 @@ def down_legs(mid):
 
 
 class TestNextPressCell(unittest.TestCase):
-    """the rule in isolation, on an FSoE down leg far from both ends of its platform. Spots: (marker cell, screen
-    offset of the rope or None)."""
+    """the rule in isolation, on an FSoE down leg far from both ends of its platform. Spots: (map cell, screen offset
+    of the rope or None); map x = marker x - the registration offset."""
 
     def setUp(self):
         self.leg, _ = max(down_legs(FSOE), key=lambda ls: min(ls[0].x - ls[1][0], ls[1][1] - ls[0].x))
         self.c = H.Run(FSOE, self.leg, 2.0, 0.0, 0).ctl
-        self.t = self.leg.x + 1                                     # the bare prior in marker coordinates (offset 1)
+        self.t = self.leg.x                                         # the bare prior, map coordinates
 
-    def tick(self, mx, tried, rest=True, hint=None):
+    def tick(self, mx, tried, rest=True, hint=None, off=1):
+        """mx: the character's map x; the marker reads mx + off (registration offset off, 1)."""
         c = self.c
         c.attempts, c._tried = len(tried), [t if isinstance(t, tuple) else (t, None) for t in tried]
-        obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
-                                                                        box=(393, 390, 407, 405)), t=11.0)
-        loc = Loc("PLATFORM", platform=self.leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
+        obs = SimpleNamespace(marker=(mx + off, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
+                                                                              box=(393, 390, 407, 405)), t=11.0)
+        loc = Loc("PLATFORM", platform=self.leg.start, x=mx, offset=(off, 1), height=H.HEIGHT)
         with mock.patch.object(c, "_at_rest", return_value=rest):
             return c._travel(obs, loc, 11.0, fine=lambda probe: hint)
 
@@ -61,6 +65,14 @@ class TestNextPressCell(unittest.TestCase):
         self.assertEqual(self.c._next_cell(self.t, m), other)
         self.assertEqual(self.tick(other, [m]).state, "CLIMB")       # pressed there, from rest
         self.assertEqual(self.c._tried, [(m, None), (other, None)])
+
+    def test_a_minimap_scroll_does_not_repeat_a_spot(self):
+        """review m-2: spots are kept in map coordinates - after a scroll of the minimap (offset 1 -> 2) the same map
+        cell reads another marker pixel and is still the missed one."""
+        m = self.cell(0)
+        it = self.tick(m, [m], off=2)
+        self.assertNotEqual(it.state, "CLIMB", it.reason)
+        self.assertTrue(it.action and it.action.startswith("tap_"), it.reason)
 
     def test_after_a_press_without_a_reading_the_cell_decides(self):
         m = self.cell(0)
@@ -103,6 +115,21 @@ class TestNextPressCell(unittest.TestCase):
         self.assertEqual([i.recovered for i in out[:-1]], [None] * (DOWN_PRESSES - 1))
         self.assertEqual(out[-1].recovered, "abandoned")
         self.assertEqual(DOWN_PRESSES, 3)
+
+    def test_strict_validation_keeps_one_retry(self):
+        """review m-1: strict validation (validate_transitions) as 0.1.5 - one retry (2 presses), no cell retry."""
+        c = self.c
+        c.cfg = dataclasses.replace(c.cfg, validate_transitions=True)
+        c.leg, c.attempts, c.mode = self.leg, 0, "CLIMB"
+        it = c._failed(f"did not get onto rope {self.leg.rope}", 12.0)
+        self.assertEqual((it.state, c.attempts), ("TRAVEL", 1))
+        self.assertTrue(it.reason.endswith("lining up again, nearer the centre"), it.reason)   # 0.1.5's wording
+        c.mode = "CLIMB"
+        self.assertNotEqual(c._failed(f"did not get onto rope {self.leg.rope}", 13.0).state, "TRAVEL")
+        c.leg, c.mode = self.leg, "TRAVEL"                         # the leg again (the second miss abandoned it)
+        m = self.cell(0)
+        it = self.tick(m, [m])                                      # no reading at the miss nor now: no cell retry
+        self.assertNotIn("map cell", it.reason)
 
 
 class TestScreenRetry(unittest.TestCase):
@@ -153,8 +180,8 @@ class TestEndBound(unittest.TestCase):
         c = H.Run(FSOE, leg, 0.0, 0.0, 0, v=8.0, cal=cal).ctl
         t = leg.x + 1 + (cal or 0.0)
         m = int(t) + 0.5                                           # the character in the target's own cell, missed
-        c.attempts = 1
-        c._tried = [(m + k, None) for k in (0, 1, 2, 3)]           # every cell to the right tried: the next is left
+        c.attempts, c._refused = 1, []
+        c._tried = [(m - 1 + k, None) for k in (0, 1, 2, 3)]       # (map cells) every cell to the right tried: left
         obs = SimpleNamespace(marker=(m, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
                                                                         box=(393, 390, 407, 405)), t=11.0)
         loc = Loc("PLATFORM", platform=leg.start, x=m - 1, offset=(1, 1), height=H.HEIGHT)
@@ -171,6 +198,30 @@ class TestEndBound(unittest.TestCase):
     def test_room_tap(self):
         it = self.retry(5.0)
         self.assertEqual(it.action, "tap_left", it.reason)
+
+    def test_a_refused_cell_turns_to_the_other_neighbour(self):
+        """review m-3: the nearer neighbour lies toward an end without room for a tap - the other neighbour next, not
+        the abandon; the refused cell is never chosen again in this visit."""
+        leg, _ = max(down_legs(FSOE), key=lambda ls: min(ls[0].x - ls[1][0], ls[1][1] - ls[0].x))
+        c = H.Run(FSOE, leg, 0.0, 0.0, 0, v=8.0).ctl
+        t = leg.x                                                  # the bare prior, map coordinates
+        w = int(t) + 0.5                                           # the character in the target's own cell, missed
+        c.attempts, c._tried, c._refused = 1, [(w, None)], []
+        first = c._next_cell(t, w)
+        side, other = ("left", "right") if first < w else ("right", "left")
+        obs = SimpleNamespace(marker=(w + 1, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
+                                                                            box=(393, 390, 407, 405)), t=11.0)
+        loc = Loc("PLATFORM", platform=leg.start, x=w, offset=(1, 1), height=H.HEIGHT)
+        at = leg.x - (t - w)
+        span = (at - 2.6, at + 30.0) if side == "left" else (at - 30.0, at + 2.6)
+        with mock.patch.object(c, "_at_rest", return_value=True), \
+                mock.patch.object(c.world, "span_at", return_value=span):
+            it = c._travel(obs, loc, 11.0, fine=lambda probe: None)
+            self.assertIsNone(it.recovered, it.reason)
+            self.assertIn("another cell", it.reason)
+            self.assertEqual(c._refused, [first])
+            it = c._travel(obs, loc, 11.1, fine=lambda probe: None)
+            self.assertEqual(it.action, "tap_" + other, it.reason)
 
 
 class TestClosedLoopVisits(unittest.TestCase):
