@@ -76,7 +76,10 @@ def cosmic_scene():
     dy = 580 - y1                                            # the bars' rows inside the 600 px picture
     img = full[:COSMIC_SIZE[1], :COSMIC_SIZE[0]].copy()
     img[y1 + dy:y2 + dy, x1:mx2] = full[y1:y2, x1:mx2]
-    p = S.profile()
+    # INV-78 (owner D-2, 2026-12-11): a fully calibrated Smart Patrol profile has a name tag (readiness: mandatory)
+    from msbot.config import character_key
+    from tests.test_name_tag import name_template
+    p = S.profile().with_template(character_key("name"), name_template())
     vitals = replace(p.vitals, hp_rect=(x1, y1 + dy, x2, y2 + dy), mp_rect=(mx1, my1 + dy, mx2, my2 + dy))
     return img, replace(p, vitals=vitals)
 

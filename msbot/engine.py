@@ -37,6 +37,10 @@ CHAR_FULL_MAX_S = 1.0          # ... skipped on monster-search frames, but never
 PARTIAL_MAX_S = 5.0            # L1: partial-occlusion head tracking only this long after the last DIRECT head match
 MAX_CACHE_S = 0.5              # hard upper bound on the age of a cached monster list
 NAME_WIN_X, NAME_WIN_UP, NAME_WIN_DOWN = 120, 30, 60   # name search window under a directly matched head
+# INV-78: samples per facing for the body position's name offsets (Engine._body). The name step's own 30 (_name_dx)
+# follows attack and jump poses closely; for the position correction a median over 30 was off by up to 16 px in combat,
+# over 90 by at most 2.8 px (poc_out/inv78_calibration/rolling_check.py, two V3 lab videos, two head crops).
+POS_DX_N = 90
 NAME_AGREE_PX = 40           # name-derived and tracked head positions further apart than this: trust the name
 STATS_EVERY_S = 5.0            # MONSTER_STATS / VISION_STATS diagnostic log line period (vision worker)
 VISION_STATS_MAX = 1024        # VISION_STATS: per-frame samples kept per window (30 fps x 5 s = 150): bounded RAM
@@ -113,6 +117,7 @@ class PerceptionEngine:
         self.mon_stats = _new_mon_stats()      # diagnostics only (take_monster_stats); never used for decisions
         self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}   # name - head x, per facing (learned)
         self._name_dy = deque(maxlen=30)                                           # name - feet y (learned)
+        self._pos_dx = {"left": deque(maxlen=POS_DX_N), "right": deque(maxlen=POS_DX_N)}   # INV-78 (_body)
         # D46 option B (Cosmic lab only, read-only Practice): library fallback on KNOWN maps. None = off (Classic).
         self._lab_fallback = None; self.fallback_enabled = True; self._combined = (None, None, None)
         self._last_facing = None
@@ -133,6 +138,7 @@ class PerceptionEngine:
             self._fresh = None; self._head_t = -1e9
             self.scheduler.reset(); self._name_dx = {"left": deque(maxlen=30), "right": deque(maxlen=30)}
             self._name_dy = deque(maxlen=30); self._last_facing = None
+            self._pos_dx = {"left": deque(maxlen=POS_DX_N), "right": deque(maxlen=POS_DX_N)}
             self.coarse_ok, self._mon_runs = True, 0
             self.scale_meter.reset(); self.bar_learner = BarHeightLearner()     # another profile = another map
             self._last_marker = None
@@ -203,6 +209,10 @@ class PerceptionEngine:
         else:
             out["player_source"] = self._source(out)
         pl = out.get("player")
+        if pl is not None:
+            bx, out["body_source"] = self._body(out)
+            if bx is not None:
+                out["player"] = replace(pl, body_x=round(bx, 1))     # identity (x, box, facing) unchanged
         if pl is not None and out.get("player_source") == "head":
             self._head_t = frame.t                       # a DIRECT head match (not tracked, not from the name tag)
         self._last_player = (pl.x, (pl.box[1] + pl.box[3]) / 2, frame.t) if pl is not None else None
@@ -322,6 +332,27 @@ class PerceptionEngine:
         dy = statistics.median(self._name_dy)
         return {f: (statistics.median(d), dy) for f, d in self._name_dx.items() if len(d) >= 3}
 
+    def _body(self, out):
+        """INV-78: the character's PHYSICAL screen x for rope geometry, and its source; (None, "") when not known.
+        The game draws the character mirrored around its position when it turns, and draws the name tag centred on that
+        position, never mirrored. With dx[f] = name centre - head-template centre, learned per facing from DIRECT head
+        matches: the head centre sits c = dx[f] - (dx[left] + dx[right]) / 2 left of the position (negative: right),
+        for ANY head crop of a mirrored pair, so the position is head x + c ("mirror"). With one facing learned so far,
+        the name-tag centre stands in for it ("name"; about 2 px off on the lab character). When the head is lost and
+        the name tag supplied the character (player_source "name"), the same holds from the name centre. No threshold
+        and no character value enters it; the head stays the identity reference."""
+        pl = out.get("player")
+        m = {f: statistics.median(d) for f, d in self._pos_dx.items() if len(d) >= 3}
+        axis = (m["left"] + m["right"]) / 2 if len(m) == 2 else None
+        if out.get("player_source") == "name" and out.get("name_box") is not None:
+            nx = name_centre(out["name_box"])[0]
+            return (nx - axis, "mirror") if axis is not None else (nx, "name")
+        if axis is not None:
+            return pl.x + m[pl.facing] - axis, "mirror"
+        if pl.facing in m:
+            return pl.x + m[pl.facing], "name"
+        return None, ""
+
     @staticmethod
     def _source(out):
         if out.get("player") is None:
@@ -348,6 +379,7 @@ class PerceptionEngine:
         nx, ny = name_centre(box)
         if src == "head":
             self._name_dx[head.facing].append(nx - head.x); self._name_dy.append(ny - head.feet_y)
+            self._pos_dx[head.facing].append(nx - head.x)
             out["player_source"] = src
             return
         facing = head.facing if head is not None else (self._last_facing or "left")

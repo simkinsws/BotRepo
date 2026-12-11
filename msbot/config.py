@@ -56,10 +56,17 @@ class CharacterConfig:
     feet_offset: int = 0              # head-template top -> feet (px); set by clicking the feet in calibration
     ambiguity_margin: float = 0.005   # two different places scoring within this -> AMBIGUOUS
     search_rect: tuple = None         # optional (x1, y1, x2, y2); None = whole frame
-    # optional NAME TAG reference (template 'character_name'; none = head-only, as before)
+    # NAME TAG reference (template 'character_name'): required for Smart Patrol since INV-78 (readiness); the engine
+    # still runs head-only without it
     name_threshold: float = 0.80      # grayscale TM_CCOEFF_NORMED of the name text (measured: 0 false matches at 0.80)
     name_dx: int = 0                  # name centre - head x, measured at calibration (refined per facing while running)
     name_dy: int = 11                 # name centre - feet y, measured at calibration
+    # INV-78 consistency (owner, 2026-12-11): the head pictures (head_print) the feet point and the name tag were
+    # measured against. Both are measured FROM the head box, so a new head picture leaves them stale until they are set
+    # again (readiness: action required). "" = not recorded (set before 0.1.5). Provenance only: not part of
+    # character_fingerprint.
+    feet_head: str = ""
+    name_head: str = ""
 
 
 @dataclass(frozen=True)
@@ -333,6 +340,28 @@ class ConfigStore:
         log.error("could not read %s (%s); kept a copy as %s and used defaults", f, err, bak.name)
 
 
+def head_print(profile):
+    """A fingerprint of the head templates (character_left / _right), or None when neither exists. (Moved unchanged
+    from ui/onboarding_commands.py: the wizard record's stored prints stay valid.)"""
+    if profile is None:
+        return None
+    imgs = [(k, profile.template(k)) for k in ("character_left", "character_right")]
+    if all(t is None for _, t in imgs):
+        return None
+    h = hashlib.sha256()
+    for k, t in imgs:
+        h.update(k.encode())
+        if t is None:
+            h.update(b"-")
+        else:
+            a = np.ascontiguousarray(t)
+            h.update(f"{a.shape}{a.dtype}".encode()); h.update(a.tobytes())
+    return h.hexdigest()[:16]
+
+
+PROVENANCE = ("feet_head", "name_head")   # CharacterConfig fields left out of character_fingerprint
+
+
 def character_fingerprint(p):
     """Hash of the user's character set-up (character templates + character and HP/MP settings), or None if the
     profile has no character."""
@@ -343,7 +372,8 @@ def character_fingerprint(p):
     for k in keys:
         h.update(k.encode()); h.update(p.templates[k].tobytes()); h.update(str(p.templates[k].shape).encode())
     d = profile_to_dict(p)
-    h.update(json.dumps({"character": d.get("character"), "vitals": d.get("vitals")}, sort_keys=True).encode())
+    c = {k: v for k, v in (d.get("character") or {}).items() if k not in PROVENANCE}   # the same print as 0.1.4
+    h.update(json.dumps({"character": c, "vitals": d.get("vitals")}, sort_keys=True).encode())
     return h.hexdigest()
 
 

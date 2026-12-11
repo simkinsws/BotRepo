@@ -252,8 +252,8 @@ export function NameStep({ s, compact }: CalibStepProps) {
       ) : (
         <div className="ob-stack">
           <Card as="section" className="ob-card">
-            <CardHeader title="Mark your name tag (recommended)" level={3}
-              description="The dark label with your name under your character. It helps the bot when your head is hidden. You can skip it." />
+            <CardHeader title="Mark your name tag" level={3}
+              description="The dark label with your name under your character. The bot uses it to line your character up with ropes and ladders, and when your head is hidden. Smart Patrol needs it." />
             <Steps>
               <li>Take a <b>New picture</b> with your name tag visible.</li>
               <li>Drag a box around the name tag only. The bot keeps just the text.</li>

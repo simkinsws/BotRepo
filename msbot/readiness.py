@@ -31,11 +31,17 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                smart_patrol/executor.py _tick) - installed 0.1.2 run 1
   character_feet  mandatory    feet_y = head top + feet_offset (perception/character.py): combat's level test
                                (controller._on_platform, level_tol_px), the F1 sightings and the top-entry rope band
-                               (rope_screen.top_entry_hit, feet_y + TOP_ROWS) all read it - installed 0.1.2 run 2
-  character_name  recommended  OPTIONAL in the engine (engine.process runs the name step only with a name template;
-                               no Smart Patrol decision, gate or stop reads player_source): the name only supplies the
-                               position when the head is lost (engine._name_step) and enables L1b covered-head
-                               tracking (character._track_covered). Without it recognition is head-only.
+                               (rope_screen.top_entry_hit, feet_y + TOP_ROWS) all read it - installed 0.1.2 run 2.
+                               It is measured FROM the head box: a head picture changed after the feet point was set
+                               (CharacterConfig.feet_head != config.head_print) is action_required (INV-78, owner
+                               2026-12-11: outdated calibration never passes silently). No recorded head (set before
+                               0.1.5): judged as before, and the evidence says it is not recorded.
+  character_name  mandatory    INV-78 (owner D-2, 2026-12-11): Smart Patrol's rope entries take the character's
+                               physical x from the name tag (engine.Engine._body, the axis the game mirrors the
+                               character around); without it they would use the head-box centre, which moves with the
+                               crop (owner's 10x8 crop: 6.5 px). It also supplies the position when the head is lost
+                               (engine._name_step) and enables L1b covered-head tracking (character._track_covered).
+                               Same head rule as the feet (CharacterConfig.name_head).
   hp_bar          mandatory    HP unreadable for hp_unreadable_s stops the session; combat pauses on every frame
                                without an HP reading (smart_patrol/executor.py _tick)
   mp_bar          mandatory    the approved 0.1.3 acceptance K-2 (HP and MP regions; RELEASE_0_1_3_PLAN.md 0.5).
@@ -67,6 +73,7 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
 import logging
 import time
 
+from .config import head_print
 from .perception.auto_template import FEET_RANGE
 
 log = logging.getLogger("msbot.readiness")
@@ -304,11 +311,30 @@ def feet_ok(p):
     return off is not None and FEET_RANGE[0] <= off <= FEET_RANGE[1]
 
 
+def stale_after_head(p, field):
+    """INV-78: the value `field` of CharacterConfig names ("feet_head" / "name_head") was measured against a head
+    picture that is no longer the profile's (config.head_print). False when the head it was measured against was not
+    recorded (set before 0.1.5): that is judged as before and reported in the evidence (head_ref)."""
+    stamp = getattr(p.character, field, "")
+    return bool(stamp) and stamp != head_print(p)
+
+
+def head_ref(p, field):
+    """the evidence suffix: which head picture the value was measured against."""
+    return ("; measured with the current head pictures" if getattr(p.character, field, "")
+            else "; head picture not recorded (set before 0.1.5)")
+
+
 def _feet(p):
     off = p.character.feet_offset
     ev = f"feet offset {off} px; valid {FEET_RANGE[0]}-{FEET_RANGE[1]} px"
+    if feet_ok(p) and stale_after_head(p, "feet_head"):
+        return _item("character_feet", "Character feet", MANDATORY, ACTION,
+                     "The head picture changed after the feet point was set - click the feet again",
+                     ev + "; measured with an earlier head picture", "feet")
     if feet_ok(p):
-        return _item("character_feet", "Character feet", MANDATORY, READY, "Calibrated", ev, None)
+        return _item("character_feet", "Character feet", MANDATORY, READY, "Calibrated", ev + head_ref(p, "feet_head"),
+                     None)
     why = "Character feet not calibrated" if not off else f"Character feet offset {off} px is not plausible"
     return _item("character_feet", "Character feet", MANDATORY, ACTION, why, ev, "feet")
 
@@ -317,18 +343,24 @@ def _name(p):
     from .engine import NAME_WIN_DOWN, NAME_WIN_UP
     c = p.character
     if p.template("character_name") is None:
-        return _item("character_name", "Character name tag", RECOMMENDED, ACTION,
-                     "Name tag not calibrated (recommended: it helps when the face is hidden)",
-                     "no name tag template; recognition is head-only", "name")
+        return _item("character_name", "Character name tag", MANDATORY, ACTION,
+                     "Name tag not calibrated - Smart Patrol needs it to line up with ropes",
+                     "no name tag template: the character's position for ropes cannot be measured", "name")
+    if stale_after_head(p, "name_head"):
+        return _item("character_name", "Character name tag", MANDATORY, ACTION,
+                     "The head picture changed after the name tag was set - mark the name tag again",
+                     "name tag place measured with an earlier head picture", "name")
     below_head = c.feet_offset + c.name_dy
     if not feet_ok(p):
-        return _item("character_name", "Character name tag", RECOMMENDED, NOT_VERIFIED,
+        return _item("character_name", "Character name tag", MANDATORY, NOT_VERIFIED,
                      "Name tag set; its place is checked once the feet are calibrated",
                      f"name centre {below_head} px below the head top", "feet")
     ev = f"name centre {c.name_dy:+d} px from the feet; the engine looks {-NAME_WIN_UP:+d} to {NAME_WIN_DOWN:+d} px"
     if -NAME_WIN_UP <= c.name_dy <= NAME_WIN_DOWN:
-        return _item("character_name", "Character name tag", RECOMMENDED, READY, "Calibrated", ev, None)
-    return _item("character_name", "Character name tag", RECOMMENDED, ACTION,
+        return _item("character_name", "Character name tag", MANDATORY, READY, "Calibrated",
+                     ev + head_ref(p, "name_head") + "; the rope position is measured from it in the first seconds "
+                     "of each connection", None)
+    return _item("character_name", "Character name tag", MANDATORY, ACTION,
                  "Name tag place does not match the feet - calibrate the name tag again", ev, "name")
 
 

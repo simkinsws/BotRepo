@@ -178,7 +178,7 @@ class TestFirstRun(_Base):
         self.assertFalse(s["can_finish"]); self.assertTrue(s["finish_note"])
         self.assertEqual([x["id"] for x in s["steps"]], list(RD.STEPS))
         self.assertEqual(next(x for x in s["steps"] if x["id"] == "appearance")["state"], "failing")
-        self.assertEqual(next(x for x in s["steps"] if x["id"] == "name")["level"], "recommended")
+        self.assertEqual(next(x for x in s["steps"] if x["id"] == "name")["level"], "required")   # INV-78 D-2
         self.cmd("progress", step="welcome", done=True); self.cmd("progress", step="connection", done=True)
         self.assertEqual(self.state()["start"], "map")
 
@@ -216,16 +216,20 @@ class TestFirstRun(_Base):
         self.open_map(installed())
         self.assertTrue(self.state()["auto_open"])
 
-    def test_the_name_tag_is_recommended_and_can_be_skipped(self):
+    def test_the_name_tag_is_required(self):
+        """INV-78 (owner D-2, 2026-12-11; was 'recommended and can be skipped'): Smart Patrol's rope position is
+        measured from the name tag, so the step is required and keeps Finish closed until it is set."""
         p = development()
         p = replace(p, templates={k: v for k, v in p.templates.items() if k != character_key("name")})
         self.open_map(p)
         s = self.state()
         name = next(x for x in s["steps"] if x["id"] == "name")
-        self.assertEqual((name["state"], name["level"], s["auto_open"]), ("recommended", "recommended", False))
-        self.assertTrue(s["can_finish"])                                   # never blocks Finish
-        self.cmd("progress", step="name", done=True)
-        self.assertEqual(next(x for x in self.state()["steps"] if x["id"] == "name")["state"], "skipped")
+        self.assertEqual((name["state"], name["level"]), ("failing", "required"))
+        self.assertFalse(s["can_finish"]); self.assertIn("character_name", s["finish_blocking"])
+        self.cmd("progress", step="name", done=True)                       # marking it done never skips it
+        self.assertEqual(next(x for x in self.state()["steps"] if x["id"] == "name")["state"], "failing")
+        # no completion recorded and the profile is not valid: the first-run rule opens the wizard AT the name step
+        self.assertEqual((s["auto_open"], s["start"]), (True, "name"))
 
 
 class TestOpen(_Base):

@@ -266,7 +266,8 @@ const CALIB_PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
   // review minor: the marker's colour figures and the name tag's size are diagnostic detail
   [/^Marker colour HSV \d+,\d+,\d+ -> range \(.*\)\.\.\(.*\)$/, () => "Marker colour set."],
   [/^Name tag set \(\d+x\d+ px, text only\); (it is used only when the head is not found or tracking disagrees\.)$/,
-    (m) => `Name tag set (only its letters are kept, not the background); ${m[1]}`],
+    () => "Name tag set (only its letters are kept, not the background). The bot lines your character up with ropes "
+      + "from it, and uses it when your head is hidden."],   // INV-78: the flow's own text predates the rope use
 ];
 export function calibText(text: string, dev: boolean): string {
   if (dev) return text;

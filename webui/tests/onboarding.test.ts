@@ -695,7 +695,7 @@ test("S2 UX 5 (review minor): no marker colour figures and no name-tag size in c
   const name = "Name tag set (60x12 px, text only); it is used only when the head is not found or tracking disagrees.";
   assert.equal(calibText(marker, false), "Marker colour set.");
   assert.equal(calibText(name, false),
-    "Name tag set (only its letters are kept, not the background); it is used only when the head is not found or tracking disagrees.");
+    "Name tag set (only its letters are kept, not the background). The bot lines your character up with ropes from it, and uses it when your head is hidden.");
   for (const t of [marker, name]) {
     assert.equal(calibText(t, true), t, "development builds: the flow's own text");
     assert.doesNotMatch(calibText(t, false), /HSV|range|\d+x\d+|px/);

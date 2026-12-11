@@ -35,6 +35,11 @@ class PlayerObs:
     box: tuple               # (x1, y1, x2, y2) of the matched head template
     confidence: float        # template score (NOT a probability)
     facing: str              # "left" | "right"
+    # INV-78: the character's PHYSICAL screen x for rope geometry, or None when not known. The head template above is
+    # the IDENTITY reference; its centre (x) is offset toward the facing side by an amount that depends on where the
+    # head box was cropped. body_x removes that offset (engine.Engine._body: the axis the game mirrors the character
+    # around, measured from the name tag, which the game draws centred and never mirrors).
+    body_x: float = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,9 @@ class Observation:
     mp_status: Status = Status.SKIPPED
     mp_detail: str = ""
     timings_ms: dict = field(default_factory=dict)
+    # INV-78, player.body_x: "mirror" (both facings learned) | "name" (this facing only: the name-tag centre) | "" (not
+    # known: rope geometry uses the head x). LAST, so no positional construction of the fields above shifts.
+    body_source: str = ""
 
     def age(self, now):
         return now - self.t

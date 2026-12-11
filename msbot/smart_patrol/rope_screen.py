@@ -77,12 +77,20 @@ TOP_RUN_FRACTION = 0.5
 TOP_ROWS = (32, 130)                       # band below the character's feet (client px), as before
 
 
+def screen_x(player):
+    """INV-78: the character's screen x for rope geometry - its physical position (PlayerObs.body_x, from the engine)
+    when known, else the head-template centre (the behaviour before INV-78: profiles without a name tag, the first
+    frames of a run, recorded observations without the field)."""
+    b = getattr(player, "body_x", None)
+    return player.x if b is None else b
+
+
 def top_entry_hit(image, obs, offset, leg, scale):
     """Top entry with the frozen rope criteria. The search half-width is the coarse uncertainty, or the leg's own narrower
     window when the controller has a self-calibrated estimate (Leg.window, minimap px). 2026-11-30: the ladder rule of
     d93ffcc was removed - it relied on one ladder sprite and paired tree-bark texture on a second map (O5)."""
     player = obs.player
-    center = player.x + (leg.x + offset[0] - obs.marker[0]) * scale
+    center = screen_x(player) + (leg.x + offset[0] - obs.marker[0]) * scale
     a, b = player.feet_y + TOP_ROWS[0], player.feet_y + TOP_ROWS[1]
     rows = int(min(image.shape[0], b) - max(0, a))
     half = (getattr(leg, "window", None) or TOP_COARSE_UNCERTAINTY_MINIMAP_PX) * scale
@@ -94,6 +102,6 @@ def entry_hit(image, obs, offset, leg, scale):
     if leg.direction == "down":
         return top_entry_hit(image, obs, offset, leg, scale)
     player = obs.player
-    center = player.x + (leg.x + offset[0] - obs.marker[0]) * scale
+    center = screen_x(player) + (leg.x + offset[0] - obs.marker[0]) * scale
     rows = [(player.box[1] - 150, player.box[1] - 4)]
     return detect(image, center, rows)

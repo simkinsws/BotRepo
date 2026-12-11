@@ -38,13 +38,12 @@ of readiness.redo_after("appearance") (feet, then name tag) count as not done an
 stays read-only: the record is corrected at the next write.
 
 Channel "onboarding": the full state after every command (see state())."""
-import hashlib
 import logging
 import time
 
-import numpy as np
 
 from .. import readiness as RD
+from ..config import head_print   # noqa: F401 (moved to config: readiness uses it too)
 from .command_bridge import Rejected
 
 log = logging.getLogger("msbot.ui.onboarding")
@@ -105,24 +104,6 @@ def write_record(store, rec):
                               "completed_at": rec["completed_at"], "head": rec["head"]})
 
 
-def head_print(profile):
-    """A fingerprint of the head templates (character_left / _right), or None when neither exists."""
-    if profile is None:
-        return None
-    imgs = [(k, profile.template(k)) for k in ("character_left", "character_right")]
-    if all(t is None for _, t in imgs):
-        return None
-    h = hashlib.sha256()
-    for k, t in imgs:
-        h.update(k.encode())
-        if t is None:
-            h.update(b"-")
-        else:
-            a = np.ascontiguousarray(t)
-            h.update(f"{a.shape}{a.dtype}".encode()); h.update(a.tobytes())
-    return h.hexdigest()[:16]
-
-
 def effective(rec, head):
     """The record as it holds for the current head (head_print of the open map's profile; None = not known here):
     after a head change the redo_after("appearance") steps are not done and completion is not recorded."""
@@ -157,7 +138,7 @@ def steps_of(report, done):
         state = ("failing" if failing else "done" if valid else ("skipped" if s in done else "recommended") if advised
                  else "done" if s in done else "todo")
         level = (None if s in ("welcome", "final") else
-                 "recommended" if items and all(i["level"] == RD.RECOMMENDED for i in items) or s == "name"
+                 "recommended" if items and all(i["level"] == RD.RECOMMENDED for i in items)   # name: required (INV-78)
                  else "required")
         out.append({"id": s, "title": RD.STEP_TITLES[s], "level": level, "needs_main": s in NEEDS_MAIN,
                     "items": [i["id"] for i in items], "state": state})

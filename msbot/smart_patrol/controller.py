@@ -38,7 +38,7 @@ CAUSE_S = 1.5            # Step 2: a stance change needs the bot's own up / down
 #                          window as session_checks.CAUSE_S (the P2 check judges the controller by it; a test pins both)
 from .navigator import Leg, Navigator
 from .occlusion import FALL_PX, NO_MOVE_S, RUNG_S, START_S
-from .rope_screen import TOP_COARSE_UNCERTAINTY_MINIMAP_PX, TOP_ROWS
+from .rope_screen import TOP_COARSE_UNCERTAINTY_MINIMAP_PX, TOP_ROWS, screen_x
 from .world import World
 
 
@@ -1886,7 +1886,7 @@ class Controller:
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
         if rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
-            d = rx + self.cfg.fine_offset_px - obs.player.x
+            d = rx + self.cfg.fine_offset_px - screen_x(obs.player)        # INV-78: the physical x, not the head crop
             dist = d / scale
             self._blind_t = None
             # the retry after a failed down press (M1b completion, F-A, 2026-12-04): from any spot inside the press window
@@ -2003,7 +2003,7 @@ class Controller:
         sign, is not larger than the last step (measured online), or is inside fine_align_px. No stationary alignment,
         no taps, no launch constant. Up is not held over the whole way: that grabs the first rope passed."""
         scale = self.farm_cfg.screen_px_per_minimap_px
-        d = (rx + self.cfg.fine_offset_px - obs.player.x) if rx is not None else dx * scale      # screen px to the rope
+        d = (rx + self.cfg.fine_offset_px - screen_x(obs.player)) if rx is not None else dx * scale   # screen px to the rope
         src = rx is not None                       # compare like with like: screen with screen, coarse with coarse
         near = abs(dx) <= 1.0
         seen = self._nd is not None and self._nd[0] == leg and self._nd[2]
@@ -2082,12 +2082,13 @@ class Controller:
         s = 1.0 if side == "right" else -1.0
         sep = CAL_WINDOW_MINIMAP_PX * scale                          # one structure = within one minimap px
         c2 = rx - s * (sep + DETECT_HALF_PX)                         # screen x of the second window's centre
-        h = fine(replace(leg, x=(c2 - obs.player.x) / scale + obs.marker[0] - loc.offset[0],
+        px = screen_x(obs.player)
+        h = fine(replace(leg, x=(c2 - px) / scale + obs.marker[0] - loc.offset[0],
                          window=DETECT_HALF_PX / scale))
         if h is None or s * (rx - h) < sep:
             return None
-        ok, _, _ = rope_identity(self.loc.g["ropes"], leg, h, obs.player.x, obs.marker, loc.offset, loc.height, scale)
-        return (h + self.cfg.fine_offset_px - obs.player.x) if ok else None
+        ok, _, _ = rope_identity(self.loc.g["ropes"], leg, h, px, obs.marker, loc.offset, loc.height, scale)
+        return (h + self.cfg.fine_offset_px - px) if ok else None
 
     @staticmethod
     def _entry(leg, side, jump):
@@ -2099,7 +2100,7 @@ class Controller:
         return statistics.median(self.climb_offsets) if self.climb_offsets else None
 
     def _learn_anchor(self, obs, loc, leg, rx):
-        ok, b, _ = rope_identity(self.loc.g["ropes"], leg, rx, obs.player.x, obs.marker, loc.offset, loc.height,
+        ok, b, _ = rope_identity(self.loc.g["ropes"], leg, rx, screen_x(obs.player), obs.marker, loc.offset, loc.height,
                                  self.farm_cfg.screen_px_per_minimap_px)
         if not ok:
             return

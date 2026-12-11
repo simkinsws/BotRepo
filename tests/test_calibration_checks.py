@@ -229,8 +229,8 @@ class TestTestResult(unittest.TestCase):
 class TestTexts(unittest.TestCase):
     def test_name_tag_is_recommended_and_the_head_how_to(self):
         from msbot.calibration_flow import TARGET_HOW, TARGET_SHORT, TARGETS
-        self.assertEqual(TARGET_SHORT["char_name"], "Character name tag (recommended)")
-        self.assertTrue(TARGET_HOW["char_name"].startswith("Recommended:"))
+        self.assertEqual(TARGET_SHORT["char_name"], "Character name tag (required for ropes)")   # INV-78 (D-2)
+        self.assertTrue(TARGET_HOW["char_name"].startswith("Required for ropes:"))
         self.assertNotIn("optional", (TARGET_SHORT["char_name"] + TARGET_HOW["char_name"] +
                                       dict(TARGETS)["char_name"]).lower())
         self.assertIn("about 15x15 is recommended, centred between the hair's edges, from the top of the hair to "

@@ -25,7 +25,7 @@ from msbot import map_settings as MS  # noqa: E402
 from msbot import readiness as RD  # noqa: E402
 from msbot import release  # noqa: E402
 from msbot.calibration_flow import CalibrationFlow  # noqa: E402
-from msbot.config import ConfigStore, character_key  # noqa: E402
+from msbot.config import ConfigStore, character_key, head_print  # noqa: E402
 from msbot.farm import input as inp  # noqa: E402
 from msbot.farm import lab_verification as LV  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
@@ -141,7 +141,7 @@ class TestContract(_Store):
         levels = {i["id"]: i["level"] for i in rep["items"]}
         for iid in ("connection", "map", "minimap", "character_head", "character_feet", "hp_bar", "mp_bar", "keys"):
             self.assertEqual(levels[iid], RD.MANDATORY, iid)              # mp_bar: acceptance K-2 (review M-2)
-        self.assertEqual(levels["character_name"], RD.RECOMMENDED)
+        self.assertEqual(levels["character_name"], RD.MANDATORY)              # INV-78 (owner D-2, 2026-12-11)
         self.assertEqual(levels["monster_data"], RD.MANDATORY)            # combat is on by default
         self.assertEqual(levels["cap_combat"], RD.OPTIONAL)
 
@@ -155,7 +155,7 @@ class TestProfiles(_Store):
         self.assertFalse(rep["start_ok"]); self.assertEqual(rep["blocking"], ["character_feet"])
         self.assertEqual(RD.refusal(rep), (FEET_REFUSAL, "feet"))
         name = item(rep, "character_name")                                # its place depends on the feet: not judged
-        self.assertEqual((name["status"], name["level"]), (RD.NOT_VERIFIED, RD.RECOMMENDED))
+        self.assertEqual((name["status"], name["level"]), (RD.NOT_VERIFIED, RD.MANDATORY))   # INV-78 D-2
         self.assertIn("66 px below the head top", name["evidence"])
 
     def test_development_profile_feet_60_is_ready(self):
@@ -212,15 +212,17 @@ class TestProfiles(_Store):
         rep = self.report(p, obs=obs(mp=None, mp_status=Status.OUT_OF_FRAME, mp_detail="does not fit 800x600"))
         self.assertEqual(rep["blocking"], ["mp_bar"])                     # a current picture: the region misfits
 
-    def test_name_tag_is_recommended_never_blocking(self):
+    def test_name_tag_is_mandatory_for_smart_patrol(self):
+        """INV-78 (owner D-2, 2026-12-11; was 'recommended, never blocking'): rope entries take the character's
+        position from the name tag, so a missing or misplaced name tag refuses Start with the name reason."""
         p = development().without_template(character_key("name"))
         rep = self.report(p)
-        self.assertEqual(item(rep, "character_name")["status"], RD.ACTION)
-        self.assertTrue(rep["start_ok"])
+        self.assertEqual((item(rep, "character_name")["status"], item(rep, "character_name")["fix"]), (RD.ACTION, "name"))
+        self.assertFalse(rep["start_ok"]); self.assertEqual(rep["blocking"], ["character_name"])
         stale = replace(development(), character=replace(development().character, name_dy=71))   # feet re-set alone
         name = item(self.report(stale), "character_name")                 # (0.1.2): the name sits 60 px too low
         self.assertEqual((name["status"], name["fix"]), (RD.ACTION, "name"))
-        self.assertTrue(self.report(stale)["start_ok"])
+        self.assertFalse(self.report(stale)["start_ok"])
 
     def test_live_items_follow_the_latest_picture(self):
         p = development()
@@ -872,7 +874,8 @@ class TestFeetNameDependency(unittest.TestCase):
         say = fl.apply()
         self.assertEqual(say.text, f"Character feet offset = {S.CHAR_FEET}px below the head template.")
         self.assertEqual(fl.profile.character.name_dy, p.character.name_dy)    # the default, untouched
-        self.assertEqual(replace(fl.profile.character, feet_offset=0), p.character)
+        self.assertEqual(fl.profile.character.feet_head, head_print(p))         # INV-78: the head it was measured on
+        self.assertEqual(replace(fl.profile.character, feet_offset=0, feet_head=""), p.character)
 
 
 class TestStartGate(_Panel):
@@ -964,7 +967,7 @@ class TestStartGate(_Panel):
         self.assertTrue(self.warned.call_args[0][0].startswith(
             "Smart Patrol cannot start: Character head not calibrated - open Setup > Character head"))
         self.nothing_built()
-        self.use(w, S.profile())
+        self.use(w, S.profile().with_template(character_key("name"), name_template()))   # INV-78: name tag set
         self.use(w, replace(w.profile, vitals=replace(w.profile.vitals, hp_rect=None)))
         f.start_farm()
         self.assertEqual(self.warned.call_args[0][0], "Smart Patrol cannot start: HP bar not calibrated - open Setup > "

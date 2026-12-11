@@ -31,7 +31,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from .config import NAME_RE, MonsterConfig, character_key, crop, monster_key, validate
+from .config import NAME_RE, MonsterConfig, character_key, crop, head_print, monster_key, validate
 from .engine import NAME_WIN_DOWN, NAME_WIN_UP, NAME_WIN_X
 from .observation import Status
 from .perception.auto_template import FEET_RANGE, MAX_HITS, hits
@@ -46,8 +46,9 @@ TARGETS = [
     ("char_left", "Character head - facing LEFT (drag ~15x15 on the HAIR, above the eyes - eyes blink)"),
     ("char_right", "Character head - facing RIGHT (same body region)"),
     ("char_feet", "Character feet (click the point where the feet touch the ground)"),
-    ("char_name", "Character NAME TAG (recommended): drag a box around YOUR name under the character - the text is "
-                  "cut out automatically; helps when the face is hidden (rope, back view)"),
+    ("char_name", "Character NAME TAG (required for ropes): drag a box around YOUR name under the character - the "
+                  "text is cut out automatically; lines the character up with ropes, and helps when the face is "
+                  "hidden (rope, back view)"),
     ("mon_left", "Monster - facing LEFT (drag ~10x10 on a stable part)"),
     ("mon_right", "Monster - facing RIGHT"),
     ("mon_feet", "Monster feet (click under the monster whose template you just took)"),
@@ -59,7 +60,7 @@ TARGETS = [
 # short labels and how-to texts of the targets (the modern dialog and the React screen show these)
 TARGET_SHORT = {"mon_quick": "Monster - quick setup (recommended)", "char_left": "Character - facing left",
                 "char_right": "Character - facing right", "char_feet": "Character feet",
-                "char_name": "Character name tag (recommended)", "mon_left": "Monster - facing left",
+                "char_name": "Character name tag (required for ropes)", "mon_left": "Monster - facing left",
                 "mon_right": "Monster - facing right", "mon_feet": "Monster feet", "hp": "HP bar", "mp": "MP bar",
                 "minimap": "Minimap area (manual)", "marker": "Minimap marker colour"}
 TARGET_HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most distinctive part, e.g. its eye, close "
@@ -69,8 +70,9 @@ TARGET_HOW = {"mon_quick": "Drag a small box (about 10x10) on the monster's most
                            "blink).",
               "char_right": "Press RIGHT = mirror of LEFT, or drag the same part of the head while facing right.",
               "char_feet": "Click the point where your character's feet touch the ground.",
-              "char_name": "Recommended: drag a box around YOUR name under the character. Only the text is kept. It "
-                           "helps when the face is hidden (rope, back view); the head stays the main reference.",
+              "char_name": "Required for ropes: drag a box around YOUR name under the character. Only the text is "
+                           "kept. The bot lines your character up with ropes from it and uses it when the face is "
+                           "hidden (rope, back view); the head still identifies the character.",
               "mon_left": "Drag about 10x10 on a stable part of a monster facing LEFT.",
               "mon_right": "Drag the same part of a monster facing RIGHT.",
               "mon_feet": "Click under the monster whose template you just took.",
@@ -519,7 +521,8 @@ class CalibrationFlow:
                               kind="name_window", name_dx=round(dx, 1), name_dy=round(dy, 1),
                               window=[round(float(v), 1) for v in win], feet_set=feet_set)
             self.profile = replace(p.with_template(character_key("name"), t), character=replace(
-                p.character, name_dx=int(round(ncx - pl.x)), name_dy=int(round(ncy - pl.feet_y))))
+                p.character, name_dx=int(round(ncx - pl.x)), name_dy=int(round(ncy - pl.feet_y)),
+                name_head=head_print(p) or ""))       # INV-78: the head this was measured against (readiness)
             return (f"Name tag set ({t.shape[1]}x{t.shape[0]} px, text only); it is used only when the head is not "
                     f"found or tracking disagrees.")
         if key == "char_feet":
@@ -529,7 +532,7 @@ class CalibrationFlow:
             off = int(self.point[1] - pl.box[1])
             if not FEET_RANGE[0] <= off <= FEET_RANGE[1]:        # 0.1.3 C1: the one range readiness also checks
                 raise ValueError(f"Feet offset {off}px is implausible: click just under the character.")
-            c, note = replace(p.character, feet_offset=off), ""
+            c, note = replace(p.character, feet_offset=off, feet_head=head_print(p) or ""), ""   # INV-78 (readiness)
             if p.template(character_key("name")) is not None and off != p.character.feet_offset:
                 # 0.1.3 C1: the name offset is stored relative to the feet (char_name above). The feet moved, so it
                 # moves by the same amount: the name tag keeps its calibrated place under the head, in any order.

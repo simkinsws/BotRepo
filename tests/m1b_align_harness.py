@@ -87,8 +87,12 @@ def legs(mid, stand_jump_grab=True):
 
 class Run:
     def __init__(self, mid, leg, start_dx, bias, seed, cal=None, decoy_px=None, v=8.0, v_seen=None, steady_seen=None,
-                 marker_lag=1, grab_px=0.5, off=(1, 1), validate=False, cfg_kw=None, timing=None, retries=False):
+                 marker_lag=1, grab_px=0.5, off=(1, 1), validate=False, cfg_kw=None, timing=None, retries=False,
+                 head_off=0.0, body=False):
         self.mid, self.leg, self.bias, self.off = mid, leg, bias, off
+        # INV-78: the head-template centre reads head_off screen px beside the character's true position (a crop off
+        # the mirror axis); body=True also supplies the engine's physical position (PlayerObs.body_x = the true x)
+        self.head_off, self.body = head_off, body
         self.rng = random.Random(seed)
         self.trng = random.Random(seed * 7919 + 1)        # the timing draws (the physics draws keep their own sequence)
         self.timing, self.retries, self.misses = timing, retries, 0
@@ -172,7 +176,8 @@ class Run:
         loc = Loc("PLATFORM", platform=self.leg.start, x=mk[0] - off[0], offset=off, height=HEIGHT)
         c.loc.locate = lambda *a, _l=loc, **k: _l
         o = Observation(frame_id=int(now * 1000), t=cap, capture=CaptureStatus.OK, foreground=True,
-                        player=PlayerObs(SX, SFEET, (393, 390, 407, 405), 1.0, "left"), player_status=Status.OK,
+                        player=PlayerObs(SX + self.head_off, SFEET, (393, 390, 407, 405), 1.0, "left",
+                                         body_x=SX if self.body else None), player_status=Status.OK,
                         marker=mk, marker_status=Status.OK, hp=VitalObs(100.0), hp_status=Status.OK)
 
         def fine(leg, _o=o, _img=img):

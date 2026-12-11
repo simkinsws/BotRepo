@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from msbot.calibration_flow import (TARGET_HOW, TARGET_KEYS, TARGET_SHORT, CalibrationFlow, Question,  # noqa: E402
                                     spin_value)
-from msbot.config import Profile, character_key, profile_to_dict             # noqa: E402
+from msbot.config import PROVENANCE, Profile, character_key, profile_to_dict  # noqa: E402
 from tests import synthetic as S                                               # noqa: E402
 
 # scenario -> (step-log hash, final-profile digest); from the pre-refactor dialog (scratchpad golden run, 2026-12-07)
@@ -45,8 +45,13 @@ FINAL_SETTINGS = {"char_threshold": 0.93, "method": "ccorr_gray", "interval": 0.
 
 
 def digest(p):
+    """INV-78 (2026-12-11): the provenance fields (config.PROVENANCE: which head picture the feet point and the name tag
+    were measured against) did not exist in the pre-refactor dialog; they are left out here and tested on their own
+    (tests/test_inv78_head_consistency.py), so every field the dialog had still has to match exactly."""
     h = hashlib.sha256()
-    h.update(json.dumps(profile_to_dict(p), sort_keys=True).encode())
+    d = profile_to_dict(p)
+    d["character"] = {k: v for k, v in d["character"].items() if k not in PROVENANCE}
+    h.update(json.dumps(d, sort_keys=True).encode())
     for k in sorted(p.templates):
         t = np.ascontiguousarray(p.templates[k])
         h.update(k.encode()); h.update(str(t.shape).encode()); h.update(str(t.dtype).encode()); h.update(t.tobytes())

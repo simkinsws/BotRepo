@@ -473,6 +473,9 @@ class SmartPatrolSession:
                "screen_rope": self.screen_measurement, "recovered": None if it is None else it.recovered,
                "player_x": None if o is None or o.player is None else round(o.player.x, 1),
                "player_y": None if o is None or o.player is None else round(o.player.feet_y, 1),   # screen feet y
+               # INV-78 (measurement only): the physical x rope entries use ("mirror" / "name"), or None (head x used)
+               "body_x": None if o is None or o.player is None or getattr(o.player, "body_x", None) is None
+               else [round(o.player.body_x, 1), getattr(o, "body_source", "")],
                "offset": None if L is None or L.offset is None else list(L.offset),
                "leg": None if it is None or it.leg is None else [it.leg.rope, it.leg.direction, it.leg.entry, round(it.leg.x, 1)],
                "anchor": None if it is None or it.leg is None or getattr(self.ctl, "anchor", None) is None
