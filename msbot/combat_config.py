@@ -34,9 +34,11 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   No text claims that the skill (or an MP potion) is used, or that the bot attacks: this version uses neither, and the
   bot may not press keys at all in a given copy. Every skill text but "off" ends with NOT_USED_YET, so fixing a
   problem never reads as "then the skill is used".
-  0.1.6 C2: the two endings follow the build's live constants (smart_patrol/skill.py, read at call time):
-  skill_use_text() is NOT_USED_YET while SKILL_ATTACK_LIVE_APPROVED is False, else USED_TEXT; mp_use_text() is
-  MP_NOT_USED while MP_POTION_LIVE_APPROVED is False, else MP_USED. Both constants are False (NOT approved).
+  0.1.6 C2: the two endings follow what an app run may press NOW (read at call time): skill_use_text() is USED_TEXT
+  only while app_config.skill_live() (SKILL_ATTACK_LIVE_APPROVED AND the run authorization naming "skill"), else
+  NOT_USED_YET; mp_use_text() is MP_USED only while app_config.mp_live() (MP_POTION_LIVE_APPROVED AND the run
+  authorization naming "mp_potions"), else MP_NOT_USED (pre-flip item 2: never a constant alone). Both constants are
+  False (NOT approved) and no app run authorization names either yet.
 skill_range: base range + the passive's bonus at the chosen level, WITH its source label (an estimate stays one; a
 level whose bonus the data lacks shows the base only, with a note: never interpolated)."""
 import json
@@ -370,22 +372,24 @@ def _skill_lookup(cfg, prof, cat, keys, order):
 
 
 def skill_use_text():
-    """0.1.6 C2: NOT_USED_YET while SKILL_ATTACK_LIVE_APPROVED is False; USED_TEXT on an ok key otherwise."""
-    from .smart_patrol import skill
-    return USED_TEXT if skill.skill_live() else NOT_USED_YET
+    """0.1.6 C2: USED_TEXT on an ok key only while an app run may press the skill (app_config.skill_live: the live
+    constant AND the run authorization naming it; pre-flip item 2); NOT_USED_YET otherwise."""
+    from .smart_patrol import app_config
+    return USED_TEXT if app_config.skill_live() else NOT_USED_YET
 
 
 def mp_use_text():
-    """0.1.6 C2: MP_NOT_USED while MP_POTION_LIVE_APPROVED is False; MP_USED on an ok key otherwise."""
-    from .smart_patrol import skill
-    return MP_USED if skill.mp_live() else MP_NOT_USED
+    """0.1.6 C2: MP_USED on an ok key only while an app run may drink it (app_config.mp_live: the live constant AND
+    the run authorization naming it; pre-flip item 2); MP_NOT_USED otherwise."""
+    from .smart_patrol import app_config
+    return MP_USED if app_config.mp_live() else MP_NOT_USED
 
 
 def skill_lookup(cfg, prof, cat, keys, order=()):
     """The Lookup of the selected skill (module docstring). cfg: Config; prof: combat_profile.Profile; cat: the item
     Catalog; keys: KeysView; order: the layout's codes (the listing order of several keys). Every text but "off" ends
-    with NOT_USED_YET (0.1.6 C2: while the skill's live constant is False; with it True an ok key ends with USED_TEXT
-    and a problem with "the bot uses your Attack key", never USED_TEXT)."""
+    with NOT_USED_YET (0.1.6 C2: while an app run may not press the skill, skill_use_text; when it may, an ok key ends
+    with USED_TEXT and a problem with "the bot uses your Attack key", never USED_TEXT)."""
     r = _skill_lookup(cfg, prof, cat, keys, order)
     if r.state == OFF:
         return r
@@ -397,8 +401,8 @@ def skill_lookup(cfg, prof, cat, keys, order=()):
 
 def mp_potion_lookup(cat, keys, order=()):
     """The Lookup of the MP potion key: the key(s) whose item suggests "mp_potion". Lookup only - MP potions stay off
-    (app_config.MP_NOTE) and nothing uses it: every text ends with MP_NOT_USED (0.1.6 C2: while MP_POTION_LIVE_APPROVED
-    is False; with it True an ok key ends with MP_USED and any other state with MP_NOT_USED_NOW)."""
+    (app_config.MP_NOTE) and nothing uses it: every text ends with MP_NOT_USED (0.1.6 C2: while an app run may not
+    drink it, mp_use_text; when it may, an ok key ends with MP_USED and any other state with MP_NOT_USED_NOW)."""
     r = _mp_potion_lookup(cat, keys, order)
     end = mp_use_text()
     if end != MP_NOT_USED and r.state != OK:
