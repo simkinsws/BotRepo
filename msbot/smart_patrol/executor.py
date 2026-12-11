@@ -39,6 +39,9 @@ class ExecConfig:
     attack_burst_s: float = 0.10
     attack_interval_s: float = 0.6
     allow_attack: bool = False         # stage 2: never; stage 3 only with explicit authorisation
+    skill: object = None               # 0.1.6 C2 (M6.2): the resolved combat skill (skill.SkillSpec) or None - set only
+                                       # by assembly.combat_extras (SKILL_ATTACK_LIVE_APPROVED) and offline tests; used
+                                       # only with allow_attack, through the gated attack below
 
 
 class Executor:
@@ -189,6 +192,10 @@ class SmartPatrolSession:
                               notify=self.potion_notes.append)
         self.attack_gate = helper if (exec_cfg.allow_attack or attack_gate is not None) else None
         self.potion_gate = helper if potions else None
+        self.skill = None                # 0.1.6 C2 (M6.2): the skill-or-basic choice per tick (skill.SkillAttack)
+        if exec_cfg.allow_attack and exec_cfg.skill is not None and self.attack_gate is not None:
+            from .skill import SkillAttack
+            self.skill = SkillAttack(exec_cfg.skill, fc.attack_range_px, fc.attack_interval_s, limits.stale_s)
         self._ld_t = None; self.map_unconfirmed_since = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
@@ -385,6 +392,11 @@ class SmartPatrolSession:
             if now - self.last_progress > self.lim.no_progress_s:
                 return self._w(now, None, self._stop(f"no progress for {self.lim.no_progress_s:.0f} s"))
             o_ctl = obs
+            if self.skill is not None:      # 0.1.6 C2 (M6.2): this tick's attack (skill or basic) BEFORE the planner
+                self.skill.choose(obs, now)                      # decides: it decides with that attack's range (the
+                rng = self.skill.range_px()                      # skill's data range or the basic 70 px); the
+                if self.ctl.farm_cfg.attack_range_px != rng:     # vertical band and every other value are unchanged
+                    self.ctl.farm_cfg = replace(self.ctl.farm_cfg, attack_range_px=rng)
             if self.attack_gate is not None and obs.player is not None:   # the farm loop's swing-corrected facing
                 o_ctl = replace(obs, player=replace(obs.player, facing=self.attack_gate._facing(obs)))   # (loop.py _facing)
             if snap.identity == LOCATED:    # no character, no monsters, no screen measurement: the marker only. ONE call
@@ -412,8 +424,15 @@ class SmartPatrolSession:
                 return self._w(now, it, "latched: keys released")
             if self.potion_gate is not None:                             # H1: before the intent (as the farm loop)
                 ok = asked(snap, "potion", act, self.refused)   # the policy's potion row (P-12 approach; never LOCATED)
-                self.potion_gate._potions(obs, ("attack" if self.ex.cfg.allow_attack else "movement_only")
-                                          if ok else "dry_run", now)      # refused: judge, send nothing
+                mode = ("attack" if self.ex.cfg.allow_attack else "movement_only") if ok else "dry_run"
+                mp0 = self.potion_gate.status.mp_potions        # (refused: judge, send nothing)
+                if ok and self.potion_gate.cfg.mp_potion_key and not asked(snap, "mp_potion", act, self.refused):
+                    # 0.1.6 C2 (M6.3): the policy's MP potion row (never in a recovery episode): MP judged, none sent
+                    self.potion_gate._potions(obs, mode, now, mp_mode="dry_run")
+                else:
+                    self.potion_gate._potions(obs, mode, now)
+                if self.skill is not None and self.potion_gate.status.mp_potions > mp0:
+                    self.skill.mp_potion(now)                    # the cast check never judges across an MP potion
                 if self.potion_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.potion_gate.status.stopped_reason))
             attack = "attack" in (it.action or "").split("+") and asked(snap, "attack", act, self.refused)   # attack row
@@ -423,10 +442,15 @@ class SmartPatrolSession:
                 bursts = self.attack_gate.status.attacks
                 if self._ld_t is None or now - self._ld_t > 2 * LD_CHECK_S:
                     sent = "attack refused: no recent Lie Detector check (no frame) - fail closed (D53)"
-                else:
+                elif self.skill is None:
                     sent = self.attack_gate._attack(obs, it.decision, "attack")
+                else:                                                  # 0.1.6 C2: the same gate, this tick's key
+                    key, iv = self.skill.key()
+                    sent = self.attack_gate._attack(obs, it.decision, "attack", key=key, interval_s=iv)
                 if self.attack_gate.status.attacks == bursts:          # C1: S7 counts from a SENT burst only
                     self.ctl.no_burst()
+                elif self.skill is not None:
+                    self.skill.sent(obs, now)
                 if self.attack_gate.status.stopped_reason:
                     return self._w(now, it, self._stop(self.attack_gate.status.stopped_reason))
             else:
@@ -493,6 +517,8 @@ class SmartPatrolSession:
         f = getattr(self.ctl, "funnel", None)                             # F0: this tick's FARM funnel (measurement)
         rec["funnel"] = f[1] if it is not None and f is not None and f[0] == now else None
         rec["goal"] = (getattr(self.ctl, "goal", None) or (None,))[0]    # F1: the monster goal of a route in progress
+        if getattr(self, "skill", None) is not None:                      # 0.1.6 C2: only with a resolved skill
+            rec["skill"] = self.skill.note()
         if getattr(self, "potion_gate", None) is not None:                # H1: only when potions are configured
             g = self.potion_gate.status
             rec.update(potion=g.potion, hp_potions=g.hp_potions, mp_potions=g.mp_potions,
@@ -509,7 +535,9 @@ class SmartPatrolSession:
     def stop(self, why="stopped by the operator"):
         self._stop(why) if self.stopped is None else self.engine.release_all()
         if self.log is not None and not self.log.closed:
-            self.log.write(json.dumps({"end": self.stopped, "counts": self.counts, "events": self.events,
-                                       "blocker": self.blocker}) + "\n")
+            end = {"end": self.stopped, "counts": self.counts, "events": self.events, "blocker": self.blocker}
+            if getattr(self, "skill", None) is not None:                  # 0.1.6 C2: only with a resolved skill
+                end["skill"] = self.skill.summary()
+            self.log.write(json.dumps(end) + "\n")
             self.log.close()
         return self.stopped
