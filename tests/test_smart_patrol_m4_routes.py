@@ -61,14 +61,16 @@ class TestJumpEdgeIsHeldNotRemoved(unittest.TestCase):
         held = [r["reason"] for r in recs if "held back for 60 s" in (r["reason"] or "")]
         self.assertTrue(held, [r["reason"] for r in recs if "jump leg" in (r["reason"] or "")][-4:])
 
-    def test_an_unreachable_target_is_held_longer_each_time(self):
-        """9 -> 13 never lands: held 60 s after two misses, then 120 s after the next miss - bounded retries, never a
-        jump while held, never a level change counted."""
+    def test_an_unreachable_target_is_held_each_time(self):
+        """9 -> 13 never lands: held 60 s after two misses, then again after each later miss - bounded retries, never a
+        jump while held, never a level change counted. 9 -> 13 is the only way off the FSoE ground, so the hold stays the
+        plain 60 s (v016 N-c; was 60, 120, ...: tests/test_smart_patrol_sole_links.py keeps the doubling elsewhere)."""
         b = J.Body(0, 40.0, unlandable={13})
         c, recs, kb = J.run(b, 400.0)
         holds = [int(r["reason"].split("held back for ")[1].split(" s")[0]) for r in recs
                  if "held back for" in (r["reason"] or "")]
-        self.assertEqual(holds[:2], [60, 120], holds)
+        self.assertIn((9, 13), c.sole_links)
+        self.assertEqual(holds[:2], [60, 60], holds)
         side = jumps_from(recs, 9, 13)
         self.assertLessEqual(len(side), 2 + len(holds), (side, holds))    # 2 before the first hold, then 1 per expiry
         self.assertGreaterEqual(len(side), 3, (side, holds))              # tried again after the first hold
@@ -78,15 +80,17 @@ class TestJumpEdgeIsHeldNotRemoved(unittest.TestCase):
 
     def test_a_too_low_jump_is_bounded_by_the_hold(self):
         """the harness's 'too low a jump' case under the rope rule: no level change, at most jump_tries jumps before
-        the first hold and one more per expired hold, and the patrol keeps walking meanwhile."""
+        the first hold and one more per expired hold, and the patrol keeps walking meanwhile. 0 -> 9 is the only way
+        off the FSoE ground: the plain 60 s each time (v016 N-c; was 60, 120)."""
         b = J.Body(0, 40.0, J=1.5)
         c, recs, kb = J.run(b, 200.0)                                     # first jump ~56 s, held to ~118 s
         self.assertFalse(J.changes(recs))
         holds = [r["reason"].split("held back for ")[1].split(" s")[0] for r in recs
                  if "held back for" in (r["reason"] or "")]
-        self.assertEqual(holds, ["60", "120"], holds)
-        self.assertEqual(b.jumps, c.cfg.jump_tries + 1)                   # 2, then 1 after the expired hold
-        self.assertIn((0, 9), c.jump_blocked)                             # held again (120 s) at the end
+        self.assertIn((0, 9), c.sole_links)
+        self.assertEqual(holds, ["60", "60", "60"], holds)
+        self.assertEqual(b.jumps, c.cfg.jump_tries + len(holds) - 1)     # 2, then 1 after each expired hold
+        self.assertIn((0, 9), c.jump_blocked)                             # held again (60 s) at the end
         tail = recs[-50:]
         self.assertTrue(any(r["held"] for r in tail), [r["reason"] for r in tail[-3:]])
 

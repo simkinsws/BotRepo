@@ -70,6 +70,7 @@ class Sections(unittest.TestCase):
         self.assertEqual({k: d["settings"]["bot"][k] for k in ("mode", "watching", "attack_range_px")},
                          {k: sv[k] for k in ("mode", "watching", "attack_range_px")})
         self.assertEqual(d["settings"]["farm"]["min_hp_pct"], c.farm.cfg.min_hp_pct)
+        self.assertEqual(d["settings"]["bot"]["basic_range_px"], 70)             # INV-79: the customer "Range: automatic"
         self.assertEqual([m["name"] for m in d["monsters"]["list"]], [m.name for m in c.profile.monsters])
         self.assertTrue(all(m["picture"] is None or m["picture"].startswith("data:image/png;base64,") for m in d["monsters"]["list"]))
         self.assertIs(self.pd.monsters()["list"], d["monsters"]["list"])          # pictures encoded once

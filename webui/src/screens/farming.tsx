@@ -10,21 +10,27 @@ import { AreaBar } from "@/components/status";
 import { send } from "@/bridge/client";
 import type { Reply } from "@/bridge/types";
 import { cn } from "@/lib/utils";
-import { capabilityLine, minutesValue, normalizeSmartPatrol, type SpCapability, type SpSettings } from "./farming-model";
+import { Choice } from "@/screens/calibration/shared";
+import {
+  LEVEL_UNSET, NO_SKILL, RANGE_AUTOMATIC, basicRangeNote, capabilityLine, levelOptions, minutesValue, normalizeCombatSkill,
+  normalizeSmartPatrol, rangeFor, saveReplyText, skillLine, skillOptions, type CombatSkill, type SpCapability, type SpSettings,
+} from "./farming-model";
 import { CAP_LABELS } from "./onboarding/model";
 import type { CapReadiness } from "./dashboard/honesty";
 import { useCapReadiness } from "./dashboard/use-readiness";
 import { EDIT_HINT, attackRow, potionRow } from "./keyboard";
 
 /* Combat values: the same settings the Qt Farming page edits (SettingsModel -> bound widgets); Save = farm.save. The
-   attack key is the character's (Keyboard Mapping, spec 7.6): shown read-only as K-5 sends it. */
-function CombatForm({ d }: { d: any }) {
+   attack key is the character's (Keyboard Mapping, spec 7.6): shown read-only as K-5 sends it. INV-79 (owner decision,
+   0.1.6 C1): in customer builds the attack range is read-only "Range: automatic" - Smart Patrol's basic attack keeps its
+   built-in range, the saved value is left untouched and never sent; development builds keep the number box. */
+function CombatForm({ d, release, cs }: { d: any; release?: boolean; cs: CombatSkill | null }) {
   const atk = attackRow(d.combat.attack_key, d.combat.keys_note);
   const [range, setRange] = useState<number>(d.combat.attack_range_px);
   const [tol, setTol] = useState<number>(d.combat.platform_tol_px);
   const [msg, setMsg] = useLatestMsg();
   const apply = async () => {
-    for (const [name, v, cur] of [["attack_range_px", range, d.combat.attack_range_px],
+    for (const [name, v, cur] of [...(release ? [] : [["attack_range_px", range, d.combat.attack_range_px]]),
       ["platform_tol_px", tol, d.combat.platform_tol_px]] as [string, unknown, unknown][]) {
       if (v !== cur) { const r = await send("settings.set", { name, value: v }); if (!r.ok) { setMsg(r); return; } }
     }
@@ -35,14 +41,61 @@ function CombatForm({ d }: { d: any }) {
     <div className="flex flex-col gap-2 text-[13px]">
       <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Attack key</span>
         <span className={cn(atk.warn && "text-warning")}>{atk.text}</span><span className="text-[12px] text-faint">{EDIT_HINT}</span></div>
-      <label className="flex items-center gap-3"><span className="w-36 text-muted">Attack range (px)</span>
-        <input type="number" min={5} max={600} className={cn(field, "w-24")} value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></label>
+      {release
+        ? <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Attack range</span>
+          <span>{RANGE_AUTOMATIC}</span><span className="text-[12px] text-faint">{basicRangeNote(cs)}</span></div>
+        : <label className="flex items-center gap-3"><span className="w-36 text-muted">Attack range (px)</span>
+          <input type="number" min={5} max={600} className={cn(field, "w-24")} value={range} onChange={(e) => setRange(Math.round(Number(e.target.value)))} /></label>}
       <label className="flex items-center gap-3"><span className="w-36 text-muted">Platform tolerance (px)</span>
         <input type="number" min={0} max={100} className={cn(field, "w-24")} value={tol} onChange={(e) => setTol(Math.round(Number(e.target.value)))} /></label>
       <div className="flex items-center gap-2"><Button size="sm" onClick={apply}><Save />Save farm settings</Button>
         <ReplyNote r={msg} /></div>
     </div>
   );
+}
+
+/* 0.1.6 C1: the "Combat skill" control - a skill the app offers (an attack skill of the combat profile that is on a key
+   in Keyboard Mapping), on / off, the passive level when the skill has one, and the resulting range with the source label
+   the app sends. Save = combat.save; the app writes combat.json and reads it back ("Saved" only then). Nothing here makes
+   the bot press the skill: this version does not use it. Existing components only (Choice, Switch, Button, ReplyNote) and
+   the rows' existing classes. `msg`: the Save answer, held by CombatSkillSection so it outlives the form's reset. */
+function CombatSkillForm({ cs, running, msg, setMsg }: { cs: CombatSkill; running: boolean; msg: Reply | null; setMsg: (r: Reply) => void }) {
+  const [skill, setSkill] = useState<string>(cs.skill && cs.choices.some((c) => c.id === cs.skill) ? cs.skill : NO_SKILL);
+  const [on, setOn] = useState<boolean>(cs.enabled);
+  const [level, setLevel] = useState<number | null>(cs.passiveLevel);
+  const choice = cs.choices.find((c) => c.id === skill) ?? null;
+  const range = rangeFor(choice, level);
+  const line = skillLine(cs);
+  const none = skill === NO_SKILL;
+  const save = async () => {
+    const r = await send("combat.save", { skill: none ? null : skill, enabled: !none && on, passive_level: choice?.passive ? level : null });
+    setMsg({ ...r, detail: saveReplyText(r.ok, r.detail) });
+  };
+  return (
+    <div className="flex flex-col gap-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Combat skill</span>
+        <Choice label="Combat skill" value={skill} options={skillOptions(cs)} disabled={running} className="w-56"
+          onChange={(v) => { setSkill(v); if (v === NO_SKILL) setOn(false); }} />
+        <Switch checked={!none && on} disabled={running || none} aria-label="Use the combat skill" onCheckedChange={(v) => setOn(v === true)} /></div>
+      {choice?.passive && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">{choice.passive.name} level</span>
+        <Choice label={`${choice.passive.name} level`} value={level == null ? LEVEL_UNSET : String(level)} options={levelOptions(choice)}
+          disabled={running} className="w-28" onChange={(v) => setLevel(v === LEVEL_UNSET ? null : Number(v))} /></div>}
+      {range && <div className="flex flex-wrap items-center gap-3"><span className="w-36 text-muted">Skill range</span>
+        <span>{range.text}</span>{range.note && <span className="text-[12px] text-faint">{range.note}</span>}</div>}
+      <div className={cn("text-[12.5px]", line.warn ? "text-warning" : "text-muted")}>{line.text}</div>
+      {cs.profileNote && <div className="text-[12.5px] text-warning">{cs.profileNote}</div>}
+      <div className="flex items-center gap-2"><Button size="sm" disabled={running} onClick={save}><Save />Save combat skill</Button>
+        <ReplyNote r={msg} /></div>
+    </div>
+  );
+}
+
+/* The Combat skill control with its Save answer: a saved setting arrives as a new payload and resets the form to the
+   app's values (key), while the answer ("Saved") stays here and remains visible. */
+function CombatSkillSection({ cs, running }: { cs: CombatSkill; running: boolean }) {
+  const [msg, setMsg] = useLatestMsg();
+  return <CombatSkillForm key={`${cs.skill}|${cs.enabled}|${cs.passiveLevel}|${cs.choices.map((c) => c.label).join(",")}`} cs={cs}
+    running={running} msg={msg} setMsg={setMsg} />;
 }
 
 /* F-13 completion: the Smart Patrol session settings (settings.set sp_*). Every change is refused while a run is active;
@@ -104,6 +157,7 @@ function SmartPatrolSection({ s }: { s: SpSettings }) {
 export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
   const f = (v: number | null) => (v == null ? "not set" : v.toFixed(1));
   const sp = normalizeSmartPatrol(d.smart_patrol);
+  const cs = normalizeCombatSkill(d.combat_skill);
   return (
     <div className="grid gap-3 min-[1000px]:grid-cols-2">
       {/* F-13: the LEFT / RIGHT edges belong to the internal FarmLoop modes - not in the customer build (Smart Patrol) */}
@@ -132,7 +186,9 @@ export function FarmingScreen({ d, release }: { d: any; release?: boolean }) {
         <SmartPatrolSection key={`${sp.minutes}|${sp.potion?.map}|${sp.potion?.key}|${sp.potion?.pct}|${sp.running}`} s={sp} />
       </Section>}
       <Section title="Combat" icon={Swords}>
-        <CombatForm d={d} />
+        <CombatForm d={d} release={release} cs={cs} />
+        {/* fails closed: without a readable run state the control is disabled (the app refuses a save during a run too) */}
+        {cs && <div className="mt-3 border-t border-border pt-3"><CombatSkillSection cs={cs} running={sp ? sp.running : true} /></div>}
       </Section>
       <Section title="Emergency stop" icon={OctagonX}>
         <div className={cn("mb-1 text-[15px] font-semibold", d.estop.latched ? "text-danger" : "")}>{d.estop.latched ? `ACTIVE - ${d.estop.reason}` : "Not active"}</div>

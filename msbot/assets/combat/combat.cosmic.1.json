@@ -1,0 +1,54 @@
+{
+ "format": 1,
+ "version": "combat.cosmic.1",
+ "client": "cosmic",
+ "catalog": "items.5",
+ "about": "What the bot knows about the basic attack and the combat skills of the Cosmic client. Configuration only: nothing here changes what the bot presses. Entries are keyed by the item list's id (a passive skill, which is never on a key, by the same skill_<id> scheme). Every number carries its source as <kind>: <where it comes from>; an estimate is never shown or logged as measured.",
+ "sources": {
+  "data": "game skill data",
+  "measured": "measured on a lab recording (one character)",
+  "estimate": "derived from other values; never a measurement",
+  "built-in": "the bot's existing built-in value"
+ },
+ "entries": {
+  "attack": {
+   "name": "Attack",
+   "category": "basic_attack",
+   "kind": null,
+   "range_px": {"value": 70, "source": "built-in: the bot's built-in basic attack", "note": "the screen distance at which the basic attack is chosen"},
+   "band_px": {"value": 40, "source": "built-in: the bot's built-in basic attack", "note": "the height band a monster must be in"},
+   "interval_s": {"value": 0.6, "source": "built-in: the bot's built-in basic attack", "note": "the time between two attacks"}
+  },
+  "skill_4001344": {
+   "name": "Lucky Seven",
+   "category": "attack_skill",
+   "kind": "projectile",
+   "max_level": {"value": 20, "source": "data: game skill data"},
+   "range_px": {"value": 90, "source": "estimate: derived from a measured lower bound and game data", "note": "conservative: about 290 px measured at Keen Eyes 8 minus Keen Eyes 8's +200 px; a Keen Eyes 0 measurement would replace it"},
+   "passive": "skill_4000001",
+   "band_px": {"value": 40, "source": "built-in: the bot's built-in basic attack", "note": "the basic attack's height band, unchanged"},
+   "interval_s": {"value": 0.85, "source": "estimate: a measured throw cycle plus a margin", "provisional": true, "note": "the measured throw cycle (0.80-0.83 s) plus a provisional margin"},
+   "mp_cost": {
+    "per_level": {"1": {"value": 8, "source": "data: game skill data"}, "20": {"value": 16, "source": "data: game skill data"}},
+    "gap": "levels 2-19: no value is known yet (only levels 1 and 20 are)"
+   },
+   "observed": {
+    "cycle_min_s": {"value": 0.8, "source": "measured: lab recording, one character", "note": "the throw cycle"},
+    "cycle_max_s": {"value": 0.83, "source": "measured: lab recording, one character", "note": "the throw cycle"},
+    "hit_px": {"value": 290, "source": "measured: lab recording, one character", "bound": "lower", "passive_level": 8, "note": "hits out to about 290 px at Keen Eyes 8; the real maximum is not bracketed"},
+    "flight_px": {"value": 350, "source": "measured: lab recording, one character", "bound": "lower", "passive_level": 8, "note": "the stars fly at least about 350 px"},
+    "mp_per_throw": {"value": 16, "source": "measured: lab recording, one character", "level": 20, "note": "-16 MP per throw at level 20"}
+   }
+  },
+  "skill_4000001": {
+   "name": "Keen Eyes",
+   "category": "passive",
+   "kind": null,
+   "max_level": {"value": 8, "source": "data: game skill data"},
+   "range_bonus_px": {
+    "per_level": {"1": {"value": 25, "source": "data: game skill data"}, "8": {"value": 200, "source": "data: game skill data"}},
+    "gap": "levels 2-7: no value is known yet (only levels 1 and 8 are)"
+   }
+  }
+ }
+}

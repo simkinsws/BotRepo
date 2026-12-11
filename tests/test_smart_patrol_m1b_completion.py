@@ -79,8 +79,8 @@ class TestFARetryReachesAnotherSpot(unittest.TestCase):
         self.c.attempts = 1                                         # the first press missed ...
 
     def tick(self, d_px, missed_at):
-        self.c._down_d = missed_at                                  # ... at this screen offset
         mx = self.leg.x + 1 + 0.5
+        self.c._tried = [(mx, missed_at)]                           # ... at this screen offset
         obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
                                                                         box=(393, 390, 407, 405)), t=11.0)
         loc = Loc("PLATFORM", platform=self.leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
@@ -106,12 +106,17 @@ class TestFARetryReachesAnotherSpot(unittest.TestCase):
 
     def test_a_coarse_press_leaves_no_screen_offset_behind(self):
         """the base kept the |d| of an earlier leg's screen press when a later press was coarse (no screen): the next
-        retry was compared with a stale value. Every down press now records its own offset (None without a screen)."""
+        retry was compared with a stale value. Every down press now records its own offset (None without a screen);
+        v016 N-a: a visit's first press starts the visit's record of press spots (map cell, screen offset)."""
         c = self.c
-        c._down_d = 1.0
+        c.attempts, c._tried = 0, [(0.5, 1.0)]                      # an earlier visit's screen press
+        mx = self.leg.x + 1 + 0.25                                 # |dx| 0.25 <= align_px: a coarse press, no screen
+        obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
+                                                                        box=(393, 390, 407, 405)), t=11.0)
+        loc = Loc("PLATFORM", platform=self.leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
         with mock.patch.object(c, "_at_rest", return_value=True):
-            c._press(self.leg, 11.0, False, "+0.1 minimap px", say="x")
-        self.assertIsNone(c._down_d)
+            self.assertEqual(c._travel(obs, loc, 11.0, fine=lambda probe: None).state, "CLIMB")
+        self.assertEqual(c._tried, [(mx - 1, None)])                 # map x = marker - offset
 
 
 class TestFAMockRuns(unittest.TestCase):
