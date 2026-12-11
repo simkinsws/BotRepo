@@ -220,7 +220,7 @@ class SmartPatrolSession:
         if exec_cfg.jump_attack:
             self.jump_refused = JA.refusal(exec_cfg, self.attack_gate)
             if self.jump_refused is None:
-                controller.jattack = JA.JumpAttacks(exec_cfg.jump_attack, fc.screen_px_per_minimap_px)
+                controller.jattack = JA.JumpAttacks(exec_cfg.jump_attack, fc.screen_px_per_minimap_px, self.ex)
         self._ld_t = None; self.map_unconfirmed_since = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held

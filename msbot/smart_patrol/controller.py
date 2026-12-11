@@ -685,9 +685,8 @@ class Controller:
             self._pause_t = None
         if it.state != "RECOVER":
             self._interrupt_rung(now)                         # M1: another intent took the keys: the rung is unknown
-        toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").replace(
-            "jump_attack", "jump+attack").split("+")   # (executor: jump_up holds up + one jump pulse; the controller
-        #  does not emit it today - review minor 3; C3: a jump attack is a jump - a cause)
+        toks = (it.action or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")   # (executor: jump_up
+        #  holds up + one jump pulse; the controller does not emit it today - review minor 3)
         if {"up", "down", "jump"} & set(toks):
             self._cause_t, self._walked_t = now, None         # Step 2: the bot's own up / down / jump - a cause
             self.stance = None if self.stance == ("stand", None) else self.stance   # M1: ends with a vertical key

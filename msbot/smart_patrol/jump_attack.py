@@ -23,18 +23,26 @@ skill), the press is preceded, in the same call, by the jump part:
 A gate call that only turns, waits or refuses sends no jump. If the jump (or the retreat's turn) is not sent, the attack
 is not sent either (no burst). The keys are the session's own (the jump key, the two walk keys, the attack key the gate
 presses), each checked against the session's key list; the existing InputEngine pulse / hold_set / release only - no new
-input primitive. The jump obeys the executor's existing jump rate limit (jump_every_s).
+input primitive. The jump obeys the executor's existing jump rate limit (jump_every_s): no jump attack is DECIDED while
+that limit would refuse the jump (review F1; the controller side reads the session's executor), so the sequence's own
+rate-limit refusal is defence in depth - and a refusal before any key never drops the approach's kept walk key (its
+key-up and the next tick's re-press would be the double tap KEY_GAP_S prevents). A sent jump is the bot's own Step 2
+cause (Controller._cause_t), set by JumpAttacks.sent - never by a refused sequence (review F7).
 
 When (PROVISIONAL, kept simple, documented): an enabled kind is used whenever its conditions hold, else the decision is
 unchanged (the standing attack / the approach walk):
-  retreat   the planner's ATTACK on a target within CONTACT_PX, and this tick's attack range still reaches it from the
-            landing spot (|dx| + measured speed x the airtime, in screen px) - in practice a long-range attack only;
+  retreat   the planner's ATTACK on a target within CONTACT_PX whose side is KNOWN from the observation (dx != 0; review
+            F6: on overlap the planner's direction is the facing, so the retreat's sides come from dx, never from the
+            facing), and this tick's attack range still reaches it from the landing spot (|dx| + measured speed x the
+            airtime, in screen px) - in practice a long-range attack only;
   in_place  the planner's ATTACK, the character at rest (marker still in both axes: a jump while still gliding would
             carry the glide through the airtime);
   advance   the planner's APPROACH to a target at most the measured speed x ADVANCE_S (screen px) beyond this tick's
             attack range, within the attack height band, on a FRESH monster list (S6 + S7, the planner observation's
             monsters_fresh: the burst then has K1 case A evidence, never a cached list): the approach becomes an attack
-            decision (S7 mark, sightings and the planner's engagement memory as for its own ATTACK).
+            decision (S7 mark and sightings as for its own ATTACK); the planner's engagement memory (last_attack_t /
+            engaged_dir) is written only once its burst was actually SENT (review F2, JumpAttacks.sent): a refused or
+            interval-blocked advance leaves it unchanged (else the next approach would stand in the engagement hold).
 Every kind needs (Controller state, this tick): RECOGNIZED, product mode, patrol (FARM) with no recovery episode, a
 GENUINE platform reading of the current platform (no stance-held, carried or 'between surfaces' reading), a trusted
 height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack still landing, and:
@@ -207,10 +215,12 @@ class Plan:
 
 
 class JumpAttacks:
-    """the controller's side, one per session (set by the session only when refusal() is None)."""
+    """the controller's side, one per session (set by the session only when refusal() is None). ex: the session's
+    executor - its jump rate limit (last_jump, cfg.jump_every_s, the session's clock) is asked before a jump attack is
+    decided; None decides none (fail closed)."""
 
-    def __init__(self, kinds, scale):
-        self.kinds, self.scale = tuple(kinds), float(scale)
+    def __init__(self, kinds, scale, ex):
+        self.kinds, self.scale, self.ex = tuple(kinds), float(scale), ex
         self.counts = {k: {"decided": 0, "jumped": 0, "bursts": 0} for k in self.kinds}
         self.landed, self.elsewhere = 0, 0
         self.reset()
@@ -241,13 +251,13 @@ class JumpAttacks:
         if kind is None:
             return d
         self.counts[kind]["decided"] += 1
-        if kind == "advance":                 # the approach becomes an attack: the planner's memory as for its ATTACK
-            ctl.planner.last_attack_t, ctl.planner.engaged_dir = now, d.direction
+        if kind == "advance":                 # the approach becomes an attack (the planner's engagement memory is
+            #                                   written only once its burst is sent: JumpAttacks.sent, review F2)
             d = replace(d, state=State.ATTACK, reason=f"{d.reason}: jump attack advancing", action=ACTION)
         else:
             d = replace(d, action=ACTION)     # the reason stays the planner's (K1 case B reads it)
-        away = "left" if d.direction == "right" else "right"
-        self.plan = Plan(kind, d.direction, away, d, now)
+        toward = ("right" if d.dx > 0 else "left") if kind == "retreat" else d.direction   # F6: the observed side
+        self.plan = Plan(kind, toward, "left" if toward == "right" else "right", d, now)
         return d
 
     def _choose(self, ctl, d, obs, loc, now):
@@ -261,6 +271,8 @@ class JumpAttacks:
         age = max(0.0, now - obs.t)
         if age > ctl.farm_cfg.max_obs_age_s:
             return None
+        if self.ex is None or now - self.ex.last_jump < self.ex.cfg.jump_every_s:
+            return None                       # F1: the executor's jump rate limit would refuse the jump
         c, x = ctl.planner.cfg, loc.x
         a, b = ctl._span(ctl.platform, x)
         room = min(x - a, b - x)
@@ -270,7 +282,7 @@ class JumpAttacks:
         moving = v > 0 and room >= move and self.clear(ctl, x, move)
         rested = ctl._last_walk is None or now - ctl._last_walk[1] >= KEY_GAP_S
         if d.state == State.ATTACK:
-            if ("retreat" in self.kinds and moving and rested and abs(d.dx) <= CONTACT_PX
+            if ("retreat" in self.kinds and moving and rested and 0 < abs(d.dx) <= CONTACT_PX   # F6: a known side
                     and abs(d.dx) + v * (AIR_S + AIR_MARGIN_S) * self.scale <= c.attack_range_px):
                 return "retreat"
             if "in_place" in self.kinds and ctl._marker_still() and room >= turn and self.clear(ctl, x, turn):
@@ -314,13 +326,20 @@ class JumpAttacks:
                 and it.reason == self._wait)
 
     # ------------------------------------------------------------------------------------------------ execution
-    def sent(self, plan, jumped, burst, platform, now):
-        """the sequence's result: a sent jump makes its landing pending on `platform` (also without a burst)."""
+    def sent(self, ctl, plan, jumped, burst, now):
+        """the sequence's result: a sent jump makes its landing pending on the controller's platform (also without a
+        burst) and is the bot's own Step 2 cause (Controller.tick's rule for up / down / jump; review F7: never set by a
+        refused sequence); a sent advance burst writes the planner's engagement memory (review F2: never a decision
+        alone)."""
         if jumped:
             self.counts[plan.kind]["jumped"] += 1
-            self.pending = (plan.kind, platform, now)
+            self.pending = (plan.kind, ctl.platform, now)
+            ctl._cause_t, ctl._walked_t = now, None
+            ctl.stance = None if ctl.stance == ("stand", None) else ctl.stance
         if burst:
             self.counts[plan.kind]["bursts"] += 1
+            if plan.kind == "advance":
+                ctl.planner.last_attack_t, ctl.planner.engaged_dir = now, plan.toward
 
     def take_note(self):
         n, self._note = self._note, None
@@ -363,7 +382,7 @@ class Sequence:
         if self._eng is not None:
             self.ses.attack_gate.engine, self._eng = self._eng, None        # the gate's own engine again, always
             if self.jumped or self.burst:
-                self.ses.ctl.jattack.sent(self.plan, self.jumped, self.burst, self.ses.ctl.platform, self.ses.clock())
+                self.ses.ctl.jattack.sent(self.ses.ctl, self.plan, self.jumped, self.burst, self.ses.clock())
         return False
 
     def _fresh(self, key, now):
@@ -387,17 +406,24 @@ class Sequence:
         #                  'turn <walk> sent' (a key-down), 'attack sent' (a key-down; '(<why>)' added when its result
         #                  is not the plain one, e.g. interrupted by F12) or 'attack not sent (<why>)'
 
-        def no(why):
-            eng.release_all()
-            self.note = f"; jump attack {p.kind}: " + ", ".join(steps + [why]) + " - no burst"
+        kept = p.kind == "advance" and first in eng.held      # prepare() kept the approach's running walk key
+
+        def no(why, keep=False):
+            """keep: a refusal before any key of the sequence leaves the approach's kept walk key on its lease (F1: a
+            key-up here and the next tick's re-press would be a double tap); every other refusal releases all."""
+            keep = keep and kept
+            if not keep:
+                eng.release_all()
+            tail = [f"{first} kept (no key-up: its lease runs on)"] if keep else []
+            self.note = f"; jump attack {p.kind}: " + ", ".join(steps + [why] + tail) + " - no burst"
             return PulseResult(False, f"jump attack refused ({why})", key)
         if key not in keys:
-            return no(f"attack key {key!r} is not one of this session's keys")
+            return no(f"attack key {key!r} is not one of this session's keys", keep=True)
         if now - ex.last_jump < c.jump_every_s:
-            return no("jump rate-limited")
+            return no("jump rate-limited", keep=True)                     # (defence in depth: _choose asks it first)
         for k in (first, turn):
             if k is not None and k not in eng.held and not self._fresh(k, now):
-                return no(f"{k!r} pressed again within {KEY_GAP_S:.2f} s (double-tap movement skill risk)")
+                return no(f"{k!r} pressed again within {KEY_GAP_S:.2f} s (double-tap movement skill risk)", keep=True)
         if first is not None:
             new = first not in eng.held
             r = eng.hold_set({first}, c.lease_s)

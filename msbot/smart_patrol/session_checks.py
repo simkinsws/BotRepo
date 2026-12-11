@@ -655,7 +655,9 @@ def _keys(r):
 
 def _act(r):
     """the decision's action read as the controller reads it (tap_left = left, jump_up = jump + up; 0.1.6 C3:
-    jump_attack = jump + attack, a cause as in Controller.tick)."""
+    jump_attack = jump + attack, its DECIDED keys - since the C3 review (F7) the controller's Step 2 cause comes only
+    from a SENT jump (jump_attack.JumpAttacks.sent), while this offline reading also counts a refused one: known,
+    documented in poc_out/v016_c3/README.txt)."""
     return set(str(r.get("action") or "").replace("tap_", "").replace("jump_up", "jump+up").replace(
         "jump_attack", "jump+attack").split("+")) - {""}
 
