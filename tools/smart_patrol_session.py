@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from msbot.smart_patrol import assembly  # noqa: E402  (the ONE session assembly, shared with the app: F-13 D4)
+from msbot.smart_patrol import skill as SKILL  # noqa: E402  (0.1.6 C2: the two live constants, read at call time)
 from msbot.smart_patrol.assembly import RecordingKeyboard  # noqa: E402,F401  (DRY keyboard; module-level for the tests)
 # F-13 completion A1: the start gate, the R-B8 log statistics and the effective key configuration live in the shared
 # assembly (the app's run uses them too); re-exported here as the SAME objects - behaviour unchanged.
@@ -52,6 +53,12 @@ NATIVE_FAULT_EXIT = 5              # exit code after an unrecoverable native fau
 COMBAT_LIVE_APPROVED = True        # --combat / --potions on the REAL game window: APPROVED by the user 2026-12-03 (D58
 POTIONS_LIVE_APPROVED = True       # decided for the lab; HP potions) - used live ONLY under a lab grant (or an operator's
                                    # YES) that names that capability, with game input granted. False: injected frames only
+# 0.1.6 C2: SKILL_ATTACK_LIVE_APPROVED (the combat skill in the gated attack) and MP_POTION_LIVE_APPROVED (Keyboard
+# Mapping MP potions) are False - NOT approved. They live in msbot/smart_patrol/skill.py (the app's Smart Patrol path
+# reads the same two; msbot never imports tools) and apply to EVERY session this tool runs, injected frames included:
+# assembly.combat_extras below and the guard's release list (session_keys.release_keys_lab). With both False a session
+# presses exactly the C1 keys (the basic attack; HP potions; on injected frames a map's MP key, as before). No grant
+# capability names them: a dedicated one is an open owner decision before either constant changes.
 # GATE_FRAMES, GATE_NEED, GATE_LOCK_WAIT_S, GATE_MAX_FRAMES and registration_gate (the START GATE): re-exported above
 # from msbot.smart_patrol.assembly (F-13 completion A1), unchanged.
 
@@ -376,6 +383,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     farm_cfg, combat, potions, notes2, keys = effective_config(store, args.map, combat, potions, guard_keys,   # 3)
                                                                hp_only=source is None)
     feat_notes += notes2
+    farm_cfg, skill_spec, feat_notes, keys = assembly.combat_extras(store, farm_cfg, combat, potions, feat_notes,
+                                                                    guard_keys)     # 0.1.6 C2 (inert while False)
     for n_ in feat_notes:
         print(n_)
     if live:
@@ -418,10 +427,13 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
             rb8_err = f"not started: {type(err).__name__}: {err}"
     if combat and diag is None:                                               # no monster source: no combat (fail closed)
         combat = False; feat_notes.append(f"--combat off: R-B8 is not running ({rb8_err})"); print(feat_notes[-1])
-        keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions)
+        keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions); skill_spec = None
     sp_cfg, ex_cfg, limits = PROFILE.product(combat=combat, validate=args.validate, jump_grab=args.jump_grab,
                                              stand_jump_grab=args.stand_jump_grab, located_walk=args.located_walk,
                                              seconds=args.seconds)        # the ONE production profile (M1)
+    if combat and skill_spec is not None:                                     # 0.1.6 C2: only from combat_extras
+        from dataclasses import replace as _replace
+        ex_cfg = _replace(ex_cfg, skill=skill_spec)
     # the map's geometry with its WZ semantics (map coverage): the WZ map scale, ladder and foothold flags; a map
     # without them keeps the default scale (logged)
     ses, ctl, farm_cfg, map_info = assembly.build(cat, args.map, farm_cfg, engine, estop, out, sp_cfg, ex_cfg, limits,
@@ -542,6 +554,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                                      combat_live_approved=COMBAT_LIVE_APPROVED,
                                      potions_live_approved=POTIONS_LIVE_APPROVED,
                                      native_live_approved=NATIVE_LIVE_APPROVED,
+                                     skill_attack_live_approved=SKILL.skill_live(),
+                                     mp_potion_live_approved=SKILL.mp_live(),
+                                     skill=None if ex_cfg.skill is None else ex_cfg.skill.to_json(),
                                      configuration=SK.configuration_report(store, args.map)))
         try:
             summary["profile"] = sp.summary()                       # measurement only (msbot/stage_profile.py)

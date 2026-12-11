@@ -216,6 +216,60 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
     return cfg, combat, potions, notes, SK.session_keys(ExecConfig(allow_attack=combat, **xkw), cfg, combat, potions)
 
 
+MAP_MP_OFF = "MP potions off: only HP potions are approved"    # effective_config's note (hp_only) of an unused map key
+
+
+def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=None):
+    """0.1.6 C2 (msbot/smart_patrol/skill.py), the step AFTER effective_config (whose result it takes unchanged):
+    (farm settings, skill SkillSpec or None, notes, the keys this session can press).
+      - combat skill (M6.2): only in a combat session while SKILL_ATTACK_LIVE_APPROVED is True: the character's
+        switched-on combat skill on exactly ONE pressable key (skill.resolve_skill). Its key must pass
+        session_keys.skill_problems and be released by the key-release guard; otherwise the skill is off with a note
+        and the basic attack is used (fail closed: the skill only, never combat).
+      - MP potions (M6.3): only in a potions session while MP_POTION_LIVE_APPROVED is True: the ONE key whose Keyboard
+        Mapping item is an MP potion (skill.resolve_mp_potion) becomes mp_potion_key (the map's saved mp_potion_pct is
+        the level); it must pass session_keys.problems and be released by the guard, else MP potions are off with a
+        note (HP potions unchanged). A map MP key effective_config dropped stays unused.
+    With both constants False the result is exactly the input: (cfg, None, notes, the same keys) - the C1 / 0.1.5
+    behaviour. Never raises on a bad resource (skill.resolve_*: no skill / no MP potion with a note)."""
+    from dataclasses import replace
+    from . import session_keys as SK
+    from . import skill as SKILL
+    from .executor import ExecConfig
+    xkw = {} if attack_key is None else {"key_attack": attack_key}
+    notes, spec = list(notes), None
+    if potions and SKILL.mp_live():
+        key, why = SKILL.resolve_mp_potion(store.root)
+        if key:
+            trial = replace(cfg, mp_potion_key=key)
+            bad = SK.problems(ExecConfig(allow_attack=combat, **xkw), trial, combat=False, potions=True)
+            missing = [] if key in guard_keys else [key]
+            if missing:
+                bad.append(f"keys the key-release guard would not release: {missing}")
+            if bad:
+                notes.append("MP potions off: " + "; ".join(bad))
+            else:
+                notes = [n for n in notes if not n.startswith(MAP_MP_OFF)]
+                notes.append(f"MP potions: Keyboard Mapping key {key!r} below {cfg.mp_potion_pct:g} % MP")
+                cfg = trial
+        elif why:
+            notes.append(f"MP potions off: {why}")
+    if combat and SKILL.skill_live():
+        spec, why = SKILL.resolve_skill(store.root)
+        if spec is not None:
+            bad = SK.skill_problems(ExecConfig(allow_attack=True, skill=spec, **xkw), cfg)
+            if spec.key not in guard_keys:
+                bad.append(f"keys the key-release guard would not release: {[spec.key]}")
+            if bad:
+                notes.append("combat skill off (the basic attack is used): " + "; ".join(bad)); spec = None
+            else:
+                notes.append(f"combat skill: {spec.name} on key {spec.key!r}, range {spec.range_text}")
+        elif why:
+            notes.append(f"combat skill off (the basic attack is used): {why}")
+    x = ExecConfig(allow_attack=combat, skill=spec, **xkw)
+    return cfg, spec, notes, SK.session_keys(x, cfg, combat, potions)
+
+
 def rb8_stats(rows, limit_s, ticks):
     """--rb8-log summary. rows: (picture age s or None, R-B8 status or None, detection ms or None) per decision tick."""
     ages = sorted(a * 1000 for a, _, _ in rows if a is not None)
