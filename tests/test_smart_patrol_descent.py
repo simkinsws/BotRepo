@@ -45,35 +45,31 @@ def ropes(mid):
 
 def top(img, r, rope_x):
     obs = NS(player=NS(x=r["player_x"], feet_y=r["feet_y"]), marker=tuple(r["marker"]))
-    return RS.entry_hit(img, obs, tuple(r["registration"][:2]), NS(x=rope_x, direction="down"), 16.0)
+    return RS.top_entry_hit(img, obs, tuple(r["registration"][:2]), NS(x=rope_x, direction="down"), 16.0)
 
 
 def strict(img, r, rope_x):
-    """the REMOVED down-only rule (before v016 N-b): one pair continuous over half of the band."""
     c = r["player_x"] + (rope_x + r["registration"][0] - r["marker"][0]) * 16.0
     a, b = r["feet_y"] + RS.TOP_ROWS[0], r["feet_y"] + RS.TOP_ROWS[1]
     n = int(min(img.shape[0], b) - max(0, a))
     return RS.detect(img, c, [(a, b)], half_window=RS.TOP_COARSE_UNCERTAINTY_MINIMAP_PX * 16.0,
-                     min_run=max(RS.MIN_RUN, int(0.5 * n)))
+                     min_run=max(RS.MIN_RUN, int(RS.TOP_RUN_FRACTION * n)))
 
 
 @unittest.skipUnless(HAVE, "recorded Ant Tunnel I stills not available")
 class TestLadderTopEntryOnRealStills(unittest.TestCase):
-    def test_ladder_tops_give_a_rail_hint_at_most(self):
+    def test_ladder_tops_give_no_screen_target(self):
         """The art-specific ladder rule (d93ffcc) was REMOVED after O5: on a second map it paired tree-bark texture and
-        lost to a neighbouring rope (0/5). v016 N-b (one climbable rule): the down entry now uses the general run, so a
-        ladder top can read ONE RAIL - a hint 14.5-20 px from the centre (MEASURED on these stills), outside the down-grab
-        window (O4: +7.5 yes, +14.5 no). A hint only chooses the first press; after a miss the press moves to another
-        marker cell around the climb-calibrated estimate (tests/test_smart_patrol_entry_feedback.py)."""
+        lost to a neighbouring rope (0/5). A ladder top is not a continuous line, so the frozen rope criteria report
+        nothing; a ladder is descended from the climb-calibrated estimate (tests/test_smart_patrol_calibration.py)."""
         rr, rp = rows(R2), ropes("105050000")
-        cases = [(R2, rr[f], rp[rope]["x"], t) for f, rope, t in ((116, 0, 370.5), (327, 0, 372.5), (325, 0, 372.5),
-                                                                   (420, 1, 372.0))]
+        for f, rope in ((116, 0), (327, 0), (325, 0), (420, 1)):
+            r = rr[f]; img = cv2.imread(str(R2 / r["still"]))
+            self.assertIsNone(top(img, r, rp[rope]["x"]), f)
         r4 = rows(O4)
-        cases += [(O4, r4[f], next(q for q in r4[f]["ropes"] if q["i"] == 3)["x"], r4[f]["player_x"] + o)
-                  for f, o in ((27, -7.5), (48, -14.5), (61, -35.5))]
-        for d, r, x, centre in cases:
-            h = top(cv2.imread(str(d / r["still"])), r, x)
-            self.assertTrue(h is None or 14.0 <= abs(h.x - centre) <= 22.0, (r["frame"], h))
+        for f in (27, 48, 61):
+            r = r4[f]; img = cv2.imread(str(O4 / r["still"]))
+            self.assertIsNone(top(img, r, next(q for q in r["ropes"] if q["i"] == 3)["x"]), f)
 
     def test_rope_tops_are_unchanged(self):
         rr = rows(R2); rp = ropes("105050000")

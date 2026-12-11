@@ -1908,9 +1908,8 @@ class Controller:
             b, held = 0.0, None
         # minimap px from the character to the held target (the base's arithmetic, so |dx| == tap_px decides as before)
         dx = ((leg.x + cal + off[0]) - obs.marker[0]) if cal is not None else ((leg.x + off[0]) - obs.marker[0] - b)
-        probe = replace(leg, x=leg.x - b, window=None if jg else CAL_WINDOW_MINIMAP_PX if held else None)   # down:
-        #  the held target's uncertainty (unheld: the coarse prior's, rope_screen's default); J2's above-head search
-        #  keeps the frozen detector's own +-24 px (v016 N-b: the one rule honours a window in both directions)
+        probe = replace(leg, x=leg.x - b, window=CAL_WINDOW_MINIMAP_PX if held else None)   # (the detector applies
+        #  the window to down legs only: J2's above-head search keeps the frozen detector's own +-24 px)
         rx = fine(probe) if fine is not None and obs.player is not None else None
         if rx is not None and cal is None and self.anchor is None and self._at_rest(now):
             # learned only from a hit taken AT REST: the target compares the marker with the screen, and while the

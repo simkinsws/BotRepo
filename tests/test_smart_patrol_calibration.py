@@ -95,14 +95,12 @@ def climb_offsets_before(d, mid, t_end):
 
 
 def calibrated_target(img, r, rope_x, c):
-    """exactly what the controller asks for a calibrated down leg (the leg x corrected by c, the narrow window): the
-    screen HINT (None without a reading) and the calibrated estimate. v016 N-b (one climbable rule): a hint only chooses
-    the first press; the estimate is the target of every later press (and of the first one without a hint)."""
+    """exactly what the controller asks for a calibrated down leg: the leg x corrected by c, the narrow window."""
     obs = NS(player=NS(x=r["player_x"], feet_y=r["feet_y"]), marker=tuple(r["marker"]))
     leg = NS(x=rope_x + c, direction="down", window=CAL_WINDOW_MINIMAP_PX)
     est = r["player_x"] + (rope_x + c + r["registration"][0] - r["marker"][0]) * 16.0
-    h = RS.entry_hit(img, obs, tuple(r["registration"][:2]), leg, 16.0)
-    return (None if h is None else float(h.x)), est
+    h = RS.top_entry_hit(img, obs, tuple(r["registration"][:2]), leg, 16.0)
+    return (float(h.x), "screen") if h is not None else (est, "estimate")
 
 
 @unittest.skipUnless(HAVE, "recordings not available")
@@ -162,29 +160,27 @@ class TestCalibratedTopEntryOnHeldOutStills(unittest.TestCase):
         rp = ropes(mid); res = []
         for d, r, rope, kind, truth in cases:
             img = cv2.imread(str(d / r["still"]))
-            hint, est = calibrated_target(img, r, rp[rope]["x"], c)
-            res.append((kind, None if hint is None else hint - truth, est - truth, r["frame"]))
-        for kind, hint, err, f in res:
+            x, src = calibrated_target(img, r, rp[rope]["x"], c)
+            res.append((kind, src, x - truth, r["frame"]))
+        for kind, src, err, f in res:
             if kind == "rope":
-                self.assertIsNotNone(hint, f); self.assertLessEqual(abs(hint), 5, f)   # the rope itself, unchanged
+                self.assertEqual(src, "screen", f); self.assertLessEqual(abs(err), 5, f)
             else:
+                self.assertEqual(src, "estimate", f)                         # no ladder rule: the estimate
                 self.assertLessEqual(abs(err), 12.5, f)                      # measured worst case (marker quantization)
-                # v016 N-b: a ladder top may now give a hint - at most one of the ladder's own rails (MEASURED 14.5-22.5
-                # px off its centre on these stills; poc_out/v016_nav/detector_stills.json); never another structure
-                self.assertTrue(hint is None or abs(hint) <= 25, (f, hint))
-        return [(k, e, f) for k, h, e, f in res]
+        return res
 
     def test_ant_tunnel_i_offset_from_the_bot_sessions_applied_to_the_manual_recordings(self):
         ctl, _ = learned_from_run_c()                                        # derivation: bot session
         res = self.check(self.at1_cases(), AT1, ctl.climb_offset())         # validation: manual recordings
-        self.assertGreaterEqual(sum(1 for k, e, f in res if k == "ladder" and abs(e) <= 10), 7)
+        self.assertGreaterEqual(sum(1 for k, s, e, f in res if k == "ladder" and abs(e) <= 10), 7)
 
     def test_second_map_offset_from_earlier_climbs_applied_to_later_frames(self):
         first = min(r["elapsed"] for d, r, *_ in self.fsoe_cases())
         cs = climb_offsets_before(O5, FSOE, first)                           # derivation: climbs BEFORE the frames
         self.assertGreaterEqual(len(cs), 3)
         res = self.check(self.fsoe_cases(), FSOE, statistics.median(cs))
-        self.assertGreaterEqual(sum(1 for k, e, f in res if k == "ladder" and abs(e) <= 10), 3)
+        self.assertGreaterEqual(sum(1 for k, s, e, f in res if k == "ladder" and abs(e) <= 10), 3)
 
     def test_the_narrow_window_excludes_the_neighbouring_rope(self):
         """uncalibrated, the ladder leg's top entry returned the rope 48 px away (O5 f187 / f203 / f231)."""
@@ -194,11 +190,10 @@ class TestCalibratedTopEntryOnHeldOutStills(unittest.TestCase):
         for f, truth_ladder in ((187, 430.0), (203, 407.5), (231, 386.0)):
             r = r5[f]; img = cv2.imread(str(O5 / r["still"]))
             obs = NS(player=NS(x=r["player_x"], feet_y=r["feet_y"]), marker=tuple(r["marker"]))
-            wide = RS.entry_hit(img, obs, tuple(r["registration"][:2]), NS(x=rp[2]["x"], direction="down"), 16.0)
+            wide = RS.top_entry_hit(img, obs, tuple(r["registration"][:2]), NS(x=rp[2]["x"], direction="down"), 16.0)
             self.assertGreater(abs(wide.x - truth_ladder), 40, f)               # the neighbouring rope
-            hint, est = calibrated_target(img, r, rp[2]["x"], c)
-            self.assertLessEqual(abs(est - truth_ladder), 10, f)
-            self.assertTrue(hint is None or abs(hint - truth_ladder) <= 25, (f, hint))   # never the neighbouring rope
+            x, src = calibrated_target(img, r, rp[2]["x"], c)
+            self.assertEqual(src, "estimate", f); self.assertLessEqual(abs(x - truth_ladder), 10, f)
 
 
 @unittest.skipUnless(HAVE, "recordings not available")
