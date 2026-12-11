@@ -499,7 +499,8 @@ class TestDistributableCheck(_Notices):
 class TestDecisionGates(_Notices):
     def test_the_users_decisions_as_recorded(self):
         """F-08 (React only) and the LGPL route (2026-12-07); the end-user terms, map data and game images (owner,
-        2026-12-10): recorded for release preparation only, the rights NOT verified, publication a separate approval."""
+        2026-12-10; publication confirmed and approved 2026-12-11, O-7 / O-8): the owner's decision, the rights NOT
+        verified, never a legal verification."""
         self.assertEqual({n for n, _ in decisions.GATES},
                          {"F08_UI_LIBRARY_DECISION", "MAP_DATA_DISTRIBUTION_DECISION", "LGPL_SOURCE_DECISION",
                           "END_USER_TERMS_DECISION", "GAME_ASSET_DISTRIBUTION_DECISION"})
@@ -514,8 +515,9 @@ class TestDecisionGates(_Notices):
         self.assertEqual(decisions.open_gates(), [])
         for name in decisions.OWNER_MANAGED:                                # never a claim that a right was verified
             text = getattr(decisions, name)
-            for w in ("Release preparation only", "Rights NOT verified", "no permission from the game publisher",
-                      "Publication needs the owner's separate approval", "Owner (Nir), 2026-12-10"):
+            for w in ("Publication approved", "GitHub Releases", "closed beta", "O-7", "O-8",
+                      "not an independent legal verification", "Rights NOT verified",
+                      "no permission from the game publisher", "Owner (Nir), 2026-12-11"):
                 self.assertIn(w, text, (name, w))
             self.assertEqual(text.count("verified"), 1, name)               # only "NOT verified"
         terms = decisions.END_USER_TERMS_DECISION

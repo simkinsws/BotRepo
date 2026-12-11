@@ -32,10 +32,13 @@ END-USER TERMS, the licence the installer shows and the customer accepts (V1_LIC
   is claimed. A DRAFT first line or a placeholder would make the licence check and installer.iss refuse it again.
 
 OWNER-MANAGED, NOT VERIFIED (OWNER_MANAGED below): the owner handles these personally. On 2026-12-10 the owner recorded
-both gates for RELEASE PREPARATION ONLY (building the 0.1.5 artifacts locally). That is NOT a resolution and NOT a
-verification of any right: no permission from the game publisher (or the map conversion's author) is on record, and
-publication needs the owner's separate approval. Nothing in the code enforces that scope once a gate is recorded:
-publication is held back by the owner's approval and the owner-held signing key (release_build/PUBLISHING.md).
+both gates for release preparation only. On 2026-12-11 the owner confirmed PUBLIC distribution through the existing
+GitHub Releases repository (O-7, a persistent owner decision: not asked again unless the distribution method, the
+included assets or the legal circumstances materially change) and approved the publication of 0.1.5 as a closed beta
+(O-8). That is the owner's confirmation, NOT an independent legal verification and NOT a resolution of any right: no
+permission from the game publisher (or the map conversion's author) is on record. Nothing in the code enforces a scope
+once a gate is recorded: each release's publication is held back by the owner's approval and the owner-held signing
+key (release_build/PUBLISHING.md).
   MAP DATA, the right to distribute the map geometry and its WZ enrichment (map coverage, 2026-12-06,
     MAP_COVERAGE_IMPORT_REPORT.md section 8): the geometry catalog (bundle_manifest entry "geometry_catalog") ships the
     map files of a third-party conversion (MONSTER_INDEX_TEST/Maps: origin, version and licence UNKNOWN) and the
@@ -53,11 +56,14 @@ publication is held back by the owner's approval and the owner-held signing key 
 
 F08_UI_LIBRARY_DECISION = ("React is the only customer-facing UI; the legacy Classic Qt interface and QFluentWidgets "
                            "are removed from the customer distribution. User, 2026-12-07 (V1 final decisions).")
-MAP_DATA_DISTRIBUTION_DECISION = ("Release preparation only: the owner approves building the 0.1.5 release "
-                                  "artifacts locally with the map geometry catalog and its WZ enrichment. "
-                                  "Rights NOT verified: no permission from the game publisher or from the "
-                                  "conversion's author is on record. Publication needs the owner's separate "
-                                  "approval. Owner (Nir), 2026-12-10 (release 0.1.5).")
+MAP_DATA_DISTRIBUTION_DECISION = ("Publication approved: the owner distributes the map geometry catalog and its "
+                                  "WZ enrichment with MS Farm Bot, publicly through the existing GitHub Releases "
+                                  "repository, as a closed beta, by the owner's decision and at the owner's risk "
+                                  "(public distribution confirmed, O-7; publication of 0.1.5 approved, O-8). The "
+                                  "owner's confirmation, not an independent legal verification. Rights NOT "
+                                  "verified: no permission from the game publisher or from the conversion's "
+                                  "author is on record. Owner (Nir), 2026-12-11 (release 0.1.5; recorded for "
+                                  "release preparation on 2026-12-10).")
 LGPL_SOURCE_DECISION = ("The LGPL route, no paid commercial licence, own source closed: the corresponding source of "
                         "the LGPL parts is made available from the same place as the installer, plus a written offer "
                         "valid for at least three years (release_build/lgpl_sources.py, notices/SOURCE_OFFER.txt); "
@@ -66,14 +72,18 @@ END_USER_TERMS_DECISION = ("notices/END_USER_TERMS.txt approved by the owner (Ni
                            "preparation: governing law Israel; liability cap as proposed, subject to applicable "
                            "law; effective date = the date version 0.1.5 is first published. Lawyer review "
                            "status unknown: no legal review is claimed.")
-GAME_ASSET_DISTRIBUTION_DECISION = ("Release preparation only: the owner approves building the 0.1.5 release "
-                                    "artifacts locally with the game-derived images listed above (map packs, "
+GAME_ASSET_DISTRIBUTION_DECISION = ("Publication approved: the owner distributes the game-derived images listed "
+                                    "above (map packs, "
                                     "monster library, lab titles, R-B8 sprites, statistics glyphs, Lie "
                                     "Detector header, minimap and setup-wizard pictures, the Keyboard Mapping "
-                                    "icon pack and item names, the Import reference data). Rights NOT "
-                                    "verified: no permission from the game publisher is on record. "
-                                    "Publication needs the owner's separate approval. Owner (Nir), 2026-12-10 "
-                                    "(release 0.1.5).")
+                                    "icon pack and item names, the Import reference data) with MS Farm Bot, "
+                                    "publicly through the existing GitHub Releases repository, as a closed "
+                                    "beta, by the owner's decision and at the owner's risk (public "
+                                    "distribution confirmed, O-7; publication of 0.1.5 approved, O-8). The "
+                                    "owner's confirmation, not an independent legal verification. Rights NOT "
+                                    "verified: no permission from the game publisher is on record. Owner "
+                                    "(Nir), 2026-12-11 (release 0.1.5; recorded for release preparation on "
+                                    "2026-12-10).")
 
 # (constant, what it decides): every gate refuses a distributable build until the user records it.
 GATES = (

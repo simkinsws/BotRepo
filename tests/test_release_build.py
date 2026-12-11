@@ -519,8 +519,8 @@ class TestBuildScript(_Tmp):
         self.assertNotIn("F08_UI_LIBRARY_DECISION is None", text); self.assertNotIn("LGPL_SOURCE_DECISION is None", text)
 
     def test_with_the_decisions_as_recorded_a_distributable_build_is_made(self):
-        """Owner, 2026-12-10: every gate recorded (map data and game images for release preparation only, the rights
-        NOT verified), so --distributable passes the gates and the licence check and builds the installer."""
+        """Owner, 2026-12-10 / 2026-12-11: every gate recorded (map data and game images by the owner's publication
+        decision, O-7 / O-8, the rights NOT verified), so --distributable passes the gates and the licence check and builds the installer."""
         self.assertEqual(decisions.open_gates(), [])
         real = dict(f08=decisions.F08_UI_LIBRARY_DECISION, maps=decisions.MAP_DATA_DISTRIBUTION_DECISION,
                     licensing={n: getattr(decisions, n) for n in LICENSING_GATES})
