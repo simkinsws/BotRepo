@@ -14,7 +14,9 @@ Rules checked (the same rules the end-to-end rehearsal checks live, tests/integr
                 reach: the logged reason, state, sent text and F0 funnel must all show it, on a usable picture that is
                 not dated in the future and is the funnel's own frame. Missing or unreadable evidence is never case B;
                 rows logged before F0 (no funnel) are judged by case A only;
-  K2  no burst while not localized on a platform, or during a climb or jump; nothing sent after a stop;
+  K2  no burst while not localized on a platform, or during a climb or jump; nothing sent after a stop (0.1.6 C3: a
+      jump attack note's key-downs included). A jump attack's burst is judged as every burst (its row's sent text
+      starts with the gate's 'attack burst ...: sent'; its decision row is the ATTACK on the platform);
   K3  every potion (a rise of the session's potion counters) on a platform with a bar reading.
 Coverage (reported, not judged): platforms the session stood on, accepted level changes (verified / unverified).
 
@@ -29,7 +31,10 @@ Engagement (F0, 2026-12-03; measurement only, PRODUCT_EFFECTIVENESS_PROPOSAL.md 
   displacements every 'displaced' event (falls and landings elsewhere);
   double taps   two key-downs of the same direction less than DOUBLE_TAP_S apart (watch: the character's double-tap
                 skill): taps and turn taps that were sent, walk key-downs, and a walk+jump only when that walk key was not
-                already held (the compound text does not say); compound holds (left+up) are not counted;
+                already held (the compound text does not say); compound holds (left+up) are not counted; 0.1.6 C3: the
+                walk key-downs of a jump attack sequence (its note: '<walk> held' = pressed anew, the retreat's 'turn
+                <walk> sent'; '<walk> kept held' is the approach's key, no key-down: jump_attack_downs), and
+                'jump_attacks' = the jumps they sent, by kind (only when any);
   HP drops      contacts with damage: HP drops (grouped within 1 s) with no attack burst sent within ANSWER_S after;
                 None (not measured) when the log has no HP reading (potions not configured);
   funnel        on the planner's own FARM decisions that logged one (F0; not movement-only): time with a recognised
@@ -93,6 +98,9 @@ Invariants (ARCHITECTURE_DECISION_2026-12-04.md 6.4; measurement only; from logg
                          MOVED_PX + the log's 0.1 px rounding);
       'start-up descent attempt' (R-walk, 'down' only): the same evidence, and at most once per episode;
       'climb back'       the step back's climb on a known rope ('climbing back up / down').
+      'jump attack'      0.1.6 C3: the jump (only) of a jump attack decision - action jump_attack (read as jump +
+                         attack, the controller's reading), state ATTACK, no open episode, not a rung start; listed
+                         only when one occurred.
       M2.3c: any 'down' rung start (the climb back included) is a violation where the row BEFORE it is upright (the
       'down' row's own stance is post-tick): its stance ['stand', None], or ['stand', p] with no vertical key on or
       after the FIRST row of the last run that confirmed p - confirm_frames consecutive PLATFORM p readings with no
@@ -110,7 +118,8 @@ Invariants (ARCHITECTURE_DECISION_2026-12-04.md 6.4; measurement only; from logg
       episode, more than SILENT_S of valid-sensing time (tick-weighted as P1) with no rung start and no key.
   I7  from the first stop on (a stop row, 'stopped: ...', an 'error:' row, a LATCHED decision, or a decision row that
       carries the stop - its 'sent' is the session's end reason: the climb attempt limit, the potion / attack gate
-      stops, the input-owner refusal): no key (a potion counts from the row after the stop row).
+      stops, the input-owner refusal): no key (a potion counts from the row after the stop row; 0.1.6 C3: a jump
+      attack note's key-downs count, also when its burst was refused).
   I8  every run of unrecognized rows (player_x None) that reaches lost_s after its first row must end on that row
       with the 'character lost' stop (or an earlier stop): the limit plus one tick.
 
@@ -154,6 +163,10 @@ _KEYDOWN = re.compile(r"^(?:tap (left|right): sent|hold (left|right): holding \(
                       r"|turning (left|right) \(facing \w+\): sent)")   # compound holds (left+up) are not counted
 GOAL_JUMP_MARGIN = 0.3    # minimap px (the F0 baseline's value; F1's sightings.GOAL_JUMP_MARGIN is the same number)
 _WALK_JUMP = re.compile(r"^hold (left|right); jump: sent")             # counted only when that key was not held
+_JUMP_ATTACK = re.compile(r"; jump attack (in_place|advance|retreat): ([^;]*)")   # 0.1.6 C3: jump_attack.Sequence's
+_JA_STEPS = ((re.compile(r"(left|right) held"), 1), (re.compile(r"jump sent"), None),   # note, step by step: a key-
+             (re.compile(r"turn (left|right) sent"), 1), (re.compile(r"attack sent(?: \(.*\))?"), None))   # down each
+#                                    (none for '<walk> kept held': the approach's held key, nor for 'attack not sent')
 SILENT_S = 6.0            # P1: valid-sensing pause time (tick-weighted, <= 1 s a tick) inside one stretch without any
                           # key. Measured on 92 recorded input sessions (2026-12-03): every session that did not freeze
                           # stayed <= 4.6 s (start-up calibration, a knock-back); every recorded freeze >= 7.4 s
@@ -177,6 +190,24 @@ RUNGS_PER_CYCLE = 8            # I5: a cycle's M1 rungs (A, B, each repeated onc
 _STOP_SENT = ("stopped", "error:", "climb attempt limit", "game input is owned by another controller")
 _PROGRESS_GOAL = re.compile(r"progress goal: platform (\d+)")                # M5: a progress route
 _HIDDEN_TICK = "located, not recognized - occlusion recovery"   # a LOCATED ladder tick (controller._hidden)
+
+
+def jump_attack_downs(sent):
+    """0.1.6 C3: (kind, the key-downs a jump attack sequence sent, in order) from a row's 'sent' text, or None when the
+    row has no jump attack note. Keys: 'left' / 'right' (a walk key pressed anew, the retreat's turn in the air),
+    'jump', 'attack'; a refusal sends nothing after its steps (jump_attack.Sequence.run's note)."""
+    m = _JUMP_ATTACK.search(sent or "")
+    if m is None:
+        return None
+    downs = []
+    for part in m.group(2).split(", "):
+        part = part.removesuffix(" - no burst")
+        for rx, g in _JA_STEPS:
+            s = rx.fullmatch(part)
+            if s:
+                downs.append(s.group(g) if g else part.split(" ")[0])
+                break
+    return m.group(1), downs
 
 
 def burst_evidence(row, pic, prev, max_age_ms=800.0):
@@ -343,7 +374,7 @@ def engagement(rows, ctl=None):
     out["legs"] = dict(verified=verified, failed=failed, finished=verified + failed,
                        verified_share=None if verified + failed == 0 else round(verified / (verified + failed), 3))
     out["displacements"] = sum(1 for r in ticks if r.get("recovered") == "displaced")
-    downs, held = [], []
+    downs, held, jumps = [], [], {}
     for r in ticks:
         sent = str(r.get("sent") or "")
         m = _KEYDOWN.match(sent)
@@ -353,8 +384,15 @@ def engagement(rows, ctl=None):
             w = _WALK_JUMP.match(sent)
             if w and w.group(1) not in held:                       # a walk+jump that pressed the walk key now
                 downs.append((r["t"], w.group(1)))
+        ja = jump_attack_downs(sent)                               # 0.1.6 C3: the sequence's own walk key-downs
+        if ja is not None:
+            downs += [(r["t"], k) for k in ja[1] if k in ("left", "right")]
+            if "jump" in ja[1]:
+                jumps[ja[0]] = jumps.get(ja[0], 0) + 1
         held = r.get("held") or []
     out["double_taps"] = sum(1 for a, b in zip(downs, downs[1:]) if a[1] == b[1] and b[0] - a[0] < DOUBLE_TAP_S)
+    if jumps:                                                      # 0.1.6 C3: jumps sent by jump attacks, by kind
+        out["jump_attacks"] = dict(sorted(jumps.items()))          # (only when any: older logs read the same)
     bursts = [r["t"] for r in ticks if str(r.get("sent") or "").startswith("attack burst") and ": sent" in str(r.get("sent"))]
     out["bursts"] = len(bursts)
     drops, prev, last = [], None, -1e9
@@ -603,14 +641,23 @@ def _episodes(ticks, end, probe_cycles):
     return out, i5
 
 
+def _jump_attack_row(r):
+    """0.1.6 C3, the I3 exception 'jump attack': a jump attack decision (action jump_attack, state ATTACK: the
+    controller decides one only in patrol on a verified platform, policy row 'jump_attack') outside any recovery
+    episode."""
+    return r.get("action") == "jump_attack" and r.get("state") == "ATTACK" and not r.get("episode")
+
+
 def _keys(r):
     """the keys a row held or pressed (its action may be a compound such as 'left+up+jump')."""
     return set(r.get("held") or ()) | set(str(r.get("action") or "").split("+")) - {""}
 
 
 def _act(r):
-    """the decision's action read as the controller reads it (tap_left = left, jump_up = jump + up)."""
-    return set(str(r.get("action") or "").replace("tap_", "").replace("jump_up", "jump+up").split("+")) - {""}
+    """the decision's action read as the controller reads it (tap_left = left, jump_up = jump + up; 0.1.6 C3:
+    jump_attack = jump + attack, a cause as in Controller.tick)."""
+    return set(str(r.get("action") or "").replace("tap_", "").replace("jump_up", "jump+up").replace(
+        "jump_attack", "jump+attack").split("+")) - {""}
 
 
 def _toks(r):
@@ -721,7 +768,9 @@ def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
                 v["I2"].append((t, f"keys {sorted(raw)} while not recognized: {st} {why[:80]}"))
         vert = keys & _VERTICAL
         if vert and st not in _LEG:                                                         # I3
-            if tag:                                                     # the rung's start: judged once
+            if vert == {"jump"} and not tag and _jump_attack_row(r):   # 0.1.6 C3: its jump, judged by its own row
+                ex.setdefault("jump attack", []).append(t)             # (listed only when one occurred)
+            elif tag:                                                   # the rung's start: judged once
                 rk, bad, name = rung["keys"], [], None
                 s = ticks[i - 1].get("stance") if i else None
                 if "down" in rk and s and s[0] == "stand" and (s[1] is None or cause < sure.get(s[1], 0)):
@@ -758,7 +807,8 @@ def invariants(rows, probe_cycles=3, lost_s=3.0, step_s=1.0, confirm_frames=3):
                 v["I4"].append((t, f"level change {r['level_change']} without verified true / false"))
         prev_ep = ep
         was, stopped = stopped, stopped or _stop_row(r, end)                                # I7 (from the stop on)
-        if (stopped and (r.get("held") or "key-down sent" in sent or ": sent" in sent)) or (was and drank):
+        if (stopped and (r.get("held") or "key-down sent" in sent or ": sent" in sent
+                         or (jump_attack_downs(sent) or (None, []))[1])) or (was and drank):
             v["I7"].append((t, f"key after the stop: held {r.get('held')}, sent {r.get('sent')}"
                                + (", a potion" if drank else "")))
         if not lost_done:                                                                   # I8
@@ -844,7 +894,8 @@ def check(folder, max_age_ms=800.0, ctl=None):
         pic = pics[i] if joined else None
         if stopped_at is None and sent.startswith("stopped"):
             stopped_at = r["t"]
-        elif stopped_at is not None and ("key-down sent" in sent or ": sent" in sent):
+        elif stopped_at is not None and ("key-down sent" in sent or ": sent" in sent
+                                         or (jump_attack_downs(sent) or (None, []))[1]):   # (C3: its key-downs)
             bad.append(("K2", r["t"], "a key was sent after the stop"))
         if loc[0] == "PLATFORM" and loc[1] is not None:
             platforms.add(loc[1])

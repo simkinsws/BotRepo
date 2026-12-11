@@ -39,6 +39,15 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   NOT_USED_YET; mp_use_text() is MP_USED only while app_config.mp_live() (MP_POTION_LIVE_APPROVED AND the run
   authorization naming "mp_potions"), else MP_NOT_USED (pre-flip item 2: never a constant alone). Both constants are
   False (NOT approved) and no app run authorization names either yet.
+0.1.6 C3 (jump attacks, smart_patrol/jump_attack.py): an OPTIONAL "jump_attack" field, a list of jump attack kinds
+  ("in_place", "advance", "retreat"; none twice). Missing = off: written only when it lists a kind, so every file
+  without it - C1 / C2's and the default - stays byte-identical. Config.jump_attack None = none saved; check_args
+  takes it only when the request carries it ("jump_attack", a list; [] = off), and save keeps the file's own when the
+  request does not (the Farming page's skill save never drops it). No key is stored: a jump attack presses the fixed
+  jump key Alt, the arrow keys and the Attack key. jump_attack_text() follows app_config.jump_live()
+  (JUMP_ATTACK_LIVE_APPROVED AND the run authorization naming "jump_attack"), never the constant alone: JUMP_NOT_USED
+  otherwise. (A C1 / C2 candidate reads a file with the field as damaged - off, with a note - and replaces it on its
+  next save: those candidates are internal; 0.1.5 never reads combat.json.)
 skill_range: base range + the passive's bonus at the chosen level, WITH its source label (an estimate stays one; a
 level whose bonus the data lacks shows the base only, with a note: never interpolated)."""
 import json
@@ -83,6 +92,11 @@ NOT_USED_NOW = "Until then, when the bot attacks, it uses your Attack key."
 USED_TEXT = ("When Smart Patrol attacks with combat on, it uses this skill while MP allows; otherwise your Attack key.")
 MP_NOT_USED_NOW = "MP potions are not used until then."
 MP_USED = "Smart Patrol drinks it below your MP potion level while HP potions are on."
+JUMP_FIELD = "jump_attack"          # 0.1.6 C3: the optional field (module docstring)
+JUMP_NOT_USED = "This version does not use jump attacks yet. When the bot attacks, it attacks standing."
+JUMP_USED = ("When Smart Patrol attacks with combat on, it may jump while attacking (the jump key Alt) where the "
+             "platform leaves room; otherwise it attacks standing.")
+JUMP_KIND_NAMES = {"in_place": "in place", "advance": "toward the monster", "retreat": "away from the monster"}
 _KEY_NAMES = {"ControlLeft": "L Ctrl", "ControlRight": "R Ctrl", "AltLeft": "L Alt", "AltRight": "R Alt",
               "ShiftLeft": "L Shift", "ShiftRight": "R Shift", "ArrowUp": "Up", "ArrowDown": "Down",
               "ArrowLeft": "Left", "ArrowRight": "Right", "PageUp": "Page Up", "PageDown": "Page Down"}
@@ -101,9 +115,13 @@ class Config:
     skill: str = None
     enabled: bool = False
     passive_level: int = None
+    jump_attack: tuple = None       # 0.1.6 C3: the kinds switched on (a non-empty tuple), or None (none saved / keep)
 
     def to_json(self):
-        return {"format": FORMAT, "skill": self.skill, "enabled": self.enabled, "passive_level": self.passive_level}
+        d = {"format": FORMAT, "skill": self.skill, "enabled": self.enabled, "passive_level": self.passive_level}
+        if self.jump_attack:                                    # only when it lists a kind (C3: missing = off)
+            d[JUMP_FIELD] = list(self.jump_attack)
+        return d
 
 
 NONE = Config()
@@ -149,14 +167,25 @@ def parse(raw):
         raise ConfigError("the file is too large")
     if not isinstance(doc, dict) or type(doc.get("format")) is not int:
         raise ConfigError("the file is damaged")
-    if set(doc) != set(FIELDS):
+    if set(doc) - {JUMP_FIELD} != set(FIELDS):                 # C3: the optional jump attack field
         raise ConfigError("the file has unexpected fields")
     skill, on, level = doc["skill"], doc["enabled"], doc["passive_level"]
     if skill is not None and (not isinstance(skill, str) or not CK.ID_RULE.fullmatch(skill)):
         raise ConfigError("the skill is not an item id")
     if not isinstance(on, bool) or not _level_ok(level):
         raise ConfigError("the file is damaged")
-    return Config(skill, on, level)
+    kinds, why = _jump_kinds(doc.get(JUMP_FIELD, []))
+    if why is not None:
+        raise ConfigError(f"the jump attack setting is damaged ({why})")
+    return Config(skill, on, level, kinds or None)
+
+
+def _jump_kinds(value):
+    """(kinds, why) of a jump attack list (jump_attack.parse_kinds); only a JSON list (never text) here."""
+    if not isinstance(value, list):
+        return (), "not a list"
+    from .smart_patrol import jump_attack as JA
+    return JA.parse_kinds(value)
 
 
 def _raw(path):
@@ -197,7 +226,9 @@ def save(data_root, cfg):
     fields} only when the file now holds exactly them; not_saved when the file is unchanged after a failed write;
     unverified otherwise. Never overwritten (refused, nothing written): a file of another format (FormatError: a newer
     version's; code "other_format"), and an existing file that cannot be read or is larger than READ_MAX (its format
-    cannot be checked; code "unreadable"). A damaged file is replaced. Never raises."""
+    cannot be checked; code "unreadable"). A damaged file is replaced. Never raises. 0.1.6 C3: cfg.jump_attack None
+    keeps the file's own jump attacks (none from a damaged file); () switches them off; the reply carries the field only
+    when it lists a kind."""
     path = combat_path(data_root)
     try:
         try:
@@ -210,15 +241,19 @@ def save(data_root, cfg):
             log.warning("combat.json: not overwritten, the file cannot be read (%s)", e)
             return CK.refused("unreadable", "Your saved combat skill setting cannot be read, so this version does not "
                                             "overwrite it")
+        old = None
         if before:
             try:
-                parse(before)
+                old = parse(before)
             except FormatError as e:
                 log.warning("combat.json: not overwritten (%s)", e)
                 return CK.refused("other_format", f"Your combat skill setting was saved by another version of the bot "
                                                   f"({e}); this version does not overwrite it")
             except ConfigError:
                 pass                                    # a damaged file: replaced by the new setting
+        if cfg.jump_attack is None:                     # C3: a request without it keeps the file's jump attacks
+            cfg = replace(cfg, jump_attack=None if old is None else old.jump_attack)
+        cfg = replace(cfg, jump_attack=tuple(cfg.jump_attack or ()) or None)   # () = off: stored as no field
         data = (json.dumps(cfg.to_json(), indent=1) + "\n").encode("utf-8")
         why = None
         try:
@@ -385,6 +420,19 @@ def mp_use_text():
     return MP_USED if app_config.mp_live() else MP_NOT_USED
 
 
+def jump_use_text():
+    """0.1.6 C3: JUMP_USED only while an app run may jump-attack (app_config.jump_live: JUMP_ATTACK_LIVE_APPROVED AND
+    the run authorization naming "jump_attack"; never the constant alone); JUMP_NOT_USED otherwise."""
+    from .smart_patrol import app_config
+    return JUMP_USED if app_config.jump_live() else JUMP_NOT_USED
+
+
+def jump_attack_text(kinds):
+    """0.1.6 C3: the text of the saved jump attacks (a non-empty tuple of kinds), ending with jump_use_text()."""
+    names = ", ".join(JUMP_KIND_NAMES.get(k, k) for k in kinds)
+    return f"Jump attacks: {names}. {jump_use_text()}"
+
+
 def skill_lookup(cfg, prof, cat, keys, order=()):
     """The Lookup of the selected skill (module docstring). cfg: Config; prof: combat_profile.Profile; cat: the item
     Catalog; keys: KeysView; order: the layout's codes (the listing order of several keys). Every text but "off" ends
@@ -483,10 +531,20 @@ def range_table(prof, skill):
 
 # ------------------------------------------------------------------------------------------ the save request
 def check_args(a, prof, cat):
-    """The Config of a combat.save request ({skill, enabled, passive_level}, exactly), the skill stored by its
-    canonical id; raises character_keys.Refusal."""
-    if not isinstance(a, dict) or set(a) != set(ARGS):
-        raise CK.Refusal("args", f"expected exactly {list(ARGS)}")
+    """The Config of a combat.save request ({skill, enabled, passive_level}, exactly; 0.1.6 C3: optionally also
+    "jump_attack", a list of kinds - [] switches them off; without it save keeps the saved ones), the skill stored by
+    its canonical id; raises character_keys.Refusal."""
+    if not isinstance(a, dict) or set(a) - {JUMP_FIELD} != set(ARGS):
+        raise CK.Refusal("args", f"expected exactly {list(ARGS)} (and optionally {JUMP_FIELD!r})")
+    jump = None
+    if JUMP_FIELD in a:
+        jump, why = _jump_kinds(a[JUMP_FIELD])
+        if why is not None:
+            raise CK.Refusal("args", f"jump attacks: {why}")
+    return replace(_check_skill(a, prof, cat), jump_attack=jump)
+
+
+def _check_skill(a, prof, cat):
     skill, on, level = a["skill"], a["enabled"], a["passive_level"]
     if not isinstance(on, bool):
         raise CK.Refusal("args", "enabled must be true or false")
@@ -541,12 +599,15 @@ def page(data_root, prof, cat, order=()):
     basic = P.value(prof.entry(P.BASIC), "range_px")
     rng = skill_range(prof, look.item, cfg.passive_level) if look.item and prof.entry(look.item) else None
     x = live(cfg.skill, cat)                            # an alias: its canonical id, as the choices carry it
-    return {"skill": x.id if x is not None else cfg.skill, "enabled": cfg.enabled, "passive_level": cfg.passive_level,
-            "note": note,
-            "profile_note": prof.note, "status": look.to_json(), "choices": choices,
-            "range": None if rng is None else rng.to_json(),
-            "basic": None if basic is None else {"value": basic.value, "source": basic.source, "label": basic.label},
-            "mp_potion": mp_potion_lookup(cat, keys, order).to_json()}
+    out = {"skill": x.id if x is not None else cfg.skill, "enabled": cfg.enabled, "passive_level": cfg.passive_level,
+           "note": note,
+           "profile_note": prof.note, "status": look.to_json(), "choices": choices,
+           "range": None if rng is None else rng.to_json(),
+           "basic": None if basic is None else {"value": basic.value, "source": basic.source, "label": basic.label},
+           "mp_potion": mp_potion_lookup(cat, keys, order).to_json()}
+    if cfg.jump_attack:                                 # 0.1.6 C3: only when saved (else the data is unchanged)
+        out[JUMP_FIELD] = {"kinds": list(cfg.jump_attack), "text": jump_attack_text(cfg.jump_attack)}
+    return out
 
 
 def status(data_root, prof, cat, order=()):

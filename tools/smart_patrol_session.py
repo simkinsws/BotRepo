@@ -19,6 +19,9 @@ the monster source, attacks through the farm loop's gate; needs --rb8-log), --po
 commit; approved by the user 2026-12-03 for the private Cosmic lab) AND the explicit authorization of that capability
 for the run (the lab grant's own flag, or the operator's YES to a question naming it); combat and potions also need
 game input. A movement permission never authorizes them. With a constant False they work on injected frames only.
+0.1.6 C3: --jump-attack <kinds> (jump attacks in the combat gate) follows the C2 rule of the combat skill / MP potions:
+on the real game window only with JUMP_ATTACK_LIVE_APPROVED (False) AND a lab batch run authorization that NAMES
+'jump_attack' (c2_authorized; none can yet), re-checked every second; otherwise off with a note.
 Every session writes a per-component profile into summary.json ('profile': latency, CPU, calls per second, RAM;
 recording separated) - measurement only, never used for a decision.
 
@@ -39,6 +42,7 @@ sys.path.insert(0, str(ROOT))
 
 from msbot.smart_patrol import assembly  # noqa: E402  (the ONE session assembly, shared with the app: F-13 D4)
 from msbot.smart_patrol import skill as SKILL  # noqa: E402  (0.1.6 C2: the two live constants, read at call time)
+from msbot.smart_patrol import jump_attack as JA  # noqa: E402  (0.1.6 C3: its live constant, read at call time)
 from msbot.smart_patrol.assembly import RecordingKeyboard  # noqa: E402,F401  (DRY keyboard; module-level for the tests)
 # F-13 completion A1: the start gate, the R-B8 log statistics and the effective key configuration live in the shared
 # assembly (the app's run uses them too); re-exported here as the SAME objects - behaviour unchanged.
@@ -126,6 +130,11 @@ def parse(argv=None):
                     help="CAPABILITY: HP / MP potions with the map's potion settings. On the real game window only with "
                          "POTIONS_LIVE_APPROVED, game input and the run's potions authorization; otherwise ignored "
                          "and reported")
+    ap.add_argument("--jump-attack", default=None, metavar="KINDS",
+                    help="0.1.6 C3: jump attacks in the combat gate, comma-separated kinds (in_place, advance, retreat; "
+                         "msbot/smart_patrol/jump_attack.py). With --combat only; on the real game window only with "
+                         "JUMP_ATTACK_LIVE_APPROVED (False: NOT approved) AND a lab batch run authorization that NAMES "
+                         "'jump_attack' (none can yet): otherwise off and reported")
     a = ap.parse_args(argv)
     if a.rb8_native and not a.rb8_log:
         ap.error("--rb8-native needs --rb8-log")
@@ -133,6 +142,10 @@ def parse(argv=None):
         ap.error("--combat needs --rb8-log (R-B8 is the monster source)")
     if a.located_walk and a.validate:
         ap.error("--located-walk is product mode only (not with --validate)")
+    given = a.jump_attack is not None                    # 0.1.6 C3: the kinds, checked whole (() without the option)
+    a.jump_attack, bad = JA.parse_kinds(a.jump_attack)
+    if bad or (given and not a.jump_attack):
+        ap.error(f"--jump-attack: {bad or 'no kind given'}")
     if a.release_keys is not None:                       # 0.1.6 C2, pre-flip item 1: the batch's list, checked whole
         from msbot.farm.input import SCAN
         from tools.lab_batch import base_keys
@@ -253,6 +266,22 @@ def c2_extras(store, farm_cfg, combat, potions, notes, guard_keys, args, live, s
     mp = bool(cfg.mp_potion_key) and (source is None or cfg.mp_potion_key != farm_cfg.mp_potion_key)
     in_use = (("skill",) if spec is not None else ()) + (("mp_potions",) if mp else ())
     return cfg, spec, notes, keys, in_use
+
+
+def jump_attack_setup(kinds, combat, keys, guard_keys, args, live, source, env=None, batch_check=None):
+    """0.1.6 C3: (kinds, note, authorize) for --jump-attack through the ONE rule jump_attack.setup (combat, the live
+    constant, the run authorization naming "jump_attack", the jump / walk / attack keys in this session's keys AND the
+    guard's list; fail closed: jump attacks only). The authorization as c2_extras': on injected frames (source given)
+    the live constant alone decides (offline tests); on the real game window c2_authorized - game input, a lab batch
+    session and a run authorization that NAMES it (none can yet: refused today). authorize goes to ExecConfig for the
+    session's own check at execution (jump_attack.refused); None when no kind is set up."""
+    from msbot.smart_patrol.executor import ExecConfig
+    if source is not None:
+        authorize = lambda cap: (True, None)                                          # noqa: E731
+    else:
+        authorize = lambda cap: c2_authorized(cap, args, live, env=env, batch_check=batch_check)   # noqa: E731
+    got, note = JA.setup(kinds, combat, keys, guard_keys, authorize, ExecConfig())
+    return got, note, (authorize if got else None)
 
 
 # effective_config (the effective key configuration, fail closed): re-exported above from msbot.smart_patrol.assembly
@@ -451,6 +480,10 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     farm_cfg, skill_spec, feat_notes, keys, c2_in_use = c2_extras(store, farm_cfg, combat, potions, feat_notes,
                                                                   guard_keys, args, live, source)   # 0.1.6 C2 (inert
                                                                   # while False; M1: refused by name on the real window)
+    jump_kinds, jump_note, jump_auth = jump_attack_setup(args.jump_attack, combat, keys, guard_keys, args, live,
+                                                         source)                  # 0.1.6 C3 (refused by name today)
+    if jump_note:
+        feat_notes.append(jump_note)
     for n_ in feat_notes:
         print(n_)
     if live:
@@ -495,12 +528,19 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
         combat = False; feat_notes.append(f"--combat off: R-B8 is not running ({rb8_err})"); print(feat_notes[-1])
         keys = SK.session_keys(ExecConfig(), farm_cfg, False, potions); skill_spec = None
         c2_in_use = tuple(c for c in c2_in_use if c != "skill")
+        if jump_kinds:                                                        # 0.1.6 C3: no combat, no jump attack
+            jump_kinds, jump_auth = (), None
+            feat_notes.append("jump attacks off (standing attacks are used): they need combat"); print(feat_notes[-1])
     sp_cfg, ex_cfg, limits = PROFILE.product(combat=combat, validate=args.validate, jump_grab=args.jump_grab,
                                              stand_jump_grab=args.stand_jump_grab, located_walk=args.located_walk,
                                              seconds=args.seconds)        # the ONE production profile (M1)
     if combat and skill_spec is not None:                                     # 0.1.6 C2: only from combat_extras
         from dataclasses import replace as _replace
         ex_cfg = _replace(ex_cfg, skill=skill_spec, session_keys=tuple(keys))   # m6: the executor checks the key
+    if combat and jump_kinds:                                                 # 0.1.6 C3: only from jump_attack_setup;
+        from dataclasses import replace as _replace                           # the session checks the constant, the
+        ex_cfg = _replace(ex_cfg, jump_attack=tuple(jump_kinds), authorize=jump_auth,   # name and the keys again
+                          session_keys=tuple(keys))
     # the map's geometry with its WZ semantics (map coverage): the WZ map scale, ladder and foothold flags; a map
     # without them keeps the default scale (logged)
     ses, ctl, farm_cfg, map_info = assembly.build(cat, args.map, farm_cfg, engine, estop, out, sp_cfg, ex_cfg, limits,
@@ -560,7 +600,8 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                 if source is None and os.environ.get("MSBOT_LAB_BATCH") == "1":   # each capability in use, too
                     lost = None                                     # (e.g. a grant replaced by one without it)
                     for c, on in (("combat", combat), ("potions", potions), ("native", use_native),
-                                  ("skill", "skill" in c2_in_use), ("mp_potions", "mp_potions" in c2_in_use)):
+                                  ("skill", "skill" in c2_in_use), ("mp_potions", "mp_potions" in c2_in_use),
+                                  ("jump_attack", bool(ex_cfg.jump_attack))):                  # 0.1.6 C3
                         w = batch_capability(c, args.map, args.parent_pid) if on else None
                         if w:
                             lost = f"{c}: {w}"; break
@@ -626,6 +667,9 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
                                      mp_potion_live_approved=SKILL.mp_live(),
                                      skill=None if ex_cfg.skill is None else ex_cfg.skill.to_json(),
                                      c2_in_use=list(c2_in_use),
+                                     jump_attack_requested=list(args.jump_attack),            # 0.1.6 C3
+                                     jump_attack=list(ex_cfg.jump_attack),
+                                     jump_attack_live_approved=JA.live(),
                                      configuration=SK.configuration_report(store, args.map)))
         try:
             summary["profile"] = sp.summary()                       # measurement only (msbot/stage_profile.py)

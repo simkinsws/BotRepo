@@ -15,6 +15,11 @@ skill.SKILL_ATTACK_LIVE_APPROVED is True (NOT approved). Both through assembly.c
 with both False every result here is the C1 one. Each ALSO needs the app's run authorization naming it
 (c2_authorize; safety review M1), which the app does not have yet: with the constants True an app run still gets the
 C1 keys. A skill or MP potion that cannot be used is a note, never a refusal.
+0.1.6 C3: jump attacks (jump_attack.py) likewise: the character's saved kinds (jump_attack.configured, their one
+reader) are used only while jump_attack.JUMP_ATTACK_LIVE_APPROVED is True (NOT approved) AND c2_authorize names
+"jump_attack" (never today), with combat and every key they press (Alt, fixed; the arrows; the attack key) in the
+session keys and the guard's list (jump_attack.setup); otherwise off with a note - and while the constant is False
+nothing is read and no note is added.
 
 Nothing here sends a key or reads the screen: resolve() only reads the map's saved settings (msbot.map_settings, through
 the shared assembly.effective_config, the lab session tool's own rule)."""
@@ -84,6 +89,7 @@ class Resolved:
     approvals: tuple = ()                # ((approval constant, value at resolve time), ...)
     configuration: dict = field(default=None, compare=False)   # session_keys.configuration_report (read-only)
     skill: object = None                 # 0.1.6 C2: the combat skill the run presses (skill.SkillSpec) or None
+    jump_attack: tuple = ()              # 0.1.6 C3: the jump attack kinds the run uses (jump_attack.setup) or ()
 
     def as_features(self):
         """The summary's 'features', in the lab session tool's field names (plus the app's own capabilities)."""
@@ -102,12 +108,18 @@ class Resolved:
                     attack_key=self.attack_key, seconds_requested=r.seconds, seconds=self.seconds,
                     climb_cap=self.climb_cap, refusal=self.refusal,
                     skill=None if self.skill is None else self.skill.to_json(),
-                    skill_attack_live_approved=_skill().skill_live(), mp_potion_live_approved=_skill().mp_live())
+                    skill_attack_live_approved=_skill().skill_live(), mp_potion_live_approved=_skill().mp_live(),
+                    jump_attack=list(self.jump_attack), jump_attack_live_approved=_jump().live())
 
 
 def _skill():
     from . import skill
     return skill
+
+
+def _jump():
+    from . import jump_attack
+    return jump_attack
 
 
 def c2_authorize(cap):
@@ -130,6 +142,14 @@ def mp_live():
     """0.1.6 C2: MP potions usable in an app run NOW: skill.MP_POTION_LIVE_APPROVED AND the app's authorization naming
     skill.CAPABILITY_MP (c2_authorize). False: MP potions off, MP_NOTE."""
     return _skill().mp_live() and c2_authorize(_skill().CAPABILITY_MP)[0] is True
+
+
+def jump_live():
+    """0.1.6 C3: jump attacks usable in an app run NOW: jump_attack.JUMP_ATTACK_LIVE_APPROVED AND the app's
+    authorization naming jump_attack.CAPABILITY (c2_authorize through jump_attack.authorized: only an explicit
+    (True, ...); any other answer or an error is no). The jump attack texts and readiness follow this, never the
+    constant alone."""
+    return _jump().live() and _jump().authorized(c2_authorize)[0] is True
 
 
 def mp_text():
@@ -167,7 +187,8 @@ def resolve(store, map_id, request, attack_key, guard_keys):
     0.1.6 C2: assembly.combat_extras adds the combat skill and the Keyboard Mapping MP potion, each only while its live
     constant (skill.py) is True AND c2_authorize names it (safety review M1; never today); their problems are notes
     (the basic attack / HP potions only), never a refusal. MP potions are off and named (MP_NOTE) while mp_live() is
-    False."""
+    False. 0.1.6 C3: the saved jump attacks (jump_attack.configured) through jump_attack.setup, only while
+    JUMP_ATTACK_LIVE_APPROVED is True (else nothing is read): a note, never a refusal."""
     from dataclasses import replace
     from . import assembly
     from . import session_keys as SK
@@ -196,6 +217,13 @@ def resolve(store, map_id, request, attack_key, guard_keys):
         keys = SK.session_keys(ExecConfig(allow_attack=combat, skill=skill, **xkw), cfg, combat, potions)
     if not cfg.mp_potion_key:
         notes.insert(mp_at, MP_NOTE if not mp_live() else MP_UNUSED_NOTE)
+    jump = ()
+    if combat and _jump().live():                           # 0.1.6 C3 (inert while False: nothing read, no note)
+        xkw = {} if attack_key is None else {"key_attack": attack_key}
+        jump, jn = _jump().setup(_jump().configured(store.root), combat, keys, guard, c2_authorize,
+                                 ExecConfig(allow_attack=True, **xkw))
+        if jn:
+            notes.append(jn)
     notes += [n for n in fc_notes if not n.startswith("--")]   # e.g. the map's MP key that is not used
     refusals = _refusals(fc_notes)          # (no HP potion key saved: "no potion key is set" - the MP key is dropped)
     lim = SessionLimits()                   # the session's own HP stop (FarmConfig.validate checks the farm one)
@@ -221,4 +249,4 @@ def resolve(store, map_id, request, attack_key, guard_keys):
                     refusal="; ".join(refusals) if refusals else None, map_id=str(map_id), request=request,
                     attack_key=str(attack_key), release_keys=guard, approvals=approvals,
                     configuration=SK.configuration_report(store, map_id, attack_key=attack_key),
-                    skill=skill if combat else None)
+                    skill=skill if combat else None, jump_attack=jump if combat else ())

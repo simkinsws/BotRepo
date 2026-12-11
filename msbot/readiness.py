@@ -91,6 +91,14 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                authorization naming "skill"; never the constant alone) an ok key is ready
                                (combat_config.USED_TEXT) and the unchecked text says the Attack key is used
                                (combat_skill_unchecked()).
+  jump_attack     optional     0.1.6 C3: INFORMATIONAL ONLY, never blocking, last (after combat_skill). In the report
+                               ONLY when keys_root is given and combat.json switches jump attacks on (a readable file:
+                               a damaged one is combat_skill's line), so without them the report is unchanged. The
+                               text is combat_config.jump_attack_text; ready only while an app run may jump-attack
+                               (app_config.jump_live: JUMP_ATTACK_LIVE_APPROVED - False, NOT approved - AND the run
+                               authorization naming "jump_attack"; never the constant alone), else unavailable ("does
+                               not use jump attacks yet"). No key of its own: the fixed jump key Alt, the arrows and
+                               the Attack key (the keys / combat items judge those).
 """
 import logging
 import time
@@ -773,6 +781,35 @@ def _combat_skill(data_root):
         return None
 
 
+JUMP_ATTACK = "jump_attack"
+JUMP_ATTACK_LABEL = "Jump attacks"
+
+
+def jump_attack(data_root):
+    """0.1.6 C3: the optional, informational jump_attack item (module docstring), or None. data_root None: not
+    checked."""
+    if data_root is None:
+        return None
+    from . import combat_config as CC
+    from .smart_patrol import app_config
+    cfg, note = CC.read(data_root)                      # never raises
+    if note is not None or not cfg.jump_attack:
+        return None
+    return _item(JUMP_ATTACK, JUMP_ATTACK_LABEL, OPTIONAL, READY if app_config.jump_live() else UNAVAILABLE,
+                 CC.jump_attack_text(cfg.jump_attack),
+                 f"combat.json: jump attacks {', '.join(cfg.jump_attack)}; keys: the jump key Alt (fixed), the arrow "
+                 f"keys and the Attack key", None)
+
+
+def _jump_attack(data_root):
+    """jump_attack, never raising (as _combat_skill)."""
+    try:
+        return jump_attack(data_root)
+    except Exception:
+        log.exception("readiness: the jump attack line failed (left out)")
+        return None
+
+
 def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id=None, map_geometry=False,
              map_status=None, map_label=None, shown_label=None, request=None, resolved=None, rb8=None,
              native_fault=None, monster_catalog=None, map_error=None, keys_root=None, game_input=None,
@@ -832,6 +869,9 @@ def evaluate(profile, *, obs=None, connected=None, now=None, client=None, map_id
     cs = _combat_skill(keys_root)                       # 0.1.6 C1: optional and informational, last
     if cs is not None:
         items.append(cs)
+    ja = _jump_attack(keys_root)                        # 0.1.6 C3: optional and informational, after it
+    if ja is not None:
+        items.append(ja)
     blocking = [i["id"] for i in items if i["level"] == MANDATORY and i["status"] in (ACTION, UNAVAILABLE)]
     return {"items": items, "start_ok": not blocking, "blocking": blocking}
 

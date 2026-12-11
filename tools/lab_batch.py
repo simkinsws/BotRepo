@@ -86,6 +86,11 @@ def parse(argv=None):
                          "moved (movement keys only; never up, jump, attack or potion; an interrupted leg is given up "
                          "after reacquisition). It changes how a hidden character is handled, so live use needs the "
                          "user's approval naming it; the 3 s character-loss stop is unchanged")
+    ap.add_argument("--jump-attack", default=None, metavar="KINDS",
+                    help="0.1.6 C3: passed to every session (needs --combat): jump attacks, comma-separated kinds "
+                         "(in_place, advance, retreat). Only a pass-through: the session tool uses them only with "
+                         "JUMP_ATTACK_LIVE_APPROVED and a run authorization that NAMES 'jump_attack' - none can yet "
+                         "(no grant capability exists for it: the owner's decision), so every session reports them off")
     ap.add_argument("--milestone", default="unassigned", help="the milestone the batch's video belongs to ([A-Za-z0-9_.-])",
                     type=lambda s: s if re.fullmatch(r"[\w.-]{1,64}", s) else ap.error(f"invalid milestone {s!r}"))
     a = ap.parse_args(argv)
@@ -95,6 +100,14 @@ def parse(argv=None):
         ap.error("--combat needs --input and --rb8-log")
     if a.potions and not a.input:
         ap.error("--potions needs --input")
+    if a.jump_attack is not None:                 # 0.1.6 C3: checked here as the session tool checks it
+        from msbot.smart_patrol import jump_attack as JA
+        kinds, bad = JA.parse_kinds(a.jump_attack)
+        if bad or not kinds:
+            ap.error(f"--jump-attack: {bad or 'no kind given'}")
+        if not a.combat:
+            ap.error("--jump-attack needs --combat")
+        a.jump_attack = ",".join(kinds)
     a.capabilities = [c for c, on in (("combat", a.combat), ("potions", a.potions), ("native", a.rb8_native)) if on]
     if a.probe:                                   # an experiment: ONE session, no hang share (review: grant scope)
         a.sessions, a.hang_share = 1, 0.0
@@ -418,6 +431,7 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             cmd += ["--potions"] if a.potions else []
             cmd += ["--stand-jump-grab"] if a.stand_jump_grab else []
             cmd += ["--located-walk"] if a.located_walk else []
+            cmd += ["--jump-attack", a.jump_attack] if a.jump_attack else []                # 0.1.6 C3: pass-through
             lo = min(3.0, length / 3)
             hang = rng.random() < a.hang_share
             watch = RopeWatch(sdir, rng.uniform(lo, max(lo, length / 2))) if hang else None

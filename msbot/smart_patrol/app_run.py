@@ -100,6 +100,13 @@ RUN_THREAD = "smart-patrol-app"  # the decision loop's thread (the profile's "lo
 OBS_AGE = "decision: observation age ms"   # profile value: decision time - the observation's capture time
 
 
+def _app_authorize(cap):
+    """0.1.6 C3: the app run's authorization by name for the session's execution checks (jump_attack.refused), read
+    at call time: app_config.c2_authorize (refuses every name today)."""
+    from . import app_config as AC
+    return AC.c2_authorize(cap)
+
+
 def _ms_since(t, now):
     """(now - t) in ms rounded to 0.1, or None when either is not a number (measurement only: never raises)."""
     try:
@@ -360,6 +367,10 @@ class SmartPatrolRun:
         if skill is not None and not (resolved.combat and SKILL.skill_live()
                                       and AC.c2_authorize(SKILL.CAPABILITY_SKILL)[0] is True):
             raise ValueError("the combat skill is not approved for this build - nothing was built")
+        from . import jump_attack as JA                  # 0.1.6 C3: the live constant AND the authorization naming it
+        jump = tuple(getattr(resolved, "jump_attack", ()) or ())
+        if jump and not (resolved.combat and JA.live() and JA.authorized(AC.c2_authorize)[0] is True):
+            raise ValueError("jump attacks are not approved for this build - nothing was built")
         if resolved.combat and rb8 is None:
             raise ValueError("combat needs R-B8 (its monster source) - nothing was built")
         if rb8 is not None and getattr(rb8, "fatal", None):
@@ -373,6 +384,9 @@ class SmartPatrolRun:
         if skill is not None:                                               # 0.1.6 C2: resolve's skill (its key is
             ex_cfg = replace(ex_cfg, skill=skill,                           # in session_keys, so the guard's list;
                              session_keys=tuple(resolved.session_keys))     # m6: the executor checks it again)
+        if jump:                                                            # 0.1.6 C3: resolve's kinds (jump_attack.
+            ex_cfg = replace(ex_cfg, jump_attack=jump, authorize=_app_authorize,   # setup); the session checks the
+                             session_keys=tuple(resolved.session_keys))     # constant, the name and the keys again
         limits = replace(limits, max_climb_attempts=AC.APP_CLIMB_CAP)       # REAL limits, no no-key relief; product
                                                                             # behaviour: no climb TEST cap (= resolve)
         if limits.max_climb_attempts != resolved.climb_cap or limits.max_seconds != resolved.seconds:

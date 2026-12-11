@@ -1,8 +1,15 @@
 """0.1.6 "Combat & Job Support", package C3 = M6.4 (jump attack in place) + M6.5 (moving jump attack), OFFLINE, phase A
 (C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V016_COMBAT_JOB_SUPPORT_PROPOSAL.md, revision 3: C3 row, R2.2, R2.3).
 LIVE USE IS NOT APPROVED: JUMP_ATTACK_LIVE_APPROVED is False, and on top of it a run authorization must NAME
-CAPABILITY ("jump_attack") - nothing can grant that name today (fail closed). Phase B wires the configuration, the
-readiness text, Keyboard Mapping, the session keys, the release list and a lab-session option; nothing here does.
+CAPABILITY ("jump_attack") - nothing can grant that name today (fail closed).
+Phase B (the C2 pattern of the combat skill / MP potions): the kinds are configured in combat.json's optional
+"jump_attack" list (combat_config; missing = off) and parsed by parse_kinds; setup() is the ONE rule that turns
+requested kinds into a run's ExecConfig.jump_attack - combat on, the live constant, the run authorization naming
+CAPABILITY, and the jump key (Alt, fixed: no new key, no Keyboard Mapping change), both walk keys and the attack key in
+the session's keys AND the key-release guard's list; anything else is off with a note (fail closed). The app
+(app_config.resolve / jump_live, app_run) asks only while the constant is True and authorizes by name through
+app_config.c2_authorize (refuses today); the lab session tool (--jump-attack) through c2_authorized (no lab grant can
+name it today). Readiness / Farming text: combat_config.jump_attack_text, readiness.jump_attack.
 
 What a jump attack is: ONE gated sequence inside the farm loop's own attack gate (FarmLoop._attack, the ONLY attack path;
 its rules - facing turn first, interval, max turn taps, max bursts per target, the observation-after-the-last-key rule -
@@ -93,6 +100,59 @@ def authorized(authorize):
 
 def _walk_keys(ex):
     return {"left": ex.key_left, "right": ex.key_right}
+
+
+def parse_kinds(value):
+    """(kinds, why) of a configuration's list or an option's comma-separated text: every name one of KINDS, none
+    twice, returned in KINDS order; () for nothing. why None when valid, else (kinds ()) what is wrong."""
+    if value is None:
+        return (), None
+    if isinstance(value, str):
+        items = [s.strip() for s in value.split(",") if s.strip()]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        return (), "not a list of jump attack kinds"
+    bad = [k for k in items if not isinstance(k, str) or k not in KINDS]
+    if bad:
+        return (), f"unknown jump attack kinds {bad} (known: {', '.join(KINDS)})"
+    if len(set(items)) != len(items):
+        return (), "a jump attack kind is listed twice"
+    return tuple(k for k in KINDS if k in items), None
+
+
+def configured(data_root):
+    """the kinds switched on in the character's combat.json (combat_config.read: never raises; a file that cannot be
+    read or used has none)."""
+    from .. import combat_config as CC
+    cfg, note = CC.read(data_root)
+    return () if note is not None else tuple(cfg.jump_attack or ())
+
+
+def setup(kinds, combat, keys, guard_keys, authorize, ex):
+    """(kinds, note): the jump attacks a run may set up (ExecConfig.jump_attack), else () with the note why (None when
+    none were requested). ex: the session's ExecConfig (its jump key - Alt, fixed -, walk keys and attack key); keys:
+    the keys this configuration can press (session_keys); guard_keys: the key-release guard's list. Order: combat, the
+    live constant, the run authorization naming CAPABILITY (asked only after the constant allowed it; only an explicit
+    (True, ...) allows), then every key in both lists. Fail closed: jump attacks only, never combat."""
+    kinds = tuple(kinds or ())
+    if not kinds:
+        return (), None
+    off = "jump attacks off (standing attacks are used): "
+    if not combat:
+        return (), off + "they need combat"
+    if not live():
+        return (), off + "not approved for this build (JUMP_ATTACK_LIVE_APPROVED is False)"
+    ok, why = authorized(authorize)
+    if not ok:
+        return (), off + why
+    need = (ex.key_jump, ex.key_left, ex.key_right, ex.key_attack)
+    bad = [f"keys {m} are not this session's keys" for m in [sorted({k for k in need if k not in keys})] if m]
+    bad += [f"keys the key-release guard would not release: {m}"
+            for m in [sorted({k for k in need if k not in guard_keys})] if m]
+    if bad:
+        return (), off + "; ".join(bad)
+    return kinds, f"jump attacks: {', '.join(kinds)} (jump key {ex.key_jump!r}, fixed)"
 
 
 def refusal(ex, gate):
@@ -322,10 +382,14 @@ class Sequence:
         c = ex.cfg
         first = (self._walk(p.toward) if p.kind == "advance" else self._walk(p.away) if p.kind == "retreat" else None)
         turn = self._walk(p.toward) if p.kind == "retreat" else None
+        steps = []       # what went out, in order (session_checks.jump_attack_downs reads it): '<walk> held' = a new
+        #                  key-down, '<walk> kept held' = the approach's held key (no new key-down), 'jump sent',
+        #                  'turn <walk> sent' (a key-down), 'attack sent' (a key-down; '(<why>)' added when its result
+        #                  is not the plain one, e.g. interrupted by F12) or 'attack not sent (<why>)'
 
         def no(why):
             eng.release_all()
-            self.note = f"; jump attack {p.kind}: {why} - no burst"
+            self.note = f"; jump attack {p.kind}: " + ", ".join(steps + [why]) + " - no burst"
             return PulseResult(False, f"jump attack refused ({why})", key)
         if key not in keys:
             return no(f"attack key {key!r} is not one of this session's keys")
@@ -335,24 +399,28 @@ class Sequence:
             if k is not None and k not in eng.held and not self._fresh(k, now):
                 return no(f"{k!r} pressed again within {KEY_GAP_S:.2f} s (double-tap movement skill risk)")
         if first is not None:
+            new = first not in eng.held
             r = eng.hold_set({first}, c.lease_s)
             if not r.sent:
                 return no(f"{first!r} not held ({r.reason})")
+            steps.append(f"{first} held" if new else f"{first} kept held")
         j = eng.pulse(c.key_jump, c.jump_pulse_s)
         if not j.sent:
             return no(f"jump not sent ({j.reason})")
         ex.last_jump, self.jumped = ses.clock(), True
-        steps = [f"{first} held" if first else None, "jump sent"]
+        steps.append("jump sent")
         if turn is not None:
             eng.release(first)
             t = eng.pulse(turn, ses.attack_gate.cfg.turn_tap_s)
             if not t.sent:
-                return no(f"jump sent, turn {turn!r} in the air not sent ({t.reason})")
+                return no(f"turn {turn!r} in the air not sent ({t.reason})")
             steps.append(f"turn {turn} sent")
         r = eng.pulse(key, seconds)
         eng.release_all()
         self.burst = r.sent
-        self.note = f"; jump attack {p.kind}: " + ", ".join(s for s in steps if s) + f", attack {r.reason}"
+        plain = str(r.reason).startswith("sent")                 # InputEngine.pulse's own 'sent (...)' result
+        steps.append(("attack sent" + ("" if plain else f" ({r.reason})")) if r.sent else f"attack not sent ({r.reason})")
+        self.note = f"; jump attack {p.kind}: " + ", ".join(steps)
         log.info("jump attack %s: %s", p.kind, self.note)
         return r
 
