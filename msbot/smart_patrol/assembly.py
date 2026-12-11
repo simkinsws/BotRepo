@@ -219,17 +219,39 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
 MAP_MP_OFF = "MP potions off: only HP potions are approved"    # effective_config's note (hp_only) of an unused map key
 
 
-def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=None):
+def no_authorization(cap):
+    """combat_extras' default authorize: nothing names a C2 capability (fail closed)."""
+    return False, f"no run authorization names {cap!r}"
+
+
+def _authorized(authorize, cap):
+    """(ok, why) from an authorize callable; anything but an explicit (True, ...) refuses (fail closed)."""
+    try:
+        res = (authorize or no_authorization)(cap)
+        ok, why = (res[0], res[1]) if isinstance(res, tuple) and len(res) == 2 else (False, "an invalid answer")
+    except Exception as e:                                     # fail closed
+        return False, f"the authorization of {cap!r} could not be checked ({type(e).__name__})"
+    if ok is True:
+        return True, None
+    return False, why or f"no run authorization names {cap!r}"
+
+
+def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=None, authorize=None):
     """0.1.6 C2 (msbot/smart_patrol/skill.py), the step AFTER effective_config (whose result it takes unchanged):
     (farm settings, skill SkillSpec or None, notes, the keys this session can press).
-      - combat skill (M6.2): only in a combat session while SKILL_ATTACK_LIVE_APPROVED is True: the character's
-        switched-on combat skill on exactly ONE pressable key (skill.resolve_skill). Its key must pass
-        session_keys.skill_problems and be released by the key-release guard; otherwise the skill is off with a note
-        and the basic attack is used (fail closed: the skill only, never combat).
-      - MP potions (M6.3): only in a potions session while MP_POTION_LIVE_APPROVED is True: the ONE key whose Keyboard
-        Mapping item is an MP potion (skill.resolve_mp_potion) becomes mp_potion_key (the map's saved mp_potion_pct is
-        the level); it must pass session_keys.problems and be released by the guard, else MP potions are off with a
-        note (HP potions unchanged). A map MP key effective_config dropped stays unused.
+      - combat skill (M6.2): only in a combat session while SKILL_ATTACK_LIVE_APPROVED is True AND the run's
+        authorization names skill.CAPABILITY_SKILL: the character's switched-on combat skill on exactly ONE pressable
+        key (skill.resolve_skill). It must be usable (skill.unusable: range, cycle vs the attack burst), its key must
+        pass session_keys.skill_problems and be released by the key-release guard; otherwise the skill is off with a
+        note and the basic attack is used (fail closed: the skill only, never combat).
+      - MP potions (M6.3): only in a potions session while MP_POTION_LIVE_APPROVED is True AND the run's authorization
+        names skill.CAPABILITY_MP: the ONE key whose Keyboard Mapping item is an MP potion (skill.resolve_mp_potion)
+        becomes mp_potion_key (the map's saved mp_potion_pct is the level); it must pass session_keys.problems and be
+        released by the guard, else MP potions are off with a note (HP potions unchanged). A map MP key
+        effective_config dropped stays unused.
+    authorize(capability) -> (ok, why): the caller's run authorization of a C2 capability BY NAME (safety review M1).
+    None (the default) refuses both: a constant flip alone never grants them, and an existing combat / potions
+    authorization is never asked here. Only an explicit (True, ...) allows; an error refuses.
     With both constants False the result is exactly the input: (cfg, None, notes, the same keys) - the C1 / 0.1.5
     behaviour. Never raises on a bad resource (skill.resolve_*: no skill / no MP potion with a note)."""
     from dataclasses import replace
@@ -240,7 +262,10 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
     notes, spec = list(notes), None
     if potions and SKILL.mp_live():
         key, why = SKILL.resolve_mp_potion(store.root)
-        if key:
+        ok, refused = _authorized(authorize, SKILL.CAPABILITY_MP) if key else (False, None)
+        if key and not ok:
+            notes.append(f"MP potions off: {refused}")
+        elif key:
             trial = replace(cfg, mp_potion_key=key)
             bad = SK.problems(ExecConfig(allow_attack=combat, **xkw), trial, combat=False, potions=True)
             missing = [] if key in guard_keys else [key]
@@ -256,8 +281,12 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
             notes.append(f"MP potions off: {why}")
     if combat and SKILL.skill_live():
         spec, why = SKILL.resolve_skill(store.root)
-        if spec is not None:
-            bad = SK.skill_problems(ExecConfig(allow_attack=True, skill=spec, **xkw), cfg)
+        ok, refused = _authorized(authorize, SKILL.CAPABILITY_SKILL) if spec is not None else (False, None)
+        if spec is not None and not ok:
+            notes.append(f"combat skill off (the basic attack is used): {refused}"); spec = None
+        elif spec is not None:
+            unfit = SKILL.unusable(spec, cfg.attack_burst_s)
+            bad = [unfit] if unfit else SK.skill_problems(ExecConfig(allow_attack=True, skill=spec, **xkw), cfg)
             if spec.key not in guard_keys:
                 bad.append(f"keys the key-release guard would not release: {[spec.key]}")
             if bad:

@@ -42,6 +42,8 @@ class ExecConfig:
     skill: object = None               # 0.1.6 C2 (M6.2): the resolved combat skill (skill.SkillSpec) or None - set only
                                        # by assembly.combat_extras (SKILL_ATTACK_LIVE_APPROVED) and offline tests; used
                                        # only with allow_attack, through the gated attack below
+    session_keys: tuple = ()           # 0.1.6 C2 (m6): the keys this session may press (the guard's list); the skill
+                                       # is used only when its key is in it (defence in depth)
 
 
 class Executor:
@@ -193,9 +195,20 @@ class SmartPatrolSession:
         self.attack_gate = helper if (exec_cfg.allow_attack or attack_gate is not None) else None
         self.potion_gate = helper if potions else None
         self.skill = None                # 0.1.6 C2 (M6.2): the skill-or-basic choice per tick (skill.SkillAttack)
+        self.skill_refused = None        # m6: why a given skill was not used (the end record), else None
         if exec_cfg.allow_attack and exec_cfg.skill is not None and self.attack_gate is not None:
-            from .skill import SkillAttack
-            self.skill = SkillAttack(exec_cfg.skill, fc.attack_range_px, fc.attack_interval_s, limits.stale_s)
+            from . import skill as SKILL
+            gate_cfg = getattr(self.attack_gate, "cfg", fc)
+            # m6 defence in depth: the live constant at build time, the key in this session's key list, usable
+            if not SKILL.skill_live():
+                self.skill_refused = "SKILL_ATTACK_LIVE_APPROVED is False"
+            elif exec_cfg.skill.key not in tuple(exec_cfg.session_keys or ()):
+                self.skill_refused = f"its key {exec_cfg.skill.key!r} is not one of this session's keys"
+            else:
+                self.skill_refused = SKILL.unusable(exec_cfg.skill, gate_cfg.attack_burst_s)
+            if self.skill_refused is None:
+                self.skill = SKILL.SkillAttack(exec_cfg.skill, fc.attack_range_px, fc.attack_interval_s,
+                                               limits.stale_s)
         self._ld_t = None; self.map_unconfirmed_since = None
         self.lost_since = None; self.hp_bad_since = None; self.attempts = 0; self._leg = None
         self.move_ref = None                                     # (marker x, since) while a walk key is held
@@ -538,6 +551,8 @@ class SmartPatrolSession:
             end = {"end": self.stopped, "counts": self.counts, "events": self.events, "blocker": self.blocker}
             if getattr(self, "skill", None) is not None:                  # 0.1.6 C2: only with a resolved skill
                 end["skill"] = self.skill.summary()
+            elif getattr(self, "skill_refused", None):                   # m6: a given skill that was not used
+                end["skill_refused"] = self.skill_refused
             self.log.write(json.dumps(end) + "\n")
             self.log.close()
         return self.stopped
