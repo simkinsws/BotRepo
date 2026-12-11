@@ -79,7 +79,7 @@ ENTRIES = (
     Entry("msbot/assets", ("lie_detector_header.png", "icons/lucide/*.svg", "icons/lucide/LICENSE",
                            "stats/exp_label.png", "stats/lv_label.png", "stats/glyphs.json",
                            "keys/catalog.json", "keys/layout.json", "keys/icons/*/pack.json", "keys/icons/*/*/*.png",
-                           "keys/scan/*/scan.json", "keys/scan/*/*.png"),
+                           "keys/scan/*/scan.json", "keys/scan/*/*.png", "combat/combat.*.json"),
           why="Lie Detector template (perception.verification.TEMPLATE), Lucide icons (ui.modern.icons.DIR), R5 status-bar "
               "statistics templates and glyphs (perception.stats.ASSETS), the Keyboard Mapping item catalog (C-6: item "
               "names from the game's data, character_keys.catalog) and its layout table (layout; provisional), and the "
@@ -87,7 +87,9 @@ ENTRIES = (
               "the owner-managed GAME_ASSET_DISTRIBUTION_DECISION gate), and the Import reference data keys/scan/<client>/ "
               "(key_scan.data_folder: scan.json and its window anchor, empty-cell reference and label mask, cut from "
               "lab screenshots: GAME IMAGES under the same gate; owner Option A, 2026-12-10: bundled since the internal "
-              "portable candidate; the gate records the owner's publication decision of 2026-12-11 (O-7 / O-8), rights not verified, INV-46)"),
+              "portable candidate; the gate records the owner's publication decision of 2026-12-11 (O-7 / O-8), rights not verified, INV-46), "
+              "and the combat profile combat/combat.<client>.<n>.json (0.1.6 C1: combat_profile.profile; skill values "
+              "from the game's data, measurements and estimates, each labelled)"),
     Entry(NATIVE_DLL, why="native R-B8 pre-pass (perception.native_match.DLL), SHA-256 pinned", pinned_sha256=True),
     Entry(release.RB8_CATALOG, ("[0-9]*/meta.json", "[0-9]*/*.png"), source=EXTERNAL,
           why="R-B8 monster catalog: rb8.diagnostics.default_catalog() in a frozen build"),
