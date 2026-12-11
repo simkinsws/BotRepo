@@ -1,9 +1,9 @@
-"""v016 N-a (2026-12-11): DOWN ENTRY BY FEEDBACK (poc_readiness/CLIMBABLE_ENTRY_SIMPLIFICATION.md 3a; M1c's B2).
-A down leg presses at the held target from rest; after a miss the next press comes ONLY from a different marker cell
-inside the target's uncertainty (this session's climb calibration, else the bare prior - never a screen hint), the
-untried cell nearest the target first (after a miss in the target's own cell: the other side of it); at most 3 presses
-per visit, each from rest and inside the platform-end bound; then the existing abandon. Measured case: 0.1.5 session
-2026-12-11 14:08, rope 6 down - two presses from the same marker cell 38.5, then the leg was abandoned.
+"""v016 N-a, navigation cycle 2 (2026-12-11): DOWN ENTRY BY FEEDBACK (poc_readiness/CLIMBABLE_ENTRY_SIMPLIFICATION.md
+3a). A missed down press is retried only from a DIFFERENT spot, at most 3 presses per visit, each from rest and inside the
+platform-end bound; then the existing abandon. With a screen reading of the rope now and at every missed press the spot
+is judged on screen (M1b's retry rule unchanged: nearer the centre than each miss, or across it); otherwise by marker
+cell (another cell inside the held target's uncertainty, the other side of the target first). Measured case: 0.1.5
+session 2026-12-11 14:08, rope 6 down - two presses from the same marker cell 38.5 without a reading, then abandoned.
 SIMULATED (tests/m1b_align_harness.py: the real Controller and rope detector on rendered frames); nothing sends a key."""
 import sys
 import unittest
@@ -24,7 +24,8 @@ def down_legs(mid):
 
 
 class TestNextPressCell(unittest.TestCase):
-    """the rule in isolation, on an FSoE down leg far from both ends of its platform (no screen reading)."""
+    """the rule in isolation, on an FSoE down leg far from both ends of its platform. Spots: (marker cell, screen
+    offset of the rope or None)."""
 
     def setUp(self):
         self.leg, _ = max(down_legs(FSOE), key=lambda ls: min(ls[0].x - ls[1][0], ls[1][1] - ls[0].x))
@@ -33,7 +34,7 @@ class TestNextPressCell(unittest.TestCase):
 
     def tick(self, mx, tried, rest=True, hint=None):
         c = self.c
-        c.attempts, c._tried = len(tried), list(tried)
+        c.attempts, c._tried = len(tried), [t if isinstance(t, tuple) else (t, None) for t in tried]
         obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
                                                                         box=(393, 390, 407, 405)), t=11.0)
         loc = Loc("PLATFORM", platform=self.leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
@@ -55,19 +56,21 @@ class TestNextPressCell(unittest.TestCase):
         """a miss in the target's own cell: the neighbour on the other side of the target is next (the nearer one)."""
         m = self.cell(0)
         other = m + 1 if self.t > m else m - 1
-        self.c._tried = [m]
+        self.c._tried = [(m, None)]
         self.assertEqual(self.c._next_cell(self.t, 2.5, m), other)
         self.assertEqual(self.tick(other, [m]).state, "CLIMB")       # pressed there, from rest
-        self.assertEqual(self.c._tried, [m, other])
+        self.assertEqual(self.c._tried, [(m, None), (other, None)])
 
-    def test_a_screen_hint_does_not_steer_a_retry(self):
+    def test_after_a_press_without_a_reading_the_cell_decides(self):
         m = self.cell(0)
-        it = self.tick(m, [m], hint=400.0)                          # the screen reads the rope right here: ignored
+        it = self.tick(m, [m], hint=400.0)                          # a reading now, none at the miss: not this cell
+        self.assertNotEqual(it.state, "CLIMB")
+        it = self.tick(m, [(m, 2.0)])                               # a reading at the miss, none now: not this cell
         self.assertNotEqual(it.state, "CLIMB")
 
     def test_presses_only_from_rest(self):
         m = self.cell(0)
-        self.c._tried = [m]
+        self.c._tried = [(m, None)]
         other = self.c._next_cell(self.t, 2.5, m)
         it = self.tick(other, [m], rest=False)
         self.assertEqual((it.state, it.action), ("TRAVEL", None))
@@ -82,7 +85,7 @@ class TestNextPressCell(unittest.TestCase):
             if x is None:
                 break
             self.assertLess(abs(x - self.t), 3.0)
-            seen.append(x); c._tried.append(x)
+            seen.append(x); c._tried.append((x, None))
         self.assertEqual(len(seen), len(set(seen)))
         self.assertIsNone(c._next_cell(self.t, 2.5, self.t))
         c._tried = []
@@ -100,6 +103,44 @@ class TestNextPressCell(unittest.TestCase):
         self.assertEqual(DOWN_PRESSES, 3)
 
 
+class TestScreenRetry(unittest.TestCase):
+    """with a screen reading of the rope at every missed press and now, the spot is judged ON SCREEN by M1b's retry rule,
+    unchanged (identity with baseline-0.1.5 for the second press): from a spot nearer the rope's centre than each miss,
+    or across it - never the missed spot or farther out on its side; the marker cell may repeat."""
+
+    def setUp(self):
+        self.leg, _ = max(down_legs(FSOE), key=lambda ls: min(ls[0].x - ls[1][0], ls[1][1] - ls[0].x))
+        self.c = H.Run(FSOE, self.leg, 2.0, 0.0, 0).ctl
+        self.m = int(self.leg.x + 1) + 0.5
+
+    def tick(self, d, tried):
+        c = self.c
+        c.attempts, c._tried = len(tried), [(self.m, f) for f in tried]
+        obs = SimpleNamespace(marker=(self.m, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
+                                                                            box=(393, 390, 407, 405)), t=11.0)
+        loc = Loc("PLATFORM", platform=self.leg.start, x=self.m - 1, offset=(1, 1), height=H.HEIGHT)
+        with mock.patch.object(c, "_at_rest", return_value=True):
+            return c._travel(obs, loc, 11.0, fine=lambda probe: 400.0 + d)    # the rope d screen px from the character
+
+    def test_second_press(self):
+        self.assertNotEqual(self.tick(2.0, [2.0]).state, "CLIMB")    # the missed spot
+        self.assertNotEqual(self.tick(3.0, [2.0]).state, "CLIMB")    # farther out on its side
+        self.assertEqual(self.tick(1.0, [2.0]).state, "CLIMB")       # nearer the centre, same marker cell
+        self.assertEqual(self.tick(-2.0, [2.0]).state, "CLIMB")      # across it
+        self.assertNotEqual(self.tick(0.0, [0.0]).state, "CLIMB")    # a miss at the centre: any other spot
+        self.assertEqual(self.tick(-1.0, [0.0]).state, "CLIMB")
+
+    def test_third_press_against_both_misses(self):
+        self.assertEqual(self.tick(1.0, [3.0, -2.0]).state, "CLIMB")
+        self.assertNotEqual(self.tick(-2.0, [3.0, -2.0]).state, "CLIMB")
+        self.assertNotEqual(self.tick(3.0, [3.0, -2.0]).state, "CLIMB")
+        self.assertEqual(self.tick(-1.0, [3.0, -2.0]).state, "CLIMB")
+
+    def test_not_ok_taps_toward_the_centre(self):
+        it = self.tick(2.0, [2.0])
+        self.assertEqual(it.action, "tap_right", it.reason)          # the rope is to the right: toward / across it
+
+
 class TestEndBound(unittest.TestCase):
     """the retry moves only inside the existing platform-end bound: the next cell lies toward an end of the start
     platform (its span patched to end `room` px beside the rope) - without room for a tap from rest the tap is refused
@@ -111,7 +152,7 @@ class TestEndBound(unittest.TestCase):
         t = leg.x + 1 + (cal or 0.0)
         m = int(t) + 0.5                                           # the character in the target's own cell, missed
         c.attempts = 1
-        c._tried = [m] + [m + k for k in (1, 2, 3)]                # every cell to the right tried: the next is left
+        c._tried = [(m + k, None) for k in (0, 1, 2, 3)]           # every cell to the right tried: the next is left
         obs = SimpleNamespace(marker=(m, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
                                                                         box=(393, 390, 407, 405)), t=11.0)
         loc = Loc("PLATFORM", platform=leg.start, x=m - 1, offset=(1, 1), height=H.HEIGHT)
@@ -132,13 +173,13 @@ class TestEndBound(unittest.TestCase):
 
 class TestClosedLoopVisits(unittest.TestCase):
     """SIMULATED closed loop with retries (a missed press goes through Controller._failed): every down visit presses at
-    most 3 times, never twice from one marker cell, never falls; a look-alike structure (decoy, 35 px from the rope)
-    costs at most one extra press."""
+    most 3 times, never twice from the same spot (the character's TRUE position at the press, harness truth), never
+    falls; a look-alike structure (decoy, 35 px from the rope) costs at most one extra press."""
 
     @staticmethod
     def presses(run):
         rows = run.log
-        return [r[2] for p, r in zip(rows, rows[1:]) if r[3] == "CLIMB" and p[3] != "CLIMB"]
+        return [r[1] for p, r in zip(rows, rows[1:]) if r[3] == "CLIMB" and p[3] != "CLIMB"]
 
     def test_visits(self):
         n = 0
@@ -152,7 +193,8 @@ class TestClosedLoopVisits(unittest.TestCase):
                             p = self.presses(r)
                             self.assertNotEqual(out, "FELL", (mid, leg.rope, dx, bias, s, why))
                             self.assertLessEqual(len(p), DOWN_PRESSES, (mid, leg.rope, dx, bias, s))
-                            self.assertEqual(len(p), len(set(p)), (mid, leg.rope, dx, bias, s, p))
+                            self.assertFalse([(a, b) for i, a in enumerate(p) for b in p[i + 1:] if abs(a - b) < 0.05],
+                                             (mid, leg.rope, dx, bias, s, p))
                             n += 1
         self.assertGreater(n, 30)
 

@@ -89,7 +89,7 @@ MARKER_LAG_S = 0.04    # s: the minimap marker trails the sprite of the same fra
                        # walking episodes, poc_out/m1b/fb_marker_lag.log) - added when the position comes from the marker
 DETECT_HALF_PX = 24    # screen px: rope_screen.detect's own half window (J2's above-head search), for the decoy cover;
                        # the cover looks up to one structure apart (CAL_WINDOW) + one window (2 x 24 px) beside the hit
-DOWN_PRESSES = 3       # v016 N-a: down presses per visit of a down leg, each from a different marker cell
+DOWN_PRESSES = 3       # v016 N-a: down presses per visit of a down leg, each from a different spot
 ROPE_COOLDOWN_MAX_X = 8      # product: each failure of a route (rope, or jump edge: M4.1) since its last verified traversal
                              # doubles its hold, up to x8 (60 -> 480 s) (PROVISIONAL: a failed attempt costs ~10-25 s)
 
@@ -349,7 +349,7 @@ class Controller:
         self._nd = None                                    # (up leg, last distance to its rope px, screen-measured?)
         self._up_leg = None                                # the up leg for which up was held in the final approach
         self.climb_offsets = []                            # this session's marker x - (rope x + dx) while climbing
-        self._tried = []                                   # marker cells of this visit's down presses (v016 N-a)
+        self._tried = []                                   # this visit's down presses: (marker cell, screen d or None)
         self._cover = {}                                   # decoy cover of the held target: side -> (target, room taken)
         self._blind_t = None                               # since when a tap waits for the screen (review W1)
         self.last_attack_t = -1e9; self.planner.reset(); self.ys = []; self.gys = []; self.last_loc = None
@@ -1925,34 +1925,40 @@ class Controller:
             # moves, the whole-pixel marker lags and the held window can sit beside the rope (review m3, 2026-12-04:
             # simulated strict descents abandoned 2x as often on this alone)
             return self._abandon(f"no screen measurement at rope {leg.rope}", now)
-        retry, tdist = not jg and self.attempts > 0, None
-        if retry:
-            # DOWN ENTRY BY FEEDBACK (v016 N-a; CLIMBABLE_ENTRY_SIMPLIFICATION.md 3a, M1c's B2; replaces M1b's closer
-            # retry): after a missed press the next one comes only from a DIFFERENT marker cell inside the target's
-            # uncertainty - this session's climb calibration, else the bare prior; never the screen (a hint chooses the
-            # first press only) - the untried cell nearest the target first (after a miss in the target's own cell:
-            # the other side of it); at most DOWN_PRESSES presses per visit, each from rest (_press) and inside the
-            # platform-end bound below. Appearance-independent: a rope, a ladder, a leafy vine or an occluded top.
-            t = leg.x + off[0] + (cal or 0.0)                              # the target, in marker coordinates
-            u = CAL_WINDOW_MINIMAP_PX if cal is not None else TOP_COARSE_UNCERTAINTY_MINIMAP_PX
-            cell = self._next_cell(t, u, obs.marker[0])
+        # DOWN ENTRY BY FEEDBACK (v016 N-a; CLIMBABLE_ENTRY_SIMPLIFICATION.md 3a): a missed down press is retried only
+        # from a DIFFERENT spot - at most DOWN_PRESSES presses per visit, each from rest (_press) and inside the
+        # platform-end bound below. With a screen reading of the rope now and at every missed press the spot is judged
+        # on screen (M1b's retry rule below, unchanged); otherwise by marker cell (_next_cell: another cell inside the
+        # held target's uncertainty, the other side of the target first). The same spot is never pressed twice.
+        tried = self._tried if self.attempts > 0 and not jg else []        # this visit's missed presses: (cell, d)
+        d = None if rx is None else rx + self.cfg.fine_offset_px - screen_x(obs.player)   # INV-78: the physical x
+        by_cell = bool(tried) and (d is None or any(f is None for _, f in tried))
+        if rx is not None:
+            self._blind_t = None                                           # the screen measured the rope
+        if by_cell:
+            u = CAL_WINDOW_MINIMAP_PX if held else TOP_COARSE_UNCERTAINTY_MINIMAP_PX
+            cell = self._next_cell(obs.marker[0] + dx, u, obs.marker[0])    # (the held target, marker coordinates)
             if cell is None:
                 return self._abandon(f"no untried spot left under rope {leg.rope}", now)
             if abs(obs.marker[0] - cell) < 0.25:
-                return self._press(leg, now, jg, f"marker cell {cell:.1f}", cell=obs.marker[0],
+                return self._press(leg, now, jg, f"marker cell {cell:.1f}", spot=(obs.marker[0], d),
                                    say=f"at rope {leg.rope} (press {self.attempts + 1} of {DOWN_PRESSES}, marker cell "
                                        f"{cell:.1f}): {leg.entry or leg.direction} to platform {leg.to}")
-            dist, tdist = cell - obs.marker[0], t - obs.marker[0]       # the move; the end bound measures from t
-            side = "right" if dist > 0 else "left"
+            dist, side = cell - obs.marker[0], "right" if cell > obs.marker[0] else "left"
             why, flip_why = f"to rope {leg.rope}: press {self.attempts + 1} from marker cell {cell:.1f}", None
         elif rx is not None:
             # FINE (screen): the rope is visible next to the character - line up in screen px (no minimap guessing)
-            d = rx + self.cfg.fine_offset_px - screen_x(obs.player)        # INV-78: the physical x, not the head crop
             dist = d / scale
-            self._blind_t = None
-            if abs(d) <= self.cfg.fine_align_px:
-                return self._press(leg, now, jg, f"screen {d:+.0f} px", cell=obs.marker[0], say=f"at rope {leg.rope} "
-                                   f"(screen {d:+.0f} px): {leg.entry or leg.direction} to platform {leg.to}")
+            # the retry after a failed down press (M1b completion, F-A, 2026-12-04): from any spot inside the press window
+            # that lies toward the rope's centre from the missed one OR across it - never again from the missed spot or
+            # farther out on its side. The base asked for a CLOSER spot (|d| < |d_miss|): from-rest taps move whole steps
+            # (mock 4 screen px; live median 5.5, max 14.5), so after a miss near the centre no closer spot was reachable
+            # and the taps alternated across the rope until max_tap_flips gave a reachable rope up (mock 101040001 seed
+            # 2: avoided for the session, the bot stranded). v016 N-a: against every missed press of the visit
+            retry_ok = all(d * f < f * f if f else d != 0 for _, f in tried)
+            if abs(d) <= self.cfg.fine_align_px and retry_ok:
+                return self._press(leg, now, jg, f"screen {d:+.0f} px", spot=(obs.marker[0], d), say=f"at rope "
+                                   f"{leg.rope} (screen {d:+.0f} px): {leg.entry or leg.direction} to platform {leg.to}")
             side = "right" if d > 0 or (d == 0 and self.last_tap == "tap_right") else "left"
             why, u = f"lining up on rope {leg.rope} by screen ({d:+.0f} px)", PLAYER_X_SPREAD_PX / scale
             flip_why = f"cannot line up under rope {leg.rope} on screen"
@@ -1961,9 +1967,9 @@ class Controller:
             # taps start to go back and forth around the rope, that IS the closest reachable position - climb from
             # there (a tighter tolerance on retries alone could never be met; it tapped left / right forever)
             settled = self.flips >= 2 and abs(dx) <= 1.0
-            if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:    # (attempts > 0: J2 only)
+            if abs(dx) <= self.cfg.align_px / (1 + self.attempts) or settled:
                 return self._press(leg, now, jg, f"{dx:+.1f} minimap px" + (f", offset {cal:+.2f}" if cal is not None
-                                                                            else ""), cell=obs.marker[0],
+                                                                            else ""), spot=(obs.marker[0], None),
                                    say=f"at rope {leg.rope}" + (f" (climb-calibrated estimate, offset {cal:+.2f})"
                                                                 if cal is not None else "")
                                    + f": {leg.entry or leg.direction} to platform {leg.to}")
@@ -1990,8 +1996,8 @@ class Controller:
             def room_at(dist_):
                 at = leg.x - dist_                                   # the character, in the rope's geometry frame
                 return (at - span[0] if side == "left" else span[1] - at) - u
-            room = room_at(dist if tdist is None else tdist)
-            if not retry and rx is not None and cal is None and fine is not None and room < need + (
+            room = room_at(dx if by_cell else dist)              # (a cell retry: measured from the held target)
+            if rx is not None and cal is None and fine is not None and room < need + (
                     CAL_WINDOW_MINIMAP_PX + 2 * DETECT_HALF_PX / scale):
                 # DECOY COVER (M1b completion, 2026-12-04): before this session's climb calibration a hit's identity is
                 # unproven - rope_identity admits any structure within the coarse uncertainty, and the held target is the
@@ -2002,10 +2008,10 @@ class Controller:
                 # more beside the held hit, only where the bound could bind. The result is kept, per direction, for
                 # the ticks on which the screen sees nothing - while the target stays on the same structure.
                 d2 = self._nearer_structure(obs, loc, leg, rx, side, fine)
-                bh = (leg.x + off[0] - obs.marker[0]) - dist         # the target this hit stands for (review note:
+                bh = (leg.x + off[0] - obs.marker[0]) - d / scale    # the target this hit stands for (review note:
                 self._cover[side] = (bh, 0.0 if d2 is None else abs(d - d2) / scale)   # not the prior's b)
                 room -= self._cover[side][1]
-            elif not retry and rx is None and cal is None and held == "screen":
+            elif rx is None and cal is None and held == "screen":
                 # a tick without a screen hit, the target held from unproven hits (review M1, 2026-12-04): the nearer
                 # structure the cover found on this leg's last screen tick in this direction, for the same held
                 # structure (within one structure, CAL_WINDOW; review N2); none checked yet -> the identity check's
@@ -2119,7 +2125,7 @@ class Controller:
         for JG_SETTLE_S (the whole-pixel marker alone cannot show a short slide, J2 review S3)."""
         return self._marker_still() and not (self._last_walk is not None and now - self._last_walk[1] < JG_SETTLE_S)
 
-    def _press(self, leg, now, jg, where, say=None, cell=None):
+    def _press(self, leg, now, jg, where, say=None, spot=None):
         """lined up under the leg's rope: the stationary entry's press - J2 up + jump (one pulse) or down - ONLY from a
         standstill: the raw marker still over confirm_frames and no lining-up walk / tap for JG_SETTLE_S.
         M1b (2026-12-04): one press rule for both stationary entries (J2 had it; descents pressed on the first tick the
@@ -2136,16 +2142,16 @@ class Controller:
             self._jg_t = now
             return Intent("CLIMB", "up+jump", f"jump-grab at rope {leg.rope} from a standstill ({where}): to platform "
                           f"{leg.to}", self.platform, leg)
-        self._tried = ([] if self.attempts == 0 else self._tried) + [cell]   # this visit's pressed cells (v016 N-a)
+        self._tried = ([] if self.attempts == 0 else self._tried) + [spot]   # this visit's press spots (v016 N-a)
         return Intent("CLIMB", leg.entry or leg.direction, say, self.platform, leg)
 
     def _next_cell(self, t, u, m):
         """v016 N-a: the marker cell (whole pixel + 0.5) of the next down press of this visit: inside the target's
         uncertainty (the cell overlaps t +- u), never one already pressed from; the nearest to the target t first, ties
         to the other side of t from the last missed press, then to the character (marker m). None when none is left."""
-        last = self._tried[-1] if self._tried else t
+        last = self._tried[-1][0] if self._tried else t
         cells = [k + 0.5 for k in range(math.floor(t - u - 0.5), math.ceil(t + u) + 1)
-                 if abs(k + 0.5 - t) < u + 0.5 and all(abs(k + 0.5 - c) >= 0.25 for c in self._tried)]
+                 if abs(k + 0.5 - t) < u + 0.5 and all(abs(k + 0.5 - c) >= 0.25 for c, _ in self._tried)]
         return min(cells, key=lambda c: (round(abs(c - t), 6), (c - t) * (last - t) >= 0, abs(c - m)), default=None)
 
     def _nearer_structure(self, obs, loc, leg, rx, side, fine):
@@ -2276,8 +2282,8 @@ class Controller:
             self.attempts = 1; self.mode, self.mode_t, self._nd = "TRAVEL", now, None
             return Intent("TRAVEL", None, f"{why} - walking through once more", self.platform, self.leg)
         if self.leg is not None and self.leg.direction == "down" and self.attempts + 1 < DOWN_PRESSES:
-            # v016 N-a: a missed down press - line up again from ANOTHER marker cell (_line_up's feedback rule; O3 / O4
-            # / O5: down grabs only within a few px of the object; recovery over perfection)
+            # v016 N-a: a missed down press - line up again from ANOTHER spot (_line_up's feedback rule; O3 / O4 / O5:
+            # down grabs only within a few px of the object; recovery over perfection)
             self.attempts += 1; self.mode = "TRAVEL"
             return Intent("TRAVEL", None, f"{why} - press {self.attempts + 1} of {DOWN_PRESSES} from another spot",
                           self.platform, self.leg)
