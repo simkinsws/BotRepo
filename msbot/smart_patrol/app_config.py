@@ -118,6 +118,14 @@ def c2_authorize(cap):
     return False, f"no run authorization names {cap!r} in the app (not available yet)"
 
 
+def skill_live():
+    """0.1.6 C2: the combat skill usable in an app run NOW: skill.SKILL_ATTACK_LIVE_APPROVED AND the app's
+    authorization naming skill.CAPABILITY_SKILL (c2_authorize). Pre-flip item 2: the combat skill / MP potion texts
+    and readiness follow this and mp_live(), never a constant alone, so no text says the skill is used when a run may
+    not press it."""
+    return _skill().skill_live() and c2_authorize(_skill().CAPABILITY_SKILL)[0] is True
+
+
 def mp_live():
     """0.1.6 C2: MP potions usable in an app run NOW: skill.MP_POTION_LIVE_APPROVED AND the app's authorization naming
     skill.CAPABILITY_MP (c2_authorize). False: MP potions off, MP_NOTE."""
@@ -125,7 +133,7 @@ def mp_live():
 
 
 def mp_text():
-    """The Farming page's MP potion text (page_data), from the build's live constant."""
+    """The Farming page's MP potion text (page_data), from mp_live() (the live constant AND the run authorization)."""
     return ("not authorized (outstanding V1 requirement)" if not mp_live()
             else "Keyboard Mapping's MP potion key, while HP potions are on")
 

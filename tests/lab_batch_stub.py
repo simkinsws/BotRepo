@@ -1,5 +1,6 @@
 """TEST STUB for tools/lab_batch.py (no game, no keys): behaves like tools/smart_patrol_session.py on the command line
-(--map --seconds --runs-dir --stop-file (repeatable) --parent-pid --frames --input) and writes the same files.
+(--map --seconds --runs-dir --stop-file (repeatable) --parent-pid --frames --input --release-keys) and writes the same
+files (summary.json also records the --release-keys it got).
 STUB_MODE selects the behaviour: normal | hang (ignores time and stop) | crash (exit 1, no summary) | lost (safety
 stop) | unlocalized | climb (on a rope from 0.3 s, ends only by the stop request or time) | refused (input gate
 refused) | climbcap (the supervised test cap 'climb attempt limit 10') | nativefault (the safe stop after a fault in
@@ -12,7 +13,7 @@ import time
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
-for opt in ("--map", "--seconds", "--runs-dir", "--parent-pid"):
+for opt in ("--map", "--seconds", "--runs-dir", "--parent-pid", "--release-keys"):   # --release-keys: recorded only
     ap.add_argument(opt)
 ap.add_argument("--stop-file", action="append", default=[])
 ap.add_argument("--frames", action="store_true"); ap.add_argument("--input", action="store_true")
@@ -58,6 +59,7 @@ log.close()
 live = a.input and mode != "refused"
 (out / "summary.json").write_text(json.dumps(dict(live=live, gate=None if live else ("refused by stub" if a.input else "dry run"),
                                                   map=a.map, end=end, events={"displaced": 0, "startup step": 0},
-                                                  stub_stdin=answer, lab_batch_env=os.environ.get("MSBOT_LAB_BATCH"))))
+                                                  stub_stdin=answer, lab_batch_env=os.environ.get("MSBOT_LAB_BATCH"),
+                                                  release_keys=a.release_keys)))
 if mode == "nativefault":
     sys.exit(5)                                                 # the session tool's NATIVE_FAULT_EXIT

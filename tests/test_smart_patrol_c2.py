@@ -19,6 +19,9 @@ False, and the tests below that exercise the new paths PATCH them (mock.patch.ob
     app: a run authorization must NAME "skill" / "mp_potions"; none can yet -> the C1 keys), m1 (the cast check judges
     within 6 casts whatever their spacing), m3 (an unusable range or cycle: the skill off), m5 (the lab session tool's
     C2 wiring with the constants True), m6 (the executor builds the skill only when live and its key is a session key).
+  - pre-flip item 2: the combat_config / readiness / Farming texts follow the constant AND the app's run authorization
+    naming each (app_config.skill_live / mp_live), never a constant alone. (Item 1, one release list per lab batch:
+    tests/test_lab_batch.py and tests/test_input_owner_lifecycle.py.)
 Fake keyboards only: no real key, no game, no grant."""
 import json
 import os
@@ -300,9 +303,11 @@ class TestLiveConfiguration(_Store):
                 self.assertTrue(any(n.startswith("combat skill off (the basic attack is used): Lucky Seven:")
                                     for n in notes), notes)
 
-    def test_texts_follow_the_constants(self):
+    def test_texts_follow_the_constants_with_the_authorization(self):
+        """the "used" texts need the constant AND the app's run authorization naming it (pre-flip item 2; the
+        constants alone: TestNamedAuthorization.test_texts_follow_the_authorization_not_the_constants_alone)."""
         cfg = CC.Config(LUCKY7, True, 8)
-        with live():
+        with live(), app_authorized():
             r = CC.skill_lookup(cfg, SKILL._status(self.root)[0], CAT, CC.read_keys(self.root), LAY.codes)
             self.assertTrue(r.text.endswith(CC.USED_TEXT), r.text)
             self.assertEqual(RD.combat_skill(self.root)["status"], RD.READY)
@@ -357,6 +362,46 @@ class TestNamedAuthorization(_Store):
         self.assertTrue(any("no run authorization names 'skill' in the app" in n for n in r.notes), r.notes)
         self.assertEqual(AC.c2_authorize(SKILL.CAPABILITY_SKILL)[0], False)
         self.assertEqual(AC.c2_authorize(SKILL.CAPABILITY_MP)[0], False)
+
+    def texts(self):
+        """every C2-dependent combat_config / readiness / Farming text for this data folder (Lucky Seven on A, a Blue
+        Potion on End; the skill switched on)."""
+        cfg, keys = CC.Config(LUCKY7, True, 8), CC.read_keys(self.root)
+        return dict(skill=CC.skill_lookup(cfg, SKILL._status(self.root)[0], CAT, keys, LAY.codes).text,
+                    mp=CC.mp_potion_lookup(CAT, keys, LAY.codes).text, readiness=RD.combat_skill(self.root)["status"],
+                    unchecked=RD.combat_skill_unchecked(), mp_bar=RD._mp_use_note(), farming_mp=AC.mp_text())
+
+    def test_texts_follow_the_authorization_not_the_constants_alone(self):
+        """pre-flip item 2: with BOTH constants True but no app run authorization naming "skill" / "mp_potions", every
+        text says "not used" (readiness UNAVAILABLE) - exactly the texts of the constants False. With an authorization
+        each follows its OWN name; an authorization without its constant changes nothing."""
+        c1 = self.texts()
+        with live():
+            self.assertEqual((AC.skill_live(), AC.mp_live()), (False, False))
+            alone = self.texts()
+        self.assertEqual(alone, c1)
+        self.assertTrue(alone["skill"].endswith(CC.NOT_USED_YET), alone)
+        self.assertTrue(alone["mp"].endswith(CC.MP_NOT_USED), alone)
+        self.assertEqual((alone["readiness"], alone["unchecked"], alone["mp_bar"], alone["farming_mp"]),
+                         (RD.UNAVAILABLE, RD.COMBAT_SKILL_UNCHECKED, RD.MP_BAR_UNUSED,
+                          "not authorized (outstanding V1 requirement)"))
+        with live(), mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_SKILL, None)):
+            t = self.texts()                                         # the skill named, MP potions not
+        self.assertTrue(t["skill"].endswith(CC.USED_TEXT), t); self.assertTrue(t["mp"].endswith(CC.MP_NOT_USED), t)
+        self.assertEqual((t["readiness"], t["unchecked"], t["mp_bar"], t["farming_mp"]),
+                         (RD.READY, RD.COMBAT_SKILL_UNCHECKED_LIVE, RD.MP_BAR_IN_USE,
+                          "not authorized (outstanding V1 requirement)"))
+        with live(), mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_MP, None)):
+            t = self.texts()                                         # MP potions named, the skill not
+        self.assertTrue(t["skill"].endswith(CC.NOT_USED_YET), t); self.assertTrue(t["mp"].endswith(CC.MP_USED), t)
+        self.assertEqual((t["readiness"], t["unchecked"], t["mp_bar"]),
+                         (RD.UNAVAILABLE, RD.COMBAT_SKILL_UNCHECKED, RD.MP_BAR_IN_USE))
+        self.assertNotEqual(t["farming_mp"], c1["farming_mp"])
+        with app_authorized():                                       # the authorization alone: the constants False
+            self.assertEqual(self.texts(), c1)
+        for bad in (lambda cap: ("yes", None), lambda cap: (1, None)):   # only an explicit True authorizes
+            with self.subTest(authorize=bad), live(), mock.patch.object(AC, "c2_authorize", bad):
+                self.assertEqual(self.texts(), c1)
 
     def test_the_app_run_refuses_them_with_the_constants_true(self):
         from msbot.smart_patrol import app_run as AR
