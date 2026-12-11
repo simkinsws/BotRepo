@@ -633,7 +633,9 @@ class TestNoKeyAdded(_Root):
     def test_no_runtime_or_input_module_reads_the_new_files(self):
         """C1: no runtime module read them. 0.1.6 C2 (M6.2 / M6.3): exactly ONE does - msbot/smart_patrol/skill.py,
         whose resolve_skill / resolve_mp_potion are called only while its own live constant is True (both False:
-        tests/test_smart_patrol_c2.TestInertLive; the second test below still holds)."""
+        tests/test_smart_patrol_c2.TestInertLive; the second test below still holds). 0.1.6 C3: and ONE more -
+        msbot/smart_patrol/jump_attack.py (configured: the saved jump attack kinds), called only while
+        JUMP_ATTACK_LIVE_APPROVED is True (False: tests/test_smart_patrol_c3.TestAppPath, nothing read)."""
         hits = []
         for rel in self.RUNTIME:
             p = ROOT / rel
@@ -641,7 +643,7 @@ class TestNoKeyAdded(_Root):
             for f in ([p] if p.is_file() else sorted(p.rglob("*.py"))):
                 if re.search(r"combat_config|combat_profile|combat\.json|assets/combat", f.read_text(encoding="utf-8")):
                     hits.append(f.relative_to(ROOT).as_posix())
-        self.assertEqual(hits, ["msbot/smart_patrol/skill.py"])
+        self.assertEqual(hits, ["msbot/smart_patrol/jump_attack.py", "msbot/smart_patrol/skill.py"])
 
     def test_the_runs_configuration_and_key_list_are_the_same_with_and_without_combat_json(self):
         from msbot.config import ConfigStore

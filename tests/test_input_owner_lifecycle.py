@@ -314,6 +314,34 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertNotIn("delete", f["session_keys"])
         self.assertFalse([k for e, k in r["rec"].events if e == "down" and k == "delete"])
 
+    def test_jump_attacks_on_the_real_window_need_the_constant_and_an_authorization_naming_them(self):
+        """0.1.6 C3: --jump-attack in a lab batch session with combat approved and authorized: off while
+        JUMP_ATTACK_LIVE_APPROVED is False, AND with it True while no authorization names 'jump_attack' (no lab grant
+        can); the session is the combat session. With a (test-only) naming authorization they are set up, re-checked
+        every second like every capability in use, and the guard covers every key they press."""
+        from msbot.smart_patrol import jump_attack as JA
+        argv = ("--rb8-log", "--combat", "--jump-attack", "in_place,advance,retreat")
+        def today(cap, *a):                                      # what today's lab grants can answer
+            return None if cap in ("combat", "potions", "native") else f"the lab grant does not cover {cap}"
+        for value, why in ((False, "JUMP_ATTACK_LIVE_APPROVED is False"),
+                           (True, "no run authorization names 'jump_attack': the lab grant does not cover jump_attack")):
+            with self.subTest(live=value), mock.patch.object(JA, "JUMP_ATTACK_LIVE_APPROVED", value):
+                r = self.batch_session(approved=True, capability=today, argv=argv)
+                self.assertIsNone(r["err"]); self.assertTrue(r["summary"]["live"]); self.check_released(r)
+                f = r["summary"]["features"]
+                self.assertTrue(f["combat"]); self.assertEqual(f["jump_attack"], [])
+                self.assertEqual(f["jump_attack_requested"], ["in_place", "advance", "retreat"])
+                self.assertIs(f["jump_attack_live_approved"], value)
+                self.assertTrue(any(n.startswith("jump attacks off") and why in n for n in f["notes"]), f["notes"])
+        seen = []
+        with mock.patch.object(JA, "JUMP_ATTACK_LIVE_APPROVED", True):
+            r = self.batch_session(approved=True, capability=lambda *a: seen.append(a), argv=argv)
+        self.assertIsNone(r["err"]); self.check_released(r)
+        f = r["summary"]["features"]
+        self.assertEqual(f["jump_attack"], ["in_place", "advance", "retreat"])
+        self.assertTrue({"alt", "ctrl", "left", "right"} <= set(f["session_keys"]) <= set(r["guards"][0].keys))
+        self.assertGreaterEqual(sum(1 for a in seen if a[0] == "jump_attack"), 2)   # at the start AND re-checked
+
     def test_a_capability_withdrawn_while_running_stops_the_session(self):
         calls = [0]
 

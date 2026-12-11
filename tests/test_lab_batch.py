@@ -518,6 +518,37 @@ class TestCapabilities(unittest.TestCase):
         rc, cmds, out = self.caps_cmds(self.grant("--native"), ["--rb8-log", "--rb8-native", "--sessions", "1"])
         self.assertEqual(rc, 0); self.assertIn("--rb8-native", cmds[0]); self.assertNotIn("--combat", cmds[0])
 
+    def test_jump_attack_is_only_a_pass_through_needing_combat_and_no_capability(self):
+        """0.1.6 C3: --jump-attack is checked (known kinds, with --combat) and passed to every session; it is NOT a
+        capability of the batch or the grant (the owner's decision): no grant can name it, so every session tool refuses
+        it by name (tests/test_smart_patrol_c3.TestLabTool)."""
+        self.assertIsNone(B.parse(["--map", "1"]).jump_attack)
+        combat = ["--input", "--rb8-log", "--combat"]
+        for argv in (["--jump-attack", "in_place"], ["--input", "--rb8-log", "--jump-attack", "in_place"],
+                     combat + ["--jump-attack", "backflip"], combat + ["--jump-attack", ","],
+                     combat + ["--jump-attack", "advance,advance"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                B.parse(["--map", "1", *argv])
+        a = B.parse(["--map", "1", *combat, "--jump-attack", "retreat, in_place"])
+        self.assertEqual((a.jump_attack, a.capabilities), ("in_place,retreat", ["combat"]))
+        grant = self.grant("--input", "--combat")
+        with mock.patch.object(G, "GRANT_FILE", grant):
+            self.assertIn("unknown capability", G.check_capability("100040000", "jump_attack"))
+        for extra, want in (([], None), (["--jump-attack", "advance"], "advance")):
+            cmds = []
+
+            def spawn(cmd, yes):
+                cmds.append(list(cmd))
+                keep = [c for i, c in enumerate(cmd) if c not in ("--rb8-log", "--combat", "--jump-attack")
+                        and (i == 0 or cmd[i - 1] != "--jump-attack")]                   # the stub knows neither
+                return B.spawn(keep, yes)
+            rc, _, out = self.batch(grant, combat + extra + ["--sessions", "2"], spawn_fn=spawn)
+            self.assertEqual((rc, len(cmds)), (0, 2))
+            for c in cmds:
+                got = c[c.index("--jump-attack") + 1] if "--jump-attack" in c else None
+                self.assertEqual(got, want)
+            self.assertEqual(batch_of(out)["capabilities"], ["combat"])
+
     def test_a_grant_replaced_without_the_capability_stops_the_RUNNING_session(self):
         grant, out = self.grant("--input", "--combat"), tmpdir(self)
 

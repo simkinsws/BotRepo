@@ -1,4 +1,4 @@
-"""0.1.6 "Combat & Job Support", package C3 = M6.4 (jump attack in place) + M6.5 (moving jump attack), OFFLINE, phase A.
+"""0.1.6 "Combat & Job Support", package C3 = M6.4 (jump attack in place) + M6.5 (moving jump attack), OFFLINE, A + B.
 
 msbot/smart_patrol/jump_attack.py; proposal C:/GIT/MAPLE_BOT_CONTEXT/poc_readiness/V016_COMBAT_JOB_SUPPORT_PROPOSAL.md
 (revision 3: C3 row, R2.2, R2.3). LIVE USE IS NOT APPROVED: JUMP_ATTACK_LIVE_APPROVED is False and no run
@@ -18,10 +18,25 @@ test-only authorization naming it. Covered:
     0 falls caused, every jump-attack landing on its take-off platform and verified, no key while airborne outside the
     sequence, the end margin at every take-off, every key in the session's list, K1 / K2 on the rows, and identity
     with jump attacks not set up.
+Phase B (the C2 pattern of the combat skill / MP potions; classes after the closed loop):
+  - configuration: combat.json's optional "jump_attack" list (missing = off; a file without it unchanged; the Farming
+    page's skill save keeps it; a damaged list = the file damaged, off); jump_attack.parse_kinds;
+  - the app path: app_config.resolve / jump_live / as_features and app_run._prepare_input - off by default, the
+    constant alone (no authorization naming "jump_attack") gives the same keys and configuration with a note, set up
+    only with the constant AND that named authorization; a key missing from the session keys or the guard = off;
+  - readiness and texts (readiness.jump_attack, combat_config.jump_attack_text / page): only when saved, ready only with
+    the constant AND the authorization, otherwise "not used" / unavailable, identical with the constant alone;
+  - keys: every key a jump attack presses (Alt, fixed; the arrows; the attack key) in the session keys and in every
+    release list (session_keys.release_keys_lab, the batch's base_keys / bot_keys, the app's guard check);
+  - the lab session tool's --jump-attack (parse, jump_attack_setup, a DRY session's summary): refused without a lab
+    batch run authorization naming it - and no lab grant names it; tests/test_lab_batch.py: the batch's pass-through;
+  - session_checks: the double-tap metric, I3 (the 'jump attack' exception), I7 and K2 see a sequence's key-downs.
 Fake keyboards only: no real key, no game, no grant."""
+import json
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -34,8 +49,17 @@ from smart_patrol_sim_drops import PhysGame  # noqa: E402
 from test_input_owner import engine  # noqa: E402
 from test_smart_patrol_i1_safety import mon  # noqa: E402
 from test_smart_patrol_stage2 import rig  # noqa: E402
+from test_smart_patrol_c2 import (_Store, approvals, CAT, GUARD_ALL, LAY, LUCKY7,  # noqa: E402  (phase B: C2's data
+                                  MAP as C2_MAP, SAVED)                               # folder; no tests of its own)
 
+from msbot import character_keys as CK  # noqa: E402
+from msbot import combat_config as CC  # noqa: E402
+from msbot import combat_profile as CPROF  # noqa: E402
+from msbot import readiness as RD  # noqa: E402
 from msbot.farm.config import FarmConfig  # noqa: E402
+from msbot.smart_patrol import app_config as AC  # noqa: E402
+from msbot.smart_patrol import session_checks as SC  # noqa: E402
+from msbot.smart_patrol import session_keys as SK  # noqa: E402
 from msbot.farm.planner import Decision, State  # noqa: E402
 from msbot.smart_patrol import jump_attack as JA  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
@@ -634,6 +658,415 @@ class TestClosedLoop(unittest.TestCase):
                 strip = [{k: v for k, v in r.items() if k != "t"} for r in base[4]]
                 self.assertEqual(strip, [{k: v for k, v in r.items() if k != "t"} for r in other[4]])
                 self.assertEqual(base[5], [])
+
+
+# ======================================================================================================== PHASE B
+DOC = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}   # _Store's combat.json (C1 / C2 fields)
+PROF = CPROF.profile()
+NEED = {"alt", "left", "right"}                                  # every jump attack: the jump key and both walk keys
+
+
+def today(cap, *a):
+    """the lab batch check as today's grants answer it: combat / potions / native only (no grant can name more)."""
+    return None if cap in ("combat", "potions", "native") else f"the lab grant does not cover {cap}"
+
+
+BAD_ANSWERS = (C2_ONLY, lambda cap: ("yes", None), lambda cap: (1, None), lambda cap: True,   # each leaves jump
+               lambda cap: 1 / 0)                                                   # attacks off (only an explicit True)
+
+
+class TestConfiguration(_Store):
+    """combat.json's optional "jump_attack" list (combat_config): missing = off; C1 / C2 files unchanged."""
+
+    def jump_file(self, kinds):
+        self.write_combat(dict(DOC, jump_attack=list(kinds)))
+
+    def saved(self):
+        return json.loads(CC.combat_path(self.root).read_text(encoding="utf-8"))
+
+    def test_parse_kinds(self):
+        self.assertEqual(JA.parse_kinds(None), ((), None)); self.assertEqual(JA.parse_kinds(""), ((), None))
+        self.assertEqual(JA.parse_kinds("retreat, in_place"), (("in_place", "retreat"), None))   # KINDS order
+        self.assertEqual(JA.parse_kinds(["advance"]), (("advance",), None))
+        for bad, why in (("backflip", "unknown jump attack kinds ['backflip']"), (["advance", "advance"], "twice"),
+                         ([1], "unknown"), (5, "not a list")):
+            with self.subTest(bad=bad):
+                kinds, w = JA.parse_kinds(bad)
+                self.assertEqual(kinds, ()); self.assertIn(why, w)
+
+    def test_missing_is_off_and_a_file_without_it_stays_as_it_was(self):
+        cfg, note = CC.read(self.root)
+        self.assertIsNone(note); self.assertIsNone(cfg.jump_attack); self.assertEqual(JA.configured(self.root), ())
+        self.assertEqual(set(CC.Config(LUCKY7, True, 8).to_json()), set(CC.FIELDS))
+        self.assertEqual(set(CC.NONE.to_json()), set(CC.FIELDS))
+        CC.save(self.root, CC.Config(LUCKY7, True, 8))
+        self.assertEqual(self.saved(), DOC)                                            # no new field written
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8), PROF, CAT))
+        self.assertEqual(self.saved(), DOC)
+
+    def test_saved_kinds_are_kept_by_a_skill_save_and_an_empty_list_switches_them_off(self):
+        self.jump_file(["retreat", "in_place"])
+        self.assertEqual(CC.read(self.root)[0].jump_attack, ("in_place", "retreat"))
+        self.assertEqual(JA.configured(self.root), ("in_place", "retreat"))
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=False, passive_level=8), PROF, CAT))
+        self.assertEqual(self.saved(), dict(DOC, enabled=False, jump_attack=["in_place", "retreat"]))   # kept
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=["advance"]),
+                                         PROF, CAT))
+        self.assertEqual(JA.configured(self.root), ("advance",))
+        CC.save(self.root, CC.check_args(dict(skill=LUCKY7, enabled=True, passive_level=8, jump_attack=[]), PROF, CAT))
+        self.assertEqual(self.saved(), DOC); self.assertEqual(JA.configured(self.root), ())
+
+    def test_a_damaged_list_is_a_damaged_file_and_nothing_is_used(self):
+        for bad in ("in_place", ["backflip"], ["advance", "advance"], [1], {"a": 1}, None):
+            with self.subTest(bad=bad):
+                self.write_combat(dict(DOC, jump_attack=bad))
+                cfg, note = CC.read(self.root)
+                self.assertIsNotNone(note); self.assertEqual(cfg, CC.NONE)
+                self.assertEqual(JA.configured(self.root), ()); self.assertIsNone(RD.jump_attack(self.root))
+        base = dict(skill=LUCKY7, enabled=True, passive_level=8)
+        for bad in ("in_place", ["backflip"], {"in_place": True}):
+            with self.subTest(arg=bad), self.assertRaises(CK.Refusal) as e:
+                CC.check_args(dict(base, jump_attack=bad), PROF, CAT)
+            self.assertEqual(e.exception.code, "args"); self.assertIn("jump attacks", e.exception.reason)
+        with self.assertRaises(CK.Refusal):
+            CC.check_args(dict(base, jump=["in_place"]), PROF, CAT)                    # any other field: refused
+
+    def test_the_page_carries_it_only_when_saved(self):
+        p0 = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertNotIn(CC.JUMP_FIELD, p0)
+        self.jump_file(["advance", "in_place"])
+        p1 = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual(p1[CC.JUMP_FIELD], {"kinds": ["in_place", "advance"],
+                                             "text": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED})
+        self.assertEqual({k: v for k, v in p1.items() if k != CC.JUMP_FIELD}, p0)
+
+
+class TestAppPath(_Store):
+    """app_config.resolve / jump_live / as_features and app_run._prepare_input (the C2 pattern)."""
+
+    def jump_file(self, kinds=JA.KINDS):
+        self.write_combat(dict(DOC, jump_attack=list(kinds)))
+
+    def resolve(self, guard=GUARD_ALL, request=None):
+        with mock.patch("msbot.map_settings.load", return_value=(SAVED, "map settings")), approvals(True):
+            return AC.resolve(self.store, C2_MAP, request or AC.RunRequest(), "z", list(guard))
+
+    def test_off_by_default_nothing_is_read_and_nothing_changes(self):
+        base = self.resolve()
+        self.jump_file()
+        with mock.patch.object(JA, "configured", side_effect=AssertionError("combat.json read")):
+            r = self.resolve()
+            with mock.patch.object(AC, "c2_authorize", ALLOW):                         # the name alone: nothing
+                r2 = self.resolve()
+                self.assertFalse(AC.jump_live())
+        self.assertEqual(r, base); self.assertEqual(r2, base)
+        self.assertEqual(r.jump_attack, ())
+        f = r.as_features()
+        self.assertEqual((f["jump_attack"], f["jump_attack_live_approved"]), ([], False))
+
+    def test_the_constant_alone_gives_the_same_keys_and_configuration_with_a_note(self):
+        self.jump_file()
+        base = self.resolve()
+        for authorize in (None,) + BAD_ANSWERS:
+            with self.subTest(authorize=authorize), live():
+                if authorize is None:
+                    r = self.resolve()
+                else:
+                    with mock.patch.object(AC, "c2_authorize", authorize):
+                        r = self.resolve()
+                self.assertFalse(AC.jump_live())
+            self.assertEqual(r.jump_attack, ())
+            self.assertEqual((r.session_keys, r.farm_cfg, r.refusal, r.release_keys),
+                             (base.session_keys, base.farm_cfg, base.refusal, base.release_keys))
+            extra = [n for n in r.notes if n not in base.notes]
+            self.assertEqual(len(extra), 1, r.notes)
+            self.assertTrue(extra[0].startswith("jump attacks off (standing attacks are used): "), extra)
+            self.assertEqual([n for n in r.notes if n in base.notes], list(base.notes))
+
+    def test_set_up_only_with_the_constant_and_the_authorization_naming_it(self):
+        base = self.resolve()
+        self.jump_file()
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            r = self.resolve()
+            self.assertTrue(AC.jump_live())
+            r_off = self.resolve(request=replace(AC.RunRequest(), combat=False, hp_potions=False))
+        self.assertEqual(r.jump_attack, JA.KINDS)
+        self.assertIn("jump attacks: in_place, advance, retreat (jump key 'alt', fixed)", r.notes)
+        self.assertEqual(r.session_keys, base.session_keys)                            # no new key
+        self.assertTrue(NEED | {"z"} <= set(r.session_keys) <= set(r.release_keys), r.session_keys)
+        self.assertIsNone(r.refusal); self.assertEqual(r.as_features()["jump_attack"], list(JA.KINDS))
+        self.assertEqual(r_off.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r_off.notes))
+        self.write_combat(DOC)                                                         # none saved: no note
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            r = self.resolve()
+        self.assertEqual(r.jump_attack, ()); self.assertFalse(any("jump attack" in n for n in r.notes))
+
+    def test_a_key_the_guard_would_not_release_means_off(self):
+        """(the app's own rules act first: combat off and / or the Start refused - jump attacks are never set up;
+        jump_attack.setup's own key rule: TestKeys)"""
+        self.jump_file()
+        for missing in sorted(NEED | {"z"}):
+            with self.subTest(missing=missing), live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+                r = self.resolve(guard=[k for k in GUARD_ALL if k != missing])
+            self.assertEqual(r.jump_attack, ())
+            self.assertTrue(not r.combat or r.refusal, (r.combat, r.refusal))
+            self.assertFalse(any(n.startswith("jump attacks:") for n in r.notes), r.notes)
+
+    def test_the_app_run_refuses_them_unapproved_and_builds_them_with_both(self):
+        from msbot import geometry_catalog as GC
+        from msbot.farm.input import InputEngine
+        from msbot.smart_patrol import app_run as AR
+        from test_smart_patrol_app_run_input import FakeRb8
+        from test_smart_patrol_stage2 import FakeKeyboard, FastEStop
+        self.jump_file()
+        run = AR.SmartPatrolRun.__new__(AR.SmartPatrolRun); run.map_id = C2_MAP
+        bad = replace(self.resolve(), jump_attack=("in_place",))
+        for name, value, authorize, res in (("nothing", False, None, bad), ("the constant alone", True, None, bad),
+                                            ("the name alone", False, ALLOW, bad),
+                                            ("no combat", True, ALLOW, replace(bad, combat=False))):
+            with self.subTest(name), live(value), mock.patch.object(AC, "c2_authorize", authorize or AC.c2_authorize), \
+                    self.assertRaisesRegex(ValueError, "jump attacks are not approved"):
+                run._prepare_input(object(), res, object())
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            res = self.resolve()
+            run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), C2_MAP, FastEStop())
+            run.prepare(AR.INPUT_MODE, engine=InputEngine(FakeKeyboard(), lambda: True, FastEStop()), resolved=res,
+                        rb8=FakeRb8())
+            self.addCleanup(run.stop, "test end")
+            ses = run.session
+            self.assertEqual(ses.ex.cfg.jump_attack, JA.KINDS); self.assertIs(ses.ex.cfg.authorize, AR._app_authorize)
+            self.assertEqual(ses.ex.cfg.session_keys, res.session_keys)
+            self.assertIsInstance(run.ctl.jattack, JA.JumpAttacks); self.assertIsNone(ses.jump_refused)
+        with live():                                   # execution asks the app's authorization at call time: refused
+            self.assertIn("no run authorization names 'jump_attack'", JA.refused(ses, None))
+
+
+class TestReadinessAndTexts(_Store):
+    """readiness.jump_attack and the combat_config texts: only when saved; ready only with the constant AND the named
+    authorization (app_config.jump_live), never the constant alone."""
+
+    def report(self):
+        from tests import synthetic as SYN
+        return RD.evaluate(SYN.profile(), connected=False, now=1.0, keys_root=self.root)
+
+    def texts(self):
+        return dict(item=RD.jump_attack(self.root), use=CC.jump_use_text(),
+                    page=CC.page(self.root, PROF, CAT, LAY.codes).get(CC.JUMP_FIELD), report=self.report())
+
+    def test_nothing_when_none_are_saved_whatever_is_approved(self):
+        base = self.texts()
+        self.assertIsNone(base["item"]); self.assertIsNone(base["page"])
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            t = self.texts()
+        self.assertIsNone(t["item"]); self.assertIsNone(t["page"])
+        self.assertEqual(t["report"], base["report"])
+        self.assertIsNone(RD.jump_attack(None))
+
+    def test_one_optional_unavailable_item_when_saved_never_blocking(self):
+        base = self.report()
+        self.write_combat(dict(DOC, jump_attack=["in_place", "advance"]))
+        rep = self.report()
+        self.assertEqual(rep["items"][:-1], base["items"])
+        it = rep["items"][-1]
+        self.assertEqual({k: it[k] for k in ("id", "label", "level", "status", "reason", "fix")},
+                         {"id": "jump_attack", "label": "Jump attacks", "level": "optional", "status": RD.UNAVAILABLE,
+                          "reason": "Jump attacks: in place, toward the monster. " + CC.JUMP_NOT_USED, "fix": None})
+        self.assertIn("the jump key Alt (fixed)", it["evidence"])
+        self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
+
+    def test_texts_follow_the_authorization_not_the_constant_alone(self):
+        self.write_combat(dict(DOC, jump_attack=list(JA.KINDS)))
+        off = self.texts()
+        self.assertEqual((off["item"]["status"], off["use"]), (RD.UNAVAILABLE, CC.JUMP_NOT_USED))
+        self.assertTrue(off["page"]["text"].endswith(CC.JUMP_NOT_USED))
+        with live():
+            self.assertEqual(self.texts(), off)                                        # the constant alone
+        with mock.patch.object(AC, "c2_authorize", ALLOW):
+            self.assertEqual(self.texts(), off)                                        # the name alone
+        for authorize in BAD_ANSWERS:
+            with self.subTest(authorize=authorize), live(), mock.patch.object(AC, "c2_authorize", authorize):
+                self.assertEqual(self.texts(), off)
+        with live(), mock.patch.object(AC, "c2_authorize", ALLOW):
+            t = self.texts()
+        self.assertEqual((t["item"]["status"], t["use"]), (RD.READY, CC.JUMP_USED))
+        self.assertTrue(t["page"]["text"].endswith(CC.JUMP_USED)); self.assertTrue(t["report"]["start_ok"] ==
+                                                                                    off["report"]["start_ok"])
+
+
+class TestKeys(unittest.TestCase):
+    """no new key: Alt (fixed), the arrows and the attack key - in the session keys and every release list; a key
+    missing from either list = jump attacks off (jump_attack.setup, fail closed)."""
+
+    def test_every_key_a_jump_attack_presses_is_in_every_release_list(self):
+        from tools import lab_batch as LB
+        ex = ExecConfig()
+        self.assertEqual(ex.key_jump, "alt")
+        pressed = {ex.key_jump, ex.key_attack} | set(JA._walk_keys(ex).values())      # walk, jump, turn, attack
+        self.assertEqual(pressed, NEED | {"ctrl"})
+        self.assertTrue(pressed <= set(SK.session_keys(ExecConfig(allow_attack=True), FarmConfig(), True, True)))
+        tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertTrue(pressed <= set(SK.release_keys_lab(tmp)))
+        self.assertTrue(NEED | {"z"} <= set(SK.release_keys_lab(tmp, ExecConfig(key_attack="z"))))
+        self.assertTrue(pressed <= LB.base_keys())
+        self.assertTrue(pressed <= set(LB.bot_keys([])))                               # a batch's resolved list
+        self.assertTrue(NEED | {"z"} <= set(LB.bot_keys(["z"])))
+
+    def test_setup_is_the_one_rule_and_fails_closed(self):
+        ex = ExecConfig()
+        self.assertEqual(JA.setup((), True, KEYS, KEYS, ALLOW, ex), ((), None))
+        asked = mock.Mock(return_value=(True, None))
+        got, note = JA.setup(JA.KINDS, True, KEYS, KEYS, asked, ex)                     # the constant False
+        self.assertEqual(got, ()); self.assertIn("JUMP_ATTACK_LIVE_APPROVED is False", note)
+        asked.assert_not_called()                                                     # asked only after the constant
+        with live():
+            self.assertIn("they need combat", JA.setup(JA.KINDS, False, KEYS, KEYS, ALLOW, ex)[1])
+            for authorize in (None,) + BAD_ANSWERS:
+                got, note = JA.setup(JA.KINDS, True, KEYS, KEYS, authorize, ex)
+                self.assertEqual(got, (), authorize); self.assertTrue(note.startswith("jump attacks off"), note)
+            for missing in sorted(NEED | {"ctrl"}):
+                less = tuple(k for k in KEYS if k != missing)
+                got, note = JA.setup(JA.KINDS, True, less, KEYS, ALLOW, ex)
+                self.assertEqual(got, ()); self.assertIn(f"keys ['{missing}'] are not this session's keys", note)
+                got, note = JA.setup(JA.KINDS, True, KEYS, less, ALLOW, ex)
+                self.assertEqual(got, ()); self.assertIn(f"would not release: ['{missing}']", note)
+            self.assertEqual(JA.setup(("advance",), True, KEYS, KEYS, ALLOW, ex),
+                             (("advance",), "jump attacks: advance (jump key 'alt', fixed)"))
+
+
+class TestLabTool(unittest.TestCase):
+    """the lab session tool's --jump-attack (parse, jump_attack_setup): on the real game window only in a lab batch
+    session whose run authorization NAMES 'jump_attack' - no lab grant can (tests/test_lab_batch.py: no capability);
+    tests/test_input_owner_lifecycle.py runs a batch session's main() with it."""
+    A = types.SimpleNamespace(map=MID, parent_pid=4242)
+    BATCH = {"MSBOT_LAB_BATCH": "1"}
+
+    def setup(self, *, kinds=JA.KINDS, combat=True, keys=KEYS, guard=KEYS, live_input=True, source=None, env=None,
+              check=today):
+        from tools import smart_patrol_session as T
+        return T.jump_attack_setup(kinds, combat, keys, guard, self.A, live_input, source,
+                                   env=self.BATCH if env is None else env, batch_check=check)
+
+    def test_parse(self):
+        from tools import smart_patrol_session as T
+        self.assertEqual(T.parse([]).jump_attack, ())
+        self.assertEqual(T.parse(["--jump-attack", "retreat,in_place"]).jump_attack, ("in_place", "retreat"))
+        for bad in ("backflip", "", ",", "advance,advance"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                T.parse(["--jump-attack", bad])
+
+    def test_the_real_window_refuses_it_without_an_authorization_naming_it(self):
+        got, note, auth = self.setup()                                                # the constant False
+        self.assertEqual((got, auth), ((), None)); self.assertIn("JUMP_ATTACK_LIVE_APPROVED is False", note)
+        with live():
+            for kw, why in (({}, "no run authorization names 'jump_attack': the lab grant does not cover jump_attack"),
+                            ({"live_input": False}, "no game input for 'jump_attack'"),
+                            ({"env": {}}, "only a lab batch run authorization naming 'jump_attack'"),
+                            ({"check": lambda *a: 1 / 0}, "could not be checked"),
+                            ({"combat": False}, "they need combat")):
+                with self.subTest(**{k: str(v) for k, v in kw.items()}):
+                    got, note, auth = self.setup(**kw)
+                    self.assertEqual((got, auth), ((), None)); self.assertIn(why, note)
+
+    def test_with_a_naming_authorization_the_keys_still_decide(self):
+        seen = []
+        with live():
+            got, note, auth = self.setup(check=lambda *a: seen.append(a))
+            self.assertEqual(got, JA.KINDS); self.assertEqual(auth(JA.CAPABILITY), (True, None))
+            self.assertEqual(seen[0], ("jump_attack", MID, 4242))                      # asked BY ITS OWN NAME
+            got, note, auth = self.setup(check=lambda *a: None, guard=("ctrl", "down", "left", "right", "up"))
+            self.assertEqual((got, auth), ((), None)); self.assertIn("would not release: ['alt']", note)
+
+    def test_injected_frames_the_constant_decides(self):
+        with live():
+            got, note, auth = self.setup(source=object(), check=lambda *a: self.fail("asked on injected frames"))
+            self.assertEqual(got, JA.KINDS); self.assertEqual(auth(JA.CAPABILITY), (True, None))
+        self.assertEqual(self.setup(source=object())[0], ())
+
+
+class TestSessionChecks(unittest.TestCase):
+    """session_checks sees a jump attack sequence's key-downs (its note): double taps, I3, I7, K2."""
+    make, tick, run_live = TestSequence.make, TestSequence.tick, TestSequence.run_live   # the real session's notes
+
+    def test_the_note_parser_reads_the_real_sequence_notes(self):
+        self.make([("retreat", 10.0, "right")])
+        r = self.run_live()[0]
+        self.assertEqual(SC.jump_attack_downs(r["sent"]), ("retreat", ["left", "jump", "right", "attack"]))
+        self.assertEqual(downs(self.kb), ["left", "alt", "right", "ctrl"])            # the same order
+        self.make([Intent("APPROACH", "right", "mock 120 px to the right", PLAT), ("advance", 120.0, "right")])
+        r = self.run_live(2)[1]
+        self.assertEqual(SC.jump_attack_downs(r["sent"]), ("advance", ["jump", "attack"]))   # 'right kept held'
+        self.make([("in_place", 20.0, "right")])
+        real = self.eng.pulse
+        from msbot.farm.input import PulseResult
+        self.eng.pulse = lambda key, s: (PulseResult(False, "game window is not in front - nothing sent", key)
+                                         if key == "ctrl" else real(key, s))
+        r = self.run_live()[0]
+        self.assertEqual(SC.jump_attack_downs(r["sent"]), ("in_place", ["jump"]))     # the attack refused
+        self.assertNotIn(": sent", r["sent"])
+        self.assertIsNone(SC.jump_attack_downs("attack burst 1 on mock: sent"))
+
+    @staticmethod
+    def row(t, sent, state="ATTACK", action=None, **kw):
+        return dict(t=t, state=state, action=action, reason="mock in range (20 <= 70 px)", sent=sent, held=[],
+                    loc=["PLATFORM", 1], **kw)
+
+    def test_double_taps_see_a_jump_attack_walk_key_and_its_jumps_are_counted(self):
+        ret = "attack burst 1 on m: sent; jump attack retreat: left held, jump sent, turn right sent, attack sent"
+        rows = [self.row(1.0, "tap left: sent"), self.row(1.1, ret, action="jump_attack"),
+                self.row(1.25, "tap right: sent")]
+        e = SC.engagement(rows)
+        self.assertEqual(e["double_taps"], 2); self.assertEqual(e["jump_attacks"], {"retreat": 1})
+        kept = "attack burst 1 on m: sent; jump attack advance: left kept held, jump sent, attack sent"
+        e = SC.engagement([self.row(1.0, "tap left: sent"), self.row(1.1, kept, action="jump_attack")])
+        self.assertEqual(e["double_taps"], 0); self.assertEqual(e["jump_attacks"], {"advance": 1})
+        self.assertNotIn("jump_attacks", SC.engagement([self.row(1.0, "tap left: sent")]))   # older logs: as before
+
+    def test_i3_excuses_only_the_jump_attack_decision(self):
+        ja = "attack burst 1 on m: sent; jump attack in_place: jump sent, attack sent"
+        v = SC.invariants([self.row(1.0, ja, action="jump_attack")])
+        self.assertEqual(v["I3"], []); self.assertEqual(v["exceptions"]["jump attack"], [1.0])
+        for name, r in (("a plain jump", self.row(1.0, "jump: sent", action="jump")),
+                        ("in an episode", self.row(1.0, ja, action="jump_attack", episode=[1, 1])),
+                        ("not ATTACK", self.row(1.0, ja, state="WAIT", action="jump_attack"))):
+            with self.subTest(name):
+                v = SC.invariants([r])
+                self.assertEqual(len(v["I3"]), 1, v); self.assertNotIn("jump attack", v["exceptions"])
+        self.assertNotIn("jump attack", SC.invariants([self.row(1.0, "tap left: sent")])["exceptions"])
+
+    def test_i7_and_k2_see_a_refused_sequence_after_the_stop(self):
+        refused = ("attack burst 2 on m: jump attack refused (turn 'right' in the air not sent (x)) - nothing sent; "
+                   "jump attack retreat: left held, jump sent, turn 'right' in the air not sent (x) - no burst")
+        nothing = "attack burst 2 on m: jump attack refused (x) - nothing sent; jump attack in_place: x - no burst"
+        self.assertEqual(SC.jump_attack_downs(refused)[1], ["left", "jump"])
+        self.assertEqual(SC.jump_attack_downs(nothing)[1], [])
+        for sent, n in ((refused, 1), (nothing, 0)):
+            rows = [self.row(1.0, "tap left: sent"), self.row(2.0, "stopped: test end", state=None),
+                    self.row(2.1, sent, action="jump_attack")]
+            with self.subTest(n=n):
+                self.assertEqual(len(SC.invariants(rows)["I7"]), n)
+                tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp, True)
+                (tmp / "session.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+                k2 = [x for x in SC.check(tmp)["violations"] if x["rule"] == "K2"]
+                self.assertEqual(len(k2), n, k2)
+
+
+class TestIdentityPhaseB(unittest.TestCase):
+    """the app's and the lab tool's real authorization paths with the constant True: the closed loop's rows and key
+    events are those of a session without jump attacks (SIMULATED, JumpGame)."""
+
+    def test_the_app_and_lab_authorizations_change_nothing_today(self):
+        from msbot.smart_patrol import app_run as AR
+        from tools import smart_patrol_session as T
+        base = run_jump(30.0, ex=ExecConfig(allow_attack=True, session_keys=KEYS), value=True)
+        lab = lambda cap: T.c2_authorized(cap, TestLabTool.A, True, env=TestLabTool.BATCH, batch_check=today)  # noqa
+        for name, authorize in (("app", AR._app_authorize), ("lab batch", lab)):
+            with self.subTest(name):
+                other = run_jump(30.0, ex=exec_cfg(authorize=authorize), value=True)
+                self.assertIsNone(other[1].jattack)
+                self.assertIn("no run authorization names 'jump_attack'", other[2].jump_refused)
+                self.assertEqual(base[3].events, other[3].events)
+                strip = [{k: v for k, v in r.items() if k != "t"} for r in base[4]]
+                self.assertEqual(strip, [{k: v for k, v in r.items() if k != "t"} for r in other[4]])
 
 
 if __name__ == "__main__":
