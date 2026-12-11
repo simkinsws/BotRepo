@@ -329,6 +329,93 @@ class TestToolOwnershipLifecycle(unittest.TestCase):
         self.assertEqual(r["rec"].left_down(), set()); self.assertTrue(owner_free(r["name"]))
         self.assertEqual(r["summary"]["release_guard"], {"state": "disarmed"})
 
+    # ---- 0.1.6 C2, pre-flip item 1: a lab batch session's release list. The two C2 constants are PATCHED True here
+    # only, with a run authorization that names "skill" / "mp_potions" (tests only: none exists); the character's
+    # skill (Lucky Seven on 'a') and MP potion ('end') come from stand-ins. Nothing real is pressed (mocked OS).
+    MOVE = ["alt", "ctrl", "down", "left", "right", "up"]                 # the executor's keys (always released)
+
+    def c2_batch_session(self, release=None, lab_list=(), seconds=3.0):
+        """release: the batch's --release-keys (None: not given - the session falls back to its own list, resolved
+        through session_keys.release_keys_lab, which returns lab_list here). -> (run result, release_keys_lab mock)."""
+        from dataclasses import replace
+        from msbot.farm.config import FarmConfig
+        from msbot.smart_patrol import skill as SKILL
+        from tools import smart_patrol_session as T
+        spec = SKILL.SkillSpec("a", "skill_4001344", "Lucky Seven", 290, "about 290 px (estimate)", 0.85, 8)
+        hp_only = replace(FarmConfig(), hp_potion_key="delete", hp_potion_pct=50.0)   # as saved for the lab (HP only)
+        lab = mock.MagicMock(return_value=list(lab_list))
+        patches = [mock.patch.object(T, "batch_authorization", lambda *a: None),      # the input grant: valid
+                   mock.patch.object(T, "batch_capability", lambda *a: None),         # names every capability (test)
+                   mock.patch.object(T, "COMBAT_LIVE_APPROVED", True),
+                   mock.patch.object(T, "POTIONS_LIVE_APPROVED", True),
+                   mock.patch.object(SKILL, "SKILL_ATTACK_LIVE_APPROVED", True),
+                   mock.patch.object(SKILL, "MP_POTION_LIVE_APPROVED", True),
+                   mock.patch.object(SKILL, "resolve_skill", lambda root: (spec, None)),
+                   mock.patch.object(SKILL, "resolve_mp_potion", lambda root: ("end", None)),
+                   mock.patch("msbot.map_settings.load", return_value=(hp_only, "map settings")),
+                   mock.patch("msbot.smart_patrol.session_keys.release_keys_lab", lab)]
+        argv = ["--rb8-log", "--combat", "--potions"] + ([] if release is None else ["--release-keys", ",".join(release)])
+        return self.run_tool(seconds=seconds, argv=argv, rb8_diag=Monsters(), real_window=True,
+                             env_extra={"MSBOT_LAB_BATCH": "1"}, patches=patches), lab
+
+    def check_c2(self, r, guard, skill_on, mp_on):
+        """the guard got exactly `guard`; the skill / MP potion are on exactly as asked, and when off they are named
+        and their key is neither a session key nor ever pressed; every session key is in the guard's list."""
+        self.assertIsNone(r["err"]); self.assertTrue(r["summary"]["live"])
+        self.assertEqual(r["rec"].left_down(), set()); self.assertTrue(owner_free(r["name"]))
+        g, = r["guards"]
+        self.assertEqual(g.keys, guard); self.assertEqual([c[0] for c in g.calls], ["start", "disarm"])
+        f = r["summary"]["features"]
+        self.assertTrue(f["combat"] and f["potions"], f["notes"])          # combat / HP potions themselves stay on
+        self.assertEqual(f["release_keys"], guard)
+        self.assertTrue(set(f["session_keys"]) <= set(guard), (f["session_keys"], guard))
+        downs = {k for e, k in r["rec"].events if e == "down"}
+        self.assertTrue(downs <= set(guard), (downs, guard))               # nothing pressed outside the guard's list
+        for key, on, cap, off in (("a", skill_on, "skill", "combat skill off"), ("end", mp_on, "mp_potions",
+                                                                                 "MP potions off")):
+            with self.subTest(key=key):
+                self.assertEqual(key in f["session_keys"], on); self.assertEqual(cap in f["c2_in_use"], on)
+                if not on:
+                    self.assertNotIn(key, downs)
+                    self.assertTrue(any(n.startswith(off) and "would not release" in n for n in f["notes"]), f["notes"])
+        self.assertEqual(f["skill"] is not None, skill_on)
+
+    def test_c2_the_batch_list_is_used_unchanged_and_never_re_read(self):
+        given = self.MOVE + ["a", "delete", "end"]
+        r, lab = self.c2_batch_session(release=given)
+        self.check_c2(r, sorted(given), skill_on=True, mp_on=True)
+        lab.assert_not_called()                                            # the data folder is never read for it
+
+    def test_c2_a_key_missing_from_the_batch_list_switches_that_feature_off(self):
+        r, lab = self.c2_batch_session(release=self.MOVE + ["delete"])     # resolved before 'a' / 'end' existed
+        self.check_c2(r, sorted(self.MOVE + ["delete"]), skill_on=False, mp_on=False)
+        lab.assert_not_called()
+        r, _ = self.c2_batch_session(release=self.MOVE + ["delete", "end"])   # one by one: the skill alone off
+        self.check_c2(r, sorted(self.MOVE + ["delete", "end"]), skill_on=False, mp_on=True)
+
+    def test_c2_without_the_batch_list_the_session_resolves_its_own_once_as_before(self):
+        """FALLBACK (a batch session that did not get --release-keys): no refusal - the session resolves its own full
+        list exactly as at 04b1828 (tools.lab_batch.bot_keys(): the executor's keys + session_keys.release_keys_lab
+        on the data folder), ONCE, and the C2 keys stay fail closed against it."""
+        from msbot.smart_patrol.executor import ExecConfig
+        from tools import smart_patrol_session as T
+        r, lab = self.c2_batch_session(lab_list=["a", "delete", "end"])
+        self.check_c2(r, sorted(set(self.MOVE) | {"a", "delete", "end"}), skill_on=True, mp_on=True)
+        self.assertEqual(lab.call_count, 1)
+        (root, x), _ = lab.call_args
+        self.assertEqual((root, x), (T.ROOT / "data_lab", ExecConfig()))
+        r, lab = self.c2_batch_session(lab_list=["delete"])               # the files give neither C2 key
+        self.check_c2(r, sorted(set(self.MOVE) | {"delete"}), skill_on=False, mp_on=False)
+        self.assertEqual(lab.call_count, 1)
+
+    def test_c2_the_release_keys_option_is_checked_whole(self):
+        from tools import smart_patrol_session as T
+        self.assertIsNone(T.parse([]).release_keys)
+        self.assertEqual(T.parse(["--release-keys", "alt,a,end"]).release_keys, ["alt", "a", "end"])
+        for bad in ("alt,nonsense", "", ","):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                T.parse(["--release-keys", bad])
+
 
 @unittest.skipUnless(sys.platform == "win32", "Win32 mutex")
 class TestFarmLoopOwnershipLifecycle(unittest.TestCase):

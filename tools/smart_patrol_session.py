@@ -103,6 +103,10 @@ def parse(argv=None):
     ap.add_argument("--stop-file", action="append", default=[], help="end the session normally once this file exists "
                     "(repeatable: the batch STOP file reaches the session even without the runner)")
     ap.add_argument("--parent-pid", type=int, default=None, help="lab batch runner: end the session if it is gone")
+    ap.add_argument("--release-keys", default=None,
+                    help="lab batch runner: its key-release list (comma-separated), resolved ONCE at the batch's start. "
+                         "The guard releases it (+ the executor's keys) unchanged and it is never re-read; a feature "
+                         "whose key is not in it is off. Without it the session resolves its own list (as before)")
     ap.add_argument("--runs-dir", default=None, help="directory for session_<ts>/ (default data_lab/smart_patrol_runs)")
     ap.add_argument("--frames", action="store_true", help="save a half-size JPEG frame every 0.5 s (review GIFs)")
     ap.add_argument("--probe", choices=["jumps"], default=None,
@@ -128,6 +132,12 @@ def parse(argv=None):
         ap.error("--combat needs --rb8-log (R-B8 is the monster source)")
     if a.located_walk and a.validate:
         ap.error("--located-walk is product mode only (not with --validate)")
+    if a.release_keys is not None:                       # 0.1.6 C2, pre-flip item 1: the batch's list, checked whole
+        from msbot.farm.input import SCAN
+        a.release_keys = [k for k in a.release_keys.split(",") if k]
+        bad = [k for k in a.release_keys if k not in SCAN]
+        if bad or not a.release_keys:
+            ap.error(f"--release-keys: not a list of releasable keys ({bad or 'empty'})")
     a.seconds = min(a.seconds, MAX_SECONDS)
     return a
 
@@ -396,7 +406,11 @@ def main(argv=None, source=None, confirm=None, runs_dir=None, rb8_diag=None):
     why = gate_input(args, hwnd, offset_ok, confirm or (lambda: input(operator_question(args, named)).strip()))
     live = why is None
     from tools.lab_batch import bot_keys      # the release list of the guard AND of the batch supervisor (one function)
-    guard_keys = bot_keys()
+    # 0.1.6 C2, pre-flip item 1: a batch session uses the batch's list (resolved once at the batch's start) unchanged,
+    # never re-read; without --release-keys (a console session, or a batch session that did not get it) the session
+    # resolves its own full list here, once, exactly as before. Either way every key this session can press is checked
+    # against guard_keys below (effective_config, c2_extras): a key not in it switches its feature off (fail closed)
+    guard_keys = bot_keys() if args.release_keys is None else bot_keys(args.release_keys)
     estop = EmergencyStop(); trig = {}
     estop.on_trigger(lambda: trig.setdefault("t", time.monotonic()))        # before the engine's release_all
     guard = None

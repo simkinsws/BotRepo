@@ -104,14 +104,18 @@ def parse(argv=None):
     return a
 
 
-def bot_keys():
+def bot_keys(resolved=None):
     """every key a lab session can press, from the configurations themselves (no second list to drift): the session
     executor's keys and every attack, turn and potion key set in the lab's farm settings
     (msbot.smart_patrol.session_keys.release_keys_lab). The session's key-release guard uses the same list. Key-ups are
-    harmless, so a superset is the safe side; unreadable settings never shrink it below the executor's keys."""
+    harmless, so a superset is the safe side; unreadable settings never shrink it below the executor's keys.
+    resolved (0.1.6 C2, pre-flip item 1): a batch's list, resolved ONCE at the batch's start (main) - returned with the
+    executor's keys and never re-read, so the supervisor and every session's guard release one unchanged list."""
     from msbot.smart_patrol.executor import ExecConfig
     c = ExecConfig()
     base = {getattr(c, f) for f in vars(c) if f.startswith("key_")} | {"left", "right", "up", "down"}
+    if resolved is not None:
+        return sorted(base | set(resolved))
     try:
         from msbot.smart_patrol.session_keys import release_keys_lab
         return sorted(base | set(release_keys_lab(ROOT / "data_lab", c)))
@@ -119,11 +123,12 @@ def bot_keys():
         return sorted(base)
 
 
-def release_keys():
-    """independent of the (possibly dead) session process: key-UP for every bot key (key-ups are never gated)."""
+def release_keys(keys=None):
+    """independent of the (possibly dead) session process: key-UP for every bot key (key-ups are never gated).
+    keys: a batch's list resolved at its start (None: resolved now, as before - lab_warp)."""
     from msbot.farm.input import Win32Keyboard
     kb = Win32Keyboard()
-    for k in bot_keys():
+    for k in (bot_keys() if keys is None else keys):
         try:
             kb.up(k)
         except Exception:                                            # keep releasing the others
@@ -290,7 +295,8 @@ def make_gif(d, out, label):
 
 def report(bdir, a, results, why):
     caps = getattr(a, "capabilities", [])
-    (bdir / "batch.json").write_text(json.dumps(dict(map=a.map, input=a.input, capabilities=caps, sessions=results,
+    (bdir / "batch.json").write_text(json.dumps(dict(map=a.map, input=a.input, capabilities=caps,
+                                                     release_keys=getattr(a, "release_keys", None), sessions=results,
                                                      stopped=why), indent=1, default=str))
     lines = [f"# Lab batch {bdir.name} - map {a.map}, {'INPUT' if a.input else 'DRY'}"
              + (f", capabilities requested: {', '.join(caps)}" if caps else ""), "",
@@ -307,6 +313,12 @@ def report(bdir, a, results, why):
 def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child=None, kill_grace=KILL_GRACE_S,
          poll_s=0.2, notify_push=None):
     a = parse(argv)
+    # 0.1.6 C2, pre-flip item 1: the release list is resolved ONCE, here, before anything else. The supervisor's every
+    # release AND every session's key-release guard use it unchanged (--release-keys); a session never re-reads it, so
+    # a key the files name only later (a combat skill, an MP potion) is not in its guard list -> that feature is off
+    a.release_keys = bot_keys()
+    if release_fn is release_keys:
+        release_fn = lambda: release_keys(a.release_keys)              # noqa: E731
     rng = random.Random(a.seed)
     plan = [rng.uniform(a.min_seconds, a.max_seconds) for _ in range(a.sessions)]
     from tools import lab_grant as LG
@@ -380,7 +392,8 @@ def main(argv=None, spawn_fn=spawn, release_fn=release_keys, confirm=None, child
             sdir = bdir / f"s{k:02d}"; sdir.mkdir()
             stopf = sdir / "stop_request"
             cmd = child + ["--map", a.map, "--seconds", f"{length:.1f}", "--runs-dir", str(sdir), "--stop-file", str(stopf),
-                           "--stop-file", str(bdir / "STOP"), "--parent-pid", str(os.getpid())]
+                           "--stop-file", str(bdir / "STOP"), "--parent-pid", str(os.getpid()),
+                           "--release-keys", ",".join(a.release_keys)]                  # the batch's ONE list
             cmd += ([] if a.no_frames else ["--frames"]) + (["--input"] if a.input else [])
             cmd += ["--probe", a.probe] if a.probe else []
             cmd += ["--rb8-log"] if a.rb8_log else []

@@ -244,6 +244,40 @@ class TestOperatorBatch(unittest.TestCase):
         from msbot.smart_patrol.executor import ExecConfig
         c = ExecConfig()
         self.assertTrue({c.key_left, c.key_right, c.key_up, c.key_down, c.key_jump, c.key_attack} <= set(B.bot_keys()))
+        self.assertEqual(B.bot_keys(["a", "end"]), sorted({c.key_left, c.key_right, c.key_up, c.key_down, c.key_jump,
+                                                           c.key_attack, "a", "end"}))   # a given list: never re-read
+
+    def test_the_release_list_is_resolved_once_and_used_unchanged_by_the_supervisor_and_every_session(self):
+        """0.1.6 C2, pre-flip item 1: the batch resolves its release list ONCE, before anything else. Every supervisor
+        release (start, after each session, the end) and every session (--release-keys, its guard's list) get that
+        same list, even when the data folder would give another one later (a combat skill / MP potion key named only
+        after the batch started). The REAL default release path, with a recording stand-in for the keyboard."""
+        first = ["a", "alt", "ctrl", "delete", "down", "end", "left", "right", "up"]
+        later = ["alt", "ctrl", "down", "left", "right", "s", "up"]
+        resolved, ups = [], []
+
+        def resolve(*a):
+            resolved.append(a); return list(first if len(resolved) == 1 else later)
+
+        class Keyboard:                                                # no OS key: key-ups recorded per release
+            def __init__(self):
+                ups.append([])
+
+            def up(self, k):
+                ups[-1].append(k)
+        out = tmpdir(self)
+        with mock.patch.dict(os.environ, {"STUB_MODE": "normal", "CLAUDECODE": ""}), \
+                mock.patch.object(B, "bot_keys", side_effect=resolve), \
+                mock.patch("msbot.farm.input.Win32Keyboard", Keyboard):
+            rc = B.main(["--map", "100040000", "--out", str(out), "--input", "--sessions", "2"] + SHORT, child=STUB,
+                        confirm=lambda: "YES", kill_grace=1.0, poll_s=0.05)    # release_fn: the default one
+        self.assertEqual(rc, 0)
+        self.assertEqual(resolved, [()])                               # resolved once, and never again
+        self.assertEqual(ups, [first, first, first])                   # start + after each of the 2 sessions
+        batch = batch_of(out)
+        self.assertEqual(batch["release_keys"], first)
+        got = [json.loads((Path(s["folder"]) / "summary.json").read_text())["release_keys"] for s in batch["sessions"]]
+        self.assertEqual(got, [",".join(first)] * 2)                   # every session gets the same list
 
 
 class TestBatchSessionProof(unittest.TestCase):
