@@ -77,11 +77,12 @@ Levels, from the engine's verified behaviour (code read 2026-12-07):
                                and a combat skill is switched on (combat.json) or its setting cannot be read; last, after
                                the capability rows, so every other item keeps its place. Read through combat_config
                                (the saved skill, its Keyboard Mapping key, its range with the source label). Switched on
-                               and on exactly one free key the bot can press: unavailable ("this version does not use it
-                               yet": nothing presses it in this version). Any problem (D-7: several keys, no key, a key
-                               the bot cannot press or one with another job, an unknown id, not a combat skill, unreadable
-                               keys or setting): action_required, fix "keys" for a key problem, else None. A check that
-                               fails: not_verified. Never raises.
+                               and on exactly one free key the bot can press: unavailable (nothing presses it in this
+                               version). Any problem (D-7: several keys, no key, a key the bot cannot press or one with
+                               another job, an unknown id, not a combat skill, unreadable keys or setting):
+                               action_required, fix "keys" for a key problem, else None. A check that fails:
+                               not_verified. Never raises. No text claims the skill is used or that the bot attacks
+                               (combat_config.NOT_USED_YET).
 """
 import logging
 import time
@@ -697,7 +698,8 @@ def _caps(request, resolved, items, native_fault, native_test=None):
 
 COMBAT_SKILL = "combat_skill"
 COMBAT_SKILL_LABEL = "Combat skill"
-COMBAT_SKILL_UNCHECKED = "Your combat skill setting could not be checked. The bot attacks with your Attack key."
+COMBAT_SKILL_UNCHECKED = ("Your combat skill setting could not be checked. This version does not use the combat skill "
+                          "yet. When the bot attacks, it uses your Attack key.")
 
 
 def combat_skill(data_root):

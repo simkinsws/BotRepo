@@ -18,9 +18,10 @@ The file (format 1):
            tables), "observed" {name: number}, other fields: labelled numbers only}
   EVERY number is labelled: {"value": n, "source": "<kind>: <where it comes from>", "note"?, "bound"?: lower | upper,
   "provisional"?: bool, "passive_level"? / "level"?: the level it was measured at}. The kind is data | measured |
-  estimate | built-in; the text after it names the real source precisely (e.g. "data: lab server Skill.wz 400.img
-  (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md)"). A bare kind ("data") breaks the rules. An estimate is never
-  shown or logged as measured.
+  estimate | built-in; the text after it says where the number comes from, in plain words a customer may read (e.g.
+  "data: game skill data", "measured: lab recording, one character"): no paths, document or file names - the detailed
+  provenance stays in the project's documents. A bare kind ("data") breaks the rules. An estimate is never shown or
+  logged as measured.
   A per-level table: {"per_level": {"<level>": number, ...}, "gap"?: what is missing}. Levels are 1..max_level; a level
   without a value is a GAP, never interpolated (passive_bonus returns None for it).
 
@@ -52,14 +53,15 @@ NEEDED = ("range_px", "band_px", "interval_s")            # what an attack entry
 TABLES = ("mp_cost", "range_bonus_px")
 NUMBER_KEYS = {"value", "source", "note", "bound", "provisional", "passive_level", "level"}
 GENERIC_VERSION = "combat.generic.0"
+BUILT_IN = "built-in: the bot's built-in basic attack"
 # The bot's built-in basic attack (FarmConfig.attack_range_px / attack_dy_px, ExecConfig.attack_interval_s; a test
 # pins them): the generic profile when the file cannot be used.
 GENERIC = {"format": FORMAT, "version": GENERIC_VERSION, "client": None, "catalog": None,
            "about": "the bot's built-in basic attack", "sources": {},
            "entries": {BASIC: {"name": "Attack", "category": "basic_attack", "kind": None,
-                               "range_px": {"value": 70, "source": "built-in: FarmConfig.attack_range_px"},
-                               "band_px": {"value": 40, "source": "built-in: FarmConfig.attack_dy_px"},
-                               "interval_s": {"value": 0.6, "source": "built-in: ExecConfig.attack_interval_s"}}}}
+                               "range_px": {"value": 70, "source": BUILT_IN},
+                               "band_px": {"value": 40, "source": BUILT_IN},
+                               "interval_s": {"value": 0.6, "source": BUILT_IN}}}}
 NOTE = "The bot's combat data could not be used ({why}): only the basic attack is known."
 
 

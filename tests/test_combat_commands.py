@@ -10,13 +10,14 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
 
+from msbot import character_keys as CK
 from msbot import combat_config as CC
 from msbot import combat_profile as P
 from msbot.ui import command_bridge as CB
 from msbot.ui import combat_commands as CMD
 from msbot.ui.page_data import PageData
 from msbot.ui.shell import host as H
-from tests.test_combat_config import HASTE, LUCKY7, _Root, on
+from tests.test_combat_config import BLUE, HASTE, LUCKY7, _Root, on
 
 
 # ------------------------------------------------------------------------------------------ combat.save
@@ -80,6 +81,15 @@ class TestCommand(_Root):
         self.assertEqual((ok, d["code"]), (False, "no_profile"))
         self.assertFalse(self.path.exists())
 
+    def test_another_versions_file_is_never_overwritten(self):
+        data = b'{"format": 2, "skill": "skill_4001344"}'
+        self.combat(data)
+        with self.assertLogs("msbot.combat", "WARNING"):
+            ok, d = self.cmd({"skill": LUCKY7, "enabled": True, "passive_level": 8})
+        self.assertEqual((ok, d["outcome"], d["code"]), (False, "refused", "other_format"))
+        self.assertIn("does not overwrite it", d["reason"])
+        self.assertEqual(self.path.read_bytes(), data)
+
     def test_a_failed_write_is_reported(self):
         with mock.patch.object(CC, "_atomic_write", side_effect=OSError("x")), self.assertLogs("msbot.combat", "WARNING"):
             ok, d = self.cmd({"skill": LUCKY7, "enabled": True, "passive_level": 8})
@@ -99,8 +109,13 @@ class TestPageData(_Root):
             self.assertIs(pd.combat_skill(), first)                                    # cached by the stamps
         CC.save(self.root, on())
         self.assertEqual(pd.combat_skill()["skill"], LUCKY7)
+        before = CK.stamp(self.root)
+        self.keys({"KeyA": LUCKY7})                                                     # the same bytes again
+        self.assertNotEqual(CK.stamp(self.root), before)
+        self.assertEqual(pd.combat_skill()["skill"], LUCKY7)
         with mock.patch.object(CC, "page", side_effect=RuntimeError("x")):
-            self.keys({"KeyS": LUCKY7})
+            # m9: a rewrite of a distinct size, and (_Root.keys) a later modification time: a new stamp in any case
+            self.keys({"KeyS": LUCKY7, "Digit1": BLUE})
             with self.assertLogs("msbot.ui.page_data", "WARNING"):
                 self.assertIsNone(pd.combat_skill())
             self.assertIsNone(pd.combat_skill())                                       # logged once per change

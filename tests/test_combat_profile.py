@@ -69,12 +69,12 @@ class TestBundledProfile(unittest.TestCase):
         for p, holder in found:
             kind, origin = P.split_source(holder["source"])                 # "<kind>: <where it comes from>"
             self.assertIn(kind, P.SOURCES, p)
-            if kind == "data":                                              # game data: the document that records it
-                self.assertIn("(recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md", origin, p)
-            if kind == "measured":                                          # the recording it was measured on
-                self.assertRegex(origin, r"^lab recordings? E[1-3].*\(poc_out/combat_e1e3; one lab character", p)
-            if kind == "built-in":                                          # the bot's own field
-                self.assertRegex(origin, r"^(FarmConfig|ExecConfig)\.", p)
+            want = {"data": "game skill data", "measured": "lab recording, one character",
+                    "built-in": "the bot's built-in basic attack"}.get(kind)
+            if want:                                                        # generic words (the details: the documents)
+                self.assertEqual(origin, want, p)
+            else:
+                self.assertRegex(origin, r"^(derived from|a measured)", p)
         self.assertEqual(set(raw()["sources"]), set(P.SOURCES))
         for bare in P.SOURCES:                                              # a bare kind names no source
             self.assertIsNone(P.split_source(bare)); self.assertIsNone(P.split_source(bare + ": "))
@@ -86,7 +86,7 @@ class TestBundledProfile(unittest.TestCase):
         self.assertEqual((r.value, r.source, r.note), (90, "estimate", L["range_px"]["note"]))      # ESTIMATE
         self.assertTrue(r.estimate)
         self.assertEqual(r.label, L["range_px"]["source"])
-        self.assertIn("minus the Keen Eyes 8 bonus", r.origin)
+        self.assertEqual(r.origin, "derived from a measured lower bound and game data")
         self.assertEqual((P.value(L, "band_px").value, P.value(L, "band_px").source), (40, "built-in"))
         iv = P.value(L, "interval_s")
         self.assertEqual((iv.value, iv.source, iv.provisional), (0.85, "estimate", True))   # 0.80-0.83 + margin
@@ -96,7 +96,7 @@ class TestBundledProfile(unittest.TestCase):
         self.assertEqual((o["hit_px"]["value"], o["hit_px"]["bound"], o["hit_px"]["passive_level"]), (290, "lower", 8))
         self.assertEqual((o["flight_px"]["value"], o["flight_px"]["bound"]), (350, "lower"))
         self.assertEqual((o["mp_per_throw"]["value"], o["mp_per_throw"]["level"]), (16, 20))
-        L7 = "lab server Skill.wz 400.img, Lucky Seven (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table)"
+        L7 = "game skill data"
         self.assertEqual(self.p.max_level(LUCKY7), 20); self.assertEqual(L["max_level"]["source"], "data: " + L7)
         self.assertEqual(P.per_level(L, "mp_cost", 1), P.Value(8, "data", origin=L7))
         self.assertEqual(P.per_level(L, "mp_cost", 20), P.Value(16, "data", origin=L7))
@@ -104,10 +104,19 @@ class TestBundledProfile(unittest.TestCase):
         self.assertEqual(P.value(L, "range_px").value + P.per_level(K, "range_bonus_px", 8).value,
                          o["hit_px"]["value"])                                 # 90 = 290 - 200: the estimate's derivation
         self.assertEqual((K["category"], K["kind"], self.p.max_level(KEEN)), ("passive", None, 8))
-        KE = "game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY_LUCKY_SEVEN.md, evidence table [D]; the file is not named there)"
+        KE = "game skill data"
         self.assertEqual(P.per_level(K, "range_bonus_px", 1), P.Value(25, "data", origin=KE))
         self.assertEqual(P.per_level(K, "range_bonus_px", 8), P.Value(200, "data", origin=KE))
         self.assertEqual(K["max_level"]["source"], "data: " + KE)
+
+    def test_no_internal_path_document_or_lab_file_name_in_the_shipped_resource(self):
+        """m7: the bundled file says where a number comes from in plain words; the detailed provenance (documents,
+        recordings, lab files) stays in the project's documents, never in the bundle or the page."""
+        text = FILE.read_text(encoding="utf-8")
+        for bad in ("/", "\\", ".md", ".py", ".img", ".wz", "Skill", "poc_out", "MAPLE_BOT", "COMBAT_", "owner", "Owner",
+                    "msbot", "FarmConfig", "ExecConfig", "E1", "E3", "server", "C:"):
+            self.assertNotIn(bad, text, bad)
+        self.assertNotIn("/", json.dumps(P.GENERIC)); self.assertNotIn("Config", json.dumps(P.GENERIC))
 
     def test_the_levels_the_data_lacks_are_a_named_gap_never_interpolated(self):
         L, K = self.p.entry(LUCKY7), self.p.entry(KEEN)

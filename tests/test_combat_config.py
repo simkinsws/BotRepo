@@ -16,6 +16,7 @@ Acceptance (proposal revision 3; the lead's C1 brief):
 - A4 (0.1.6 side): the character profile and keys writers leave combat.json byte-identical.
 The combat.save command and the Farming page's data: tests/test_combat_commands.py. Offline; nothing presses a key."""
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -37,7 +38,11 @@ ROOT = Path(__file__).resolve().parents[1]
 LAY, CAT = CK.layout(), CK.catalog()
 PROF = P.profile()
 LUCKY7, KEEN, HASTE, BLUE, ELIXIR = "skill_4001344", "skill_4000001", "skill_4101004", "consume_2000003", "consume_2000006"
-OK_TEXT = "Lucky Seven on key A is saved. This version does not use it yet: the bot attacks with your Attack key."
+NOT_USED = "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key."
+OK_TEXT = "Lucky Seven on key A is saved. " + NOT_USED
+# a text that says the bot attacks, or uses / presses the skill (NOT_USED_YET's own conditional "When the bot attacks"
+# is removed before the check)
+CLAIMS = r"(?i)\bthe bot (attacks|presses|uses (lucky|the skill|it))\b|attacks with|press(es|ed)? lucky|\bthrows\b"
 
 
 def keys_doc(items, attack="ctrl", hp="delete"):
@@ -60,8 +65,13 @@ class _Root(unittest.TestCase):
         self.path = CC.combat_path(self.root)
 
     def keys(self, items, **kw):
+        """Write keys.json; every rewrite gets a later modification time than the one before (the page data caches by
+        the file's stamp, and two writes can fall within the file system's clock resolution)."""
         p = CK.keys_path(self.root); p.parent.mkdir(parents=True, exist_ok=True)
+        before = p.stat().st_mtime_ns if p.exists() else 0
         p.write_text(json.dumps(keys_doc(items, **kw)), encoding="utf-8")
+        t = max(p.stat().st_mtime_ns, before + 2_000_000_000)
+        os.utime(p, ns=(t, t))
 
     def combat(self, data):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,8 +123,9 @@ class TestFile(_Root):
     def test_a_damaged_or_unknown_file_reads_as_off_with_a_note_and_never_raises(self):
         cases = {b"\xff": "the file is damaged", b"{not json": "the file is damaged", b"[1]": "the file is damaged",
                  b"[" * 3000: "the file is damaged", b" " * 5000: "the file is too large",
-                 json.dumps({"format": 2, "skill": LUCKY7}).encode(): "its format 2 is not known to this version",
-                 json.dumps({"format": True}).encode(): "its format True is not known to this version",
+                 json.dumps({"format": True}).encode(): "the file is damaged",
+                 json.dumps({"format": "1", "skill": LUCKY7}).encode(): "the file is damaged",
+                 json.dumps({"skill": LUCKY7}).encode(): "the file is damaged",
                  json.dumps({"format": 1, "skill": LUCKY7, "enabled": True}).encode(): "the file has unexpected fields",
                  json.dumps({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "x": 1}).encode():
                      "the file has unexpected fields",
@@ -133,6 +144,29 @@ class TestFile(_Root):
         with self.assertLogs("msbot.combat", "WARNING"):
             self.assertEqual(CC.read(self.root), (CC.NONE, CC.UNREADABLE_NOTE.format(why="the file cannot be read")))
         self.assertNotIn("json", CC.UNREADABLE_NOTE.lower())                     # customer words
+        self.path.rmdir()
+        for fmt in (2, 0, 17):                                                    # another (a newer) version's format
+            with self.subTest(fmt), self.assertLogs("msbot.combat", "WARNING"):
+                self.combat(json.dumps({"format": fmt, "skill": LUCKY7, "x": [1]}).encode())
+                self.assertEqual(CC.read(self.root), (CC.NONE, CC.OTHER_FORMAT_NOTE.format(
+                    why=f"its format {fmt} is not known to this version")))
+
+    def test_another_formats_file_is_never_overwritten_a_damaged_one_is_replaced(self):
+        """m8: a newer version's combat.json (kept for a rollback) is refused by save, byte for byte unchanged."""
+        data = json.dumps({"format": 2, "skill": LUCKY7, "rotation": ["a", "s"]}).encode()
+        self.combat(data)
+        with self.assertLogs("msbot.combat", "WARNING"):
+            out = CC.save(self.root, on())
+        self.assertEqual((out["outcome"], out["code"]), ("refused", "other_format"))
+        self.assertEqual(out["reason"], "Your combat skill setting was saved by another version of the bot (its format 2 "
+                                        "is not known to this version); this version does not overwrite it")
+        self.assertEqual(self.path.read_bytes(), data)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["combat.json"])
+        for damaged in (b"{", b"\xff", json.dumps({"format": "2"}).encode(), json.dumps({"format": 1}).encode()):
+            with self.subTest(damaged):
+                self.combat(damaged)
+                self.assertEqual(CC.save(self.root, on())["outcome"], "verified")
+                self.assertEqual(CC.read(self.root), (on(), None))
 
     def test_0_1_6_writers_of_the_profile_and_the_keys_leave_combat_json_byte_identical(self):
         """A4, the current side: the character profile (character_profile.save -> ConfigStore.save_profile) and the
@@ -176,13 +210,13 @@ class TestSkillLookup(unittest.TestCase):
         for items in ({}, {"KeyA": HASTE}, {"KeyA": "dark_sight"}):
             r = self.look(items)
             self.assertEqual((r.state, r.codes, r.key), (CC.NOT_MAPPED, (), None))
-            self.assertEqual(r.text, "Lucky Seven is not on a key yet - put it on a key in Keyboard Mapping.")
+            self.assertEqual(r.text, "Lucky Seven is not on a key yet - put it on a key in Keyboard Mapping. " + NOT_USED)
 
     def test_several_keys_are_listed_never_guessed(self):
         r = self.look({"KeyS": LUCKY7, "KeyA": "lucky_seven", "Digit2": LUCKY7})
         self.assertEqual((r.state, r.key, r.codes), (CC.SEVERAL, None, ("Digit2", "KeyA", "KeyS")))   # layout order
-        self.assertEqual(r.text, "Lucky Seven is on several keys (2, A, S). The bot does not guess which one to use: it "
-                                 "is not used until only one key remains in Keyboard Mapping.")
+        self.assertEqual(r.text, "Lucky Seven is on several keys (2, A, S). The bot does not guess which one is meant: "
+                                 "leave it on one key in Keyboard Mapping. " + NOT_USED)
 
     def test_a_key_the_bot_cannot_press(self):
         for code, shown in (("F5", "F5"), ("KeyT", "T"), ("ControlRight", "R Ctrl"), ("Numpad1", "Num 1")):
@@ -190,6 +224,20 @@ class TestSkillLookup(unittest.TestCase):
             self.assertEqual((r.state, r.key, r.codes), (CC.UNPRESSABLE, None, (code,)), code)
             self.assertTrue(r.text.startswith(f"Lucky Seven is on {shown}, a key the bot cannot press."), r.text)
         self.assertIn("Q R S V W X Z", CC.PRESSABLE_TEXT)
+        self.assertTrue(r.text.endswith(NOT_USED))
+
+    def test_l_ctrl_and_delete_the_text_and_the_rule_agree(self):
+        """m5: L Ctrl (and Delete) can carry the skill only when it is not the Attack key (the HP potion key); the key
+        list the customer reads says exactly that."""
+        self.assertIn("L Ctrl, L Shift", CC.PRESSABLE_TEXT)
+        self.assertTrue(CC.PRESSABLE_TEXT.endswith("- but not your Attack key or your HP potion key"))
+        self.assertEqual(self.look({"ControlLeft": LUCKY7}, attack="z").state, CC.OK)
+        self.assertEqual(self.look({"ControlLeft": LUCKY7}).role, "your Attack key")          # attack ctrl
+        self.assertEqual(self.look({"Delete": LUCKY7}, hp="insert").state, CC.OK)
+        self.assertEqual(self.look({"Delete": LUCKY7}).role, "your HP potion key")
+        for code in ("AltLeft", "ArrowUp"):                                                  # never: a job of the bot's
+            self.assertEqual(self.look({code: LUCKY7}, attack="z", hp="insert").state, CC.ROLE_CONFLICT)
+            self.assertNotIn(CC.key_text(code), CC.PRESSABLE_TEXT.replace("Page Up", ""))
 
     def test_a_key_with_another_job(self):
         cases = {"ControlLeft": "your Attack key", "Delete": "your HP potion key", "AltLeft": "the jump key",
@@ -222,7 +270,24 @@ class TestSkillLookup(unittest.TestCase):
 
     def test_unreadable_keys(self):
         r = CC.skill_lookup(on(), PROF, CAT, CC.KeysView({}, None, True))
-        self.assertEqual((r.state, r.text), (CC.KEYS_UNREADABLE, CK.USER_TEXT + "."))
+        self.assertEqual((r.state, r.text), (CC.KEYS_UNREADABLE, CK.USER_TEXT + ". " + NOT_USED))
+
+    def test_no_text_claims_the_skill_is_used_or_that_the_bot_attacks(self):
+        """M1 / m1: every skill text but off ends with the "not used yet" sentence; none says the bot attacks."""
+        looks = [self.look(i, cfg=c, **kw) for i, c, kw in (
+            ({"KeyA": LUCKY7}, None, {}), ({}, None, {}), ({"KeyA": LUCKY7, "KeyS": LUCKY7}, None, {}),
+            ({"F5": LUCKY7}, None, {}), ({"ControlLeft": LUCKY7}, None, {}), ({"KeyA": LUCKY7}, on("dark_sight"), {}),
+            ({"KeyA": HASTE}, on(HASTE), {}))]
+        looks.append(CC.skill_lookup(on(), PROF, CAT, CC.KeysView({}, None, True)))
+        self.assertEqual(len({r.state for r in looks}), 8)
+        for r in looks:
+            self.assertTrue(r.text.endswith(" " + NOT_USED), r.text)
+            self.assertNotRegex(r.text.replace(NOT_USED, ""), CLAIMS)
+        self.assertNotRegex(NOT_USED.replace("When the bot attacks, it uses your Attack key.", ""), CLAIMS)
+        from msbot import readiness as RD2
+        self.assertTrue(RD2.COMBAT_SKILL_UNCHECKED.endswith(NOT_USED))
+        for t in (CC.UNREADABLE_NOTE, CC.OTHER_FORMAT_NOTE):
+            self.assertNotRegex(t, CLAIMS)
 
 
 class TestMpPotionLookup(unittest.TestCase):
@@ -230,7 +295,8 @@ class TestMpPotionLookup(unittest.TestCase):
         return CC.mp_potion_lookup(CAT, view(items, **kw), LAY.codes)
 
     def test_the_same_cases(self):
-        self.assertEqual((self.look({}).state, self.look({}).text), (CC.NOT_MAPPED, "No MP potion is on a key."))
+        self.assertEqual((self.look({}).state, self.look({}).text),
+                         (CC.NOT_MAPPED, "No MP potion is on a key. MP potions are not used in this version."))
         self.assertEqual(self.look({"KeyA": LUCKY7, "Delete": "consume_2000002"}).state, CC.NOT_MAPPED)  # an HP potion
         r = self.look({"Digit1": BLUE})
         self.assertEqual((r.state, r.item, r.name, r.key, r.text),
@@ -239,8 +305,8 @@ class TestMpPotionLookup(unittest.TestCase):
                          (CC.OK, BLUE))                                                     # the retired alias resolves
         r = self.look({"Digit2": ELIXIR, "Digit1": BLUE})
         self.assertEqual((r.state, r.item, r.name, r.codes), (CC.SEVERAL, None, "MP potions", ("Digit1", "Digit2")))
-        self.assertEqual(r.text, "MP potions are on several keys (1, 2). The bot does not guess which one to use: it is "
-                                 "not used until only one key remains in Keyboard Mapping.")
+        self.assertEqual(r.text, "MP potions are on several keys (1, 2). The bot does not guess which one is meant: "
+                                 "leave it on one key in Keyboard Mapping. MP potions are not used in this version.")
         r = self.look({"Digit1": BLUE, "Digit2": "blue_potion"})
         self.assertEqual((r.state, r.name), (CC.SEVERAL, "Blue Potion"))
         r = self.look({"Delete": BLUE})
@@ -294,7 +360,14 @@ class TestRange(unittest.TestCase):
         d["entries"][LUCKY7]["range_px"] = {"value": 100, "source": "measured: a test recording"}
         prof = P.from_bytes(json.dumps(d).encode())
         self.assertEqual(CC.skill_range(prof, LUCKY7, 8).text, "about 300 px (estimate)")   # mixed: derived
-        self.assertEqual(CC.skill_range(prof, LUCKY7, 0).text, "100 px (measured)")
+        self.assertEqual(CC.skill_range(prof, LUCKY7, 0).text, "100 px (measured)")          # one part keeps its kind
+        bonus = d["entries"][KEEN]["range_bonus_px"]["per_level"]
+        for kind, kept in (("measured", False), ("estimate", False), ("built-in", True), ("data", True)):
+            d["entries"][LUCKY7]["range_px"] = {"value": 100, "source": f"{kind}: a test value"}
+            bonus["8"] = {"value": 200, "source": f"{kind}: another test value"}
+            prof = P.from_bytes(json.dumps(d).encode())
+            self.assertIsNone(prof.note)
+            self.assertEqual(CC.skill_range(prof, LUCKY7, 8).source, kind if kept else "estimate", kind)   # m6
 
     def test_the_table_of_the_level_selector(self):
         t = CC.range_table(PROF, LUCKY7)
@@ -303,7 +376,7 @@ class TestRange(unittest.TestCase):
         self.assertEqual(t[0]["note"], "Keen Eyes level not set: the base range only.")
         self.assertEqual(CC.range_table(PROF, "attack"), [{"level": None, "value": 70, "source": "built-in", "note": "",
                                                           "text": "70 px (built-in)",
-                                                          "basis": ["base: built-in: FarmConfig.attack_range_px"]}])
+                                                          "basis": ["base: built-in: the bot's built-in basic attack"]}])
         self.assertEqual({r["source"] for r in t}, {"estimate"})
 
 
@@ -380,7 +453,7 @@ class TestReadiness(_Root):
                          {"id": "combat_skill", "label": "Combat skill", "level": "optional", "status": "unavailable",
                           "reason": OK_TEXT, "fix": None})
         self.assertIn("about 290 px (estimate) [base: estimate: ", it["evidence"])
-        self.assertIn("Keen Eyes 8: data: game data, Keen Eyes 4000001 (recorded in COMBAT_SKILL_FEASIBILITY", it["evidence"])
+        self.assertIn("Keen Eyes 8: data: game skill data]", it["evidence"])
         self.assertIn("Blue Potion on key 1", it["evidence"])
         self.assertEqual(rep["items"][:-1], base["items"])
         self.assertEqual((rep["start_ok"], rep["blocking"]), (base["start_ok"], base["blocking"]))
@@ -418,7 +491,7 @@ class TestReadiness(_Root):
         CK.keys_path(self.root).write_text('{"schema": 9}', encoding="utf-8")
         with self.assertLogs("msbot.combat", "WARNING"):
             it = self.item(self.report())
-        self.assertEqual((it["status"], it["fix"], it["reason"]), ("action_required", "keys", CK.USER_TEXT + "."))
+        self.assertEqual((it["status"], it["fix"], it["reason"]), ("action_required", "keys", CK.USER_TEXT + ". " + NOT_USED))
 
     def test_a_failing_check_never_raises(self):
         CC.save(self.root, on())
@@ -441,7 +514,7 @@ class TestPage(_Root):
         self.assertEqual([(c["id"], c["label"], c["passive"]) for c in p["choices"]],
                          [(LUCKY7, "Lucky Seven - key A", {"id": KEEN, "name": "Keen Eyes", "max": 8})])
         self.assertEqual(p["choices"][0]["ranges"], CC.range_table(PROF, LUCKY7))
-        self.assertEqual(p["basic"], {"value": 70, "source": "built-in", "label": "built-in: FarmConfig.attack_range_px"})
+        self.assertEqual(p["basic"], {"value": 70, "source": "built-in", "label": "built-in: the bot's built-in basic attack"})
         self.assertEqual(p["mp_potion"]["state"], CC.OK)
         json.dumps(p)
         CC.save(self.root, CC.Config(LUCKY7, False, 8))                                # chosen, switched off
@@ -459,6 +532,31 @@ class TestPage(_Root):
         self.keys({"KeyA": LUCKY7, "KeyS": LUCKY7})
         self.assertEqual([c["label"] for c in CC.page(self.root, PROF, CAT, LAY.codes)["choices"]],
                          ["Lucky Seven - keys A, S"])
+
+    def test_a_saved_alias_shows_as_its_skill_and_a_save_keeps_it(self):
+        """m2: combat.json holding an alias ("lucky_seven") reaches the page as the canonical id the choices carry, so
+        the select shows it; saving the page's values stores the same skill (canonical), never "no skill"."""
+        self.keys({"KeyA": "lucky_seven"})
+        self.combat({"format": 1, "skill": "lucky_seven", "enabled": True, "passive_level": 8})
+        p = CC.page(self.root, PROF, CAT, LAY.codes)
+        self.assertEqual(p["skill"], LUCKY7)
+        self.assertIn(p["skill"], [c["id"] for c in p["choices"]])
+        self.assertEqual([c["label"] for c in p["choices"]], ["Lucky Seven - key A"])
+        self.assertEqual((p["status"]["state"], p["status"]["item"]), (CC.OK, LUCKY7))
+        again = CC.check_args({"skill": p["skill"], "enabled": p["enabled"], "passive_level": p["passive_level"]}, PROF, CAT)
+        self.assertEqual(again, on())
+        self.assertEqual(CC.save(self.root, again)["skill"], LUCKY7)
+        self.combat({"format": 1, "skill": "dark_sight", "enabled": True, "passive_level": None})
+        self.assertEqual(CC.page(self.root, PROF, CAT, LAY.codes)["skill"], "dark_sight")    # retired: kept as stored
+
+    def test_the_page_payload_names_no_internal_source(self):
+        """m7: the page's data carries the generic labels only."""
+        self.keys({"KeyA": LUCKY7, "Digit1": BLUE})
+        CC.save(self.root, on())
+        text = json.dumps(CC.page(self.root, PROF, CAT, LAY.codes))
+        for bad in (".md", ".img", "Skill.wz", "poc_out", "COMBAT_", "owner", "FarmConfig", "ExecConfig", "msbot", "E1"):
+            self.assertNotIn(bad, text, bad)
+        self.assertIn("estimate: derived from a measured lower bound and game data", text)
 
 
 # ------------------------------------------------------------------------------------------ A3: nothing adds a key

@@ -14,7 +14,7 @@ combat.json, beside the character profile (<data>/character/profiles/character/c
   - Written atomically (config._atomic_write) and confirmed by reading the file back (save: verified / not_saved /
     unverified / refused, the outcomes of character_keys.save), never by a delay.
   - Read tolerantly (read): no file = no skill; a damaged file or an unknown format = off, with a note. Never blocks
-    Start.
+    Start. A file of another format (a newer version's, kept for a rollback) is never overwritten: save refuses it.
 
 Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
   skill_lookup     the selected skill's key in keys.json `items` (aliases resolved: character_keys' rule)
@@ -24,20 +24,23 @@ Lookup (pure functions; D-7: an ambiguity is shown, never guessed):
     off              no skill selected, or switched off
     ok               exactly one key the bot can press, with no other job
     not_mapped       on no key
-    several          on several keys (listed): unused until one remains
+    several          on several keys (listed): never guessed
     unpressable      on a key the bot cannot press (character_keys.BACKEND_CODE: the input layer's keys)
     role_conflict    on a key that already has a job: the Attack key, the HP potion key (keys.json), the jump key Alt
                      and the arrow keys (ExecConfig: D-9, the jump key is fixed), F12 (the emergency stop)
     unknown          an id the item list does not know, or no longer offers
     not_attack_skill not an attack skill in the combat profile (combat_profile)
     keys_unreadable  the keys file (or its item list) cannot be read
+  No text claims that the skill (or an MP potion) is used, or that the bot attacks: this version uses neither, and the
+  bot may not press keys at all in a given copy. Every skill text but "off" ends with NOT_USED_YET, so fixing a
+  problem never reads as "then the skill is used".
 skill_range: base range + the passive's bonus at the chosen level, WITH its source label (an estimate stays one; a
 level whose bonus the data lacks shows the base only, with a note: never interpolated)."""
 import json
 import logging
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from . import character_keys as CK
 from .config import _atomic_write
@@ -55,13 +58,18 @@ UNKNOWN, NOT_ATTACK_SKILL, KEYS_UNREADABLE = "unknown", "not_attack_skill", "key
 KEY_STATES = (NOT_MAPPED, SEVERAL, UNPRESSABLE, ROLE_CONFLICT, KEYS_UNREADABLE)    # fixed in Keyboard Mapping
 PRESSABLE = frozenset(CK.BACKEND_CODE.values())
 ESTOP_CODE = "F12"
-# the keys the input layer can press, in the page's key words (the arrows, Ctrl and Alt are left out: the bot moves and
-# jumps with them)
+# the keys the input layer can press that a skill may use, in the page's key words: the arrows and Alt are left out
+# (the bot moves and jumps with them, role_keys); L Ctrl and Delete are allowed only when they are not the character's
+# Attack key or HP potion key (role_keys: the same rule)
 PRESSABLE_TEXT = ("a letter " + " ".join(sorted(c[3:] for c in PRESSABLE if c.startswith("Key"))) + ", a number key, "
-                  "L Shift, Space, Insert, Delete, Home, End, Page Up or Page Down")
+                  "L Ctrl, L Shift, Space, Insert, Delete, Home, End, Page Up or Page Down - but not your Attack key "
+                  "or your HP potion key")
 FARMING = "the Farming page"
 UNREADABLE_NOTE = "Your combat skill setting could not be read ({why}), so it is off. Choose it again on the Farming page."
-NOT_USED_YET = "This version does not use it yet: the bot attacks with your Attack key."
+OTHER_FORMAT_NOTE = ("Your combat skill setting was saved by another version of the bot ({why}), so it is off here. "
+                     "This version leaves it unchanged.")
+NOT_USED_YET = "This version does not use the combat skill yet. When the bot attacks, it uses your Attack key."
+MP_NOT_USED = "MP potions are not used in this version."
 _KEY_NAMES = {"ControlLeft": "L Ctrl", "ControlRight": "R Ctrl", "AltLeft": "L Alt", "AltRight": "R Alt",
               "ShiftLeft": "L Shift", "ShiftRight": "R Shift", "ArrowUp": "Up", "ArrowDown": "Down",
               "ArrowLeft": "Left", "ArrowRight": "Right", "PageUp": "Page Up", "PageDown": "Page Down"}
@@ -69,6 +77,10 @@ _KEY_NAMES = {"ControlLeft": "L Ctrl", "ControlRight": "R Ctrl", "AltLeft": "L A
 
 class ConfigError(ValueError):
     """combat.json exists but cannot be used: the skill is off (read gives a note)."""
+
+
+class FormatError(ConfigError):
+    """combat.json has another (a newer version's) format: off here, and never overwritten (save refuses)."""
 
 
 @dataclass(frozen=True)
@@ -115,8 +127,10 @@ def parse(raw):
         raise ConfigError("the file is damaged") from None
     if not isinstance(doc, dict):
         raise ConfigError("the file is damaged")
-    if type(doc.get("format")) is not int or doc["format"] != FORMAT:
-        raise ConfigError(f"its format {doc.get('format')!r} is not known to this version")
+    if type(doc.get("format")) is not int:
+        raise ConfigError("the file is damaged")
+    if doc["format"] != FORMAT:
+        raise FormatError(f"its format {doc['format']} is not known to this version")
     if set(doc) != set(FIELDS):
         raise ConfigError("the file has unexpected fields")
     skill, on, level = doc["skill"], doc["enabled"], doc["passive_level"]
@@ -140,6 +154,9 @@ def read(data_root):
         return NONE, UNREADABLE_NOTE.format(why="the file cannot be read")
     try:
         return parse(raw), None
+    except FormatError as e:
+        log.warning("combat.json of another format: %s", e)
+        return NONE, OTHER_FORMAT_NOTE.format(why=str(e))
     except ConfigError as e:
         log.warning("combat.json unusable: %s", e)
         return NONE, UNREADABLE_NOTE.format(why=str(e))
@@ -151,7 +168,8 @@ def read(data_root):
 def save(data_root, cfg):
     """Write Config `cfg` atomically and confirm it by reading the file back: {"outcome": "verified", the four
     fields} only when the file now holds exactly them; not_saved when the file is unchanged after a failed write;
-    unverified otherwise. Never raises."""
+    unverified otherwise. A file of another format (FormatError: a newer version's) is never overwritten: refused
+    (code "other_format"), nothing written. Never raises."""
     path = combat_path(data_root)
     try:
         try:
@@ -160,6 +178,15 @@ def save(data_root, cfg):
             before = None
         except OSError:
             before = False
+        if before:
+            try:
+                parse(before)
+            except FormatError as e:
+                log.warning("combat.json: not overwritten (%s)", e)
+                return CK.refused("other_format", f"Your combat skill setting was saved by another version of the bot "
+                                                  f"({e}); this version does not overwrite it")
+            except ConfigError:
+                pass                                    # a damaged file: replaced by the new setting
         data = (json.dumps(cfg.to_json(), indent=1) + "\n").encode("utf-8")
         why = None
         try:
@@ -279,8 +306,8 @@ def _one_key(item, name, codes, roles, what, ok_text):
         return Lookup(NOT_MAPPED, item, name, text=f"{name} is not on a key yet - put it on a key in Keyboard Mapping.")
     if len(codes) > 1:
         return Lookup(SEVERAL, item, name, codes=codes,
-                      text=f"{what} on several keys ({_list(codes)}). The bot does not guess which one to use: it is "
-                           f"not used until only one key remains in Keyboard Mapping.")
+                      text=f"{what} on several keys ({_list(codes)}). The bot does not guess which one is meant: "
+                           f"leave it on one key in Keyboard Mapping.")
     c = codes[0]
     role = role_keys(roles).get(c)
     if role:
@@ -294,9 +321,7 @@ def _one_key(item, name, codes, roles, what, ok_text):
     return Lookup(OK, item, name, key=key, codes=codes, text=ok_text.format(name=name, key=key_text(c)))
 
 
-def skill_lookup(cfg, prof, cat, keys, order=()):
-    """The Lookup of the selected skill (module docstring). cfg: Config; prof: combat_profile.Profile; cat: the item
-    Catalog; keys: KeysView; order: the layout's codes (the listing order of several keys)."""
+def _skill_lookup(cfg, prof, cat, keys, order):
     if not cfg.enabled or not cfg.skill:
         return Lookup(OFF)
     x = live(cfg.skill, cat)
@@ -311,13 +336,25 @@ def skill_lookup(cfg, prof, cat, keys, order=()):
     if keys.unreadable:
         return Lookup(KEYS_UNREADABLE, x.id, x.name, text=CK.USER_TEXT + ".")
     codes = _codes(keys.items, cat, lambda y: y is not None and y.id == x.id, order)
-    return _one_key(x.id, x.name, codes, keys.roles, x.name + " is",
-                    "{name} on key {key} is saved. " + NOT_USED_YET)
+    return _one_key(x.id, x.name, codes, keys.roles, x.name + " is", "{name} on key {key} is saved.")
+
+
+def skill_lookup(cfg, prof, cat, keys, order=()):
+    """The Lookup of the selected skill (module docstring). cfg: Config; prof: combat_profile.Profile; cat: the item
+    Catalog; keys: KeysView; order: the layout's codes (the listing order of several keys). Every text but "off" ends
+    with NOT_USED_YET."""
+    r = _skill_lookup(cfg, prof, cat, keys, order)
+    return r if r.state == OFF else replace(r, text=f"{r.text} {NOT_USED_YET}")
 
 
 def mp_potion_lookup(cat, keys, order=()):
     """The Lookup of the MP potion key: the key(s) whose item suggests "mp_potion". Lookup only - MP potions stay off
-    (app_config.MP_NOTE) and nothing uses it."""
+    (app_config.MP_NOTE) and nothing uses it: every text ends with MP_NOT_USED."""
+    r = _mp_potion_lookup(cat, keys, order)
+    return replace(r, text=f"{r.text} {MP_NOT_USED}")
+
+
+def _mp_potion_lookup(cat, keys, order):
     if keys.unreadable:
         return Lookup(KEYS_UNREADABLE, text=CK.USER_TEXT + ".")
     codes = _codes(keys.items, cat, lambda y: y is not None and y.suggests == "mp_potion", order)
@@ -326,8 +363,7 @@ def mp_potion_lookup(cat, keys, order=()):
     names = sorted({live(keys.items[c], cat).name for c in codes})
     name = names[0] if len(names) == 1 else "MP potions"
     item = live(keys.items[codes[0]], cat).id if len(codes) == 1 else None
-    return _one_key(item, name, codes, keys.roles, "MP potions are",
-                    "{name} on key {key}. MP potions are not used in this version.")
+    return _one_key(item, name, codes, keys.roles, "MP potions are", "{name} on key {key}.")
 
 
 # ------------------------------------------------------------------------------------------ the range
@@ -351,8 +387,9 @@ class Range:
 
 def skill_range(prof, skill, passive_level):
     """The Range of attack skill `skill` (a canonical id) at passive level `passive_level`: base + the passive's bonus.
-    One part keeps its label; parts with different labels make an estimate (derived). A level the data lacks, or no
-    level, gives the base only, with a note. None when the profile has no range for it."""
+    One part keeps its kind; two parts keep it only when both are data or both built-in, else the sum is an estimate
+    (derived). A level the data lacks, or no level, gives the base only, with a note. None when the profile has no
+    range for it."""
     from . import combat_profile as P
     e = prof.entry(skill)
     base = P.value(e, "range_px")
@@ -370,7 +407,8 @@ def skill_range(prof, skill, passive_level):
     if bonus is None:
         return Range(base.value, base.source, f"{pe['name']} level {passive_level}: its range bonus is not in the bot's "
                                               f"data yet, so only the base range is shown.", b)
-    src = base.source if base.source == bonus.source else "estimate"
+    # only data + data and built-in + built-in keep their kind; anything else (measured + measured among them) is derived
+    src = base.source if base.source == bonus.source and base.source in ("data", "built-in") else "estimate"
     return Range(base.value + bonus.value, src, basis=(*b, f"{pe['name']} {passive_level}: {bonus.label}"))
 
 
@@ -446,7 +484,9 @@ def page(data_root, prof, cat, order=()):
             choices.append(c)
     basic = P.value(prof.entry(P.BASIC), "range_px")
     rng = skill_range(prof, look.item, cfg.passive_level) if look.item and prof.entry(look.item) else None
-    return {"skill": cfg.skill, "enabled": cfg.enabled, "passive_level": cfg.passive_level, "note": note,
+    x = live(cfg.skill, cat)                            # an alias: its canonical id, as the choices carry it
+    return {"skill": x.id if x is not None else cfg.skill, "enabled": cfg.enabled, "passive_level": cfg.passive_level,
+            "note": note,
             "profile_note": prof.note, "status": look.to_json(), "choices": choices,
             "range": None if rng is None else rng.to_json(),
             "basic": None if basic is None else {"value": basic.value, "source": basic.source, "label": basic.label},
