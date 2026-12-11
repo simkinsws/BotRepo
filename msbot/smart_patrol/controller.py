@@ -263,8 +263,34 @@ class Controller:
                     if v not in seen:
                         seen.add(v); dq.append(v)
             self.n1_home = frozenset(seen)
+        # INV-77 (v016 N-c; CLIMBABLE_ENTRY_SIMPLIFICATION.md 3c): routes that are the ONLY link between groups of
+        # platforms keep the plain cooldown (_hold); HHG II rope 3, the top group's one link, was held back 73 % of 12 min
+        self.sole_links = self._sole_links()
         self.planner = Planner(farm_cfg); self._ep_n = 0    # M2.3: the last episode id, per controller (a plain int)
         self.reset()
+
+    def _sole_links(self):
+        """route keys - ('rope', i) for both legs of a rope, _ekey(e) for a jump / drop edge - of today's executable
+        transitions (accessible rope legs, T1 jumps from rope-less platforms, kept drops and dead-end exits; never N1's
+        goal jumps) without which some platform the route starts from no longer reaches every platform it reached."""
+        g = {p: [(q, ("rope", r)) for q, r, _ in self.nav._edges(p)] for p in self.world.spans}
+        for p in self.world.spans:
+            es = list(self.drop_edges_base.get(p, ())) + list(self.exit_drops.get(p, ()))
+            g[p] += [(e.to, self._ekey(e)) for e in es + (list(self.jump_edges.get(p, ()))
+                                                           if p not in self.rope_platforms else [])]
+
+        def reach(p, skip):
+            seen, dq = {p}, deque([p])
+            while dq:
+                for q, k in g.get(dq.popleft(), ()):
+                    if k != skip and q not in seen:
+                        seen.add(q); dq.append(q)
+            return seen
+        starts = {}
+        for p, es in g.items():
+            for _, k in es:
+                starts.setdefault(k, set()).add(p)
+        return frozenset(k for k, ps in starts.items() if any(reach(p, k) != reach(p, None) for p in ps))
 
     def _exit_drops(self, de, g):
         """{p: [drop edges]} out of DEAD-END platform groups: a strongly connected component of g that no edge enters
@@ -1200,12 +1226,15 @@ class Controller:
         k = self._ekey(e); n = self.jump_fail[k] = self.jump_fail.get(k, 0) + 1
         if n < self.cfg.jump_tries:
             return n, ""
-        hold = self._hold(n - self.cfg.jump_tries + 1); self.jump_blocked.add(k); self.jump_until[k] = now + hold
+        hold = self._hold(n - self.cfg.jump_tries + 1, k); self.jump_blocked.add(k); self.jump_until[k] = now + hold
         return n, f" (edge held back for {hold:.0f} s)"
 
-    def _hold(self, n):
-        """s a failed route (rope or jump edge) is held back after its n-th failure since its last verified traversal."""
-        return self.cfg.rope_cooldown_s * (1 if self.cfg.validate_transitions else min(2 ** (n - 1), ROPE_COOLDOWN_MAX_X))
+    def _hold(self, n, key=None):
+        """s a failed route (rope or jump edge) is held back after its n-th failure since its last verified traversal;
+        a sole link between platform groups (v016 N-c) always the plain cooldown, never the doubling."""
+        if self.cfg.validate_transitions or key in self.sole_links:
+            return self.cfg.rope_cooldown_s
+        return self.cfg.rope_cooldown_s * min(2 ** (n - 1), ROPE_COOLDOWN_MAX_X)
 
     def _jump_attempt_failed(self, why, now, retry=True):
         n, tail = self._missed(self.jleg, now)
@@ -2251,14 +2280,15 @@ class Controller:
         120, 240, at most 480 s). No endless retry cycle - retries get rarer - but a reachable rope never becomes
         unusable for the session: the mock showed a rope climbed both ways (101040001 seed 2, 145.7 / 181.9 s) avoided
         for the rest of the session after two non-consecutive misses, and a one-exit platform stranded the bot for
-        220 s. Strict validation keeps the plain cooldown. An abandon is never a traversal (D66/D70)."""
+        220 s. Strict validation keeps the plain cooldown, and so does a rope that is the only link out of its platform
+        group (v016 N-c, _hold: INV-77). An abandon is never a traversal (D66/D70)."""
         if not self.cfg.recovery:
             return self._latch(why)
         rope = self.leg.rope if self.leg else None
         tail = ""
         if rope is not None:
             n = self.abandon_count[rope] = self.abandon_count.get(rope, 0) + 1
-            hold = self._hold(n); self.nav.block(rope, now + hold)
+            hold = self._hold(n, ("rope", rope)); self.nav.block(rope, now + hold)
             via = self.leg.via if self.leg.via != rope else None   # M4.2: the planned rope leads onto this one -
             if via is not None:                                     # held back with it
                 self.nav.block(via, now + hold)

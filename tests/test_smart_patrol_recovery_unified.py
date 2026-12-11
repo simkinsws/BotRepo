@@ -126,8 +126,11 @@ class TestNoEndlessRetry(unittest.TestCase):
         """M1b completion (F-A, 2026-12-04; replaces 240dfb3's 'abandoned twice = avoided for the rest of the session'):
         no endless retry cycle - each abandon in a row doubles the rope's cooldown - but a reachable rope is never
         unusable for the session (the mock stranded a one-exit platform for 220 s and avoided a rope it had climbed
-        both ways)."""
+        both ways). v016 N-c: a route that is the only link out of its platform group keeps the plain cooldown
+        (tests/test_smart_patrol_sole_links.py); every rope of this map is one, so the doubling is checked here on a
+        controller whose sole-link set is emptied (the rule for every other route)."""
         c = self.ctl(PRODUCT)
+        c.sole_links = frozenset()
         for k, hold in ((1, 60.0), (2, 120.0), (3, 240.0), (4, 480.0), (5, 480.0), (12, 480.0)):
             c.mode, c.leg = "CLIMB", Leg(3, 10.0, "up", 0, 1, None)
             it = c._climb_failed("stuck on rope 3: no progress while climbing", 1000.0 * k)
@@ -135,6 +138,16 @@ class TestNoEndlessRetry(unittest.TestCase):
             self.assertEqual(c.nav.blocked[3], 1000.0 * k + hold)
             self.assertIn(f"avoided for {hold:.0f} s", it.reason)
             self.assertNotIn("rest of the session", it.reason)
+
+    def test_a_sole_link_keeps_the_plain_cooldown(self):
+        """v016 N-c: rope 3 is the only link between its platforms here - every abandon holds it the plain 60 s."""
+        c = self.ctl(PRODUCT)
+        self.assertIn(("rope", 3), c.sole_links)
+        for k in (1, 2, 3, 4, 5):
+            c.mode, c.leg = "CLIMB", Leg(3, 10.0, "up", 0, 1, None)
+            it = c._climb_failed("stuck on rope 3: no progress while climbing", 1000.0 * k)
+            self.assertEqual(it.recovered, "abandoned")
+            self.assertEqual(c.nav.blocked[3], 1000.0 * k + PRODUCT.rope_cooldown_s)
 
     def test_strict_validation_keeps_the_cooldown(self):
         c = self.ctl(STRICT)

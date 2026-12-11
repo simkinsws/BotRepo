@@ -198,7 +198,9 @@ class TestHarsherPhysics(unittest.TestCase):
         c, recs, kb = run(b, 400.0, latency=True)
         self.assertIn((9, 13), c.jump_blocked, (c.jump_fail, changes(recs)))
         holds = [r["reason"].split("held back for ")[1].split(" s")[0] for r in recs if "held back for" in (r["reason"] or "")]
-        self.assertEqual(holds, [str(60 * 2 ** i) for i in range(len(holds))], holds)   # M4.1: each hold doubles
+        # M4.1 doubled each hold; 9 -> 13 is the only way off the FSoE ground, so v016 N-c keeps the plain 60 s
+        self.assertIn((9, 13), c.sole_links)
+        self.assertEqual(holds, ["60"] * len(holds), holds)
         # bounded, no endless jump-and-fall: 2 jumps (0 -> 9, 9 -> 13) per round; jump_tries rounds, then one per
         # expired hold (M4.1 replaced the session-long avoidance, which allowed jump_tries + 1 rounds)
         self.assertLessEqual(b.jumps, 2 * (c.cfg.jump_tries + len(holds) - 1), (b.jumps, holds))
