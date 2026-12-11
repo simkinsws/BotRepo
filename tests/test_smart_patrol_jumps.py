@@ -285,17 +285,20 @@ class TestJ1StandingSideJumps(unittest.TestCase):
         it = c._jump(None, Loc("PLATFORM", platform=9, x=50.0), None, 0.5)
         self.assertEqual(it.action, "right")                       # far (> tap_px + v x STOP_S): walk toward it
         it = c._jump(None, Loc("PLATFORM", platform=9, x=57.5), None, 0.6)
-        self.assertEqual(it.action, "tap_left")                    # past it, close: tap back
-        it = c._jump(None, Loc("PLATFORM", platform=9, x=win[0] - 4.0), None, 0.65)
-        self.assertEqual(it.action, "tap_right")                   # 4 px short: taps already (lag + glide, review)
+        self.assertIsNone(it.action); self.assertIn("settling", it.reason)   # v016 N-d: a tap only from rest
+        with mock.patch.object(c, "_marker_still", return_value=True):
+            it = c._jump(None, Loc("PLATFORM", platform=9, x=57.5), None, 0.9)
+            self.assertEqual(it.action, "tap_left")                # past it, close, at rest: tap back
+            it = c._jump(None, Loc("PLATFORM", platform=9, x=win[0] - 4.0), None, 1.25)
+            self.assertEqual(it.action, "tap_right")               # 4 px short: taps already (lag + glide, review)
         x = next(k + 0.5 for k in range(int(win[0]) - 1, int(win[1]) + 1) if win[0] <= k + 0.5 <= win[1])
         with mock.patch.object(c, "_marker_still", return_value=False):
-            it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 0.7)
+            it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 1.6)
         self.assertIsNone(it.action)                               # inside but moving: wait, never a moving jump
         with mock.patch.object(c, "_marker_still", return_value=True):
-            it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 0.8)
+            it = c._jump(None, Loc("PLATFORM", platform=9, x=x), None, 1.7)
         self.assertEqual(it.action, "right+jump"); self.assertIn("standing side jump 9 -> 13", it.reason)
-        it = c._jump(None, Loc("PLATFORM", platform=9, x=x + 0.5), None, 0.9)
+        it = c._jump(None, Loc("PLATFORM", platform=9, x=x + 0.5), None, 1.8)
         self.assertEqual(it.action, "right")                       # the direction is held through the air
 
     def test_closed_loop_fsoe_ground_escape_with_standing_side_jumps(self):
@@ -359,6 +362,9 @@ class TestCrossMapFixes(unittest.TestCase):
         c.mode, c.jleg, c.jphase, c.jt0, c.jx = "JUMP", e, "approach", 0.0, 52.0
         from msbot.smart_patrol.localize import Loc
         it = c._jump(None, Loc("PLATFORM", platform=0, x=53.3), None, 1.0)
+        self.assertIsNone(it.action)                               # v016 N-d: no tap before the marker shows rest
+        with mock.patch.object(c, "_marker_still", return_value=True):
+            it = c._jump(None, Loc("PLATFORM", platform=0, x=53.3), None, 1.0)
         self.assertEqual(it.action, "tap_left")
         it = c._jump(None, Loc("PLATFORM", platform=0, x=56.0), None, 1.0)
         self.assertEqual(it.action, "left")

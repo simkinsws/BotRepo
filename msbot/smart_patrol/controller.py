@@ -907,7 +907,7 @@ class Controller:
     def _begin_jump(self, e, p, loc, now, tx, why="", win=None):
         """start the jump leg e from p, taking off at tx (shared by T1 and monster goals); win: J1's standing interval."""
         self.mode, self.jleg, self.jphase, self.jt0, self.jt, self.jx = "JUMP", e, "approach", now, None, tx
-        self.jwin = win
+        self.jwin = win; self.flips, self.last_tap = 0, None
         # the leg's time budget includes the walk to the take-off point (review: from the far end of a long platform
         # the walk alone took 14-22 s and a timeout was counted as a failed jump)
         self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)
@@ -950,7 +950,7 @@ class Controller:
     def _begin_drop(self, e, p, loc, now, tx, why=""):
         """start the drop leg e from p at tx (shared by T2 and monster goals)."""
         self.mode, self.jleg, self.jphase, self.jt, self.jx = "JUMP", e, "approach", None, tx
-        self.jwin = None
+        self.jwin = None; self.flips, self.last_tap = 0, None
         self.jt0 = now + abs(loc.x - tx) / max(self.walk_speed, 3.0)  # the budget starts after the walk (as T1)
         self.jy0, self.jleft, self.walk = None, None, None
         how = "drop-through" if e.kind == "drop" else f"walk-off at the {e.direction} end"
@@ -1143,14 +1143,24 @@ class Controller:
                 m = min(1.0, max(0.0, (hi - lo) / 2 - 0.5))          # >= 1 px inside: coarse x bias, glide
                 if win is not None:                                  # J1: the interval already holds over the speed
                     m = 0.0                                          # band (a 1 px inner interval never settled at Haste)
-                if not lo + m <= loc.x <= hi - m:
+                # v016 N-d: the rope entries' positioning (_step: taps only from rest, direction changes bounded) and a
+                # window never narrower than one step - the marker's whole pixel or a tap's reach from rest - where the
+                # interval allows (0.1.5 session 20261211-140831, drop 9 -> 0: a tap on every tick around a 1 px
+                # window oscillated 39.5 <-> 43.5 for 12 s until the leg budget ran out)
+                step = max(1.0, max(self.walk_speed, self.walk_speed_steady) * TAP_REACH_S)
+                m = min(m, max(0.0, (hi - lo - step) / 2))
+                settled = self.flips >= 2 and abs(loc.x - tx) <= step   # as _line_up: taps back and forth around the
+                if not (lo + m <= loc.x <= hi - m or settled):           # take-off = the closest reachable spot
                     near = abs(loc.x - tx) <= self.cfg.tap_px + (                # J1: taps well before a side interval
                         self.walk_speed_steady * JM.STOP_S if win is not None else 0.0)   # (lag + glide, review)
-                    #  close: short taps (rope alignment's
-                    act = ("tap_" if near else "") + ("left" if loc.x > tx else "right")   # action; live HHG II: held
-                    return Intent("JUMP", act, f"jump leg: to the take-off interval {lo + m:.1f}..{hi - m:.1f}",
-                                  self.platform)                          # walks overshot a 1 px window for 12 s)
-                if not self._marker_still():
+                    side = "left" if loc.x > tx else "right"
+                    return self._step(("tap_" if near else "") + side, side, now, loc,
+                                      f"jump leg: to the take-off interval {lo + m:.1f}..{hi - m:.1f}", "JUMP", None,
+                                      lambda k: self._jump_attempt_failed(
+                                          f"jump leg {e.start} -> {e.to}: " + (
+                                              f"cannot line up at the take-off ({self.flips} direction changes)"
+                                              if k == "flips" else f"walking {side} does not move"), now, retry=False))
+                if not self._at_rest(now):                           # from rest, as a rope entry's press
                     return Intent("JUMP", None, "jump leg: standing still at the take-off point", self.platform)
                 self.jphase, self.jt = "fly", now
                 if e.kind == "drop":                                              # 'down' held + one jump pulse
@@ -1244,7 +1254,7 @@ class Controller:
                 return Intent("WAIT", None, f"{why} - attempt {n} of {self.cfg.jump_tries}, jump leg ended",
                               self.platform, recovered="abandoned")
             return self._jump_failed(why + tail, now)
-        self.jphase, self.jt, self.jt0 = "approach", None, now
+        self.jphase, self.jt, self.jt0 = "approach", None, now; self.flips, self.last_tap = 0, None
         return Intent("JUMP", None, f"{why} - attempt {n} of {self.cfg.jump_tries}, trying again", self.platform)
 
     def _jump_failed(self, why, now):
@@ -2027,17 +2037,30 @@ class Controller:
                                       f"end of platform {leg.start} on the identity tolerance", self.platform, leg)
                 return self._abandon(f"cannot line up under rope {leg.rope} without nearing the {side} end of "
                                      f"platform {leg.start} ({room:.1f} px left, a tap reaches {reach:.1f})", now)
+        return self._step(act, side, now, loc, why, "TRAVEL", leg, lambda k: self._abandon(
+            (flip_why or f"cannot line up under rope {leg.rope} ({self.flips} direction changes)") if k == "flips"
+            else f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now))
+
+    def _step(self, act, side, now, loc, why, mode, leg, fail):
+        """ONE positioning step (v016 N-d; CLIMBABLE_ENTRY_SIMPLIFICATION.md 3d), shared by rope entries (_line_up) and
+        jump / drop take-offs (_jump): `act` walks when far, else taps - a tap only FROM REST (_at_rest: the whole-pixel
+        marker lags 1-2 ticks and a tap glides on), every change of the tap direction counted; max_tap_flips gives the
+        attempt up (fail('flips')), as does a walk that does not move for travel_stuck_s (fail('stuck')). The caller
+        decides the move and its own bounds; the move is recorded for _at_rest."""
+        if act.startswith("tap_"):
+            if not self._at_rest(now):
+                self.walk = None
+                return Intent(mode, None, f"{why}: settling", self.platform, leg)
             if self.last_tap is not None and act != self.last_tap:
                 self.flips += 1
             self.last_tap = act
             if self.flips >= self.cfg.max_tap_flips:                                           # backstop
-                return self._abandon(flip_why or f"cannot line up under rope {leg.rope} ({self.flips} direction "
-                                     f"changes)", now)
+                return fail("flips")
         if self._walked(act, loc.x, now) >= self.cfg.travel_stuck_s:
-            return self._abandon(f"blocked on the way to rope {leg.rope} (walking {side} does not move)", now)
+            return fail("stuck")
         self._last_walk = (side, now)       # the lining-up move, read by _at_rest (replaces the base's _jg_move_t; tick
         #  records the same (side, time) for every walk / tap intent - kept here so the alignment is self-contained)
-        return Intent("TRAVEL", act, why, self.platform, leg)
+        return Intent(mode, act, why, self.platform, leg)
 
     def _travel_up(self, obs, loc, now, leg, dx, rx):
         """NATURAL up entry (D63 / D65; real O1 play: 5/6 rope-5 grabs during natural movement, 29/30 up presses made
