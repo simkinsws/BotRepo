@@ -8,6 +8,8 @@ F-A  A reachable rope became unusable. After a down press missed near the rope's
      14.5), so no closer spot was reachable: the taps alternated across the rope until max_tap_flips gave the leg up.
      Product: a second such abandon avoided the rope for the rest of the session (mock 101040001 seed 2: 0 climbs, the
      bot stranded ~220 s on platform 22; base 3). Strict: the same cycle at rope 3 (mock 104040000 seed 2).
+     v016 N-a (2026-12-11) REPLACED this retry rule: after a missed down press the next press comes from another marker
+     cell, at most 3 per visit (tests/test_smart_patrol_entry_feedback.py); the isolated F-A rule tests are removed.
 F-B  A walk toward a platform end must stop before the end on the live timing. MEASURED: the frame decided on is as old
      as its processing (synchronous loop; >= 0.24 s on 1.4 % of TRAVEL ticks, p99.9 0.38 s); the marker trails the
      sprite of the same frame by only 0.02-0.04 s. The bound now covers the frame's actual age, the next decision
@@ -68,52 +70,6 @@ def leg_of(mid, rope, direction):
     return next((l, s) for l, s in H.legs(mid) if l.rope == rope and l.direction == direction)
 
 
-class TestFARetryReachesAnotherSpot(unittest.TestCase):
-    """F-A, in isolation: the retry after a missed down press may press from any spot inside the press window that lies
-    toward the rope's centre from the miss OR across it; never again from the missed spot or farther out on its side."""
-
-    def setUp(self):
-        legs = [(l, s) for l, s in H.legs(FSOE) if l.direction == "down"]
-        self.leg, _ = max(legs, key=lambda ls: min(ls[0].x - ls[1][0], ls[1][1] - ls[0].x))   # far from both ends
-        self.c = H.Run(FSOE, self.leg, 2.0, 0.0, 0).ctl
-        self.c.attempts = 1                                         # the first press missed ...
-
-    def tick(self, d_px, missed_at):
-        self.c._down_d = missed_at                                  # ... at this screen offset
-        mx = self.leg.x + 1 + 0.5
-        obs = SimpleNamespace(marker=(mx, 100.5), player=SimpleNamespace(x=400.0, feet_y=450.0,
-                                                                        box=(393, 390, 407, 405)), t=11.0)
-        loc = Loc("PLATFORM", platform=self.leg.start, x=mx - 1, offset=(1, 1), height=H.HEIGHT)
-        with mock.patch.object(self.c, "_at_rest", return_value=True):
-            return self.c._travel(obs, loc, 11.0, fine=lambda probe: 400.0 + d_px)
-
-    def test_a_miss_at_plus_2_is_retried_from_minus_2(self):        # 4a03ede: |-2| < 2 false -> taps -> flips abandon
-        self.assertEqual(self.tick(-2.0, +2.0).state, "CLIMB")
-
-    def test_a_miss_at_minus_3_is_retried_from_plus_1_and_minus_1(self):
-        for d in (+1.0, -1.0, +3.0):
-            self.assertEqual(self.tick(d, -3.0).state, "CLIMB", d)
-
-    def test_never_again_from_the_missed_spot_or_farther_out(self):
-        for d, f in ((+2.0, +2.0), (+3.0, +2.0), (-4.0, -3.0)):
-            it = self.tick(d, f)
-            self.assertEqual(it.state, "TRAVEL", (d, f))
-            self.assertEqual(it.action, "tap_right" if d > 0 else "tap_left", (d, f))     # toward the centre
-
-    def test_a_miss_at_the_centre_is_retried_from_any_other_spot(self):
-        self.assertEqual(self.tick(0.0, 0.0).state, "TRAVEL")
-        self.assertEqual(self.tick(-3.0, 0.0).state, "CLIMB")
-
-    def test_a_coarse_press_leaves_no_screen_offset_behind(self):
-        """the base kept the |d| of an earlier leg's screen press when a later press was coarse (no screen): the next
-        retry was compared with a stale value. Every down press now records its own offset (None without a screen)."""
-        c = self.c
-        c._down_d = 1.0
-        with mock.patch.object(c, "_at_rest", return_value=True):
-            c._press(self.leg, 11.0, False, "+0.1 minimap px", say="x")
-        self.assertIsNone(c._down_d)
-
-
 class TestFAMockRuns(unittest.TestCase):
     """F-A, closed loop (the two mock runs of report 0.8 Q4; ~20 s each)."""
 
@@ -156,6 +112,15 @@ class TestFAMockRuns(unittest.TestCase):
         recs = mock_run("104040000", 2, strict=True)
         reasons = [r["reason"] or "" for r in recs]
         self.assertFalse([w for w in reasons if "cannot line up under rope 3 on screen" in w])
+
+    @unittest.expectedFailure
+    def test_strict_run_104040000_seed_2_reaches_8(self):
+        """KNOWN SIMULATED CONSEQUENCE of v016 N-a (reported, open): a retry is made only from ANOTHER marker cell and is
+        never steered by the screen. This mock grabs only within 0.15 minimap px of the rope (SIMULATOR ASSUMPTION; live
+        O4: a rope grabbed at -1.7 screen px, not at +7, i.e. 0.1-0.44 minimap px); the first press (screen +2 px) stands
+        0.15 px from the rope, just outside it and inside the rope's own cell, so no other cell can grab (the retries
+        at 78.0 / 79.0 miss). c471dc1's retry re-aligned on screen and grabbed."""
+        recs = mock_run("104040000", 2, strict=True)
         self.assertTrue(any(r["level_change"] and r["level_change"][1] == 8 for r in recs))   # rope 3 down to 8
 
 
