@@ -477,12 +477,14 @@ class TestChoice(unittest.TestCase):
 
     def test_a_landing_elsewhere_is_the_existing_displaced_path_never_verified(self):
         """a jump attack that lands on ANOTHER platform (S3 revision 2: no complexity to prevent it): the existing
-        displacement path - no latch, no stop, never a verified transition, re-planned from the landing platform. R2 as
-        amended: platform 0 lies BELOW within the jump span + PUSH_PX - ordinary knock-back (a push off the edge in the
-        air), explained: no cooldown, R2 stays on, no warning."""
+        displacement path - no latch, no stop, never a verified transition, re-planned from the landing platform. R2
+        (corrected after S7): platform 0 lies BELOW the take-off floor - ordinary knock-back, explained: no cooldown, R2
+        stays on, no warning. The plan records the take-off reading (x, its frame's capture time) and floor."""
         self.kinds("in_place")
+        o, _, _ = self.g.observe()
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
-        self.assertEqual((plan.explained, plan.above, plan.edges), (frozenset({0}), frozenset(), ()))
+        self.assertEqual((plan.x, plan.cap, plan.y, plan.edges),
+                         (60.0, o.t, self.ctl.world.surface_y(PLAT, 60.0), ()))
         self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         self.g.s = WState(platform=0, x=60.0)                                          # the character is elsewhere
         rows, notes = [], []
@@ -492,8 +494,8 @@ class TestChoice(unittest.TestCase):
                 notes.append(self.ctl.jattack.take_note())
         ja = self.ctl.jattack
         self.assertEqual((ja.r2_off, ja.cool, ja.explained, ja.untrusted), (None, {}, 1, set()))
-        self.assertTrue(any(n and "explained (a floor level with or below the take-off, beside the jump): ordinary "
-                            "knock-back - no cooldown" in n for n in notes), notes)
+        self.assertTrue(any(n and "explained (a floor level with or below the take-off): ordinary knock-back - no "
+                            "cooldown" in n for n in notes), notes)
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
         self.assertEqual((self.ctl.jattack.landed, self.ctl.jattack.elsewhere), (0, 1))
         self.assertIsNone(self.ctl.jattack.pending)
@@ -504,17 +506,17 @@ class TestChoice(unittest.TestCase):
         self.assertTrue(any(n and n.startswith("in_place jump attack from platform 1: landed on platform 0 - displaced")
                             for n in notes), notes)
 
-    def test_a_landing_below_outside_the_jump_window_is_unexplained(self):
-        """platform 3 lies below the take-off floor but only beyond the jump span + PUSH_PX (60 +- 9.5): not in the
-        plan's window - unexplained (the watch's sideways rule sees it first): R2 off with ONE warning, no cooldown,
-        the existing displaced path, never verified."""
+    def test_a_single_frame_jump_is_unexplained_but_the_same_lower_landing_alone_is_explained(self):
+        """R2 (corrected after S7): the character appears 20 px sideways in ONE frame (0.1 s: a jump beyond
+        max(TELEPORT_STEP_PX, TELEPORT_SPEED x 0.1) = 4 px) on platform 3 below: the watch calls it a sudden jump -
+        unexplained, R2 off with ONE warning, no cooldown, the existing displaced path, never verified. decide() alone
+        (no watch) explains the same landing: platform 3 lies below the take-off floor (ordinary knock-back)."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
         w = self.ctl.world
-        self.assertGreater(w.surface_y(3, 72.0), plan.y); self.assertNotIn(3, plan.explained)
-        self.assertGreater(min(sa for sa, _, _, _ in w.segs[3]), plan.x + plan.half + JA.PUSH_PX)
+        self.assertGreater(w.surface_y(3, 80.0), plan.y)
         self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
-        self.g.s = WState(platform=3, x=72.0)
+        self.g.s = WState(platform=3, x=80.0)
         rows, notes = [], []
         with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
             for _ in range(12):
@@ -522,60 +524,98 @@ class TestChoice(unittest.TestCase):
                 notes.append(self.ctl.jattack.take_note())
         ja = self.ctl.jattack
         self.assertEqual(len([m for m in lg.output if "unexplained landing" in m]), 1)
-        self.assertRegex(ja.r2_off, r"^position 12\.0 minimap px sideways of the take-off \(> 9\.5\)$")
-        self.assertEqual((ja.cool, ja.explained, ja.elsewhere, ja.landed), ({}, 0, 1, 0))
+        self.assertRegex(ja.r2_off, r"^a sudden jump of 20\.0 minimap px in 0\.\d\d s between frames$")
+        self.assertTrue(any(n and n.startswith("unexplained jump-attack landing (a sudden jump of 20.0 minimap px")
+                            for n in notes), notes)
+        self.assertEqual((ja.cool, ja.elsewhere, ja.landed), ({}, 1, 0))
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
         self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
         self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", 3))
-        ja.r2_off = None                                       # the decide-level rule alone (the watch did not see it)
+        ja.r2_off, ja.explained = None, 0                      # the decide-level rule alone (the watch did not see it)
         ja.pending = ("in_place", PLAT, 0.0, plan)
-        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+        with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
             ja.decide(self.ctl, Decision(State.WAIT, "no monster visible"), None, self.ctl.last_loc, self.g.t)
-        self.assertEqual(ja.r2_off, "landed on platform 3, no floor of it over the jump span + push up to the jump's "
-                                    "reach")
+        self.assertEqual((ja.r2_off, ja.explained, ja.cool), (None, 1, {}))
+        self.assertIn("ordinary knock-back - no cooldown", ja.take_note())
+
+    def test_a_step_proportional_to_a_long_frame_interval_is_not_a_sudden_jump(self):
+        """the per-frame rule: |x2 - x1| > max(TELEPORT_STEP_PX 4, TELEPORT_SPEED 30 x (t2 - t1)) by CAPTURE time.
+        12 px after 0.5 s (15 px allowed: a slow tick or missed frames while walking or drifting) is not a sudden jump;
+        12 px after 0.3 s (9 px allowed) is; a repeated or older frame is no step; no step without a capture time."""
+        self.kinds("in_place")
+        self.step(self.attack(20.0)); plan, ja = self.ctl.jattack.plan, self.ctl.jattack
+        self.ctl.snap = P.Snapshot(P.RECOGNIZED, True, True, True)
+        on = lambda x: Loc("UNCERTAIN", x=x, reason="between surfaces")              # airborne, never paused
+        for dt, off in ((0.5, None), (0.3, "a sudden jump of 12.0 minimap px in 0.30 s between frames")):
+            with self.subTest(dt=dt):
+                ja.r2_off = None
+                ja.sent(self.ctl, plan, True, True, self.g.t)                          # the chain: the take-off
+                c = plan.cap + 0.1
+                ja.watch(self.ctl, on(61.0), c + 5.0, c)                                # 1 px in 0.1 s
+                ja.watch(self.ctl, on(73.0), c + 5.0, c)                                # the same frame: no step
+                ja.watch(self.ctl, on(73.0), c + 5.0, c - 0.05)                         # an older frame: no step
+                ja.watch(self.ctl, on(85.0), c + 5.0, None)                             # no capture time: no step
+                self.assertIsNone(ja.r2_off)
+                if off is None:
+                    with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+                        ja.watch(self.ctl, on(73.0), c + 5.0, c + dt)
+                else:
+                    with self.assertLogs("msbot.smart_patrol", "WARNING"):
+                        ja.watch(self.ctl, on(73.0), c + 5.0, c + dt)
+                self.assertEqual(ja.r2_off, off)
+        ja.r2_off = None
+        ja.sent(self.ctl, plan, True, True, self.g.t)
+        with self.assertLogs("msbot.smart_patrol", "WARNING"):                          # from the take-off reading
+            ja.watch(self.ctl, on(65.0), plan.cap + 10.0, plan.cap + 0.1)              # 5 px in 0.1 s
+        self.assertEqual(ja.r2_off, "a sudden jump of 5.0 minimap px in 0.10 s between frames")
 
     def test_the_watch_pauses_only_on_a_genuine_take_off_platform_reading_captured_after_the_airtime(self):
         """review M1 as re-checked (MAJOR-1): watch() never settles, verifies or clears a landing; it only skips its
         R2-off checks on a GENUINE reading of the take-off platform (RECOGNIZED or LOCATED, valid sensing, PLATFORM with
-        no reason, the controller still on it) from a frame CAPTURED at or after t0 + AIR_S. So a LOCATED walk of 12 px
-        (> 9.5) on that platform leaves R2 on; the same reading from a frame captured before the airtime ends (a slow
-        tick: now is late), with an unknown capture time, carried over, without valid sensing, or of another platform,
-        is judged as before."""
+        no reason, the controller still on it) from a frame CAPTURED at or after t0 + AIR_S. Shown with a 24 px jump in
+        one frame on that platform (a LOCATED reading included): paused, R2 stays on. The same frames captured before
+        the airtime ends (processed late: now is late), carried over, without valid sensing, UNCERTAIN or on another
+        platform are judged - a LOCATED reading that is not paused (before the airtime, UNCERTAIN) by the step rule."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan, ja = self.ctl.jattack.plan, self.ctl.jattack
         t0 = self.g.t
-        ja.sent(self.ctl, plan, True, True, t0); ja.take_note()
-        late, after = t0 + JA.AIR_S + JA.AIR_MARGIN_S + 0.5, t0 + JA.AIR_S + 0.01
+        late, after, before = t0 + JA.AIR_S + JA.AIR_MARGIN_S + 0.5, t0 + JA.AIR_S + 0.01, t0 + JA.AIR_S - 0.15
         rec, located = P.Snapshot(P.RECOGNIZED, True, True, True), P.Snapshot(P.LOCATED, True, True, True)
-        far = Loc("PLATFORM", platform=PLAT, x=72.0)                                   # 12 px from the take-off
-        for snap, loc, cap, off in (
-                (located, far, after, None),                                           # a LOCATED walk on it: paused
+        far = Loc("PLATFORM", platform=PLAT, x=85.0)                                   # 24 px from x 61
+        jump = "a sudden jump of 24.0 minimap px in 0.10 s between frames"
+        for snap, loc, c, off in (
+                (located, far, after, None),                                           # a LOCATED reading: paused
                 (rec, far, after, None),                                               # recognized: paused
-                (rec, far, t0 + JA.AIR_S - 0.05, "position 12.0 minimap px sideways of the take-off (> 9.5)"),
-                (rec, far, None, "position 12.0 minimap px sideways of the take-off (> 9.5)"),
+                (rec, far, before, jump),                                              # captured before the airtime
+                (located, far, before, jump),                                          # LOCATED, before the airtime
                 (rec, replace(far, x=61.0, reason="registration carried over (score 0.75)"), after,
                  "registration uncertain after the jump (carried over)"),
                 (P.Snapshot(P.RECOGNIZED, False, True, False), replace(far, x=61.0), after,
                  "localization or registration lost after the jump"),
-                (rec, Loc("UNCERTAIN", x=72.0, reason="between surfaces"), after,
-                 "position 12.0 minimap px sideways of the take-off (> 9.5)")):
-            with self.subTest(identity=snap.identity, loc=loc.status, reason=loc.reason, cap=cap):
+                (rec, Loc("UNCERTAIN", x=85.0, reason="between surfaces"), after, jump),
+                (located, Loc("UNCERTAIN", x=85.0, reason="between surfaces"), after, jump)):   # LOCATED, UNCERTAIN
+            with self.subTest(identity=snap.identity, loc=loc.status, reason=loc.reason, cap=c):
                 ja.r2_off, self.ctl.snap = None, rec
-                ja.watch(self.ctl, Loc("PLATFORM", platform=PLAT, x=61.0), after, after)   # a genuine reading first
+                ja.sent(self.ctl, plan, True, True, t0); ja.take_note()
+                ja.watch(self.ctl, Loc("PLATFORM", platform=PLAT, x=61.0), late, c)   # first a reading at x 61
+                self.assertIsNone(ja.r2_off)
                 self.ctl.snap = snap
                 if off is None:
                     with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
-                        ja.watch(self.ctl, loc, late, cap)
+                        ja.watch(self.ctl, loc, late, c + 0.1)
                 else:
                     with self.assertLogs("msbot.smart_patrol", "WARNING"):
-                        ja.watch(self.ctl, loc, late, cap)
+                        ja.watch(self.ctl, loc, late, c + 0.1)
                 self.assertEqual(ja.r2_off, off)
                 self.assertEqual((ja.pending[:2], ja.landed, ja.elsewhere), (("in_place", PLAT), 0, 0))
-        ja.r2_off, self.ctl.snap, self.ctl.platform = None, rec, 0                  # S4 re-planned from platform 0
+        ja.r2_off, self.ctl.snap = None, rec
+        ja.sent(self.ctl, plan, True, True, t0)
+        ja.watch(self.ctl, Loc("PLATFORM", platform=PLAT, x=61.0), late, after)
+        self.ctl.platform = 0                                                          # S4 re-planned from platform 0
         with self.assertLogs("msbot.smart_patrol", "WARNING"):
-            ja.watch(self.ctl, Loc("PLATFORM", platform=0, x=72.0), late, after)       # another platform: judged
+            ja.watch(self.ctl, Loc("PLATFORM", platform=0, x=85.0), late, after + 0.1)   # another platform: judged
         self.ctl.platform = PLAT
-        self.assertEqual(ja.r2_off, "position 12.0 minimap px sideways of the take-off (> 9.5)")
+        self.assertEqual(ja.r2_off, jump)
         self.assertEqual((ja.landed, ja.elsewhere), (0, 0)); self.assertIsNotNone(ja.pending)
 
     def test_without_jump_attacks_the_controller_is_unchanged(self):
@@ -776,8 +816,8 @@ class TestMapEdges(_Mf1):
         """a jump attack whose margin the LEFT map edge waived (the plan records it) lands on a LOWER platform: the
         map-edge evidence is contradicted - that end is uncertain for the rest of the session (today's protection: it
         refuses), ONE warning and the row note; the right end keeps its map edge. The landing itself is classified by
-        R2 as usual (here explained: the lower floor is within the jump span + PUSH_PX, beyond the bound from the end).
-        A level or higher landing contradicts nothing."""
+        R2 as usual (by height: higher within reach cools 999, level or lower is ordinary knock-back). A level or higher
+        landing contradicts nothing."""
         a, b = self.span()
         ja, w, y = self.ctl.jattack, self.ctl.world, self.ctl.world.surface_y(self.G, a)
         self.kinds("in_place")
@@ -793,7 +833,7 @@ class TestMapEdges(_Mf1):
                     it = self.step(self.attack(-20.0, "left"))
                     self.assertEqual(it.action, JA.ACTION); ja.take_note()
                     plan = ja.plan
-                    self.assertEqual((plan.edges, plan.y), ((("left", a),), y)); self.assertIn(999, plan.explained)
+                    self.assertEqual((plan.edges, plan.y), ((("left", a),), y))
                     ja.pending = ("in_place", self.G, self.g.t, plan)
                     self.ctl.platform = 999                                         # S4 re-planned from there
                     landing = Loc("PLATFORM", platform=999, x=a + 10.0)
@@ -877,10 +917,12 @@ class TestMapEdges(_Mf1):
 
 
 class TestReachableFloors(_Mf1):
-    """R2 (owner, 2026-12-12, as amended): a reachable floor above no longer refuses an IN-PLACE jump attack (at rest
-    or moving) by itself; a jump-attack landing elsewhere goes through the existing displaced path (never verified):
-    EXPLAINED (a floor within the jump's reach over its span + PUSH_PX) cools that one platform for LANDED_COOLDOWN_S;
-    UNEXPLAINED turns R2 off for the session (one warning). Advance and retreat keep the strict rule."""
+    """R2 (owner, 2026-12-12, as amended and corrected after S7): a reachable floor above no longer refuses an
+    IN-PLACE jump attack (at rest or moving) by itself; a jump-attack landing elsewhere goes through the existing
+    displaced path (never verified): EXPLAINED at or below the take-off floor (knock-back, no cooldown) or above it
+    within the jump's reach (that one platform cools for LANDED_COOLDOWN_S), at any horizontal distance; UNEXPLAINED
+    (R2 off for the session, one warning) above beyond reach, or by watch's signs (a sudden position jump between
+    frames, sensing lost, registration carried). Advance and retreat keep the strict rule."""
     X0 = 21.6
 
     def setUp(self):
@@ -917,11 +959,13 @@ class TestReachableFloors(_Mf1):
                                                        r"\(within jump reach\)$")
 
     def test_s5_188s_a_push_onto_the_floor_beside_the_jump_is_explained_and_cools_only_that_platform(self):
-        """S5 at 188 s: an in-place jump 2.6 px beside P, a hit pushed the character about 6 px sideways onto P."""
+        """S5 at 188 s: an in-place jump 2.6 px beside P, a hit pushed the character about 6 px sideways onto P (2 px
+        per frame: no sudden jump)."""
         self.kinds("in_place")
         plan = self.jump()
-        self.assertEqual((plan.half, round(plan.x, 1)), (JA.BODY_PX, self.X0)); self.assertIn(self.P, plan.explained)
+        self.assertEqual((round(plan.x, 1), plan.y), (self.X0, self.ctl.world.surface_y(self.G, self.X0)))
         t0 = self.g.t
+        self.land(self.G, self.X0 + 2.0, n=1); self.land(self.G, self.X0 + 4.0, n=1)
         rows, notes = self.land(self.P, self.X0 + 6.0)
         ja = self.ctl.jattack
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])   # the existing path
@@ -954,8 +998,8 @@ class TestReachableFloors(_Mf1):
         ja = self.ctl.jattack
 
         def land(t):
-            plan = JA.Plan("in_place", "right", "left", None, t, self.X0, JA.BODY_PX, frozenset({self.P}),
-                           frozenset({self.P}))
+            plan = JA.Plan("in_place", "right", "left", None, t, self.X0, None,
+                           self.ctl.world.surface_y(self.G, self.X0))
             ja.pending = ("in_place", self.G, t, plan)
             self.ctl.platform = self.P
             ja.decide(self.ctl, WAIT, None, self.ctl.last_loc, t)
@@ -964,18 +1008,53 @@ class TestReachableFloors(_Mf1):
         land(120.0); self.assertEqual(ja.cool[self.P], 150.0)                              # restarted, never doubled
         self.assertEqual((ja.explained, ja.r2_off, list(ja.cool)), (2, None, [self.P]))
 
-    def test_a_landing_far_away_is_unexplained_r2_off_for_the_session_with_one_warning(self):
+    def test_s7_a_knock_back_drift_off_the_end_and_a_fall_onto_a_lower_platform_is_explained(self):
+        """S7 (Monkey Forest I, session_20261212-202245, 280 s): an in-place jump attack at rest on platform 2 at x 39.5
+        (5.9 px from its right end); hits drifted the marker 1-2 px per frame, about 13 px in 0.9 s, off the end and
+        down onto low platform 14 (outside the old span + PUSH_PX window, 39.5 +- 9.5). Ordinary knock-back with a
+        fall: explained, R2 stays on, no cooldown, no warning; the existing displaced path, never verified."""
+        self.at(39.5, p=2)
+        self.assertEqual(self.ctl.platform, 2)
+        self.kinds("in_place")
+        plan = self.jump()
+        self.assertEqual(round(plan.x, 1), 39.5)
+        w = self.ctl.world
+        self.assertGreater(w.surface_y(14, 52.5), plan.y)                               # 14 lies below platform 2
+        self.assertGreater(min(sa for sa, _, _, _ in w.segs[14]), 39.5 + JA.BODY_PX + JA.PUSH_PX)   # the old window
+        rows, notes = [], []
+        with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+            for k in range(1, 10):                                                     # 13 px in 9 frames (0.9 s)
+                x = 39.5 + 13.0 * k / 9
+                r, n = self.land(2 if x <= w.span_at(2, 40.0)[1] else 14, x, n=1)
+                rows += r; notes += n
+            r, n = self.land(14, 52.5); rows += r; notes += n
+        ja = self.ctl.jattack
+        self.assertEqual((ja.r2_off, ja.cool, ja.elsewhere, ja.explained, ja.landed), (None, {}, 1, 1, 0))
+        self.assertTrue(any(n and "landed on platform 14 - displaced, re-planned (not verified); explained (a floor "
+                            "level with or below the take-off): ordinary knock-back - no cooldown" in n for n in notes),
+                        notes)
+        self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
+        self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
+        self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", 14))
+
+    def test_a_landing_far_away_in_one_frame_is_a_sudden_jump_r2_off_for_the_session_with_one_warning(self):
+        """the character appears on Q, 33 px away, in ONE frame (a teleport): unexplained by the watch, R2 off for the
+        session with one warning; decide() then settles the landing elsewhere WITHOUT classifying it (no explained
+        count, no cooldown on Q, its own row note) - the strict rule applies everywhere."""
         self.kinds("in_place")
         self.jump()
         with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
             rows, notes = self.land(self.Q, 55.0)
         ja = self.ctl.jattack
         self.assertEqual(len([m for m in lg.output if "unexplained landing" in m]), 1)
-        self.assertRegex(ja.r2_off, r"^position \d+\.\d minimap px sideways of the take-off \(> 9\.5\)$")
-        self.assertTrue(any(n and n.startswith("unexplained jump-attack landing (position") for n in notes), notes)
+        self.assertRegex(ja.r2_off, r"^a sudden jump of 33\.4 minimap px in 0\.\d\d s between frames$")
+        self.assertTrue(any(n and n.startswith("unexplained jump-attack landing (a sudden jump") for n in notes), notes)
         self.assertTrue(any(r.recovered == "displaced" for r in rows))                       # the existing path
         self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
-        self.assertEqual((ja.elsewhere, ja.explained, ja.cool), (1, 0, {}))
+        self.assertEqual((ja.elsewhere, ja.explained, list(ja.cool)), (1, 0, []))
+        self.assertTrue(any(n and f"landed on platform {self.Q}: R2 off - not classified" in n for n in notes), notes)
+        self.assertFalse(any(n and any(k in n for k in ("explained (", "ordinary knock-back", "landed on it, under it"))
+                             for n in notes), notes)
         for x in (28.0, 55.0):                                                              # the strict rule everywhere
             with self.subTest(x=x):
                 self.at(x)
@@ -986,16 +1065,43 @@ class TestReachableFloors(_Mf1):
         self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # nothing above: unchanged
         self.assertEqual(ja.summary()["reachable_floors_off"], ja.r2_off)
 
-    def test_a_platform_beyond_the_span_and_push_is_unexplained(self):
-        ja = self.ctl.jattack
-        plan = JA.Plan("in_place", "right", "left", None, 0.0, self.X0, JA.BODY_PX, frozenset({self.P}))
-        ja.pending = ("in_place", self.G, 0.0, plan)
-        self.ctl.platform = self.Q
+    def test_landings_elsewhere_are_classified_by_height_at_any_horizontal_distance(self):
+        """decide() alone (no watch): a platform above beyond the jump's reach (10: 7.5 px above, reach 5.6) is
+        UNEXPLAINED - R2 off, one warning, no cooldown; one above within reach far sideways (Q at x 55, 33 px from the
+        take-off) is explained and cools Q only (P, also within reach, does not cool); an unknown take-off floor
+        explains nothing."""
+        ja, w = self.ctl.jattack, self.ctl.world
+        y = w.surface_y(self.G, self.X0)
+        reach = self.ctl.jump_px + JA.JM.MARGIN
+        self.assertGreater(y - w.surface_y(10, 35.0), reach); self.assertLess(y - w.surface_y(self.Q, 55.0), reach)
+        plan = JA.Plan("in_place", "right", "left", None, 0.0, self.X0, None, y)
+        for q, x, t in ((self.Q, 55.0, 1.0), (10, 35.0, 2.0)):
+            ja.pending = ("in_place", self.G, 0.0, plan)
+            self.ctl.platform = q
+            if q == 10:
+                with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+                    ja.decide(self.ctl, WAIT, None, Loc("PLATFORM", platform=q, x=x), t)
+            else:
+                with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+                    ja.decide(self.ctl, WAIT, None, Loc("PLATFORM", platform=q, x=x), t)
+            self.ctl.platform = self.G
+            note = ja.take_note()
+            if q == self.Q:
+                self.assertIn(f"explained (a floor above within the jump's reach): no in-place jump attack under "
+                              f"platform {self.Q} for 30 s", note)
+                self.assertEqual((ja.r2_off, ja.cool, ja.explained), (None, {self.Q: 31.0}, 1))
+        self.assertEqual(len(lg.output), 1)
+        self.assertEqual(ja.r2_off, f"landed on platform 10, {y - w.surface_y(10, 35.0):.1f} minimap px above the "
+                                    f"take-off floor, beyond the jump's reach ({reach:.1f})")
+        self.assertEqual((ja.cool, ja.explained, ja.elsewhere), ({self.Q: 31.0}, 1, 2))
+        self.assertIn("unexplained jump-attack landing (landed on platform 10", note)
+        ja.r2_off = None
+        ja.pending = ("in_place", self.G, 0.0, replace(plan, y=None))
+        self.ctl.platform = self.P
         with self.assertLogs("msbot.smart_patrol", "WARNING"):
-            ja.decide(self.ctl, WAIT, None, self.ctl.last_loc, 1.0)
-        self.assertEqual(ja.r2_off, f"landed on platform {self.Q}, no floor of it over the jump span + push up to the "
-                                    f"jump's reach")
-        self.assertEqual(ja.cool, {})
+            ja.decide(self.ctl, WAIT, None, Loc("PLATFORM", platform=self.P, x=28.0), 3.0)
+        self.ctl.platform = self.G
+        self.assertEqual(ja.r2_off, f"landed on platform {self.P}, the take-off floor unknown")
 
     def test_lost_or_uncertain_registration_after_the_jump_is_unexplained_and_the_tick_is_unchanged(self):
         """the safeguard only turns R2 off: the tick's own result (the existing pause on a lost registration, the
