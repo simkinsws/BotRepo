@@ -10,7 +10,9 @@
                  attack_burst_s) at most every attack_interval_s. After EVERY tap/burst nothing more is sent until an
                  observation captured AFTER it arrives (reassessment: the target may be gone, moved or out of range).
                  A target that never disappears after max_bursts_per_target bursts, or a character that does not turn
-                 after max_turn_attempts taps, latches a stop (the game may not accept the key: never assumed).
+                 after max_turn_attempts taps, latches a stop (the game may not accept the key: never assumed) -
+                 unless that run of taps itself shows the game took them although the facing READING stayed
+                 (F-1, TURN_*: marker moved the tapped way, same floor, HP steady, no HP potion).
 Movement is verified while walking (never assumed): the minimap marker or the character's screen x must move in the
 walking direction; knockback (moving the other way) is not counted; `unconfirmed_limit` periods of no_move_s without
 movement latch a stop. A character missing for `lost_stop_s` also latches a stop (death, map change or a
@@ -33,6 +35,36 @@ TARGET_TRACK_PX = 40.0          # attacked monster within this screen distance o
 KNOCKBACK_SCREEN_PX = 12.0      # screen move the other way that counts as knockback (live: camera drift ~5-7 px)
 HP_UNREADABLE_MAX_S = 1.0       # D39 (validated in the e2e HpGuard): unreadable foreground HP longer than this latches
 SAFETY_STALE_S = 0.75    # UI-side safety checks older than this in an input mode -> latched stop (0.5 s cadence + margin)
+# F-1 (owner-approved 2026-12-12; S6 Henesys Hunting Ground II: a FALSE 'character does not turn' stop - the head
+# template kept reading one facing at one spot while the taps reached the game). When max_turn_attempts taps did not
+# change the facing READING, the stop is skipped only on evidence that the game TOOK the taps: the raw minimap marker
+# moved the tapped way, by a tap-sized amount, on the same floor, with HP readable and steady and no HP potion during
+# the run (a knock-back also moves the character, and it comes with damage; a potion could hide that damage). A
+# position change alone is never proof, and the recognized character's screen position is never evidence (it is the
+# reading in doubt). PROVISIONAL values; units: local minimap px of the raw marker, HP percentage points, seconds.
+TURN_MOVE_MIN_PX = 1.0          # net marker movement the tapped way since the run's first tap: at least this
+TURN_MOVE_MAX_PER_TAP_PX = 3.0  # ... and at most this per tap (more = pushed or sliding, not a tap)
+TURN_DY_MAX_PX = 0.5            # vertical marker change at most (same floor: no jump, no fall)
+TURN_HP_TOL = 0.5               # HP never this much below its value at the run's first tap (no damage)
+TURN_RUN_MAX_S = 3.0            # capture time, first tap's observation -> the judged one, at most (fresh, compact)
+
+
+@dataclass
+class _TurnRun:
+    """F-1: passive record of one run of turn taps, taken from the observation its FIRST tap was decided on."""
+    direction: str              # the run's tap direction
+    t: float                    # that observation's capture time
+    marker: tuple               # its local minimap marker (x, y), or None
+    rect: tuple                 # its minimap rect, or None
+    hp: float                   # its HP percent, or None
+    potions: int                # FarmStatus.hp_potions at that tap
+    hp_min: float = None        # lowest HP read at a gate call since
+    why: str = ""               # set: this run is no evidence (HP unreadable at a gate call, taps both ways)
+
+
+def _rect(o):
+    m = getattr(o, "minimap", None)
+    return m.rect if m is not None else None
 
 
 @dataclass
@@ -54,6 +86,7 @@ class FarmStatus:
     potion: str = "-"               # H1: last potion decision (status text)
     hp_potions: int = 0             # potion taps sent
     mp_potions: int = 0
+    facing_assumed: int = 0         # F-1: tap runs accepted as taken by the game although the facing reading stayed
 
 
 class FarmLoop:
@@ -89,6 +122,8 @@ class FarmLoop:
         self._turn_dir = None           # direction of that tap (no turning straight back within turn_commit_s)
         self._tap_from = None           # observed facing when it was sent (a changed facing = the tap worked)
         self._last_key_t = None         # clock time of the last tap/burst: act again only on a LATER observation
+        self._turn_run = None           # F-1: the open tap run's evidence record (_TurnRun), from its first tap
+        self._assumed = None            # F-1: (direction, until clock time) after an accepted tap run (_facing)
 
     # ---- control (UI thread)
     def start(self, mode):
@@ -133,7 +168,7 @@ class FarmLoop:
             s = self.status
             return FarmStatus(s.mode, s.running, s.state, s.reason, s.target, s.attempted, s.stopped_reason, s.pulses,
                               s.confirmed, s.unconfirmed_streak, deque(s.latency_ms), s.attacks, s.turns,
-                              s.target_bursts, s.potion, s.hp_potions, s.mp_potions)
+                              s.target_bursts, s.potion, s.hp_potions, s.mp_potions, s.facing_assumed)
 
     # ---- loop (farm thread)
     def _latch(self, why):
@@ -270,6 +305,7 @@ class FarmLoop:
                     self._move_run = (d.action, o.marker[0], o.player.x, now)
                     self._atk_x = None; self._atk_bursts = self._atk_turns = 0      # walking: next target is new
                     self._burst_dir = None                                         # walking turns the character
+                    self._turn_run = self._assumed = None                          # (F-1: neither carries over)
                     log.info("walk %s started (%s, dx %+.0f px) | marker x %.1f y %.1f, screen x %.0f | obs->key-down "
                              "%.0f ms", d.action, d.target.name if d.target else d.state.value.lower(), d.dx or 0,
                              o.marker[0], o.marker[1], o.player.x, (r.t_down - o.t) * 1000)
@@ -357,12 +393,16 @@ class FarmLoop:
 
     def _facing(self, o):
         """Facing used for targeting: the last burst's direction while the swing pose lasts (it misreads), else
-        the observed one."""
+        the direction of a tap run accepted as taken by the game (F-1: attack_pose_s from the acceptance, while the
+        target is kept; ended by a tap, a walk, a target change or _reset_attack), else the observed one."""
         if o is None or o.player is None:
             return None
         if (self._last_burst_t is not None and self._burst_dir is not None
                 and self.clock() - self._last_burst_t <= self.cfg.attack_pose_s):
             return self._burst_dir
+        a = self._assumed
+        if a is not None and self._atk_x is not None and self.clock() <= a[1]:
+            return a[0]
         return o.player.facing
 
     def _near_edge(self, o, held):
@@ -392,9 +432,14 @@ class FarmLoop:
             return "(movement only: attacks need the 'Movement + attacks (Gate C)' mode)"
         if self._atk_x is None or abs(d.target.x - self._atk_x) > TARGET_TRACK_PX:
             self._atk_bursts = self._atk_turns = 0               # a different target
+            self._turn_run = None                                # (F-1: no tap evidence carries over,
+            if self._assumed is not None:                        #  nor an assumed facing: judged anew without it)
+                self._assumed = None; facing = self._facing(o); turn_first = facing != d.direction
         if self._tap_from is not None and p.facing != self._tap_from:
             self._atk_turns = 0; self._tap_from = None          # the last tap DID turn (live 13:12:49: false stop)
+            self._turn_run = None
         self._atk_x = d.target.x
+        self._track_turn_run(o)                                  # F-1: passive (HP at every gate call of an open run)
         with self._lock:
             self.status.target_bursts = self._atk_bursts
         if self._last_key_t is not None and o.t <= self._last_key_t:
@@ -406,28 +451,44 @@ class FarmLoop:
         if (turn_first and self._turn_dir is not None and d.direction != self._turn_dir and self._turn_t is not None
                 and self.clock() - self._turn_t < c.turn_commit_s):
             return f"just turned {self._turn_dir} - not turning straight back (monster in front may be mid-hop)"
-        if turn_first:
-            if self._atk_turns >= c.max_turn_attempts:
+        note = ""                   # F-1: the acceptance's prefix of this call's text
+        if turn_first and self._atk_turns >= c.max_turn_attempts:
+            moved, why = self._turn_evidence(o, d.direction)
+            if moved is None:
+                log.info("turn check: no evidence that the game took the %d %s taps (%s)", self._atk_turns,
+                         d.direction, why)
                 self._latch(f"{self._atk_turns} turn taps did not turn the character {d.direction} (still facing "
                             f"{facing}) - the game may not accept the input; stopped")
                 return "stopped: character does not turn"
+            note = self._assume_facing(d.direction, facing, moved)
+            facing, turn_first = d.direction, False
+        if turn_first:
             key = c.key_left if d.direction == "left" else c.key_right
             r = self.engine.pulse(key, c.turn_tap_s)
             if r.sent:
+                if self._atk_turns == 0:                         # F-1: the run's first tap - its evidence record
+                    with self._lock:
+                        pots = self.status.hp_potions
+                    hp = o.hp.percent if o.hp is not None else None
+                    self._turn_run = _TurnRun(d.direction, o.t, o.marker, _rect(o), hp, pots, hp_min=hp,
+                                              why="" if hp is not None else "HP unreadable at the first tap")
+                elif self._turn_run is not None and self._turn_run.direction != d.direction:
+                    self._turn_run.why = "taps were sent both ways"
                 self._last_key_t = self._turn_t = self.clock(); self._atk_turns += 1
                 self._turn_dir, self._tap_from = d.direction, p.facing
                 self._burst_dir = None      # live 10:08:00: the old burst direction kept 'facing right' after a left tap
+                self._assumed = None        # (F-1: the same for an assumed facing)
                 with self._lock:
                     self.status.turns += 1
                 log.info("turn %s: tap sent (facing %s, %s dx %+.0f px)", d.direction, facing, d.target.name, d.dx)
             return f"turning {d.direction} (facing {facing}): {r.reason}"
-        self._atk_turns = 0
+        self._atk_turns = 0; self._turn_run = None
         if self._last_burst_t is not None and self.clock() - self._last_burst_t < interval:
-            return f"attack interval ({interval:.2f}s) - next burst soon"
+            return note + f"attack interval ({interval:.2f}s) - next burst soon"
         if self._atk_bursts >= c.max_bursts_per_target:
             self._latch(f"{self._atk_bursts} attack bursts and {d.target.name} is still there (dx {d.dx:+.0f} px) - "
                         f"attacks seem to have no effect (wrong attack key? not accepted by the game?); stopped")
-            return "stopped: attacks have no visible effect"
+            return note + "stopped: attacks have no visible effect"
         r = self.engine.pulse(atk, c.attack_burst_s)
         if r.sent and r.t_down is not None:
             # rhythm counted from key-DOWN (live: from key-up + waiting gave ~1 s instead of attack_interval_s)
@@ -438,7 +499,66 @@ class FarmLoop:
                 self.status.latency_ms.append((r.t_down - o.t) * 1000)
             log.info("attack burst %d on %s (dx %+.0f px, facing %s, key %s) | obs->key-down %.0f ms", self._atk_bursts,
                      d.target.name, d.dx, facing, atk, (r.t_down - o.t) * 1000)
-        return f"attack burst {self._atk_bursts} on {d.target.name}: {r.reason}"
+        return note + f"attack burst {self._atk_bursts} on {d.target.name}: {r.reason}"
+
+    def _track_turn_run(self, o):
+        """F-1 passive bookkeeping on every gate call while a tap run is open: an unreadable HP spoils the run's
+        evidence; the lowest HP is kept. A run reset elsewhere (_atk_turns 0, e.g. by Smart Patrol's executor) has no
+        record any more."""
+        r = self._turn_run
+        if r is None:
+            return
+        if self._atk_turns == 0:
+            self._turn_run = None
+        elif o.hp is None:
+            r.why = r.why or "HP unreadable during the run"
+        elif r.hp_min is not None:
+            r.hp_min = min(r.hp_min, o.hp.percent)
+
+    def _turn_evidence(self, o, direction):
+        """F-1: (net marker movement the tapped way, "") when the open run of max_turn_attempts taps shows that the game
+        took them (see TURN_*), else (None, why). Never uses the recognized character's screen position."""
+        r, n = self._turn_run, self._atk_turns
+        if r is None:
+            return None, "no record of the run's first tap"
+        if r.why:
+            return None, r.why
+        if r.direction != direction:
+            return None, f"the taps were sent {r.direction}"
+        if r.marker is None or o.marker is None:
+            return None, "no minimap marker at the first tap or now"
+        if _rect(o) != r.rect:
+            return None, "the minimap rectangle changed"
+        sign = 1 if direction == "right" else -1
+        dx, dy = (o.marker[0] - r.marker[0]) * sign, o.marker[1] - r.marker[1]
+        if not TURN_MOVE_MIN_PX <= dx <= TURN_MOVE_MAX_PER_TAP_PX * n:
+            return None, (f"marker moved {dx:+.1f} px {direction} (needs {TURN_MOVE_MIN_PX:.1f} to "
+                          f"{TURN_MOVE_MAX_PER_TAP_PX * n:.1f})")
+        if abs(dy) > TURN_DY_MAX_PX:
+            return None, f"marker moved {dy:+.1f} px vertically"
+        if r.hp is None or o.hp is None:
+            return None, "HP unreadable"
+        if min(r.hp_min, o.hp.percent) < r.hp - TURN_HP_TOL:
+            return None, f"HP fell from {r.hp:.1f}% to {min(r.hp_min, o.hp.percent):.1f}% (knock-back?)"
+        with self._lock:
+            pots = self.status.hp_potions
+        if pots != r.potions:
+            return None, "an HP potion was sent during the run"
+        if o.t - r.t > TURN_RUN_MAX_S:
+            return None, f"the run took {o.t - r.t:.1f}s"
+        return dx, ""
+
+    def _assume_facing(self, direction, facing, moved):
+        """F-1 acceptance: no latch and no further tap. The tapped direction is the facing for attack_pose_s
+        (_facing); the next run of taps needs its own fresh evidence. Returns the prefix of this call's text."""
+        n = self._atk_turns
+        self._assumed = (direction, self.clock() + self.cfg.attack_pose_s)
+        self._atk_turns = 0; self._tap_from = None; self._turn_run = None
+        with self._lock:
+            self.status.facing_assumed += 1
+        log.warning("turn check: %d taps moved the minimap marker %+.1f px %s with HP steady - the facing reading (%s) "
+                    "is unreliable here; attacking %s without another tap", n, moved, direction, facing, direction)
+        return f"facing reading unreliable (taps moved the marker {moved:+.1f} px {direction}, HP steady) - "
 
     def _verify_hold(self, o, now):
         """While a movement key is held, the character must visibly move in that direction: minimap marker >=
