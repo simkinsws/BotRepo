@@ -363,6 +363,11 @@ class SmartPatrolRun:
         if resolved.farm_cfg.mp_potion_key and not (SKILL.mp_live()                  # naming each (M1), checked
                                                     and AC.c2_authorize(SKILL.CAPABILITY_MP)[0] is True):   # HERE
             raise ValueError("MP potions are not authorized (outstanding V1 requirement) - nothing was built")
+        # 0.1.6 settings (review MINOR-1): like the skill's key (m6), the MP potion key must be one of the run's keys
+        # AND of the key-release guard's (resolve() never yields another; a hand-made configuration is refused)
+        mp = resolved.farm_cfg.mp_potion_key
+        if mp and (mp not in resolved.session_keys or mp not in resolved.release_keys):
+            raise ValueError("the MP potion key is not one of this session's keys - nothing was built")
         skill = getattr(resolved, "skill", None)
         if skill is not None and not (resolved.combat and SKILL.skill_live()
                                       and AC.c2_authorize(SKILL.CAPABILITY_SKILL)[0] is True):

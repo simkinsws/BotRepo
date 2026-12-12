@@ -393,6 +393,26 @@ class TestMpSwitch(_Store):
         self.assertIn("end", r.session_keys); self.assertIs(r.as_features()["mp_potions"], True)
         self.assertFalse(any(n.startswith("MP potions off") for n in r.notes), r.notes)
 
+    def test_review_minor1_a_resolved_mp_key_passes_the_app_runs_key_check(self):
+        """0.1.6 settings review MINOR-1: resolve() puts the MP potion key in the run's keys and the guard's list, so
+        app_run._prepare_input's key check passes and the session presses it (constants and authorization patched, as
+        the other live tests here); the same key outside the lists is refused (test_smart_patrol_app_run_input)."""
+        from msbot import geometry_catalog as GC
+        from msbot.farm.input import InputEngine
+        from msbot.smart_patrol import app_run as AR
+        from test_smart_patrol_app_run_input import FakeRb8
+        from test_smart_patrol_stage2 import FakeKeyboard, FastEStop
+        self.write_combat({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "mp_potions": True})
+        with live(), app_authorized():
+            res = self.resolve()
+            self.assertEqual(res.farm_cfg.mp_potion_key, "end")
+            self.assertIn("end", res.session_keys); self.assertIn("end", res.release_keys)
+            run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), MAP, FastEStop())
+            run.prepare(AR.INPUT_MODE, engine=InputEngine(FakeKeyboard(), lambda: True, FastEStop()), resolved=res,
+                        rb8=FakeRb8())
+            self.addCleanup(run.stop, "test end")
+        self.assertEqual(run.session.potion_gate.cfg.mp_potion_key, "end")
+
     def test_the_switch_reader_fails_closed(self):
         self.assertFalse(SKILL.mp_switched_on(self.root))                             # saved without it
         self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True})

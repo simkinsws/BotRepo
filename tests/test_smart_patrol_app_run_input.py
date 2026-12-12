@@ -301,6 +301,36 @@ class TestNoKeyPathWithoutTheCallersEngine(unittest.TestCase):
                 self.nothing_built(run, root)
         self.assertEqual(eng.kb.events, [])
 
+    def test_minor1_an_mp_key_outside_the_runs_keys_is_refused(self):
+        """0.1.6 settings review MINOR-1: an MP potion key that is not in the run's keys AND the key-release guard's
+        list is refused before anything is built (like the skill's key, m6). The release refuses any MP key earlier
+        (not authorized; the "an MP key" case above), so the MP authorization is patched here to reach the check; a
+        consistent configuration (the key in both lists, as resolve() gives it) is built."""
+        from msbot.smart_patrol import skill as SKILL
+        root = tmpdir(self)
+        eng = InputEngine(FakeKeyboard(), lambda: True, FastEStop())
+        ok = resolved(FSOE)
+        fc = replace(ok.farm_cfg, mp_potion_key="end")
+        keys = tuple(sorted({*ok.session_keys, "end"}))                  # resolve() put no MP key in the run's keys
+        guard, no_end = tuple(ok.release_keys), tuple(k for k in ok.release_keys if k != "end")
+        self.assertNotIn("end", ok.session_keys); self.assertIn("end", guard)
+        with mock.patch.object(SKILL, "MP_POTION_LIVE_APPROVED", True), \
+                mock.patch.object(AC, "c2_authorize", lambda cap: (cap == SKILL.CAPABILITY_MP, "test")):
+            for name, res in (("not a session key", replace(ok, farm_cfg=fc)),
+                              ("not a guard key", replace(ok, farm_cfg=fc, session_keys=keys, release_keys=no_end)),
+                              ("neither", replace(ok, farm_cfg=fc, release_keys=no_end))):
+                with self.subTest(name):
+                    run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), FSOE, FastEStop(), log_root=root)
+                    with self.assertRaisesRegex(ValueError, "the MP potion key is not one of this session's keys"):
+                        run.prepare(AR.INPUT_MODE, engine=eng, resolved=res, rb8=FakeRb8())
+                    self.nothing_built(run, root)
+            run = AR.SmartPatrolRun(lambda: None, GC.Catalog(GC.ROOT), FSOE, FastEStop())
+            run.prepare(AR.INPUT_MODE, engine=eng, resolved=replace(ok, farm_cfg=fc, session_keys=keys,
+                                                                     release_keys=guard), rb8=FakeRb8())
+            self.addCleanup(run.stop, "test end")
+            self.assertEqual(run.session.potion_gate.cfg.mp_potion_key, "end")
+        self.assertEqual(eng.kb.events, [])
+
     def test_the_no_key_mode_takes_no_engine_configuration_or_r_b8(self):
         eng = InputEngine(FakeKeyboard(), lambda: True, FastEStop())
         for kw in ({"engine": eng}, {"resolved": resolved(FSOE)}, {"rb8": FakeRb8()}):

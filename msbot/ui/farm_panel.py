@@ -1089,7 +1089,12 @@ class FarmPanel(QGroupBox):
     def sp_confirm_text(self, mid, res):
         """The Start confirmation of the Smart Patrol input run: it NAMES the map (label + id), the movement keys,
         every capability on / off with why, MP potions off (not authorized), the duration and F12. A capability that
-        is not named as ON here is not active (Resolved)."""
+        is not named as ON here is not active (Resolved).
+        0.1.6 settings (review MAJOR-1): a TEST BUILD (app_config.TEST_BUILD) names itself on the FIRST line, in
+        capitals; jump attacks set up for a combat run get their ON line (the kinds and the fixed jump key); a combat
+        skill or jump attacks that resolve() switched off get their note's line. None of these exists in the release
+        (the live constants are False: no TEST_BUILD, no jump attack kinds, no such note), so its text is unchanged."""
+        from .. import combat_config as CC
         from ..smart_patrol import app_config as AC
         fc, nl = res.farm_cfg, chr(10)
         used = {fc.key_attack} if res.combat else set()
@@ -1101,8 +1106,13 @@ class FarmPanel(QGroupBox):
         def why_off(label):
             n = next((n for n in res.notes if n.startswith(label + ": off")), None)
             return n[len(label) + 2:] if n else "off"
-        lines = [f"Smart Patrol WITH GAME INPUT on {self._map_label(mid)} for {res.seconds / 60:g} minutes.",
-                 f"Movement keys: {', '.join(move)}."]
+        def off_line(prefix):                     # 0.1.6 (MAJOR-1): resolve()'s own note, as one sentence
+            n = next((n for n in res.notes if n.startswith(prefix)), None)
+            return None if n is None else n[0].upper() + n[1:] + ("" if n.endswith(".") else ".")
+        test_build = getattr(AC, "TEST_BUILD", None)
+        lines = ([f"{str(test_build).upper()}."] if test_build else [])            # 0.1.6: a TEST BUILD only
+        lines += [f"Smart Patrol WITH GAME INPUT on {self._map_label(mid)} for {res.seconds / 60:g} minutes.",
+                  f"Movement keys: {', '.join(move)}."]
         for cap, _, label in AC.CAPABILITIES:
             on = getattr(res, cap)
             if cap == "combat":
@@ -1116,6 +1126,14 @@ class FarmPanel(QGroupBox):
         if skill is not None:                                                      # 0.1.6 C2: only when resolved
             lines.append(f"Combat skill: ON - {skill.name} on key '{skill.key}', range {skill.range_text}; the attack "
                          f"key when MP is low or unread.")
+        elif off_line("combat skill off"):                                         # 0.1.6 (MAJOR-1): why not
+            lines.append(off_line("combat skill off"))
+        kinds = tuple(getattr(res, "jump_attack", ()) or ()) if res.combat else ()
+        if kinds:                                                                  # 0.1.6 C3: only when set up
+            lines.append("Jump attacks: ON - " + ", ".join(CC.JUMP_KIND_NAMES.get(k, k) for k in kinds)
+                         + " (jump key Alt).")
+        elif off_line("jump attacks off"):                                         # 0.1.6 (MAJOR-1): why not
+            lines.append(off_line("jump attacks off"))
         if fc.mp_potion_key:                                                       # 0.1.6 C2: only when resolved
             lines.append(f"MP potions: ON - key '{fc.mp_potion_key}' below {fc.mp_potion_pct:.0f} % MP.")
         elif not AC.mp_live():
