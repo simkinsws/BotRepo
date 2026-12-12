@@ -10,6 +10,7 @@ import bisect
 from dataclasses import dataclass
 
 from . import geograph as G  # frozen static geometry baseline
+from ..wz_map import TOL as WZ_TOL
 
 WALK = 1.0           # px per tick (tick = 0.1 s) - assumption
 CLIMB = 0.5          # px per tick - assumption
@@ -39,6 +40,9 @@ class World:
         # map coverage (2026-12-06): floors whose WZ foothold forbids a down-jump (smart_patrol.map_data); without the
         # key (no WZ semantics) nothing is forbidden, as before
         nf = frozenset(j.get("no_fall_down") or ()); self.no_fall = {}
+        # 0.1.6 R1 (jump attacks): (min, max) x of ALL the map's WZ footholds (map_data's "x_extent", schema-3 sidecar);
+        # without the key no end is a map edge (map_edge)
+        xe = j.get("x_extent"); self.x_extent = None if xe is None else (float(xe[0]), float(xe[1]))
         for i, (x1, y1, x2, y2) in enumerate(j["floors"]):
             p = self.g["platform_of"][i]
             if x1 == x2:
@@ -75,6 +79,20 @@ class World:
         """True if a floor of platform p under x forbids a down-jump (WZ forbidFallDown). Conservative: any flagged
         segment touching x counts."""
         return any(a - 1e-9 <= x <= b + 1e-9 for a, b in self.no_fall.get(p, ()))
+
+    def map_edge(self, p, x, side):
+        """0.1.6 R1 (jump attacks): the end point (x, y) on `side` ('left' | 'right') of platform p's walkable span
+        containing x when that end lies within the WZ TOL of the map's foothold extent on that side (x_extent:
+        map_data, from a schema-3 sidecar; the game keeps the character within its footholds' extent [H]), else None -
+        always None without x_extent. y: the highest of the end-forming segments' end points."""
+        s = self.span_at(p, x) if self.x_extent is not None else None
+        if s is None:
+            return None
+        k, e, lim = (0, s[0], self.x_extent[0]) if side == "left" else (2, s[1], self.x_extent[1])
+        ends = [g for g in self.segs[p] if abs(g[k] - e) <= 1e-9]
+        if abs(e - lim) > WZ_TOL + 1e-9 or not ends:
+            return None
+        return e, min(g[k + 1] for g in ends)
 
     def span_at(self, p, x):
         """the walkable interval of platform p containing x, or None."""

@@ -35,7 +35,8 @@ from . import wz_map as WZ
 
 log = logging.getLogger("msbot.geometry_catalog")
 ROOT = Path(__file__).resolve().parent.parent / "geometry_catalog"
-SCHEMA = 4                       # 3: optional per-map "wz" (enrichment sidecars, 2026-12-06); 4: + wz.field_limit
+SCHEMA = 5                       # 3: optional per-map "wz" (enrichment sidecars, 2026-12-06); 4: + wz.field_limit;
+#                                  5: + wz.x_extent
 ENRICH_DIR = "enrichment"        # geometry_catalog/enrichment/<map id>.json (GENERATED, msbot.wz_map)
 
 
@@ -192,6 +193,10 @@ def _summary_problems(w, e):
         out.append("floor_flags")
     if not (w["field_limit"] is None or idx(w["field_limit"], 2 ** 63)):
         out.append(f"field_limit {w['field_limit']!r}")
+    xe = w["x_extent"]
+    if not (xe is None or (isinstance(xe, list) and len(xe) == 2 and all(num(v) and math.isfinite(v) for v in xe)
+                           and xe[0] <= xe[1])):
+        out.append(f"x_extent {xe!r}")
     return out
 
 
@@ -279,6 +284,16 @@ class Catalog:
         """the map's WZ fieldLimit bits (info; e.g. 0x20000 CANNOTJUMPDOWN), or None if unknown."""
         w = (self.maps.get(mid) or {}).get("wz")
         return None if w is None or w.get("field_limit") is None else int(w["field_limit"])
+
+    def x_extent(self, mid):
+        """(min, max) x (minimap px) over ALL of the map's WZ footholds, walls included (msbot.wz_map.x_extent), or None
+        if unknown (no joined sidecar, a sidecar before schema 3, or an unusable value)."""
+        w = (self.maps.get(mid) or {}).get("wz")
+        try:
+            lo, hi = (float(v) for v in w["x_extent"])
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return None
+        return (lo, hi) if lo <= hi else None
 
     def enrichment(self, mid):
         """the map's full enrichment sidecar (msbot.wz_map.enrichment) or None; read on demand."""

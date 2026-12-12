@@ -26,6 +26,8 @@ from msbot.smart_patrol.world import World
 REPO = GC.ROOT
 COSMIC = Path(r"C:\GIT\MapleStoryCosmicV83\Cosmic")
 FSOE, MG, AT1 = "100040000", "104030001", "105050000"
+MF1, HHG2, MF0 = "100040101", "104040001", "100040001"   # 0.1.6 R1: ground ends at the map edge (MF1, HHG II); MF0
+#                                                          platform 0's right end: an interior ledge
 # SHA-256 of the 9 development maps' source files at the base of this work (ab2d43b): the import never changes them
 DEV = {
     "source/100040000/104040000.json": "67b0b0332c3e188034efdf61cbec9628e2953309a77b15edfe65d08a46292b18",
@@ -141,6 +143,23 @@ class TestCrossCheck(_Tmp):
         self.assertEqual((e["field_limit"], WZ.summary(e)["field_limit"]), (0x20002, 0x20002))
         old = dict(e); del old["field_limit"]                                # a schema-1 sidecar: unknown, not 0
         self.assertIsNone(WZ.summary(old)["field_limit"])
+
+    def test_the_footholds_x_extent_is_carried_walls_included(self):
+        """schema 3: the x extent (minimap px, 0.01) of ALL WZ footholds - here the floors', within the dataset's TOL -
+        and a wall foothold beyond the floors widens it; a sidecar before schema 3: unknown (None)."""
+        geo = geo_of(MG); wz = self.wz(MG)
+        c = WZ.cross_check(geo, png_size(MG), wz)
+        e = WZ.enrichment(MG, wz, c, "p", "a", "b", "c")
+        xs = [v for f in geo["floors"] for v in (f[0], f[2])]
+        lo, hi = e["x_extent"]
+        self.assertLessEqual(abs(lo - min(xs)), WZ.TOL); self.assertLessEqual(abs(hi - max(xs)), WZ.TOL)
+        self.assertEqual((e["schema"], WZ.summary(e)["x_extent"]), (3, [lo, hi]))
+        mm = wz["minimap"]; wx = round((hi + 3.0) * 2 ** mm["mag"] - mm["centerX"])         # a wall 3 px beyond
+        wz["footholds"].append(dict(layer=1, group=0, id=9999, x1=wx, y1=0, x2=wx, y2=40, prev=0, next=0, flags={}))
+        e = WZ.enrichment(MG, wz, c, "p", "a", "b", "c")
+        self.assertEqual(e["x_extent"], [lo, round((wx + mm["centerX"]) / 2 ** mm["mag"], 2)])
+        old = dict(e); del old["x_extent"]
+        self.assertIsNone(WZ.summary(old)["x_extent"])
 
     def test_the_scale_follows_mag(self):
         geo = geo_of(MG); wz = self.wz(MG, mag=5)
@@ -283,7 +302,25 @@ class TestRepositoryCatalog(unittest.TestCase):
             self.assertEqual(w["scale"], 2.0 ** w["mag"], mid)
             self.assertEqual(len(self.cat.ladders(mid)), self.cat.maps[mid]["ropes"], mid)
             self.assertIsNotNone(self.cat.field_limit(mid), mid)
+            self.assertIsNotNone(self.cat.x_extent(mid), mid)
         self.assertEqual([i for i, v in enumerate(self.cat.ladders(FSOE)) if v], [2])
+
+    def test_the_footholds_x_extent_is_the_floors_extent_on_278_maps(self):
+        """the real WZ data (schema 3): on 278 of the 299 maps the extent of ALL footholds equals the dataset floors'
+        extent within TOL (Monkey Forest I and HHG II included); on 21 the footholds (walls) reach beyond the floors -
+        why it is taken from the WZ data, never from the floors."""
+        same, beyond = 0, []
+        for mid in self.cat.valid():
+            xs = [v for f in geo_of(mid)["floors"] for v in (f[0], f[2])]
+            lo, hi = self.cat.x_extent(mid)
+            self.assertTrue(lo <= min(xs) + WZ.TOL and hi >= max(xs) - WZ.TOL, mid)   # never inside the floors
+            if abs(min(xs) - lo) <= WZ.TOL + 1e-9 and abs(max(xs) - hi) <= WZ.TOL + 1e-9:
+                same += 1
+            else:
+                beyond.append(mid)
+        self.assertEqual((same, len(beyond)), (278, 21))
+        self.assertIn(AT1, beyond)                                           # its left floor end is not the extent
+        self.assertEqual((self.cat.x_extent(MF1), self.cat.x_extent(HHG2)), ((2.5, 112.88), (2.56, 114.31)))
 
     def test_sidecars_name_no_developer_path(self):
         for mid in self.cat.valid():
@@ -298,9 +335,9 @@ class TestSmartPatrolUse(unittest.TestCase):
 
     def test_consumers_that_do_not_ask_see_the_geometry_as_before(self):
         j = GG.load(src(FSOE))
-        self.assertFalse({"ladder", "no_fall_down"} & set(j))
+        self.assertFalse({"ladder", "no_fall_down", "x_extent"} & set(j))
         self.assertFalse(any("ladder" in r for r in GG.build(j)["ropes"]))
-        self.assertEqual(World(j).no_fall, {})
+        self.assertEqual(World(j).no_fall, {}); self.assertIsNone(World(j).x_extent)
 
     def test_map_data_sets_the_scale_and_puts_the_ladder_flag_on_the_ropes(self):
         j, fc, info = map_data.load(self.cat, FSOE, FarmConfig())
@@ -340,7 +377,9 @@ class TestSmartPatrolUse(unittest.TestCase):
                                  dict(wz=1, ladder=True, uf=1, page=1))),
                              ("floor flag key", put("floor_flags", {"x": {"forbidFallDown": 1}})),
                              ("floor flag range", put("floor_flags", {"99999": {"forbidFallDown": 1}})),
-                             ("field limit", put("field_limit", "big")), ("not json", lambda sc: "{not json")):
+                             ("field limit", put("field_limit", "big")), ("x extent order", put("x_extent", [9.0, 1.0])),
+                             ("x extent text", put("x_extent", "wide")), ("x extent short", put("x_extent", [1.0])),
+                             ("not json", lambda sc: "{not json")):
             with self.subTest(name):
                 d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
                 idx, cat = one_map_catalog(d, MG, mutate)
@@ -349,12 +388,25 @@ class TestSmartPatrolUse(unittest.TestCase):
                 self.assertTrue(any(w.startswith("WZ enrichment ignored: unreadable")
                                     for w in cat.maps[MG]["warnings"]))
                 self.assertIsNone(cat.scale(MG)); self.assertIsNone(cat.field_limit(MG))
+                self.assertIsNone(cat.x_extent(MG))
                 with self.assertLogs("msbot.smart_patrol", "WARNING"):
                     j, fc, info = map_data.load(cat, MG, FarmConfig())
                 self.assertEqual((fc, info["scale_source"]), (FarmConfig(), "default")); self.assertNotIn("ladder", j)
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
         idx, cat = one_map_catalog(d, MG)                                    # the unchanged sidecar is served
         self.assertEqual((idx["report"]["enrichment_unreadable"], cat.scale(MG)), ([], 16.0))
+
+    def test_an_unknown_or_unusable_x_extent_is_none(self):
+        """a schema-2 sidecar (no x_extent) keeps the rest of its WZ data; the accessor never raises on an index value
+        it cannot use (NIT: TypeError / ValueError / KeyError / AttributeError -> None)."""
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        _, cat = one_map_catalog(d, MG, lambda sc: sc.pop("x_extent"))
+        self.assertIsNone(cat.x_extent(MG)); self.assertEqual(cat.scale(MG), 16.0)
+        bad = ({}, {"wz": None}, {"wz": "text"}, {"wz": {}}, {"wz": {"x_extent": 5}}, {"wz": {"x_extent": ["a", 1]}},
+               {"wz": {"x_extent": [2.0, 1.0]}}, {"wz": {"x_extent": [1.0, 2.0, 3.0]}})
+        cat.maps = {str(k): v for k, v in enumerate(bad + ({"wz": {"x_extent": [1, 2]}},))}
+        self.assertEqual([cat.x_extent(m) for m in sorted(cat.maps)], [None] * 8 + [(1.0, 2.0)])
+        self.assertIsNone(cat.x_extent("999999999"))
 
     def test_an_unknown_field_limit_applies_no_map_wide_limit_and_says_unknown(self):
         """review m3: a schema-1 sidecar (no field_limit) keeps its scale, ladder and foothold flags; the unknown
@@ -415,6 +467,61 @@ class TestSmartPatrolUse(unittest.TestCase):
         geo, fc, _ = map_data.load(self.cat, maps[0], FarmConfig())          # the controller's planned and exit drops
         ctl = Controller(geo, fc, SmartPatrolConfig(enabled=True))
         self.assertFalse([e for d in (ctl.drop_edges, ctl.exit_drops) for es in d.values() for e in es if e.kind == "drop"])
+
+    @staticmethod
+    def ground(w):
+        return max(w.spans, key=lambda p: max(s[1] for s in w.segs[p]))           # the lowest platform
+
+    def test_r1_monkey_forest_i_and_hhg_ii_ground_ends_are_map_edges_from_the_real_sidecar(self):
+        """0.1.6 R1 (revised): the real sidecar's foothold extent (schema 3) - both ends of Monkey Forest I's ground
+        and of HHG II's ground lie at it (within the WZ TOL); the plain source has none."""
+        j, _, info = map_data.load(self.cat, MF1, FarmConfig())
+        self.assertEqual((j["x_extent"], info["x_extent"]), ([2.5, 112.88], (2.5, 112.88)))
+        self.assertFalse([n for n in info["notes"] if "foothold extent" in n])
+        w = World(j); g = self.ground(w); a, b = w.spans[g][0]
+        self.assertEqual((a, b), (2.5, 112.9))
+        self.assertEqual((w.map_edge(g, 50.0, "left"), w.map_edge(g, 50.0, "right")), ((a, 88.5), (b, 88.5)))
+        self.assertIsNone(World(GG.load(src(MF1))).map_edge(g, 50.0, "left"))     # the plain source: no extent
+        j, _, _ = map_data.load(self.cat, HHG2, FarmConfig())
+        w = World(j); g = self.ground(w); a, b = w.spans[g][0]
+        self.assertEqual([w.map_edge(g, (a + b) / 2, s) for s in ("left", "right")], [(a, 105.6), (b, 109.4)])
+
+    def test_r1_an_interior_ledge_and_an_end_short_of_the_foothold_extent_are_not_map_edges(self):
+        """100040001 platform 0's right end (a short ledge over an open gap: its WZ chain ends in a downward stub,
+        which the withdrawn chain rule called a wall) is no map edge; its left end lies at the extent. Ant Tunnel I is
+        one of the 21 maps whose footholds reach beyond the floors: the ground's left end (23.0) is the dataset's
+        extreme, NOT the footholds' (2.38) - no map edge; its right end (203.0) is."""
+        j, _, _ = map_data.load(self.cat, MF0, FarmConfig())
+        w = World(j); p = next(q for q, sp in w.spans.items() if sp[0] == (2.8, 9.0))
+        self.assertEqual((w.map_edge(p, 5.0, "left"), w.map_edge(p, 5.0, "right")), ((2.8, 10.2), None))
+        j, _, _ = map_data.load(self.cat, AT1, FarmConfig())
+        w = World(j)
+        xs = [v for f in j["floors"] for v in (f[0], f[2])]
+        self.assertEqual((min(xs), max(xs), w.x_extent), (23.0, 203.0, (2.38, 203.0)))
+        p = next(q for q, sp in w.spans.items() if sp[0][0] == 23.0)
+        self.assertIsNone(w.map_edge(p, 50.0, "left"))
+        p = next(q for q, sp in w.spans.items() if sp[-1][1] == 203.0)
+        self.assertEqual(w.map_edge(p, 200.0, "right"), (203.0, 141.5))
+
+    def test_r1_without_x_extent_no_end_is_a_map_edge(self):
+        """a sidecar before schema 3 (no x_extent): the rest of its WZ data is used, the extent is unknown (a logged
+        note) and no end is a map edge; a map without any sidecar likewise."""
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        _, cat = one_map_catalog(d, MG, lambda sc: sc.pop("x_extent"))
+        with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+            j, _, info = map_data.load(cat, MG, FarmConfig())
+        self.assertNotIn("x_extent", j); self.assertIsNone(info["x_extent"])
+        self.assertEqual(info["scale_source"], "wz")
+        self.assertTrue(any("the WZ foothold extent is unknown (old sidecar)" in m for m in lg.output))
+        w = World(j)
+        self.assertFalse([1 for p, sp in w.spans.items() for a, b in sp for s in ("left", "right")
+                          if w.map_edge(p, (a + b) / 2, s) is not None])
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d, True)
+        (d / "source").mkdir(); shutil.copytree(src(MG).parent, d / "source" / "m"); GC.build(d)
+        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+            j, _, info = map_data.load(GC.Catalog(d), MG, FarmConfig())
+        self.assertNotIn("x_extent", j); self.assertIsNone(info["x_extent"])
+        self.assertIsNone(GC.Catalog(d).x_extent(MG))
 
     def test_a_rope_top_beside_a_joined_gap_no_longer_crashes_the_drop_planner(self):
         """8 imported maps raised TypeError in jumps.drop_edges (a rope top next to a gap inside a joined span)."""

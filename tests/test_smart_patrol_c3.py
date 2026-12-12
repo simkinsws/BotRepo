@@ -65,6 +65,7 @@ from test_smart_patrol_c2 import (_Store, approvals, CAT, GUARD_ALL, LAY, LUCKY7
                                   MAP as C2_MAP, SAVED)                               # folder; no tests of its own)
 
 from msbot import character_keys as CK  # noqa: E402
+from msbot import geometry_catalog as GC  # noqa: E402
 from msbot import combat_config as CC  # noqa: E402
 from msbot import combat_profile as CPROF  # noqa: E402
 from msbot import readiness as RD  # noqa: E402
@@ -75,11 +76,12 @@ from msbot.smart_patrol import session_keys as SK  # noqa: E402
 from msbot.farm.planner import Decision, State  # noqa: E402
 from msbot.smart_patrol import jump_attack as JA  # noqa: E402
 from msbot.smart_patrol import jumps as JM  # noqa: E402
+from msbot.smart_patrol import map_data  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, SmartPatrolSession  # noqa: E402
 from msbot.smart_patrol.localize import Loc  # noqa: E402
-from msbot.smart_patrol.world import State as WState  # noqa: E402
+from msbot.smart_patrol.world import State as WState, World  # noqa: E402
 
 # 0.1.6 combat TEST BUILD ONLY (owner 2026-12-12): the tests marked INERT_PIN pin the inert release state (the live
 # constants False, no app authorization naming skill / mp_potions / jump_attack, their texts); skipped in the
@@ -87,6 +89,8 @@ from msbot.smart_patrol.world import State as WState  # noqa: E402
 INERT_PIN = unittest.skipIf(getattr(AC, "TEST_BUILD", None), "test build: live constants on by design")
 
 COMBAT = SmartPatrolConfig(enabled=True, movement_only=False)
+MF1 = "100040101"     # Monkey Forest I (real catalog + WZ data): ground ends at the map edge, low platforms in reach
+WAIT = Decision(State.WAIT, "no monster visible")
 KEYS = ("alt", "ctrl", "down", "left", "right", "up")            # a combat session's keys (basic attack on Ctrl)
 MID, PLAT = "104030001", 1                                       # a long platform with no floor just above it
 
@@ -338,7 +342,8 @@ class TestChoice(unittest.TestCase):
 
     def test_the_overhead_rule_is_reach_not_proximity(self):
         """S3 revision 2: a floor blocks only within the jump's reach (the measured rise + the jump planner's MARGIN)
-        above the current floor over the span; beyond reach (the old 1.5 x rise rule blocked up to 7.2 px) never."""
+        above the current floor over the span; beyond reach (the old 1.5 x rise rule blocked up to 7.2 px) never.
+        R2 (2026-12-12): that strict rule now refuses an in-place jump only while R2 is off (TestReachableFloors)."""
         w = self.ctl.world
         x = 60.0; y0 = w.surface_y(PLAT, x)
         reach = self.ctl.jump_px + JM.MARGIN                                             # 4.94 + 0.7
@@ -354,6 +359,9 @@ class TestChoice(unittest.TestCase):
             self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0))
         self.kinds("in_place")
         with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - 2.0, x + 1.0, y0 - 2.0)]}):   # directly above, reachable
+            self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)              # R2: in place under it
+            self.assertIsNone(self.ctl.jattack.take_note())
+            self.ctl.jattack.r2_off = "test"                                               # R2 off: the strict rule
             self.assertEqual(self.step(self.attack(20.0)).action, "attack")
             self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: a floor 32 px above (within jump reach)")
         with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - reach - 0.3, x + 1.0, y0 - reach - 0.3)]}):   # beyond reach
@@ -361,8 +369,8 @@ class TestChoice(unittest.TestCase):
 
     def test_a_floor_only_beside_never_blocks_an_in_place_jump_at_rest(self):
         """the in-place span at rest is +- BODY_PX (the old rule used +- the turn margin, 3 px: 32 of S3's 100 refusals
-        had nothing directly overhead)."""
-        self.kinds("in_place")
+        had nothing directly overhead). The strict rule (R2 off) - the same span R2's landed cooldown uses."""
+        self.kinds("in_place"); self.ctl.jattack.r2_off = "test"
         w = self.ctl.world
         x = 60.0; y0 = w.surface_y(PLAT, x)
         self.assertGreaterEqual(self.ctl._turn_margin(), 3.0)
@@ -387,6 +395,10 @@ class TestChoice(unittest.TestCase):
         move = self.ctl._turn_margin() + 10.0 * (JA.AIR_S + JA.AIR_MARGIN_S)
         with mock.patch.dict(w.segs, {99: [(x + move - 1.0, y0 - 2.0, x + move + 3.0, y0 - 2.0)]}):   # in the carry
             self.step(Decision(State.WAIT, "no monster visible"), n=2)                   # span, not over the body
+            self.ctl.walk_speed = 10.0
+            self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)              # R2: in place under it
+            self.ctl.jattack.take_note(); self.ctl.jattack.r2_off = "test"                # R2 off: the strict rule
+            self.step(Decision(State.WAIT, "no monster visible"), n=2)
             self.ctl.walk_speed = 10.0
             self.assertEqual(self.step(self.attack(20.0)).action, "attack")
             self.assertIn("moving: a floor 32 px above within the carry span", self.ctl.jattack.take_note())
@@ -465,14 +477,23 @@ class TestChoice(unittest.TestCase):
 
     def test_a_landing_elsewhere_is_the_existing_displaced_path_never_verified(self):
         """a jump attack that lands on ANOTHER platform (S3 revision 2: no complexity to prevent it): the existing
-        displacement path - no latch, no stop, never a verified transition, re-planned from the landing platform."""
+        displacement path - no latch, no stop, never a verified transition, re-planned from the landing platform. R2 as
+        amended: platform 0 lies BELOW within the jump span + PUSH_PX - ordinary knock-back (a push off the edge in the
+        air), explained: no cooldown, R2 stays on, no warning."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
+        self.assertEqual((plan.explained, plan.above, plan.edges), (frozenset({0}), frozenset(), ()))
         self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         self.g.s = WState(platform=0, x=60.0)                                          # the character is elsewhere
         rows, notes = [], []
-        for _ in range(12):
-            rows.append(self.step(Decision(State.WAIT, "no monster visible"))); notes.append(self.ctl.jattack.take_note())
+        with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+            for _ in range(12):
+                rows.append(self.step(Decision(State.WAIT, "no monster visible")))
+                notes.append(self.ctl.jattack.take_note())
+        ja = self.ctl.jattack
+        self.assertEqual((ja.r2_off, ja.cool, ja.explained, ja.untrusted), (None, {}, 1, set()))
+        self.assertTrue(any(n and "explained (a floor level with or below the take-off, beside the jump): ordinary "
+                            "knock-back - no cooldown" in n for n in notes), notes)
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
         self.assertEqual((self.ctl.jattack.landed, self.ctl.jattack.elsewhere), (0, 1))
         self.assertIsNone(self.ctl.jattack.pending)
@@ -482,6 +503,80 @@ class TestChoice(unittest.TestCase):
         self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", 0))               # re-planned from platform 0
         self.assertTrue(any(n and n.startswith("in_place jump attack from platform 1: landed on platform 0 - displaced")
                             for n in notes), notes)
+
+    def test_a_landing_below_outside_the_jump_window_is_unexplained(self):
+        """platform 3 lies below the take-off floor but only beyond the jump span + PUSH_PX (60 +- 9.5): not in the
+        plan's window - unexplained (the watch's sideways rule sees it first): R2 off with ONE warning, no cooldown,
+        the existing displaced path, never verified."""
+        self.kinds("in_place")
+        self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
+        w = self.ctl.world
+        self.assertGreater(w.surface_y(3, 72.0), plan.y); self.assertNotIn(3, plan.explained)
+        self.assertGreater(min(sa for sa, _, _, _ in w.segs[3]), plan.x + plan.half + JA.PUSH_PX)
+        self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
+        self.g.s = WState(platform=3, x=72.0)
+        rows, notes = [], []
+        with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+            for _ in range(12):
+                rows.append(self.step(Decision(State.WAIT, "no monster visible")))
+                notes.append(self.ctl.jattack.take_note())
+        ja = self.ctl.jattack
+        self.assertEqual(len([m for m in lg.output if "unexplained landing" in m]), 1)
+        self.assertRegex(ja.r2_off, r"^position 12\.0 minimap px sideways of the take-off \(> 9\.5\)$")
+        self.assertEqual((ja.cool, ja.explained, ja.elsewhere, ja.landed), ({}, 0, 1, 0))
+        self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
+        self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
+        self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", 3))
+        ja.r2_off = None                                       # the decide-level rule alone (the watch did not see it)
+        ja.pending = ("in_place", PLAT, 0.0, plan)
+        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+            ja.decide(self.ctl, Decision(State.WAIT, "no monster visible"), None, self.ctl.last_loc, self.g.t)
+        self.assertEqual(ja.r2_off, "landed on platform 3, no floor of it over the jump span + push up to the jump's "
+                                    "reach")
+
+    def test_the_watch_pauses_only_on_a_genuine_take_off_platform_reading_captured_after_the_airtime(self):
+        """review M1 as re-checked (MAJOR-1): watch() never settles, verifies or clears a landing; it only skips its
+        R2-off checks on a GENUINE reading of the take-off platform (RECOGNIZED or LOCATED, valid sensing, PLATFORM with
+        no reason, the controller still on it) from a frame CAPTURED at or after t0 + AIR_S. So a LOCATED walk of 12 px
+        (> 9.5) on that platform leaves R2 on; the same reading from a frame captured before the airtime ends (a slow
+        tick: now is late), with an unknown capture time, carried over, without valid sensing, or of another platform,
+        is judged as before."""
+        self.kinds("in_place")
+        self.step(self.attack(20.0)); plan, ja = self.ctl.jattack.plan, self.ctl.jattack
+        t0 = self.g.t
+        ja.sent(self.ctl, plan, True, True, t0); ja.take_note()
+        late, after = t0 + JA.AIR_S + JA.AIR_MARGIN_S + 0.5, t0 + JA.AIR_S + 0.01
+        rec, located = P.Snapshot(P.RECOGNIZED, True, True, True), P.Snapshot(P.LOCATED, True, True, True)
+        far = Loc("PLATFORM", platform=PLAT, x=72.0)                                   # 12 px from the take-off
+        for snap, loc, cap, off in (
+                (located, far, after, None),                                           # a LOCATED walk on it: paused
+                (rec, far, after, None),                                               # recognized: paused
+                (rec, far, t0 + JA.AIR_S - 0.05, "position 12.0 minimap px sideways of the take-off (> 9.5)"),
+                (rec, far, None, "position 12.0 minimap px sideways of the take-off (> 9.5)"),
+                (rec, replace(far, x=61.0, reason="registration carried over (score 0.75)"), after,
+                 "registration uncertain after the jump (carried over)"),
+                (P.Snapshot(P.RECOGNIZED, False, True, False), replace(far, x=61.0), after,
+                 "localization or registration lost after the jump"),
+                (rec, Loc("UNCERTAIN", x=72.0, reason="between surfaces"), after,
+                 "position 12.0 minimap px sideways of the take-off (> 9.5)")):
+            with self.subTest(identity=snap.identity, loc=loc.status, reason=loc.reason, cap=cap):
+                ja.r2_off, self.ctl.snap = None, rec
+                ja.watch(self.ctl, Loc("PLATFORM", platform=PLAT, x=61.0), after, after)   # a genuine reading first
+                self.ctl.snap = snap
+                if off is None:
+                    with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+                        ja.watch(self.ctl, loc, late, cap)
+                else:
+                    with self.assertLogs("msbot.smart_patrol", "WARNING"):
+                        ja.watch(self.ctl, loc, late, cap)
+                self.assertEqual(ja.r2_off, off)
+                self.assertEqual((ja.pending[:2], ja.landed, ja.elsewhere), (("in_place", PLAT), 0, 0))
+        ja.r2_off, self.ctl.snap, self.ctl.platform = None, rec, 0                  # S4 re-planned from platform 0
+        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+            ja.watch(self.ctl, Loc("PLATFORM", platform=0, x=72.0), late, after)       # another platform: judged
+        self.ctl.platform = PLAT
+        self.assertEqual(ja.r2_off, "position 12.0 minimap px sideways of the take-off (> 9.5)")
+        self.assertEqual((ja.landed, ja.elsewhere), (0, 0)); self.assertIsNotNone(ja.pending)
 
     def test_without_jump_attacks_the_controller_is_unchanged(self):
         self.ctl.jattack = None
@@ -560,6 +655,368 @@ class TestChoice(unittest.TestCase):
         self.assertEqual(it.action, JA.ACTION); self.assertEqual(self.ctl._cause_t, c0)
         self.ctl.jattack.sent(self.ctl, plan, True, False, self.g.t + 0.05)  # the jump went out
         self.assertEqual(self.ctl._cause_t, self.g.t + 0.05)
+
+
+# ----------------------------------------------------------------- R1 (verified map-edge ends) + R2 (reachable floors)
+class _Mf1(unittest.TestCase):
+    """the real Controller on Monkey Forest I's geometry WITH its WZ semantics (map_data.load: the foothold extent comes
+    from the real sidecar), mock frames from SimGame on the same floors; the planner scripted as in TestChoice."""
+    X0 = 20.0
+
+    def setUp(self):
+        self.j, self.fc, _ = map_data.load(GC.Catalog(GC.ROOT), MF1, FarmConfig())
+        w = World(self.j)
+        self.G = max(w.spans, key=lambda p: max(s[1] for s in w.segs[p]))             # the ground
+        self.make(self.j)
+
+    def make(self, j, x0=None):
+        self.g = S.SimGame(MF1, 1, start=(self.G, x0 or self.X0), n_monsters=0)
+        self.ctl = Controller(j, self.fc, COMBAT)
+        self.ctl.jattack = JA.JumpAttacks(JA.KINDS, self.fc.screen_px_per_minimap_px, Executor(None, ExecConfig()))
+        self.step(Decision(State.WAIT, "no monster visible - not searching yet"), n=40)
+        self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", self.G))
+        self.assertTrue(self.ctl.height_trusted and self.ctl._marker_still())
+        self.ctl.jattack.take_note()
+
+    step = TestChoice.step
+    kinds = TestChoice.kinds
+    attack = staticmethod(TestChoice.attack)
+    approach = staticmethod(TestChoice.approach)
+
+    def at(self, x, p=None):
+        """the character stands still at x on platform p (the ground by default); the tick notes are dropped."""
+        self.g.s = WState(platform=self.G if p is None else p, x=x)
+        self.step(WAIT, n=6)
+        self.assertTrue(self.ctl._marker_still()); self.ctl.jattack.take_note()
+
+    def span(self):
+        return self.ctl.world.span_at(self.G, 50.0)
+
+
+class TestMapEdges(_Mf1):
+    """R1 (owner, 2026-12-12; revised after the review): a VERIFIED map-edge end - the span's end at the map's WZ
+    foothold extent (x_extent: ALL footholds, walls included), nothing below it within max(the carry bound, BODY_PX +
+    PUSH_PX), not contradicted this session - needs no end or carry margin for a jump attack. Every other end (an
+    interior ledge, a floor below, no x_extent) is UNCERTAIN, its protection unchanged; nothing is clipped."""
+
+    def test_both_ground_ends_are_verified_and_an_at_rest_in_place_jump_needs_no_margin(self):
+        self.kinds("in_place")
+        a, b = self.span()
+        self.assertEqual(self.ctl.world.x_extent, (2.5, 112.88))                           # the real sidecar
+        for x, side, toward in ((a + 1.0, "left", "left"), (b - 1.0, "right", "right")):
+            with self.subTest(side):
+                self.at(x)
+                self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, x, 11.0), ((True, True), (a, b)))
+                it = self.step(self.attack(20.0 if toward == "right" else -20.0, toward))
+                self.assertEqual((it.state, it.action), ("ATTACK", JA.ACTION))
+                self.assertRegex(self.ctl.jattack.take_note(), rf"^in_place at the map edge \(WZ\): the {side} end's "
+                                                               rf"margin waived \(1\.0 < 3\.0 minimap px\)$")
+                self.assertEqual(self.ctl.jattack.plan.edges, ((side, a if side == "left" else b),))
+        self.at(50.0)
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        self.assertIsNone(self.ctl.jattack.take_note())                                   # no end waived: no note
+        self.assertEqual(self.ctl.jattack.plan.edges, ())
+
+    def test_moving_in_place_and_advance_within_the_old_moving_margin(self):
+        a, b = self.span()
+        self.at(a + 1.0)
+        self.kinds("in_place")
+        self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0                 # gliding
+        it = self.step(self.attack(-20.0, "left"))
+        self.assertEqual((it.action, self.ctl.jattack.plan.kind), (JA.ACTION, "in_place"))
+        self.assertRegex(self.ctl.jattack.take_note(), r"^in_place at the map edge \(WZ\): the left end's margin "
+                                                       r"waived \(1\.0 < 1\d\.\d minimap px\)$")
+        del self.ctl._marker_still
+        self.at(a + 1.0); self.kinds("advance"); self.ctl.walk_speed = 10.0
+        it = self.step(self.approach(-100.0, "left"))                                      # toward the map edge
+        self.assertEqual((it.action, self.ctl.jattack.plan.kind), (JA.ACTION, "advance"))
+        self.assertIn("advance at the map edge (WZ): the left end's margin waived", self.ctl.jattack.take_note())
+
+    def test_an_end_short_of_the_foothold_extent_refuses_as_before(self):
+        """the left ground end 1 px inside the footholds' extent (as on the 21 maps whose footholds reach beyond the
+        floors): an ordinary, uncertain end; the right end stays a map edge."""
+        a, b = self.span()
+        self.make(dict(self.j, x_extent=[a - 1.0, self.j["x_extent"][1]])); self.kinds("in_place")
+        self.at(a + 1.0)
+        self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, 11.0)[0], (False, True))
+        self.assertEqual(self.step(self.attack(-20.0, "left")).action, "attack")
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: no room to the platform end \(1\.0 < 3\.0 ")
+        self.at(b - 1.0)
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # the right end: the edge
+
+    def test_a_map_edge_end_with_a_floor_below_within_the_bound_is_uncertain(self):
+        """M3 (review): the bound is max(the carry bound, BODY_PX + PUSH_PX) - at rest the turn margin (3 px) alone
+        was smaller than a hit's push; a lower floor 6 px beyond the end now makes it uncertain."""
+        a, b = self.span()
+        self.kinds("in_place"); self.at(a + 1.0)
+        w, y = self.ctl.world, self.ctl.world.surface_y(self.G, a)
+        dist = max(self.ctl._turn_margin(), JA.BODY_PX + JA.PUSH_PX)                        # at rest: 9.5
+        self.assertEqual(dist, 9.5)
+        for seg, verified in (((a - 2.0, y + 3.0, a + 0.5, y + 3.0), False),               # below the end
+                              ((a - 7.0, y + 3.0, a - 5.0, y + 3.0), False),               # below, 5-7 px out (M3)
+                              ((a - dist - 3.0, y + 3.0, a - dist - 0.2, y + 3.0), True),  # below, beyond the bound
+                              ((a - 2.0, y - 2.0, a + 0.5, y - 2.0), True)):               # above it: not below
+            with self.subTest(seg=seg):
+                with mock.patch.dict(w.segs, {999: [seg]}):
+                    self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, dist)[0][0], verified)
+                    self.assertEqual(self.step(self.attack(-20.0, "left")).action, JA.ACTION if verified else "attack")
+                    self.ctl.jattack.take_note()
+
+    def test_no_x_extent_refuses_as_before(self):
+        a, b = self.span()
+        self.make({k: v for k, v in self.j.items() if k != "x_extent"})                    # a sidecar before schema 3
+        self.kinds("in_place")
+        for x in (a + 1.0, b - 1.0):
+            self.at(x)
+            self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, x, 11.0)[0], (False, False))
+            self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+            self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: no room to the platform end")
+
+    def test_a_lower_landing_after_a_map_edge_waived_margin_makes_that_one_end_uncertain(self):
+        """a jump attack whose margin the LEFT map edge waived (the plan records it) lands on a LOWER platform: the
+        map-edge evidence is contradicted - that end is uncertain for the rest of the session (today's protection: it
+        refuses), ONE warning and the row note; the right end keeps its map edge. The landing itself is classified by
+        R2 as usual (here explained: the lower floor is within the jump span + PUSH_PX, beyond the bound from the end).
+        A level or higher landing contradicts nothing."""
+        a, b = self.span()
+        ja, w, y = self.ctl.jattack, self.ctl.world, self.ctl.world.surface_y(self.G, a)
+        self.kinds("in_place")
+        self.at(50.0)
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION); self.assertEqual(ja.plan.edges, ())
+        for seg, where in (((a + 9.7, y - 2.0, a + 10.3, y - 2.0), "higher"),             # nothing contradicted
+                           ((a + 9.7, y, a + 10.3, y), "level"),                         # nothing contradicted
+                           ((a + 9.7, y + 3.0, a + 10.3, y + 3.0), "lower")):            # the left end
+            lower = where == "lower"
+            with self.subTest(where):
+                with mock.patch.dict(w.segs, {999: [seg]}):
+                    self.at(a + 1.0)
+                    it = self.step(self.attack(-20.0, "left"))
+                    self.assertEqual(it.action, JA.ACTION); ja.take_note()
+                    plan = ja.plan
+                    self.assertEqual((plan.edges, plan.y), ((("left", a),), y)); self.assertIn(999, plan.explained)
+                    ja.pending = ("in_place", self.G, self.g.t, plan)
+                    self.ctl.platform = 999                                         # S4 re-planned from there
+                    landing = Loc("PLATFORM", platform=999, x=a + 10.0)
+                    if lower:
+                        with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+                            ja.decide(self.ctl, WAIT, None, landing, self.g.t)
+                    else:
+                        with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+                            ja.decide(self.ctl, WAIT, None, landing, self.g.t)
+                    self.ctl.platform = self.G
+                    note = ja.take_note()
+                self.assertEqual((ja.r2_off, ja.explained > 0), (None, True))         # R2: explained, R2 stays on
+                self.assertIn("no in-place jump attack under platform 999" if where == "higher" else
+                              "ordinary knock-back - no cooldown", note)
+                if not lower:
+                    self.assertEqual(ja.untrusted, set()); ja.cool.clear()
+        warn = lg.output
+        self.assertEqual(len(warn), 1)
+        self.assertIn(f"a jump attack at the map edge (WZ) of platform {self.G} landed lower, on platform 999: the left "
+                      f"end (x {a:.1f}) no longer trusted as a map edge for the rest of the session (uncertain)",
+                      warn[0])
+        self.assertIn("no longer trusted as a map edge", note)
+        self.assertEqual(ja.untrusted, {(self.G, "left", round(a, 3))})
+        self.assertEqual(ja.summary()["edges_untrusted"], [(self.G, "left", round(a, 3))])
+        self.at(a + 1.0)                                                            # the same end: uncertain now
+        self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, 11.0, ja.untrusted)[0], (False, True))
+        self.assertEqual(JA.JumpAttacks.map_edges(self.ctl, a + 1.0, 11.0)[0], (True, True))   # the WZ data unchanged
+        self.assertEqual(self.step(self.attack(-20.0, "left")).action, "attack")
+        self.assertRegex(ja.take_note(), r"^no jump attack: no room to the platform end \(1\.0 < 3\.0 ")
+        self.at(b - 1.0)                                                            # the other end keeps its edge
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        self.assertRegex(ja.take_note(), r"^in_place at the map edge \(WZ\): the right end's margin waived")
+        self.assertEqual(ja.plan.edges, (("right", b),))
+
+    def test_one_genuine_reading_then_a_fall_is_landed_elsewhere_and_contradicts_the_map_edge(self):
+        """review MAJOR-1 (the reviewer's sequence): after a jump attack at the left map edge, ONE genuine reading of
+        the take-off platform after the airtime (the marker 0.4 px past the end still reads it), then UNCERTAIN, then
+        a LOWER landing on another platform: watch() settles nothing, so decide() classifies the landing elsewhere
+        (never verified), as at 911862c, and R1's contradiction makes that end uncertain."""
+        a, b = self.span()
+        ja, w, y = self.ctl.jattack, self.ctl.world, self.ctl.world.surface_y(self.G, a)
+        self.kinds("in_place")
+        with mock.patch.dict(w.segs, {999: [(a + 9.7, y + 3.0, a + 10.3, y + 3.0)]}):   # lower, in the jump window
+            self.at(a + 1.0)
+            self.assertEqual(self.step(self.attack(-20.0, "left")).action, JA.ACTION); ja.take_note()
+            plan, t0 = ja.plan, self.g.t
+            self.assertEqual(plan.edges, (("left", a),))
+            ja.sent(self.ctl, plan, True, True, t0)
+            self.ctl.snap = P.Snapshot(P.RECOGNIZED, True, True, True)
+            t1, t2 = t0 + JA.AIR_S + 0.02, t0 + JA.AIR_S + JA.AIR_MARGIN_S + 0.01
+            ja.watch(self.ctl, Loc("PLATFORM", platform=self.G, x=a - 0.4), t1, t1)
+            ja.watch(self.ctl, Loc("UNCERTAIN", x=a - 0.5, reason="between surfaces"), t2, t2)
+            self.assertEqual((ja.pending[1], ja.landed, ja.elsewhere, ja.r2_off), (self.G, 0, 0, None))
+            self.ctl.platform = 999                                                     # S4 re-planned from there
+            with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+                ja.decide(self.ctl, WAIT, None, Loc("PLATFORM", platform=999, x=a + 10.0), t0 + 1.2)
+            self.ctl.platform = self.G
+        note = ja.take_note()
+        self.assertEqual((ja.pending, ja.landed, ja.elsewhere, ja.explained, ja.r2_off), (None, 0, 1, 1, None))
+        self.assertIn(f"in_place jump attack from platform {self.G}: landed on platform 999 - displaced, re-planned "
+                      f"(not verified)", note)
+        self.assertIn("ordinary knock-back - no cooldown", note)
+        self.assertEqual(ja.untrusted, {(self.G, "left", round(a, 3))})
+        self.assertEqual(len(lg.output), 1); self.assertIn("no longer trusted as a map edge", lg.output[0])
+
+    def test_the_strict_reach_rule_is_not_clipped_at_the_map_edge(self):
+        """review step 4: no floor-above clip - an advance at the map edge is refused by a reachable floor over its
+        carry span on either side of the end (nothing in the geometry lies beyond a real map edge)."""
+        a, b = self.span()
+        self.at(a + 1.0); self.kinds("advance")
+        w, y = self.ctl.world, self.ctl.world.surface_y(self.G, a)
+        for seg in ((a - 6.0, y - 2.0, a - 0.1, y - 2.0), (a + 4.0, y - 2.0, a + 6.0, y - 2.0)):
+            with self.subTest(seg=seg):
+                with mock.patch.dict(w.segs, {999: [seg]}):
+                    self.ctl.walk_speed = 10.0
+                    self.assertEqual(self.step(self.approach(-100.0, "left")).action, "left")
+                    self.assertIn("a floor 32 px above within the carry span (within jump reach)",
+                                  self.ctl.jattack.take_note())
+        self.ctl.walk_speed = 10.0
+        self.assertEqual(self.step(self.approach(-100.0, "left")).action, JA.ACTION)        # without it: decided
+
+
+class TestReachableFloors(_Mf1):
+    """R2 (owner, 2026-12-12, as amended): a reachable floor above no longer refuses an IN-PLACE jump attack (at rest
+    or moving) by itself; a jump-attack landing elsewhere goes through the existing displaced path (never verified):
+    EXPLAINED (a floor within the jump's reach over its span + PUSH_PX) cools that one platform for LANDED_COOLDOWN_S;
+    UNEXPLAINED turns R2 off for the session (one warning). Advance and retreat keep the strict rule."""
+    X0 = 21.6
+
+    def setUp(self):
+        super().setUp()
+        self.P = next(iter(JA.JumpAttacks.floors_above(self.ctl, 28.0, 0.5)))      # the low platform over x 28
+        self.pe = min(sa for sa, _, _, _ in self.ctl.world.segs[self.P])               # its left edge
+        self.Q = next(iter(JA.JumpAttacks.floors_above(self.ctl, 55.0, 0.5)))      # another low platform
+        self.assertNotEqual(self.P, self.Q); self.assertAlmostEqual(self.pe - self.X0, 2.6)
+
+    def land(self, p, x, n=12):
+        """the character lands on platform p at x (a jump attack is pending); the rows and notes of n ticks."""
+        self.g.s = WState(platform=p, x=x)
+        rows, notes = [], []
+        for _ in range(n):
+            rows.append(self.step(WAIT)); notes.append(self.ctl.jattack.take_note())
+        return rows, notes
+
+    def jump(self):
+        it = self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
+        self.assertEqual(it.action, JA.ACTION)
+        self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t); self.ctl.jattack.take_note()
+        return plan
+
+    def test_in_place_under_a_reachable_floor_at_rest_and_moving_but_advance_keeps_the_strict_rule(self):
+        self.at(28.0)
+        self.kinds("in_place")
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # at rest under P
+        self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # moving under P
+        del self.ctl._marker_still
+        self.at(28.0); self.kinds("advance"); self.ctl.walk_speed = 10.0
+        self.assertEqual(self.step(self.approach(100.0)).action, "right")
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: a floor \d+ px above within the carry span "
+                                                       r"\(within jump reach\)$")
+
+    def test_s5_188s_a_push_onto_the_floor_beside_the_jump_is_explained_and_cools_only_that_platform(self):
+        """S5 at 188 s: an in-place jump 2.6 px beside P, a hit pushed the character about 6 px sideways onto P."""
+        self.kinds("in_place")
+        plan = self.jump()
+        self.assertEqual((plan.half, round(plan.x, 1)), (JA.BODY_PX, self.X0)); self.assertIn(self.P, plan.explained)
+        t0 = self.g.t
+        rows, notes = self.land(self.P, self.X0 + 6.0)
+        ja = self.ctl.jattack
+        self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])   # the existing path
+        self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
+        self.assertEqual((self.ctl.platform, ja.elsewhere, ja.explained, ja.r2_off), (self.P, 1, 1, None))
+        self.assertTrue(t0 + JA.LANDED_COOLDOWN_S < ja.cool[self.P] <= self.g.t + JA.LANDED_COOLDOWN_S)
+        self.assertTrue(any(n and f"no in-place jump attack under platform {self.P} for 30 s" in n for n in notes),
+                        notes)
+        self.at(28.0)                                                                       # back on the ground
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")                    # under P: cooling
+        self.assertRegex(self.ctl.jattack.take_note(),
+                         r"^no jump attack: a floor \d+ px above: landed on it, under it again in \d+ s$")
+        self.at(self.pe - 3.0)                                       # P beside the body span, inside the carry span
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # at rest: P not over it
+        self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0                 # moving: the carry span
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: moving: a floor \d+ px above within the carry "
+                                                       r"span: landed on it, under it again in \d+ s$")
+        del self.ctl._marker_still
+        for x in (55.0, 47.0):                                                              # under Q; nothing above
+            with self.subTest(x=x):
+                self.at(x)
+                self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        ja.cool[self.P] = self.g.t + 0.15                                                   # the 30 s run out
+        self.at(28.0)
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        self.assertEqual(ja.summary()["landed_elsewhere_explained"], 1)
+
+    def test_a_later_landing_restarts_the_fixed_cooldown(self):
+        ja = self.ctl.jattack
+
+        def land(t):
+            plan = JA.Plan("in_place", "right", "left", None, t, self.X0, JA.BODY_PX, frozenset({self.P}),
+                           frozenset({self.P}))
+            ja.pending = ("in_place", self.G, t, plan)
+            self.ctl.platform = self.P
+            ja.decide(self.ctl, WAIT, None, self.ctl.last_loc, t)
+            self.ctl.platform = self.G
+        land(100.0); self.assertEqual(ja.cool[self.P], 130.0)
+        land(120.0); self.assertEqual(ja.cool[self.P], 150.0)                              # restarted, never doubled
+        self.assertEqual((ja.explained, ja.r2_off, list(ja.cool)), (2, None, [self.P]))
+
+    def test_a_landing_far_away_is_unexplained_r2_off_for_the_session_with_one_warning(self):
+        self.kinds("in_place")
+        self.jump()
+        with self.assertLogs("msbot.smart_patrol", "WARNING") as lg:
+            rows, notes = self.land(self.Q, 55.0)
+        ja = self.ctl.jattack
+        self.assertEqual(len([m for m in lg.output if "unexplained landing" in m]), 1)
+        self.assertRegex(ja.r2_off, r"^position \d+\.\d minimap px sideways of the take-off \(> 9\.5\)$")
+        self.assertTrue(any(n and n.startswith("unexplained jump-attack landing (position") for n in notes), notes)
+        self.assertTrue(any(r.recovered == "displaced" for r in rows))                       # the existing path
+        self.assertFalse(any(r.accepted_level_change or r.verified or r.state == "LATCHED" for r in rows))
+        self.assertEqual((ja.elsewhere, ja.explained, ja.cool), (1, 0, {}))
+        for x in (28.0, 55.0):                                                              # the strict rule everywhere
+            with self.subTest(x=x):
+                self.at(x)
+                self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+                self.assertRegex(self.ctl.jattack.take_note(),
+                                 r"^no jump attack: a floor \d+ px above \(within jump reach\)$")
+        self.at(47.0)
+        self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)                   # nothing above: unchanged
+        self.assertEqual(ja.summary()["reachable_floors_off"], ja.r2_off)
+
+    def test_a_platform_beyond_the_span_and_push_is_unexplained(self):
+        ja = self.ctl.jattack
+        plan = JA.Plan("in_place", "right", "left", None, 0.0, self.X0, JA.BODY_PX, frozenset({self.P}))
+        ja.pending = ("in_place", self.G, 0.0, plan)
+        self.ctl.platform = self.Q
+        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+            ja.decide(self.ctl, WAIT, None, self.ctl.last_loc, 1.0)
+        self.assertEqual(ja.r2_off, f"landed on platform {self.Q}, no floor of it over the jump span + push up to the "
+                                    f"jump's reach")
+        self.assertEqual(ja.cool, {})
+
+    def test_lost_or_uncertain_registration_after_the_jump_is_unexplained_and_the_tick_is_unchanged(self):
+        """the safeguard only turns R2 off: the tick's own result (the existing pause on a lost registration, the
+        landing WAIT on a carried one) is the one the same tick gives without it."""
+        for score, why, state in ((0.5, "localization or registration lost after the jump", "PAUSED"),
+                                  (0.75, "registration uncertain after the jump (carried over)", "WAIT")):
+            with self.subTest(score=score):
+                out = []
+                for watch in (False, True):
+                    self.make(self.j); self.kinds("in_place")
+                    self.jump()
+                    o, off, mv = self.g.observe()
+                    if watch:
+                        with self.assertLogs("msbot.smart_patrol", "WARNING"):
+                            it = self.ctl.tick(o, (off[0], off[1], score), mv, self.g.t)
+                    else:
+                        with mock.patch.object(JA.JumpAttacks, "watch", lambda *a: None):
+                            it = self.ctl.tick(o, (off[0], off[1], score), mv, self.g.t)
+                    out.append((it.state, it.action, it.reason, it.recovered))
+                self.assertEqual(self.ctl.jattack.r2_off, why)
+                self.assertEqual(out[0], out[1]); self.assertEqual(out[1][:2], (state, None))
 
 
 # ----------------------------------------------------------------------------------------------- session sequence

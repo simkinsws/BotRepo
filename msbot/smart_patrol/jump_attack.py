@@ -39,12 +39,13 @@ unchanged (the standing attack / the approach walk):
             it believing the character faces the wrong way: a spurious turn tap after landing), and this tick's attack
             range still reaches it from the landing spot (|dx| + measured speed x the airtime, in screen px) - in
             practice a long-range attack only;
-  in_place  the planner's ATTACK, with the turn margin to both ends and no reachable floor over the body span
-            (+- BODY_PX), AND either the character AT REST - the marker still in both axes AND no walk key of the bot
+  in_place  the planner's ATTACK, with the turn margin to both ends and no refusing floor over the body span
+            (+- BODY_PX; R2 below), AND either the character AT REST - the marker still in both axes AND no walk key
+            of the bot
             within KEY_GAP_S (review M1: a still marker alone may be a walk that has not shown yet) - or (J1, S3
             revision 2) room for the carry - a jump while still gliding carries the glide through the airtime -
-            exactly as a moving kind: a measured speed, the moving end margin and no reachable floor over the carry
-            span;
+            exactly as a moving kind: a measured speed, the moving end margin and no refusing floor over the carry
+            span (R2);
   advance   the planner's APPROACH to a target at most the measured speed x ADVANCE_S (screen px) beyond this tick's
             attack range, within the attack height band, on a FRESH monster list (S6 + S7, the planner observation's
             monsters_fresh: the burst then has K1 case A evidence, never a cached list): the approach becomes an attack
@@ -61,7 +62,22 @@ height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack stil
               moving (and an in-place jump NOT at rest: the moving margin): the turn margin + measured speed x
               (AIR_S + AIR_MARGIN_S + the frame's age) on BOTH sides. A moving kind (and an in-place jump not at rest)
               needs a MEASURED walking speed (max of Controller.walk_speed / walk_speed_steady, never assumed); with
-              none it is not used;
+              none it is not used.
+              R1 (owner, 2026-12-12; revised after the review: a WZ chain "wall" is any vertical foothold - mostly a
+              ledge's downward stub - never evidence of a barrier): NO margin toward a VERIFIED MAP-EDGE END
+              (map_edges), for jump attacks only - the end of the geometry's walkable span (World.span_at) where
+              (1) the end lies within the WZ TOL of the map's foothold extent on that side (x_extent: the min / max x
+              of ALL WZ footholds, walls included - msbot.wz_map.x_extent, map_data "x_extent", World.map_edge; the
+              game keeps the character within its footholds' extent [H]; S5: pushed toward Monkey Forest I's right
+              ground end on 246 ticks, never past marker x 111.5 of 112.9, no fall [M]), (2) no floor lies lower
+              than that end point within max(the carry bound - the turn margin + measured speed x (AIR_S +
+              AIR_MARGIN_S + age) -, BODY_PX + PUSH_PX) of it horizontally, (3) the end was not contradicted in this
+              session: a jump attack whose end or carry margin it waived (the plan records which end) that landed on
+              a LOWER platform makes that one floor end UNCERTAIN for the rest of the session (per end, not
+              map-wide; one warning in msbot.log and the row note). Every other end - an interior ledge, a floor
+              below, a map without x_extent (a sidecar before schema 3) - is UNCERTAIN: its margin is unchanged. The
+              row note says "at the map edge (WZ)" when a map-edge end waived a margin. Navigation, patrol turns,
+              drops and walk-offs are unchanged (they never read it);
   overhead    REACH, not proximity (S3 revision 2): a floor of another platform blocks only when, over the span the
               character occupies during the jump (in place at rest: +- BODY_PX; moving: the carry span), it lies more
               than 0.05 above the current floor and at most the jump's reach = the measured UN-BUFFED rise (Step 0,
@@ -69,7 +85,11 @@ height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack stil
               platforms are passed while rising and landed on while descending; a floor beyond reach (a rope-only
               platform) or only beside the span never blocks. Jump buffs (Haste) raise the jump by an UNMEASURED
               amount, so a floor slightly beyond reach can still be landed on: the existing displaced path, a
-              recoverable displacement (never verified);
+              recoverable displacement (never verified). R2 (owner, 2026-12-12, amended): that strict rule refuses
+              ADVANCE and RETREAT always, the in-place kinds (at rest and moving) only while R2 is off; otherwise an
+              in-place jump attack is refused by a floor above ONLY when that floor's own platform is cooling down
+              (LANDED_COOLDOWN_S, fixed, restarted by a later landing): a jump attack landed on it. No other platform,
+              open ground or map edge is affected;
   keys        a walk key the sequence presses anew (the advance's when not already held, both of the retreat's) only if
               the bot's last walk (Controller._last_walk) and the gate's last turn tap are KEY_GAP_S old: Cosmic's
               double-tap movement skill (owner 2026-12-11) must not be triggered by a re-press.
@@ -78,12 +98,24 @@ within AIR_S give no key (WAIT 'landing'; the policy reads them as 'jump air': t
 airborne ticks read off the platform and pause through the existing pipeline (no key). The first FARM tick on the
 SAME platform after AIR_S - three consecutive genuine platform readings (Controller._confirm) - verifies the landing; a landing on another platform goes through the EXISTING S4 path
 (Controller._displaced: re-plan from there) and is counted as 'landed elsewhere', never verified. No new recovery path.
+decide() is the ONE place that settles a landing; watch() never settles, verifies or clears one.
+R2's landing rules (amended): a landing elsewhere is EXPLAINED when the landed platform has a floor over the jump span
+(+- BODY_PX at rest in place, else the carry bound) widened by PUSH_PX (a hit's sideways push in the air) at any height
+from below the take-off floor up to the jump's reach above it (floors_near: ordinary knock-back includes a push off an
+edge onto a lower or level floor). Only a landed platform ABOVE the take-off floor there (floors_above) cools down; an
+explained landing below or level is the displaced path alone (never verified, no cooldown). It is UNEXPLAINED - R2 off
+for the rest of the session (the strict rule everywhere), ONE warning in msbot.log and the row note - when it is any
+other platform, or, on any controller tick while the jump attack is landing (watch), the localization or the
+registration is lost (no valid sensing) or uncertain (carried over), or the position is farther sideways from the
+take-off than that widened span. The existing safety responses (displaced path, pauses, stops) are exactly those
+without R2.
 Policy: the row 'jump_attack' (policy.permit): RECOGNIZED, combat profile, patrol, read on a verified platform, and this
 tick's jump attack decided with its room (Activity.jump_room). Never LOCATED / MISSING, on a rope, in a jump leg, in a
 recovery episode or paused (airborne). The session re-checks the live constant, the named authorization, the decided
 plan and the keys at execution (defence in depth): any refusal sends NOTHING (never the jump or the attack alone).
 Every number marked PROVISIONAL is an assumption, never a measurement of this character; [M] marks measured values."""
 import logging
+import math
 from dataclasses import dataclass, replace
 
 from ..farm.input import PulseResult
@@ -116,6 +148,11 @@ BODY_PX = 1.5                       # PROVISIONAL (review M2): the span (+-, min
 #                                     screen px / 16 = 1.4; one character's art)
 KEY_GAP_S = 0.5                     # PROVISIONAL: a walk key is pressed anew only this long after the last walk / turn
 #                                     tap (2.5 x session_checks.DOUBLE_TAP_S; Cosmic's double-tap window is unmeasured)
+LANDED_COOLDOWN_S = 30.0            # owner-set (R2, 2026-12-12): after a jump attack landed on a platform, no in-place
+#                                     jump attack under THAT platform for this long (fixed; a later landing restarts it)
+PUSH_PX = 8.0                       # PROVISIONAL (R2): the sideways push (minimap px) a hit may give the character in
+#                                     the air - S5 (Monkey Forest I, 2026-12-12) measured mid-air pushes of 3-6 px [M]; a
+#                                     landing within the jump span widened by it is explained, beyond it is not
 
 
 def live():
@@ -236,6 +273,13 @@ class Plan:
     away: str                     # the other side
     decision: object              # the Decision the Intent carries (identity: this tick's plan only)
     t: float
+    x: float = None               # R2: the take-off's map x (Loc.x), the jump span's half-width (minimap px: BODY_PX at
+    half: float = None            # rest in place, else the carry bound) and the platforms with a floor over that span
+    explained: frozenset = None   # widened by PUSH_PX at any height up to the jump's reach above the take-off floor
+    #                               (floors_near; None: unknown - nothing explains a landing elsewhere), the subset
+    above: frozenset = None       # ABOVE that floor (floors_above: a landing there cools it), the take-off floor's y,
+    y: float = None               # and R1's verified map-edge ends (side, end x) that waived an end or carry margin
+    edges: tuple = ()
 
 
 class JumpAttacks:
@@ -247,11 +291,21 @@ class JumpAttacks:
         self.kinds, self.scale, self.ex = tuple(kinds), float(scale), ex
         self.counts = {k: {"decided": 0, "jumped": 0, "bursts": 0} for k in self.kinds}
         self.landed, self.elsewhere = 0, 0
+        self.cool, self.explained, self.r2_off = {}, 0, None   # R2 (session-long): platform -> end of its landed
+        #   cooldown; explained landings elsewhere; why R2 is off (the strict reach rule everywhere), None while on
+        self.untrusted = set()   # R1 (session-long): (platform, side, end x) of map-edge ends a lower landing
+        #                          contradicted
         self.reset()
 
     def reset(self):
-        self.plan = None; self.pending = None; self._note = None   # pending: (kind, platform, t of the jump)
+        self.plan = None; self.pending = None; self._note = None   # pending: (kind, platform, t of the jump, Plan)
         self._wait = None                                           # the reason of this tick's landing WAIT
+        self._half = None                                           # _choose: the chosen kind's jump span half-width
+        self._edges = ()                                            # ... and the map-edge ends that waived its margin
+
+    def _add(self, text):
+        """one more part of this tick's row note (take_note)."""
+        self._note = (self._note + "; " if self._note else "") + text
 
     # ------------------------------------------------------------------------------------------------- decision
     def decide(self, ctl, d, obs, loc, now):
@@ -260,22 +314,41 @@ class JumpAttacks:
         or a jump attack decision (action ACTION)."""
         self.plan, self._wait = None, None
         if self.pending is not None:
-            kind, p0, t0 = self.pending
+            kind, p0, t0, pl = self.pending
             if ctl.platform != p0:            # S4 already re-planned from there (Controller._displaced): never verified
+                q = ctl.platform
                 self.pending, self.elsewhere = None, self.elsewhere + 1
-                self._note = (f"{kind} jump attack from platform {p0}: landed on platform {ctl.platform} - displaced, "
-                              f"re-planned (not verified)")
+                self._add(f"{kind} jump attack from platform {p0}: landed on platform {q} - displaced, re-planned "
+                          f"(not verified)")
+                if pl is not None and pl.explained is not None and q in pl.explained:
+                    self.explained += 1
+                    if q in (pl.above or ()):                          # R2: above - a later landing restarts it
+                        self.cool[q] = now + LANDED_COOLDOWN_S
+                        self._add(f"explained (a floor above within the jump's reach): no in-place jump attack under "
+                                  f"platform {q} for {LANDED_COOLDOWN_S:.0f} s")
+                    else:                                                        # knock-back: below or level
+                        self._add("explained (a floor level with or below the take-off, beside the jump): ordinary "
+                                  "knock-back - no cooldown")
+                else:
+                    self._unexplained(f"landed on platform {q}, no floor of it over the jump span + push up to the "
+                                      f"jump's reach")
+                if pl is not None and pl.edges and pl.y is not None:            # R1: a map-edge end it waived,
+                    xq = loc.x if loc is not None and loc.x is not None else pl.x
+                    if ctl.world.surface_y(q, xq) > pl.y + 0.05:                # contradicted by a LOWER landing
+                        self._contradicted(p0, q, pl.edges)
             elif now - t0 < AIR_S:
                 self._wait = f"jump attack: landing ({now - t0:.2f} of {AIR_S:.2f} s airtime) - no key"
                 return Decision(State.WAIT, self._wait, frame_id=d.frame_id, obs_t=d.obs_t)
             else:
                 self.pending, self.landed = None, self.landed + 1
-                self._note = f"{kind} jump attack: landing verified on platform {p0} ({now - t0:.2f} s after the jump)"
+                self._add(f"{kind} jump attack: landing verified on platform {p0} ({now - t0:.2f} s after the jump)")
         kind, why = self._choose(ctl, d, obs, loc, now)
         if kind is None:
             if why is not None:                   # J3: the decided attack's reason, in this tick's note
-                self._note = (self._note + "; " if self._note else "") + f"no jump attack: {why}"
+                self._add(f"no jump attack: {why}")
             return d
+        if why is not None:                       # R1: an end margin waived at a verified map-edge end
+            self._add(why)
         self.counts[kind]["decided"] += 1
         if kind == "advance":                 # the approach becomes an attack (the planner's engagement memory is
             #                                   written only once its burst is sent: JumpAttacks.sent, review F2)
@@ -283,7 +356,10 @@ class JumpAttacks:
         else:
             d = replace(d, action=ACTION)     # the reason stays the planner's (K1 case B reads it)
         toward = ("right" if d.dx > 0 else "left") if kind == "retreat" else d.direction   # F6: the observed side
-        self.plan = Plan(kind, toward, "left" if toward == "right" else "right", d, now)
+        span = self._half + PUSH_PX           # R2: what explains a landing elsewhere
+        self.plan = Plan(kind, toward, "left" if toward == "right" else "right", d, now, loc.x, self._half,
+                         frozenset(self.floors_near(ctl, loc.x, span)), frozenset(self.floors_above(ctl, loc.x, span)),
+                         ctl.world.surface_y(ctl.platform, loc.x), self._edges)
         return d
 
     def _choose(self, ctl, d, obs, loc, now):
@@ -313,28 +389,40 @@ class JumpAttacks:
             return None, f"jump rate limit ({wait:.1f} s)"   # F1: the executor's jump rate limit would refuse the jump
         c, x = ctl.planner.cfg, loc.x
         a, b = ctl._span(ctl.platform, x)
-        room = min(x - a, b - x)
         turn = ctl._turn_margin()
         v = max(ctl.walk_speed, ctl.walk_speed_steady)                     # measured, never assumed
         move = turn + v * (AIR_S + AIR_MARGIN_S + age)
-        carry = self._carry(ctl, x, v, room, move)                         # None: a moving jump has room (the carry)
+        (el, er), gs = self.map_edges(ctl, x, max(move, BODY_PX + PUSH_PX), self.untrusted)   # R1: verified map-edge
+        room = min(math.inf if el else x - a, math.inf if er else b - x)                    # ends need no margin
+        carry = self._carry(ctl, x, v, room, move, now)                    # None: a moving jump has room (the carry)
         rested = ctl._last_walk is None or now - ctl._last_walk[1] >= KEY_GAP_S
+
+        def take(kind, need, half):
+            """the chosen kind; R1's note when a map-edge end waived the margin `need` (an uncertain end never does)."""
+            self._half = half
+            ends = [side for side, r in (("left", x - a), ("right", b - x)) if r < need]
+            self._edges = tuple((side, gs[0] if side == "left" else gs[1]) for side in ends)   # the plan records them
+            return kind, (f"{kind} at the map edge (WZ): the {' and '.join(ends)} end's margin waived "
+                          f"({min(x - a, b - x):.1f} < {need:.1f} minimap px)" if ends else None)
         if d.state == State.ATTACK:
             if ("retreat" in self.kinds and carry is None and rested and 0 < abs(d.dx) <= CONTACT_PX   # F6: a known
                     and (d.dx > 0) == (d.direction == "right")                      # side, N1: the planner's (in front)
                     and abs(d.dx) + v * (AIR_S + AIR_MARGIN_S) * self.scale <= c.attack_range_px):
-                return "retreat", None
+                return take("retreat", move, move)
             if "in_place" not in self.kinds:
                 return None, "in place: off"
             if room < turn:
                 return None, f"no room to the platform end ({room:.1f} < {turn:.1f} minimap px)"
-            h = self.blocker(ctl, x, BODY_PX)
-            if h is not None:
-                return None, f"a floor {h * self.scale:.0f} px above (within jump reach)"
+            hit = self._overhead(ctl, x, BODY_PX, now, r2=True)            # R2: in place, only a cooling platform
+            if hit is not None:
+                return None, self._above(hit, now, "")
             still = ctl._marker_still()
-            if (still and rested) or carry is None:     # at rest (review M1: still AND no walk key within KEY_GAP_S),
-                return "in_place", None                 # else J1: moving, with room for the carry
-            return None, (f"moving: {carry}" if not still else f"a walk key within {KEY_GAP_S:.1f} s: {carry}")
+            if still and rested:                        # at rest (review M1: still AND no walk key within KEY_GAP_S)
+                return take("in_place", turn, BODY_PX)
+            moving = self._carry(ctl, x, v, room, move, now, r2=True)      # J1: moving, with room for the carry
+            if moving is None:
+                return take("in_place", move, move)
+            return None, (f"moving: {moving}" if not still else f"a walk key within {KEY_GAP_S:.1f} s: {moving}")
         if "advance" not in self.kinds:
             return None, "advance: off"
         if carry is not None:
@@ -348,31 +436,53 @@ class JumpAttacks:
             return None, f"target beyond the advance reach ({abs(d.dx):.0f} > {reach:.0f} px)"
         if not (ctl._prev_walk == d.direction or rested):
             return None, f"a new walk key within {KEY_GAP_S:.1f} s (double-tap risk)"
-        return "advance", None
+        return take("advance", move, move)
 
-    def _carry(self, ctl, x, v, room, move):
+    def _carry(self, ctl, x, v, room, move, now=None, r2=False):
         """why a jump carried by the walking speed has no room (the moving kinds, the moving in-place jump), or None:
-        a measured speed, the moving end margin on both sides and no reachable floor over the carry span."""
+        a measured speed, the moving end margin on both sides (room: a verified map-edge end's side counts as
+        unlimited, R1) and no refusing floor above over the carry span (_overhead)."""
         if not v > 0:
             return "no measured walking speed"
         if room < move:
             return f"no room for the carry ({room:.1f} < {move:.1f} minimap px)"
-        h = self.blocker(ctl, x, move)
-        if h is not None:
-            return f"a floor {h * self.scale:.0f} px above within the carry span (within jump reach)"
+        hit = self._overhead(ctl, x, move, now, r2)
+        if hit is not None:
+            return self._above(hit, now, " within the carry span")
         return None
 
+    def _overhead(self, ctl, x, half, now, r2):
+        """(height, platform) of the floor above that refuses this jump over x +- half, or None. The strict reach rule
+        (advance and retreat always; every kind while R2 is off): any floor within reach (floors_above), platform None.
+        R2 (the in-place kinds): ONLY a platform a jump attack landed on, within its LANDED_COOLDOWN_S - another
+        reachable floor, open ground and map edges are unaffected."""
+        above = self.floors_above(ctl, x, half)
+        if not (r2 and self.r2_off is None):
+            return (min(above.values()), None) if above else None
+        cool = {q: h for q, h in above.items() if self.cool.get(q, -math.inf) > now}
+        if not cool:
+            return None
+        q = min(cool, key=cool.get)
+        return cool[q], q
+
+    def _above(self, hit, now, where):
+        h, q = hit
+        if q is None:
+            return f"a floor {h * self.scale:.0f} px above{where} (within jump reach)"
+        return (f"a floor {h * self.scale:.0f} px above{where}: landed on it, under it again in "
+                f"{self.cool[q] - now:.0f} s")
+
     @staticmethod
-    def blocker(ctl, x, half):
-        """the height (minimap px, >= 0) above the current floor of the lowest part of another platform's floor that a
-        jump could land on over x +- half - more than 0.05 above the current floor and at most the jump's reach
-        (ctl.jump_px, the measured UN-BUFFED rise of Step 0, + jumps.MARGIN) above it - or None when there is none
-        (floors beyond reach never block; a jump buff's unmeasured extra rise can still land on one slightly beyond:
-        the existing displaced path, recoverable)."""
+    def floors_above(ctl, x, half):
+        """{platform: height} for every other platform with a floor a jump could land on over x +- half: the lowest
+        height (minimap px, >= 0) above the current floor of such a part -
+        more than 0.05 above the current floor and at most the jump's reach (ctl.jump_px, the measured UN-BUFFED rise of
+        Step 0, + jumps.MARGIN) above it (floors beyond reach never count; a jump buff's unmeasured extra rise can still
+        land on one slightly beyond: the existing displaced path, recoverable, and R2's unexplained landing)."""
         w, p = ctl.world, ctl.platform
         y0 = w.surface_y(p, x)
         top, lo, hi = y0 - (ctl.jump_px + JM.MARGIN), x - half, x + half
-        best = None
+        out = {}
         for q, segs in w.segs.items():
             if q == p:
                 continue
@@ -383,13 +493,119 @@ class JumpAttacks:
                 ys = [ya + (yb - ya) * ((u - sa) / (sb - sa) if sb > sa else 0.0) for u in (l, r)]
                 if min(ys) < y0 - 0.05 and max(ys) > top:
                     h = max(0.0, y0 - max(ys))
-                    best = h if best is None else min(best, h)
-        return best
+                    out[q] = min(out.get(q, h), h)
+        return out
+
+    @staticmethod
+    def floors_near(ctl, x, half):
+        """R2's landing window: the other platforms with a floor over x +- half at ANY height from below the current
+        floor up to the jump's reach above it (floors_above's reach; lower and level floors included: a hit that pushes
+        the character off an edge in the air is ordinary knock-back). A superset of floors_above."""
+        w, p = ctl.world, ctl.platform
+        top, lo, hi = w.surface_y(p, x) - (ctl.jump_px + JM.MARGIN), x - half, x + half
+        out = set()
+        for q, segs in w.segs.items():
+            if q == p:
+                continue
+            for sa, ya, sb, yb in segs:
+                l, r = max(sa, lo), min(sb, hi)
+                if l <= r and max(ya + (yb - ya) * ((u - sa) / (sb - sa) if sb > sa else 0.0) for u in (l, r)) > top:
+                    out.add(q)
+                    break
+        return out
+
+    @classmethod
+    def blocker(cls, ctl, x, half):
+        """the lowest height of floors_above, or None when there is none (the strict reach rule)."""
+        above = cls.floors_above(ctl, x, half)
+        return min(above.values()) if above else None
 
     @classmethod
     def clear(cls, ctl, x, half):
         """no floor of another platform within the jump's reach above the current floor over x +- half (blocker)."""
         return cls.blocker(ctl, x, half) is None
+
+    @staticmethod
+    def map_edges(ctl, x, dist, untrusted=()):
+        """R1: ((left, right), span) - True on a side whose end of the current platform's walkable span (the
+        geometry's: World.span_at; returned as span) is a VERIFIED map-edge end: (1) it lies at the map's WZ foothold
+        extent on that side (World.map_edge: within the WZ TOL of x_extent; never without x_extent), (2) no floor lies
+        lower than that end point anywhere within dist (max(this tick's carry bound, BODY_PX + PUSH_PX): a jump attack
+        carries, and a hit pushes, no farther) of it horizontally - any other platform's, or this platform's outside
+        this span -, and (3) (platform, side, end x) is not in untrusted (a lower landing contradicted it:
+        _contradicted). Else False: the end is UNCERTAIN and its margins are unchanged."""
+        w, p = ctl.world, ctl.platform
+        span = w.span_at(p, x)
+        out = []
+        for side in ("left", "right"):
+            e = w.map_edge(p, x, side)
+            if e is not None and (p, side, round(e[0], 3)) in untrusted:
+                e = None                                                    # contradicted this session: uncertain
+            if e is not None:
+                lo, hi = e[0] - dist, e[0] + dist
+                for q, segs in w.segs.items():
+                    for sa, ya, sb, yb in segs:
+                        if (q == p and sa <= span[1] + 1e-9 and sb >= span[0] - 1e-9) or max(sa, lo) > min(sb, hi):
+                            continue                                        # this span's own floor / outside dist
+                        l, r = max(sa, lo), min(sb, hi)
+                        if max(ya + (yb - ya) * ((u - sa) / (sb - sa) if sb > sa else 0.0)
+                               for u in (l, r)) > e[1] + 0.05:
+                            e = None; break                                 # a floor below: uncertain
+                    if e is None:
+                        break
+            out.append(e is not None)
+        return tuple(out), span
+
+    def watch(self, ctl, loc, now, cap=None):
+        """R2's unexplained-landing safeguard, on EVERY controller tick while a jump attack is landing
+        (Controller._tick, before any decision; no key, nothing else changes): the localization or the registration
+        lost (no valid sensing: policy.finalize) or uncertain (carried over) after the jump, or the position farther
+        sideways from the take-off than the jump span + PUSH_PX, turns R2 off (_unexplained).
+        Review M1 (as re-checked): the checks PAUSE while this tick's reading is a GENUINE reading of the take-off
+        platform p0 after the airtime - valid sensing, RECOGNIZED or LOCATED, a PLATFORM reading of p0 with no reason
+        (registration confirmed, not carried) while the controller is on p0, from a frame CAPTURED (cap: the frame's
+        obs.t, never the tick time - a slow tick can carry a frame from before the rise) at or after t0 + AIR_S. Any
+        other reading (airborne, UNCERTAIN, another platform, registration carried, no valid sensing, an unknown
+        capture time) is judged as before. watch() never settles, verifies or clears a landing: decide() does."""
+        if self.pending is None or self.r2_off is not None:
+            return
+        _, p0, t0, pl = self.pending
+        if (cap is not None and cap >= t0 + AIR_S and ctl.snap.identity in (P.RECOGNIZED, P.LOCATED)
+                and ctl.snap.sensing is True and loc.status == "PLATFORM" and not loc.reason
+                and loc.platform == p0 and ctl.platform == p0):
+            return                                                      # on the take-off platform after the airtime
+        if ctl.snap.sensing is not True:
+            return self._unexplained("localization or registration lost after the jump")
+        if (loc.reason or "").startswith("registration carried"):
+            return self._unexplained("registration uncertain after the jump (carried over)")
+        if pl is not None and pl.x is not None and loc.x is not None and abs(loc.x - pl.x) > pl.half + PUSH_PX:
+            self._unexplained(f"position {abs(loc.x - pl.x):.1f} minimap px sideways of the take-off "
+                              f"(> {pl.half + PUSH_PX:.1f})")
+
+    def _contradicted(self, p, q, edges):
+        """R1: a jump attack from platform p whose end or carry margin the verified map-edge ends `edges` ((side, end
+        x)) waived landed on the LOWER platform q - the map-edge evidence is contradicted: those floor ends are UNCERTAIN
+        for the rest of the session (per end, not map-wide; today's protection there). ONE warning and the row note."""
+        ends = [(p, side, round(e, 3)) for side, e in edges if (p, side, round(e, 3)) not in self.untrusted]
+        if not ends:
+            return
+        self.untrusted.update(ends)
+        why = (f"a jump attack at the map edge (WZ) of platform {p} landed lower, on platform {q}: "
+               + " and ".join(f"the {side} end (x {e:.1f})" for _, side, e in ends)
+               + " no longer trusted as a map edge for the rest of the session (uncertain)")
+        log.warning("jump attacks: %s", why)
+        self._add(why)
+
+    def _unexplained(self, why):
+        """R2 off for the rest of the session (the strict reach rule everywhere): ONE warning, and the row note. The
+        existing safety responses (displaced path, localization pauses and stops) act as they do without it."""
+        if self.r2_off is not None:
+            return
+        self.r2_off = why
+        log.warning("jump attacks: unexplained landing (%s) - no jump attack under any reachable floor for the rest "
+                    "of the session", why)
+        self._add(f"unexplained jump-attack landing ({why}): no jump attack under any reachable floor for the rest of "
+                  f"the session")
 
     def ready(self, it):
         """THIS tick's decided jump attack (the Intent carries the plan's own Decision object)."""
@@ -411,7 +627,7 @@ class JumpAttacks:
         alone)."""
         if jumped:
             self.counts[plan.kind]["jumped"] += 1
-            self.pending = (plan.kind, ctl.platform, now)
+            self.pending = (plan.kind, ctl.platform, now, plan)
             ctl._cause_t, ctl._walked_t = now, None
             ctl.stance = None if ctl.stance == ("stand", None) else ctl.stance
         if burst:
@@ -425,6 +641,8 @@ class JumpAttacks:
 
     def summary(self):
         return {"kinds": list(self.kinds), "counts": self.counts, "landed": self.landed, "landed_elsewhere": self.elsewhere,
+                "landed_elsewhere_explained": self.explained, "reachable_floors_off": self.r2_off,
+                "edges_untrusted": sorted(self.untrusted),
                 "pending": None if self.pending is None else self.pending[0]}
 
 
