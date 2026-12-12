@@ -528,6 +528,51 @@ class TestChoice(unittest.TestCase):
         self.assertEqual(ja.r2_off, "landed on platform 3, no floor of it over the jump span + push up to the jump's "
                                     "reach")
 
+    def test_a_settled_landing_ends_the_watch_so_a_later_located_walk_does_not_turn_r2_off(self):
+        """review M1: watch() judges the landing only. A confirmed platform reading after the airtime (here the first
+        frame of a confirmation run: no FARM tick has verified the landing yet), then AIR_S + AIR_MARGIN_S: the landing
+        is settled and nothing is watched - a LOCATED walk 12 px away (> 9.5), a carried registration or a focus-loss
+        frame no longer turn R2 off. Controls: with no confirmed reading, or one only inside the airtime (a frame from
+        before the rise), the same walk is still judged; a reading on another platform settles as decide() does."""
+        self.kinds("in_place")
+        self.step(self.attack(20.0)); plan, ja = self.ctl.jattack.plan, self.ctl.jattack
+        t0, late = self.g.t, self.g.t + JA.AIR_S + JA.AIR_MARGIN_S + 0.05
+        rec, located = P.Snapshot(P.RECOGNIZED, True, True, True), P.Snapshot(P.LOCATED, True, True, True)
+        here, far = Loc("PLATFORM", platform=PLAT, x=60.0), Loc("PLATFORM", platform=PLAT, x=72.0)
+        for seen_at in (JA.AIR_S + 0.02, None, 0.1):
+            with self.subTest(seen_at=seen_at):
+                ja.r2_off, ja.landed = None, 0
+                ja.sent(self.ctl, plan, True, True, t0); ja.take_note()
+                if seen_at is not None:
+                    self.ctl.snap = rec; ja.watch(self.ctl, here, t0 + seen_at)
+                    self.assertIsNotNone(ja.pending)                          # never before AIR_S + AIR_MARGIN_S
+                self.ctl.snap = located
+                if seen_at == JA.AIR_S + 0.02:
+                    with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+                        ja.watch(self.ctl, far, late)
+                        for snap, loc in ((located, far), (P.Snapshot(P.RECOGNIZED, True, True, True),
+                                                           replace(here, reason="registration carried over")),
+                                          (P.Snapshot(P.RECOGNIZED, False, True, False), here)):
+                            self.ctl.snap = snap; ja.watch(self.ctl, loc, late + 0.5)
+                    self.assertEqual((ja.r2_off, ja.pending, ja.landed, ja.elsewhere), (None, None, 1, 0))
+                    self.assertRegex(ja.take_note(), r"^in_place jump attack: landing verified on platform 1 \(0\.86 s ")
+                else:
+                    with self.assertLogs("msbot.smart_patrol", "WARNING"):
+                        ja.watch(self.ctl, far, late)
+                    self.assertEqual(ja.r2_off, "position 12.0 minimap px sideways of the take-off (> 9.5)")
+                    self.assertIsNotNone(ja.pending)
+        ja.r2_off, ja.cool = None, {}
+        ja.sent(self.ctl, plan, True, True, t0); ja.take_note()
+        self.ctl.platform, self.ctl.snap = 0, rec                       # S4 re-planned from platform 0 (below)
+        ja.watch(self.ctl, Loc("PLATFORM", platform=0, x=61.0), t0 + JA.AIR_S + 0.1)
+        self.ctl.snap = located
+        with self.assertNoLogs("msbot.smart_patrol", "WARNING"):
+            ja.watch(self.ctl, Loc("PLATFORM", platform=0, x=75.0), late)
+        self.ctl.platform = PLAT
+        self.assertEqual((ja.pending, ja.elsewhere, ja.explained, ja.r2_off, ja.cool), (None, 1, 1, None, {}))
+        self.assertIn("landed on platform 0 - displaced, re-planned (not verified); explained (a floor level with or "
+                      "below the take-off, beside the jump): ordinary knock-back - no cooldown", ja.take_note())
+
     def test_without_jump_attacks_the_controller_is_unchanged(self):
         self.ctl.jattack = None
         for d in (self.attack(20.0), self.approach(100.0)):
