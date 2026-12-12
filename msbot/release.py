@@ -17,6 +17,9 @@ Customer / release - an installed, frozen build (V1 product decision of the user
     Calibration the user saves explicitly (character head, name tag and monster templates; map titles) is a local
     setting, not a recording, and is unchanged.
 
+Detailed run diagnostics (0.1.6, owner decision D-2): detailed_diagnostics() below is the ONE rule for how much TEXT a
+Smart Patrol run writes (detailed per-tick logs, or a summary and a small events log). It never allows an image.
+
 The rule lives in this one module, so the eventual installer needs no setting of its own and cannot forget one: a
 frozen build IS the release configuration, whatever the environment says. MSBOT_RELEASE=1 selects it from source, to
 exercise it in tests and by hand. The release configuration only ever REMOVES capabilities: lab_mode() below is the
@@ -353,3 +356,63 @@ def recording_room(root=None, env=None, frozen=None):
     """(allowed, detail) for the callers that ask before a recording or snapshot starts. There is no storage budget:
     (True, "") in development / lab, as always; (False, NO_SCREEN_IMAGES) in release. `root` is not used."""
     return (True, "") if may_write_screen_images(env, frozen) else (False, NO_SCREEN_IMAGES)
+
+
+# ------------------------------------------------------------------ detailed run diagnostics (0.1.6, owner D-2)
+DETAILED_KEY = "detailed_diagnostics"         # config.json (msbot.config.OWN_APP_KEYS: written only by save_detailed)
+DETAILED_CONSENT = "Writes detailed text logs of every run on this PC. No pictures."
+
+
+def detailed_diagnostics(setting=None, admin=None, env=None, frozen=None):
+    """THE rule (0.1.6, owner decision D-2, 2026-12-12): does a Smart Patrol run write DETAILED text diagnostics (the
+    per-tick session.jsonl, rb8_log.jsonl and the R-B8 metrics) or only the STANDARD ones (summary.json and a small
+    events log)? -> (on, why). In this order:
+      1. setting: the user's explicit, saved choice (load_detailed: True only when it was switched on with
+         DETAILED_CONSENT, or False) wins;
+      2. a development checkout (not is_release) -> on;
+      3. admin is True: the signed-in administrator account by the app's EXISTING account rule (the caller asks
+         msbot.farm.lab_verification.admin_account, V2's own check) -> on. Anything else (False, None = unknown) is
+         not an administrator;
+      4. otherwise off (a customer build).
+    Text only in both modes: may_write_screen_images is a separate rule, unchanged. The caller reads this ONCE when a
+    run starts; a running run never changes its mode."""
+    if setting is True:
+        return True, "your setting"
+    if setting is False:
+        return False, "your setting"
+    if not is_release(env, frozen):
+        return True, "development checkout"
+    if admin is True:
+        return True, "administrator account"
+    return False, "standard (default)"
+
+
+def load_detailed(store):
+    """The user's saved choice in the data folder's config.json: True (switched on, with its consent text), False, or
+    None (never chosen; an unreadable value is ignored and logged). Never raises."""
+    try:
+        v = store.load_app().get(DETAILED_KEY)
+    except Exception as e:
+        log.warning("detailed diagnostics setting unreadable (%s: %s): the default applies", type(e).__name__, e)
+        return None
+    if v is None:
+        return None
+    if isinstance(v, dict) and v.get("on") is False:
+        return False
+    if isinstance(v, dict) and v.get("on") is True and isinstance(v.get("consent"), str) and v["consent"].strip():
+        return True
+    log.warning("detailed diagnostics setting %r ignored: the default applies", v)
+    return None
+
+
+def save_detailed(store, on):
+    """Save the user's choice (config.json, msbot.config.OWN_APP_KEYS). Switching on records the consent text the user
+    confirmed (DETAILED_CONSENT); the caller checked it. Raises ValueError for anything but True / False, OSError when
+    the file cannot be written."""
+    if on is not True and on is not False:
+        raise ValueError(f"detailed diagnostics: expected True or False, not {on!r}")
+    value = {"on": on, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if on:
+        value["consent"] = DETAILED_CONSENT
+    store.set_app_value(DETAILED_KEY, value)
+    log.info("detailed diagnostics: %s (your setting; used from the next Start)", "on" if on else "off")
