@@ -18,8 +18,14 @@ commit and whether the checkout was clean before AND after the build, VERSION) a
 SHA-256 of every file under dist/MSFarmBot-app and of dist/MSFarmBot-launcher.exe, sorted, plus one tree hash over those
 lines). Both records are removed before PyInstaller runs (it replaces dist/), so only a build that passed every gate
 leaves them.
+TEST BUILD (0.1.6 combat test build, owner 2026-12-12): while msbot.smart_patrol.app_config carries a truthy TEST_BUILD
+(marked_test_build(); a test-build-only commit sets it, never a release), only --no-installer may build; every installer,
+distributable or --check of one is refused (exit 11), and the portable build writes TEST_BUILD_MARKER ("TEST BUILD - NOT
+FOR DISTRIBUTION") into the --out folder, dist and the app folder (so the bundle hashes cover it). Every build removes
+an earlier marker first.
 It stops with a clear message, and builds nothing, when:
   - --no-installer together with --distributable (a portable folder is never a distributable artefact) exit 10
+  - the checkout is a TEST BUILD (app_config.TEST_BUILD) and --no-installer was not given            exit 11
   - PyInstaller (6.10 or later, in this Python) or Inno Setup 6 (ISCC.exe; not with --no-installer) is missing, or
     npm, webui/package.json or webui/node_modules (the web dependencies) is missing                   exit 2
   - --distributable while F-08 (release_build/decisions.py F08_UI_LIBRARY_DECISION) is unrecorded      exit 3
@@ -89,6 +95,17 @@ NO_INSTALLER_REFUSAL = ("REFUSED: --no-installer cannot be combined with --distr
 PORTABLE_NOT_FOR_DISTRIBUTION = ("NOT FOR DISTRIBUTION: a portable internal build (--no-installer): the app folder and "
                                  "the launcher only, not an installer.")
 PORTABLE_RECORD, BUNDLE_HASHES = "PORTABLE_BUILD.txt", "bundle_sha256.txt"     # written into --out by --no-installer
+TEST_BUILD_TITLE = "TEST BUILD - NOT FOR DISTRIBUTION"
+TEST_BUILD_MARKER = TEST_BUILD_TITLE + ".txt"         # a TEST BUILD's portable output carries it (module docstring)
+TEST_BUILD_REFUSAL = ("REFUSED: this checkout is a TEST BUILD ({what}): only a portable --no-installer build may be "
+                      "made from it, never an installer or a distributable build. Nothing was built.")
+
+
+def marked_test_build():
+    """The checkout's TEST BUILD text (msbot.smart_patrol.app_config.TEST_BUILD), or None. Read at call time."""
+    from msbot.smart_patrol import app_config
+    v = getattr(app_config, "TEST_BUILD", None)
+    return str(v) if v else None
 
 
 def default_rb8_catalog():
@@ -295,6 +312,9 @@ def main(argv=None, out=print, run=subprocess.run):
         f"{', no installer' if portable else ''})")
     if portable and a.distributable:
         out(NO_INSTALLER_REFUSAL); return 10
+    tb = marked_test_build()
+    if tb and not portable:
+        out(TEST_BUILD_REFUSAL.format(what=tb)); return 11
     f08 = decisions.f08_recorded()
     out(f"F-08 UI library licence decision: {'recorded' if f08 else 'UNRECORDED'}")
     maps = decisions.map_data_recorded()
@@ -344,6 +364,8 @@ def main(argv=None, out=print, run=subprocess.run):
         for name in (PORTABLE_RECORD, BUNDLE_HASHES):
             (work / name).unlink(missing_ok=True)
     (dist / APP_FOLDER / LIC.DISTRIBUTABLE_RECORD).unlink(missing_ok=True)   # likewise: only this build may write it
+    for d in (work, dist, dist / APP_FOLDER):             # a TEST BUILD marker: only this build may write it
+        (d / TEST_BUILD_MARKER).unlink(missing_ok=True)
     notices, rep = LIC.generate(VERSION, f08, extra_files=LIC.default_extra_files(web_ui=WEB_OUT))
     lic_problems = LIC.distributable_problems(rep)
     if lic_problems and a.distributable:
@@ -390,6 +412,11 @@ def main(argv=None, out=print, run=subprocess.run):
     else:
         record.unlink(missing_ok=True)                    # never carried over into an internal or portable build
     if portable:                                       # every gate passed; no Setup EXE: record what was built
+        if tb:                                         # a TEST BUILD: marked before the hashes are taken
+            text = f"{TEST_BUILD_TITLE}\n{tb}\nVERSION {VERSION}\n"
+            for d in (work, dist, app):
+                (d / TEST_BUILD_MARKER).write_text(text, encoding="utf-8", newline="\n")
+            out(f"{TEST_BUILD_TITLE}: {tb} (marker {TEST_BUILD_MARKER} in {work}, {dist} and {app})")
         n, tree = write_portable_records(work, dist, start, source_revision(run))
         out(f"portable build (NOT an installer; UNSIGNED): app folder {app}, launcher {dist / LAUNCHER}")
         out(f"records: {work / PORTABLE_RECORD} and {work / BUNDLE_HASHES} ({n} files, tree SHA-256 {tree})")

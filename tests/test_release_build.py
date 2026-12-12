@@ -37,6 +37,9 @@ LICENSING_GATES = ("LGPL_SOURCE_DECISION", "END_USER_TERMS_DECISION", "GAME_ASSE
 
 class _Tmp(unittest.TestCase):
     def setUp(self):
+        from msbot.smart_patrol import app_config     # the release state: no TEST_BUILD (0.1.6 settings A5; a test-build
+        p = mock.patch.object(app_config, "TEST_BUILD", None, create=True)   # commit sets it - TestTestBuild patches
+        p.start(); self.addCleanup(p.stop)                                   # its own value)
         self.t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.t, True)
         self.rb8 = fake_rb8_catalog(self.t / "rb8src")
         self.web = fake_web_build(self.t / "websrc")
@@ -845,6 +848,79 @@ class TestPortableBuild(_Tmp):
         rc, text, run, find = self.build([])                             # and it still needs Inno Setup
         self.assertEqual(rc, 2); self.assertIn("MISSING: Inno Setup 6 (ISCC.exe) was not found", text)
         self.assertEqual(run.calls, [])
+
+
+class TestTestBuild(_Tmp):
+    """0.1.6 settings (A5): while msbot.smart_patrol.app_config carries a truthy TEST_BUILD (a test-build-only commit),
+    every installer, distributable or --check of one is refused before anything runs (exit 11); only --no-installer
+    builds, and its output carries the "TEST BUILD - NOT FOR DISTRIBUTION" marker (in --out, dist and the app folder,
+    covered by the bundle hashes). Without TEST_BUILD (getattr default None) nothing changes and an earlier marker is
+    removed."""
+    TB = "0.1.6 combat test build - not for distribution"
+    portable_run, build = TestPortableBuild.portable_run, TestPortableBuild.build          # the portable build's rig
+    assert_no_setup = TestPortableBuild.assert_no_setup
+
+    def setUp(self):                                    # TestPortableBuild.setUp (its tests are not run again here)
+        super().setUp()
+        self.webui, self.web_out = self.t / "webui", self.t / "web_out"
+        (self.webui / "node_modules").mkdir(parents=True); (self.webui / "package.json").write_text("{}", "utf-8")
+        self.out = self.t / "out"
+
+    def marked(self, value=TB):
+        from msbot.smart_patrol import app_config
+        return mock.patch.object(app_config, "TEST_BUILD", value, create=True)
+
+    def markers(self):
+        dist = self.out / "dist"
+        return [d for d in (self.out, dist, dist / B.APP_FOLDER) if (d / B.TEST_BUILD_MARKER).exists()]
+
+    def test_the_marker_names_it(self):
+        self.assertEqual(B.TEST_BUILD_MARKER, "TEST BUILD - NOT FOR DISTRIBUTION.txt")
+        self.assertIsNone(B.marked_test_build())                        # the release state: no TEST_BUILD
+        with self.marked():
+            self.assertEqual(B.marked_test_build(), self.TB)
+        for falsy in (None, "", 0, False):
+            with self.marked(falsy):
+                self.assertIsNone(B.marked_test_build())
+
+    def test_every_installer_distributable_or_check_of_one_is_refused_and_nothing_runs(self):
+        decided = "decided, 2026-12-12, ref"
+        for argv in ([], ["--check"], ["--distributable"], ["--distributable", "--check"]):
+            for iscc in (False, True):
+                with self.subTest(argv=argv, iscc=iscc), self.marked():
+                    rc, text, run, find = self.build(argv, iscc=iscc, f08=decided, maps=decided)
+                    self.assertEqual(rc, 11, text)
+                    self.assertIn(B.TEST_BUILD_REFUSAL.format(what=self.TB), text)
+                    self.assertEqual(run.calls, []); find.assert_not_called(); self.assertFalse(self.out.exists())
+        with self.marked():                                              # portable + distributable: its own refusal
+            rc, text, run, _ = self.build(["--no-installer", "--distributable"])
+        self.assertEqual(rc, 10); self.assertEqual(run.calls, [])
+        package = (release.SOURCE_ROOT / "release_build" / "package_update.py").read_text(encoding="utf-8")
+        self.assertIn("app_folder_distribution_problems", package)        # an update package needs a distributable
+
+    def test_the_portable_build_carries_the_marker_covered_by_the_hashes(self):
+        with self.marked():
+            rc, text, run, find = self.build(["--no-installer"])
+        self.assertEqual(rc, 0, text); self.assert_no_setup(run, find)
+        dist = self.out / "dist"
+        self.assertEqual(self.markers(), [self.out, dist, dist / B.APP_FOLDER])
+        body = (dist / B.APP_FOLDER / B.TEST_BUILD_MARKER).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(body, ["TEST BUILD - NOT FOR DISTRIBUTION", self.TB, f"VERSION {VERSION}"])
+        self.assertIn(f"{B.APP_FOLDER}/{B.TEST_BUILD_MARKER}", [r[0] for r in record_lines(self.out / B.BUNDLE_HASHES)])
+        self.assertIn("TEST BUILD - NOT FOR DISTRIBUTION: " + self.TB, text)
+        self.assertFalse((dist / B.APP_FOLDER / LIC.DISTRIBUTABLE_RECORD).exists())
+
+    def test_without_test_build_no_marker_and_an_earlier_one_is_removed(self):
+        with self.marked():
+            self.assertEqual(self.build(["--no-installer"])[0], 0)
+        self.assertEqual(len(self.markers()), 3)
+        rc, text, _, _ = self.build(["--no-installer"])                 # the release state
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.markers(), []); self.assertNotIn("TEST BUILD", text)
+        with self.marked():
+            self.assertEqual(self.build(["--no-installer"])[0], 0)
+        rc, text, run, find = self.build([], iscc=True)                  # an installer build of a release checkout
+        self.assertEqual(rc, 0, text); self.assertEqual(self.markers(), [])
 
 
 # ------------------------------------------------------------------------------------------ entry point and launcher
