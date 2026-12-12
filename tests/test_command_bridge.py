@@ -66,9 +66,25 @@ class Bridge(unittest.TestCase):
                                                 "farm.start", "farm.stop", "estop.trigger", "estop.reset",
                                                 "settings.set", "capture.connect", "capture.disconnect",
                                                 "edges.set", "edges.clear", "farm.save", "setup.save", "capture.config",
-                                                "farm.potion"})    # F-13: configuration only, refused while running
+                                                "farm.potion",     # F-13: configuration only, refused while running
+                                                "settings.diagnostics"})   # 0.1.6 D-2: likewise
         for name in GAMEPLAY:
             r = self.cmd(name); self.assertFalse(r["ok"], name); self.assertIn("not allowed", r["detail"])
+
+    def test_v016_the_detailed_run_logs_switch(self):
+        """0.1.6 D-2: settings.diagnostics saves the user's choice (config.json, msbot.release); on needs the exact
+        consent text the page showed; anything else is refused and saves nothing. (Refused while a run is going:
+        test_f13_app_wiring.TestPageAndBridge.)"""
+        from msbot import release
+        for args in (None, {}, {"on": "on"}, {"on": 1}, {"on": True}, {"on": True, "consent": "ok"},
+                     {"on": False, "x": 1}):
+            r = self.cmd("settings.diagnostics", args)
+            self.assertFalse(r["ok"], args)
+        self.assertIsNone(release.load_detailed(self.c.store))
+        r = self.cmd("settings.diagnostics", {"on": True, "consent": release.DETAILED_CONSENT})
+        self.assertTrue(r["ok"], r); self.assertIs(release.load_detailed(self.c.store), True)
+        r = self.cmd("settings.diagnostics", {"on": False})
+        self.assertTrue(r["ok"], r); self.assertIs(release.load_detailed(self.c.store), False)
 
     def test_malformed_oversized_and_flooding_commands_are_rejected(self):
         for raw, why in (("{nope", "not JSON"), ("[1,2]", "malformed"), ('{"id":1,"cmd":"logs.copy","x":1}', "malformed"),

@@ -15,6 +15,8 @@ emergency-stop latch engine-side).
     tolerance; F-13 completion: the Smart Patrol minutes and five capabilities, and `farm.potion` - the HP potion key
     and level of the map Smart Patrol runs on; refused while a run is active), farming edges, saving, the capture
     settings;
+  - `settings.diagnostics` (0.1.6 D-2): the user's "Detailed run logs" choice (msbot.release.save_detailed); switching
+    it on needs the consent text the page showed; refused while a run is active;
   - prompts: `prompt.answer` (the ONE open prompt; msbot/ui/shell/presenter.py);
   - the map chooser: `map.monsters` (the monsters to hunt, as the Qt chooser's ticks), `map.detect` (its "Find my map")
     and `map.choose` (its "Open the bot"); `map.change` (the Change map flow, which asks Save / Discard / Cancel);
@@ -140,7 +142,7 @@ class CommandBridge:
                          "capture.disconnect": self.capture_disconnect, "edges.set": self.edges_set,
                          "edges.clear": self.edges_clear, "farm.save": self.farm_save,
                          "setup.save": self.setup_save, "capture.config": self.capture_config,
-                         "farm.potion": self.farm_potion}
+                         "farm.potion": self.farm_potion, "settings.diagnostics": self.settings_diagnostics}
 
     CORE_PREFIXES = ("logs", "map", "diag", "alerts", "ui", "prompt", "app", "farm", "estop", "settings", "capture",
                      "edges", "setup")
@@ -535,6 +537,29 @@ class CommandBridge:
             raise Rejected("unknown setting")
         self._later(c.settings_model.set, name, value)        # -> the bound Qt widget -> its existing handlers
         return f"{name} set"
+
+    def settings_diagnostics(self, a):
+        """0.1.6 D-2: {on: bool, consent?: str} - the user's saved "Detailed run logs" choice (msbot.release; the next
+        Start reads it; a running run keeps the mode it started with, so the choice is refused while one is active).
+        On needs consent == release.DETAILED_CONSENT, the text the page asked the user to confirm. Saved before the
+        reply: "saved" means config.json was written."""
+        from .. import release
+        if not isinstance(a, dict) or "on" not in a or not set(a) <= {"on", "consent"}:
+            raise Rejected("unknown diagnostics setting")
+        on = a["on"]
+        if on is not True and on is not False:
+            raise Rejected("invalid value for detailed run logs")
+        if on and a.get("consent") != release.DETAILED_CONSENT:
+            raise Rejected(f"detailed run logs need your confirmation: {release.DETAILED_CONSENT}")
+        c = self.w.classic; f = c.farm
+        if f.loop is not None and f.loop.snapshot().running:
+            raise Rejected("stop farming first")
+        try:
+            release.save_detailed(c.store, on)
+        except OSError as e:
+            log.warning("detailed run logs setting not saved: %s", e)
+            raise Rejected(f"the setting could not be saved ({type(e).__name__})")
+        return f"detailed run logs {'on' if on else 'off'} saved"
 
     def farm_potion(self, a):
         """F-13 completion: the HP potion key ("" = off) and level of the map Smart Patrol runs on, saved in that map's

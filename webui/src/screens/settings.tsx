@@ -6,8 +6,9 @@ import { ListChecks, MonitorCog, Plug, RotateCcw, Save, ScanSearch, ScrollText, 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { KV, Section, human, num, yes } from "@/components/common";
-import { ActionButton, useCtl } from "@/components/controls";
-import { act } from "@/bridge/client";
+import { Switch } from "@/components/ui/switch";
+import { ActionButton, ReplyNote, useCtl, useLatestMsg } from "@/components/controls";
+import { act, confirmLocal, send } from "@/bridge/client";
 import { Choice } from "@/screens/calibration/shared";
 import { cn } from "@/lib/utils";
 import { EDIT_HINT, type KeysRow, attackRow, potionRow } from "./keyboard";
@@ -130,6 +131,40 @@ function Rb8Row({ on, r }: { on: boolean; r: any }) {
   );
 }
 
+/* 0.1.6 D-2: "Detailed run logs" (settings.diagnostics; msbot.release.detailed_diagnostics decides, the app sends the
+   result). Text logs only, never pictures. Switching on asks for the app's consent text first; refused while running
+   (a run keeps the logs it started with). Existing components only (Switch, ReplyNote). */
+export const DIAG_WHY: Record<string, string> = { "your setting": "your setting", "development checkout": "development copy",
+  "administrator account": "administrator account", "standard (default)": "default" };
+export function diagnosticsText(g: any): string {
+  if (!g || typeof g.on !== "boolean") return "Shown after the app reports it";
+  return `${g.on ? "On" : "Off"} (${DIAG_WHY[g.why] ?? g.why})`;
+}
+function DiagnosticsRow({ g }: { g: any }) {
+  const ctl = useCtl();
+  const [msg, setMsg] = useLatestMsg();
+  const ok = !!g && typeof g.on === "boolean" && typeof g.consent === "string";
+  const set = async (on: boolean) => {
+    if (!ok) return;
+    if (on && !(await confirmLocal({ title: "Detailed run logs", text: g.consent, confirm: "Turn on" }))) return;
+    setMsg(await send("settings.diagnostics", on ? { on, consent: g.consent } : { on }));
+  };
+  return (
+    <div className="mt-3 border-t border-border pt-3">
+      <div className="mb-1 flex items-center justify-between gap-2 text-[13px]">
+        <span className="font-medium">Detailed run logs</span>
+        <span className="inline-flex items-center gap-2"><ReplyNote r={msg} />
+          <Switch checked={ok && g.on} disabled={!ok || g.running || !!ctl?.farming} aria-label="Detailed run logs"
+            onCheckedChange={(v) => void set(v === true)} /></span>
+      </div>
+      <div className="text-[12.5px] text-muted">{diagnosticsText(g)}{ok && g.running ? " - the running session keeps the logs it started with" : ""}</div>
+      <div className="mt-1 text-[12px] text-faint">Off: each run keeps a summary and a short events log; the app keeps the newest 30.
+        On: every run also writes detailed text logs, which the app never deletes (Start is refused when they fill 2 GB). No pictures either way.
+        Used from the next Start.</div>
+    </div>
+  );
+}
+
 /** `potion`: the HP potion K-5 sends with the Farming screen's data (farming.smart_patrol.potion), or null */
 export function SettingsScreen({ d, potion = null, release = false }: { d: any; potion?: { key: string; pct: number } | null; release?: boolean }) {
   const b = d.bot;
@@ -146,6 +181,7 @@ export function SettingsScreen({ d, potion = null, release = false }: { d: any; 
           ["Map geometry (lab)", yes(b.geometry, "On", "Off")], ["Attack range", range],
           ["Platform tolerance", `${b.platform_tol_px} px`], ["Phone alerts", b.alert_channel === "set" ? "Channel set (name hidden)" : "Not set"]]} />
         {d.rb8 && <Rb8Row on={!!b.rb8_diagnostics} r={d.rb8} />}
+        {d.run_logs !== undefined && <DiagnosticsRow g={d.run_logs} />}
       </Section>
       <GameClientCard choice={b.game_client} c={d.client} />
       <Section title="Capture and setup" icon={Plug}>
