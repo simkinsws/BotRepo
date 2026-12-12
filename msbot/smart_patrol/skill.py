@@ -160,6 +160,19 @@ def resolve_mp_potion(data_root):
         return None, f"the MP potion key could not be checked ({type(e).__name__})"
 
 
+def mp_switched_on(data_root):
+    """0.1.6 settings: True only when the saved combat setting switches MP potions on (combat.json "mp_potions" true,
+    combat_config.read). Fail closed: no file, a file that cannot be read or used, the switch off or any error are
+    False. Called only while MP potions are live (assembly.combat_extras). Never raises."""
+    from .. import combat_config as CC
+    try:
+        cfg, note = CC.read(data_root)
+        return note is None and cfg.mp_potions is True
+    except Exception:
+        log.exception("MP potion switch: could not be read")
+        return False
+
+
 class SkillAttack:
     """M6.2's choice between the skill and the basic attack, the cast check and the MP hysteresis (module docstring).
     Pure bookkeeping: it never sends a key; the session presses through the unchanged gate."""

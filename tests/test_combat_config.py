@@ -719,7 +719,9 @@ class TestNoKeyAdded(_Root):
         whose resolve_skill / resolve_mp_potion are called only while its own live constant is True (both False:
         tests/test_smart_patrol_c2.TestInertLive; the second test below still holds). 0.1.6 C3: and ONE more -
         msbot/smart_patrol/jump_attack.py (configured: the saved jump attack kinds), called only while
-        JUMP_ATTACK_LIVE_APPROVED is True (False: tests/test_smart_patrol_c3.TestAppPath, nothing read)."""
+        JUMP_ATTACK_LIVE_APPROVED is True (False: tests/test_smart_patrol_c3.TestAppPath, nothing read). 0.1.6
+        settings: skill.py's mp_switched_on (the saved MP potion switch) is called only inside the MP branch that
+        needs MP potions live (tests/test_smart_patrol_c2.TestMpSwitch.test_not_live_the_switch_is_never_read)."""
         hits = []
         for rel in self.RUNTIME:
             p = ROOT / rel

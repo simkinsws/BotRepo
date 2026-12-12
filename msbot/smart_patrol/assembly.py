@@ -217,6 +217,7 @@ def effective_config(store, map_id, combat, potions, guard_keys, hp_only=False, 
 
 
 MAP_MP_OFF = "MP potions off: only HP potions are approved"    # effective_config's note (hp_only) of an unused map key
+MP_SWITCHED_OFF = "MP potions off: switched off on the Farming page"   # 0.1.6 settings: the saved MP switch is off
 
 
 def no_authorization(cap):
@@ -248,7 +249,9 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
         names skill.CAPABILITY_MP: the ONE key whose Keyboard Mapping item is an MP potion (skill.resolve_mp_potion)
         becomes mp_potion_key (the map's saved mp_potion_pct is the level); it must pass session_keys.problems and be
         released by the guard, else MP potions are off with a note (HP potions unchanged). A map MP key
-        effective_config dropped stays unused.
+        effective_config dropped stays unused. 0.1.6 settings: and only when the character's SAVED combat setting
+        switches them on (skill.mp_switched_on; fail closed: missing, unreadable or off = off with MP_SWITCHED_OFF;
+        nothing else is then read or asked).
     authorize(capability) -> (ok, why): the caller's run authorization of a C2 capability BY NAME (safety review M1).
     None (the default) refuses both: a constant flip alone never grants them, and an existing combat / potions
     authorization is never asked here. Only an explicit (True, ...) allows; an error refuses.
@@ -260,7 +263,9 @@ def combat_extras(store, cfg, combat, potions, notes, guard_keys, attack_key=Non
     from .executor import ExecConfig
     xkw = {} if attack_key is None else {"key_attack": attack_key}
     notes, spec = list(notes), None
-    if potions and SKILL.mp_live():
+    if potions and SKILL.mp_live() and not SKILL.mp_switched_on(store.root):
+        notes.append(MP_SWITCHED_OFF)
+    elif potions and SKILL.mp_live():
         key, why = SKILL.resolve_mp_potion(store.root)
         ok, refused = _authorized(authorize, SKILL.CAPABILITY_MP) if key else (False, None)
         if key and not ok:

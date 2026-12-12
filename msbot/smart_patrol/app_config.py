@@ -52,7 +52,8 @@ CAPABILITIES = (("combat", "APP_COMBAT_APPROVED", "combat"),
                 ("stand_jump_grab", "APP_STAND_JUMP_GRAB_APPROVED", "standing jump-grab (J2)"),
                 ("located_walk", "APP_LOCATED_WALK_APPROVED", "located walk (occlusion recovery)"))
 MP_NOTE = "MP potions off: not authorized (outstanding V1 requirement)"     # while MP_POTION_LIVE_APPROVED is False
-MP_UNUSED_NOTE = ("MP potions off: they need HP potions on and exactly one MP potion on a key in Keyboard Mapping")
+MP_UNUSED_NOTE = ("MP potions off: they need the MP potion switch on (the Farming page), HP potions on and exactly one "
+                  "MP potion on a key in Keyboard Mapping")
 COMBAT_FOLLOWERS = "monster goals, rope jumps and progress goals: off (they follow from combat)"
 
 
@@ -155,7 +156,7 @@ def jump_live():
 def mp_text():
     """The Farming page's MP potion text (page_data), from mp_live() (the live constant AND the run authorization)."""
     return ("not authorized (outstanding V1 requirement)" if not mp_live()
-            else "Keyboard Mapping's MP potion key, while HP potions are on")
+            else "Keyboard Mapping's MP potion key, while switched on under Combat and HP potions are on")
 
 
 def approved(const):

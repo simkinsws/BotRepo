@@ -102,15 +102,18 @@ def keys_doc(items, attack="z", hp="delete"):
 
 class _Store(unittest.TestCase):
     """a data folder with the character's Keyboard Mapping keys (Lucky Seven on A, a Blue Potion on End) and the
-    combat skill switched on at Keen Eyes 8 (combat.json): what C1 configures."""
+    combat skill switched on at Keen Eyes 8 (combat.json): what C1 configures. MP_ON: the Farming page's MP potion
+    switch saved on as well (0.1.6 settings: the only way a run uses MP potions; the live-path classes set it)."""
     ITEMS = {"KeyA": LUCKY7, "End": BLUE}
+    MP_ON = False
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.root, True)
         (self.root / "character").mkdir()
         self.store = types.SimpleNamespace(root=self.root)
         self.write_keys(self.ITEMS)
-        self.write_combat({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8})
+        self.write_combat({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8,
+                           **({"mp_potions": True} if self.MP_ON else {})})
 
     def write_keys(self, items, **kw):
         p = CK.keys_path(self.root); p.parent.mkdir(parents=True, exist_ok=True)
@@ -211,6 +214,8 @@ class TestInertLive(_Store):
 
 # ------------------------------------------------------------------------------------------------ live (patched True)
 class TestLiveConfiguration(_Store):
+    MP_ON = True
+
     def test_skill_and_mp_potion_resolve_into_keys_and_guard_list(self):
         with live():
             (cfg, c, p, notes, keys), (cfg2, spec, notes2, keys2) = self.effective()
@@ -320,6 +325,83 @@ class TestLiveConfiguration(_Store):
                 CC.MP_NOT_USED_NOW))
 
 
+# ------------------------------------------------------------------------------------------------ 0.1.6 settings: MP switch
+class TestMpSwitch(_Store):
+    """A2: with MP potions live (constant AND authorization) a run drinks them only when the character's SAVED combat
+    setting switches them on (combat.json "mp_potions" true). Fail closed: missing, unreadable or off -> off with
+    MP_SWITCHED_OFF, nothing else in the MP path read or asked; HP potions and the skill unchanged."""
+
+    def mp(self, authorize=ALLOW):
+        asked = []
+
+        def auth(cap):
+            asked.append(cap)
+            return authorize(cap)
+        with live():
+            _, (cfg, spec, notes, keys) = self.effective(authorize=auth)
+        return cfg, spec, notes, keys, asked
+
+    def test_off_missing_or_unreadable_means_no_mp_potion_and_nothing_else_read(self):
+        doc = {"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8}
+        for case, data in (("missing", doc), ("off", dict(doc, mp_potions=False)), ("damaged", dict(doc, mp_potions=1)),
+                           ("no file", None)):
+            with self.subTest(case=case):
+                if data is None:
+                    self.no_combat()
+                else:
+                    self.write_combat(data)
+                with mock.patch.object(SKILL, "resolve_mp_potion", side_effect=AssertionError("MP key read")), \
+                        self.assertNoLogs("msbot.smart_patrol", "ERROR"):
+                    cfg, spec, notes, keys, asked = self.mp()
+                self.assertEqual(cfg.mp_potion_key, ""); self.assertNotIn("end", keys)
+                self.assertEqual(cfg.hp_potion_key, "delete"); self.assertIn("delete", keys)     # HP potions unchanged
+                self.assertIn(assembly.MP_SWITCHED_OFF, notes); self.assertNotIn("mp_potions", asked)
+                self.assertEqual([n for n in notes if n.startswith("MP potions")], [assembly.MP_SWITCHED_OFF])
+                self.assertEqual(spec is not None, case in ("missing", "off"))    # the skill: its own setting only
+
+    def test_switched_on_the_c2_path_is_unchanged(self):
+        self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True})
+        cfg, spec, notes, keys, asked = self.mp()
+        self.assertEqual((cfg.mp_potion_key, cfg.mp_potion_pct), ("end", 20.0)); self.assertIn("end", keys)
+        self.assertIsNone(spec); self.assertEqual(asked, ["mp_potions"])                # independent of the skill
+        self.assertIn("MP potions: Keyboard Mapping key 'end' below 20 % MP", notes)
+        cfg, spec, notes, keys, asked = self.mp(authorize=lambda cap: (False, "not named"))
+        self.assertEqual(cfg.mp_potion_key, ""); self.assertIn("MP potions off: not named", notes)   # still needed
+
+    def test_not_live_the_switch_is_never_read(self):
+        self.write_combat({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "mp_potions": True})
+        with mock.patch.object(SKILL, "mp_switched_on", side_effect=AssertionError("switch read")):
+            (cfg, c, p, notes, keys), (cfg2, spec, notes2, keys2) = self.effective()
+            with live(mp=False):
+                _, (cfg3, _, _, keys3) = self.effective()
+        self.assertEqual((cfg2, notes2, keys2), (cfg, notes, keys)); self.assertEqual(cfg3.mp_potion_key, "")
+        self.assertNotIn("end", keys3)
+        with live():                                                                    # HP potions off: not read
+            with mock.patch.object(SKILL, "mp_switched_on", side_effect=AssertionError("switch read")):
+                _, (cfg4, _, _, _) = self.effective(potions=False)
+        self.assertEqual(cfg4.mp_potion_key, "")
+
+    def test_the_app_run_names_it(self):
+        with live(), app_authorized():
+            r = self.resolve()
+        self.assertNotIn("end", r.session_keys); self.assertIs(r.as_features()["mp_potions"], False)
+        self.assertIn(AC.MP_UNUSED_NOTE, r.notes); self.assertIn(assembly.MP_SWITCHED_OFF, r.notes)
+        self.assertIn("MP potion switch on", AC.MP_UNUSED_NOTE)
+        self.write_combat({"format": 1, "skill": LUCKY7, "enabled": True, "passive_level": 8, "mp_potions": True})
+        with live(), app_authorized():
+            r = self.resolve()
+        self.assertIn("end", r.session_keys); self.assertIs(r.as_features()["mp_potions"], True)
+        self.assertFalse(any(n.startswith("MP potions off") for n in r.notes), r.notes)
+
+    def test_the_switch_reader_fails_closed(self):
+        self.assertFalse(SKILL.mp_switched_on(self.root))                             # saved without it
+        self.write_combat({"format": 1, "skill": None, "enabled": False, "passive_level": None, "mp_potions": True})
+        self.assertTrue(SKILL.mp_switched_on(self.root))
+        with mock.patch.object(CC, "read", side_effect=RuntimeError("x")), self.assertLogs("msbot", "ERROR"):
+            self.assertFalse(SKILL.mp_switched_on(self.root))
+        self.assertFalse(SKILL.mp_switched_on(self.root / "nowhere"))
+
+
 # ------------------------------------------------------------------------------------------------ M1: named authorization
 def refuse_new_names(cap, *a):
     """a batch check under which combat / potions / native are authorized and nothing else (today's lab grant)."""
@@ -329,6 +411,7 @@ def refuse_new_names(cap, *a):
 class TestNamedAuthorization(_Store):
     """safety review M1: with BOTH constants True, a run that has combat / potions authorized but no authorization that
     NAMES "skill" / "mp_potions" gets exactly the C1 keys - in combat_extras, the app and the lab session tool."""
+    MP_ON = True
 
     def test_combat_extras_refuses_without_a_naming_authorization(self):
         with live():
@@ -436,6 +519,7 @@ class TestNamedAuthorization(_Store):
 class TestLabToolWiring(_Store):
     """m5: the lab session tool's C2 step (c2_extras) with BOTH constants True; the guard list = the lab's release list
     (session_keys.release_keys_lab, what the tool's guard releases) for this data folder."""
+    MP_ON = True
 
     def run_tool(self, source, combat=True, potions=True, batch_check=refuse_new_names, live_input=True):
         from tools import smart_patrol_session as T
