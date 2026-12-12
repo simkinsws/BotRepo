@@ -38,14 +38,19 @@ unchanged (the standing attack / the approach walk):
             it believing the character faces the wrong way: a spurious turn tap after landing), and this tick's attack
             range still reaches it from the landing spot (|dx| + measured speed x the airtime, in screen px) - in
             practice a long-range attack only;
-  in_place  the planner's ATTACK, the character at rest (marker still in both axes: a jump while still gliding would
-            carry the glide through the airtime);
+  in_place  the planner's ATTACK, with the turn margin to both ends and no reachable floor over the body span
+            (+- BODY_PX), AND either the character at rest (marker still in both axes) or (J1, S3 revision 2) room for
+            the carry - a jump while still gliding carries the glide through the airtime - exactly as a moving kind:
+            a measured speed, the moving end margin and no reachable floor over the carry span;
   advance   the planner's APPROACH to a target at most the measured speed x ADVANCE_S (screen px) beyond this tick's
             attack range, within the attack height band, on a FRESH monster list (S6 + S7, the planner observation's
             monsters_fresh: the burst then has K1 case A evidence, never a cached list): the approach becomes an attack
             decision (S7 mark and sightings as for its own ATTACK); the planner's engagement memory (last_attack_t /
             engaged_dir) is written only once its burst was actually SENT (review F2, JumpAttacks.sent): a refused or
             interval-blocked advance leaves it unchanged (else the next approach would stand in the engagement hold).
+J3: a decided attack (ATTACK / APPROACH) that gets no jump attack keeps ONE short reason (rate limit, observation age,
+identity / platform / episode / leg, a reachable floor N px above, no room to the platform end, kind off, ...) in the
+row's 'jump_attack' note of that tick (take_note); no log line per tick.
 Every kind needs (Controller state, this tick): RECOGNIZED, product mode, patrol (FARM) with no recovery episode, a
 GENUINE platform reading of the current platform (no stance-held, carried or 'between surfaces' reading), a trusted
 height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack still landing, and:
@@ -53,8 +58,11 @@ height (T1's rule for jumps), a fresh frame (max_obs_age_s), no jump attack stil
               moving:   the turn margin + measured speed x (AIR_S + AIR_MARGIN_S + the frame's age) on BOTH sides. A
               moving kind needs a MEASURED walking speed (max of Controller.walk_speed / walk_speed_steady, never
               assumed); with none it is not used;
-  overhead    no floor of another platform between the current floor and RISE_X x the measured jump rise over the
-              same interval (one-way platforms are passed while rising and landed on while descending);
+  overhead    REACH, not proximity (S3 revision 2): a floor of another platform blocks only when, over the span the
+              character occupies during the jump (in place at rest: +- BODY_PX; moving: the carry span), it lies more
+              than 0.05 above the current floor and at most the jump's reach = the measured rise + the jump planner's
+              own MARGIN (jumps.MARGIN) above it - one-way platforms are passed while rising and landed on while
+              descending; a floor beyond reach (a rope-only platform) or only beside the span never blocks;
   keys        a walk key the sequence presses anew (the advance's when not already held, both of the retreat's) only if
               the bot's last walk (Controller._last_walk) and the gate's last turn tap are KEY_GAP_S old: Cosmic's
               double-tap movement skill (owner 2026-12-11) must not be triggered by a re-press.
@@ -92,8 +100,12 @@ ADVANCE_S = 0.4                     # PROVISIONAL: the advance's extra reach is 
 #                                     0.4 s after the press, while a walking jump keeps the walking speed ([M], Step 0)
 CONTACT_PX = OVERLAP_PX             # PROVISIONAL: 'contact' = the planner's overlap (15 screen px: a monster this close
 #                                     counts on either side); not measured as a damage distance
-RISE_X = 1.5                        # PROVISIONAL: other floors within this x the measured rise above the current floor
-#                                     block a jump attack (jump buffs raise the jump by an unmeasured amount)
+BODY_PX = 1.0                       # PROVISIONAL: the span (+-, minimap px) an in-place jump at rest occupies. The game
+#                                     lands the character by its foothold x (assumed, as the jump planner's model); its
+#                                     minimap x is known to about +-1.0 px - marker quantization 0.5 + the learned offset's
+#                                     quantization 0.5 (controller.CAL_WINDOW_MINIMAP_PX, the same composition). For
+#                                     comparison: the body half width of calib/fight.BODY_HALF_W, 22 screen px / 16 = 1.4
+#                                     (one character's art, not its landing point)
 KEY_GAP_S = 0.5                     # PROVISIONAL: a walk key is pressed anew only this long after the last walk / turn
 #                                     tap (2.5 x session_checks.DOUBLE_TAP_S; Cosmic's double-tap window is unmeasured)
 
@@ -250,8 +262,10 @@ class JumpAttacks:
             else:
                 self.pending, self.landed = None, self.landed + 1
                 self._note = f"{kind} jump attack: landing verified on platform {p0} ({now - t0:.2f} s after the jump)"
-        kind = self._choose(ctl, d, obs, loc, now)
+        kind, why = self._choose(ctl, d, obs, loc, now)
         if kind is None:
+            if why is not None:                   # J3: the decided attack's reason, in this tick's note
+                self._note = (self._note + "; " if self._note else "") + f"no jump attack: {why}"
             return d
         self.counts[kind]["decided"] += 1
         if kind == "advance":                 # the approach becomes an attack (the planner's engagement memory is
@@ -264,47 +278,89 @@ class JumpAttacks:
         return d
 
     def _choose(self, ctl, d, obs, loc, now):
+        """(kind, why): the kind to use, or (None, the short reason none is - J3) for an attack decision (ATTACK /
+        APPROACH with a target and a side); (None, None) for any other decision."""
         if d.state not in (State.ATTACK, State.APPROACH) or d.target is None or d.direction not in ("left", "right"):
-            return None
-        if not (ctl.snap.identity == P.RECOGNIZED and ctl._product() and ctl.mode == "FARM" and ctl.episode is None
-                and ctl.leg is None and ctl.jleg is None and ctl.platform is not None and ctl.height_trusted
-                and loc.status == "PLATFORM" and loc.platform == ctl.platform and not loc.reason and loc.x is not None
-                and obs is not None and obs.player is not None and obs.marker is not None):
-            return None
+            return None, None
+        if ctl.snap.identity != P.RECOGNIZED:
+            return None, "character not recognized"
+        if not ctl._product() or ctl.mode != "FARM" or ctl.leg is not None or ctl.jleg is not None:
+            return None, "not in patrol"
+        if ctl.episode is not None:
+            return None, "recovery episode"
+        if ctl.platform is None or not ctl.height_trusted:
+            return None, "no platform with a trusted height"
+        if not (loc.status == "PLATFORM" and loc.platform == ctl.platform and not loc.reason and loc.x is not None):
+            return None, "no genuine platform reading"
+        if obs is None or obs.player is None or obs.marker is None:
+            return None, "no character or marker"
         age = max(0.0, now - obs.t)
         if age > ctl.farm_cfg.max_obs_age_s:
-            return None
-        if self.ex is None or now - self.ex.last_jump < self.ex.cfg.jump_every_s:
-            return None                       # F1: the executor's jump rate limit would refuse the jump
+            return None, f"observation {age:.2f} s old"
+        if self.ex is None:
+            return None, "no jump rate limit owner"
+        wait = self.ex.cfg.jump_every_s - (now - self.ex.last_jump)
+        if wait > 0:
+            return None, f"jump rate limit ({wait:.1f} s)"   # F1: the executor's jump rate limit would refuse the jump
         c, x = ctl.planner.cfg, loc.x
         a, b = ctl._span(ctl.platform, x)
         room = min(x - a, b - x)
         turn = ctl._turn_margin()
         v = max(ctl.walk_speed, ctl.walk_speed_steady)                     # measured, never assumed
         move = turn + v * (AIR_S + AIR_MARGIN_S + age)
-        moving = v > 0 and room >= move and self.clear(ctl, x, move)
+        carry = self._carry(ctl, x, v, room, move)                         # None: a moving jump has room (the carry)
         rested = ctl._last_walk is None or now - ctl._last_walk[1] >= KEY_GAP_S
         if d.state == State.ATTACK:
-            if ("retreat" in self.kinds and moving and rested and 0 < abs(d.dx) <= CONTACT_PX   # F6: a known side,
-                    and (d.dx > 0) == (d.direction == "right")                      # N1: the planner's (in front)
+            if ("retreat" in self.kinds and carry is None and rested and 0 < abs(d.dx) <= CONTACT_PX   # F6: a known
+                    and (d.dx > 0) == (d.direction == "right")                      # side, N1: the planner's (in front)
                     and abs(d.dx) + v * (AIR_S + AIR_MARGIN_S) * self.scale <= c.attack_range_px):
-                return "retreat"
-            if "in_place" in self.kinds and ctl._marker_still() and room >= turn and self.clear(ctl, x, turn):
-                return "in_place"
-            return None
-        dy = abs(d.target.feet_y - obs.player.feet_y)
-        if ("advance" in self.kinds and moving and obs.monsters_fresh is True and dy <= c.attack_dy_px
-                and abs(d.dx) <= c.attack_range_px + v * ADVANCE_S * self.scale
-                and (ctl._prev_walk == d.direction or rested)):
-            return "advance"
+                return "retreat", None
+            if "in_place" not in self.kinds:
+                return None, "in place: off"
+            if room < turn:
+                return None, f"no room to the platform end ({room:.1f} < {turn:.1f} minimap px)"
+            h = self.blocker(ctl, x, BODY_PX)
+            if h is not None:
+                return None, f"a floor {h * self.scale:.0f} px above (within jump reach)"
+            if ctl._marker_still() or carry is None:                       # J1: moving, with room for the carry
+                return "in_place", None
+            return None, f"moving: {carry}"
+        if "advance" not in self.kinds:
+            return None, "advance: off"
+        if carry is not None:
+            return None, carry
+        if obs.monsters_fresh is not True:
+            return None, "monster list not fresh"
+        if abs(d.target.feet_y - obs.player.feet_y) > c.attack_dy_px:
+            return None, "target outside the attack height band"
+        reach = c.attack_range_px + v * ADVANCE_S * self.scale
+        if abs(d.dx) > reach:
+            return None, f"target beyond the advance reach ({abs(d.dx):.0f} > {reach:.0f} px)"
+        if not (ctl._prev_walk == d.direction or rested):
+            return None, f"a new walk key within {KEY_GAP_S:.1f} s (double-tap risk)"
+        return "advance", None
+
+    def _carry(self, ctl, x, v, room, move):
+        """why a jump carried by the walking speed has no room (the moving kinds, the moving in-place jump), or None:
+        a measured speed, the moving end margin on both sides and no reachable floor over the carry span."""
+        if not v > 0:
+            return "no measured walking speed"
+        if room < move:
+            return f"no room for the carry ({room:.1f} < {move:.1f} minimap px)"
+        h = self.blocker(ctl, x, move)
+        if h is not None:
+            return f"a floor {h * self.scale:.0f} px above within the carry span (within jump reach)"
         return None
 
     @staticmethod
-    def clear(ctl, x, half):
-        """no floor of another platform between the current floor and RISE_X x the measured rise, over x +- half."""
+    def blocker(ctl, x, half):
+        """the height (minimap px, >= 0) above the current floor of the lowest part of another platform's floor that a
+        jump could land on over x +- half - more than 0.05 above the current floor and at most the jump's reach
+        (ctl.jump_px + jumps.MARGIN) above it - or None when there is none (floors beyond reach never block)."""
         w, p = ctl.world, ctl.platform
         y0 = w.surface_y(p, x)
-        top, lo, hi = y0 - RISE_X * ctl.jump_px, x - half, x + half
+        top, lo, hi = y0 - (ctl.jump_px + JM.MARGIN), x - half, x + half
+        best = None
         for q, segs in w.segs.items():
             if q == p:
                 continue
@@ -314,8 +370,14 @@ class JumpAttacks:
                     continue
                 ys = [ya + (yb - ya) * ((u - sa) / (sb - sa) if sb > sa else 0.0) for u in (l, r)]
                 if min(ys) < y0 - 0.05 and max(ys) > top:
-                    return False
-        return True
+                    h = max(0.0, y0 - max(ys))
+                    best = h if best is None else min(best, h)
+        return best
+
+    @classmethod
+    def clear(cls, ctl, x, half):
+        """no floor of another platform within the jump's reach above the current floor over x +- half (blocker)."""
+        return cls.blocker(ctl, x, half) is None
 
     def ready(self, it):
         """THIS tick's decided jump attack (the Intent carries the plan's own Decision object)."""

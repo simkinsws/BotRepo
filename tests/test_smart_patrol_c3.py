@@ -70,6 +70,7 @@ from msbot.smart_patrol import session_checks as SC  # noqa: E402
 from msbot.smart_patrol import session_keys as SK  # noqa: E402
 from msbot.farm.planner import Decision, State  # noqa: E402
 from msbot.smart_patrol import jump_attack as JA  # noqa: E402
+from msbot.smart_patrol import jumps as JM  # noqa: E402
 from msbot.smart_patrol import policy as P  # noqa: E402
 from msbot.smart_patrol.controller import Controller, Episode, Intent, SmartPatrolConfig  # noqa: E402
 from msbot.smart_patrol.executor import ExecConfig, Executor, SessionLimits, SmartPatrolSession  # noqa: E402
@@ -325,20 +326,96 @@ class TestChoice(unittest.TestCase):
         self.ctl._last_walk = ("right", self.g.t - 0.1); self.ctl._prev_walk = "right"
         self.assertEqual(self.step(self.approach(300.0)).action, JA.ACTION)            # the running walk goes on
 
-    def test_the_overhead_rule(self):
+    def test_the_overhead_rule_is_reach_not_proximity(self):
+        """S3 revision 2: a floor blocks only within the jump's reach (the measured rise + the jump planner's MARGIN)
+        above the current floor over the span; beyond reach (the old 1.5 x rise rule blocked up to 7.2 px) never."""
         w = self.ctl.world
         x = 60.0; y0 = w.surface_y(PLAT, x)
-        self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0))
-        for dy, blocked in ((2.0, True), (JA.RISE_X * self.ctl.jump_px - 0.2, True), (JA.RISE_X * self.ctl.jump_px + 0.5,
-                                                                                    False)):
+        reach = self.ctl.jump_px + JM.MARGIN                                             # 4.94 + 0.7
+        self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0)); self.assertIsNone(JA.JumpAttacks.blocker(self.ctl, x, 5.0))
+        for dy, blocked in ((2.0, True), (reach - 0.05, True), (reach + 0.05, False), (1.5 * self.ctl.jump_px - 0.2, False),
+                            (0.03, False)):
             with self.subTest(dy=dy):
                 with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - dy, x + 1.0, y0 - dy)]}):
                     self.assertEqual(JA.JumpAttacks.clear(self.ctl, x, 5.0), not blocked)
-        with mock.patch.dict(w.segs, {99: [(x + 6.0, y0 - 2.0, x + 9.0, y0 - 2.0)]}):   # outside the interval
+                    if blocked:
+                        self.assertAlmostEqual(JA.JumpAttacks.blocker(self.ctl, x, 5.0), dy, places=6)
+        with mock.patch.dict(w.segs, {99: [(x + 6.0, y0 - 2.0, x + 9.0, y0 - 2.0)]}):   # outside the span
             self.assertTrue(JA.JumpAttacks.clear(self.ctl, x, 5.0))
         self.kinds("in_place")
-        with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - 2.0, x + 1.0, y0 - 2.0)]}):
+        with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - 2.0, x + 1.0, y0 - 2.0)]}):   # directly above, reachable
             self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+            self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: a floor 32 px above (within jump reach)")
+        with mock.patch.dict(w.segs, {99: [(x - 1.0, y0 - reach - 0.3, x + 1.0, y0 - reach - 0.3)]}):   # beyond reach
+            self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+
+    def test_a_floor_only_beside_never_blocks_an_in_place_jump_at_rest(self):
+        """the in-place span at rest is +- BODY_PX (the old rule used +- the turn margin, 3 px: 32 of S3's 100 refusals
+        had nothing directly overhead)."""
+        self.kinds("in_place")
+        w = self.ctl.world
+        x = 60.0; y0 = w.surface_y(PLAT, x)
+        self.assertGreaterEqual(self.ctl._turn_margin(), 3.0)
+        for seg, decided in (((x + JA.BODY_PX + 0.2, x + 3.0), True), ((x - 3.0, x - JA.BODY_PX - 0.2), True),
+                             ((x + JA.BODY_PX - 0.2, x + 3.0), False)):
+            with self.subTest(seg=seg):
+                with mock.patch.dict(w.segs, {99: [(seg[0], y0 - 2.0, seg[1], y0 - 2.0)]}):
+                    self.step(Decision(State.WAIT, "no monster visible"), n=2)
+                    self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION if decided else "attack")
+
+    def test_j1_a_moving_in_place_jump_needs_room_for_the_carry(self):
+        self.kinds("in_place")
+        w = self.ctl.world
+        x = 60.0; y0 = w.surface_y(PLAT, x)
+        self.ctl._marker_still = lambda: False                                           # walking / gliding
+        self.ctl.walk_speed = self.ctl.walk_speed_steady = 0.0
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")                  # no measured speed
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: moving: no measured walking speed")
+        self.ctl.walk_speed = 10.0
+        it = self.step(self.attack(20.0))
+        self.assertEqual((it.action, self.ctl.jattack.plan.kind), (JA.ACTION, "in_place"))
+        move = self.ctl._turn_margin() + 10.0 * (JA.AIR_S + JA.AIR_MARGIN_S)
+        with mock.patch.dict(w.segs, {99: [(x + move - 1.0, y0 - 2.0, x + move + 3.0, y0 - 2.0)]}):   # in the carry
+            self.step(Decision(State.WAIT, "no monster visible"), n=2)                   # span, not over the body
+            self.ctl.walk_speed = 10.0
+            self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+            self.assertIn("moving: a floor 32 px above within the carry span", self.ctl.jattack.take_note())
+            del self.ctl._marker_still                                                     # at rest: the body span only
+            self.step(Decision(State.WAIT, "no monster visible"), n=4)
+            self.assertTrue(self.ctl._marker_still())
+            self.assertEqual(self.step(self.attack(20.0)).action, JA.ACTION)
+        a, b = self.ctl._span(PLAT, 60.0)
+        self.g.s = WState(platform=PLAT, x=a + self.ctl._turn_margin() + 1.0)              # room for a turn, not a carry
+        self.step(Decision(State.WAIT, "no monster visible"), n=4)
+        self.ctl._marker_still = lambda: False; self.ctl.walk_speed = 10.0
+        self.assertEqual(self.step(self.attack(20.0)).action, "attack")
+        self.assertIn("moving: no room for the carry", self.ctl.jattack.take_note())
+
+    def test_j3_the_refusal_reason_is_in_the_ticks_note(self):
+        self.kinds("in_place", "advance")
+        ex = self.ctl.jattack.ex
+        ex.last_jump = self.g.t - 0.1
+        self.step(self.attack(20.0))
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: jump rate limit \(\d+\.\d s\)$")
+        ex.last_jump = -1e9
+        self.step(self.attack(20.0), age=0.5)
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: observation 0\.\d\d s old$")
+        self.ctl.walk_speed = self.ctl.walk_speed_steady = 0.0
+        self.step(self.approach(100.0))
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: no measured walking speed")
+        self.kinds("advance")
+        self.step(self.attack(20.0))
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: in place: off")
+        a, b = self.ctl._span(PLAT, 60.0)
+        self.kinds("in_place")
+        self.g.s = WState(platform=PLAT, x=a + 1.0)
+        self.step(Decision(State.WAIT, "no monster visible"), n=4)
+        self.assertIsNone(self.ctl.jattack.take_note())                                  # no attack decision: none
+        self.step(self.attack(20.0))
+        self.assertRegex(self.ctl.jattack.take_note(), r"^no jump attack: no room to the platform end \(1\.0 < ")
+        self.ctl.episode = Episode(0.0)
+        self.ctl.jattack.decide(self.ctl, self.attack(20.0), self.g.observe()[0], self.ctl.last_loc, self.g.t)
+        self.assertEqual(self.ctl.jattack.take_note(), "no jump attack: recovery episode")
 
     def test_the_landing_waits_then_is_verified_on_the_same_platform(self):
         self.kinds("in_place")
@@ -357,14 +434,24 @@ class TestChoice(unittest.TestCase):
         self.assertIn("landing verified on platform 1", self.ctl.jattack.take_note())
 
     def test_a_landing_elsewhere_is_the_existing_displaced_path_never_verified(self):
+        """a jump attack that lands on ANOTHER platform (S3 revision 2: no complexity to prevent it): the existing
+        displacement path - no latch, no stop, never a verified transition, re-planned from the landing platform."""
         self.kinds("in_place")
         self.step(self.attack(20.0)); plan = self.ctl.jattack.plan
         self.ctl.jattack.sent(self.ctl, plan, True, True, self.g.t)
         self.g.s = WState(platform=0, x=60.0)                                          # the character is elsewhere
-        rows = [self.step(Decision(State.WAIT, "no monster visible")) for _ in range(12)]
+        rows, notes = [], []
+        for _ in range(12):
+            rows.append(self.step(Decision(State.WAIT, "no monster visible"))); notes.append(self.ctl.jattack.take_note())
         self.assertTrue(any(r.recovered == "displaced" for r in rows), [r.reason for r in rows])
         self.assertEqual((self.ctl.jattack.landed, self.ctl.jattack.elsewhere), (0, 1))
         self.assertIsNone(self.ctl.jattack.pending)
+        self.assertFalse(any(r.state == "LATCHED" for r in rows), [r.reason for r in rows])          # no latch / stop
+        self.assertIsNone(self.ctl.latched)
+        self.assertFalse(any(r.accepted_level_change or r.verified for r in rows))      # never a verified transition
+        self.assertEqual((self.ctl.mode, self.ctl.platform), ("FARM", 0))               # re-planned from platform 0
+        self.assertTrue(any(n and n.startswith("in_place jump attack from platform 1: landed on platform 0 - displaced")
+                            for n in notes), notes)
 
     def test_without_jump_attacks_the_controller_is_unchanged(self):
         self.ctl.jattack = None
