@@ -68,6 +68,14 @@ test("KPI cards: the four figures; unknown is '—', a lower bound '≥n' with i
   assert.equal(broken.kpis[0].title, "Gross EXP earned this session (a death's EXP loss is not deducted). Latest note from "
     + `the EXP accounting: ${why}`);
   assert.equal(broken.kpis[2].title, "Levels gained this session, from the EXP accounting");
+  const levelsLost = kpiView(normalizeDash({ ...RUN, exp_gained: null, exp_gained_range: [5000, null],
+    exp_per_hour: null, exp_per_hour_range: [4600, null], levels_gained: null, levels_gained_min: 1, partial: true,
+    unresolved: why }));                                  // review NIT: a levels bound carries the note too
+  assert.equal(levelsLost.kpis[2].value, "≥1");
+  assert.equal(levelsLost.kpis[2].sub, "A bound: a level-up may be uncounted");
+  assert.equal(levelsLost.kpis[2].title, "Levels gained this session, from the EXP accounting. Latest note from the "
+    + `EXP accounting: ${why}`);
+  assert.equal(part.kpis[2].title, "Levels gained this session, from the EXP accounting");    // no note, none added
   const exactNote = kpiView(normalizeDash({ ...RUN, unresolved: "EXP 0 [5.00%] is impossible" }));   // never a proof
   assert.equal(exactNote.kpis[0].sub, "Gross EXP this session");
   assert.equal(exactNote.kpis[0].title, "Gross EXP earned this session (a death's EXP loss is not deducted)");
